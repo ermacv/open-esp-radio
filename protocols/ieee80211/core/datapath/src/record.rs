@@ -16,9 +16,9 @@ use oer_portable_bounded::Index;
 use oer_portable_events::{EventSink, report};
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateEnd, AggregateOutcome, AggregatePpdu, DataPlanePort, Delivery, FrameSet, PhyRate,
-    PortBase, PortRate, RetryPlan, Sent, SentOf, Settlement, SingleEnd, SingleOutcome, TxEstimate,
-    TxOutcome, TxPort, Withdrawn,
+    AggregateEnd, AggregateOutcome, AggregatePpdu, DataPlanePort, Delivery, EdcaParameterSet,
+    FrameSet, PhyRate, PortBase, PortRate, Sent, SentOf, Settlement, SingleEnd, SingleOutcome,
+    TxEstimate, TxOutcome, TxPort, TxStage, Withdrawn,
 };
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
 use oer_protocols_ieee80211_wire::frame::set_retry_bit;
@@ -27,8 +27,9 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use crate::cost::{aggregate_cost, single_cost};
 
-/// The plan of a single MPDU the engine publishes: its retry plan.
-pub type SinglePlan<'id, K> = RetryPlan<PortRate<'id, K>>;
+/// The plan of a single MPDU the engine publishes: the one transmission's
+/// stage, which its retry plan gives by the frame's attempts.
+pub type SinglePlan<'id, K> = TxStage<PortRate<'id, K>>;
 
 /// The plan of an A-MPDU the engine publishes.
 pub type AggregatePlan<'id, K> = AggregatePpdu<'id, K>;
@@ -117,8 +118,22 @@ pub struct Frame<const PEERS: usize> {
     pub(crate) psdu: u16,
     /// When its MSDU was admitted.
     pub(crate) admitted: Instant,
-    /// The publications it went in that may have reached a receiver.
+    /// The aggregates it went in that may have reached a receiver: counted
+    /// against the agreement's `AggregateRetry::attempts`.
     pub(crate) attempts: u8,
+    /// Its transmissions as a single MPDU that may have reached a receiver:
+    /// counted against its plan's transmissions, and the index of its
+    /// plan's stage. A member that leaves the aggregates starts its plan
+    /// from the first stage.
+    pub(crate) singles: u8,
+}
+
+impl<const PEERS: usize> Frame<PEERS> {
+    /// Whether a transmission of it may have reached a receiver, as a
+    /// single or in an aggregate.
+    pub(crate) const fn reached_air(&self) -> bool {
+        self.attempts != 0 || self.singles != 0
+    }
 }
 
 impl<const PEERS: usize> Default for Frame<PEERS> {
@@ -133,6 +148,7 @@ impl<const PEERS: usize> Default for Frame<PEERS> {
             psdu: 0,
             admitted: Instant::EPOCH,
             attempts: 0,
+            singles: 0,
         }
     }
 }
@@ -170,6 +186,21 @@ const fn reached<B, D>(outcome: &AggregateOutcome<B, D>) -> bool {
     )
 }
 
+/// Whether a single's end may have reached a receiver: its MPDU went on
+/// the air, or whether it went is not known.
+const fn single_reached<A, D>(outcome: &SingleOutcome<A, D>) -> bool {
+    matches!(
+        outcome,
+        TxOutcome::Ended(
+            SingleEnd::Delivered { .. }
+                | SingleEnd::AckTimeout(_)
+                | SingleEnd::CtsTimeout(Some(_))
+                | SingleEnd::ContentionLimit(Some(_))
+                | SingleEnd::AirDenied { air: Some(_), .. }
+        ) | TxOutcome::Indeterminate(_)
+    )
+}
+
 /// The rate an aggregate's last transmission went at.
 const fn aggregate_rate<B, D>(outcome: &AggregateOutcome<B, D>) -> Option<PhyRate> {
     match outcome {
@@ -191,44 +222,53 @@ const fn aggregate_rate<B, D>(outcome: &AggregateOutcome<B, D>) -> Option<PhyRat
     }
 }
 
-/// What a single MPDU's miss lost it to.
-pub(crate) const fn single_loss<A, D>(outcome: &SingleOutcome<A, D>) -> DataLoss {
-    match outcome {
-        TxOutcome::Indeterminate(_) => DataLoss::Indeterminate,
-        TxOutcome::Ended(SingleEnd::ContentionLimit(_)) => DataLoss::ContentionLimited,
-        TxOutcome::Expired { .. } => DataLoss::Expired,
-        TxOutcome::Withdrawn(_) => DataLoss::LeftBehind,
-        TxOutcome::Ended(
-            SingleEnd::Delivered { .. }
-            | SingleEnd::AckTimeout(_)
-            | SingleEnd::CtsTimeout(_)
-            | SingleEnd::AirDenied { .. },
-        ) => DataLoss::RetryLimit,
-    }
+/// Whether `record`'s MSDU outlived its access category's lifetime in
+/// `edca` at `now`: dot11EDCATableMSDULifetime (IEEE Std 802.11-2020,
+/// Annex C), the time after the MSDU's initial transmission after which no
+/// further attempt is made. Its age counts from its admission, which its
+/// initial transmission follows.
+pub(crate) fn expired<const PEERS: usize>(
+    record: &Frame<PEERS>,
+    now: Instant,
+    edca: EdcaParameterSet,
+) -> bool {
+    let lifetime = edca
+        .access_category(record.tid.access_category())
+        .msdu_lifetime;
+    now.checked_duration_since(record.admitted)
+        .is_some_and(|age| age >= lifetime)
 }
 
 /// When a chain's end is settled.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Settling {
     /// While the data runs, at `now`: its frames' fates as the end tells
-    /// them, a missed aggregate's frame retried as `retry` says.
+    /// them, a missed aggregate's frame retried as `retry` says, every
+    /// frame kept until its access category's MSDU lifetime in `edca`.
     Running {
         now: Instant,
         retry: Option<AggregateRetry>,
+        edca: EdcaParameterSet,
     },
     /// At the radio's stop, which ended every chain on the air: each of
     /// its frames is lost with its fate unknown, and leaves.
     Resting,
+    /// While the data runs with no link: every frame is of an ended link,
+    /// and leaves as one, neither retrying nor moving a window.
+    Unlinked,
 }
 
 /// A chain's end as both forms settle it: its frames' fates, asked frame
 /// by frame by the port ([`Settlement`]), told to the events, and the
 /// tally the engine charges and teaches after.
-pub(crate) struct ChainEnd<'a, 'id, Caps, E, C, K, B, D, const PEERS: usize> {
+pub(crate) struct ChainEnd<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize> {
     sent: SentPlans<'id, Caps, K, B, D>,
     settling: Settling,
     /// Whether a record is of a link that still holds.
     current: C,
+    /// The transmissions a single's retry plan makes now; `None` while
+    /// the policy gives the frame no plan.
+    budget: T,
     events: &'a mut E,
     tally: Tally<PEERS>,
 }
@@ -339,32 +379,36 @@ impl<const PEERS: usize> Seen<PEERS> {
     }
 }
 
-impl<'a, 'id, Caps, E, C, K, B, D, const PEERS: usize>
-    ChainEnd<'a, 'id, Caps, E, C, K, B, D, PEERS>
+impl<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize>
+    ChainEnd<'a, 'id, Caps, E, C, T, K, B, D, PEERS>
 {
     /// The end of `sent`, settled as `settling` says: `current` tells a
-    /// record of a link that still holds.
+    /// record of a link that still holds, `budget` the transmissions of a
+    /// single's plan.
     pub(crate) fn new(
         sent: SentPlans<'id, Caps, K, B, D>,
         settling: Settling,
         current: C,
+        budget: T,
         events: &'a mut E,
     ) -> Self {
         Self {
             sent,
             settling,
             current,
+            budget,
             events,
             tally: Tally::default(),
         }
     }
 }
 
-impl<Caps, E, C, K, B, D, const PEERS: usize> Settlement<Frame<PEERS>>
-    for ChainEnd<'_, '_, Caps, E, C, K, B, D, PEERS>
+impl<Caps, E, C, T, K, B, D, const PEERS: usize> Settlement<Frame<PEERS>>
+    for ChainEnd<'_, '_, Caps, E, C, T, K, B, D, PEERS>
 where
     E: EventSink<DataEvent>,
     C: Fn(&Frame<PEERS>) -> bool,
+    T: FnMut(&Frame<PEERS>) -> Option<u16>,
 {
     fn frame(&mut self, record: &mut Frame<PEERS>) -> Delivery {
         let tally = &mut self.tally;
@@ -373,12 +417,16 @@ where
         tally.seen = tally.seen.counted((record.peer, record.tid));
         tally.psdu = tally.psdu.saturating_add(u32::from(record.psdu));
         tally.octets = tally.octets.saturating_add(subframe(record.psdu));
-        let (now, retry) = match self.settling {
-            Settling::Running { now, retry } => (now, retry),
+        let (now, retry, edca) = match self.settling {
+            Settling::Running { now, retry, edca } => (now, retry, edca),
             Settling::Resting => {
                 // The stop ended the chain on the air: what came of it is
                 // not known.
                 report(self.events, || DataEvent::DataLost(DataLoss::Indeterminate));
+                return Delivery::Leaves;
+            }
+            Settling::Unlinked => {
+                tally.chain_link = ChainLink::Ended;
                 return Delivery::Leaves;
             }
         };
@@ -387,19 +435,15 @@ where
             tally.chain_link = ChainLink::Ended;
             return Delivery::Leaves;
         }
-        match &self.sent {
+        // A frame goes once a publication: its count of the publication's
+        // kind counts those that may have reached a receiver, this one
+        // included.
+        let delivered = match &self.sent {
             Sent::Single { outcome, .. } => {
-                if matches!(outcome, TxOutcome::Ended(SingleEnd::Delivered { .. })) {
-                    tally.delivered = tally.delivered.saturating_add(1);
-                } else {
-                    report(self.events, || DataEvent::DataLost(single_loss(outcome)));
-                    tally.dropped = tally.dropped.saturating_add(1);
-                }
-                if record.attempts != 0 {
-                    tally.transmission = Transmission::Retried;
-                }
-                tally.seen = tally.seen.left(record.sequence);
-                Delivery::Leaves
+                record.singles = record
+                    .singles
+                    .saturating_add(u8::from(single_reached(outcome)));
+                outcome.is_delivered()
             }
             Sent::Aggregate {
                 outcome,
@@ -407,53 +451,70 @@ where
                 ..
             } => {
                 record.attempts = record.attempts.saturating_add(u8::from(reached(outcome)));
-                if record.attempts != 1 {
-                    tally.transmission = Transmission::Retried;
-                }
-                if acknowledged.contains(position) {
-                    tally.delivered = tally.delivered.saturating_add(1);
-                    tally.seen = tally.seen.left(record.sequence);
-                    return Delivery::Leaves;
-                }
-                tally.missed = tally.missed.union(only(position));
-                let loss = if matches!(outcome, TxOutcome::Indeterminate(_)) {
-                    Some(DataLoss::Indeterminate)
-                } else if retry.is_some_and(|retry| {
-                    // The MSDU's lifetime, dot11MaxTransmitMSDULifetime
-                    // (IEEE Std 802.11-2020, Annex C): the time after the
-                    // MSDU's initial transmission after which no further
-                    // attempt is made. Its age counts from its admission,
-                    // which its initial transmission follows.
-                    now.checked_duration_since(record.admitted)
-                        .is_some_and(|age| age >= retry.lifetime)
-                }) {
-                    Some(DataLoss::Expired)
-                } else if retry.is_none_or(|retry| record.attempts >= retry.attempts) {
-                    Some(DataLoss::RetryLimit)
-                } else {
-                    None
-                };
-                match loss {
-                    Some(loss) => {
-                        report(self.events, || DataEvent::DataLost(loss));
-                        tally.dropped = tally.dropped.saturating_add(1);
-                        tally.seen = tally.seen.left(record.sequence);
-                        Delivery::Leaves
-                    }
-                    None => {
-                        tally.kept = tally.kept.saturating_add(1);
-                        tally.seen = tally.seen.kept(record.sequence);
-                        Delivery::Kept
-                    }
-                }
+                acknowledged.contains(position)
+            }
+        };
+        if record.attempts.saturating_add(record.singles) > 1 {
+            tally.transmission = Transmission::Retried;
+        }
+        if delivered {
+            tally.delivered = tally.delivered.saturating_add(1);
+            tally.seen = tally.seen.left(record.sequence);
+            return Delivery::Leaves;
+        }
+        tally.missed = tally.missed.union(only(position));
+        let loss = match &self.sent {
+            Sent::Single {
+                outcome: TxOutcome::Indeterminate(_),
+                ..
+            }
+            | Sent::Aggregate {
+                outcome: TxOutcome::Indeterminate(_),
+                ..
+            } => Some(DataLoss::Indeterminate),
+            Sent::Single {
+                outcome: TxOutcome::Withdrawn(_),
+                ..
+            } => Some(DataLoss::LeftBehind),
+            Sent::Single {
+                outcome: TxOutcome::Expired { .. },
+                ..
+            } => Some(DataLoss::Expired),
+            _ if expired(record, now, edca) => Some(DataLoss::Expired),
+            // A single's plan: its transmissions ran out. A frame the
+            // policy gives no plan now stays; its lifetime or its link's
+            // end takes it.
+            Sent::Single { .. } => (self.budget)(record)
+                .filter(|&transmissions| u16::from(record.singles) >= transmissions)
+                .map(|_| DataLoss::RetryLimit),
+            Sent::Aggregate { .. } => retry
+                .is_none_or(|retry| record.attempts >= retry.attempts)
+                .then_some(DataLoss::RetryLimit),
+        };
+        match loss {
+            Some(loss) => {
+                report(self.events, || DataEvent::DataLost(loss));
+                tally.dropped = tally.dropped.saturating_add(1);
+                tally.seen = tally.seen.left(record.sequence);
+                Delivery::Leaves
+            }
+            None => {
+                tally.kept = tally.kept.saturating_add(1);
+                tally.seen = tally.seen.kept(record.sequence);
+                Delivery::Kept
             }
         }
     }
 
-    fn retry(&mut self, _record: &Frame<PEERS>, mpdu: &mut [u8]) {
-        // The MPDU the book lends holds its two Frame Control octets, which
-        // a kept frame's retry marks; a shorter one keeps what it holds.
-        if let Some(field) = mpdu.first_chunk_mut::<2>() {
+    fn retry(&mut self, record: &Frame<PEERS>, mpdu: &mut [u8]) {
+        // A transmission of the frame went without its ACK: its next send
+        // is a retransmission (IEEE Std 802.11-2020, 9.2.4.1.6). A frame
+        // whose MPDU never reached the air (a CTS timeout before it) goes
+        // as it was. The MPDU the book lends holds its two Frame Control
+        // octets; a shorter one keeps what it holds.
+        if record.reached_air()
+            && let Some(field) = mpdu.first_chunk_mut::<2>()
+        {
             set_retry_bit(field);
         }
     }
@@ -481,7 +542,7 @@ pub(crate) struct Ended<K, B, D, const PEERS: usize> {
     pub window_to: Option<SequenceNumber>,
 }
 
-impl<Caps, E, C, K, B, D, const PEERS: usize> ChainEnd<'_, '_, Caps, E, C, K, B, D, PEERS>
+impl<Caps, E, C, T, K, B, D, const PEERS: usize> ChainEnd<'_, '_, Caps, E, C, T, K, B, D, PEERS>
 where
     E: EventSink<DataEvent>,
     K: Copy,
@@ -541,11 +602,14 @@ pub(crate) type SentPlans<'id, Caps, K, B, D> =
 
 /// Settle the first chain the port ended, as `settling` says: its tally;
 /// `None` while no chain ended. `current` tells a record of a link that
-/// still holds.
+/// still holds; `budget` the transmissions a single's retry plan makes, as
+/// the policy gives it now (the plan is asked at each publication, and its
+/// end at the settlement, so both read the plan as it is then).
 pub(crate) fn settle_one<
     'id,
     P,
     C,
+    T,
     E,
     const PEERS: usize,
     const BYTES: usize,
@@ -554,6 +618,7 @@ pub(crate) fn settle_one<
     port: &mut P,
     settling: Settling,
     current: &C,
+    budget: T,
     events: &mut E,
 ) -> Option<Ended<P::Ack, P::BlockAck, P::Denial, PEERS>>
 where
@@ -562,11 +627,12 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
     C: Fn(&Frame<PEERS>) -> bool,
+    T: FnMut(&Frame<PEERS>) -> Option<u16>,
     E: EventSink<DataEvent>,
 {
     port.settle(
         |_category, sent: SentOf<P, SinglePlan<'id, P::Caps>, AggregatePlan<'id, P::Caps>>| {
-            ChainEnd::new(sent, settling, current, events)
+            ChainEnd::new(sent, settling, current, budget, events)
         },
     )
     .map(ChainEnd::ended)

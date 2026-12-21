@@ -12,8 +12,8 @@
 //! reached, the cost is unknown, never zero.
 
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateEnd, AggregateOutcome, Air, PhyRate, PortRate, RetryPlan, SingleEnd, SingleOutcome,
-    TxEstimate, TxOutcome,
+    AggregateEnd, AggregateOutcome, Air, PhyRate, PortRate, SingleEnd, SingleOutcome, TxEstimate,
+    TxOutcome, TxStage,
 };
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 
@@ -92,10 +92,10 @@ const fn estimate(micros: Option<u32>) -> TxEstimate {
     }
 }
 
-/// What a single's attempt of `psdu_octets` cost, by `plan` and its
-/// outcome: its transmissions each at its stage's rate, each with its Ack.
+/// What a single's publication of `psdu_octets` cost, by its `stage` and
+/// its outcome: its transmissions at the stage's rate, each with its Ack.
 pub fn single_cost<K, A, D>(
-    plan: &RetryPlan<PortRate<'_, K>>,
+    stage: &TxStage<PortRate<'_, K>>,
     psdu_octets: u32,
     outcome: &SingleOutcome<A, D>,
 ) -> TxEstimate {
@@ -116,18 +116,16 @@ pub fn single_cost<K, A, D>(
         | TxOutcome::Withdrawn(_) => return TxEstimate::NONE,
         TxOutcome::Indeterminate(_) => return TxEstimate::Unknown,
     };
-    let rates = plan.stages().flat_map(|stage| {
-        core::iter::repeat_n(stage.rate.get(), usize::from(stage.transmissions.get()))
-    });
-    rates
-        .take(usize::from(air.transmissions.get()))
-        .fold(TxEstimate::NONE, |cost, rate| {
+    core::iter::repeat_n(stage.rate.get(), usize::from(air.transmissions.get())).fold(
+        TxEstimate::NONE,
+        |cost, rate| {
             cost.add(estimate(transmission_micros(
                 rate,
                 psdu_octets,
                 Response::Ack,
             )))
-        })
+        },
+    )
 }
 
 /// What an aggregate's attempt of `psdu_octets` cost, by its outcome: its

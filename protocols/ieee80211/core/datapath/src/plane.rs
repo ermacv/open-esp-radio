@@ -27,16 +27,21 @@
 //!
 //! [`DataPlane::publish`] asks the port to publish each access category's
 //! list: the head's record names the PPDU, an A-MPDU under its TID's
-//! agreement when the record after it joins, else a single MPDU with its
-//! own retry plan; each next record joins while it is of the head's TID
-//! and link, inside the window and within the bound. A head of an ended
-//! link is withdrawn, left behind. [`DataPlane::completed`] settles the
-//! first chain that ended: a frame acknowledged is delivered; a missing
-//! one is dropped once its MSDU's lifetime or the policy's attempts ran
-//! out, and kept where it lies otherwise, marked Retry, with the same
-//! sequence and packet numbers. A frame dropped under an agreement moves
-//! the TID's window, and the recipient's is owed a BlockAckReq
-//! ([`Settled::bar`]). The end also teaches the rate selection
+//! agreement when the record after it joins, else one transmission of a
+//! single MPDU at the stage of its plan that its single transmissions
+//! pick; each next record joins while it is of the head's TID and link,
+//! inside the window and within the bound. A head of an ended link is
+//! withdrawn, left behind; a head whose MSDU outlived its access
+//! category's lifetime is withdrawn expired. [`DataPlane::completed`]
+//! settles the first chain that ended: a frame acknowledged is delivered;
+//! a missing one is dropped once its MSDU's lifetime ran out, or its
+//! aggregates the agreement's attempts, or its single transmissions its
+//! plan's, and kept where it lies otherwise, with the same sequence and
+//! packet numbers, marked Retry once a transmission of it reached the
+//! air. A frame dropped under an agreement, at its settlement or
+//! withdrawn at a publication, moves the TID's window, and the recipient's
+//! is owed a BlockAckReq, which the window holds ([`DataPlane::bar_owed`]).
+//! The end also teaches the rate selection
 //! ([`RateLesson`]) and charges what it cost ([`crate::cost`]).
 //!
 //! The plane reads no clock: every instant is the caller's.
@@ -46,8 +51,8 @@ use crate::engine::ACCESS_POINT;
 use crate::events::DataEvent;
 use crate::numbers::{TxKey, TxNumbers};
 use crate::record::{
-    AggregatePlan, Ended, EngineTx, Frame, LinkSerial, Settling, SinglePlan, settle_one, subframe,
-    withdraw_named,
+    AggregatePlan, Ended, EngineTx, Frame, LinkSerial, Settling, SinglePlan, expired, settle_one,
+    subframe, withdraw_named,
 };
 use core::marker::PhantomData;
 use oer_portable_bounded::Length;
@@ -55,9 +60,9 @@ use oer_portable_events::EventSink;
 use oer_portable_time::Instant;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateOutcome, AggregatePpdu, AmpduRate, GateOpen, Joins, MpduLength, NoBuffer, PhyRate,
-    PortRate, Ppdu, Publish, Published, RetryPlan, RxMetadata, SingleEnd, SingleOutcome,
-    SingleResponse, Station, TxOutcome,
+    AggregateOutcome, AggregatePpdu, AmpduRate, EdcaParameterSet, GateOpen, Joins, MpduLength,
+    NoBuffer, PhyRate, PortRate, Ppdu, Publish, Published, RetryPlan, RxMetadata, SingleEnd,
+    SingleOutcome, SingleResponse, Station, TxOutcome,
 };
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
 use oer_protocols_ieee80211_core_upper_mac::{
@@ -91,16 +96,43 @@ pub struct HtLimits {
 }
 
 /// A TID's operational transmit Block Ack window: the oldest sequence
-/// number it has not settled and its size, 1 to 64.
+/// number it has not settled, its size, 1 to 64, and whether its
+/// recipient is owed a BlockAckReq to its head.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TxWindow {
     /// The window's head.
     pub head: SequenceNumber,
     /// The window's size.
     pub size: u16,
+    /// Whether the recipient's window lags this one.
+    request: BlockAckReq,
+}
+
+/// Whether a transmit window's recipient is owed a BlockAckReq.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum BlockAckReq {
+    /// The recipient moves with the window: its BlockAcks and the
+    /// BlockAckReqs sent moved it.
+    Settled,
+    /// The window passed a frame dropped under the agreement: the
+    /// recipient waits for it until a BlockAckReq to the head moves it.
+    ///
+    /// SOURCE: IEEE Std 802.11-2020, 10.25.6.4 (the originator sends a
+    /// BlockAckReq when it discards an MPDU of the agreement's window).
+    Owed,
 }
 
 impl TxWindow {
+    /// The window an agreement opens at `head`, `size` frames wide: its
+    /// recipient starts at the same head and is owed nothing.
+    pub const fn new(head: SequenceNumber, size: u16) -> Self {
+        Self {
+            head,
+            size,
+            request: BlockAckReq::Settled,
+        }
+    }
+
     /// Whether `sequence` lies beyond the window's end: after its head in
     /// modulo-4096 order, but not inside it. The originator sends no MPDU
     /// there until the window moves over the MPDUs before it.
@@ -166,9 +198,10 @@ impl Withdrawn {
 pub struct DataLink {
     /// The prefix of every data MPDU of the association.
     pub header: StaDataHeaderTemplate,
-    /// The access categories the link's EDCA parameters close.
-    pub admission: AcAdmission,
-    /// How long a frame a BlockAck missed is retried; `None` for a link
+    /// The link's EDCA set, the one the port's queues contend with: the
+    /// access categories it closes, and how long an MSDU of each lives.
+    pub edca: EdcaParameterSet,
+    /// How often a frame a BlockAck missed is retried; `None` for a link
     /// without transmit agreements, whose frames never aggregate.
     pub retry: Option<AggregateRetry>,
     /// The access point's A-MPDU limits; `None` for a non-HT access point.
@@ -281,8 +314,9 @@ impl PpduPlan {
 }
 
 /// The rates of the plane's publications, asked by the kind the plane
-/// planned: a single MPDU's plan, or an aggregate's rate with its plan of a
-/// prefix of one frame. Each answers its own kind, so no answer is of a
+/// planned: a single MPDU's retry plan, whose stage the frame's single
+/// transmissions pick, asked at each publication and settlement, or an
+/// aggregate's rate. Each answers its own kind, so no answer is of a
 /// kind the plane did not ask; `None` when the policy gives none now, and
 /// the list waits.
 pub trait PlanRates<'id, K> {
@@ -296,8 +330,6 @@ pub trait PlanRates<'id, K> {
 pub struct AggregateRates<'id, K> {
     /// The aggregate's rate.
     pub rate: AmpduRate<'id, K>,
-    /// The plan of a prefix of one frame.
-    pub alone: RetryPlan<PortRate<'id, K>>,
 }
 
 /// What one arena's end teaches the rate selection, in the outcome form it
@@ -378,15 +410,6 @@ fn single_with<A, E, D>(
         TxOutcome::Withdrawn(cause) => TxOutcome::Withdrawn(cause),
         TxOutcome::Indeterminate(cause) => TxOutcome::Indeterminate(cause),
     })
-}
-
-/// What one chain's end settled, for the engine: its tally, and the
-/// BlockAckReq owed when a frame was dropped under the TID's agreement,
-/// whose window moved to this head.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Settled<A, B, D> {
-    pub ended: Ended<A, B, D, 1>,
-    pub bar: Option<(WmmUserPriority, SequenceNumber)>,
 }
 
 /// Whether a publication sent a chain.
@@ -494,7 +517,7 @@ impl DataPlane {
     pub fn tid(&self, priority: WmmUserPriority) -> Option<WmmUserPriority> {
         let link = self.current()?;
         if link.header.peer_qos() == PeerQos::Qos {
-            link.admission.admitted_user_priority(priority)
+            AcAdmission::from_edca(link.edca.wmm()).admitted_user_priority(priority)
         } else {
             Some(WmmUserPriority::UP0)
         }
@@ -503,6 +526,22 @@ impl DataPlane {
     /// The operational window of `tid`.
     pub fn window(&self, tid: WmmUserPriority) -> Option<TxWindow> {
         *tid.select(&self.current()?.windows)
+    }
+
+    /// The head of `tid`'s window, when its recipient is owed a
+    /// BlockAckReq to it.
+    pub fn bar_owed(&self, tid: WmmUserPriority) -> Option<SequenceNumber> {
+        self.window(tid)
+            .filter(|window| window.request == BlockAckReq::Owed)
+            .map(|window| window.head)
+    }
+
+    /// The BlockAckReq owed `tid`'s recipient went, to the window's head:
+    /// it is owed no more.
+    pub fn bar_sent(&mut self, tid: WmmUserPriority) {
+        if let Some(window) = self.window_mut(tid) {
+            window.request = BlockAckReq::Settled;
+        }
     }
 
     /// The link is the plane's: it starts without an aggregate rate
@@ -565,7 +604,7 @@ impl DataPlane {
                     if !self.holds(&record) {
                         return;
                     }
-                    if record.attempts == 0 {
+                    if !record.reached_air() {
                         let run = record.tid.select_mut(&mut unsent);
                         *run = Some(Withdrawn::widen(*run, record.sequence));
                     } else {
@@ -587,11 +626,13 @@ impl DataPlane {
         *tid.select_mut(&mut self.next) = Some(next);
     }
 
-    /// Move `tid`'s window to its next number, the port holding nothing of
-    /// it: the head a BlockAckReq names, when `tid` has a window.
-    pub fn rehead(&mut self, tid: WmmUserPriority) -> Option<SequenceNumber> {
-        let next = (*tid.select(&self.next))?;
-        self.advance(tid, next)
+    /// A frame of `tid` that was transmitted went home unsent again, the
+    /// port holding nothing of it: the window moves past it to the TID's
+    /// next number, and a BlockAckReq to that head is owed.
+    pub fn rehead(&mut self, tid: WmmUserPriority) {
+        if let Some(next) = *tid.select(&self.next) {
+            self.passed(tid, next);
+        }
     }
 
     /// The port's A-MPDU limits at the aggregate rate changed: every TID's
@@ -672,7 +713,7 @@ impl DataPlane {
         // The final priority names the frame's TID, its sequence space and
         // its access category; a non-QoS link has one queue, best effort.
         let tid = if header.peer_qos() == PeerQos::Qos {
-            match data.admission.admitted_user_priority(priority) {
+            match AcAdmission::from_edca(data.edca.wmm()).admitted_user_priority(priority) {
                 Some(tid) => tid,
                 None => return Intake::Refused(IntakeRefusal::NoAdmittedAccessCategory),
             }
@@ -737,6 +778,7 @@ impl DataPlane {
             psdu,
             admitted: now,
             attempts: 0,
+            singles: 0,
         };
         let laid = port.lay::<Station>(category, link, record, |buffer| {
             let mut front = [0_u8; FRONT];
@@ -763,13 +805,18 @@ impl DataPlane {
     }
 
     /// Publish each access category's list whose hardware queue is free, as
-    /// `rates` gives the plans their rates, behind the open gate: a head of
-    /// an ended link is withdrawn, left behind, and the list asked again.
-    /// Whether a chain went ([`Publishing`]).
+    /// `rates` gives the plans their rates, behind the open gate, at `now`:
+    /// a head of an ended link is withdrawn, left behind, a head whose MSDU
+    /// outlived its lifetime is withdrawn, expired, and the list asked
+    /// again; a head whose single plan is shorter now than its
+    /// transmissions is withdrawn at its retry limit. A withdrawn frame of a
+    /// TID with a window moves the window past it and owes the recipient a
+    /// BlockAckReq. Whether a chain went ([`Publishing`]).
     pub fn publish<'id, P, R, E, const BYTES: usize, const FRAMES: usize>(
-        &self,
+        &mut self,
         port: &mut P,
         _gate: &GateOpen<'id>,
+        now: Instant,
         rates: &mut R,
         events: &mut E,
     ) -> Publishing
@@ -781,11 +828,13 @@ impl DataPlane {
         let mut went = Publishing::Nothing;
         for category in WmmAccessCategory::ALL {
             // Longest run: the port's `FRAMES` buffers, a head of an ended
-            // link withdrawn each pass, and one pass that publishes.
+            // link or an expired one withdrawn each pass, and one pass that
+            // publishes.
             for _ in 0..=FRAMES {
                 let mut publication = Publication {
-                    plane: self,
+                    plane: &*self,
                     rates: &mut *rates,
+                    now,
                     head: Head::Asked,
                     brand: PhantomData,
                 };
@@ -797,16 +846,35 @@ impl DataPlane {
                     Published::Busy => break,
                     Published::Nothing => {}
                 }
-                if !matches!(publication.head, Head::EndedLink) {
-                    break;
-                }
+                let (loss, spent) = match publication.head {
+                    Head::EndedLink => (crate::events::DataLoss::LeftBehind, None),
+                    Head::Expired { tid, sequence } => {
+                        (crate::events::DataLoss::Expired, Some((tid, sequence)))
+                    }
+                    Head::RetryLimit { tid, sequence } => {
+                        (crate::events::DataLoss::RetryLimit, Some((tid, sequence)))
+                    }
+                    Head::Asked | Head::Joining(_) => break,
+                };
                 // The head is the oldest frame the book asks: it is taken
                 // at once.
-                match port.withdraw(category, |record| !self.holds(record)) {
+                let plane = &*self;
+                let gone = |record: &Frame<1>| {
+                    !plane.holds(record) || spent == Some((record.tid, record.sequence))
+                };
+                match port.withdraw(category, gone) {
                     oer_protocols_ieee80211_contracts_port::Withdrawn::Taken(_) => {
-                        oer_portable_events::report(events, || {
-                            DataEvent::DataLost(crate::events::DataLoss::LeftBehind)
-                        });
+                        oer_portable_events::report(events, || DataEvent::DataLost(loss));
+                        // The head is the oldest frame of its category, and
+                        // a TID's frames lie in one category in the order of
+                        // their numbers; no chain of the category is on the
+                        // air while it publishes. So every number of the TID
+                        // before the head's left the port settled: the
+                        // number after the head's is the oldest the window
+                        // can still wait for.
+                        if let Some((tid, sequence)) = spent {
+                            self.passed(tid, sequence.wrapping_add(1));
+                        }
                     }
                     oer_protocols_ieee80211_contracts_port::Withdrawn::None
                     | oer_protocols_ieee80211_contracts_port::Withdrawn::Busy => break,
@@ -817,46 +885,81 @@ impl DataPlane {
     }
 
     /// Settle the first chain the port ended, at `now`: its tally, its
-    /// window moved and the BlockAckReq owed. `None` while no chain ended.
-    pub(crate) fn completed<'id, P, E, const BYTES: usize, const FRAMES: usize>(
+    /// window moved, and a BlockAckReq owed when it dropped a frame under
+    /// the TID's agreement. `None` while no chain ended.
+    /// A kept single's end is the plan `rates` gives now: lost once its
+    /// attempts reach the plan's transmissions.
+    pub(crate) fn completed<'id, P, R, E, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         now: Instant,
+        rates: &mut R,
         events: &mut E,
-    ) -> Option<Settled<P::Ack, P::BlockAck, P::Denial>>
+    ) -> Option<Ended<P::Ack, P::BlockAck, P::Denial, 1>>
     where
         P: EngineTx<'id, 1, BYTES, FRAMES>,
         P::Ack: Copy,
         P::BlockAck: Copy,
         P::Denial: Copy,
+        R: PlanRates<'id, P::Caps>,
         E: EventSink<DataEvent>,
     {
-        let retry = self.current().and_then(|link| link.retry);
+        // With no link every record is an ended link's: it leaves before a
+        // lifetime or a budget would be read.
+        let settling = self
+            .current()
+            .map_or(Settling::Unlinked, |link| Settling::Running {
+                now,
+                retry: link.retry,
+                edca: link.edca,
+            });
+        let budget = |record: &Frame<1>| {
+            rates
+                .single(PpduPlan {
+                    tid: record.tid,
+                    kind: PpduKind::Single,
+                })
+                .map(|plan| plan.transmissions())
+        };
         let ended = settle_one(
             port,
-            Settling::Running { now, retry },
+            settling,
             &|record: &Frame<1>| self.holds(record),
+            budget,
             events,
         )?;
-        let bar = match (ended.of, ended.window_to) {
-            (Some((_, tid)), Some(head)) => self
-                .advance(tid, head)
-                .filter(|_| ended.dropped != 0)
-                .map(|head| (tid, head)),
-            _ => None,
-        };
-        Some(Settled { ended, bar })
+        if let (Some((_, tid)), Some(head)) = (ended.of, ended.window_to) {
+            if ended.dropped == 0 {
+                self.advance(tid, head);
+            } else {
+                self.passed(tid, head);
+            }
+        }
+        Some(ended)
     }
 
-    /// Move `tid`'s window to `head`, never back. Its head, when `tid` has
-    /// a window.
-    fn advance(&mut self, tid: WmmUserPriority, head: SequenceNumber) -> Option<SequenceNumber> {
-        let link = self.current_mut()?;
-        let window = tid.select_mut(&mut link.windows).as_mut()?;
+    /// `tid`'s window, when it has one.
+    fn window_mut(&mut self, tid: WmmUserPriority) -> Option<&mut TxWindow> {
+        tid.select_mut(&mut self.current_mut()?.windows).as_mut()
+    }
+
+    /// Move `tid`'s window to `head`, never back, when `tid` has a window.
+    fn advance(&mut self, tid: WmmUserPriority, head: SequenceNumber) -> Option<&mut TxWindow> {
+        let window = self.window_mut(tid)?;
         if window.head.precedes(head) {
             window.head = head;
         }
-        Some(window.head)
+        Some(window)
+    }
+
+    /// `tid`'s window passed a frame its agreement dropped (a settlement's
+    /// loss, a withdrawal at publication, a transmitted frame gone home at a
+    /// key change): it moves to `head`, never back, and its recipient is
+    /// owed a BlockAckReq to its head.
+    fn passed(&mut self, tid: WmmUserPriority, head: SequenceNumber) {
+        if let Some(window) = self.advance(tid, head) {
+            window.request = BlockAckReq::Owed;
+        }
     }
 }
 
@@ -875,7 +978,14 @@ pub(crate) fn rest_port<'id, P, E, const PEERS: usize, const BYTES: usize, const
     E: EventSink<DataEvent>,
 {
     for _ in WmmAccessCategory::ALL {
-        let ended = settle_one(port, Settling::Resting, &|_: &Frame<PEERS>| true, events);
+        // At rest every frame leaves: no plan is read.
+        let ended = settle_one(
+            port,
+            Settling::Resting,
+            &|_: &Frame<PEERS>| true,
+            |_: &Frame<PEERS>| None,
+            events,
+        );
         if ended.is_none() {
             break;
         }
@@ -892,6 +1002,18 @@ enum Head {
     Asked,
     /// The head is of an ended link: nothing goes, and it is withdrawn.
     EndedLink,
+    /// The head's MSDU outlived its lifetime: nothing goes, and it is
+    /// withdrawn.
+    Expired {
+        tid: WmmUserPriority,
+        sequence: SequenceNumber,
+    },
+    /// The head's single plan is shorter now than its single transmissions:
+    /// nothing goes, and it is withdrawn.
+    RetryLimit {
+        tid: WmmUserPriority,
+        sequence: SequenceNumber,
+    },
     /// The head began an aggregate, whose frames join it.
     Joining(Joining),
 }
@@ -901,6 +1023,7 @@ enum Head {
 struct Publication<'p, 'r, 'id, K, R> {
     plane: &'p DataPlane,
     rates: &'r mut R,
+    now: Instant,
     head: Head,
     brand: PhantomData<fn(&'id ()) -> K>,
 }
@@ -960,10 +1083,17 @@ where
             self.head = Head::EndedLink;
             return None;
         };
+        if expired(head, self.now, link.edca) {
+            self.head = Head::Expired {
+                tid: head.tid,
+                sequence: head.sequence,
+            };
+            return None;
+        }
         let tid = head.tid;
         // An aggregate under the TID's agreement on an HT link, when the
-        // record after the head joins it; a single MPDU otherwise, with its
-        // own retry plan.
+        // record after the head joins it; a single MPDU otherwise, at its
+        // plan's stage.
         let joining = (*tid.select(&self.plane.limits)).map(|limit| Joining {
             tid,
             link: head.link,
@@ -992,8 +1122,22 @@ where
                     tid,
                     kind: PpduKind::Single,
                 };
-                let single = self.rates.single(plan)?.with_protection(protect);
-                Some(Ppdu::Single(single))
+                // The plan is asked at each publication: the head's singles
+                // pick its stage of the plan as it is now. No plan sends
+                // nothing and the head waits; a plan shorter now than the
+                // head's single transmissions has spent them, and the head
+                // is withdrawn.
+                let Some(stage) = self.rates.single(plan)?.stage_at(head.singles) else {
+                    self.head = Head::RetryLimit {
+                        tid,
+                        sequence: head.sequence,
+                    };
+                    return None;
+                };
+                Some(Ppdu::Single(SinglePlan {
+                    protection: protect(&stage.rate),
+                    ..stage
+                }))
             }
             Some((joining, ht)) => {
                 let plan = PpduPlan {
@@ -1002,13 +1146,12 @@ where
                         spacing: ht.spacing,
                     },
                 };
-                let AggregateRates { rate, alone } = self.rates.aggregate(plan)?;
+                let AggregateRates { rate } = self.rates.aggregate(plan)?;
                 self.head = Head::Joining(joining);
                 Some(Ppdu::Aggregate(AggregatePpdu {
                     rate,
                     spacing: ht.spacing,
                     protection: policy.every_he_txop_protection(rate.rate().get()),
-                    alone: alone.with_protection(protect),
                 }))
             }
         }
@@ -1017,7 +1160,9 @@ where
     fn joins(&mut self, next: &Frame<1>) -> Joins {
         match &mut self.head {
             Head::Joining(joining) => joining.join(next),
-            Head::Asked | Head::EndedLink => Joins::No,
+            Head::Asked | Head::EndedLink | Head::Expired { .. } | Head::RetryLimit { .. } => {
+                Joins::No
+            }
         }
     }
 }

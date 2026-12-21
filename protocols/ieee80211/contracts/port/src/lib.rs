@@ -125,8 +125,8 @@ pub use rx::{
 pub use tx::{
     AckSnr, AggregateEnd, AggregateOutcome, Air, BlockAckReport, BlockAckSnr, IndeterminateCause,
     Protection, RETRY_STAGES, RateSample, RetryPlan, RetryStage, SingleEnd, SingleOutcome,
-    SingleResponse, SnrSample, TxBody, TxEstimate, TxOutcome, TxPower, TxResponse, TxStatus,
-    WithdrawCause,
+    SingleResponse, SnrSample, TxBody, TxEstimate, TxOutcome, TxPower, TxResponse, TxStage,
+    TxStatus, WithdrawCause,
 };
 pub use types::{ArbiterAuthority, ArbiterPool, GateClosed, GateIssuer, GateOpen, GatePool};
 

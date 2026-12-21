@@ -2,9 +2,9 @@
 
 use super::*;
 use crate::model::installed;
-use core::num::{NonZeroU8, NonZeroU16};
+use core::num::NonZeroU16;
 use oer_protocols_ieee80211_contracts_port::{
-    IndeterminateCause, Protection, RadioPort, RetryStage, SingleResponse,
+    IndeterminateCause, Protection, RadioPort, SingleResponse, TxStage,
 };
 
 /// TXTIME by hand, IEEE Std 802.11-2020 15.4.3 and 17.4.3: DSSS long
@@ -56,11 +56,10 @@ fn a_response_is_its_sifs_and_its_frame_at_the_declared_rate() {
 fn a_publication_costs_its_own_ppdu_and_response_only() {
     installed(|model| {
         let rate = model.port.rate(legacy(LegacyRate::Ofdm24M)).unwrap();
-        let plan = RetryPlan::new(RetryStage {
+        let plan = TxStage {
             rate,
-            transmissions: NonZeroU8::MIN,
             protection: Protection::None,
-        });
+        };
         let outcome: SingleOutcome<(), ()> = TxOutcome::Ended(SingleEnd::Delivered {
             air: air(1, rate.get()),
             response: SingleResponse::Ack(()),
@@ -82,11 +81,10 @@ fn a_publication_the_model_cannot_time_is_unknown() {
         // At 1 Mb/s a PSDU of `u32::MAX` octets leaves a `u32` of
         // microseconds.
         let slow = model.port.rate(legacy(LegacyRate::Dsss1M)).unwrap();
-        let plan = RetryPlan::new(RetryStage {
+        let plan = TxStage {
             rate: slow,
-            transmissions: NonZeroU8::MIN,
             protection: Protection::None,
-        });
+        };
         let outcome: SingleOutcome<(), ()> =
             TxOutcome::Ended(SingleEnd::AckTimeout(air(1, slow.get())));
         assert_eq!(single_cost(&plan, u32::MAX, &outcome), TxEstimate::Unknown);
@@ -96,51 +94,16 @@ fn a_publication_the_model_cannot_time_is_unknown() {
     });
 }
 
-/// A single MPDU's plan that falls back from 24 to 6 Mb/s: its attempt
-/// costs each transmission at the rate it went at, PPDU, SIFS and the Ack
-/// the model declares, summed; never the last rate times the count.
-#[test]
-fn a_single_arena_s_cost_sums_each_publication_at_its_own_rate() {
-    installed(|model| {
-        let fast = model.port.rate(legacy(LegacyRate::Ofdm24M)).unwrap();
-        let slow = model.port.rate(legacy(LegacyRate::Ofdm6M)).unwrap();
-        let plan = RetryPlan::new(RetryStage {
-            rate: fast,
-            transmissions: NonZeroU8::MIN,
-            protection: Protection::None,
-        })
-        .then(RetryStage {
-            rate: slow,
-            transmissions: NonZeroU8::MIN,
-            protection: Protection::None,
-        })
-        .unwrap_or_else(|_| panic!("two stages"));
-        let outcome: SingleOutcome<(), ()> = TxOutcome::Ended(SingleEnd::Delivered {
-            air: air(2, slow.get()),
-            response: SingleResponse::Ack(()),
-        });
-        let ack = 10 + ACK_AT_6M;
-        assert_eq!(
-            single_cost(&plan, PSDU, &outcome),
-            TxEstimate::Estimated(oer_portable_time::Duration::from_micros(u64::from(
-                ppdu(96) + ack + ppdu(24) + ack
-            )))
-        );
-    });
-}
-
-/// A transmission that never reached the air (a collision ended it before
-/// its PPDU) adds nothing, and what the attempt's earlier transmission cost
-/// stays: one PPDU, SIFS and Ack.
+/// A publication's cost is the transmissions its end reports at its
+/// stage's rate: one PPDU, SIFS and Ack.
 #[test]
 fn a_publication_that_never_reached_the_air_adds_no_cost_and_keeps_the_earlier() {
     installed(|model| {
         let rate = model.port.rate(legacy(LegacyRate::Ofdm24M)).unwrap();
-        let plan = RetryPlan::new(RetryStage {
+        let plan = TxStage {
             rate,
-            transmissions: NonZeroU8::new(2).unwrap(),
             protection: Protection::None,
-        });
+        };
         let outcome: SingleOutcome<(), ()> =
             TxOutcome::Ended(SingleEnd::ContentionLimit(Some(air(1, rate.get()))));
         assert_eq!(
@@ -158,11 +121,10 @@ fn a_publication_that_never_reached_the_air_adds_no_cost_and_keeps_the_earlier()
 fn an_aborted_publication_makes_its_attempt_s_cost_unknown() {
     installed(|model| {
         let rate = model.port.rate(legacy(LegacyRate::Ofdm24M)).unwrap();
-        let plan = RetryPlan::new(RetryStage {
+        let plan = TxStage {
             rate,
-            transmissions: NonZeroU8::MIN,
             protection: Protection::None,
-        });
+        };
         let aborted: SingleOutcome<(), ()> =
             TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout);
         assert_eq!(single_cost(&plan, PSDU, &aborted), TxEstimate::Unknown);
