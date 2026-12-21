@@ -2056,6 +2056,102 @@ fn an_access_points_head_whose_plan_shrank_is_withdrawn_at_its_retry_limit() {
     });
 }
 
+/// An access point's unanswered single goes again at the next stage of its
+/// plan: its single transmissions pick the stage, one a publication.
+#[test]
+fn an_access_points_second_transmission_takes_its_plan_s_second_stage() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        let fast = around.rates.plan.first().rate;
+        let slow = around
+            .port
+            .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
+            .unwrap();
+        around.rates.plan = once(fast)
+            .then(RetryStage {
+                rate: slow,
+                transmissions: NonZeroU8::MIN,
+                protection: Protection::None,
+            })
+            .ok()
+            .unwrap();
+        around.port.set_air(BEST_EFFORT, Air::Hold);
+        around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
+        let _ = engine.offered(&mut around.turn());
+        around.port.set_air(BEST_EFFORT, Air::NoAck);
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let rates: Vec<PhyRate> = around
+            .port
+            .published()
+            .iter()
+            .map(|publication| publication.rate)
+            .collect();
+        assert_eq!(rates, [fast.get(), slow.get()]);
+        // The second stage spent the plan: its miss drops the frame.
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        assert!(laid(&around).is_empty());
+        assert!(around.seen.0.contains(&Event::Lost(DataLoss::RetryLimit)));
+    });
+}
+
+/// An access point's head that outlived its MSDU lifetime while nothing
+/// was published is withdrawn expired at the next publication, without
+/// going again.
+#[test]
+fn an_access_points_expired_head_is_withdrawn_at_its_publication() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        let rate = around.rates.plan.first().rate;
+        around.rates.plan = RetryPlan::new(RetryStage {
+            rate,
+            transmissions: NonZeroU8::new(3).unwrap(),
+            protection: Protection::None,
+        });
+        around.port.set_air(BEST_EFFORT, Air::Hold);
+        around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
+        let _ = engine.offered(&mut around.turn());
+        // The gate closes while it is on the air; its miss is kept.
+        {
+            let mut data = ap_flowing(&mut *engine);
+            let GatePlace::Open(open) = data.gate() else {
+                panic!("the gate is open");
+            };
+            let _ = open.close(&mut around.turn());
+        }
+        around.port.set_air(BEST_EFFORT, Air::NoAck);
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let gate = around.told.gate.take().unwrap();
+        assert_eq!(laid(&around).len(), 1, "kept");
+        assert!(
+            !around
+                .seen
+                .0
+                .iter()
+                .any(|event| matches!(event, Event::Lost(_)))
+        );
+        // Its lifetime runs out while the gate is shut; the gate opens.
+        around.pass(AP_LIFETIME.as_micros());
+        {
+            let mut data = ap_flowing(&mut *engine);
+            let GatePlace::Shut(shut) = data.gate() else {
+                panic!("the gate is shut");
+            };
+            let _ = shut.open(gate, &mut around.turn());
+        }
+        assert_eq!(around.port.published().len(), 1, "nothing went again");
+        assert!(laid(&around).is_empty());
+        let lost: Vec<&Event> = around
+            .seen
+            .0
+            .iter()
+            .filter(|event| matches!(event, Event::Lost(_)))
+            .collect();
+        assert_eq!(lost, [&Event::Lost(DataLoss::Expired)]);
+    });
+}
+
 /// An access point's client's named TID is told its number once its single
 /// on the air ended, and its next data MPDU carries it.
 #[test]
