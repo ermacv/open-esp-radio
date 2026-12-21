@@ -5781,6 +5781,10 @@ const WIFI_DMA: &str = "transmit: the Wi-Fi DMA ownership out of the HAL, with i
 /// The receive ring's atoms over the arena: the HAL's custody
 /// of the walker's buffers, which the old receive machines give way to.
 const RX_RING_ATOMS: &str = "the port in the radio's task; receive: the receive ring's atoms over the arena; the old receive machines leave with the walker's registers";
+/// The transmit installation's atoms over its placed buffers (step 12),
+/// whose order is the S31 port's transmit device's.
+const TX_INSTALLATION_ATOMS: &str =
+    "step 12: the transmit installation's atoms; the S31 port's transmit device takes their order";
 /// The removal of the PHY's calibration machines and temperature resource.
 const PHY_DRIVER: &str = "the PHY under one owner: to the PHY driver, with the PHY's poison";
 
@@ -5793,6 +5797,11 @@ const PHY_DRIVER: &str = "the PHY under one owner: to the PHY driver, with the P
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/descriptor.rs", 361, WIFI_DMA),
     ("radio/ieee80211/dma/receive.rs", 831, RX_RING_ATOMS),
+    (
+        "radio/ieee80211/dma/transmit.rs",
+        257,
+        TX_INSTALLATION_ATOMS,
+    ),
     ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
     ("radio/ieee80211/dma/tx_storage.rs", 541, WIFI_DMA),
     ("radio/phy/i2c.rs", 206, PHY_DRIVER),
