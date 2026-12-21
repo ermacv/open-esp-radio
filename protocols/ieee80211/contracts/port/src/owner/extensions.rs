@@ -1,14 +1,13 @@
-//! The A-MPDU values of a station's data arenas.
+//! The A-MPDU values of a station's data.
 //!
-//! - [`AmpduRate`]: a rate the backend aggregates at, which a data arena's
-//!   A-MPDU publication takes
-//!   ([`ArenaFormat::Aggregate`](crate::arena::ArenaFormat::Aggregate)) and
-//!   only [`PortArena::ampdu_rate`](crate::PortArena::ampdu_rate) checks.
+//! - [`AmpduRate`]: a rate the backend aggregates at, which an A-MPDU
+//!   publication takes ([`AggregatePpdu`](crate::AggregatePpdu)) and only
+//!   [`RadioPort::ampdu_rate`](crate::RadioPort::ampdu_rate) checks.
 
 use super::PortRate;
 
 /// A rate the backend aggregates at, checked by
-/// [`PortArena::ampdu_rate`](crate::PortArena::ampdu_rate).
+/// [`RadioPort::ampdu_rate`](crate::RadioPort::ampdu_rate).
 #[derive(Debug)]
 pub struct AmpduRate<'p, K>(PortRate<'p, K>);
 impl<K> Copy for AmpduRate<'_, K> {}

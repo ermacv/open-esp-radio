@@ -94,13 +94,14 @@ It takes facts and returns actions for the port owner to execute.
 [`contracts/port`](contracts/port/README.md) holds only the peripheral boundary: lifecycle, VIF
 configuration, the monitor tap, operation ownership, capabilities, the
 backend's service description and normalized statuses. One submission is one
-hardware attempt; data goes through the data port's two data arenas
-(`arena`), which the port's owner alone fills. The backend draws EDCA contention below the port (the S31
+hardware attempt; data goes through the port's transmit side (`TxPort`),
+whose buffers and their book are the port's: the engine lays each frame
+by copy, publishes, settles and withdraws, and sees no buffer. The backend draws EDCA contention below the port (the S31
 MAC's `edca::contention`); an attempt carries no backoff. The port depends on
 no core. [`core/upper-mac`](core/upper-mac/README.md) owns the retry limits and the
 seam of retry rates, the reading of a BlockAck, protection and the BSS basic
 rates, management budgets and the association PHY mode. [`core/datapath`](core/datapath/README.md) holds the data plane over
-the port's two data arenas, the link's transmit numbers (`TxNumbers`) and the
+the port's transmit side, the link's transmit numbers (`TxNumbers`) and the
 MAC's transmit queues. The upper MAC's
 `block_ack/banks.rs` owns an association's receive agreements and reordering.
 Its `ccmp.rs` is the one owner of CCMP numbering: the receive replay frontier

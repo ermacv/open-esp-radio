@@ -1,12 +1,13 @@
-//! The data path (`design/port-contract-2026-11-16.md`, section 4):
-//! chains of frames filled and published once on a queue, commands, and
-//! the facts that wake their caller.
+//! The data path (`design/port-contract-2026-11-16.md`, section 4): the
+//! gate, a link's and the controller's commands, and the facts that wake
+//! their caller; the frames go through the transmit side
+//! ([`TxPort`](crate::TxPort)).
 //!
 //! No call returns an error. A call that needs a state is lent its right,
 //! each a value of at most two words branded with the installation, built
-//! by this crate alone and kept in its place: a queue's
-//! ([`QueuePlace`]), a slot's ([`KeyPlace`], [`GroupPlace`],
-//! [`AgreementPlace`], [`RulePlace`]) and the gate's ([`TransmitGate`]).
+//! by this crate alone and kept in its place: a slot's ([`KeyPlace`],
+//! [`GroupPlace`], [`AgreementPlace`], [`RulePlace`]) and the gate's
+//! ([`TransmitGate`]).
 
 use core::marker::PhantomData;
 use core::task::{Context, Poll};
@@ -100,7 +101,7 @@ impl Facts {
     }
 }
 
-/// The frames of an arena by their positions, the first frame at bit 0.
+/// The frames of a chain by their positions, the first frame at bit 0.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct FrameSet(u64);
 
@@ -300,7 +301,7 @@ pub enum ValueCommand<K> {
 }
 
 /// What receives what a port's service tells: the TBTT. Every chain's end
-/// is pulled, from its place ([`OneOnAir::ended`], [`LongOnAir::ended`]).
+/// is pulled ([`TxPort::settle`](crate::transmit::TxPort::settle)).
 pub trait PortSink {
     /// A TBTT of the station's schedule.
     fn tbtt(&mut self, event: TbttEvent);
