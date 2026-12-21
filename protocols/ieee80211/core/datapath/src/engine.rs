@@ -5,19 +5,20 @@
 //!
 //! **A state is a sum.** The engine is written where it lives, once, of
 //! its layout's rights (each form's `place`), and holds every place of the
-//! contract for the installation's life: the plane with its arenas or the
-//! access point's lanes, the gate's, the keys', the groups', the receive
-//! agreements' and the rule's places. The data's state is stopped, with
-//! the proof that its queues are closed, or flowing; a peer's entry is
+//! contract for the installation's life: the plane or the access point's
+//! lanes, the gate's, the keys', the groups', the receive
+//! agreements' and the rule's places. The data's state is stopped or
+//! flowing; a peer's entry is
 //! free, or linked with its link. Where a large value is built into a
 //! variant (a link at an association), the copy is marked at its site for
 //! the audit of copies and frames.
 //!
-//! The data's stop answers at once: the intake closes, the queues close in
-//! their places, each frame still on the air is reported lost with an
-//! outcome not known, and its memory stays counted in the port's chain for
-//! the radio's stop. At the radio's stop each place writes its rest in
-//! place ([`StoppedData::rest`]).
+//! The data's stop answers at once: the intake closes, every link ends,
+//! and what the port holds of an ended link on a free hardware queue is
+//! withdrawn. A chain still on the air stays the port's: the radio's stop
+//! ends it, and at the radio's stop the places rest in place
+//! ([`StoppedData::rest`]), each chain the stop ended settled, its frames
+//! lost with their fate unknown, and every frame left withdrawn.
 //!
 //! A controller lent the engine in its step reads a **view of a place** and
 //! acts on its variant: a transition is a method of the variant's handle,
@@ -48,24 +49,22 @@
 //! fill, publish, again while it moved something, within one budget; a
 //! budget that ran out with more to take owes a round), [`Engine::round`]
 //! and [`Engine::transmitted`] (each chain's end, pulled, its settlement,
-//! the other arena at once when the end allows it, the gate's closing and
-//! the key that waits, the intake). The pump makes the installation machine's
+//! the gate's closing and the key that waits, the intake). The pump makes the installation machine's
 //! `Rest` of the answer.
 //!
-//! An interface's data goes in one of two forms ([`Form`], D1 of the
-//! engine's contract): a station's in the port's two arenas ([`Arenas`],
-//! the [`DataPlane`]), an access point's as single MPDUs ([`Singles`]), a
-//! lane's at a time in its queue's chain of one, until its aggregation.
-//! Every frame goes by its memory's handle, its front written into the
-//! headroom, and its memory comes home at its settlement.
+//! An engine's data goes in one of two forms ([`Form`], D1 of the
+//! engine's contract): a station's under its agreements' aggregates
+//! ([`Aggregating`], the [`DataPlane`]), an access point's as single MPDUs
+//! ([`Singles`]). Either lays each MSDU by copy into the port's book
+//! ([`EnginePort`]), the network's memory going home at once, and names
+//! each publication from the records the port shows it.
 //!
-//! An engine has one interface (step 3 of the plan): its form takes the
-//! radio's rights and its interface's bundle (`Form::Rights`) and gives
-//! both back at the data's stop.
+//! An engine has one interface (step 3 of the plan): its form takes its
+//! interface's bundle (`Form::Rights`) for the installation's life.
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
-use oer_portable_bounded::Index;
+use oer_portable_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 
 use oer_portable_events::{EventSink, report};
@@ -73,14 +72,12 @@ use oer_portable_time::{Duration, Instant};
 #[cfg(test)]
 use oer_protocols_ieee80211_contracts_port::KeyIs;
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint as AccessPointRole, AgreementSlot, ByCategory, DataPlanePort, First, FreeQueue,
-    GateClosed, GateIs, GateNow, GateOpen, GroupPlace, GroupSlot, HEADROOM, HeaderLen,
-    Ieee80211Capabilities, InterfaceLayout, InterfaceRights, InterfaceRole, KeyNow,
-    KeyPlace as PortKeyPlace, LinkCommands, LongPlace, MpduLength, OneFrame, OnePpdu, PLACES,
-    PairwiseSlot, PortRate, PortSink, QueueIs, QueueNow, QueuePlaces, QueuesClosed, RadioLayout,
-    RadioPort, RadioRights, ReceiveOff, Received, RetryPlan, RulePlace, RxHeader, RxMetadata,
-    Second, Signal, SingleEnd, Station as StationRole, Stopped, TbttEvent, TransmitGate,
-    TransmitPort, TxFacts, TxOutcome, UnitHandle,
+    AccessPoint as AccessPointRole, AgreementSlot, GateClosed, GateIs, GateNow, GroupPlace,
+    GroupSlot, HardwareIs, Ieee80211Capabilities, InterfaceLayout, InterfaceRights, InterfaceRole,
+    Joins, KeyNow, KeyPlace as PortKeyPlace, LinkCommands, MpduLength, PLACES, PairwiseSlot,
+    PortRate, PortSink, Ppdu, Publish, Published, RadioLayout, ReceiveOff, Received, RetryPlan,
+    RulePlace, RxHeader, RxMetadata, Signal, Station as StationRole, Stopped, TbttEvent,
+    TransmitGate, TxFacts, TxTypes, UnitHandle, Withdrawn as PortWithdrawn,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_installation::Rest;
@@ -93,26 +90,28 @@ use oer_protocols_ieee80211_wire::data::{
     DataInterfaceRole, LLC_SNAP_HEADER_LEN, MsduHeader, PeerQos, plan_data_encapsulation,
 };
 use oer_protocols_ieee80211_wire::frame::{MacHeader, QosAckPolicy};
-use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::{LinkProtection, Spp};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
-use crate::cost::single_cost;
 use crate::events::{DataEvent, DataLoss};
 use crate::numbers::{LinkSpace, TxKey, TxNumbers};
 use crate::plane::{
-    AggregateRates, DataLink, DataPlane, Intake, IntakeRefusal, OutboundMsdu, PlanRates, PpduPlan,
-    RateLesson, TxWindow, Waits,
+    AggregateRates, DataLink, DataPlane, Intake, IntakeRefusal, Offered, PlanRates, PpduPlan,
+    Publishing, RateLesson, TxWindow, Waits, rest_port,
 };
 use crate::queues::{QueueId, TxQueues};
+pub use crate::record::{AggregatePlan, EnginePort, EngineTx, Frame, SinglePlan};
+use crate::record::{LinkSerial, Settling, settle_one, withdraw_named};
 
 /// The FCS every MPDU carries on the air (IEEE Std 802.11-2020, 9.2.4.8).
-const FCS_LEN: u32 = 4;
+const FCS_LEN: u16 = 4;
 
 /// The network's end of the data path, which the binding implements over
 /// the network's own interface. The network names no IEEE 802.11 type: the
-/// engine reads an MSDU's Ethernet frame in its memory, and hands it the
-/// Ethernet frames of received units. `M` is the network's handle of an
+/// engine reads an MSDU's Ethernet frame in its memory, copies it into the
+/// port's buffer and hands the memory back, and hands it the Ethernet
+/// frames of received units. `M` is the network's handle of an
 /// MSDU's memory, `L` a received unit the port lends.
 pub trait Network<M, L> {
     /// The next MSDU the network offers; `None` while it offers none.
@@ -127,6 +126,10 @@ pub trait Network<M, L> {
     /// The Ethernet frame of `memory`, `length` octets: its header, then its
     /// payload. Read for a copy.
     fn frame<'m>(&'m self, memory: &'m M, length: usize) -> &'m [u8];
+
+    /// The engine is done with `memory`: its MSDU was copied into the
+    /// port's buffer, refused, or lost to the data, as the events told.
+    fn home(&mut self, memory: M);
 
     /// What the network takes of received frames now. The value is read
     /// once a round and spent a delivery at a time; while the network holds
@@ -146,24 +149,24 @@ pub trait Network<M, L> {
 /// The rate policy the engine asks a publication's rates of and teaches
 /// each end. A generic parameter of its sections, so its set is closed.
 pub trait Rates<'id, K> {
-    /// The plan of a single MPDU of an arena's `plan` to `peer`; `None`
-    /// when the policy gives none now, and the arena waits.
-    fn arena_single<const PEERS: usize>(
+    /// The plan of a single MPDU of a publication's `plan` to `peer`;
+    /// `None` when the policy gives none now, and the list waits.
+    fn planned_single<const PEERS: usize>(
         &mut self,
         peer: Peer<PEERS>,
         plan: PpduPlan,
     ) -> Option<RetryPlan<PortRate<'id, K>>>;
 
-    /// The rates of an aggregate of an arena's `plan` to `peer`; `None`
-    /// when the policy gives none now, and the arena waits.
-    fn arena_aggregate<const PEERS: usize>(
+    /// The rates of an aggregate of a publication's `plan` to `peer`;
+    /// `None` when the policy gives none now, and the list waits.
+    fn planned_aggregate<const PEERS: usize>(
         &mut self,
         peer: Peer<PEERS>,
         plan: PpduPlan,
     ) -> Option<AggregateRates<'id, K>>;
 
     /// The retry plan of a single to `peer` of `tid`; `None` when the
-    /// policy gives none now, and the MSDU waits.
+    /// policy gives none now, and the frame waits in its list.
     fn single<const PEERS: usize>(
         &mut self,
         peer: Peer<PEERS>,
@@ -179,7 +182,7 @@ pub trait Rates<'id, K> {
     );
 }
 
-/// The rates of `peer`'s arenas, as the plane asks them.
+/// The rates of `peer`'s publications, as the plane asks them.
 struct PeerRates<'a, R, const PEERS: usize> {
     rates: &'a mut R,
     peer: Peer<PEERS>,
@@ -187,11 +190,11 @@ struct PeerRates<'a, R, const PEERS: usize> {
 
 impl<'id, K, R: Rates<'id, K>, const PEERS: usize> PlanRates<'id, K> for PeerRates<'_, R, PEERS> {
     fn single(&mut self, plan: PpduPlan) -> Option<RetryPlan<PortRate<'id, K>>> {
-        self.rates.arena_single(self.peer, plan)
+        self.rates.planned_single(self.peer, plan)
     }
 
     fn aggregate(&mut self, plan: PpduPlan) -> Option<AggregateRates<'id, K>> {
-        self.rates.arena_aggregate(self.peer, plan)
+        self.rates.planned_aggregate(self.peer, plan)
     }
 }
 
@@ -320,118 +323,70 @@ mod sealed {
 }
 
 /// The layout of a station alone: what a station's engine runs on.
-pub type StationLayout<const SLOTS: usize, const GROUPS: usize, const AGREEMENTS: usize> =
-    <Arenas as Form>::Layout<1, SLOTS, GROUPS, AGREEMENTS>;
-
-/// The long chains an engine's layout gives: the plane's two.
-pub type EngineLongs = (First, Second);
+pub type StationLayout<const GROUPS: usize, const AGREEMENTS: usize> =
+    <Aggregating as Form>::Layout<1, GROUPS, AGREEMENTS>;
 
 /// The layout of an access point of `PEERS` clients alone, a pairwise key
 /// place a client: what an access point's engine runs on.
-pub type AccessPointLayout<
-    const PEERS: usize,
-    const SLOTS: usize,
-    const GROUPS: usize,
-    const AGREEMENTS: usize,
-> = <Singles as Form>::Layout<PEERS, SLOTS, GROUPS, AGREEMENTS>;
+pub type AccessPointLayout<const PEERS: usize, const GROUPS: usize, const AGREEMENTS: usize> =
+    <Singles as Form>::Layout<PEERS, GROUPS, AGREEMENTS>;
 
 /// How an interface's data goes: a closed set, a form a role.
 pub trait Form: sealed::Sealed {
     /// The role of the interface whose data goes so.
     type Role: InterfaceRole;
-    /// The form's places of the radio, built once for the installation's
-    /// life.
-    type Places<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize>;
+    /// The form's transmit state, plain data, built once for the
+    /// installation's life.
+    type Places<const PEERS: usize>;
     /// What a linked peer's entry keeps of its link.
     type Entry<L, T>;
     /// The interface's pairwise key places as the form holds them, a place
     /// a peer, built once for the installation's life.
     type Keys<'id, T, const PEERS: usize>: KeyPlaces<'id>;
-    /// The rights of the form's layout, the radio's and its interface's
-    /// bundle of a pairwise place a peer, which the engine's places are
-    /// built of ([`Engine::place`]).
-    type Rights<
-        'id,
-        const PEERS: usize,
-        const SLOTS: usize,
-        const GROUPS: usize,
-        const AGREEMENTS: usize,
-    >;
+    /// The rights of the form's layout, its interface's bundle of a
+    /// pairwise place a peer, which the engine's places are built of
+    /// ([`Engine::place`]).
+    type Rights<'id, const PEERS: usize, const GROUPS: usize, const AGREEMENTS: usize>;
     /// The layout of an installation of this form's one interface.
-    type Layout<
-        const PEERS: usize,
-        const SLOTS: usize,
-        const GROUPS: usize,
-        const AGREEMENTS: usize,
-    >;
+    type Layout<const PEERS: usize, const GROUPS: usize, const AGREEMENTS: usize>;
 }
 
-/// A station's data, in the port's two arenas.
+/// A station's data, aggregated under its transmit agreements.
 #[derive(Debug)]
-pub struct Arenas;
+pub struct Aggregating;
 
-/// An access point's data, as single MPDUs by their memory's handle.
+/// An access point's data, as single MPDUs.
 #[derive(Debug)]
 pub struct Singles;
 
-impl sealed::Sealed for Arenas {}
+impl sealed::Sealed for Aggregating {}
 impl sealed::Sealed for Singles {}
 
-impl Form for Arenas {
+impl Form for Aggregating {
     type Role = StationRole;
-    type Places<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize> =
-        StationPlaces<'id, P, SLOTS>;
+    type Places<const PEERS: usize> = StationPlaces;
     type Entry<L, T> = StationEntry<L>;
     type Keys<'id, T, const PEERS: usize> = StationKey<'id, T>;
-    type Rights<
-        'id,
-        const PEERS: usize,
-        const SLOTS: usize,
-        const GROUPS: usize,
-        const AGREEMENTS: usize,
-    > = (
-        RadioRights<'id, EngineLongs, SLOTS>,
-        InterfaceRights<'id, StationRole, PEERS, GROUPS, AGREEMENTS>,
-    );
-    type Layout<
-        const PEERS: usize,
-        const SLOTS: usize,
-        const GROUPS: usize,
-        const AGREEMENTS: usize,
-    > = RadioLayout<EngineLongs, SLOTS, (InterfaceLayout<StationRole, PEERS, GROUPS, AGREEMENTS>,)>;
+    type Rights<'id, const PEERS: usize, const GROUPS: usize, const AGREEMENTS: usize> =
+        InterfaceRights<'id, StationRole, PEERS, GROUPS, AGREEMENTS>;
+    type Layout<const PEERS: usize, const GROUPS: usize, const AGREEMENTS: usize> =
+        RadioLayout<(InterfaceLayout<StationRole, PEERS, GROUPS, AGREEMENTS>,)>;
 }
 
 impl Form for Singles {
     type Role = AccessPointRole;
-    type Places<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize> =
-        ApPlaces<'id, P, PEERS, SLOTS>;
+    type Places<const PEERS: usize> = ApPlaces<PEERS>;
     type Entry<L, T> = ClientLink<L>;
     type Keys<'id, T, const PEERS: usize> = ApKeys<'id, PEERS>;
-    type Rights<
-        'id,
-        const PEERS: usize,
-        const SLOTS: usize,
-        const GROUPS: usize,
-        const AGREEMENTS: usize,
-    > = (
-        RadioRights<'id, EngineLongs, SLOTS>,
-        InterfaceRights<'id, AccessPointRole, PEERS, GROUPS, AGREEMENTS>,
-    );
-    type Layout<
-        const PEERS: usize,
-        const SLOTS: usize,
-        const GROUPS: usize,
-        const AGREEMENTS: usize,
-    > = RadioLayout<
-        EngineLongs,
-        SLOTS,
-        (InterfaceLayout<AccessPointRole, PEERS, GROUPS, AGREEMENTS>,),
-    >;
+    type Rights<'id, const PEERS: usize, const GROUPS: usize, const AGREEMENTS: usize> =
+        InterfaceRights<'id, AccessPointRole, PEERS, GROUPS, AGREEMENTS>;
+    type Layout<const PEERS: usize, const GROUPS: usize, const AGREEMENTS: usize> =
+        RadioLayout<(InterfaceLayout<AccessPointRole, PEERS, GROUPS, AGREEMENTS>,)>;
 }
 
 /// A station's link to its access point, as its controller links it: the
-/// plane's data state, the port's link its arenas open for, and the link's
-/// transmit numbers.
+/// plane's data state, the port's link its frames are laid for, and the
+/// link's transmit numbers.
 pub struct StationLink<L> {
     pub data: DataLink,
     pub port: L,
@@ -446,7 +401,7 @@ pub struct StationEntry<L> {
 }
 
 /// An access point's link to one client: its address, its own, whether it
-/// negotiated QoS, the port's link its chains open for and the link's
+/// negotiated QoS, the port's link its frames are laid for and the link's
 /// transmit numbers. Its data is open: protection comes with the access
 /// point's keys.
 pub struct ClientLink<L> {
@@ -457,36 +412,25 @@ pub struct ClientLink<L> {
     pub numbers: TxNumbers,
 }
 
-/// A station's places of the radio: the plane, built once with the two
-/// long chains and the four queues.
-pub struct StationPlaces<'id, P: TransmitPort<'id>, const SLOTS: usize> {
-    plane: DataPlane<'id, P, SLOTS>,
+/// A station's transmit state: the plane.
+pub struct StationPlaces {
+    plane: DataPlane,
 }
 
-/// An access point's places of the radio: a lane a transmit queue, by its
-/// category, and the long chains, which its data does not use until its
-/// aggregation.
-pub struct ApPlaces<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize> {
-    /// The queues' places, a lane each: closed while the data is stopped,
-    /// free, or its chain of one on the air with what the engine keeps of
-    /// its single.
-    lanes: QueuePlaces<'id, P, InFlight<'id, P::Caps, PEERS>>,
-    chains: (LongPlace<'id, First, SLOTS>, LongPlace<'id, Second, SLOTS>),
+/// An access point's transmit state: each client's link generation, which
+/// its frames' records carry, and the last generation given.
+pub struct ApPlaces<const PEERS: usize> {
+    generations: [LinkSerial; PEERS],
+    generation: LinkSerial,
 }
 
-/// What the engine keeps of a single in flight, for its end.
-struct InFlight<'id, K, const PEERS: usize> {
-    queue: QueueId<PEERS>,
-    plan: RetryPlan<PortRate<'id, K>>,
-    psdu: u32,
-}
-
-impl<K, const PEERS: usize> Clone for InFlight<'_, K, PEERS> {
-    fn clone(&self) -> Self {
-        *self
+impl<const PEERS: usize> ApPlaces<PEERS> {
+    /// `peer` is linked anew: its frames laid before are of an ended link.
+    fn link(&mut self, peer: Peer<PEERS>) {
+        self.generation = self.generation.next();
+        *peer.slot(&mut self.generations) = self.generation;
     }
 }
-impl<K, const PEERS: usize> Copy for InFlight<'_, K, PEERS> {}
 
 /// The station's pairwise key: the contract's place, which holds the
 /// link's transmit key of packet numbers `T` exactly while the port's key
@@ -668,10 +612,7 @@ pub struct EngineAgreements<'id, I, K>(PhantomData<(Brand<'id>, Of<I>, K)>);
 type Of<I> = fn() -> I;
 
 /// What a linked peer's entry of form `F` keeps of its link over port `P`.
-type EntryOf<'id, P, F, T> = <F as Form>::Entry<
-    <P as oer_protocols_ieee80211_contracts_port::TransmitPort<'id>>::Link<<F as Form>::Role>,
-    T,
->;
+type EntryOf<P, F, T> = <F as Form>::Entry<<P as TxTypes>::Link<<F as Form>::Role>, T>;
 
 /// The brand of one installation, invariant in `'id`.
 type Brand<'id> = fn(&'id ()) -> &'id ();
@@ -695,15 +636,14 @@ type Agreements<'id, I, K, const AGREEMENTS: usize, const WINDOW: usize> =
 struct Places<
     'id,
     F: Form,
-    P: TransmitPort<'id>,
+    P: oer_protocols_ieee80211_contracts_port::PortBase<'id>,
     T,
     const PEERS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
     const WINDOW: usize,
 > {
-    form: F::Places<'id, P, PEERS, SLOTS>,
+    form: F::Places<PEERS>,
     /// The gate the controller lends: shut, open or closing.
     gate: TransmitGate<'id>,
     /// The pairwise key places, with the write that waits for the air.
@@ -726,20 +666,19 @@ struct Places<
 impl<
     'id,
     F: Form,
-    P: TransmitPort<'id>,
+    P: oer_protocols_ieee80211_contracts_port::PortBase<'id>,
     T,
     const PEERS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
     const WINDOW: usize,
-> Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>
+> Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, WINDOW>
 {
     /// The places of the form's `form`, the pairwise key places `keys`,
     /// the group slots, the receive agreements' slots and the receive
     /// rule, the gate shut, the receive half under `policy`.
     fn new(
-        form: F::Places<'id, P, PEERS, SLOTS>,
+        form: F::Places<PEERS>,
         keys: F::Keys<'id, T, PEERS>,
         groups: [GroupSlot<'id, F::Role>; GROUPS],
         agreements: [AgreementSlot<'id, F::Role>; AGREEMENTS],
@@ -759,10 +698,10 @@ impl<
 }
 
 /// The data's state.
-enum Data<'id> {
-    /// The data is stopped: the queues' places are closed, as the proof
-    /// says, and nothing goes.
-    Stopped(QueuesClosed<'id>),
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Data {
+    /// The data is stopped: nothing is laid or published.
+    Stopped,
     /// The data flows.
     Flowing,
 }
@@ -853,23 +792,25 @@ pub struct ReceivePolicy {
     pub gap: Duration,
 }
 
-/// The engine of one interface: `PEERS` peers, a pool of `POOL` MSDUs, the
-/// radio's rights and its interface's of a layout of a pairwise key place a
-/// peer, `GROUPS` group key slots and `AGREEMENTS` receive agreements, long
-/// chains of `SLOTS`, and the
-/// receive window `WINDOW` (16 unless the composition names another, from 1
+/// The engine of one interface: `PEERS` peers, a pool of `POOL` MSDUs of
+/// the network's handles `M`, its interface's rights of a layout of a
+/// pairwise key place a peer, `GROUPS` group key slots and `AGREEMENTS`
+/// receive agreements, a port of `FRAMES` transmit buffers of `BYTES`
+/// octets, and the receive window `WINDOW` (16 unless the composition names another, from 1
 /// to the port's `rx_block_ack_max_window`; the reorder holds a window of
 /// frames, `WINDOW < STAGING`).
 pub struct Engine<
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
     T,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
 > {
     /// The MSDUs a section takes at most.
@@ -878,11 +819,11 @@ pub struct Engine<
     /// belong to.
     links: u8,
     /// The places, built once.
-    places: Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>,
-    data: Data<'id>,
+    places: Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, WINDOW>,
+    data: Data,
     /// Linked only while the data flows: a stop ends every link.
-    entries: [Entry<EntryOf<'id, P, F, T>>; PEERS],
-    queues: TxQueues<P::Memory, POOL, PEERS>,
+    entries: [Entry<EntryOf<P, F, T>>; PEERS],
+    queues: TxQueues<M, POOL, PEERS>,
     /// The relations were checked: no engine is built without them.
     _fits: EngineFits,
 }
@@ -899,69 +840,58 @@ pub struct Seal(());
 
 /// The form-specific half of the sections, which only the engine calls
 /// ([`Seal`]).
-pub trait Sections<'id, P: DataPlanePort<'id>, const PEERS: usize> {
-    /// The rights of the form's layout: the radio's and its interface's.
+pub trait Sections<
+    'id,
+    P: oer_protocols_ieee80211_contracts_port::DataPlanePort<'id>,
+    M,
+    const PEERS: usize,
+>
+{
+    /// The rights of the form's layout: its interface's.
     type Rights;
     /// The role of the engine's one interface.
     type Role: InterfaceRole;
     /// The link's transmit key.
     type Key;
 
-    /// The data flows: the form's closed queues' places, as the proof says,
-    /// take the idle rights of the port's opening.
-    fn open(&mut self, _seal: Seal, closed: QueuesClosed<'id>, idle: ByCategory<P::QueueIdle>);
-
-    /// The data's stop, at once: what the form holds unpublished goes home,
-    /// what it has on the air is lost to the data, told to `events`, and
-    /// each queue's right goes to the port's close; the queues' places are
-    /// closed, with the proof. It cannot refuse.
-    fn close<E: EventSink<DataEvent>>(
-        &mut self,
-        _seal: Seal,
-        port: &mut P,
-        events: &mut E,
-    ) -> (<P as RadioPort<'id>>::Closing, QueuesClosed<'id>);
-
-    /// The radio stopped: the form's places rest.
-    fn rest_form(&mut self, _seal: Seal, stopped: &Stopped<'id>);
+    /// The radio stopped: the form's places rest, each chain the stop
+    /// ended settled, its frames lost with their fate unknown, and every
+    /// frame left withdrawn, told to `events`.
+    fn rest_form<E: EventSink<DataEvent>>(&mut self, _seal: Seal, port: &mut P, events: &mut E);
 
     /// The queue an MSDU goes into, or why it is refused.
-    fn route<N: Network<P::Memory, P::Lent>>(
+    fn route<N: Network<M, P::Lent>>(
         &self,
         _seal: Seal,
         network: &N,
-        memory: &P::Memory,
+        memory: &M,
     ) -> Result<QueueId<PEERS>, IntakeRefusal>;
 
-    /// Take queued MSDUs into the form's places, counting each taken
-    /// against the budget in `taken`: the MSDUs that left their queues
-    /// (taken, sent or refused).
-    fn fill<
-        N: Network<P::Memory, P::Lent>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-    >(
+    /// Lay queued MSDUs into the port, counting each taken against the
+    /// budget in `taken`: the MSDUs that left their queues (laid or
+    /// refused).
+    fn fill<N: Network<M, P::Lent>, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C: Told<'id>>(
         &mut self,
         _seal: Seal,
         turn: &mut Turn<'_, P, N, R, E, C>,
         taken: &mut u8,
     ) -> u8;
 
-    /// Put the next arena on the air: the plan that went.
-    fn publish<N, R: Rates<'id, P::Caps>, E, C>(
+    /// Publish each access category's list whose hardware queue is free:
+    /// whether a chain went.
+    fn publish<N, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C>(
         &mut self,
         _seal: Seal,
         turn: &mut Turn<'_, P, N, R, E, C>,
-    ) -> Option<PpduPlan>;
+    ) -> Publishing;
 
     /// The queue the next MSDU would be taken from now.
     fn next_queue(&self, _seal: Seal) -> Option<QueueId<PEERS>>;
 
-    /// Read the end of the form's air and settle it, and serve the port's
-    /// transmit facts.
+    /// Settle every chain the port ended, and serve the port's transmit
+    /// facts.
     fn ended<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -978,11 +908,12 @@ pub trait Sections<'id, P: DataPlanePort<'id>, const PEERS: usize> {
     /// nothing waits.
     fn write_key(&mut self, _seal: Seal, port: &mut P) -> Option<KeyEnd>;
 
-    /// The link's transmit key changed: what the form holds unpublished,
-    /// written under the old one, goes home first.
+    /// The link's transmit key changed: what the port holds, written under
+    /// the old one, is withdrawn first.
     fn keyed<E: EventSink<DataEvent>>(&mut self, _seal: Seal, port: &mut P, events: &mut E);
 
-    /// End the link of `peer`: what the form holds of it goes home.
+    /// End the link of `peer`: what the port holds of it on a free
+    /// hardware queue is withdrawn.
     fn unlink_form<E: EventSink<DataEvent>>(
         &mut self,
         _seal: Seal,
@@ -991,10 +922,13 @@ pub trait Sections<'id, P: DataPlanePort<'id>, const PEERS: usize> {
         events: &mut E,
     );
 
+    /// `peer` is linked: the frames laid before are of an ended link.
+    fn link_form(&mut self, _seal: Seal, peer: Peer<PEERS>);
+
     /// One receive round over the port, the form's links naming a frame's
     /// peer, as `flow` says: a stopping round takes nothing and sends back
     /// what waits.
-    fn receive_round<N: Network<P::Memory, P::Lent>, R, E, C: Told<'id>>(
+    fn receive_round<N: Network<M, P::Lent>, R, E, C: Told<'id>>(
         &mut self,
         _seal: Seal,
         flow: Flow,
@@ -1004,7 +938,8 @@ pub trait Sections<'id, P: DataPlanePort<'id>, const PEERS: usize> {
     /// Take the next number of `peer`'s link's own space.
     fn own_number(&mut self, _seal: Seal, peer: Peer<PEERS>) -> Option<SequenceNumber>;
 
-    /// Name `tid` of `peer`'s link: its intake waits from now.
+    /// Name `tid` of `peer`'s link: its access category's intake waits from
+    /// now.
     ///
     /// # Errors
     ///
@@ -1016,42 +951,44 @@ pub trait Sections<'id, P: DataPlanePort<'id>, const PEERS: usize> {
         tid: WmmUserPriority,
     ) -> Result<(), NoSpace>;
 
-    /// Tell each draining TID whose port's places hold nothing of it its
-    /// number ([`Told::tid_named`]).
-    fn tell_drained<C: Told<'id>>(&mut self, _seal: Seal, told: &mut C);
+    /// Tell each draining TID whose access category's list in the port is
+    /// empty its number ([`Told::tid_named`]).
+    fn tell_drained<C: Told<'id>>(&mut self, _seal: Seal, port: &P, told: &mut C);
 }
 
 /// The engine type of a handle's methods.
 macro_rules! engine {
     () => {
-        Engine<'id, P, F, T, PEERS, POOL, GROUPS, AGREEMENTS, SLOTS, WINDOW>
+        Engine<'id, P, F, T, PEERS, POOL, GROUPS, AGREEMENTS, M, BYTES, FRAMES, WINDOW>
     };
 }
 
 /// A station's engine type.
 macro_rules! station {
     () => {
-        Engine<'id, P, Arenas, T, 1, POOL, GROUPS, AGREEMENTS, SLOTS, WINDOW>
+        Engine<'id, P, Aggregating, T, 1, POOL, GROUPS, AGREEMENTS, M, BYTES, FRAMES, WINDOW>
     };
 }
 
 /// An access point's engine type.
 macro_rules! access_point {
     () => {
-        Engine<'id, P, Singles, T, PEERS, POOL, GROUPS, AGREEMENTS, SLOTS, WINDOW>
+        Engine<'id, P, Singles, T, PEERS, POOL, GROUPS, AGREEMENTS, M, BYTES, FRAMES, WINDOW>
     };
 }
 
 impl<
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
     T,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > engine!()
 {
@@ -1075,14 +1012,13 @@ impl<
     fn assemble<'s>(
         slot: &'s mut MaybeUninit<Self>,
         budget: u8,
-        places: Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>,
-        closed: QueuesClosed<'id>,
+        places: Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, WINDOW>,
     ) -> &'s mut Self {
         slot.write(Self {
             budget: if budget == 0 { 1 } else { budget },
             links: 0,
             places,
-            data: Data::Stopped(closed),
+            data: Data::Stopped,
             entries: [const { Entry::Free }; PEERS],
             queues: TxQueues::new(),
             _fits: Self::GEOMETRY,
@@ -1092,7 +1028,7 @@ impl<
     /// The data's place: what it is now, and the transitions it offers.
     pub fn data(&mut self) -> DataPlace<'_, Self> {
         match self.data {
-            Data::Stopped(_) => DataPlace::Stopped(StoppedData(self)),
+            Data::Stopped => DataPlace::Stopped(StoppedData(self)),
             Data::Flowing => DataPlace::Flowing(FlowingData(self)),
         }
     }
@@ -1110,7 +1046,7 @@ impl<
     /// the engine, a split of the engine's place the methods do not admit.
     /// A free entry here is a contract between this module's views and
     /// its table, not a refusal: its callers do nothing.
-    fn linked_mut(&mut self, peer: Peer<PEERS>) -> Option<&mut Linked<EntryOf<'id, P, F, T>>> {
+    fn linked_mut(&mut self, peer: Peer<PEERS>) -> Option<&mut Linked<EntryOf<P, F, T>>> {
         match peer.slot(&mut self.entries) {
             Entry::Linked(linked) => Some(linked),
             Entry::Free => None,
@@ -1120,10 +1056,10 @@ impl<
     /// The places, while the data flows.
     const fn running_mut(
         &mut self,
-    ) -> Option<&mut Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>> {
+    ) -> Option<&mut Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, WINDOW>> {
         match self.data {
             Data::Flowing => Some(&mut self.places),
-            Data::Stopped(_) => None,
+            Data::Stopped => None,
         }
     }
 
@@ -1189,22 +1125,25 @@ pub enum KeyEnd {
 
 impl<
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
     T,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > engine!()
 where
     Self: Sections<
             'id,
             P,
+            M,
             PEERS,
-            Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
+            Rights = F::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
         >,
@@ -1213,7 +1152,7 @@ where
 {
     /// The network has MSDUs.
     pub fn offered<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -1226,7 +1165,7 @@ where
 
     /// The pump's turn: a round a section owed, or a deadline.
     pub fn round<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -1241,7 +1180,7 @@ where
     /// The port's transmit facts: each chain's end, then
     /// the places' waits, then the intake.
     pub fn transmitted<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -1258,7 +1197,7 @@ where
 
     /// The ring has units: one receive round.
     pub fn received<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -1275,7 +1214,7 @@ where
     /// The network gave lent units back: one receive round, which takes
     /// them first.
     pub fn returned<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -1292,7 +1231,7 @@ where
     /// A receive wake's instant: the pressure episode's bound or the ring's
     /// continuation. One receive round.
     pub fn due<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -1307,30 +1246,35 @@ where
     }
 
     /// End `peer`'s link: its queued MSDUs go home, its entry is free.
-    fn unlink<E: EventSink<DataEvent>>(&mut self, peer: Peer<PEERS>, port: &mut P, events: &mut E) {
+    fn unlink<N: Network<M, P::Lent>, R, E: EventSink<DataEvent>, C>(
+        &mut self,
+        peer: Peer<PEERS>,
+        turn: &mut Turn<'_, P, N, R, E, C>,
+    ) {
         while let Some(msdu) = self.queues.pop_peer(peer) {
-            report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
-            port.home(msdu.memory);
+            report(turn.events, || DataEvent::DataLost(DataLoss::LeftBehind));
+            turn.network.home(msdu.memory);
         }
         // Its accounts start anew at its next link (`link`): what is still
         // on the air charges them after this.
-        self.unlink_form(Seal(()), peer, port, events);
+        self.unlink_form(Seal(()), peer, turn.port, turn.events);
         *peer.slot(&mut self.entries) = Entry::Free;
     }
 
     /// Link the free `peer`: its entry holds `link`.
     fn link<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
     >(
         &mut self,
         peer: Peer<PEERS>,
-        link: EntryOf<'id, P, F, T>,
+        link: EntryOf<P, F, T>,
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
         self.links = self.links.wrapping_add(1);
+        self.link_form(Seal(()), peer);
         *peer.slot(&mut self.entries) = Entry::Linked(Linked {
             link,
             carrying: Carrying::Carrying,
@@ -1351,7 +1295,7 @@ where
     /// MSDU takes no place, and the network may offer again at once what
     /// it was handed home. What it still offers at the bound stays with it,
     /// and the turn answers `Rest::Round` (`intake`).
-    fn drain<N: Network<P::Memory, P::Lent>, R, E: EventSink<DataEvent>, C>(
+    fn drain<N: Network<M, P::Lent>, R, E: EventSink<DataEvent>, C>(
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C>,
         drawn: &mut usize,
@@ -1370,12 +1314,12 @@ where
                     if let Err(memory) = self.queues.push_parts(queue, memory, length, priority) {
                         // The pool had room: this does not happen.
                         report(turn.events, || DataEvent::DataLost(DataLoss::Overflow));
-                        turn.port.home(memory);
+                        turn.network.home(memory);
                     }
                 }
                 Err(reason) => {
                     report(turn.events, || DataEvent::MsduRefused(reason));
-                    turn.port.home(memory);
+                    turn.network.home(memory);
                 }
             }
         }
@@ -1384,20 +1328,20 @@ where
 
     /// A receive round of flowing data; stopped data reads nothing, the
     /// ring's units being the port's until its stop.
-    fn receive_flowing<N: Network<P::Memory, P::Lent>, R, E, C: Told<'id>>(
+    fn receive_flowing<N: Network<M, P::Lent>, R, E, C: Told<'id>>(
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
         match self.data {
             Data::Flowing => self.receive_round(Seal(()), Flow::Flowing, turn),
-            Data::Stopped(_) => Rest::Wake(None),
+            Data::Stopped => Rest::Wake(None),
         }
     }
 
     /// The places' waits: the gate's closing polled, the key that waits
     /// written once the air is quiet, what ended told.
     fn advance_places<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -1409,8 +1353,8 @@ where
             turn.told.gate_closed(closed);
         }
         if let Some(end) = self.write_key(Seal(()), turn.port) {
-            // What the arenas hold unpublished was written under the old
-            // key: it goes home, its numbers back.
+            // What the port holds unpublished was written under the old
+            // key: it is withdrawn, its numbers back.
             self.keyed(Seal(()), turn.port, turn.events);
             turn.told.key_ended(end);
             self.queues.unblock();
@@ -1421,14 +1365,17 @@ where
     /// within one budget. A round is owed when the budget ran out with more
     /// to take, or the turn took its `POOL` from the network.
     ///
+    /// A publication that went lifts the queues' blocks: what waited for it
+    /// is laid beside the chain on the air, the next publication's frames.
+    ///
     /// Longest run: budget + `POOL` + 2 passes. A pass goes on only when it
     /// moved something: a take from the network (at most `POOL` a turn,
     /// `drain`), an MSDU into the form (at most the budget a turn, `fill`),
-    /// or a publication (at most one a turn: a published arena is on the
-    /// air until its end, which no pass brings); one more pass finds
+    /// or a publication (at most one a hardware queue a turn: a chain is on
+    /// the air until its end, which no pass brings); one more pass finds
     /// nothing.
     fn intake<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -1436,14 +1383,17 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
-        self.tell_drained(Seal(()), turn.told);
+        self.tell_drained(Seal(()), turn.port, turn.told);
         let mut taken = 0;
         let mut drawn = 0;
         loop {
             let drained = self.drain(turn, &mut drawn);
             let filled = self.fill(Seal(()), turn, &mut taken);
             let published = self.publish(Seal(()), turn);
-            if !drained && filled == 0 && published.is_none() {
+            if published == Publishing::Went {
+                self.queues.unblock();
+            }
+            if !drained && filled == 0 && published == Publishing::Nothing {
                 break;
             }
         }
@@ -1532,14 +1482,16 @@ pub struct RxReply<'a, E> {
 
 impl<
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
     T,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > RxReply<'_, engine!()>
 {
@@ -1594,22 +1546,25 @@ pub struct ChangingKey<'a, E>(PhantomData<&'a mut E>);
 impl<
     'a,
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
     T,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > FlowingData<'a, engine!()>
 where
     engine!(): Sections<
             'id,
             P,
+            M,
             PEERS,
-            Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
+            Rights = F::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
         >,
@@ -1645,28 +1600,25 @@ where
     }
 
     /// Stop the data, as the installation machine asks, at once: every
-    /// link ends, its queued and unpublished data goes home, a key's change
-    /// that waits is dropped and the end of the data's key told, what waits
-    /// for the network and what the reorder retains go back, and each
-    /// queue's right, as its place holds it, goes to the port's closing,
-    /// which comes back for the radio's stop. Nothing waits for the air:
-    /// each frame on it is lost to the data, its fate unknown
-    /// ([`DataLoss::Indeterminate`]), and stays in the port's chain; the
-    /// gate stays as it is. The places rest at the radio's stop
-    /// ([`StoppedData::rest`]).
+    /// link ends, its queued data goes home and what the port holds of it
+    /// on a free hardware queue is withdrawn, what waits for the network
+    /// and what the reorder retains go back. Nothing waits for the air: a
+    /// chain on it stays the port's, which the radio's stop ends; the gate
+    /// and a key's change that waits stay as they are. The places rest at
+    /// the radio's stop ([`StoppedData::rest`]).
     pub fn stop<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
     >(
         self,
         turn: &mut Turn<'_, P, N, R, E, C>,
-    ) -> <P as RadioPort<'id>>::Closing {
+    ) {
         let engine = self.0;
         for peer in Peer::<PEERS>::every() {
             if let Entry::Linked(_) = peer.entry(&engine.entries) {
-                engine.unlink(peer, turn.port, turn.events);
+                engine.unlink(peer, turn);
             }
         }
         // What waited for the network and what the reorder retains go back;
@@ -1676,31 +1628,32 @@ where
         // `POOL` takes; what it offers past them stays its own.
         let mut drawn = 0;
         engine.drain(turn, &mut drawn);
-        let (closing, closed) = engine.close(Seal(()), turn.port, turn.events);
-        engine.data = Data::Stopped(closed);
-        closing
+        engine.data = Data::Stopped;
     }
 }
 
 impl<
     'a,
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
     T,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > LinkedPeer<'a, engine!(), PEERS>
 where
     engine!(): Sections<
             'id,
             P,
+            M,
             PEERS,
-            Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
+            Rights = F::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
         >,
@@ -1709,7 +1662,7 @@ where
 {
     /// End the link: its queued data goes home.
     pub fn unlink<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -1718,7 +1671,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
         let Self { engine, peer } = self;
-        engine.unlink(peer, turn.port, turn.events);
+        engine.unlink(peer, turn);
         // The link's receive agreements end: what the reorder retains goes
         // back, and their ends begin.
         let received = engine.receive_flowing(turn);
@@ -1732,14 +1685,14 @@ where
     /// intake. The handle borrows the engine, so the peer is linked while
     /// the handle lives.
     fn change<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
     >(
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C>,
-        change: impl FnOnce(&mut Linked<EntryOf<'id, P, F, T>>),
+        change: impl FnOnce(&mut Linked<EntryOf<P, F, T>>),
     ) -> Rest {
         if let Some(linked) = self.engine.linked_mut(self.peer) {
             change(linked);
@@ -1752,7 +1705,7 @@ where
 
     /// Hold the link's data.
     pub fn hold<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -1765,7 +1718,7 @@ where
 
     /// Let it go again.
     pub fn release<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -1841,22 +1794,25 @@ where
 impl<
     'a,
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
     T,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > UnnamedTids<'a, engine!(), PEERS>
 where
     engine!(): Sections<
             'id,
             P,
+            M,
             PEERS,
-            Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
+            Rights = F::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
         >,
@@ -1873,7 +1829,7 @@ where
     /// The link has no TID's space: its peer did not negotiate QoS. Nothing
     /// changed.
     pub fn name<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -1890,22 +1846,25 @@ where
 impl<
     'a,
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
     T,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > DrainingTid<'a, engine!(), PEERS>
 where
     engine!(): Sections<
             'id,
             P,
+            M,
             PEERS,
-            Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
+            Rights = F::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
         >,
@@ -1920,7 +1879,7 @@ where
     /// The controller releases the name before its number was told: the
     /// TID's intake goes on.
     pub fn release<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -1934,22 +1893,25 @@ where
 impl<
     'a,
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
     T,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > NamedTid<'a, engine!(), PEERS>
 where
     engine!(): Sections<
             'id,
             P,
+            M,
             PEERS,
-            Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
+            Rights = F::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
         >,
@@ -1970,7 +1932,7 @@ where
     /// number was refused or failed): the TID's intake goes on, its first
     /// data MPDU carrying the number.
     pub fn release<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -1985,10 +1947,10 @@ where
 /// A name's hold ends: the TID's intake goes on.
 fn unhold<
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
     T,
-    N: Network<P::Memory, P::Lent>,
+    N: Network<M, P::Lent>,
     R: Rates<'id, P::Caps>,
     E: EventSink<DataEvent>,
     C: Told<'id>,
@@ -1996,7 +1958,9 @@ fn unhold<
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 >(
     engine: &mut engine!(),
@@ -2007,8 +1971,9 @@ where
     engine!(): Sections<
             'id,
             P,
+            M,
             PEERS,
-            Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
+            Rights = F::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
         >,
@@ -2025,22 +1990,25 @@ where
 impl<
     'a,
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
     T,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > ShutGate<'a, engine!()>
 where
     engine!(): Sections<
             'id,
             P,
+            M,
             PEERS,
-            Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
+            Rights = F::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
         >,
@@ -2049,7 +2017,7 @@ where
 {
     /// Open the closed gate the controller lends: chains go.
     pub fn open<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -2071,22 +2039,25 @@ where
 impl<
     'a,
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
     T,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > OpenGate<'a, engine!()>
 where
     engine!(): Sections<
             'id,
             P,
+            M,
             PEERS,
-            Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
+            Rights = F::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
         >,
@@ -2097,7 +2068,7 @@ where
     /// air is quiet; the closed gate then goes to the controller
     /// ([`Told::gate_closed`]).
     pub fn close<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -2114,50 +2085,53 @@ where
 impl<
     'a,
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
     T,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > StoppedData<'a, engine!()>
 where
     engine!(): Sections<
             'id,
             P,
+            M,
             PEERS,
-            Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
+            Rights = F::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
         >,
     P::Ack: Copy,
     P::Denial: Copy,
 {
-    /// The data flows: the queues' places take the idle rights of the
-    /// port's opening.
-    pub fn flows(self, idle: ByCategory<P::QueueIdle>) -> FlowingData<'a, engine!()> {
+    /// The data flows.
+    pub fn flows(self) -> FlowingData<'a, engine!()> {
         let engine = self.0;
-        // RIGHTS: a stopped view is made of stopped data only
-        // ([`Engine::data`]), and the engine is lent to it whole: the data
-        // is stopped here, its queues' places closed as the proof says.
-        if let Data::Stopped(closed) = core::mem::replace(&mut engine.data, Data::Flowing) {
-            engine.open(Seal(()), closed, idle);
-        }
+        engine.data = Data::Flowing;
         FlowingData(engine)
     }
 
     /// The radio stopped: every place rests by the radio's `Stopped`,
-    /// lent, in place. A long chain's place is idle, its frames the port's,
-    /// ended by the stop's reset; a key's, a receive agreement's and the
-    /// gate's places rest; the gate, open or closing at the stop, comes
-    /// back closed to the controller. Nothing is refused, and nothing is
-    /// written to the port.
-    pub fn rest<C: Told<'id>>(&mut self, stopped: &Stopped<'id>, told: &mut C) {
+    /// lent, in place. Each chain the stop ended is settled, its frames
+    /// lost with their fate unknown, and every frame the port holds is
+    /// withdrawn ([`DataLoss::LeftBehind`]); a key's, a receive agreement's
+    /// and the gate's places rest; the gate, open or closing at the stop,
+    /// comes back closed to the controller. Nothing is refused.
+    pub fn rest<E: EventSink<DataEvent>, C: Told<'id>>(
+        &mut self,
+        stopped: &Stopped<'id>,
+        port: &mut P,
+        events: &mut E,
+        told: &mut C,
+    ) {
         let engine = &mut *self.0;
-        engine.rest_form(Seal(()), stopped);
+        engine.rest_form(Seal(()), port, events);
         let places = &mut engine.places;
         places.keys.rest(stopped);
         for group in &mut places.groups {
@@ -2174,16 +2148,18 @@ where
 impl<
     'a,
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, 1, BYTES, FRAMES>,
     T: TxKey,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > FreePeer<'a, station!(), 1>
 where
-    P: DataPlanePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
+    P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -2192,7 +2168,7 @@ where
     /// entry the port's link and the numbers. Its data goes while the gate
     /// is open.
     pub fn link<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -2220,23 +2196,26 @@ where
 impl<
     'a,
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T: TxKey,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > FreePeer<'a, access_point!(), PEERS>
 where
-    P: DataPlanePort<'id, Layout = AccessPointLayout<PEERS, SLOTS, GROUPS, AGREEMENTS>>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES, Layout = AccessPointLayout<PEERS, GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
+    P::BlockAck: Copy,
     P::Denial: Copy,
 {
     /// Link the client.
     pub fn link<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -2255,16 +2234,18 @@ where
 impl<
     'a,
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, 1, BYTES, FRAMES>,
     T: TxKey,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > LinkedPeer<'a, station!(), 1>
 where
-    P: DataPlanePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
+    P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -2284,16 +2265,18 @@ where
 impl<
     'a,
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, 1, BYTES, FRAMES>,
     T: TxKey,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > IdleKey<'a, station!()>
 where
-    P: DataPlanePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
+    P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -2304,7 +2287,7 @@ where
     /// hold unpublished goes home and the key is the link's
     /// ([`Told::key_ended`]).
     pub fn change<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -2329,7 +2312,7 @@ where
     /// ([`Told::key_ended`] with [`KeyEnd::Removed`]). Protected data finds
     /// no key from then on and is refused, never sent open.
     pub fn remove<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -2351,16 +2334,18 @@ where
 impl<
     'a,
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, 1, BYTES, FRAMES>,
     T: TxKey,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > NamedTid<'a, station!(), 1>
 where
-    P: DataPlanePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
+    P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -2370,7 +2355,7 @@ where
     /// Starting Sequence Number, which the peer counts from (IEEE Std
     /// 802.11-2020, 10.25.2). The name's hold ends.
     pub fn tx_agreement<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -2400,23 +2385,25 @@ where
 impl<
     'a,
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, 1, BYTES, FRAMES>,
     T: TxKey,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > LinkedPeer<'a, station!(), 1>
 where
-    P: DataPlanePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
+    P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
     /// The TID's transmit agreement ended.
     pub fn tx_agreement_ended<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -2437,48 +2424,47 @@ where
 
 impl<
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, 1, BYTES, FRAMES>,
     T,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > station!()
 where
-    P: DataPlanePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
+    P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>,
 {
     /// The station's engine of stopped data, written into `slot` and built
-    /// once of its layout's `rights`, which it holds for the installation's
-    /// life: the plane with the two long chains and the four queues, its
-    /// pairwise key place, its group slots, its receive agreements and its
+    /// once of its interface's `rights`, which it holds for the
+    /// installation's life: the plane, its pairwise key place, its group slots, its receive agreements and its
     /// rule. It takes at most `budget` MSDUs a section (at least one), its
     /// receive half under `policy`, the composition's.
     pub fn place<'s>(
         slot: &'s mut MaybeUninit<Self>,
         budget: u8,
         policy: ReceivePolicy,
-        rights: <Arenas as Form>::Rights<'id, 1, SLOTS, GROUPS, AGREEMENTS>,
+        rights: <Aggregating as Form>::Rights<'id, 1, GROUPS, AGREEMENTS>,
     ) -> &'s mut Self {
-        let (
-            RadioRights { chains, queues },
-            InterfaceRights {
-                pairwise: [pairwise],
-                groups,
-                agreements,
-                receive: rule,
-            },
-        ) = rights;
-        let (plane, closed) = DataPlane::new(chains, queues);
+        let InterfaceRights {
+            pairwise: [pairwise],
+            groups,
+            agreements,
+            receive: rule,
+        } = rights;
         let places = Places::new(
-            StationPlaces { plane },
+            StationPlaces {
+                plane: DataPlane::new(),
+            },
             StationKey::new(pairwise),
             groups,
             agreements,
             rule,
             policy,
         );
-        Self::assemble(slot, budget, places, closed)
+        Self::assemble(slot, budget, places)
     }
 
     /// The port's A-MPDU limits at the rate the aggregate rate selection
@@ -2491,46 +2477,35 @@ where
 /// A station: its access point's link in the plane.
 impl<
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, 1, BYTES, FRAMES>,
     T: TxKey,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
-> Sections<'id, P, 1> for station!()
+> Sections<'id, P, M, 1> for station!()
 where
-    P: DataPlanePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
+    P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    type Rights = <Arenas as Form>::Rights<'id, 1, SLOTS, GROUPS, AGREEMENTS>;
+    type Rights = <Aggregating as Form>::Rights<'id, 1, GROUPS, AGREEMENTS>;
     type Role = StationRole;
     type Key = T;
 
-    fn open(&mut self, _seal: Seal, closed: QueuesClosed<'id>, idle: ByCategory<P::QueueIdle>) {
-        self.places.form.plane.open(closed, idle);
+    fn rest_form<E: EventSink<DataEvent>>(&mut self, _seal: Seal, port: &mut P, events: &mut E) {
+        rest_port::<P, E, 1, BYTES, FRAMES>(port, events);
     }
 
-    fn close<E: EventSink<DataEvent>>(
-        &mut self,
-        _seal: Seal,
-        port: &mut P,
-        events: &mut E,
-    ) -> (<P as RadioPort<'id>>::Closing, QueuesClosed<'id>) {
-        self.places.form.plane.close(port, events)
-    }
-
-    fn rest_form(&mut self, _seal: Seal, stopped: &Stopped<'id>) {
-        self.places.form.plane.rest(stopped);
-    }
-
-    fn route<N: Network<P::Memory, P::Lent>>(
+    fn route<N: Network<M, P::Lent>>(
         &self,
         _seal: Seal,
         network: &N,
-        memory: &P::Memory,
+        memory: &M,
     ) -> Result<QueueId<1>, IntakeRefusal> {
         let (Data::Flowing, [Entry::Linked(_)]) = (&self.data, &self.entries) else {
             return Err(IntakeRefusal::NoLink);
@@ -2544,7 +2519,7 @@ where
     }
 
     fn fill<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -2558,7 +2533,7 @@ where
             data: Data::Flowing,
             places:
                 Places {
-                    form: StationPlaces { plane, .. },
+                    form: StationPlaces { plane },
                     keys,
                     gate,
                     ..
@@ -2589,97 +2564,112 @@ where
         let KeyAir::Quiet(mut key) = keys.air() else {
             return 0;
         };
+        // While a TID drains for its name, its access category's list
+        // empties: every TID of the category waits.
+        if let Some(named) = hold.tid() {
+            for tid in WmmUserPriority::ALL {
+                if tid.access_category() == named.access_category() {
+                    queues.block(QueueId::of_tid(tid));
+                }
+            }
+        }
         let hold = hold.tid().map(QueueId::of_tid);
         let mut moved: u8 = 0;
-        while *taken < *budget {
-            let queue = match plane.standby_tid() {
-                // The standby's TID goes on, or nothing does.
-                Some(tid) => {
-                    let queue = QueueId::of_tid(tid);
-                    if !queues.ready(queue) || Some(queue) == hold {
-                        break;
-                    }
-                    queue
+        // Each pass takes an MSDU against the budget or blocks a queue.
+        for _ in 0..usize::from(*budget).saturating_add(QueueId::<1>::COUNT) {
+            if *taken >= *budget {
+                break;
+            }
+            let Some(queue) = queues.select(hold) else {
+                break;
+            };
+            let Some(msdu) = queues.oldest(queue) else {
+                break;
+            };
+            let offered = Offered {
+                frame: turn.network.frame(&msdu.memory, msdu.length),
+                priority: msdu.priority,
+                now: turn.now,
+            };
+            let intake = plane.intake(
+                turn.port,
+                &link.port,
+                offered,
+                &mut link.numbers,
+                key.as_deref_mut(),
+            );
+            let refusal = match intake {
+                Intake::Taken(_) => None,
+                Intake::Refused(reason) => Some(reason),
+                // This TID waits for its window, or its access category for
+                // its hardware queue: its next MSDU stays at the head.
+                Intake::Wait(Waits::Queue | Waits::Window) => {
+                    queues.block(queue);
+                    continue;
                 }
-                None => match queues.select(hold) {
-                    Some(queue) => queue,
-                    None => break,
-                },
+                Intake::Wait(Waits::Buffers) => break,
             };
             let Some(msdu) = queues.pop(queue) else {
                 break;
             };
             *taken = taken.saturating_add(1);
-            match plane.intake(
-                turn.port,
-                &link.port,
-                msdu,
-                &mut link.numbers,
-                key.as_deref_mut(),
-                turn.now,
-            ) {
-                Intake::Taken(_) => moved = moved.saturating_add(1),
-                Intake::Wait(msdu, why) => {
-                    if let Err(msdu) = queues.push_front(queue, msdu) {
-                        report(turn.events, || DataEvent::DataLost(DataLoss::Overflow));
-                        turn.port.home(msdu.memory);
-                    }
-                    match why {
-                        // Only this TID waits for its window.
-                        Waits::Window => queues.block(queue),
-                        Waits::Arena | Waits::Standby => break,
-                    }
-                }
-                Intake::Refused { memory, reason } => {
-                    moved = moved.saturating_add(1);
-                    report(turn.events, || DataEvent::MsduRefused(reason));
-                    turn.port.home(memory);
-                }
+            moved = moved.saturating_add(1);
+            if let Some(reason) = refusal {
+                report(turn.events, || DataEvent::MsduRefused(reason));
             }
+            // Copied into the port's buffer, or refused: the memory goes
+            // home either way.
+            turn.network.home(msdu.memory);
         }
         moved
     }
 
-    fn publish<N, R: Rates<'id, P::Caps>, E, C>(
+    fn publish<N, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C>(
         &mut self,
         _seal: Seal,
         turn: &mut Turn<'_, P, N, R, E, C>,
-    ) -> Option<PpduPlan> {
+    ) -> Publishing {
         let Self {
             data: Data::Flowing,
             places:
                 Places {
-                    form: StationPlaces { plane, .. },
+                    form: StationPlaces { plane },
                     gate,
                     keys,
                     ..
                 },
-            entries:
-                [
-                    Entry::Linked(Linked {
-                        carrying: Carrying::Carrying,
-                        ..
-                    }),
-                ],
+            entries,
             ..
         } = self
         else {
-            return None;
+            return Publishing::Nothing;
         };
+        // A held link's data stays; without a link the publication only
+        // withdraws the heads of the ended one.
+        if let [
+            Entry::Linked(Linked {
+                carrying: Carrying::Held,
+                ..
+            }),
+        ] = entries
+        {
+            return Publishing::Nothing;
+        }
         // Nothing goes while a key's write waits for the air.
         if keys.write_is() == KeyWriteIs::Waits {
-            return None;
+            return Publishing::Nothing;
         }
-        let gate = gate.open_gate()?;
-        let rates = &mut *turn.rates;
-        plane.publication(
+        let Some(gate) = gate.open_gate() else {
+            return Publishing::Nothing;
+        };
+        plane.publish(
             turn.port,
             gate,
-            turn.now,
             &mut PeerRates {
-                rates,
+                rates: &mut *turn.rates,
                 peer: ACCESS_POINT,
             },
+            turn.events,
         )
     }
 
@@ -2691,12 +2681,12 @@ where
         };
         match self.data {
             Data::Flowing => self.queues.select(hold),
-            Data::Stopped(_) => None,
+            Data::Stopped => None,
         }
     }
 
     fn ended<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -2711,9 +2701,7 @@ where
             data: Data::Flowing,
             places:
                 Places {
-                    form: StationPlaces { plane, .. },
-                    gate,
-                    keys,
+                    form: StationPlaces { plane },
                     ..
                 },
             entries,
@@ -2722,36 +2710,27 @@ where
         } = self
         else {
             // Stopped data reads no end: what was on the air at its stop is
-            // the port's, for the radio's stop.
+            // the port's, settled at the radio's stop.
             return;
         };
-        // Nothing goes while a key's write waits for the air.
-        let gate = if keys.write_is() == KeyWriteIs::Waits {
-            None
-        } else {
-            gate.open_gate()
-        };
-        let settled = plane.completed(
-            turn.port,
-            facts,
-            gate,
-            turn.now,
-            &mut PeerRates {
-                rates: &mut *turn.rates,
-                peer: ACCESS_POINT,
-            },
-            turn.events,
-        );
-        if let Some(settled) = settled {
-            if let Some(lesson) = settled.lesson {
+        // A chain a hardware queue at most.
+        for _ in WmmAccessCategory::ALL {
+            let Some(settled) = plane.completed(turn.port, turn.now, turn.events) else {
+                break;
+            };
+            let ended = settled.ended;
+            if let Some(lesson) = ended.lesson {
                 turn.rates.learn(ACCESS_POINT, lesson, turn.now);
             }
-            queues.charge(QueueId::of_tid(settled.tid), settled.cost);
-            if let (Some((tid, head)), [Entry::Linked(linked)]) = (settled.bar, entries) {
+            if let Some((_, tid)) = ended.of {
+                queues.charge(QueueId::of_tid(tid), ended.cost);
+            }
+            if let (Some((tid, head)), [Entry::Linked(linked)]) = (settled.bar, &mut *entries) {
                 *tid.select_mut(&mut linked.owed) = Some(head);
             }
-            queues.unblock();
         }
+        // A hardware queue may be free again.
+        queues.unblock();
         turn.port
             .serve(facts, tbtt, turn.now, &mut Tbtt::of(&mut *turn.told));
     }
@@ -2760,18 +2739,20 @@ where
         let Data::Flowing = self.data else {
             return None;
         };
-        let running = &mut self.places;
         // A key is written only while nothing protected is on the air: the
-        // frames written under the installed key ended first.
-        if running.form.plane.on_air() {
+        // chains written under the installed key ended and settled first.
+        let quiet = WmmAccessCategory::ALL
+            .iter()
+            .all(|category| port.queue(*category).hardware == HardwareIs::Free);
+        if !quiet {
             return None;
         }
-        running.keys.write(port)
+        self.places.keys.write(port)
     }
 
     fn keyed<E: EventSink<DataEvent>>(&mut self, _seal: Seal, port: &mut P, events: &mut E) {
-        // What the arenas hold unpublished was written under the old key:
-        // it goes home; the arena on the air settles at its end.
+        // What the port holds was written under the old key: it is
+        // withdrawn, every hardware queue free since the write waited.
         let plane = &mut self.places.form.plane;
         let withdrawn = plane.withdraw_unpublished(port, events);
         let [Entry::Linked(linked)] = &mut self.entries else {
@@ -2781,8 +2762,8 @@ where
             let went = tid.select(&withdrawn);
             // A number never transmitted named nothing to anyone: the
             // TID's counter goes back to the oldest of them, when they are
-            // its last draws. A named TID's places hold nothing of it, so
-            // nothing sets it back below its told number.
+            // its last draws. A named TID's category holds nothing of it,
+            // so nothing sets it back below its told number.
             if let Some(next) = went.rewind_to(linked.link.numbers.next(tid)) {
                 linked.link.numbers.rewind(tid, next);
                 plane.rewound(tid, next);
@@ -2804,14 +2785,16 @@ where
         port: &mut P,
         events: &mut E,
     ) {
-        // The arena on the air settles at its end, its frames released.
-        {
-            let running = &mut self.places;
-            running.form.plane.stop(port, events);
-        }
+        // A chain on the air settles at its end, its frames leaving
+        // without a lesson.
+        self.places.form.plane.stop(port, events);
     }
 
-    fn receive_round<N: Network<P::Memory, P::Lent>, R, E, C: Told<'id>>(
+    fn link_form(&mut self, _seal: Seal, _peer: Peer<1>) {
+        // The plane's link brings its own generation ([`DataPlane::link`]).
+    }
+
+    fn receive_round<N: Network<M, P::Lent>, R, E, C: Told<'id>>(
         &mut self,
         _seal: Seal,
         flow: Flow,
@@ -2894,14 +2877,17 @@ where
         }
     }
 
-    fn tell_drained<C: Told<'id>>(&mut self, _seal: Seal, told: &mut C) {
+    fn tell_drained<C: Told<'id>>(&mut self, _seal: Seal, port: &P, told: &mut C) {
         let (Data::Flowing, [Entry::Linked(linked)]) = (&self.data, &mut self.entries) else {
             return;
         };
         let Hold::Draining(tid) = linked.hold else {
             return;
         };
-        if self.places.form.plane.oldest_held(tid).is_some() {
+        // The port holds nothing of its access category: none of its
+        // numbers waits or is on the air.
+        let queue = port.queue(tid.access_category());
+        if queue.laid.get() != 0 || queue.hardware != HardwareIs::Free {
             return;
         }
         let number = linked.link.numbers.next(tid);
@@ -2914,53 +2900,36 @@ where
 /// time, by their memory's handle.
 impl<
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T: TxKey,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
-> Sections<'id, P, PEERS> for access_point!()
+> Sections<'id, P, M, PEERS> for access_point!()
 where
-    P: DataPlanePort<'id, Layout = AccessPointLayout<PEERS, SLOTS, GROUPS, AGREEMENTS>>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES, Layout = AccessPointLayout<PEERS, GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
+    P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    type Rights = <Singles as Form>::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>;
+    type Rights = <Singles as Form>::Rights<'id, PEERS, GROUPS, AGREEMENTS>;
     type Role = AccessPointRole;
     type Key = T;
 
-    fn open(&mut self, _seal: Seal, closed: QueuesClosed<'id>, idle: ByCategory<P::QueueIdle>) {
-        self.places.form.lanes.open(closed, idle);
+    fn rest_form<E: EventSink<DataEvent>>(&mut self, _seal: Seal, port: &mut P, events: &mut E) {
+        rest_port::<P, E, PEERS, BYTES, FRAMES>(port, events);
     }
 
-    fn close<E: EventSink<DataEvent>>(
-        &mut self,
-        _seal: Seal,
-        port: &mut P,
-        events: &mut E,
-    ) -> (<P as RadioPort<'id>>::Closing, QueuesClosed<'id>) {
-        self.places.form.lanes.close(port, |_flight| {
-            // A client's single still on the air: its outcome is not known,
-            // and its memory stays in the port's chain.
-            report(events, || DataEvent::DataLost(DataLoss::Indeterminate));
-        })
-    }
-
-    /// The lanes are closed; the long chains, never used, rest idle.
-    fn rest_form(&mut self, _seal: Seal, stopped: &Stopped<'id>) {
-        let (first, second) = &mut self.places.form.chains;
-        first.rest(stopped);
-        second.rest(stopped);
-    }
-
-    fn route<N: Network<P::Memory, P::Lent>>(
+    fn route<N: Network<M, P::Lent>>(
         &self,
         _seal: Seal,
         network: &N,
-        memory: &P::Memory,
+        memory: &M,
     ) -> Result<QueueId<PEERS>, IntakeRefusal> {
         let Data::Flowing = self.data else {
             return Err(IntakeRefusal::NoLink);
@@ -2984,7 +2953,7 @@ where
     }
 
     fn fill<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -2994,88 +2963,143 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
         taken: &mut u8,
     ) -> u8 {
+        let Self {
+            data: Data::Flowing,
+            places: Places { form, gate, .. },
+            entries,
+            queues,
+            budget,
+            ..
+        } = self
+        else {
+            return 0;
+        };
+        if gate.is() == GateIs::Closing {
+            return 0;
+        }
         let mut moved: u8 = 0;
-        let budget = self.budget;
-        // Longest run: `budget` takes and `QueueId::<PEERS>::COUNT` blocks.
-        // Each turn takes an MSDU, counted against the budget, or blocks a
-        // queue, counted here, so the loop ends within `budget + PEERS × 8`
-        // turns whatever the queues' masks say; `select`'s order is kept.
-        let mut blocks: usize = 0;
-        while *taken < budget && blocks < QueueId::<PEERS>::COUNT {
-            let Self {
-                data: Data::Flowing,
-                places:
-                    Places {
-                        form: ApPlaces { lanes, .. },
-                        gate,
-                        ..
-                    },
-                entries,
-                queues,
-                ..
-            } = self
-            else {
+        // Each pass takes an MSDU against the budget or blocks a queue.
+        for _ in 0..usize::from(*budget).saturating_add(QueueId::<PEERS>::COUNT) {
+            if *taken >= *budget {
                 break;
-            };
-            let Some(gate) = gate.open_gate() else {
-                break;
-            };
+            }
             let Some(queue) = queues.select(None) else {
                 break;
             };
             let tid = queue.tid();
-            // The queue's lane and its link, asked once: a free lane's proof
-            // goes to the send.
-            let (QueueNow::Free(free), Entry::Linked(linked)) = (
-                lanes.at_mut(tid.access_category()).state(),
-                queue.peer().slot(entries),
-            ) else {
-                // This queue waits for its hardware queue, or for its link.
+            let category = tid.access_category();
+            let now = turn.port.queue(category);
+            // A publication takes a single: its category is laid while no
+            // frame waits in its list beside the chain out, which may be on
+            // the air.
+            let (0, Entry::Linked(linked)) = (now.waiting().get(), queue.peer().slot(entries))
+            else {
                 queues.block(queue);
-                blocks = blocks.saturating_add(1);
                 continue;
             };
             if linked.carrying != Carrying::Carrying || linked.hold.tid() == Some(tid) {
                 // Its link carries nothing of it now.
                 queues.block(queue);
-                blocks = blocks.saturating_add(1);
                 continue;
             }
+            let Some(msdu) = queues.oldest(queue) else {
+                break;
+            };
+            let frame = turn.network.frame(&msdu.memory, msdu.length);
+            let record = Frame {
+                peer: queue.peer(),
+                tid,
+                sequence: linked.link.numbers.next(tid),
+                link: *queue.peer().entry(&form.generations),
+                psdu: 0,
+                admitted: turn.now,
+                attempts: 0,
+            };
+            let refusal = match Self::lay(turn.port, &linked.link, record, frame) {
+                Ok(()) => {
+                    // The number the MPDU carries is drawn now that it is
+                    // laid.
+                    let _number: SequenceNumber = linked.link.numbers.counter(tid).take();
+                    None
+                }
+                Err(Laying::Refused(reason)) => Some(reason),
+                Err(Laying::NoBuffer) => break,
+            };
             let Some(msdu) = queues.pop(queue) else {
                 break;
             };
             *taken = taken.saturating_add(1);
             moved = moved.saturating_add(1);
-            Self::send(free, gate, linked, queues, queue, msdu, turn);
+            if let Some(reason) = refusal {
+                report(turn.events, || DataEvent::MsduRefused(reason));
+            }
+            turn.network.home(msdu.memory);
         }
         moved
     }
 
-    fn publish<N, R: Rates<'id, P::Caps>, E, C>(
+    fn publish<N, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C>(
         &mut self,
         _seal: Seal,
-        _turn: &mut Turn<'_, P, N, R, E, C>,
-    ) -> Option<PpduPlan> {
-        // A single goes as it is written: no arena is published.
-        None
+        turn: &mut Turn<'_, P, N, R, E, C>,
+    ) -> Publishing {
+        let Self {
+            data: Data::Flowing,
+            places: Places { form, gate, .. },
+            entries,
+            ..
+        } = self
+        else {
+            return Publishing::Nothing;
+        };
+        if gate.open_gate().is_none() {
+            return Publishing::Nothing;
+        }
+        let mut went = Publishing::Nothing;
+        for category in WmmAccessCategory::ALL {
+            // Longest run: the port's `FRAMES` buffers, a head of an ended
+            // link withdrawn each pass, and one pass that publishes.
+            for _ in 0..=FRAMES {
+                let mut publication = Singling {
+                    form,
+                    entries: &*entries,
+                    rates: &mut *turn.rates,
+                    head: Head::Asked,
+                };
+                match turn.port.publish(category, &mut publication) {
+                    Published::Sent => {
+                        went = Publishing::Went;
+                        break;
+                    }
+                    Published::Busy => break,
+                    Published::Nothing => {}
+                }
+                if publication.head != Head::EndedLink {
+                    break;
+                }
+                // The head is the oldest frame the book asks: it is taken
+                // at once.
+                let current = |record: &Frame<PEERS>| form.holds(&*entries, record);
+                match turn.port.withdraw(category, |record| !current(record)) {
+                    PortWithdrawn::Taken(_) => {
+                        report(turn.events, || DataEvent::DataLost(DataLoss::LeftBehind));
+                    }
+                    PortWithdrawn::None | PortWithdrawn::Busy => break,
+                }
+            }
+        }
+        went
     }
 
     fn next_queue(&self, _seal: Seal) -> Option<QueueId<PEERS>> {
         let Data::Flowing = self.data else {
             return None;
         };
-        self.queues.select(None).filter(|queue| {
-            self.places
-                .form
-                .lanes
-                .at(queue.tid().access_category())
-                .now()
-                == QueueIs::Free
-        })
+        self.queues.select(None)
     }
 
     fn ended<
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
@@ -3088,53 +3112,35 @@ where
     ) {
         let Self {
             data: Data::Flowing,
-            places: running,
+            places: Places { form, .. },
+            entries,
             queues,
             ..
         } = self
         else {
             // Stopped data reads no end: what was on the air at its stop is
-            // the port's, for the radio's stop.
+            // the port's, settled at the radio's stop.
             return;
         };
-        // Each lane's single, its end pulled: its memory home at its
-        // settlement and its queue free again.
-        for lane in running.form.lanes.each_mut() {
-            let QueueNow::One(one) = lane.state() else {
-                continue;
+        // A chain a hardware queue at most.
+        for _ in WmmAccessCategory::ALL {
+            let current = |record: &Frame<PEERS>| form.holds(&*entries, record);
+            let settling = Settling::Running {
+                now: turn.now,
+                retry: None,
             };
-            let Ok((ended, end)) = one.ended(turn.port, facts, turn.now) else {
-                continue;
+            let Some(ended) = settle_one(turn.port, settling, &current, turn.events) else {
+                break;
             };
-            let outcome = end.outcome;
-            let Ok((_free, flight)) = ended.settle(
-                turn.port,
-                // What the lane kept of its single, read for its cost and
-                // its rate's lesson: three words, copied.
-                |flight| *flight,
-            ) else {
-                // The queue did not let the single go: the port raised its
-                // indication, the single stays on the air with its memory,
-                // and the stop takes it as it is.
-                continue;
-            };
-            let delivered = matches!(outcome, TxOutcome::Ended(SingleEnd::Delivered { .. }));
-            if !delivered {
-                report(turn.events, || {
-                    DataEvent::DataLost(crate::plane::single_loss(&outcome))
-                });
+            if let Some((peer, tid)) = ended.of {
+                queues.charge(QueueId::new(peer, tid), ended.cost);
+                if let Some(lesson) = ended.lesson {
+                    turn.rates.learn(peer, lesson, turn.now);
+                }
             }
-            queues.charge(
-                flight.queue,
-                single_cost(&flight.plan, flight.psdu, &outcome),
-            );
-            turn.rates.learn(
-                flight.queue.peer(),
-                RateLesson::<P::Ack, (), P::Denial>::Single(outcome),
-                turn.now,
-            );
-            queues.unblock();
         }
+        // A hardware queue may be free again.
+        queues.unblock();
         turn.port
             .serve(facts, tbtt, turn.now, &mut Tbtt::of(&mut *turn.told));
     }
@@ -3151,15 +3157,23 @@ where
     fn unlink_form<E: EventSink<DataEvent>>(
         &mut self,
         _seal: Seal,
-        _peer: Peer<PEERS>,
-        _port: &mut P,
-        _events: &mut E,
+        peer: Peer<PEERS>,
+        port: &mut P,
+        events: &mut E,
     ) {
-        // A client's single in flight holds its memory until its end: it
-        // comes home at its settlement.
+        // What the port holds of the client on a free hardware queue is
+        // withdrawn; a single on the air settles at its end without a
+        // lesson, its link ended.
+        for category in WmmAccessCategory::ALL {
+            withdraw_named(port, category, |record| record.peer == peer, events, |_| {});
+        }
     }
 
-    fn receive_round<N: Network<P::Memory, P::Lent>, R, E, C: Told<'id>>(
+    fn link_form(&mut self, _seal: Seal, peer: Peer<PEERS>) {
+        self.places.form.link(peer);
+    }
+
+    fn receive_round<N: Network<M, P::Lent>, R, E, C: Told<'id>>(
         &mut self,
         _seal: Seal,
         flow: Flow,
@@ -3217,11 +3231,10 @@ where
         }
     }
 
-    fn tell_drained<C: Told<'id>>(&mut self, _seal: Seal, told: &mut C) {
+    fn tell_drained<C: Told<'id>>(&mut self, _seal: Seal, port: &P, told: &mut C) {
         let Data::Flowing = self.data else {
             return;
         };
-        let running = &self.places;
         for peer in Peer::<PEERS>::every() {
             let entry = peer.slot(&mut self.entries);
             let Entry::Linked(linked) = entry else {
@@ -3230,13 +3243,10 @@ where
             let Hold::Draining(tid) = linked.hold else {
                 continue;
             };
-            let queue = QueueId::new(peer, tid);
-            let held = running
-                .form
-                .lanes
-                .each()
-                .any(|lane| lane.one().is_some_and(|flight| flight.queue == queue));
-            if held {
+            // The port holds nothing of its access category: none of its
+            // numbers waits or is on the air.
+            let queue = port.queue(tid.access_category());
+            if queue.laid.get() != 0 || queue.hardware != HardwareIs::Free {
                 continue;
             }
             let number = linked.link.numbers.next(tid);
@@ -3247,46 +3257,42 @@ where
 }
 impl<
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T: TxKey,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > access_point!()
 where
-    P: DataPlanePort<'id, Layout = AccessPointLayout<PEERS, SLOTS, GROUPS, AGREEMENTS>>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES, Layout = AccessPointLayout<PEERS, GROUPS, AGREEMENTS>>,
 {
     /// The access point's engine of stopped data, written into `slot` and
-    /// built once of its layout's `rights`, which it holds for the
-    /// installation's life: a lane a queue, the long chains its data does
-    /// not use until its aggregation, its clients' pairwise key places, its
-    /// group slots, its receive agreements and its rule. It takes at most
+    /// built once of its interface's `rights`, which it holds for the
+    /// installation's life: its clients' pairwise key places, its group
+    /// slots, its receive agreements and its rule. It takes at most
     /// `budget` MSDUs a section (at least one), its receive half under
     /// `policy`, the composition's.
     pub fn place<'s>(
         slot: &'s mut MaybeUninit<Self>,
         budget: u8,
         policy: ReceivePolicy,
-        rights: <Singles as Form>::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
+        rights: <Singles as Form>::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
     ) -> &'s mut Self {
-        let (
-            RadioRights { chains, queues },
-            InterfaceRights {
-                pairwise,
-                groups,
-                agreements,
-                receive: rule,
-            },
-        ) = rights;
-        let (first, second) = chains;
-        let (lanes, closed) = QueuePlaces::closed(queues);
+        let InterfaceRights {
+            pairwise,
+            groups,
+            agreements,
+            receive: rule,
+        } = rights;
         let places = Places::new(
             ApPlaces {
-                lanes,
-                chains: (LongPlace::new(first), LongPlace::new(second)),
+                generations: [LinkSerial::BEFORE_ANY; PEERS],
+                generation: LinkSerial::BEFORE_ANY,
             },
             // The access point's clients' keys are its controller's: the
             // engine holds their places idle until step 16 installs them
@@ -3297,49 +3303,22 @@ where
             rule,
             policy,
         );
-        Self::assemble(slot, budget, places, closed)
+        Self::assemble(slot, budget, places)
     }
 
-    /// Write `msdu` of `queue` by copy into its queue's data place and
-    /// publish it; its memory goes home at the write. An MSDU that cannot
-    /// go now (no rate) waits at its queue's head, the queue blocked until
-    /// an end; one that can never go is refused. No number is drawn for an
-    /// MSDU that does not go. The caller found the lane free, the gate open
-    /// and the link carrying.
-    /// Send `msdu` of `queue` to its client, `linked`, on the free lane
-    /// `free`: by its memory's handle, in the lane's chain of one.
-    fn send<
-        N: Network<P::Memory, P::Lent>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-    >(
-        free: FreeQueue<'_, 'id, P, InFlight<'id, P::Caps, PEERS>>,
-        gate: &GateOpen<'id>,
-        linked: &mut Linked<ClientLink<P::Link<AccessPointRole>>>,
-        queues: &mut TxQueues<P::Memory, POOL, PEERS>,
-        queue: QueueId<PEERS>,
-        msdu: OutboundMsdu<P::Memory>,
-        turn: &mut Turn<'_, P, N, R, E, C>,
-    ) {
-        let Linked { link, .. } = linked;
-        let tid = queue.tid();
-        let refuse = |turn: &mut Turn<'_, P, N, R, E, C>, memory, reason| {
-            report(turn.events, || DataEvent::MsduRefused(reason));
-            turn.port.home(memory);
-        };
-        let Some(plan) = turn.rates.single(queue.peer(), tid) else {
-            // It waits at its queue's head until an end unblocks it.
-            if let Err(msdu) = queues.push_front(queue, msdu) {
-                report(turn.events, || DataEvent::DataLost(DataLoss::Overflow));
-                turn.port.home(msdu.memory);
-            }
-            queues.block(queue);
-            return;
-        };
-        let frame = turn.network.frame(&msdu.memory, msdu.length);
+    /// Lay `frame`, a client's MSDU of `record`'s TID, by copy into the
+    /// port as one open MPDU of `link`: its MAC header with `record`'s
+    /// number, its TID's next, and LLC/SNAP in front of its payload. Its
+    /// caller draws the number once the port took it.
+    fn lay(
+        port: &mut P,
+        link: &ClientLink<P::Link<AccessPointRole>>,
+        mut record: Frame<PEERS>,
+        frame: &[u8],
+    ) -> Result<(), Laying> {
+        let tid = record.tid;
         let Ok((msdu_header, payload)) = MsduHeader::parse(frame) else {
-            return refuse(turn, msdu.memory, IntakeRefusal::ShortFrame);
+            return Err(Laying::Refused(IntakeRefusal::ShortFrame));
         };
         let encapsulation = plan_data_encapsulation(
             DataInterfaceRole::AccessPoint,
@@ -3351,52 +3330,100 @@ where
             QosAckPolicy::Normal,
         );
         let header_len = usize::from(encapsulation.header_len);
-        let length = header_len
+        let mpdu = header_len
             .checked_add(LLC_SNAP_HEADER_LEN)
-            .and_then(|front| front.checked_add(payload.len()))
-            .and_then(MpduLength::<P::Caps>::new);
-        let Some(length) = length else {
-            return refuse(turn, msdu.memory, IntakeRefusal::TooLong);
+            .and_then(|front| front.checked_add(payload.len()));
+        let (Some(_), Some(length), Some(psdu)) = (
+            mpdu.and_then(MpduLength::<P::Caps>::new),
+            mpdu.and_then(|mpdu| Length::<BYTES>::new(mpdu).ok()),
+            mpdu.and_then(|mpdu| u16::try_from(mpdu).ok())
+                .and_then(|mpdu| mpdu.checked_add(FCS_LEN)),
+        ) else {
+            return Err(Laying::Refused(IntakeRefusal::TooLong));
         };
-        let counter = link.numbers.counter(tid);
-        let header = MacHeader::decode(&encapsulation.header)
-            .map(|mac| mac.with_sequence_control(counter.peek().sequence_control()));
-        let front_len = header_len.saturating_add(LLC_SNAP_HEADER_LEN);
-        // The header the encapsulation wrote and LLC/SNAP lie in the
-        // headroom, in front of the body.
-        let (Some(header), Some(front)) = (header, HeaderLen::new(front_len)) else {
-            return refuse(turn, msdu.memory, IntakeRefusal::TooLong);
+        let Some(header) = MacHeader::decode(&encapsulation.header)
+            .map(|mac| mac.with_sequence_control(record.sequence.sequence_control()))
+        else {
+            return Err(Laying::Refused(IntakeRefusal::TooLong));
         };
-        // The single's flight takes the lane; the lane's queue goes to the
-        // port with the frame in its chain of one.
-        let psdu =
-            u32::try_from(length.get()).map_or(u32::MAX, |mpdu| mpdu.saturating_add(FCS_LEN));
-        let _number = counter.take();
+        record.psdu = psdu;
         let llc_snap = encapsulation.llc_snap;
-        let flight = InFlight { queue, plan, psdu };
-        // The frame goes by its memory's handle in the queue's chain of one:
-        // its MAC header and LLC/SNAP are written into the headroom flush
-        // against its body.
-        free.send(
-            turn.port,
-            OneFrame {
-                link: &link.port,
-                tid: tid.tid(),
-                body: msdu.memory,
-                header: |headroom: &mut [u8; HEADROOM]| {
-                    let start = HEADROOM.saturating_sub(front_len);
-                    let octets = header.octets().chain(llc_snap);
-                    for (out, octet) in headroom.iter_mut().skip(start).zip(octets) {
-                        *out = octet;
-                    }
-                    front
-                },
-            },
-            OnePpdu::Acked(plan),
-            gate,
-            turn.now,
-            flight,
-        );
+        let laid =
+            port.lay::<AccessPointRole>(tid.access_category(), &link.port, record, |buffer| {
+                let octets = header
+                    .octets()
+                    .chain(llc_snap)
+                    .chain(payload.iter().copied());
+                for (place, octet) in buffer.iter_mut().zip(octets) {
+                    *place = octet;
+                }
+                length
+            });
+        laid.map_err(|_| Laying::NoBuffer)
+    }
+}
+
+/// Why an access point's MSDU was not laid.
+enum Laying {
+    /// It can never go.
+    Refused(IntakeRefusal),
+    /// The port has no buffer now: it waits for a settlement.
+    NoBuffer,
+}
+
+impl<const PEERS: usize> ApPlaces<PEERS> {
+    /// `record` is of its client's current link.
+    fn holds<L>(&self, entries: &[Entry<ClientLink<L>>; PEERS], record: &Frame<PEERS>) -> bool {
+        matches!(record.peer.entry(entries), Entry::Linked(_))
+            && *record.peer.entry(&self.generations) == record.link
+    }
+}
+
+/// What a publication's head turned out to be.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Head {
+    /// The port has not asked yet, or the head goes.
+    Asked,
+    /// The head is of an ended link: nothing goes, and it is withdrawn.
+    EndedLink,
+}
+
+/// One access category's publication of an access point: its head alone,
+/// at its client's single rate.
+struct Singling<'a, 'r, L, R, const PEERS: usize> {
+    form: &'a ApPlaces<PEERS>,
+    entries: &'a [Entry<ClientLink<L>>; PEERS],
+    rates: &'r mut R,
+    head: Head,
+}
+
+impl<'id, K, L, R, const PEERS: usize>
+    Publish<Frame<PEERS>, SinglePlan<'id, K>, AggregatePlan<'id, K>>
+    for Singling<'_, '_, L, R, PEERS>
+where
+    K: Ieee80211Capabilities,
+    R: Rates<'id, K>,
+{
+    fn first(
+        &mut self,
+        head: &Frame<PEERS>,
+        _next: Option<&Frame<PEERS>>,
+    ) -> Option<Ppdu<SinglePlan<'id, K>, AggregatePlan<'id, K>>> {
+        if !self.form.holds(self.entries, head) {
+            self.head = Head::EndedLink;
+            return None;
+        }
+        // A held link's single waits; one without a rate now waits too.
+        match head.peer.entry(self.entries) {
+            Entry::Linked(linked) if linked.carrying == Carrying::Carrying => {}
+            Entry::Linked(_) | Entry::Free => return None,
+        }
+        self.rates.single(head.peer, head.tid).map(Ppdu::Single)
+    }
+
+    fn joins(&mut self, _record: &Frame<PEERS>) -> Joins {
+        // An access point's data goes as singles until its aggregation.
+        Joins::No
     }
 }
 
@@ -3407,26 +3434,16 @@ pub trait Keyed {
 }
 
 #[cfg(test)]
-impl<'id, P: TransmitPort<'id>, const SLOTS: usize> Keyed for StationPlaces<'id, P, SLOTS> {
+impl Keyed for StationPlaces {
     fn key(&self) -> std::string::String {
         self.plane.key()
     }
 }
 
 #[cfg(test)]
-impl<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize> Keyed
-    for ApPlaces<'id, P, PEERS, SLOTS>
-{
+impl<const PEERS: usize> Keyed for ApPlaces<PEERS> {
     fn key(&self) -> std::string::String {
-        self.lanes
-            .each()
-            .map(|lane| match lane.one() {
-                None => std::string::String::from("free;"),
-                Some(flight) => {
-                    std::format!("air{:?}|{};", flight.queue, flight.psdu)
-                }
-            })
-            .collect()
+        std::format!("{:?}|{:?}", self.generations, self.generation)
     }
 }
 
@@ -3454,28 +3471,29 @@ impl<L: core::fmt::Debug> Keyed for ClientLink<L> {
 #[cfg(test)]
 impl<
     'id,
-    P: DataPlanePort<'id>,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     F: Form,
     T,
     const PEERS: usize,
     const POOL: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
-    const SLOTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
     const WINDOW: usize,
 > engine!()
 where
-    F::Places<'id, P, PEERS, SLOTS>: Keyed,
-    EntryOf<'id, P, F, T>: Keyed,
-    P::Memory: core::fmt::Debug,
+    F::Places<PEERS>: Keyed,
+    EntryOf<P, F, T>: Keyed,
+    M: core::fmt::Debug,
 {
     /// The engine's whole state, read from its private fields, for the
     /// search that merges equal states.
     pub(crate) fn key(&self) -> std::string::String {
         use core::fmt::Write;
         let running =
-            |name: &str,
-             running: &Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>| {
+            |name: &str, running: &Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, WINDOW>| {
                 std::format!(
                     "{name}|{}|{:?} {}|{}",
                     running.receive.key(running.agreements.deadline()),
@@ -3489,7 +3507,7 @@ where
             self.budget,
             running(
                 match self.data {
-                    Data::Stopped(_) => "stopped",
+                    Data::Stopped => "stopped",
                     Data::Flowing => "flowing",
                 },
                 &self.places

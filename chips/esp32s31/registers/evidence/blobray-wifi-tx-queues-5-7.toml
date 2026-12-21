@@ -1,0 +1,29 @@
+schema = 1
+
+# SOURCE(esp32s31): librftest[mac_common.o]::Plcp0AddrGet,
+# librftest[mac_common.o]::ConfAddrGet, librftest[mac_common.o]::BackOffCountGet.
+[[sources]]
+id = "BLOB_LIBRFTEST_TX_QUEUES_5_7_ADDRESSES_20261221"
+description = """
+SOURCE: Blobray function-records (riscv-integer ABI); table bytes read with
+llvm-objdump -s from the archive member.
+espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0,
+esp32s31/librftest.a sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a,
+member mac_common.o.
+Plcp0AddrGet reads .rodata.CSWTCH.96 (108 bytes, one entry per selector
+1..27): the entries for selectors 15, 16 and 17 (+0x38, +0x3c, +0x40) and
+for 25, 26 and 27 (+0x60, +0x64, +0x68) are 0x20104d20, 0x20104d10 and
+0x20104d00. ConfAddrGet reads .rodata.CSWTCH.101 (28 bytes, selectors
+11..17): the entries for selectors 15, 16 and 17 (+0x10, +0x14, +0x18) are
+0x20104d1c, 0x20104d0c and 0x20104cfc. BackOffCountGet's jump table sends
+selectors 15..17 and 25..27 to direct loads of the same three CONFIG words
+(+0x54, +0x5e, +0x68). So the vendor's constants pair each of
+0x20104d20/0x20104d10/0x20104d00 with the CONFIG word 0x10 below it, as
+they pair 0x20104d70 with 0x20104d6c for queue 0. The words follow the
+vendor's general formulas for hardware queue q, CONTROL 0x20104d70 - 16q
+and CONFIG 0x20104d6c - 16q (hal_mac_txq_enable,
+hal_mac_tx_config_edca), at q = 5, 6, 7; no lmac software context exists
+for these queues (lmacInit initializes indices 0..4). These are vendor
+address constants, not executed or observed accesses; no reset, field
+meaning, read safety or write side effect is inferred.
+"""

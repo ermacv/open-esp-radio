@@ -1,15 +1,15 @@
 error[E0308]: mismatched types
-  --> tests/ui/foreign_interface_link.rs:20:51
+  --> tests/ui/foreign_interface_link.rs:14:44
    |
-20 |     let _open = idle.open::<AccessPoint, P>(port, station, tid); // ui-error: E0308
-   |                      ----------------------       ^^^^^^^ expected `&<P as TransmitPort<'_>>::Link<...>`, found `&<P as TransmitPort<'_>>::Link<Station>`
+14 |     let _laid = port.lay::<AccessPoint>(0, station, 0, |_| length); // ui-error: E0308
+   |                      ------------------    ^^^^^^^ expected `&<P as TxTypes>::Link<AccessPoint>`, found `&<P as TxTypes>::Link<Station>`
    |                      |
    |                      arguments to this method are incorrect
    |
-   = note: expected reference `&<P as TransmitPort<'_>>::Link<oer_protocols_ieee80211_contracts_port::AccessPoint>`
-              found reference `&<P as TransmitPort<'id>>::Link<oer_protocols_ieee80211_contracts_port::Station>`
+   = note: expected reference `&<P as TxTypes>::Link<oer_protocols_ieee80211_contracts_port::AccessPoint>`
+              found reference `&<P as TxTypes>::Link<oer_protocols_ieee80211_contracts_port::Station>`
 note: method defined here
-  --> src/data/places.rs
+  --> src/transmit.rs
    |
-   |     pub fn open<I: InterfaceRole, P: TransmitPort<'id>>(
-   |            ^^^^
+   |     fn lay<I: InterfaceRole>(
+   |        ^^^

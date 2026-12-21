@@ -236,8 +236,8 @@ pub type HardwareServices = Set<HardwareService>;
 ///
 /// Constructors of checked values refuse inputs outside these limits. An
 /// optional feature states its own limits in its own capabilities, as a
-/// port's arenas state what they aggregate
-/// ([`PortArena::ampdu_capabilities`](crate::PortArena::ampdu_capabilities)).
+/// port states what it aggregates
+/// ([`RadioPort::ampdu_capabilities`](crate::RadioPort::ampdu_capabilities)).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct LowerMacCapabilities {
     /// Radio bands the backend can tune to.

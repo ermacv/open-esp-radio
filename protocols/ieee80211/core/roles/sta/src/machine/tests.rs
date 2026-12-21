@@ -2917,14 +2917,12 @@ fn tid_and_sequence(frame: &[u8]) -> (u8, u16) {
 fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() {
     installed(|mint| {
         use oer_protocols_ieee80211_contracts_port::{
-            DataPlanePort, HEADROOM, PortPools, RadioPort, StartPoll,
+            GateNow, PortPools, RadioPort, StartPoll, TransmitGate,
         };
-        use oer_protocols_ieee80211_core_datapath::plane::{
-            DataLink, DataPlane, Intake, OutboundMsdu,
-        };
+        use oer_protocols_ieee80211_core_datapath::plane::{DataLink, DataPlane, Intake, Offered};
+        use oer_protocols_ieee80211_core_datapath::record::Frame;
         use oer_protocols_ieee80211_testing_model::{
-            MODEL_CHAIN_SLOTS, ModelCaps, ModelLink, ModelMemories, ModelMsdu, ModelPort,
-            StationModel, model_memory,
+            MODEL_PLACES, ModelCaps, ModelLink, ModelPort, StationModel,
         };
         use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
@@ -2946,29 +2944,25 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
         )
         .unwrap();
         let model = core::pin::pin!(branded(
-            async |mint: Mint<'_, PortPools<StationModel>>, grant| {
+            async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
                 let install = mint.into_pools();
-                let (radio, _station) = install.data;
-                let ModelMemories {
-                    mut network, up, ..
-                } = model_memory(grant);
-                let mut port =
-                    ModelPort::<'_, StationModel>::new(install.key, channel::<ModelCaps>(1), up);
-                // The radio runs: its opening lends the queues' idle rights.
+                let mut port = ModelPort::<'_, StationModel, MODEL_PLACES, Frame<1>>::new(
+                    install.key,
+                    channel::<ModelCaps>(1),
+                );
+                // The radio runs and its gate is open.
                 let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
                 let starting = port.start(install.stopped, channel::<ModelCaps>(1), Instant::EPOCH);
-                let Ok(StartPoll::Running(_running, opened)) =
+                let Ok(StartPoll::Running(_running)) =
                     port.poll_start(starting, &mut cx, Instant::EPOCH)
                 else {
                     panic!("the model starts at once");
                 };
-                let idle = port.lend(opened);
-                let (mut plane, closed) = DataPlane::<
-                    '_,
-                    ModelPort<'_, StationModel>,
-                    MODEL_CHAIN_SLOTS,
-                >::new(radio.chains, radio.queues);
-                plane.open(closed, idle);
+                let mut gate = TransmitGate::shut();
+                if let GateNow::Shut(shut) = gate.now() {
+                    let _open = shut.open(&mut port, install.gate);
+                }
+                let mut plane = DataPlane::new();
                 plane.link(DataLink {
                     header,
                     admission: AcAdmission::default(),
@@ -2977,41 +2971,35 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                     windows: [None; 8],
                     protection: Default::default(),
                 });
-                let mut tag = 0;
                 let mut send = |world: &mut World<'_>, priority: u8| -> (u8, u16) {
                     // The link's holder numbers the data from the link's
                     // spaces, as it numbers the station's own frames.
                     let link = world.link.as_mut().expect("the link is up");
-                    let mut front = [0xab; HEADROOM];
-                    let ethernet = &mut front[HEADROOM - 14..];
+                    let mut ethernet = [0xab; 14 + 20];
                     ethernet[..6].copy_from_slice(&BSSID);
                     ethernet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
-                    tag += 1;
-                    let msdu = OutboundMsdu {
-                        memory: network
-                            .memory(tag, ModelMsdu { len: 20, front })
-                            .expect("the buffer is free"),
-                        length: 14 + 20,
-                        priority: WmmUserPriority::new(priority).unwrap(),
-                    };
+                    let priority = WmmUserPriority::new(priority).unwrap();
                     let (numbers, key) = link.numbers_and_key();
                     let taken = plane.intake(
                         &mut port,
                         &ModelLink { protected: false },
-                        msdu,
+                        Offered {
+                            frame: &ethernet,
+                            priority,
+                            now: Instant::from_micros(0),
+                        },
                         numbers,
                         key,
-                        Instant::from_micros(0),
                     );
                     assert!(matches!(taken, Intake::Taken(_)));
-                    // The MPDU's front went into the headroom; withdrawn, its
-                    // memory names it.
-                    let before = network.came_up().len();
-                    plane.withdraw_unpublished(&mut port, &mut ());
-                    let id = *network.came_up()[before..]
-                        .first()
-                        .expect("the arena held the MPDU");
-                    tid_and_sequence(port.front(id).expect("its front was written"))
+                    // The MPDU lies in its category's list; withdrawn, the
+                    // list is empty for the next.
+                    let mpdu = port
+                        .mpdus(priority.access_category())
+                        .pop()
+                        .expect("the port laid the MPDU");
+                    let _ = plane.withdraw_unpublished(&mut port, &mut ());
+                    tid_and_sequence(&mpdu)
                 };
                 assert_eq!(send(&mut world, 7), (7, 0));
                 assert_eq!(send(&mut world, 0), (0, 0));

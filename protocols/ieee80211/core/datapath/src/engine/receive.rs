@@ -293,6 +293,7 @@ impl<'id> Receive<'id> {
 
     /// One round over `port`, the links as `links` names them.
     pub(super) fn round<
+        M,
         P,
         N,
         C,
@@ -311,7 +312,7 @@ impl<'id> Receive<'id> {
     ) -> Rest
     where
         P: DataPlanePort<'id, Caps = K>,
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         C: Told<'id>,
         F: Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
         K: Ieee80211Capabilities,
@@ -545,7 +546,7 @@ impl<'id> Receive<'id> {
         clippy::too_many_arguments,
         reason = "the round, the reorder, the network's room and end, the controller and the links"
     )]
-    fn ready<P, N, C, F, K, const BANKS: usize, const WINDOW: usize, const PEERS: usize>(
+    fn ready<M, P, N, C, F, K, const BANKS: usize, const WINDOW: usize, const PEERS: usize>(
         &mut self,
         round: &mut Round<'_, 'id, P>,
         reorder: &mut Option<&mut Reorder<'_, 'id, K, BANKS, WINDOW>>,
@@ -557,7 +558,7 @@ impl<'id> Receive<'id> {
         newcomer: Option<(u8, Taken)>,
     ) where
         P: DataPlanePort<'id>,
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         C: Told<'id>,
         F: Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
         K: Ieee80211Capabilities,
@@ -585,7 +586,7 @@ impl<'id> Receive<'id> {
         clippy::too_many_arguments,
         reason = "the round, the unit, the network's room and end, the controller, the links, the clock and its place"
     )]
-    fn next_in_order<P, N, C, F, const PEERS: usize>(
+    fn next_in_order<M, P, N, C, F, const PEERS: usize>(
         &mut self,
         round: &mut Round<'_, 'id, P>,
         handle: UnitHandle<'id>,
@@ -597,7 +598,7 @@ impl<'id> Receive<'id> {
         taken: Taken,
     ) where
         P: DataPlanePort<'id>,
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
         C: Told<'id>,
         F: Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
     {
@@ -626,14 +627,14 @@ impl<'id> Receive<'id> {
 
     /// Carry out what the core decided of a unit, its MSDUs the ones its
     /// need was read with just before.
-    fn carry<P, N>(
+    fn carry<M, P, N>(
         &mut self,
         round: &mut Round<'_, 'id, P>,
         decision: Decision<UnitHandle<'id>, Loan>,
         network: &mut N,
     ) where
         P: DataPlanePort<'id>,
-        N: Network<P::Memory, P::Lent>,
+        N: Network<M, P::Lent>,
     {
         match decision {
             Decision::Kept => {}

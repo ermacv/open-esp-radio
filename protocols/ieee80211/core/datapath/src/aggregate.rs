@@ -5,8 +5,6 @@
 //! a frame's admission to an arena is one addition and one comparison.
 //! [`AggregateRetry`] is how long a frame a BlockAck missed is retried.
 
-use super::DataProtection;
-
 /// The most subframes one data aggregate holds: the width of the port's
 /// frame sets ([`FrameSet`](oer_protocols_ieee80211_contracts_port::FrameSet)).
 pub const MAX_AGGREGATE: usize = 64;
@@ -98,24 +96,6 @@ fn longest_within(max: u32, fits: impl Fn(u32) -> bool) -> u32 {
     low
 }
 
-/// The octets one member takes in an aggregate: its delimiter, its MPDU
-/// with the CCMP MIC the port appends to a protected one and the FCS,
-/// padded to a four-octet boundary.
-///
-/// SOURCE: IEEE Std 802.11-2020, 9.7.1 (A-MPDU format: four-octet delimiter
-/// and padding to a multiple of four octets).
-pub(super) fn subframe_octets(mpdu: usize, protection: DataProtection<()>) -> Option<u32> {
-    const DELIMITER: usize = 4;
-    const FCS: usize = 4;
-    let mic = match protection {
-        DataProtection::Open => 0,
-        DataProtection::Ccmp(()) => oer_protocols_ieee80211_wire::ccmp::CCMP_MIC_LEN,
-    };
-    let unpadded = mpdu.checked_add(mic)?.checked_add(FCS)?;
-    let padded = unpadded.checked_add(3)? & !3;
-    u32::try_from(padded.checked_add(DELIMITER)?).ok()
-}
-
 /// How long a missing member is retried: the composition's policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AggregateRetry {
@@ -129,17 +109,6 @@ pub struct AggregateRetry {
 mod tests {
     use super::*;
 
-    /// An aggregate member is its delimiter and its MPDU with the MIC of a
-    /// protected one and the FCS, padded to four octets (IEEE Std
-    /// 802.11-2020, 9.7.1; 12.5.3.2: an 8-octet MIC).
-    #[test]
-    fn a_member_is_its_mpdu_its_mic_and_fcs_padded_to_four_and_its_delimiter() {
-        assert_eq!(subframe_octets(100, DataProtection::Open), Some(108));
-        assert_eq!(subframe_octets(101, DataProtection::Open), Some(112));
-        assert_eq!(subframe_octets(103, DataProtection::Open), Some(112));
-        assert_eq!(subframe_octets(100, DataProtection::Ccmp(())), Some(116));
-        assert_eq!(subframe_octets(usize::MAX, DataProtection::Open), None);
-    }
     use oer_protocols_ieee80211_contracts_port::PhyRate;
     use oer_protocols_ieee80211_wire::phy::{HtMcs, HtRate, LegacyRate, PpduBandwidth};
 

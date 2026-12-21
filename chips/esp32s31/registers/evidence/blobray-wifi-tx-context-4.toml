@@ -57,10 +57,11 @@ table bytes read with llvm-objdump -s from the archive member.
 espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0,
 esp32s31/librftest.a sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a,
 member mac_common.o.
-Complete BackOffCountGet (0x7c) dispatches selectors 10..15 and 20..25
+Complete BackOffCountGet (0x7c) dispatches selectors 10..17 and 20..27
 through its jump table to direct constant loads of 0x20104d6c, 0x20104d5c,
-0x20104d4c, 0x20104d3c, 0x20104d2c and 0x20104d1c, masked with 0xfff;
-selectors 14 and 24 load 0x20104d2c at +0x46..+0x4a.
+0x20104d4c, 0x20104d3c, 0x20104d2c, 0x20104d1c, 0x20104d0c and
+0x20104cfc, masked with 0xfff; selectors 18 and 19 load 0x20104d6c
+(+0x6e); selectors 14 and 24 load 0x20104d2c at +0x46..+0x4a.
 Complete ConfAddrGet (0x24) returns 0x20104d6c for selector 10 and reads
 .rodata.CSWTCH.101 (.LANCHOR31, 28 bytes, no relocations) for selectors
 11..17; the selector-14 entry at +0xc is 0x20104d2c.

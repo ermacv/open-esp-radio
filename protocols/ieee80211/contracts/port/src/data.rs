@@ -1,31 +1,30 @@
-//! The data path (`design/port-contract-2026-11-16.md`, section 4):
-//! chains of frames filled and published once on a queue, commands, and
-//! the facts that wake their caller.
+//! The data path (`design/port-contract-2026-11-16.md`, section 4): the
+//! gate, a link's and the controller's commands, and the facts that wake
+//! their caller; the frames go through the transmit side
+//! ([`TxPort`](crate::TxPort)).
 //!
 //! No call returns an error. A call that needs a state is lent its right,
 //! each a value of at most two words branded with the installation, built
-//! by this crate alone and kept in its place: a queue's
-//! ([`QueuePlace`]), a slot's ([`KeyPlace`], [`GroupPlace`],
-//! [`AgreementPlace`], [`RulePlace`]) and the gate's ([`TransmitGate`]).
+//! by this crate alone and kept in its place: a slot's ([`KeyPlace`],
+//! [`GroupPlace`], [`AgreementPlace`], [`RulePlace`]) and the gate's
+//! ([`TransmitGate`]).
 
 use core::marker::PhantomData;
 use core::task::{Context, Poll};
 use oer_protocols_ieee802_wire::IndividualAddress;
 
-use oer_portable_bounded::Index;
+use oer_portable_bounded::{Index, Length};
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
-use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_radio_port::ClockError;
 
-use crate::ByCategory;
 use crate::life::{PortBase, RadioPort};
 use crate::receive::ReceivePort;
 use crate::{
-    AggregateOutcome, AmpduRate, GateOpen, Ieee80211Instant, InterfaceRole, MpduLength, PortRate,
-    Protection, RetryPlan, SingleOutcome, StationHe, SupportedBlockAck, SupportedEdca, TbttEvent,
+    AmpduRate, GateOpen, Ieee80211Instant, InterfaceRole, PortRate, Protection, RetryPlan,
+    StationHe, SupportedBlockAck, SupportedEdca, TbttEvent, TxTypes,
 };
 
 /// The brand of one installation, invariant in `'id`.
@@ -102,7 +101,13 @@ impl Facts {
     }
 }
 
-/// The frames of an arena by their positions, the first frame at bit 0.
+/// The most frames a chain holds: the positions a [`FrameSet`] names.
+pub const CHAIN_FRAMES: usize = 64;
+
+/// The frames of a chain: at most [`CHAIN_FRAMES`].
+pub type ChainLength = Length<CHAIN_FRAMES>;
+
+/// The frames of a chain by their positions, the first frame at bit 0.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct FrameSet(u64);
 
@@ -110,12 +115,12 @@ impl FrameSet {
     /// No frame.
     pub const EMPTY: Self = Self(0);
 
-    /// The first `count` frames.
-    pub const fn prefix(count: u8) -> Self {
-        if count >= 64 {
-            Self(u64::MAX)
-        } else {
-            Self((1_u64 << count).wrapping_sub(1))
+    /// The first `count` frames: every position of a whole chain.
+    pub const fn prefix(count: ChainLength) -> Self {
+        match count.get() {
+            CHAIN_FRAMES => Self(u64::MAX),
+            // Below `CHAIN_FRAMES`, the shift is within the word.
+            below => Self((1_u64 << below).wrapping_sub(1)),
         }
     }
 
@@ -162,18 +167,6 @@ impl FrameSet {
     }
 }
 
-macro_rules! right {
-    ($(#[$doc:meta])* $name:ident { $($field:ident: $ty:ty),* }) => {
-        $(#[$doc])*
-        #[must_use = "a right is the only way to the call that takes it"]
-        #[derive(Debug)]
-        pub struct $name<'id> {
-            $($field: $ty,)*
-            brand: Brand<'id>,
-        }
-    };
-}
-
 /// The interface a right is of, as a type.
 type Of<I> = PhantomData<fn() -> I>;
 
@@ -198,96 +191,6 @@ macro_rules! interface_right {
             }
         }
     };
-}
-
-right!(
-    /// A transmit queue, free, with its chain of one descriptor, idle: the
-    /// radio's, one a queue. A chain of one is opened from it and goes on
-    /// it; a long chain's publication takes it whole, its chain of one with
-    /// it, idle, until the settlement gives it back. Every interface
-    /// publishes on the four queues.
-    Queue { category: WmmAccessCategory }
-);
-
-/// A long chain of `SLOTS` descriptors that holds nothing, of the marker
-/// `M` of its layout's set ([`LongChains`]): what an installation gives
-/// and a settlement or a withdrawal returns. The radio's: a chain's
-/// interface is its link's.
-#[must_use = "a right is the only way to the call that takes it"]
-pub struct LongChain<'id, M, const SLOTS: usize> {
-    pub(crate) brand: Brand<'id>,
-    pub(crate) marker: PhantomData<fn() -> M>,
-}
-
-impl<M, const SLOTS: usize> core::fmt::Debug for LongChain<'_, M, SLOTS> {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        formatter
-            .debug_struct("LongChain")
-            .field("marker", &core::any::type_name::<M>())
-            .field("slots", &SLOTS)
-            .finish()
-    }
-}
-
-/// A chain of either kind: a queue's chain of one or a long chain, with how
-/// it may go and what its end may be. Only this crate implements it.
-pub trait ChainKind<'id>: crate::life::sealed::Sealed + Sized {
-    /// How it goes: a chain of one as one MPDU of a kind; a long chain as
-    /// one MPDU or an aggregate.
-    type How<K>;
-    /// What its end may be: a single's outcome; or a single's or an
-    /// aggregate's.
-    type End<A, B, D>;
-    /// Its descriptors: the frames it takes.
-    const DESCRIPTORS: usize;
-}
-
-/// A chain of an installation of the layout `L`: it reaches its own `T` of
-/// the port's storage ([`Buffers`]) by its type, a long chain by its
-/// marker and a chain of one by its queue, with no index. Only this crate
-/// implements it.
-pub trait ChainOf<'id, L: Layout>: ChainKind<'id> {
-    /// Its `T`.
-    fn buffer<'s, T>(&self, buffers: &'s mut Buffers<T, L::Longs>) -> &'s mut T;
-    /// The same, to read.
-    fn buffer_ref<'s, T>(&self, buffers: &'s Buffers<T, L::Longs>) -> &'s T;
-}
-
-impl crate::life::sealed::Sealed for Queue<'_> {}
-impl<M, const SLOTS: usize> crate::life::sealed::Sealed for LongChain<'_, M, SLOTS> {}
-
-impl<'id> ChainKind<'id> for Queue<'id> {
-    type How<K> = OnePpdu<'id, K>;
-    type End<A, B, D> = SingleOutcome<A, D>;
-    const DESCRIPTORS: usize = 1;
-}
-
-impl<'id, M, const SLOTS: usize> ChainKind<'id> for LongChain<'id, M, SLOTS> {
-    type How<K> = LongPpdu<'id, K>;
-    type End<A, B, D> = ArenaOutcome<A, B, D>;
-    const DESCRIPTORS: usize = SLOTS;
-}
-
-impl<'id, L: Layout> ChainOf<'id, L> for Queue<'id> {
-    fn buffer<'s, T>(&self, buffers: &'s mut Buffers<T, L::Longs>) -> &'s mut T {
-        buffers.one_mut(self.category)
-    }
-    fn buffer_ref<'s, T>(&self, buffers: &'s Buffers<T, L::Longs>) -> &'s T {
-        buffers.one_ref(self.category)
-    }
-}
-
-/// A long chain of a marker of the layout's set: the brand `'id` is one
-/// installation's, whose mint gave its chains of the layout's `SLOTS`.
-impl<'id, L: Layout, M: LongIn<L::Longs>, const SLOTS: usize> ChainOf<'id, L>
-    for LongChain<'id, M, SLOTS>
-{
-    fn buffer<'s, T>(&self, buffers: &'s mut Buffers<T, L::Longs>) -> &'s mut T {
-        buffers.long_mut::<M>()
-    }
-    fn buffer_ref<'s, T>(&self, buffers: &'s Buffers<T, L::Longs>) -> &'s T {
-        buffers.long_ref::<M>()
-    }
 }
 
 interface_right!(
@@ -324,13 +227,6 @@ interface_right!(
     /// and its rule.
     Receiving {}
 );
-
-impl Queue<'_> {
-    /// The queue.
-    pub const fn category(&self) -> WmmAccessCategory {
-        self.category
-    }
-}
 
 macro_rules! indexed {
     ($($name:ident),*) => {$(
@@ -370,8 +266,7 @@ pub fn forge_agreement_slots<'id, I, const N: usize>() -> [AgreementSlot<'id, I>
 
 mod layout;
 pub use layout::{
-    Buffers, First, InterfaceLayout, InterfaceRights, Interfaces, Layout, LayoutRights, LongChains,
-    LongIn, LongMarker, Member, RadioLayout, RadioRights, Second,
+    InterfaceLayout, InterfaceRights, Interfaces, Layout, LayoutRights, Member, RadioLayout,
 };
 mod slots;
 pub use slots::{
@@ -380,279 +275,6 @@ pub use slots::{
     KeyNow, KeyPlace, LiveAgreement, LiveGroup, LiveKey, OpenGate, RuleIs, RuleNow, RuleOff,
     RulePlace, RuleSet, ShutGate, TransmitGate,
 };
-mod places;
-pub use places::{
-    EndedLong, FramePlace, FreeQueue, IdleLong, LongIs, LongNow, LongOnAir, LongPlace, LongPpdu,
-    LongSettled, OneEnded, OneFrame, OneOnAir, OnePpdu, OpenLong, QueueIs, QueueNow, QueuePlace,
-    QueuePlaces, QueuesClosed,
-};
-
-/// A queue's right as its place gives it to the port's close at the
-/// data's stop, which does not wait for the air: idle, busy with a chain
-/// on the air, or ended and not yet settled. The radio's stop takes it so;
-/// its reset ends a busy or ended one.
-#[must_use = "a queue's right goes to the radio's stop"]
-pub enum QueueRight<I, B, E> {
-    /// The queue is idle.
-    Idle(I),
-    /// A chain is on the air on it.
-    Busy(B),
-    /// Its chain ended and was not settled.
-    Ended(E),
-}
-
-/// A queue's right of the port `P`.
-pub type QueueRightOf<'id, P> = QueueRight<
-    <P as TransmitPort<'id>>::QueueIdle,
-    <P as TransmitPort<'id>>::QueueBusy,
-    <P as TransmitPort<'id>>::QueueEnded,
->;
-
-/// The end of a single of the port `P`.
-pub type OneEndOf<'id, P> =
-    Ended<SingleOutcome<<P as TransmitPort<'id>>::Ack, <P as TransmitPort<'id>>::Denial>>;
-
-/// The end of a long chain of the port `P`.
-pub type LongEndOf<'id, P> = LongEnded<
-    <P as TransmitPort<'id>>::Ack,
-    <P as TransmitPort<'id>>::BlockAck,
-    <P as TransmitPort<'id>>::Denial,
->;
-
-/// What a chain's end answers: `R`, the successor of the right it was
-/// lent, beside the end `E` of the port `P`, read in place.
-pub type EndRead<'a, R, E> = (R, &'a E);
-
-/// The end of a single as the port answers it: the queue's ended right
-/// beside the single's end.
-pub type OneEndRead<'a, 'id, P> =
-    EndRead<'a, <P as TransmitPort<'id>>::QueueEnded, OneEndOf<'id, P>>;
-
-/// The end of a long chain as the port answers it: the queue's ended
-/// right beside the chain's end.
-pub type LongEndRead<'a, 'id, P> =
-    EndRead<'a, <P as TransmitPort<'id>>::QueueEnded, LongEndOf<'id, P>>;
-
-/// The chain takes no more frames: its descriptors are full. The one answer of
-/// the path that is not an outcome; what comes next is `publish`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Complete;
-
-/// The length of a header the engine writes into a frame's headroom.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HeaderLen(u8);
-
-/// A QoS data header of three addresses (IEEE Std 802.11-2020, 9.3.2.1:
-/// Frame Control, Duration/ID, Address 1 to 3, Sequence Control, QoS
-/// Control).
-const QOS_DATA_HEADER: usize = 26;
-/// The CCMP header (12.5.3.2).
-const CCMP_HEADER: usize = 8;
-/// The LLC/SNAP header of an RFC 1042 encapsulated MSDU (5.1.4).
-const LLC_SNAP: usize = 8;
-/// What is written in front of a body: the longest front the engine
-/// writes.
-const WRITTEN: usize = QOS_DATA_HEADER + CCMP_HEADER + LLC_SNAP;
-/// The body's alignment in the network's memory: a word.
-const BODY_ALIGNMENT: usize = 4;
-
-/// The octets in front of a body, in the same memory: the MPDU's front
-/// ([`WRITTEN`], 42) rounded up to the body's alignment (44). They hold
-/// what the network wrote there (a data MSDU's Ethernet header is their
-/// last 14 octets); the engine reads what it needs of that and writes the
-/// MPDU's front flush against the body, and its [`HeaderLen`] says where
-/// the MPDU begins. A role that writes more (an HT Control) changes it,
-/// and each role's const check of its longest front says so.
-pub const HEADROOM: usize = match WRITTEN % BODY_ALIGNMENT {
-    0 => WRITTEN,
-    rest => WRITTEN + (BODY_ALIGNMENT - rest),
-};
-
-impl HeaderLen {
-    /// `len`, when it fits the headroom.
-    pub const fn new(len: usize) -> Option<Self> {
-        match Index::<{ HEADROOM + 1 }>::new(len) {
-            Ok(octets) => Some(Self(octets.to_u8())),
-            Err(_) => None,
-        }
-    }
-
-    /// The length.
-    pub const fn get(self) -> usize {
-        self.0 as usize
-    }
-}
-
-/// The room behind a body for its MIC: the longest MIC of the ciphers the
-/// contract carries, CCMP's 8 octets (IEEE Std 802.11-2020, 12.5.3.2). The
-/// port appends it to a protected MPDU; a cipher with a longer MIC changes
-/// this line, and every slot follows.
-pub const MIC_ROOM: usize = oer_protocols_ieee80211_wire::ccmp::CCMP_MIC_LEN;
-
-/// The length of a transmit slot for a body of `body` octets: the port's
-/// octets in front of the headroom ([`TransmitPort::TX_FRONT`]), the
-/// [`HEADROOM`], the body, its MIC's room ([`MIC_ROOM`]) and the port's
-/// octets behind them ([`TransmitPort::TX_BEHIND`]); `None` past `usize`.
-pub const fn tx_slot<'id, P: TransmitPort<'id>>(body: usize) -> Option<usize> {
-    let Some(front) = P::TX_FRONT.checked_add(HEADROOM) else {
-        return None;
-    };
-    let Some(body) = front.checked_add(body) else {
-        return None;
-    };
-    let Some(mic) = body.checked_add(MIC_ROOM) else {
-        return None;
-    };
-    mic.checked_add(P::TX_BEHIND)
-}
-
-/// A transmit slot's geometry for port `P`, checked: the one value a
-/// slot's owner is built from, made in a const item of the owner by
-/// [`TxSlot::new`], the constructor that refuses the same numbers at run
-/// time.
-pub struct TxSlot<P> {
-    front: usize,
-    behind: usize,
-    body: usize,
-    len: usize,
-    port: PhantomData<fn() -> P>,
-}
-
-impl<P> Clone for TxSlot<P> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<P> Copy for TxSlot<P> {}
-
-/// Why a slot's geometry is refused, before any slot is built.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TxSlotRefused {
-    /// The body would not lie on a word.
-    BodyOffWord,
-    /// The slot is shorter than [`tx_slot`] of its body.
-    Short,
-    /// The longest MPDU of the body is longer than the port transmits.
-    MpduTooLong,
-    /// The lengths overflow `usize`.
-    Overflow,
-}
-
-impl<P> TxSlot<P> {
-    /// A slot of `len` octets for bodies of at most `body` octets, when:
-    ///
-    /// - the body lies on a word (`BODY_ALIGNMENT`): the network writes an
-    ///   MSDU's payload, an IP datagram, from there and reads its header
-    ///   in words, as in its own memory;
-    /// - `len` holds [`tx_slot`] of `body`: the port's octets in front,
-    ///   the headroom, the body, its MIC's room and the port's octets
-    ///   behind;
-    /// - the longest MPDU of such a body is one `P` transmits: the longest
-    ///   front the engine writes (`WRITTEN`: header, CCMP header,
-    ///   LLC/SNAP) and the body, against the capability's
-    ///   `max_mpdu_length`, which counts the MPDU without its MIC and FCS
-    ///   (IEEE Std 802.11-2020, 9.2.3: an MPDU is its header, its body
-    ///   and its FCS; 12.5.3.2: the MIC follows the data inside the body).
-    ///
-    /// # Errors
-    ///
-    /// [`TxSlotRefused`] names the relation that does not hold.
-    pub const fn new<'id>(body: usize, len: usize) -> Result<Self, TxSlotRefused>
-    where
-        P: TransmitPort<'id>,
-    {
-        let Some(at) = P::TX_FRONT.checked_add(HEADROOM) else {
-            return Err(TxSlotRefused::Overflow);
-        };
-        if at % BODY_ALIGNMENT != 0 {
-            return Err(TxSlotRefused::BodyOffWord);
-        }
-        let Some(needed) = tx_slot::<P>(body) else {
-            return Err(TxSlotRefused::Overflow);
-        };
-        if needed > len {
-            return Err(TxSlotRefused::Short);
-        }
-        let Some(mpdu) = WRITTEN.checked_add(body) else {
-            return Err(TxSlotRefused::Overflow);
-        };
-        if mpdu > <P::Caps as crate::Ieee80211Capabilities>::CAPS.max_mpdu_length as usize {
-            return Err(TxSlotRefused::MpduTooLong);
-        }
-        Ok(Self {
-            front: P::TX_FRONT,
-            behind: P::TX_BEHIND,
-            body,
-            len,
-            port: PhantomData,
-        })
-    }
-
-    /// The slot's octets.
-    #[expect(
-        clippy::len_without_is_empty,
-        reason = "a slot holds at least its MPDU's header and body: it is never empty"
-    )]
-    pub const fn len(self) -> usize {
-        self.len
-    }
-
-    /// Where the headroom begins: behind the port's octets in front.
-    pub const fn headroom_at(self) -> usize {
-        self.front
-    }
-
-    /// Where the body begins: behind the headroom, on a word.
-    pub const fn body_at(self) -> usize {
-        // Inside `len`, which `new` found in `usize`.
-        self.front.saturating_add(HEADROOM)
-    }
-
-    /// The port's octets in front of the headroom.
-    pub const fn front(self) -> core::ops::Range<usize> {
-        0..self.front
-    }
-
-    /// The port's octets behind a body of `body` octets and its MIC's
-    /// room, when the slot holds such a body.
-    pub const fn behind(self, body: usize) -> Option<core::ops::Range<usize>> {
-        if body > self.body {
-            None
-        } else {
-            // Inside `len`, which `new` found in `usize`.
-            let at = self.body_at().saturating_add(body).saturating_add(MIC_ROOM);
-            Some(at..at.saturating_add(self.behind))
-        }
-    }
-}
-
-/// The slot of `LEN` octets for bodies of at most `BODY` of port `P`,
-/// checked at build: what a slot's owner names in its own const item
-/// ([`Self::SLOT`]); a geometry [`TxSlot::new`] refuses does not build.
-pub struct TxSlotOf<'id, P, const BODY: usize, const LEN: usize> {
-    port: PhantomData<(Brand<'id>, fn() -> P)>,
-}
-
-impl<'id, P: TransmitPort<'id>, const BODY: usize, const LEN: usize> TxSlotOf<'id, P, BODY, LEN> {
-    /// The checked slot.
-    pub const SLOT: TxSlot<P> = match TxSlot::new(BODY, LEN) {
-        Ok(slot) => slot,
-        Err(TxSlotRefused::BodyOffWord) => {
-            panic!("the body lies on a word: the port's front and the headroom are whole words")
-        }
-        Err(TxSlotRefused::Short) => {
-            panic!(
-                "a slot holds the port's octets, the headroom, the body, its MIC and the port's octets behind"
-            )
-        }
-        Err(TxSlotRefused::MpduTooLong) => {
-            panic!("the longest MPDU of the body is one the port transmits")
-        }
-        Err(TxSlotRefused::Overflow) => panic!("a slot's lengths fit usize"),
-    };
-}
-
 /// An aggregate's publication.
 pub struct AggregatePpdu<'id, K> {
     /// The aggregate's rate.
@@ -674,35 +296,6 @@ impl<K> Clone for AggregatePpdu<'_, K> {
 }
 impl<K> Copy for AggregatePpdu<'_, K> {}
 
-/// How a long chain's publication ended: as what went, not as what was
-/// asked. An aggregate ([`LongPpdu::Aggregate`]) whose prefix was one frame
-/// ends `Single`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ArenaOutcome<A, B, D> {
-    /// One MPDU went.
-    Single(SingleOutcome<A, D>),
-    /// An A-MPDU went.
-    Aggregate(AggregateOutcome<B, D>),
-}
-
-/// A chain's end, kept by the port and read in place through the
-/// reference [`TransmitPort::ended_one`] or
-/// [`TransmitPort::ended_long`] returns: what the prefix's frames
-/// did on the air.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Ended<E> {
-    /// What went, and how it ended: a chain of one's single outcome, a
-    /// long chain's [`ArenaOutcome`].
-    pub outcome: E,
-    /// The frames of the prefix that went.
-    pub sent: FrameSet,
-    /// The frames the response acknowledged.
-    pub acknowledged: FrameSet,
-}
-
-/// A long chain's end: its [`ArenaOutcome`] with the frames that went.
-pub(crate) type LongEnded<A, B, D> = Ended<ArenaOutcome<A, B, D>>;
-
 /// A write of values: it carries no right.
 pub enum ValueCommand<K> {
     /// Set the station's EDCA parameters.
@@ -714,193 +307,21 @@ pub enum ValueCommand<K> {
 }
 
 /// What receives what a port's service tells: the TBTT. Every chain's end
-/// is pulled, from its place ([`OneOnAir::ended`], [`LongOnAir::ended`]).
+/// is pulled ([`TxPort::settle`](crate::transmit::TxPort::settle)).
 pub trait PortSink {
     /// A TBTT of the station's schedule.
     fn tbtt(&mut self, event: TbttEvent);
 }
 
-/// A port's transmit (section 4): chains of frames filled, published
-/// once on a queue and settled, and the gate that admits them. Its
-/// primitives are sealed ([`Sealed`]): a core reaches them only through
-/// the places' transitions ([`QueuePlace`], [`LongPlace`]).
-pub trait TransmitPort<'id>: PortBase<'id> {
-    /// The link of the interface `I` a chain is opened for: it carries
-    /// its key, and names the interface the chain's frames go as.
-    type Link<I: InterfaceRole>;
-
-    /// The MSDU's memory, by its handle. The port gives every body it was
-    /// lent up itself, on its end of the memory's circulation: at a
-    /// settlement, at a withdrawal, at the radio's stop and by [`Self::home`].
-    type Memory;
-
-    /// Octets the port's transmit memory needs in front of the
-    /// [`HEADROOM`], in the same memory: what the hardware reads before
-    /// the MPDU. Nothing above the port writes them.
-    const TX_FRONT: usize;
-
-    /// Octets the port's transmit memory needs behind a body and its MIC's
-    /// room ([`MIC_ROOM`]), whatever the cipher: what the hardware appends.
-    /// Nothing above the port writes them.
-    const TX_BEHIND: usize;
-
-    /// The evidence of a single's acknowledgement.
-    type Ack;
-
-    /// The evidence of an aggregate's BlockAck.
-    type BlockAck;
-
-    /// The air's denial.
-    type Denial;
-
-    /// A queue's right while the queue is idle: what its publication
-    /// takes. One a category, from the opening the data started on.
-    type QueueIdle;
-
-    /// A queue's right while a chain is on the air on it: what its end is
-    /// read with.
-    type QueueBusy;
-
-    /// A queue's right once its chain ended: the busy right with what the
-    /// port read of the end, which the settlement is lent, so that no
-    /// settlement is written without its end read.
-    type QueueEnded;
-
-    /// Open `chain` for `link` of the interface `I` and `tid`.
-    fn open_chain<I: InterfaceRole, C: ChainOf<'id, Self::Layout>>(
-        &mut self,
-        token: Sealed,
-        chain: &C,
-        link: &Self::Link<I>,
-        tid: Tid,
-    );
-
-    /// Whether the open long chain `chain` of `frames` has a place for a
-    /// frame of `length`: [`Complete`] when its descriptors are full.
-    ///
-    /// # Errors
-    ///
-    /// The chain's descriptors are full.
-    fn place_frame<C: ChainOf<'id, Self::Layout>>(
-        &mut self,
-        token: Sealed,
-        chain: &C,
-        frames: u8,
-        length: MpduLength<Self::Caps>,
-    ) -> Result<(), Complete>;
-
-    /// Write a frame into its place in `chain`: the body by its handle, in
-    /// place, and the header once into the headroom the port lends.
-    fn write_frame<C: ChainOf<'id, Self::Layout>>(
-        &mut self,
-        token: Sealed,
-        chain: &C,
-        body: Self::Memory,
-        header: impl FnOnce(&mut [u8; HEADROOM]) -> HeaderLen,
-    );
-
-    /// Publish the chain of one of `queue`, its one frame, as `how` says,
-    /// lent the queue's idle right: the busy one, its successor, which the
-    /// queue's place writes over it.
-    fn publish_one(
-        &mut self,
-        token: Sealed,
-        queue: &Queue<'id>,
-        idle: &Self::QueueIdle,
-        how: OnePpdu<'id, Self::Caps>,
-        gate: &GateOpen<'id>,
-        now: Instant,
-    ) -> Self::QueueBusy;
-
-    /// Publish the long chain `chain` as `how` says, on the queue whose
-    /// idle right it is lent (the right is the port's own and names its
-    /// queue): a single its first frame; an aggregate the longest prefix
-    /// of its frames the rate admits, one frame at least. How many went,
-    /// and the queue's busy right, the successor of the idle one.
-    fn publish_long<M: LongIn<<Self::Layout as Layout>::Longs>, const SLOTS: usize>(
-        &mut self,
-        token: Sealed,
-        chain: &LongChain<'id, M, SLOTS>,
-        idle: &Self::QueueIdle,
-        how: LongPpdu<'id, Self::Caps>,
-        gate: &GateOpen<'id>,
-        now: Instant,
-    ) -> (u8, Self::QueueBusy);
-
-    /// The end of the chain of one of `queue`, lent its busy right, once
-    /// it ended: the ended right, its successor, and the single's outcome,
-    /// read in place. Nothing while the chain is on the air.
-    fn ended_one(
-        &mut self,
-        token: Sealed,
-        queue: &Queue<'id>,
-        busy: &Self::QueueBusy,
-        facts: TxFacts,
-        now: Instant,
-    ) -> Option<OneEndRead<'_, 'id, Self>>;
-
-    /// The end of the long chain `chain`, whose first `sent` frames went,
-    /// lent its queue's busy right, once it ended: the ended right, its
-    /// successor, and the end, read in place. Nothing while the chain is
-    /// on the air.
-    fn ended_long<M: LongIn<<Self::Layout as Layout>::Longs>, const SLOTS: usize>(
-        &mut self,
-        token: Sealed,
-        chain: &LongChain<'id, M, SLOTS>,
-        busy: &Self::QueueBusy,
-        sent: u8,
-        facts: TxFacts,
-        now: Instant,
-    ) -> Option<LongEndRead<'_, 'id, Self>>;
-
-    /// Settle the ended `chain`, whose first `sent` frames went: the frames
-    /// of `keep` and those that did not go stay in their places, every other
-    /// body goes up. Lent the queue's ended right: how many stay, and
-    /// the queue's idle right, its successor.
-    ///
-    /// # Errors
-    ///
-    /// The busy right, its successor: the queue did not let the chain go, which the
-    /// hardware must not do. The port raised its indication; nothing went
-    /// up, and the chain stays on the air until the stop.
-    fn settle_chain<C: ChainOf<'id, Self::Layout>>(
-        &mut self,
-        token: Sealed,
-        chain: &C,
-        ended: &Self::QueueEnded,
-        sent: u8,
-        keep: FrameSet,
-    ) -> Result<(u8, Self::QueueIdle), Self::QueueBusy>;
-
-    /// Settle the ended chain of one of `queue`: its one frame went, and
-    /// its body goes up. Lent the queue's ended right: the idle one, its
-    /// successor.
-    ///
-    /// # Errors
-    ///
-    /// The busy right, its successor: the queue did not let the chain go, which the
-    /// hardware must not do. The port raised its indication; nothing went
-    /// up, and the chain stays on the air until the stop.
-    fn settle_one(
-        &mut self,
-        token: Sealed,
-        queue: &Queue<'id>,
-        ended: &Self::QueueEnded,
-    ) -> Result<Self::QueueIdle, Self::QueueBusy>;
-
-    /// Withdraw the frames of the open `chain`: each body goes up.
-    fn withdraw_chain<C: ChainOf<'id, Self::Layout>>(&mut self, token: Sealed, chain: &C);
-
-    /// Give `body` up: a body never written into a place (refused, dropped
-    /// with its link, copied out). It cannot refuse: the circulation has a
-    /// bit for every body.
-    fn home(&mut self, body: Self::Memory);
-
-    /// Serve the transmit facts: the queues' next, the TBTT.
+/// A port's gate and the service of its facts: the gate's place calls the
+/// first three ([`TransmitGate`]); every chain's end is pulled
+/// ([`TxPort::settle`](crate::transmit::TxPort::settle)).
+pub trait GatePort<'id>: PortBase<'id> {
+    /// Serve the transmit facts: the TBTT.
     fn serve(&mut self, facts: TxFacts, tbtt: Signal, now: Instant, sink: &mut impl PortSink);
 
     /// The gate the radio's controller lent was opened: from now chains
-    /// go. The gate's place calls it ([`TransmitGate`]).
+    /// go.
     fn gate_opened(&mut self, token: Sealed, gate: &GateOpen<'id>);
 
     /// Begin closing the gate: nothing new goes from now.
@@ -1020,30 +441,25 @@ pub trait PortWake<'id>: PortBase<'id> {
     fn deadline(&self) -> Option<Instant>;
 }
 
-/// The data engine's port: transmit, receive and the link's commands, and
-/// the opening's way to the data and back. What stays of an opening while
-/// the data flows stays in the port.
+/// The data engine's port: the gate, receive, the link's commands and the
+/// transmit side's types; its transmit side is [`TxPort`](crate::TxPort)
+/// over the engine's records.
 pub trait DataPlanePort<'id>:
-    RadioPort<'id> + TransmitPort<'id> + ReceivePort<'id> + LinkCommands<'id>
+    RadioPort<'id> + GatePort<'id> + TxTypes + ReceivePort<'id> + LinkCommands<'id>
 {
-    /// The data's start: the opening's queue rights, each idle.
-    fn lend(&mut self, opened: Self::Opened) -> ByCategory<Self::QueueIdle>;
+}
 
-    /// The data's stop: each queue's right as its place holds it (none
-    /// for a place already closed), which the radio's stop takes. Only the
-    /// queues' places call it ([`QueuePlaces::close`]); it cannot refuse.
-    fn close(
-        &mut self,
-        token: Sealed,
-        rights: ByCategory<Option<QueueRightOf<'id, Self>>>,
-    ) -> Self::Closing;
+impl<'id, P: RadioPort<'id> + GatePort<'id> + TxTypes + ReceivePort<'id> + LinkCommands<'id>>
+    DataPlanePort<'id> for P
+{
 }
 
 /// The whole port: every part.
 pub trait Port<'id>:
     RadioPort<'id>
     + PortWake<'id>
-    + TransmitPort<'id>
+    + GatePort<'id>
+    + TxTypes
     + ReceivePort<'id>
     + LinkCommands<'id>
     + ControlCommands<'id>
@@ -1054,7 +470,8 @@ impl<
     'id,
     P: RadioPort<'id>
         + PortWake<'id>
-        + TransmitPort<'id>
+        + GatePort<'id>
+        + TxTypes
         + ReceivePort<'id>
         + LinkCommands<'id>
         + ControlCommands<'id>,
@@ -1076,143 +493,39 @@ impl Sealed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ByCategory;
     extern crate std;
 
     type StationOf = InterfaceLayout<crate::Station, 1, 2, 2>;
     type AccessPointOf = InterfaceLayout<crate::AccessPoint, 2, 2, 0>;
-    type Both = RadioLayout<(First, Second), 16, (StationOf, AccessPointOf)>;
-    type One = RadioLayout<(First,), 16, (StationOf,)>;
+    type Both = RadioLayout<(StationOf, AccessPointOf)>;
 
-    /// A layout's mint gives the radio's rights once, a long chain a marker
-    /// and four queues, and each interface's bundle.
+    /// A layout's mint gives each interface's bundle.
     #[test]
-    fn a_layout_gives_the_radios_rights_and_each_interfaces() {
-        let (radio, (station, access_point)) =
-            <Both as Layout>::mint::<'static>(crate::MintSeal(()));
-        let (_first, _second): (
-            LongChain<'static, First, 16>,
-            LongChain<'static, Second, 16>,
-        ) = radio.chains;
-        assert_eq!(
-            radio.queues.map(|_, queue| queue.category()),
-            ByCategory::from_fn(|category| category)
-        );
+    fn a_layout_gives_each_interfaces_rights() {
+        let (station, access_point) = <Both as Layout>::mint::<'static>(crate::MintSeal(()));
         assert_eq!(station.pairwise.map(|slot| slot.index()), [0]);
         assert_eq!(access_point.pairwise.map(|slot| slot.index()), [0, 1]);
         assert_eq!(access_point.groups.map(|slot| slot.index()), [0, 1]);
     }
 
-    /// A storage reaches each chain's own buffer by the chain's type: each
-    /// long chain its marker's, each chain of one its queue's.
-    #[test]
-    fn each_chain_reaches_its_own_buffer() {
-        let (radio, _) = <Both as Layout>::mint::<'static>(crate::MintSeal(()));
-        let mut count = 0_u8;
-        let mut buffers = Buffers::<u8, (First, Second)>::new(|| {
-            count += 1;
-            count
-        });
-        let (first, second) = radio.chains;
-        let ByCategory {
-            best_effort,
-            background,
-            video,
-            voice,
-        } = radio.queues;
-        let reached = [
-            *ChainOf::<Both>::buffer(&first, &mut buffers),
-            *ChainOf::<Both>::buffer(&second, &mut buffers),
-            *ChainOf::<Both>::buffer(&voice, &mut buffers),
-            *ChainOf::<Both>::buffer(&video, &mut buffers),
-            *ChainOf::<Both>::buffer(&best_effort, &mut buffers),
-            *ChainOf::<Both>::buffer(&background, &mut buffers),
-        ];
-        let mut sorted = reached;
-        sorted.sort_unstable();
-        assert_eq!(sorted, [1, 2, 3, 4, 5, 6], "six chains, six buffers");
-        assert_eq!(
-            [
-                *ChainOf::<Both>::buffer_ref(&first, &buffers),
-                *ChainOf::<Both>::buffer_ref(&second, &buffers)
-            ],
-            [1, 2],
-            "the long chains' buffers in their markers' order"
-        );
-        assert_eq!(
-            buffers.longs().copied().collect::<std::vec::Vec<_>>(),
-            [1, 2]
-        );
-        assert_eq!(buffers.each().count(), 6);
-        for buffer in buffers.each_mut() {
-            *buffer = 0;
-        }
-        assert_eq!(*ChainOf::<Both>::buffer_ref(&voice, &buffers), 0);
-        // A set of one long chain has one buffer for it.
-        let mut one = Buffers::<u8, (First,)>::new(|| 7);
-        let (radio, _) = <One as Layout>::mint::<'static>(crate::MintSeal(()));
-        let (first,) = radio.chains;
-        *ChainOf::<One>::buffer(&first, &mut one) = 9;
-        assert_eq!(one.longs().copied().collect::<std::vec::Vec<_>>(), [9]);
-        assert_eq!(one.each().count(), 5);
-        assert_eq!(Buffers::<u8, ()>::new(|| 0).each().count(), 4);
-    }
-
-    /// The radio's rights and places print what they are: a long chain
-    /// its marker and descriptors, a place its state.
-    #[test]
-    fn the_radios_rights_print_what_they_are() {
-        let (radio, _) = <One as Layout>::mint::<'static>(crate::MintSeal(()));
-        let printed = std::format!("{radio:?}");
-        assert!(printed.contains("RadioRights") && printed.contains("First"));
-        assert!(printed.contains("slots: 16") && printed.contains("BestEffort"));
-        let RadioRights {
-            chains: (first,),
-            queues,
-            ..
-        } = radio;
-        assert_eq!(
-            queues.map(|_, queue| queue.category()),
-            ByCategory::from_fn(|category| category),
-            "the mint makes the four queues, each of its category"
-        );
-        let place = LongPlace::new(first);
-        let printed = std::format!("{place:?}");
-        assert!(printed.contains("LongPlace") && printed.contains("First"));
-        assert!(printed.contains("Idle"));
-    }
-
-    /// A new long chain's place is idle, rests idle and gives its chain
-    /// back once the radio is stopped. The queues' places hold the port's rights: their tests
-    /// run over the model (`testing/model/tests/conformance.rs`).
-    #[test]
-    fn a_new_long_place_is_idle_and_gives_its_chain_back_at_rest() {
-        let (radio, _) = <Both as Layout>::mint::<'static>(crate::MintSeal(()));
-        let RadioRights {
-            chains: (first, _second),
-            ..
-        } = radio;
-        let (_, stopped, _) = crate::life::forge::<'static>();
-        let mut place = LongPlace::new(first);
-        assert_eq!(place.now(), LongIs::Idle);
-        assert!(matches!(place.state(), LongNow::Idle(_)));
-        place.rest(&stopped);
-        assert_eq!(place.now(), LongIs::Idle, "a place at rest is idle");
-        let _first: LongChain<'static, First, 16> = place.into_chain(&stopped);
-    }
-
     #[test]
     fn a_frame_set_keeps_its_positions_through_its_operations() {
         // A prefix of every count, the whole set at the width and past it.
-        assert_eq!(FrameSet::prefix(0), FrameSet::EMPTY);
-        assert_eq!(FrameSet::prefix(3).bits(), 0b111);
-        assert_eq!(FrameSet::prefix(64).bits(), u64::MAX);
-        assert_eq!(FrameSet::prefix(200).bits(), u64::MAX);
+        assert_eq!(FrameSet::prefix(ChainLength::ZERO), FrameSet::EMPTY);
+        assert_eq!(FrameSet::prefix(ChainLength::constant::<3>()).bits(), 0b111);
+        assert_eq!(
+            FrameSet::prefix(ChainLength::constant::<63>()).bits(),
+            u64::MAX >> 1
+        );
+        assert_eq!(
+            FrameSet::prefix(ChainLength::constant::<64>()).bits(),
+            u64::MAX
+        );
         let set = FrameSet::from_bits(0b1010);
         assert!(set.contains(1) && set.contains(3));
         assert!(!set.contains(0) && !set.contains(2));
         // A position past the width is in no set.
-        assert!(!FrameSet::prefix(64).contains(64));
+        assert!(!FrameSet::prefix(ChainLength::constant::<64>()).contains(64));
         assert_eq!(set.len(), 2);
         assert!(!set.is_empty() && FrameSet::EMPTY.is_empty());
         let other = FrameSet::from_bits(0b0110);
@@ -1226,15 +539,5 @@ mod tests {
         assert_eq!(super::FrameSet::from_bits(0).count(), 0);
         assert_eq!(super::FrameSet::from_bits(0b1011).count(), 3);
         assert_eq!(super::FrameSet::from_bits(u64::MAX).count(), 64);
-    }
-
-    /// A front's length is taken up to the headroom, and no further.
-    #[test]
-    fn a_front_is_as_long_as_the_headroom_at_most() {
-        use super::{HEADROOM, HeaderLen};
-        assert_eq!(HeaderLen::new(0).map(HeaderLen::get), Some(0));
-        assert_eq!(HeaderLen::new(HEADROOM).map(HeaderLen::get), Some(HEADROOM));
-        assert_eq!(HeaderLen::new(HEADROOM + 1), None);
-        assert_eq!(HeaderLen::new(usize::MAX), None);
     }
 }

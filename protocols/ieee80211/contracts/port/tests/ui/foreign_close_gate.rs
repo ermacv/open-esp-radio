@@ -1,8 +1,8 @@
 #![no_std]
-use oer_protocols_ieee80211_contracts_port::{GateClosed, GateNow, TransmitGate, TransmitPort};
+use oer_protocols_ieee80211_contracts_port::{GateClosed, GateNow, TransmitGate, GatePort};
 // The gate's place of this installation opens this installation's closed
 // gate: another installation's is not its gate.
-pub fn open<'a, 'b, P: TransmitPort<'a>>(
+pub fn open<'a, 'b, P: GatePort<'a>>(
     port: &mut P,
     place: &mut TransmitGate<'a>,
     own: GateClosed<'a>,

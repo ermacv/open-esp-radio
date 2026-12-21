@@ -1,23 +1,17 @@
 #![no_std]
-use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint, TransmitPort, Layout, LongIn, LongNow, LongPlace, Station,
-};
-use oer_protocols_ieee80211_wire::qos::Tid;
-// A chain is opened for one interface's link, which names the interface
-// its frames go as: a station's link does not open an access point's chain.
-pub fn open<'id, P: TransmitPort<'id>, M: LongIn<<P::Layout as Layout>::Longs>, const S: usize>(
+use oer_portable_bounded::Length;
+use oer_protocols_ieee80211_contracts_port::{AccessPoint, Station, TxPort};
+// A frame is laid for one interface's link, which names the interface it
+// goes as: a station's link does not lay an access point's frame.
+pub fn lay<P: TxPort<u8, u8, (), (), 64, 8>>(
     port: &mut P,
-    place: &mut LongPlace<'id, M, S>,
     station: &P::Link<Station>,
     access_point: &P::Link<AccessPoint>,
-    tid: Tid,
+    length: Length<64>,
 ) {
     let _ = (station, access_point);
-    let LongNow::Idle(idle) = place.state() else {
-        return;
-    };
     #[cfg(ui_reject)]
-    let _open = idle.open::<AccessPoint, P>(port, station, tid); // ui-error: E0308
+    let _laid = port.lay::<AccessPoint>(0, station, 0, |_| length); // ui-error: E0308
     #[cfg(not(ui_reject))]
-    let _open = idle.open::<AccessPoint, P>(port, access_point, tid);
+    let _laid = port.lay::<AccessPoint>(0, access_point, 0, |_| length);
 }

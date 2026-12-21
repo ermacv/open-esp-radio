@@ -1,18 +1,21 @@
 #![no_std]
-use oer_protocols_ieee80211_core_datapath::engine::{Arenas, Engine, EngineAgreements};
+use oer_protocols_ieee80211_core_datapath::record::Frame;
+use oer_protocols_ieee80211_core_datapath::engine::{Aggregating, Engine, EngineAgreements};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::RxBlockAckStorage;
-use oer_protocols_ieee80211_testing_model::{MODEL_CHAIN_SLOTS, MODEL_AGREEMENTS, MODEL_GROUPS, ModelCaps, ModelPort, StationModel};
+use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, MODEL_GROUPS, ModelCaps, ModelPort, StationModel};
 
 pub type Station<const WINDOW: usize> = Engine<
     'static,
-    ModelPort<'static, StationModel>,
-    Arenas,
+    ModelPort<'static, StationModel, MODEL_PLACES, Frame<1>>,
+    Aggregating,
     (),
     1,
     8,
     MODEL_GROUPS,
     MODEL_AGREEMENTS,
-    MODEL_CHAIN_SLOTS,
+    u32,
+    MODEL_TX_BYTES,
+    MODEL_TX_BUFFERS,
     WINDOW,
 >;
 pub type Agreements<const FRAMES: usize, const WINDOW: usize> =

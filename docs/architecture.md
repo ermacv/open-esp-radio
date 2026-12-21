@@ -1436,25 +1436,26 @@ its model and conformance case.
   `chips/esp32s31/radio/ieee80211/port`): its types (`PortBase`: the
   capabilities and the layout), the radio's life (`RadioPort`: start,
   retune, stop, retire, release, the channel and the rates), transmit
-  (`TransmitPort`: chains, the gate), receive (`ReceivePort`: receive as
+  (`TxPort`: the frames laid, published, settled and withdrawn over the
+  port's book; `GatePort`: the gate), receive (`ReceivePort`: receive as
   a round), a link's writes (`LinkCommands`: pairwise keys and
   agreements), the controller's writes (`ControlCommands`: group keys, the
   receive rule, values; the clock's sample) and the wake (`PortWake`: the
-  facts and the deadline). Each part but the first stands on `PortBase`
-  alone; `DataPlane` and `Port` are their sums, by blanket implementation,
+  facts and the deadline). Each part but the first and the transmit side
+  stands on `PortBase` alone, the transmit side on its types alone
+  (`TxTypes`); `DataPlanePort` and `Port` are their sums, by blanket implementation,
   and a core, a place or a case is bound on the narrowest part it uses.
   It is the owner of its hardware in the sense of
   RAII: what an operation sets up, its opposite takes down, and a stop
   returns the port to its state before the start. No call returns an
   error.
 - Every right of an installation (the radio's position, the stop's right,
-  a chain, a queue with its chain of one, a key or agreement slot, the
-  receive rule, the gate) is a value branded by the installation and
+  a key or agreement slot, the receive rule, the gate) is a value branded by the installation and
   made only by the contract from the port's `PortKey`, which only the
   installation's mint hands out; a transition consumes the right it takes
   and returns the next, so a call with a stale or a foreign right cannot be
   written. The installation's rights are two kinds of bundle: the radio's,
-  once (the long chains, the queues), and one an
+  once, and one an
   interface of its layout (its keys' and agreements' places, its receive
   rule), each right of an interface typed by its interface, so that it
   reaches only that interface's calls; the machine holds every bundle
@@ -1463,17 +1464,16 @@ its model and conformance case.
   the installation machine, which alone holds the radio's rights and the
   stop's right; the gate is closed at each start and opened only on a
   running radio.
-- A chain is filled and published once, through its place: a queue's place
-  (free, its chain of one on the air, or carried by a long chain) and a long
-  chain's (idle, open, on the air) are the contract's sums, lent by `&mut`;
-  a place answers the proof of its state and a transition is the proof's,
-  which writes the next state, so no holder takes a right out of a place. A
-  publication takes its queue's proof that it is free, so a queue carries one
-  chain; a chain of one goes as one MPDU and ends as one; a long chain
-  sends a prefix, the longest its rate admits, one frame at least, and
-  the frames that did not go stay in their places with no attempt spent.
-  Every frame goes by its memory's handle, a role's as the network's, and
-  comes home at its settlement: the port holds descriptors alone. Receive is a
+- The transmit buffers and their book are the port's
+  ([the contract's transmit side](../protocols/ieee80211/contracts/port/README.md#the-transmit-side)):
+  the engine lays a frame by copy into the buffer it is lent for the call,
+  the engine's record beside it, and the network's memory goes home at
+  once; a publication sends a logical queue's head as the engine's
+  publication names it from the records, one chain a hardware queue; a
+  settlement gives each frame's record back, one that leaves to the
+  engine and one kept at its queue's front, marked Retry; a withdrawal
+  takes the oldest frame the engine names. The radio's stop ends each
+  chain on the air and drops no frame. Receive is a
   round that services the ring once and returns, at its close, every unit
   not taken.
 - A caller that drops an admitted request detaches only its waker; the port
@@ -1500,7 +1500,7 @@ its model and conformance case.
   role; FTM is a client of the lower-MAC port. The installation
   machine decides every transition of a port's installation for every role,
   and `drive` carries its steps out on the port. The engine
-  (`core/datapath`) fills and publishes the arenas, settles their ends and
+  (`core/datapath`) lays and publishes the frames, settles their ends and
   charges what an attempt cost on the air.
 ### Names of standard mechanisms
 

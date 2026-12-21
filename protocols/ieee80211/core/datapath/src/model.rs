@@ -6,31 +6,38 @@ use core::task::{Context, Waker};
 
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    ByCategory, Channel, ChannelWidth, DataPlanePort, First, GateClosed, GateNow, LongChain,
-    PortPools, Queue, RadioPort, RegulatedChannel, Running as RadioRunning, Second, StartPoll,
-    StopFrom, StopPoll, StopRight, Stopped, SupportedChannel, TransmitGate,
+    Channel, ChannelWidth, GateClosed, GateNow, PortPools, RadioPort, RegulatedChannel,
+    Running as RadioRunning, StartPoll, StopFrom, StopPoll, StopRight, Stopped, SupportedChannel,
+    TransmitGate,
 };
 use oer_protocols_ieee80211_testing_model::{
-    MODEL_CHAIN_SLOTS, MODEL_PLACES, ModelCaps, ModelDown, ModelMemories, ModelNetwork, ModelPort,
-    ModelQueueIdle, ModelQueueRight, ModelRights, Served, StationModel, model_memory,
+    AccessPointModel, MODEL_PLACES, ModelCaps, ModelPort, ModelRights, Served, StationModel,
 };
 use oer_protocols_radio_port::{Mint, branded};
 
+use crate::record::Frame;
+
+/// A station's model port, carrying the engine's records.
+pub(crate) type StationPort<'id, const P: usize = MODEL_PLACES> =
+    ModelPort<'id, StationModel, P, Frame<1>>;
+
+/// A layout's records: the engine's frames of its peers.
+pub(crate) trait Records: Served {
+    /// The record the engine lays for each frame.
+    type Record;
+}
+
+impl Records for StationModel {
+    type Record = Frame<1>;
+}
+
+impl<const PEERS: usize> Records for AccessPointModel<PEERS> {
+    type Record = Frame<PEERS>;
+}
+
 /// A model installation, its radio running and its gate open.
 pub(crate) struct Installed<'id> {
-    pub port: ModelPort<'id, StationModel>,
-    /// The network's side of the transmit memory: the plane takes MSDUs
-    /// in hand, never from the down queue.
-    pub network: ModelNetwork<'id>,
-    /// The two long chains of the radio's rights.
-    pub arenas: (
-        LongChain<'id, First, MODEL_CHAIN_SLOTS>,
-        LongChain<'id, Second, MODEL_CHAIN_SLOTS>,
-    ),
-    /// The four queues.
-    pub queues: ByCategory<Queue<'id>>,
-    /// Their rights, idle, lent from the start's opening.
-    pub idle: ByCategory<ModelQueueIdle>,
+    pub port: StationPort<'id>,
     /// The gate's place, open.
     pub gate: TransmitGate<'id>,
 }
@@ -49,31 +56,21 @@ fn channel(number: u8) -> SupportedChannel<ModelCaps> {
 /// Run `body` over a fresh model installation, running, its gate open.
 pub(crate) fn installed<R>(body: impl for<'id> FnOnce(Installed<'id>) -> R) -> R {
     let future = core::pin::pin!(branded(
-        async |mint: Mint<'_, PortPools<StationModel>>, grant| {
+        async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
             let install = mint.into_pools();
-            let ModelMemories { network, up, .. } = model_memory(grant);
-            let mut port = ModelPort::new(install.key, channel(1), up);
+            let mut port = StationPort::new(install.key, channel(1));
             let mut cx = Context::from_waker(Waker::noop());
             let starting = port.start(install.stopped, channel(6), Instant::EPOCH);
-            let Ok(StartPoll::Running(_running, opened)) =
+            let Ok(StartPoll::Running(_running)) =
                 port.poll_start(starting, &mut cx, Instant::EPOCH)
             else {
                 panic!("the model starts at once");
             };
-            let idle = port.lend(opened);
             let mut gate = TransmitGate::shut();
             if let GateNow::Shut(shut) = gate.now() {
                 let _open = shut.open(&mut port, install.gate);
             }
-            let (radio, _station) = install.data;
-            body(Installed {
-                port,
-                network,
-                arenas: radio.chains,
-                queues: radio.queues,
-                idle,
-                gate,
-            })
+            body(Installed { port, gate })
         }
     ));
     let mut cx = Context::from_waker(Waker::noop());
@@ -84,16 +81,11 @@ pub(crate) fn installed<R>(body: impl for<'id> FnOnce(Installed<'id>) -> R) -> R
 }
 
 /// A model installation of the layout `L`, its radio running and its gate
-/// closed, as the controller holds it.
-pub(crate) struct Running<'id, L: Served, const P: usize = MODEL_PLACES> {
-    pub port: ModelPort<'id, L, P>,
-    /// The network's side of the transmit memory.
-    pub network: ModelNetwork<'id>,
-    /// The data plane's end of the transmit memory.
-    pub down: ModelDown<'id>,
+/// closed, as the controller holds it, its port carrying the layout's
+/// records.
+pub(crate) struct Running<'id, L: Records, const P: usize = MODEL_PLACES> {
+    pub port: ModelPort<'id, L, P, L::Record>,
     pub data: ModelRights<'id, L>,
-    /// The queue rights, idle, lent from the start's opening.
-    pub idle: ByCategory<ModelQueueIdle>,
     pub gate: GateClosed<'id>,
     /// The radio runs.
     pub running: RadioRunning<'id>,
@@ -101,63 +93,53 @@ pub(crate) struct Running<'id, L: Served, const P: usize = MODEL_PLACES> {
     pub right: StopRight<'id>,
 }
 
-/// The radio stopped with the port's closing the data's stop gave back,
-/// its places resting by `rest` with the radio's `Stopped` lent, then
-/// started again: the running radio and the new opening's idle queue
-/// rights, as an installation's stop and its next run make them.
-pub(crate) fn cycle<'id, L: Served, const P: usize>(
-    port: &mut ModelPort<'id, L, P>,
+/// The radio stopped, its places resting by `rest` with the radio's
+/// `Stopped` lent, then started again: the running radio, as an
+/// installation's stop and its next run make it.
+pub(crate) fn cycle<'id, L: Served, R, const P: usize>(
+    port: &mut ModelPort<'id, L, P, R>,
     running: RadioRunning<'id>,
     right: &mut StopRight<'id>,
-    closing: ByCategory<Option<ModelQueueRight>>,
-    rest: impl FnOnce(&Stopped<'id>),
-) -> (RadioRunning<'id>, ByCategory<ModelQueueIdle>) {
+    rest: impl FnOnce(&mut ModelPort<'id, L, P, R>, &Stopped<'id>),
+) -> RadioRunning<'id> {
     let mut cx = Context::from_waker(Waker::noop());
-    let mut stopping = port.stop(right, StopFrom::Running(running, closing));
+    let mut stopping = port.stop(right, StopFrom::Running(running));
     let stopped = loop {
         match port.poll_stop(stopping, &mut cx, Instant::EPOCH) {
             StopPoll::Stopped(stopped) => break stopped,
             StopPoll::Pending(again) => stopping = again,
         }
     };
-    rest(&stopped);
+    rest(port, &stopped);
     let starting = port.start(stopped, channel(6), Instant::EPOCH);
-    let Ok(StartPoll::Running(running, opened)) =
-        port.poll_start(starting, &mut cx, Instant::EPOCH)
-    else {
+    let Ok(StartPoll::Running(running)) = port.poll_start(starting, &mut cx, Instant::EPOCH) else {
         panic!("the model starts at once");
     };
-    (running, port.lend(opened))
+    running
 }
 
 /// Run `body` over a fresh model installation of the layout `L`, running,
 /// its gate closed.
-pub(crate) fn running<L: Served, R>(body: impl for<'id> FnOnce(Running<'id, L>) -> R) -> R {
-    running_on::<L, MODEL_PLACES, R>(body)
+pub(crate) fn running<L: Records, T>(body: impl for<'id> FnOnce(Running<'id, L>) -> T) -> T {
+    running_on::<L, MODEL_PLACES, T>(body)
 }
 
 /// The same over a model port of `P` staging places.
-pub(crate) fn running_on<L: Served, const P: usize, R>(
-    body: impl for<'id> FnOnce(Running<'id, L, P>) -> R,
-) -> R {
-    let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<L>>, grant| {
+pub(crate) fn running_on<L: Records, const P: usize, T>(
+    body: impl for<'id> FnOnce(Running<'id, L, P>) -> T,
+) -> T {
+    let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<L>>, _grant| {
         let install = mint.into_pools();
-        let ModelMemories { network, down, up } = model_memory(grant);
-        let mut port = ModelPort::<'_, L, P>::new(install.key, channel(1), up);
+        let mut port = ModelPort::<'_, L, P, L::Record>::new(install.key, channel(1));
         let mut cx = Context::from_waker(Waker::noop());
         let starting = port.start(install.stopped, channel(6), Instant::EPOCH);
-        let Ok(StartPoll::Running(running, opened)) =
-            port.poll_start(starting, &mut cx, Instant::EPOCH)
+        let Ok(StartPoll::Running(running)) = port.poll_start(starting, &mut cx, Instant::EPOCH)
         else {
             panic!("the model starts at once");
         };
-        let idle = port.lend(opened);
         body(Running {
             port,
-            network,
-            down,
             data: install.data,
-            idle,
             gate: install.gate,
             running,
             right: install.right,

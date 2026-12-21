@@ -1,14 +1,14 @@
 error[E0599]: no method named `tx_agreement` found for struct `LinkedPeer<'a, E, PEERS>` in the current scope
-  --> tests/ui/agreement_without_a_name.rs:19:14
+  --> tests/ui/agreement_without_a_name.rs:20:14
    |
-19 |         peer.tx_agreement(); // ui-error: E0599
+20 |         peer.tx_agreement(); // ui-error: E0599
    |              ^^^^^^^^^^^^
    |
 help: there is a method `tx_agreement_ended` with a similar name, but with different arguments
   --> src/engine.rs
    |
    | /     pub fn tx_agreement_ended<
-   | |         N: Network<P::Memory, P::Lent>,
+   | |         N: Network<M, P::Lent>,
    | |         R: Rates<'id, P::Caps>,
    | |         E: EventSink<DataEvent>,
 ...  |
@@ -17,13 +17,13 @@ help: there is a method `tx_agreement_ended` with a similar name, but with diffe
    | |_____________^
 
 error[E0599]: no method named `tx_agreement` found for struct `UnnamedTids<'a, E, PEERS>` in the current scope
-  --> tests/ui/agreement_without_a_name.rs:24:25
+  --> tests/ui/agreement_without_a_name.rs:25:25
    |
-24 |                 unnamed.tx_agreement(); // ui-error: E0599
-   |                         ^^^^^^^^^^^^ method not found in `UnnamedTids<'_, Engine<'_, ModelPort<'_, oer_protocols_ieee80211_contracts_port::data::layout::RadioLayout<(oer_protocols_ieee80211_contracts_port::data::layout::First, oer_protocols_ieee80211_contracts_port::data::layout::Second), 32, (oer_protocols_ieee80211_contracts_port::data::layout::InterfaceLayout<oer_protocols_ieee80211_contracts_port::owner::Station, 1, 2, 2>,)>, 8, 12>, Arenas, T, 1, 8, 2, 2, 32, 7>, 1>`
+25 |                 unnamed.tx_agreement(); // ui-error: E0599
+   |                         ^^^^^^^^^^^^ method not found in `UnnamedTids<'_, Engine<'_, ModelPort<'_, oer_protocols_ieee80211_contracts_port::data::layout::RadioLayout<(oer_protocols_ieee80211_contracts_port::data::layout::InterfaceLayout<oer_protocols_ieee80211_contracts_port::owner::Station, 1, 2, 2>,)>, 8, Frame<1>>, Aggregating, T, 1, 8, 2, 2, u32, 2304, 32, 7>, 1>`
 
 error[E0599]: no method named `tx_agreement` found for struct `DrainingTid<'a, E, PEERS>` in the current scope
-  --> tests/ui/agreement_without_a_name.rs:29:26
+  --> tests/ui/agreement_without_a_name.rs:30:26
    |
-29 |                 draining.tx_agreement(); // ui-error: E0599
-   |                          ^^^^^^^^^^^^ method not found in `DrainingTid<'_, Engine<'_, ModelPort<'_, oer_protocols_ieee80211_contracts_port::data::layout::RadioLayout<(oer_protocols_ieee80211_contracts_port::data::layout::First, oer_protocols_ieee80211_contracts_port::data::layout::Second), 32, (oer_protocols_ieee80211_contracts_port::data::layout::InterfaceLayout<oer_protocols_ieee80211_contracts_port::owner::Station, 1, 2, 2>,)>, 8, 12>, Arenas, T, 1, 8, 2, 2, 32, 7>, 1>`
+30 |                 draining.tx_agreement(); // ui-error: E0599
+   |                          ^^^^^^^^^^^^ method not found in `DrainingTid<'_, Engine<'_, ModelPort<'_, oer_protocols_ieee80211_contracts_port::data::layout::RadioLayout<(oer_protocols_ieee80211_contracts_port::data::layout::InterfaceLayout<oer_protocols_ieee80211_contracts_port::owner::Station, 1, 2, 2>,)>, 8, Frame<1>>, Aggregating, T, 1, 8, 2, 2, u32, 2304, 32, 7>, 1>`

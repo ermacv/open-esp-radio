@@ -1,7 +1,7 @@
 error: lifetime may not live long enough
   --> tests/ui/foreign_close_gate.rs:13:16
    |
- 5 | pub fn open<'a, 'b, P: TransmitPort<'a>>(
+ 5 | pub fn open<'a, 'b, P: GatePort<'a>>(
    |             --  -- lifetime `'b` defined here
    |             |
    |             lifetime `'a` defined here
@@ -17,7 +17,7 @@ error: lifetime may not live long enough
 error: lifetime may not live long enough
   --> tests/ui/foreign_close_gate.rs:17:17
    |
- 5 | pub fn open<'a, 'b, P: TransmitPort<'a>>(
+ 5 | pub fn open<'a, 'b, P: GatePort<'a>>(
    |             --  -- lifetime `'b` defined here
    |             |
    |             lifetime `'a` defined here

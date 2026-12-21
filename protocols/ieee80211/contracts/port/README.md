@@ -27,18 +27,19 @@ The contract is cut by plane, so that a core is bound on what it uses:
 | --- | --- | --- |
 | `PortBase` | `life` | the types alone: `Caps`, `Layout` |
 | `RadioPort` | `life` | the radio's life, its channel and its rates |
-| `TransmitPort` | `data` | the chains, their places' primitives and the gate |
+| `TxTypes`, `TxPort` | `transmit` | the transmit side: the frames laid, published, settled and withdrawn |
+| `GatePort` | `data` | the gate and the service of the transmit facts |
 | `ReceivePort` | `receive` | receive as a round |
 | `LinkCommands` | `data` | a link's writes: pairwise keys, agreements |
 | `ControlCommands` | `data` | the controller's writes: group keys, the receive rule, values; the clock's sample |
 | `PortWake` | `data` | the facts and the deadline |
 
-Each part but `PortBase` stands on `PortBase` alone and on no other part.
-`DataPlane` (transmit, receive and a link's commands) and `Port` (every
-part) are sums by blanket implementation: a port implements the parts and
-never a sum, and no part forwards to another. A place takes the transmit
-part, so a port with receive alone cannot reach it
-(`tests/ui/place_needs_transmit.rs`).
+Each part but `PortBase` and the transmit side stands on `PortBase` alone
+and on no other part; the transmit side stands on its types alone
+(`TxTypes`). `DataPlanePort` (the radio, the gate, the transmit side's
+types, receive and a link's commands) and `Port` (every part) are sums by
+blanket implementation: a port implements the parts and never a sum, and
+no part forwards to another.
 
 ## Rights
 
@@ -62,13 +63,9 @@ or build dependency turns that on (`oer-tools-test-layers`,
 | `RetuneFailed` | a failed retune (`RetuneFailure`, the retune poll's error) | the machine | `stop` |
 | `Running` | a confirmed start or retune | the machine | `retune`, `stop` |
 | `StopRight` | the install | the machine, lent to a stop | `release` |
-| `Retired` | `retire`, with `Stopped` and `MemoryWhole` (`UnitsHome` and the transmit memory's `Whole`) | the machine | `release` |
+| `Retired` | `retire`, with `Stopped` and `UnitsHome` | the machine | `release` |
 | `GateClosed` | the install; the gate's closing (`ClosingGate::poll`); the gate's rest (`TransmitGate::rest`) | the radio's controller; the machine from a retune's request to the retune's end or stop | `ShutGate::open`; a retune's request |
 | `GateOpen` | `ShutGate::open` | the gate's place (`TransmitGate`), open or closing; lent to a publication | the gate's closing |
-| `Queue<'id>`, `LongChain<'id, M, SLOTS>` (the radio's) | the install; the places' reunions (`QueuePlaces::into_queues`, `LongPlace::into_chain`), for a test | the engine in their places (`QueuePlaces`, `LongPlace`), built once for the installation's life | `QueuePlaces::closed`, `LongPlace::new` |
-| `QueuesClosed<'id>` (the queues' places closed) | `QueuePlaces::closed`, `QueuePlaces::close` | the engine, while its data is stopped | `QueuePlaces::open`, `QueuePlaces::into_queues` |
-| a queue's idle, busy and ended rights (`TransmitPort::QueueIdle`, `QueueBusy`, `QueueEnded`: the port's) | the opening (`DataPlanePort::lend`) and each queue primitive, the successor of the right it was lent | a queue's place | lent by `&` to the next primitive; `DataPlanePort::close`, which answers the port's `Closing` |
-| `QueuePlace`, `LongPlace` (the places) | the engine builds them from the rights | the engine, lending them by `&mut` | their proofs' transitions |
 | `PairwiseSlot<'id, I>`, `GroupSlot<'id, I>`, `AgreementSlot<'id, I>`, `ReceiveOff<'id, I>` and their installed or set forms (an interface's) | the install (empty, off); the write that installs, adds, sets or removes them | their places (`KeyPlace`, `GroupPlace`, `AgreementPlace`, `RulePlace`) | the places' transitions |
 
 ## Interfaces
@@ -80,36 +77,30 @@ An installation runs a closed set of interfaces of the product:
 | station | its own | its BSS | one pairwise, its group keys | the access point's, followed | its access point's |
 | access point | its own, its BSSID | its BSS | one pairwise a client, its group keys | its own | its clients' |
 
-What differs between two interfaces of different roles is counts: pairwise
-key places, group key places, agreements' places. So the rights are two
-kinds of bundle:
+What differs between two interfaces of different roles is counts:
+pairwise key places, group key places, agreements' places. An interface's
+rights are one bundle (`InterfaceRights<'id, I, PAIRWISE, GROUPS,
+AGREEMENTS>`): `PAIRWISE` pairwise key places (one for a station, one a
+client for an access point), its group key slots, its receive agreements'
+slots and its receive rule's right, off (`ReceiveOff`).
 
-| The radio's, once (`RadioRights`) | An interface's (`InterfaceRights<'id, I, PAIRWISE, GROUPS, AGREEMENTS>`) |
-| --- | --- |
-| the long chains of `SLOTS` descriptors, an aggregate's, a closed set (`LongChains`: none, `(First,)` or `(First, Second)`) | `PAIRWISE` pairwise key places: one for a station, one a client for an access point |
-| four queues, each with its chain of one (`Queue`) | |
-| | its group key slots |
-| | its receive agreements' slots |
-| | its receive rule's right, off (`ReceiveOff`) |
-
-The life, the channel, the gate and the receive ring are the radio's and
-have no place in a bundle.
+The life, the channel, the gate, the transmit side and the receive ring
+are the radio's and have no place in a bundle.
 
 **An interface is a type.** Every right of an interface carries its role
 `I: InterfaceRole` (sealed: `Station`, `AccessPoint`), its index the
 interface's own; a command and its held and end values carry it too. A
 port reads the hardware's selector from the type: a chain's interface is
-its link's (`TransmitPort::Link<I>`, `open::<I>`), so a publication names its
+its link's (`TxTypes::Link<I>`, `TxPort::lay::<I>`), so a frame names its
 interface with no argument. A right or a link of one interface does not
 build in another's call (`tests/ui/foreign_interface_link.rs`,
 `tests/ui/foreign_interface_key.rs`).
 An installation has at most one interface of a role.
 
 **The layout** is a tuple of one or two interface layouts
-(`InterfaceLayout<I, PAIRWISE, GROUPS, AGREEMENTS>`) with the radio's
-long chains (`RadioLayout<S, SLOTS, M>`): its mint
-gives `(RadioRights, the bundle)` for one interface and
-`(RadioRights, (the bundles))` for two, and its one check, evaluated
+(`InterfaceLayout<I, PAIRWISE, GROUPS, AGREEMENTS>`), named
+`RadioLayout<M>`: its mint gives the bundle for one interface and a tuple
+of the bundles for two, and its one check, evaluated
 where it is named, refuses two members of one role
 (`tests/ui/one_interface_a_role.rs`). A port serves the layouts its
 `PortBase` is implemented for (`PortBase::Layout`); a layout it does not
@@ -126,26 +117,21 @@ the port having cleared the address and the rule. Receiving nothing is the
 right off, no value of a rule.
 
 **Who holds what.** An engine has one interface: its form builds every
-place from the radio's bundle and its interface's once, where the engine
-lives, and holds them for the installation's life. The data's start lends
-the opening's idle queue rights to the queues' places
-(`QueuePlaces::open`, which takes the proof `QueuesClosed`); the data's
-stop answers at once: each queue's place closes in place and gives its
-right, as it holds it, to `DataPlanePort::close` (a closed place gives
-none: `ByCategory<Option<QueueRightOf>>`), and answers `QueuesClosed`
-again. A frame still on the air at the stop is the port's: its body stays
-in the port's chain, for the radio's stop. At the radio's stop each place
-writes its rest in place by the radio's `Stopped`, lent
-(`rest(&Stopped)`, which each place has): a long chain's place idle, a
-key's, a group's, an agreement's and the rule's places empty, the gate
-shut. A place at rest writes only its own state.
+place from its interface's bundle once, where the engine lives, and holds
+them for the installation's life. The data's stop answers at once: what
+the port holds of a link on a free hardware queue is withdrawn, and a
+frame still on the air is the port's, for the radio's stop. At the
+radio's stop each place writes its rest in place by the radio's
+`Stopped`, lent (`rest(&Stopped)`, which each place has): a key's, a
+group's, an agreement's and the rule's places empty, the gate shut. A
+place at rest writes only its own state.
 
 ## The radio's life
 
 `RadioPort` (module `life`): `start(stopped, channel, now)` and
 `poll_start`, `retune(running, channel, &gate, now)` and
 `poll_retune`, `stop(&mut StopRight, from)` and `poll_stop`,
-`poll_units_home`, `retire(stopped, memory)` and
+`poll_units_home`, `retire(stopped, units)` and
 `release(retired, right)`. The two polls answer `Result`: a start that
 fails is its error, `StartFailed` (the radio stopped and its
 `StartFailure`); a retune that fails is its error, `RetuneFailure` (the
@@ -161,128 +147,43 @@ reinstall: a port is installed once.
 
 ## The data path
 
-`TransmitPort` (module `data`) holds the chains and the gate;
-`PortWake` the facts and the deadline (`poll_facts`, `deadline`);
-`ControlCommands` the clock's sample (`sample_clock`). The rates the port
-sends and aggregates at, checked once and branded by the installation, are
-the radio's (`RadioPort::rate` gives a `PortRate`, `RadioPort::ampdu_rate`
-an `AmpduRate`).
+`GatePort` (module `data`) holds the gate and the service of the transmit
+facts (`serve`, which tells the TBTT, `PortSink`); `PortWake` the facts and
+the deadline (`poll_facts`, `deadline`); `ControlCommands` the clock's
+sample (`sample_clock`). The rates the port sends and aggregates at,
+checked once and branded by the installation, are the radio's
+(`RadioPort::rate` gives a `PortRate`, `RadioPort::ampdu_rate` an
+`AmpduRate`).
 
-**A chain is a place, filled and published once.** The radio's bundle
-holds its long chains of `SLOTS` descriptors, an aggregate's, a closed set
-whose rights carry their markers as types (`LongChain<'id, First, SLOTS>`,
-`LongChain<'id, Second, SLOTS>`), and four queues, each with its chain of
-one descriptor (`Queue<'id>`): a free queue always has its chain. A port
-keeps a chain's storage in a value of the set's own type
-(`Buffers<T, S>`), and a chain reaches its own by its type
-(`ChainOf::buffer`): a long chain by its marker, a chain of one by its
-queue's category, with no index, no lookup that can fail and no answer
-that it is absent; a marker the set has not reaches nothing
-(`tests/ui/a_chain_reaches_its_own_buffer.rs`).
+## The transmit side
 
-**A chain is reached through its place.** A queue's place
-(`QueuePlace<'id, T>`, four of them in `QueuePlaces`, one a category
-through a total match) is free with its queue, its chain of one on the air
-(with `T`, what its holder keeps of that frame), or carried by a long chain
-on the air; a long chain's place (`LongPlace<'id, M, SLOTS>`) is idle, open
-with its frames, or on the air. A holder lends a place by `&mut`; `state()`
-answers the proof of the state it is in, borrowing the place
-(`QueueNow::{Free, One, Carried}`, `LongNow::{Idle, Open, OnAir}`), and a
-transition is the proof's method, which calls the port's sealed primitive
-(`TransmitPort::open_chain`, `place_frame`, `write_frame`, `publish_one`,
-`publish_long`, `ended_one`, `ended_long`, `settle_one`, `settle_chain`,
-`withdraw_chain`, each taking `Sealed`) and writes the place's next state.
-No holder takes a right out of a place: a place's state is private
-(`tests/ui/a_queue_stays_in_its_place.rs`), and the contract, which alone
-builds a right, writes the next state from the last. The port's own
-rights of a queue (idle, busy, ended) stay in the place: a primitive is lent
-the right by reference and answers its successor, which the place writes
-over it, so a port keeps no record of a queue's state. The engine builds the
-places from the radio's bundle and the opening's idle rights
-(`DataPlanePort::lend`) at the data's start and gives the rights back at its
-stop: `QueuePlaces::close` gives every queue's right, as its place holds
-it, to `DataPlanePort::close`, which cannot refuse and answers what the
-radio's stop takes (`RadioPort::Closing`). A queue's place is free, busy,
-ended or closed (`QueueIs::Closed`): closed from the data's stop to its
-next start. A long chain's place rests idle at the radio's stop
-(`LongPlace::rest`).
+`TxPort<Q, R, S, A, BYTES, FRAMES>` (module `transmit`) is the transmit
+side as the engine sees it: frames of the engine's logical queues `Q`,
+each with the engine's record `R`, in the port's `FRAMES` buffers of
+`BYTES` octets, sent as the engine's publications, a single's `S` or an
+aggregate's `A`. The buffers, their book and the hardware queues are the
+port's (`oer-chips-family-radio-ieee80211-transmit-book`): the engine sees
+no buffer, handle, index or view. A record is the engine's: the port
+carries it, gives it back and never reads it. A publication is the
+engine's too: the port gives it to its hardware as the rate and the format
+of the PPDU, carries it with the chain and gives it back at the chain's
+end, so the engine keeps nothing of what is on the air.
 
-`IdleLong::open::<I>` opens an idle long chain for the link of the
-interface `I` (which carries its key) and a TID; `OpenLong::place` gives the
-next frame's `FramePlace`, or `Complete` when the chain's descriptors are
-full, the one answer of the path that is not an outcome. `FramePlace::write` takes the
-MSDU's memory by its handle, in place, and lends the headroom in front of
-the body (`HEADROOM`: a QoS data header of three addresses, the CCMP header
-and LLC/SNAP, 42 octets, rounded up to the body's word alignment, 44) for
-the engine to write the MPDU's front flush against the body; `HeaderLen`
-says where the MPDU begins. The headroom holds what the network wrote
-there: a data MSDU's Ethernet header is its last 14 octets.
+| Call | What it does | Its answer |
+| --- | --- | --- |
+| `lay::<I>(queue, link, record, write)` | `write` writes an MPDU into the buffer it is lent for the call, at the tail of `queue` | `Ok`, or `NoBuffer`: nothing written, `write` not called |
+| `publish(queue, publication)` | the head's record names the PPDU (`Publish::first`, shown the next record too), an aggregate takes each next frame while it joins (`Publish::joins`) | `Published::Sent`, `Nothing` (no frame, or none chosen) or `Busy` (the hardware queue has a chain out) |
+| `settle(ended)` | the first chain that ended, of any hardware queue: `ended` makes the settlement from the logical queue and the chain as it went (`Sent`); each frame is asked of it in order (`Settlement::frame`), one that `Leaves` gives its record to `done`, one `Kept` stays at its queue's front, its record as the settlement wrote it, its MPDU marked by `retry` | the settlement, or `None` while no chain ended |
+| `queue(queue)` | reads, at once and changing nothing | `QueueNow`: the frames laid in its list, the frames of the chain out of it (zero when the chain out is another queue's), and its hardware queue's air (`HardwareIs::Free`, `Sending`, `Ended`); `waiting` is the first less the second |
+| `withdraw(queue, chosen)` | the oldest frame `chosen` names, asked oldest first until it names one | `Withdrawn::Taken(record)`, `None`, or `Busy` (its acceptance point is the next free queue, after the settlement) |
 
-**A transmit slot is the port's memory around a body.** A port states two
-numbers of its transmit memory: `TransmitPort::TX_FRONT`, the octets it needs
-in front of the headroom (what its hardware reads before the MPDU), and
-`TransmitPort::TX_BEHIND`, the octets behind a body and its MIC's room
-whatever the cipher (what its hardware appends: an FCS). The MIC's room is
-the contract's one constant, `MIC_ROOM`: the longest MIC of the ciphers it
-carries (CCMP's 8). Nothing above the port writes the port's octets.
-`tx_slot::<P>(body)` is a slot's length for a body of `body` octets; the
-body's length is not the contract's number but the slots' owner's. The
-owner names its slot in a const item, `TxSlotOf::<P, BODY, LEN>::SLOT`, built
-by `TxSlot::new`, which refuses (`TxSlotRefused`) a body that would not lie
-on a word (the network writes an IP datagram there and reads its header in
-words), a slot shorter than `tx_slot` and a body whose longest MPDU (the
-engine's longest front, 42, and the body) is longer than the capability's
-`max_mpdu_length`, which counts the MPDU without its MIC and FCS (IEEE Std
-802.11-2020, 9.2.3, 12.5.3.2); the headroom holds each role's longest front
-by the role's own const check. A geometry it refuses does not build.
-
-**A chain's kind says how it goes and how it ends** (`ChainKind::{How,
-End}`). A queue's chain of one goes as one MPDU of a kind (`OnePpdu`:
-`Acked(plan)`, an individual frame acknowledged by its plan; `NoAck` and
-`Group`, which solicit nothing, with their checked headers (`SizedFrame`);
-`BlockAckRequest`, which solicits a BlockAck, with the fields its response
-follows from), and its end is a single's outcome. `FreeQueue::send` writes
-its one frame (`OneFrame`) and publishes it: a free chain of one takes its
-one frame, so nothing is refused; `OneOnAir::ended` reads the end in place,
-pulled, and `OneOnAir::settle` sends its body up and frees the queue. A
-long chain goes as one MPDU or an aggregate (`LongPpdu::Single(plan)` its
-first frame; `LongPpdu::Aggregate` the longest prefix of its frames the
-rate admits, the per-rate length and the TXOP's airtime, as an A-MPDU at
-the recipient's spacing behind the protection, a prefix of one frame alone
-by its `alone`), and its end is an `ArenaOutcome`, `Single` or `Aggregate`.
-`OpenLong::publish(free_queue, …)` takes the queue's proof that it is free
-and leaves its place carried; `LongOnAir::ended` reads the end in place,
-pulled (`Ended`: the outcome, the frames sent and those acknowledged), and
-`LongOnAir::settle(…, &mut QueuePlaces)` keeps the frames the engine names
-for a retry, sends every other body up and writes the queue's place free
-(`LongSettled::Kept` or `Idle`); `OpenLong::withdraw` sends a chain's bodies
-up. Nothing is refused; the frames that did not go stay in their places
-with no attempt spent. **A queue carries one chain:** a publication needs
-the queue's proof that it is free, which borrows its place, so two at once
-cannot be written (`tests/ui/publish_on_a_busy_queue.rs`, E0499). The
-transmit section's order is the end, the settlement, the other chain
-published at once when the end allows it, then `serve`, which tells the
-TBTT (`PortSink`).
-
-**A frame the role writes** (management, EAPOL, Null, a beacon, a
-BlockAckReq) lies in a block of the role's above the port, of the same
-geometry as the network's (`TxSlot`): it goes in a queue's chain of one by
-its memory's handle (`FreeQueue::send`), its header written into the
-headroom, and comes up at its settlement, as a body does. The port holds descriptors and no
-frame's memory.
-
-**The transmit memory circulates.** Its buffers are an installation's,
-one circulation a brand (`oer_portable_hand_over::Circulation`): the
-network holds the free ones by their tickets and sends each down with its
-body, the data plane receives it, and the port sends a body up by the
-latch's raiser it was given, by the body's handle: at a settlement, at a
-withdrawal, inside the radio's stop for every body its chains held, and
-by `TransmitPort::home` for a body never written into a place. No call
-above the port gives a body up. A release tells the binding to end (the
-installation machine's `Tell::EndBinding`): it sends nothing down from
-then on and takes up every buffer; once all are back it reunites the
-circulation, and the retirement takes `MemoryWhole`, the network's units
-home and the circulation's `Whole`.
+An aggregate's settlement learns of the chain's frames alone: the
+acknowledged set is cut to the chain's length. The radio's stop ends each
+chain on the air, its outcome `Indeterminate` with `Aborted`, and drops
+no frame: the engine settles those chains and withdraws what rests, and so
+accounts for every frame it laid. The shared conformance suite
+(`oer-protocols-ieee80211-testing-conformance`) runs over the model port
+and over the book on a model device.
 
 **A slot's write answers at once.** A slot's right lies in its place
 (module `data::slots`) for the place's life: a pairwise key's
@@ -336,10 +237,9 @@ The PHY and channel values come from
 `PhyRate`. A port's limits are its capabilities (`LowerMacCapabilities`,
 `AmpduCapabilities` with its per-rate `AmpduLengthTable`), and a value
 outside them has no checked type (`SupportedChannel`, `MpduLength`,
-`SupportedBlockAck`, `SupportedEdca`). A publication's description is a
-`OnePpdu` or a `LongPpdu`, by its chain's kind, a header a
-`HeaderSpec` checked into a `SizedFrame`; outcomes are `SingleOutcome` and
-`AggregateOutcome`.
+`SupportedBlockAck`, `SupportedEdca`). A publication is a `Ppdu`, a
+single's retry plan or an aggregate's (`AggregatePpdu`); outcomes are
+`SingleOutcome` and `AggregateOutcome`.
 `RxEvidence` and `RxCryptoStatus` describe receive provenance. The values a
 backend and the layers above it share are in `contract`
 (`MacServiceCapabilities`, `MacRxMetadata`, `MacTxStatus`), a VIF's EDCA

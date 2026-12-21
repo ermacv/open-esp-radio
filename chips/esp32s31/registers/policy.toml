@@ -1511,6 +1511,11 @@ registers = ["TX_CONTEXT_4_CONFIG", "TX_CONTEXT_4_CONTROL"]
 reason = "No owner yet: no driver publishes through TX context 4, and the semantics of its words are not established."
 
 [[unclaimed]]
+instance = "WIFI_MAC"
+registers = ["TX_QUEUE_5_CONTROL", "TX_QUEUE_6_CONTROL", "TX_QUEUE_7_CONTROL"]
+reason = "No owner yet: no driver publishes through transmit queues 5 to 7, and the semantics of their words are not established."
+
+[[unclaimed]]
 instance = "MODEM_SYSCON"
 registers = ["TEST_CONF", "CLK_CONF_FORCE_ON", "FE_CFG", "MEM_RF1_CONF", "MEM_RF2_CONF", "BTMAC_CLK_CFG", "MEM_MODE_CONF", "DATE"]
 reason = "No owner yet: no driver reaches these words."

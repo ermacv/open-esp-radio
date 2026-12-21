@@ -22,8 +22,8 @@ use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::security::Spp;
 
 use super::{
-    Agreement, AgreementSlot, ControlCommands, GroupSlot, InstalledGroup, InstalledPairwise,
-    LinkCommands, PairwiseSlot, PortSink, ReceiveOff, Receiving, Sealed, TransmitPort,
+    Agreement, AgreementSlot, ControlCommands, GatePort, GroupSlot, InstalledGroup,
+    InstalledPairwise, LinkCommands, PairwiseSlot, PortSink, ReceiveOff, Receiving, Sealed,
 };
 use crate::life::Stopped;
 use crate::{GateClosed, GateOpen, InterfaceRole, SupportedBlockAck};
@@ -741,11 +741,7 @@ impl<'id> TransmitGate<'id> {
 impl<'p, 'id> ShutGate<'p, 'id> {
     /// Open the closed gate the radio's controller lends: from now chains
     /// go.
-    pub fn open<P: TransmitPort<'id>>(
-        self,
-        port: &mut P,
-        gate: GateClosed<'id>,
-    ) -> OpenGate<'p, 'id> {
+    pub fn open<P: GatePort<'id>>(self, port: &mut P, gate: GateClosed<'id>) -> OpenGate<'p, 'id> {
         let place = self.place;
         // RIGHTS: the closed gate becomes the open one in the place.
         let open = crate::types::open(gate);
@@ -757,11 +753,7 @@ impl<'p, 'id> ShutGate<'p, 'id> {
 
 impl<'p, 'id> OpenGate<'p, 'id> {
     /// Begin the gate's closing: nothing new goes from now.
-    pub fn begin_close<P: TransmitPort<'id>>(
-        self,
-        port: &mut P,
-        now: Instant,
-    ) -> ClosingGate<'p, 'id> {
+    pub fn begin_close<P: GatePort<'id>>(self, port: &mut P, now: Instant) -> ClosingGate<'p, 'id> {
         let place = self.place;
         // RIGHTS: an open view is made of an open place only; the open gate
         // moves from Open to Closing in the place.
@@ -783,7 +775,7 @@ impl<'p, 'id> ClosingGate<'p, 'id> {
     /// # Errors
     ///
     /// The place, still closing.
-    pub fn poll<P: TransmitPort<'id>>(
+    pub fn poll<P: GatePort<'id>>(
         self,
         port: &mut P,
         now: Instant,
