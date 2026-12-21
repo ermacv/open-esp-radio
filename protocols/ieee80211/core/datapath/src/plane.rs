@@ -32,8 +32,9 @@
 //! pick; each next record joins while it is of the head's TID and link,
 //! inside the window and within the bound. A head of an ended link is
 //! withdrawn, left behind; a head whose MSDU outlived its access
-//! category's lifetime is withdrawn expired. [`DataPlane::completed`]
-//! settles the first chain that ended: a frame acknowledged is delivered;
+//! category's lifetime is withdrawn expired; a head whose plan is shorter
+//! now than its single transmissions is withdrawn at its retry limit. The
+//! engine's settlement (`DataPlane::completed`, the crate's own) settles the first chain that ended: a frame acknowledged is delivered;
 //! a missing one is dropped once its MSDU's lifetime ran out, or its
 //! aggregates the agreement's attempts, or its single transmissions its
 //! plan's, and kept where it lies otherwise, with the same sequence and
