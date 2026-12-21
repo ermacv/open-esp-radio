@@ -276,8 +276,8 @@ const SERVICE_PARTS: [&str; 3] = ["facts", "registers", "vendor/esp-idf"];
 /// The files below `root` the LAB service reads, relative to `root` and
 /// sorted: every file of each `chips/<dir>/facts`, `chips/<dir>/registers`
 /// and `chips/<dir>/vendor/esp-idf`, and of the `model/` of each device a
-/// chip's part names (`devices/<device>/model`), whose type the register
-/// model reads.
+/// chip's layers name ([`Facts::devices`]: `devices/<device>/model`), whose
+/// type the register model reads.
 /// The service reads its chip profiles ([`Profile::load`], [`Profile::all`])
 /// and the register models a reset cause names from them, so a copy of
 /// exactly these files serves as its repository: `cargo stand` carries one
@@ -294,35 +294,14 @@ pub fn service_inputs(fs: &dyn FileSystem, root: &Path) -> Result<Vec<PathBuf>> 
             )?;
         }
     }
-    let mut devices = Vec::new();
-    for part in files.iter().filter(|file| {
-        file.parent().and_then(Path::file_name) == Some("parts".as_ref())
-            && file.extension() == Some("toml".as_ref())
-    }) {
-        if let Some(device) = psram_device(&String::from_utf8(fs.read(&root.join(part))?)?)
-            .map_err(|error| format!("{}: {error}", part.display()))?
-        {
-            devices.push(device);
+    for profile in Profile::all(fs, root)? {
+        for device in profile.facts.devices() {
+            walk(fs, root, &Path::new(device).join("model"), &mut files)?;
         }
-    }
-    for device in devices {
-        walk(fs, root, &Path::new(&device).join("model"), &mut files)?;
     }
     files.sort();
     files.dedup();
     Ok(files)
-}
-
-/// The directory a part's facts name for its PSRAM die (`[part] psram`'s
-/// `device`), if it holds one.
-fn psram_device(text: &str) -> std::result::Result<Option<String>, toml::de::Error> {
-    let table: toml::Table = toml::from_str(text)?;
-    Ok(table
-        .get("part")
-        .and_then(|part| part.get("psram"))
-        .and_then(|psram| psram.get("device"))
-        .and_then(toml::Value::as_str)
-        .map(str::to_owned))
 }
 
 /// Every file below `relative`, depth first; nothing when it is no
