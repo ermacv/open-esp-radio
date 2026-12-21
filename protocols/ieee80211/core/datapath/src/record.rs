@@ -80,6 +80,24 @@ where
 {
 }
 
+/// The serial of a link, its generation: each link is given the next, and the record
+/// of a frame carries the one it was laid for, so that a frame of an ended
+/// link is told from those of the link that holds. It wraps: two links
+/// 2^32 links apart are one generation.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct LinkSerial(u32);
+
+impl LinkSerial {
+    /// The generation before the first link.
+    pub(crate) const BEFORE_ANY: Self = Self(0);
+
+    /// The generation of the next link.
+    #[must_use]
+    pub(crate) const fn next(self) -> Self {
+        Self(self.0.wrapping_add(1))
+    }
+}
+
 /// The record of one frame the engine laid: what its end and its
 /// withdrawal need of it. A record is plain data; the port copies it and
 /// never reads it.
@@ -93,7 +111,7 @@ pub struct Frame<const PEERS: usize> {
     pub(crate) sequence: SequenceNumber,
     /// The generation of the link it was written for: a frame of an ended
     /// link neither retries nor teaches.
-    pub(crate) link: u32,
+    pub(crate) link: LinkSerial,
     /// Its PSDU on the air as one MPDU: the MPDU, a protected one's CCMP
     /// MIC and the FCS.
     pub(crate) psdu: u16,
@@ -111,7 +129,7 @@ impl<const PEERS: usize> Default for Frame<PEERS> {
             peer: Peer::of_index(Index::FIRST),
             tid: WmmUserPriority::UP0,
             sequence: SequenceNumber::ZERO,
-            link: 0,
+            link: LinkSerial::BEFORE_ANY,
             psdu: 0,
             admitted: Instant::EPOCH,
             attempts: 0,

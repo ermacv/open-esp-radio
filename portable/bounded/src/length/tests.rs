@@ -95,3 +95,12 @@ fn a_count_moves_within_zero_and_its_maximum() {
     assert_eq!(one.decrement().get(), 0);
     assert_eq!(Length::<2>::ZERO.decrement().get(), 0);
 }
+
+/// A length less another of any maximum stops at zero.
+#[test]
+fn a_length_less_another_stops_at_zero() {
+    let five = Length::<8>::constant::<5>();
+    assert_eq!(five.less(Length::<64>::constant::<2>()).get(), 3);
+    assert_eq!(five.less(Length::<64>::constant::<5>()).get(), 0);
+    assert_eq!(five.less(Length::<64>::constant::<9>()).get(), 0);
+}

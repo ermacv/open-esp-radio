@@ -10,8 +10,8 @@ use std::vec::Vec;
 
 use oer_portable_bounded::Length;
 use oer_protocols_ieee80211_contracts_port::{
-    Delivery, FrameSet, HardwareIs, IndeterminateCause, Joins, NoBuffer, Ppdu, Publish, Published,
-    QueueNow, Sent, Settlement, Station, TxOutcome, TxPort, TxTypes, Withdrawn,
+    ChainLength, Delivery, FrameSet, HardwareIs, IndeterminateCause, Joins, NoBuffer, Ppdu,
+    Publish, Published, QueueNow, Sent, Settlement, Station, TxOutcome, TxPort, TxTypes, Withdrawn,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
@@ -392,7 +392,7 @@ pub fn a_publication_asks_the_head_then_each_next<
     assert!(!settled[0].single, "it went as an aggregate");
     assert_eq!(
         settled[0].acknowledged,
-        FrameSet::prefix(3),
+        FrameSet::prefix(ChainLength::constant::<3>()),
         "every frame of it was acknowledged"
     );
     let single = harness.single();
@@ -617,18 +617,23 @@ pub fn a_withdrawal_takes_the_chosen_frame<
     drop(settle_all(harness, &[]));
 }
 
-/// The read of `category`: the frames it holds and its hardware queue's
-/// air.
+/// The read of `category`: the frames it holds, those of its chain out
+/// and its hardware queue's air.
 fn now<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
     harness: &mut H,
     category: WmmAccessCategory,
-) -> (usize, HardwareIs) {
-    let QueueNow { laid, hardware } = harness.port().queue(category);
-    (laid.get(), hardware)
+) -> (usize, usize, HardwareIs) {
+    let QueueNow {
+        laid,
+        out,
+        hardware,
+    } = harness.port().queue(category);
+    (laid.get(), out.get(), hardware)
 }
 
 /// **A read counts the frames and names the air**: a queue's read counts
-/// the frames laid in it, a chain out among them, and names its hardware
+/// the frames laid in it and those of its chain out among them, none for
+/// another category's chain on its hardware queue, and names its hardware
 /// queue's air: free, sending, ended; it changes nothing.
 pub fn a_read_counts_the_frames_and_names_the_air<
     const BYTES: usize,
@@ -639,18 +644,18 @@ pub fn a_read_counts_the_frames_and_names_the_air<
 ) {
     use WmmAccessCategory as Ac;
     harness.hold(Ac::Voice);
-    assert_eq!(now(harness, Ac::Voice), (0, HardwareIs::Free));
+    assert_eq!(now(harness, Ac::Voice), (0, 0, HardwareIs::Free));
     for tag in 1..=3 {
         lay(harness, Ac::Voice, tag, 20).expect("a buffer is free");
     }
     assert_eq!(
         now(harness, Ac::Voice),
-        (3, HardwareIs::Free),
+        (3, 0, HardwareIs::Free),
         "each frame laid is counted"
     );
     assert_eq!(
         now(harness, Ac::Voice),
-        (3, HardwareIs::Free),
+        (3, 0, HardwareIs::Free),
         "a read changes nothing"
     );
     let single = harness.single();
@@ -661,20 +666,32 @@ pub fn a_read_counts_the_frames_and_names_the_air<
     );
     assert_eq!(
         now(harness, Ac::Voice),
-        (3, HardwareIs::Sending),
-        "a chain out is among the frames counted"
+        (3, 1, HardwareIs::Sending),
+        "a chain out is among the frames counted, and counted apart"
+    );
+    // Video's hardware queue is voice's on a port of one: the chain on it
+    // is not video's.
+    let video = if harness.hardware(Ac::Video) == harness.hardware(Ac::Voice) {
+        HardwareIs::Sending
+    } else {
+        HardwareIs::Free
+    };
+    assert_eq!(
+        now(harness, Ac::Video),
+        (0, 0, video),
+        "another category's chain counts for none"
     );
     harness.answer(Ac::Voice, Answer::Ack);
-    assert_eq!(now(harness, Ac::Voice), (3, HardwareIs::Ended));
+    assert_eq!(now(harness, Ac::Voice), (3, 1, HardwareIs::Ended));
     let settled = settle_all(harness, &[]);
     assert_eq!(settled.len(), 1);
     assert_eq!(
         now(harness, Ac::Voice),
-        (2, HardwareIs::Free),
+        (2, 0, HardwareIs::Free),
         "the frame that left is no longer counted"
     );
     drain(harness, Ac::Voice);
-    assert_eq!(now(harness, Ac::Voice), (0, HardwareIs::Free));
+    assert_eq!(now(harness, Ac::Voice), (0, 0, HardwareIs::Free));
     drop(harness.went());
 }
 
@@ -705,7 +722,7 @@ pub fn a_stop_ends_the_air_and_drops_nothing<
     drop(harness.went());
     assert_eq!(
         now(harness, Ac::Voice),
-        (3, HardwareIs::Ended),
+        (3, 1, HardwareIs::Ended),
         "the stop ended the chain on the air and dropped no frame"
     );
     // Video's hardware queue is voice's on a port of one.
@@ -714,7 +731,7 @@ pub fn a_stop_ends_the_air_and_drops_nothing<
     } else {
         HardwareIs::Free
     };
-    assert_eq!(now(harness, Ac::Video), (1, video));
+    assert_eq!(now(harness, Ac::Video), (1, 0, video));
     let settled = settle_all(harness, &[]);
     assert_eq!(settled.len(), 1, "the ended chain settles once");
     assert_eq!(settled[0].category, Ac::Voice);
@@ -737,7 +754,7 @@ pub fn a_stop_ends_the_air_and_drops_nothing<
                 "what rests after the stop is withdrawn in its order"
             );
         }
-        assert_eq!(now(harness, category), (0, HardwareIs::Free));
+        assert_eq!(now(harness, category), (0, 0, HardwareIs::Free));
     }
     for tag in 0..FRAMES {
         lay(harness, Ac::Background, tag as u8, 8).expect("every buffer is free again");

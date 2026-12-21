@@ -60,6 +60,13 @@ impl<const MAX: usize> Length<MAX> {
         Self(self.0.saturating_sub(1))
     }
 
+    /// This length less `other`, at least zero: the items of a list that
+    /// are not in its prefix of `other`.
+    #[must_use]
+    pub const fn less<const M: usize>(self, other: Length<M>) -> Self {
+        Self(self.0.saturating_sub(other.0))
+    }
+
     /// The length.
     pub const fn get(self) -> usize {
         self.0

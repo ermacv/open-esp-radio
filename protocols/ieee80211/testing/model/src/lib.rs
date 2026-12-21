@@ -74,18 +74,19 @@ use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::data::Sealed;
 use oer_protocols_ieee80211_contracts_port::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementSlot,
-    Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, BlockAckReport, ByCategory, Channel,
-    ControlCommands, Delivery, EdcaParameterSet, EthernetAddresses, Facts, FrameSet, GateClosed,
-    GateOpen, GatePort, GroupSlot, HardwareIs, HardwareService, Ieee80211Capabilities,
-    Ieee80211Instant, IndeterminateCause, InstalledGroup, InstalledPairwise, InterfaceLayout,
-    InterfaceRole, Joins, Layout, LayoutRights, Lendable, LinkCommands, LowerMacCapabilities,
-    NoBuffer, OutsideTheUnit, PairwiseSlot, PortBase, PortKey, PortRate, PortSink, PortWake, Ppdu,
-    Protection, Publish, Published, QueueNow, RadioLayout, RadioPort, RateSupport, ReceiveOff,
-    ReceivePort, Receiving, Rest, Retired, RetryPlan, RetuneFailure, RetunePoll, Retuning, Running,
-    RxHead, RxMeta, Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SingleResponse,
-    Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station, StationHe,
-    StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, TxFacts,
-    TxOutcome, TxPort, TxTypes, UnitsHome, ValueCommand, VifRole, Withdrawn,
+    Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, BlockAckReport, ByCategory, CHAIN_FRAMES,
+    ChainLength, Channel, ControlCommands, Delivery, EdcaParameterSet, EthernetAddresses, Facts,
+    FrameSet, GateClosed, GateOpen, GatePort, GroupSlot, HardwareIs, HardwareService,
+    Ieee80211Capabilities, Ieee80211Instant, IndeterminateCause, InstalledGroup, InstalledPairwise,
+    InterfaceLayout, InterfaceRole, Joins, Layout, LayoutRights, Lendable, LinkCommands,
+    LowerMacCapabilities, NoBuffer, OutsideTheUnit, PairwiseSlot, PortBase, PortKey, PortRate,
+    PortSink, PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout, RadioPort,
+    RateSupport, ReceiveOff, ReceivePort, Receiving, Rest, Retired, RetryPlan, RetuneFailure,
+    RetunePoll, Retuning, Running, RxHead, RxMeta, Sent, SentOf, Settlement, Signal, SingleEnd,
+    SingleOutcome, SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll,
+    Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping,
+    SupportedBlockAck, SupportedChannel, TxFacts, TxOutcome, TxPort, TxTypes, UnitsHome,
+    ValueCommand, VifRole, Withdrawn,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
@@ -562,7 +563,7 @@ struct Chain<S, A> {
     from: WmmAccessCategory,
     /// The hardware queue it went on.
     on: WmmAccessCategory,
-    count: usize,
+    count: ChainLength,
     is: ChainIs<S, A>,
 }
 
@@ -960,7 +961,7 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
                     outcome: single_end(on_air, air),
                 },
                 Ppdu::Aggregate(plan) => {
-                    let sent = FrameSet::prefix(u8::try_from(chain.count).unwrap_or(u8::MAX));
+                    let sent = FrameSet::prefix(chain.count);
                     let (outcome, acknowledged) =
                         aggregate_end(on_air, air, sent, self.acknowledge.take());
                     Sent::Aggregate {
@@ -1433,12 +1434,14 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
         let Some(ppdu) = publication.first(&head.record, next) else {
             return Published::Nothing;
         };
+        // A chain holds at most `CHAIN_FRAMES`, as the book's: the count is
+        // exact.
         let count = match ppdu {
-            Ppdu::Single(_) => 1,
+            Ppdu::Single(_) => ChainLength::constant::<1>(),
             Ppdu::Aggregate(_) => frames
                 .take_while(|frame| publication.joins(&frame.record) == Joins::Yes)
-                .count()
-                .saturating_add(1),
+                .take(CHAIN_FRAMES.saturating_sub(1))
+                .fold(ChainLength::constant::<1>(), |count, _| count.increment()),
         };
         let (single, rate, protection) = going(&ppdu);
         self.published.push(Publication {
@@ -1447,7 +1450,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
             protection,
             frames: list
                 .iter()
-                .take(count)
+                .take(count.get())
                 .map(|frame| frame.mpdu.clone())
                 .collect(),
         });
@@ -1486,7 +1489,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
         let list = self.lists.at_mut(chain.from);
         let mut kept = VecDeque::new();
         for mut frame in list
-            .drain(..chain.count.min(list.len()))
+            .drain(..chain.count.get().min(list.len()))
             .collect::<Vec<_>>()
         {
             let mut written = frame.record;
@@ -1523,7 +1526,10 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
             .at(queue)
             .iter()
             .fold(Length::ZERO, |laid, _| laid.increment());
-        let hardware = match self.chains.iter().find(|chain| chain.from == queue) {
+        let chain = self.chains.iter().find(|chain| chain.from == queue);
+        // The model's chain out of a category is that category's own.
+        let out = chain.map_or(ChainLength::ZERO, |chain| chain.count);
+        let hardware = match chain {
             None => HardwareIs::Free,
             Some(Chain {
                 is: ChainIs::Ended(_),
@@ -1534,7 +1540,11 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
             Some(chain) if *self.airs.at(chain.on) == Air::Hold => HardwareIs::Sending,
             Some(_) => HardwareIs::Ended,
         };
-        QueueNow { laid, hardware }
+        QueueNow {
+            laid,
+            out,
+            hardware,
+        }
     }
 
     fn withdraw(
@@ -1755,7 +1765,7 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
                 && lists
                     .at(chain.from)
                     .iter()
-                    .take(chain.count)
+                    .take(chain.count.get())
                     .any(|frame| frame.under == Some(I::ROLE))
         });
         if under {

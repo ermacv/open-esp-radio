@@ -8,8 +8,8 @@ use super::*;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use oer_chips_family_radio_ieee80211_transmit_book::{
-    AirNow, Book, Device, DeviceTypes, Ended as ChainEnded, Free, Linked, Observation, OnAir,
-    Port as BookPort, Settled as ChainSettled,
+    AirIs, AirNow, Book, Device, DeviceTypes, Ended as ChainEnded, Free, Linked, Observation,
+    OnAir, Port as BookPort, Settled as ChainSettled,
 };
 use oer_portable_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_port::{
@@ -140,11 +140,11 @@ impl<C: Copy, S, A> Device<BUFFERS, BYTES, QUEUES, C, S, A> for Model<C> {
     where
         C: 'd;
 
-    fn air_is(&self, hardware: Index<QUEUES>) -> HardwareIs {
+    fn air_is(&self, hardware: Index<QUEUES>) -> AirIs<C> {
         match hardware.entry(&self.queues) {
-            Queue::Free => HardwareIs::Free,
-            Queue::OnAir(..) => HardwareIs::Sending,
-            Queue::Ended(..) => HardwareIs::Ended,
+            Queue::Free => AirIs::Free,
+            Queue::OnAir(chain) => AirIs::Sending(*chain),
+            Queue::Ended(chain, _) => AirIs::Ended(*chain),
         }
     }
 

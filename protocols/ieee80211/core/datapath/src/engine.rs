@@ -102,7 +102,7 @@ use crate::plane::{
 };
 use crate::queues::{QueueId, TxQueues};
 pub use crate::record::{AggregatePlan, EnginePort, EngineTx, Frame, SinglePlan};
-use crate::record::{Settling, settle_one, withdraw_named};
+use crate::record::{LinkSerial, Settling, settle_one, withdraw_named};
 
 /// The FCS every MPDU carries on the air (IEEE Std 802.11-2020, 9.2.4.8).
 const FCS_LEN: u16 = 4;
@@ -420,14 +420,14 @@ pub struct StationPlaces {
 /// An access point's transmit state: each client's link generation, which
 /// its frames' records carry, and the last generation given.
 pub struct ApPlaces<const PEERS: usize> {
-    generations: [u32; PEERS],
-    generation: u32,
+    generations: [LinkSerial; PEERS],
+    generation: LinkSerial,
 }
 
 impl<const PEERS: usize> ApPlaces<PEERS> {
     /// `peer` is linked anew: its frames laid before are of an ended link.
     fn link(&mut self, peer: Peer<PEERS>) {
-        self.generation = self.generation.wrapping_add(1);
+        self.generation = self.generation.next();
         *peer.slot(&mut self.generations) = self.generation;
     }
 }
@@ -1365,11 +1365,14 @@ where
     /// within one budget. A round is owed when the budget ran out with more
     /// to take, or the turn took its `POOL` from the network.
     ///
+    /// A publication that went lifts the queues' blocks: what waited for it
+    /// is laid beside the chain on the air, the next publication's frames.
+    ///
     /// Longest run: budget + `POOL` + 2 passes. A pass goes on only when it
     /// moved something: a take from the network (at most `POOL` a turn,
     /// `drain`), an MSDU into the form (at most the budget a turn, `fill`),
-    /// or a publication (at most one a turn: a published arena is on the
-    /// air until its end, which no pass brings); one more pass finds
+    /// or a publication (at most one a hardware queue a turn: a chain is on
+    /// the air until its end, which no pass brings); one more pass finds
     /// nothing.
     fn intake<
         N: Network<M, P::Lent>,
@@ -1387,6 +1390,9 @@ where
             let drained = self.drain(turn, &mut drawn);
             let filled = self.fill(Seal(()), turn, &mut taken);
             let published = self.publish(Seal(()), turn);
+            if published == Publishing::Went {
+                self.queues.unblock();
+            }
             if !drained && filled == 0 && published == Publishing::Nothing {
                 break;
             }
@@ -2983,10 +2989,10 @@ where
             let tid = queue.tid();
             let category = tid.access_category();
             let now = turn.port.queue(category);
-            // A single a hardware queue: its category is laid while its
-            // hardware queue is free and its list empty.
-            let (HardwareIs::Free, 0, Entry::Linked(linked)) =
-                (now.hardware, now.laid.get(), queue.peer().slot(entries))
+            // A publication takes a single: its category is laid while no
+            // frame waits in its list beside the chain out, which may be on
+            // the air.
+            let (0, Entry::Linked(linked)) = (now.waiting().get(), queue.peer().slot(entries))
             else {
                 queues.block(queue);
                 continue;
@@ -3285,8 +3291,8 @@ where
         } = rights;
         let places = Places::new(
             ApPlaces {
-                generations: [0; PEERS],
-                generation: 0,
+                generations: [LinkSerial::BEFORE_ANY; PEERS],
+                generation: LinkSerial::BEFORE_ANY,
             },
             // The access point's clients' keys are its controller's: the
             // engine holds their places idle until step 16 installs them
@@ -3437,7 +3443,7 @@ impl Keyed for StationPlaces {
 #[cfg(test)]
 impl<const PEERS: usize> Keyed for ApPlaces<PEERS> {
     fn key(&self) -> std::string::String {
-        std::format!("{:?}|{}", self.generations, self.generation)
+        std::format!("{:?}|{:?}", self.generations, self.generation)
     }
 }
 

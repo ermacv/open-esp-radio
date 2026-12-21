@@ -14,7 +14,7 @@
 
 use oer_portable_bounded::Length;
 
-use crate::{AggregateOutcome, FrameSet, InterfaceRole, SingleOutcome};
+use crate::{AggregateOutcome, ChainLength, FrameSet, InterfaceRole, SingleOutcome};
 
 /// No buffer is free: nothing was laid.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -138,14 +138,26 @@ pub enum HardwareIs {
     Ended,
 }
 
-/// A logical queue now, read at once: the frames laid in its list, a chain
-/// out among them, and its hardware queue's air.
+/// A logical queue now, read at once: the frames laid in its list, the
+/// chain out of them, and its hardware queue's air.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct QueueNow<const FRAMES: usize> {
-    /// The frames in the queue's list.
+    /// The frames in the queue's list, the chain out's among them.
     pub laid: Length<FRAMES>,
+    /// The frames of the chain out of this queue, at its list's head until
+    /// its settlement; zero while no chain is out or the chain out is
+    /// another queue's.
+    pub out: ChainLength,
     /// Its hardware queue's air.
     pub hardware: HardwareIs,
+}
+
+impl<const FRAMES: usize> QueueNow<FRAMES> {
+    /// The frames that wait: those of the list not in the chain out.
+    #[must_use]
+    pub const fn waiting(self) -> Length<FRAMES> {
+        self.laid.less(self.out)
+    }
 }
 
 /// The types of a port's transmit side.
@@ -208,8 +220,8 @@ pub trait TxPort<Q: Copy, R: Copy, S: Copy, A: Copy, const BYTES: usize, const F
         ended: impl FnOnce(Q, SentOf<Self, S, A>) -> T,
     ) -> Option<T>;
 
-    /// The frames `queue` holds and its hardware queue's air, at once and
-    /// changing nothing.
+    /// The frames `queue` holds, the frames of its chain out and its
+    /// hardware queue's air, at once and changing nothing.
     fn queue(&self, queue: Q) -> QueueNow<FRAMES>;
 
     /// Withdraw the oldest frame of `queue` that `chosen` names: `chosen`

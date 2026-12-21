@@ -9,7 +9,8 @@ use core::num::{NonZeroU8, NonZeroU16};
 use oer_portable_time::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateEnd, AggregateOutcome, FrameSet, SingleOutcome, SingleResponse, TxEstimate,
+    AggregateEnd, AggregateOutcome, ChainLength, FrameSet, SingleOutcome, SingleResponse,
+    TxEstimate,
 };
 use oer_protocols_ieee80211_contracts_port::{
     AmpduRate, PortRate, Protection, RadioPort, RetryPlan, RetryStage, RxMeta, TransmitGate,
@@ -370,7 +371,7 @@ cases! {
     frames_past_the_attempt_limit_are_dropped_and_owe_a_block_ack_request => attempt_limit,
     aged_frames_are_dropped_and_owe_a_block_ack_request => lifetime,
     a_sequence_number_past_the_window_waits => past_window,
-    a_category_is_laid_only_while_its_hardware_queue_is_free_and_up_to_its_publication => laid_while_free,
+    a_category_is_laid_while_fewer_wait_than_its_publication_takes_and_its_chain_is_on_the_air => laid_beside_the_air,
     a_frame_of_another_tid_goes_in_its_own_publication => other_tid,
     a_protected_link_numbers_each_frame_and_refuses_without_key_or_link => key_and_link,
     a_stop_withdraws_what_waits_and_the_link_keeps_its_numbers => round_trip,
@@ -483,7 +484,7 @@ fn cost_unknown(model: Installed<'_>) {
     );
 }
 
-fn laid_while_free(model: Installed<'_>) {
+fn laid_beside_the_air(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
     world.agree(BE, 64);
     // The TID's bound is 8 subframes: the ninth waits for the publication.
@@ -491,17 +492,27 @@ fn laid_while_free(model: Installed<'_>) {
         world.taken(tag, BE);
     }
     assert_eq!(world.take(8, BE), Intake::Wait(Waits::Queue));
-    world.publish();
-    // A chain is out on the category: nothing more is laid until it
-    // settles, nor is a number drawn for what waits.
-    assert_eq!(world.take(8, BE), Intake::Wait(Waits::Queue));
-    assert_eq!(world.sequences[0].peek().get(), 8);
-    world.block_ack(FrameSet::prefix(8));
+    let (went, frames) = world.publish();
+    assert_eq!((went, frames.len()), (Went::Aggregate, 8));
+    // The chain is on the air: the next publication's frames are laid
+    // meanwhile, and no more, nor is a number drawn for what waits.
+    for tag in 8..16 {
+        world.taken(tag, BE);
+    }
+    assert_eq!(world.take(16, BE), Intake::Wait(Waits::Queue));
+    assert_eq!(world.sequences[0].peek().get(), 16);
+    world.block_ack(FrameSet::prefix(ChainLength::constant::<8>()));
     world.settle();
-    world.taken(8, BE);
-    // Another category's hardware queue is its own.
-    world.publish();
-    world.taken(9, VIDEO);
+    // The frames laid beside the air go as the next chain at once.
+    let (went, frames) = world.publish();
+    assert_eq!((went, frames.len()), (Went::Aggregate, 8));
+    assert_eq!(
+        frames.iter().map(|f| sequence(f)).collect::<Vec<_>>(),
+        (8..16).collect::<Vec<_>>()
+    );
+    world.taken(16, BE);
+    // Another category's list is its own.
+    world.taken(17, VIDEO);
 }
 
 fn full_block_ack(model: Installed<'_>) {
@@ -516,7 +527,7 @@ fn full_block_ack(model: Installed<'_>) {
         frames.iter().map(|f| sequence(f)).collect::<Vec<_>>(),
         [0, 1, 2, 3]
     );
-    world.block_ack(FrameSet::prefix(4));
+    world.block_ack(FrameSet::prefix(ChainLength::constant::<4>()));
     let settled = world.settle();
     assert_eq!(settled.counts, Some((4, 0, 0)));
     assert_eq!(settled.bar, None);
@@ -566,7 +577,7 @@ fn partial_block_ack(model: Installed<'_>) {
             .collect::<Vec<_>>(),
         [true, true, false]
     );
-    world.block_ack(FrameSet::prefix(3));
+    world.block_ack(FrameSet::prefix(ChainLength::constant::<3>()));
     let settled = world.settle();
     assert_eq!(settled.counts, Some((3, 0, 0)));
     assert_eq!(world.returned_sequences(), [1, 3, 4]);
@@ -650,7 +661,7 @@ fn past_window(model: Installed<'_>) {
     world.taken(0, BE);
     world.taken(1, BE);
     world.publish();
-    world.block_ack(FrameSet::prefix(2));
+    world.block_ack(FrameSet::prefix(ChainLength::constant::<2>()));
     world.settle();
     assert_eq!(world.plane.window(BE).unwrap().head.get(), 2);
     world.taken(2, BE);
@@ -981,7 +992,7 @@ fn unreached(model: Installed<'_>) {
     }
     let (_, frames) = world.publish();
     assert_eq!(frames.len(), 3);
-    world.block_ack(FrameSet::prefix(3));
+    world.block_ack(FrameSet::prefix(ChainLength::constant::<3>()));
     let settled = world.settle();
     assert_eq!(settled.counts, Some((3, 0, 0)));
     assert_eq!(world.returned_sequences(), [0, 1, 2]);

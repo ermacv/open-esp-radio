@@ -31,13 +31,15 @@ The book implements the engine's side of the port contract
   asking the records oldest first until it names one, while its hardware
   queue has no chain out.
 - **queue** reads a category at once and changes nothing: the frames in
-  its list, a chain out among them (the list keeps its length as it links
-  and unlinks a buffer), and its hardware queue's air (free, sending,
+  its list (the list keeps its length as it links and unlinks a buffer),
+  the frames of the chain out of it, zero when its hardware queue's chain
+  is another category's, and its hardware queue's air (free, sending,
   ended).
 
 The book reaches the hardware only through a `Device` of the chip's atoms,
-which keeps what the hardware holds: a hardware queue free, sending or
-ended. A waiting frame is written (its entry at a lay, its MPDU at a
+which keeps what the hardware holds: a hardware queue free, sending a
+chain or holding an ended one (`AirIs`), each chain the value the book
+gave its publication, which a read of the air answers. A waiting frame is written (its entry at a lay, its MPDU at a
 settlement) only through a hardware queue's free view, which the device
 gives only while that queue runs no chain: the free view's `rewrite` lends
 a kept frame's MPDU bytes to the engine's settlement, which sets Retry in

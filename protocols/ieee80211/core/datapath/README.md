@@ -147,12 +147,17 @@ port's buffer behind the MPDU's front (the header from the template with
 the next sequence number of its TID, the CCMP header of the key's next
 packet number, LLC/SNAP), written by `StaDataHeaderTemplate::write_before`,
 which cannot fail; the network's memory goes home at once. An access
-category's frames are laid only while its hardware queue is free and no
-more than its next publication takes (the TID's `PpduLimit` in subframes,
-one for a TID without an operational agreement), the frames a settlement
-kept counted, as the port's one read of a queue answers them
-(`TxPort::queue`, `QueueNow`); an MSDU that cannot be laid now waits in
-the network's queue (`Intake::Wait`).
+category is laid while the frames that wait in its list, those not in the
+chain out, are fewer than its next publication takes (the TID's
+`PpduLimit` in subframes, one for a TID without an operational
+agreement): the frames a settlement kept count, and the hardware queue
+may be sending, so that the next chain is laid during this one's air and
+published in the turn of its settlement. The port's one read of a queue
+answers both numbers, the list and the chain out (`TxPort::queue`,
+`QueueNow::waiting`); an MSDU that cannot be laid now waits in the
+network's queue (`Intake::Wait`). A publication that went lifts the
+engine's blocks of its queues, so that what waited for it is laid beside
+the air in the same turn.
 
 `DataPlane::publish` asks the port to publish each access category's
 list as the caller's rate plan gives its PPDU (`Publishing::Went` or

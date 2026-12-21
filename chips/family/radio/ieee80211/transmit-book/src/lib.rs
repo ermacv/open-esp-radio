@@ -50,9 +50,9 @@ use core::mem::MaybeUninit;
 
 use oer_portable_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateOutcome, ByCategory, Delivery, FrameSet, HardwareIs, InterfaceRole, Joins, NoBuffer,
-    Ppdu, Publish, Published, QueueNow, Sent, SentOf, Settlement, SingleOutcome, TxPort, TxTypes,
-    Withdrawn,
+    AggregateOutcome, ByCategory, CHAIN_FRAMES, ChainLength, Delivery, FrameSet, HardwareIs,
+    InterfaceRole, Joins, NoBuffer, Ppdu, Publish, Published, QueueNow, Sent, SentOf, Settlement,
+    SingleOutcome, TxPort, TxTypes, Withdrawn,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
@@ -66,6 +66,18 @@ pub enum AirNow<F, A, E> {
     Ended(E),
 }
 
+/// A hardware queue's air as a read of it answers, with the value of the
+/// chain out the device carries.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AirIs<C> {
+    /// No chain out.
+    Free,
+    /// The chain `C` is on the air.
+    Sending(C),
+    /// The chain `C` ended: its settlement comes first.
+    Ended(C),
+}
+
 /// The book's value of a chain out: the access category it went from, how
 /// many frames the book gave and the engine's publication of them. Only
 /// the book makes it; a device carries it as its generic `C`, plain data,
@@ -73,7 +85,7 @@ pub enum AirNow<F, A, E> {
 #[derive(Clone, Copy)]
 pub struct Chain<S, A> {
     queue: WmmAccessCategory,
-    count: usize,
+    count: ChainLength,
     ppdu: Ppdu<S, A>,
 }
 
@@ -126,8 +138,9 @@ pub trait Device<const N: usize, const BYTES: usize, const H: usize, C: Copy, S,
     where
         Self: 'd;
 
-    /// What the air of `hardware` is now, read and changing nothing.
-    fn air_is(&self, hardware: Index<H>) -> HardwareIs;
+    /// What the air of `hardware` is now, with the value of its chain out,
+    /// read and changing nothing.
+    fn air_is(&self, hardware: Index<H>) -> AirIs<C>;
 
     /// The air of `hardware` now.
     fn air(
@@ -375,16 +388,18 @@ where
             return Published::Nothing;
         };
         // The book counts the frames as it gives them: the first, then each
-        // the device takes.
-        let mut count = 1_usize;
+        // the device takes, at most a chain's `CHAIN_FRAMES` in all, so that
+        // the count is exact.
+        let mut count = ChainLength::constant::<1>();
         let linked = match &ppdu {
             Ppdu::Single(plan) => free.link_single(first, plan),
             Ppdu::Aggregate(plan) => free.link_aggregate(
                 first,
                 frames
                     .take_while(|(_, record)| publication.joins(record) == Joins::Yes)
+                    .take(CHAIN_FRAMES.saturating_sub(1))
                     .map(|(at, _)| {
-                        count = count.saturating_add(1);
+                        count = count.increment();
                         at
                     }),
                 plan,
@@ -425,7 +440,7 @@ where
                     let (outcome, response) = observation.aggregate();
                     // The response's bits beyond the chain name no frame of
                     // it: the settlement learns of the chain's frames alone.
-                    let chain = FrameSet::prefix(u8::try_from(count).unwrap_or(u8::MAX));
+                    let chain = FrameSet::prefix(count);
                     Sent::Aggregate {
                         plan,
                         outcome,
@@ -436,7 +451,7 @@ where
             let mut settlement = ended(queue, sent);
             let mut before = None;
             let mut at = book.queues.at(queue).head;
-            for _ in 0..count {
+            for _ in 0..count.get() {
                 let next = at.read(&book.links);
                 // The settlement writes the record of a frame it keeps.
                 let delivery = settlement.frame(at.slot(&mut book.records));
@@ -462,9 +477,24 @@ where
     }
 
     fn queue(&self, queue: WmmAccessCategory) -> QueueNow<N> {
+        // The chain out counts for its own access category alone: another
+        // category on the same hardware queue has no frame in it.
+        let of_queue = |chain: Chain<S, A>| {
+            if chain.queue == queue {
+                chain.count
+            } else {
+                ChainLength::ZERO
+            }
+        };
+        let (out, hardware) = match self.device.air_is(*self.book.hardware.at(queue)) {
+            AirIs::Free => (ChainLength::ZERO, HardwareIs::Free),
+            AirIs::Sending(chain) => (of_queue(chain), HardwareIs::Sending),
+            AirIs::Ended(chain) => (of_queue(chain), HardwareIs::Ended),
+        };
         QueueNow {
             laid: self.book.queues.at(queue).length,
-            hardware: self.device.air_is(*self.book.hardware.at(queue)),
+            out,
+            hardware,
         }
     }
 

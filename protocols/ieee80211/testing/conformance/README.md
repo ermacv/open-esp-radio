@@ -53,7 +53,7 @@ model, with one hardware queue an access category and with one for all.
 | `each_ended_chain_settles_once` | Chains of two categories end; each settles once, naming its category |
 | `a_kept_frame_stays_at_the_front_as_rewritten` | A frame a settlement keeps stays at its queue's front, ahead of a frame laid after, with its settlement's rewrite and nothing else changed |
 | `a_withdrawal_takes_the_chosen_frame` | The oldest frame the caller chooses comes back by its record; the others stay in their order |
-| `a_read_counts_the_frames_and_names_the_air` | A queue's read counts its frames and names its hardware queue's air: free, sending, ended; it changes nothing |
+| `a_read_counts_the_frames_and_names_the_air` | A queue's read counts its frames and the frames of its chain out, none when the chain out is another category's, and names its hardware queue's air: free, sending, ended; it changes nothing |
 | `a_stop_ends_the_air_and_drops_nothing` | After the stop the chain on the air has ended as aborted and settles once; every frame rests where it lay until it is withdrawn |
 | `an_unanswered_chain_acknowledges_nothing` | A chain the air does not answer settles with no frame acknowledged |
 

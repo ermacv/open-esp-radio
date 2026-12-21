@@ -20,7 +20,7 @@
 //! payloads carry.
 
 use super::*;
-use oer_protocols_ieee80211_contracts_port::GateClosed;
+use oer_protocols_ieee80211_contracts_port::{ChainLength, GateClosed};
 use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_testing_model::Went;
 use std::string::String;
@@ -412,7 +412,7 @@ impl<'w, 'id> World<'w, 'id> {
                     Answer::NoAck => port.set_air(BEST_EFFORT, Air::NoAck),
                     Answer::First => {
                         port.set_air(BEST_EFFORT, Air::Ack);
-                        port.acknowledge(FrameSet::prefix(1));
+                        port.acknowledge(FrameSet::prefix(ChainLength::constant::<1>()));
                     }
                     Answer::AllButFirst => {
                         port.set_air(BEST_EFFORT, Air::Ack);

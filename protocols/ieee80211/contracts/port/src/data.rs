@@ -13,7 +13,7 @@ use core::marker::PhantomData;
 use core::task::{Context, Poll};
 use oer_protocols_ieee802_wire::IndividualAddress;
 
-use oer_portable_bounded::Index;
+use oer_portable_bounded::{Index, Length};
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
@@ -101,6 +101,12 @@ impl Facts {
     }
 }
 
+/// The most frames a chain holds: the positions a [`FrameSet`] names.
+pub const CHAIN_FRAMES: usize = 64;
+
+/// The frames of a chain: at most [`CHAIN_FRAMES`].
+pub type ChainLength = Length<CHAIN_FRAMES>;
+
 /// The frames of a chain by their positions, the first frame at bit 0.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct FrameSet(u64);
@@ -109,12 +115,12 @@ impl FrameSet {
     /// No frame.
     pub const EMPTY: Self = Self(0);
 
-    /// The first `count` frames.
-    pub const fn prefix(count: u8) -> Self {
-        if count >= 64 {
-            Self(u64::MAX)
-        } else {
-            Self((1_u64 << count).wrapping_sub(1))
+    /// The first `count` frames: every position of a whole chain.
+    pub const fn prefix(count: ChainLength) -> Self {
+        match count.get() {
+            CHAIN_FRAMES => Self(u64::MAX),
+            // Below `CHAIN_FRAMES`, the shift is within the word.
+            below => Self((1_u64 << below).wrapping_sub(1)),
         }
     }
 
@@ -505,15 +511,21 @@ mod tests {
     #[test]
     fn a_frame_set_keeps_its_positions_through_its_operations() {
         // A prefix of every count, the whole set at the width and past it.
-        assert_eq!(FrameSet::prefix(0), FrameSet::EMPTY);
-        assert_eq!(FrameSet::prefix(3).bits(), 0b111);
-        assert_eq!(FrameSet::prefix(64).bits(), u64::MAX);
-        assert_eq!(FrameSet::prefix(200).bits(), u64::MAX);
+        assert_eq!(FrameSet::prefix(ChainLength::ZERO), FrameSet::EMPTY);
+        assert_eq!(FrameSet::prefix(ChainLength::constant::<3>()).bits(), 0b111);
+        assert_eq!(
+            FrameSet::prefix(ChainLength::constant::<63>()).bits(),
+            u64::MAX >> 1
+        );
+        assert_eq!(
+            FrameSet::prefix(ChainLength::constant::<64>()).bits(),
+            u64::MAX
+        );
         let set = FrameSet::from_bits(0b1010);
         assert!(set.contains(1) && set.contains(3));
         assert!(!set.contains(0) && !set.contains(2));
         // A position past the width is in no set.
-        assert!(!FrameSet::prefix(64).contains(64));
+        assert!(!FrameSet::prefix(ChainLength::constant::<64>()).contains(64));
         assert_eq!(set.len(), 2);
         assert!(!set.is_empty() && FrameSet::EMPTY.is_empty());
         let other = FrameSet::from_bits(0b0110);

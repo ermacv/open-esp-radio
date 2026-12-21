@@ -270,11 +270,11 @@ impl<const N: usize, const H: usize, C: Copy, const B: usize> Device<N, B, H, C,
     where
         C: 'd;
 
-    fn air_is(&self, hardware: Index<H>) -> HardwareIs {
+    fn air_is(&self, hardware: Index<H>) -> AirIs<C> {
         match hardware.entry(&self.airs) {
-            ModelAir::Free => HardwareIs::Free,
-            ModelAir::OnAir(_) => HardwareIs::Sending,
-            ModelAir::Ended(_) | ModelAir::Aborted(_) => HardwareIs::Ended,
+            ModelAir::Free => AirIs::Free,
+            ModelAir::OnAir(out) => AirIs::Sending(out.carried),
+            ModelAir::Ended(out) | ModelAir::Aborted(out) => AirIs::Ended(out.carried),
         }
     }
 

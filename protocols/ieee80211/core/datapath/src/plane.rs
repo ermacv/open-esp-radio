@@ -17,11 +17,13 @@
 //! ([`DataPlane::intake`]): the plane copies the network's Ethernet frame
 //! into the port's buffer behind the MPDU's front (its header, the CCMP
 //! header, LLC/SNAP), its sequence number and packet number drawn there.
-//! An access category's frames are laid only while its hardware queue is
-//! free, and no more than its next publication takes: the TID's
-//! [`PpduLimit`] in subframes, one for a TID without an operational
-//! agreement; the frames a settlement kept count. An MSDU that cannot be
-//! laid now waits in the network's queue ([`Intake::Wait`]).
+//! An access category is laid while the frames that wait in its list,
+//! those not in the chain out, are fewer than its next publication takes:
+//! the TID's [`PpduLimit`] in subframes, one for a TID without an
+//! operational agreement; the frames a settlement kept count, and the
+//! hardware queue may be sending, so that the next chain is ready at this
+//! one's end. An MSDU that cannot be laid now waits in the network's queue
+//! ([`Intake::Wait`]).
 //!
 //! [`DataPlane::publish`] asks the port to publish each access category's
 //! list: the head's record names the PPDU, an A-MPDU under its TID's
@@ -44,7 +46,7 @@ use crate::engine::ACCESS_POINT;
 use crate::events::DataEvent;
 use crate::numbers::{TxKey, TxNumbers};
 use crate::record::{
-    AggregatePlan, Ended, EngineTx, Frame, Settling, SinglePlan, settle_one, subframe,
+    AggregatePlan, Ended, EngineTx, Frame, LinkSerial, Settling, SinglePlan, settle_one, subframe,
     withdraw_named,
 };
 use core::marker::PhantomData;
@@ -53,8 +55,8 @@ use oer_portable_events::EventSink;
 use oer_portable_time::Instant;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateOutcome, AggregatePpdu, AmpduRate, GateOpen, HardwareIs, Joins, MpduLength, NoBuffer,
-    PhyRate, PortRate, Ppdu, Publish, Published, RetryPlan, RxMetadata, SingleEnd, SingleOutcome,
+    AggregateOutcome, AggregatePpdu, AmpduRate, GateOpen, Joins, MpduLength, NoBuffer, PhyRate,
+    PortRate, Ppdu, Publish, Published, RetryPlan, RxMetadata, SingleEnd, SingleOutcome,
     SingleResponse, Station, TxOutcome,
 };
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
@@ -414,7 +416,7 @@ pub struct Offered<'f> {
 pub struct DataPlane {
     linkage: Linkage,
     /// The generation of the current link, which each record carries.
-    epoch: u32,
+    generation: LinkSerial,
     /// The port's A-MPDU limits at the aggregate rate.
     rate: Option<AggregateRate>,
     /// Each TID's A-MPDU bound: with its window, the access point's HT
@@ -435,7 +437,7 @@ impl DataPlane {
     pub const fn new() -> Self {
         Self {
             linkage: Linkage::Unlinked,
-            epoch: 0,
+            generation: LinkSerial::BEFORE_ANY,
             rate: None,
             limits: [None; 8],
             next: [None; 8],
@@ -460,7 +462,7 @@ impl DataPlane {
 
     /// The link `record` was laid for, when it still holds.
     fn link_of(&self, record: &Frame<1>) -> Option<&DataLink> {
-        self.current().filter(|_| record.link == self.epoch)
+        self.current().filter(|_| record.link == self.generation)
     }
 
     /// Whether `record` was laid for the link that holds now.
@@ -472,9 +474,9 @@ impl DataPlane {
     #[cfg(test)]
     pub(crate) fn key(&self) -> std::string::String {
         std::format!(
-            "{:?}|{}|{:?}|{:?}|{:?}",
+            "{:?}|{:?}|{:?}|{:?}|{:?}",
             self.linkage,
-            self.epoch,
+            self.generation,
             self.rate,
             self.limits,
             self.next,
@@ -508,7 +510,7 @@ impl DataPlane {
     /// ended link. Its caller links the station's one peer when it is
     /// free, and ends the link ([`Self::stop`]) before it frees the peer.
     pub fn link(&mut self, link: DataLink) {
-        self.epoch = self.epoch.wrapping_add(1);
+        self.generation = self.generation.next();
         self.rate = None;
         self.limits = [None; 8];
         self.next = [None; 8];
@@ -710,9 +712,11 @@ impl DataPlane {
         }
         let category = tid.access_category();
         let queue = port.queue(category);
-        // A category is laid while its hardware queue is free, up to its
-        // next publication: what a settlement kept counts.
-        if queue.hardware != HardwareIs::Free || queue.laid.get() >= self.publication_size(tid) {
+        // A category is laid while the frames that wait in its list, those
+        // not in the chain out, are fewer than its next publication takes:
+        // what a settlement kept counts, and the hardware queue may be
+        // sending, so that the next chain is ready at the end of this one.
+        if queue.waiting().get() >= self.publication_size(tid) {
             return Intake::Wait(Waits::Queue);
         }
         let ccmp = match (protection, key) {
@@ -729,7 +733,7 @@ impl DataPlane {
             peer: ACCESS_POINT,
             tid,
             sequence,
-            link: self.epoch,
+            link: self.generation,
             psdu,
             admitted: now,
             attempts: 0,
@@ -906,7 +910,7 @@ struct Publication<'p, 'r, 'id, K, R> {
 #[derive(Clone, Copy, Debug)]
 struct Joining {
     tid: WmmUserPriority,
-    link: u32,
+    link: LinkSerial,
     limit: PpduLimit,
     window: Option<TxWindow>,
     count: usize,
