@@ -137,7 +137,8 @@ fn a_mode_register_read_answers_the_pair_in_octal_ddr_at_the_psram_s_chip_select
         [Started {
             command: Some(Command::ModeRegisterRead),
             address: 2,
-            output: 0
+            output: 0,
+            dummy_cycles: 16,
         }]
     );
     let words = view(&log, memory);
@@ -181,7 +182,8 @@ fn a_mode_register_write_leaves_its_word_s_two_bytes_in_the_pair() {
         [Started {
             command: Some(Command::ModeRegisterWrite),
             address: 0,
-            output: word
+            output: word,
+            dummy_cycles: 0,
         }]
     );
     let words = view(&log, memory);
