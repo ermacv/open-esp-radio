@@ -2173,11 +2173,15 @@ dependencies = [
 name = "oer-hil-probes-esp32s31-flash-reset"
 version = "0.1.0"
 dependencies = [
+ "oer-chips-esp32s31-drivers-flash",
  "oer-chips-esp32s31-drivers-watchdog",
  "oer-chips-esp32s31-hal",
  "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-chips-esp32s31-ip-spi-mem-c-block",
+ "oer-chips-esp32s31-ip-spi1-mem-c-block",
  "oer-chips-esp32s31-platform-board",
  "oer-chips-esp32s31-platform-runtime",
+ "oer-chips-family-boot",
  "oer-chips-family-drivers-usb-serial-jtag",
  "oer-chips-family-platform-executor",
  "oer-chips-family-platform-interrupt-table",
@@ -2185,10 +2189,12 @@ dependencies = [
  "oer-chips-family-platform-runtime",
  "oer-hil-agent",
  "oer-hil-services-flash-reset",
+ "oer-portable-clock",
  "oer-portable-diagnostics",
  "oer-portable-embassy-time",
  "oer-portable-hot",
  "oer-portable-riscv",
+ "oer-portable-time",
  "oer-protocols-hil-agent",
  "oer-tools-chip-render",
  "static_cell",

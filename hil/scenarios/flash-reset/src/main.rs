@@ -10,17 +10,22 @@
     )
 )]
 
-//! What the flash controller's reset clears (tasks/711, Q-C3), over the
-//! probe `esp32s31-flash-reset`. One case, in its order: the words, the
-//! flash MMU and one word of the flash's window before; the pulse; the
-//! words, the MMU and a word of a line not read before, after. Each answer
-//! is bounded; one that does not come ends the case with the verdict that
-//! names its step. The case ends with the board's reset. See the README.
+//! What the flash controller's reset clears (tasks/711, Q-C3) and the
+//! flash driver's take after it (B2), over the probe
+//! `esp32s31-flash-reset`. Two cases, each ending with the board's reset.
+//! `flash-reset`, in its order: the words, the flash MMU and one word of
+//! the flash's window before; the pulse; the words, the MMU and a word of
+//! a line not read before, after. `take-after-reset`: a word of a flash
+//! page read through one MMU entry; the pulse; the driver's take; the same
+//! word read through another entry of that page. Each answer is bounded;
+//! one that does not come ends the case with the verdict that names its
+//! step. See the README.
 
 use std::time::Duration;
 
 use oer_hil_services_flash_reset::{
-    FlashRead, MMU_CHUNK, MmuEntries, Pulse, Pulsed, ReadFlash, ReadMmu, ReadWords, Request, Words,
+    FlashRead, Found, MMU_CHUNK, MmuEntries, Pulse, Pulsed, ReadFlash, ReadMmu, ReadWords, Request,
+    Start, Take, Taken, Words, WordsRead,
 };
 use oer_protocols_hil_protocol::{Endpoint, Service as _};
 use oer_tools_hil_harness::{Case, Cx, Failure, Scenario};
@@ -57,10 +62,16 @@ const _: () = {
     }
 };
 
-const CASES: &[Case] = &[Case {
-    name: "flash-reset",
-    run,
-}];
+const CASES: &[Case] = &[
+    Case {
+        name: "flash-reset",
+        run,
+    },
+    Case {
+        name: "take-after-reset",
+        run: take_after_reset,
+    },
+];
 
 fn main() -> oer_tools_hil_harness::Main {
     oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(CASES)])
@@ -77,6 +88,8 @@ enum Step {
     WordsAfter,
     MmuAfter,
     FlashAfter,
+    Take,
+    FlashTaken,
 }
 
 impl Step {
@@ -90,6 +103,8 @@ impl Step {
             Self::WordsAfter => "stalled-reading-the-words-after-the-reset",
             Self::MmuAfter => "stalled-reading-the-mmu-after-the-reset",
             Self::FlashAfter => "stalled-reading-the-flash",
+            Self::Take => "stalled-in-the-take",
+            Self::FlashTaken => "stalled-reading-the-flash-after-the-take",
         }
     }
 
@@ -99,6 +114,8 @@ impl Step {
         match self {
             Self::FlashAfter => "restarted-reading-the-flash",
             Self::Pulse => "restarted-after-the-reset",
+            Self::Take => "restarted-in-the-take",
+            Self::FlashTaken => "restarted-reading-the-flash-after-the-take",
             _ => "restarted",
         }
     }
@@ -165,6 +182,43 @@ fn words(words: &Words) -> serde_json::Value {
     })
 }
 
+/// The words at `step`. The driver holds the controllers only after a
+/// take, which no case asks the words after.
+fn read_words(cx: &mut Cx<'_>, step: Step) -> Result<Words, Failure> {
+    match ask(cx, step, ReadWords)? {
+        WordsRead::Read(words) => Ok(words),
+        WordsRead::Driven => Err(Failure::Fail(format!(
+            "{step:?}: the driver holds the controllers"
+        ))),
+    }
+}
+
+/// The first two valid entries that map one flash page, the later first:
+/// the entry to read through before the reset, and the one after the take.
+/// The cache keeps a line by its address in the window, so the word read
+/// through one entry is not in the cache for the other.
+fn two_entries_of_one_page(valid: &[(u16, u32)]) -> Option<(u16, u16)> {
+    valid.iter().enumerate().find_map(|(index, (first, page))| {
+        valid
+            .get(index.saturating_add(1)..)?
+            .iter()
+            .find(|(_, other)| other == page)
+            .map(|(second, _)| (*second, *first))
+    })
+}
+
+/// What a take found, as measured.
+fn start(start: Start) -> serde_json::Value {
+    let found = |found| match found {
+        Found::Equal => "equal",
+        Found::Differs => "differs",
+    };
+    serde_json::json!({
+        "controllers": found(start.controllers),
+        "clock": found(start.clock),
+    })
+}
+
 /// The valid entries of the MMU as `(entry, physical page)`, and the count
 /// of the others.
 fn valid_entries(entries: &[u32]) -> (Vec<(u16, u32)>, usize) {
@@ -200,6 +254,11 @@ fn read_mmu(cx: &mut Cx<'_>, step: Step) -> Result<Vec<u32>, Failure> {
             MmuEntries::OutOfWindow => {
                 return Err(Failure::Fail(format!("{step:?}: chunk {first} refused")));
             }
+            MmuEntries::Driven => {
+                return Err(Failure::Fail(format!(
+                    "{step:?}: the driver holds the controllers"
+                )));
+            }
         }
         first = first.saturating_add(chunk);
     }
@@ -217,7 +276,7 @@ fn flash(read: FlashRead) -> serde_json::Value {
 }
 
 fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let before = ask(cx, Step::WordsBefore, ReadWords)?;
+    let before = read_words(cx, Step::WordsBefore)?;
     cx.measure("before.words", words(&before));
     let entries = read_mmu(cx, Step::MmuBefore)?;
     cx.measure("before.mmu", mmu(&entries));
@@ -249,8 +308,11 @@ fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
             cx.measure("verdict", serde_json::json!("held-out"));
             return Err(Failure::Fail(format!("a reset is held out: {resets:?}")));
         }
+        Pulsed::Driven => {
+            return Err(Failure::Fail("the driver holds the controllers".into()));
+        }
     }
-    let after = ask(cx, Step::WordsAfter, ReadWords)?;
+    let after = read_words(cx, Step::WordsAfter)?;
     cx.measure("after.words", words(&after));
     let entries = read_mmu(cx, Step::MmuAfter)?;
     cx.measure("after.mmu", mmu(&entries));
@@ -264,6 +326,107 @@ fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )?;
     cx.measure("after.flash", flash(read));
     cx.measure("verdict", serde_json::json!("answered"));
+    cx.reset()?;
+    Ok(())
+}
+
+/// The word a flash read answered, or the case's failure.
+fn word(step: Step, read: FlashRead) -> Result<u32, Failure> {
+    match read {
+        FlashRead::Read { value, .. } => Ok(value),
+        FlashRead::OutOfWindow => Err(Failure::Fail(format!("{step:?}: out of the window"))),
+    }
+}
+
+/// The verdict of the read after the take against the read before the
+/// reset: the same word of the flash, through another entry.
+fn read_verdict(before: u32, after: u32) -> Result<&'static str, String> {
+    if after == before {
+        Ok("read")
+    } else {
+        Err(format!(
+            "the word reads {after:#010x} after the take and {before:#010x} before the reset"
+        ))
+    }
+}
+
+fn take_after_reset(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let entries = read_mmu(cx, Step::MmuBefore)?;
+    cx.measure("before.mmu", mmu(&entries));
+    let Some((before_entry, after_entry)) = two_entries_of_one_page(&valid_entries(&entries).0)
+    else {
+        return Err(Failure::Fail(
+            "no two flash MMU entries map one page: no word to compare".into(),
+        ));
+    };
+    let read = ask(
+        cx,
+        Step::FlashBefore,
+        ReadFlash {
+            entry: before_entry,
+            offset: AFTER_OFFSET,
+        },
+    )?;
+    cx.measure("before.flash", flash(read));
+    let before = word(Step::FlashBefore, read)?;
+    match ask(cx, Step::Pulse, Pulse)? {
+        Pulsed::Done {
+            words: pulsed,
+            cycles,
+        } => {
+            cx.measure(
+                "pulse",
+                serde_json::json!({"words": words(&pulsed), "masked_cycles": cycles}),
+            );
+        }
+        Pulsed::HeldOut(resets) => {
+            cx.measure("verdict", serde_json::json!("held-out"));
+            return Err(Failure::Fail(format!("a reset is held out: {resets:?}")));
+        }
+        Pulsed::Driven => {
+            return Err(Failure::Fail("the driver holds the controllers".into()));
+        }
+    }
+    match ask(cx, Step::Take, Take)? {
+        Taken::Done {
+            first,
+            second,
+            cycles,
+        } => {
+            cx.measure(
+                "take",
+                serde_json::json!({
+                    "first": start(first),
+                    "second": start(second),
+                    "masked_cycles": cycles,
+                }),
+            );
+        }
+        Taken::Failed => {
+            cx.measure("verdict", serde_json::json!("take-failed"));
+            return Err(Failure::Fail("a take's wait failed".into()));
+        }
+        Taken::Driven => {
+            return Err(Failure::Fail("the driver holds the controllers".into()));
+        }
+    }
+    let read = ask(
+        cx,
+        Step::FlashTaken,
+        ReadFlash {
+            entry: after_entry,
+            offset: AFTER_OFFSET,
+        },
+    )?;
+    cx.measure("after.flash", flash(read));
+    let after = word(Step::FlashTaken, read)?;
+    match read_verdict(before, after) {
+        Ok(verdict) => cx.measure("verdict", serde_json::json!(verdict)),
+        Err(differs) => {
+            cx.measure("verdict", serde_json::json!("read-another-word"));
+            return Err(Failure::Fail(differs));
+        }
+    }
     cx.reset()?;
     Ok(())
 }

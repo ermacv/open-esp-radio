@@ -15,7 +15,7 @@ use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
 use oer_chips_family_platform_executor::Executor;
 use oer_hil_services_flash_reset::{
-    self as service, FlashRead, MmuEntries, Pulsed, Request, Words,
+    self as service, FlashRead, MmuEntries, Pulsed, Request, Taken, WordsRead,
 };
 use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
@@ -108,7 +108,10 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
         boot,
         records,
         writer,
-        owner: Owner { flash, clocks },
+        owner: Owner {
+            flash: Controllers::AtRest(flash),
+            clocks,
+        },
     };
     let (mut router, hart) = match adopted.enable_interrupts() {
         Ok(value) => value,
@@ -161,29 +164,63 @@ struct Observing;
 
 impl service::Observer for Observing {}
 
-/// The flash controllers' parts and the clock tree's keeper, lent to each
+/// The flash controllers and the clock tree's keeper, lent to each
 /// request in turn.
 struct Owner {
-    flash: FlashParts,
+    flash: Controllers,
     clocks: BootClocks,
 }
 
+/// Who holds the flash controllers' parts.
+enum Controllers {
+    /// The probe, as the adoption handed them: their words are read.
+    AtRest(FlashParts),
+    /// The flash driver, since the take, for the rest of the boot.
+    Driven,
+}
+
 impl service::Commander for Owner {
-    async fn read_words(&mut self, _: service::ReadWords) -> Words {
-        crate::words::read(&self.flash, &self.clocks)
+    async fn read_words(&mut self, _: service::ReadWords) -> WordsRead {
+        match &self.flash {
+            Controllers::AtRest(flash) => WordsRead::Read(crate::words::read(flash, &self.clocks)),
+            Controllers::Driven => WordsRead::Driven,
+        }
     }
 
     async fn pulse(&mut self, _: service::Pulse) -> Pulsed {
-        let before = crate::words::read(&self.flash, &self.clocks);
+        let Controllers::AtRest(flash) = &self.flash else {
+            return Pulsed::Driven;
+        };
+        let before = crate::words::read(flash, &self.clocks);
         if before.resets.axi.held_out || before.resets.apb.held_out {
             return Pulsed::HeldOut(before.resets);
         }
-        let (words, cycles) = crate::words::pulse(&self.flash, &mut self.clocks);
+        let (words, cycles) = crate::words::pulse(flash, &mut self.clocks);
         Pulsed::Done { words, cycles }
     }
 
+    async fn take(&mut self, _: service::Take) -> Taken {
+        // The parts leave the probe here and do not come back: a block
+        // gives none of its part.
+        let Controllers::AtRest(parts) = core::mem::replace(&mut self.flash, Controllers::Driven)
+        else {
+            return Taken::Driven;
+        };
+        match crate::words::take(parts, &mut self.clocks) {
+            Some((first, second, cycles)) => Taken::Done {
+                first,
+                second,
+                cycles,
+            },
+            None => Taken::Failed,
+        }
+    }
+
     async fn read_mmu(&mut self, request: service::ReadMmu) -> MmuEntries {
-        match crate::words::mmu(&mut self.flash, request.first, FLASH_MMU_WINDOW.entries) {
+        let Controllers::AtRest(flash) = &mut self.flash else {
+            return MmuEntries::Driven;
+        };
+        match crate::words::mmu(flash, request.first, FLASH_MMU_WINDOW.entries) {
             Some(entries) => MmuEntries::Read {
                 first: request.first,
                 entries,

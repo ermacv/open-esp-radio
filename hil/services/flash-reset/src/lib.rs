@@ -10,15 +10,19 @@
         reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
-//! The HIL flash reset service (tasks/711, Q-C3): what the flash
+//! The HIL flash reset service (tasks/711, Q-C3 and B2): what the flash
 //! controller's reset (`HP_SYS_CLKRST.FLASH_CTRL0`'s AXI and APB pair)
-//! clears.
+//! clears, and the flash driver's take after it.
 //!
 //! The image (`esp32s31-flash-reset`) reads the flash controllers' words and
 //! the flash MMU's entries, pulses the reset with its interrupts masked and
-//! reads the words again inside that stretch, and reads one word through
-//! the flash's window. The host program holds the order and the verdict;
-//! an answer that does not come is its own named verdict.
+//! reads the words again inside that stretch, runs the flash driver's take,
+//! and reads one word through the flash's window. The host program holds
+//! the order and the verdict; an answer that does not come is its own named
+//! verdict.
+//!
+//! The take gives the controllers' parts to the driver for good: the
+//! requests that read or reset them answer `Driven` from then on.
 
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
@@ -27,11 +31,13 @@ use serde::{Deserialize, Serialize};
 pub const MMU_CHUNK: usize = 32;
 
 oer_protocols_hil_protocol::messages! {
-    endpoint ReadWords = "flash-reset/read-words" => Words;
+    endpoint ReadWords = "flash-reset/read-words" => WordsRead;
     endpoint Pulse = "flash-reset/pulse" => Pulsed;
     endpoint ReadMmu = "flash-reset/read-mmu" => MmuEntries;
     endpoint ReadFlash = "flash-reset/read-flash" => FlashRead;
-    topic Words = "flash-reset/words";
+    endpoint Take = "flash-reset/take" => Taken;
+    topic WordsRead = "flash-reset/words";
+    topic Taken = "flash-reset/taken";
     topic Pulsed = "flash-reset/pulsed";
     topic MmuEntries = "flash-reset/mmu-entries";
     topic FlashRead = "flash-reset/flash-read";
@@ -47,6 +53,12 @@ pub struct ReadWords;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Pulse;
 
+/// Run the flash driver's take, the one the bootstrap runs before the
+/// tuning (`oer_chips_family_boot::flash::take`), and then once more, with
+/// the hart's interrupts masked.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Take;
+
 /// Read [`MMU_CHUNK`] of the flash MMU's entries from `first`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct ReadMmu {
@@ -61,6 +73,14 @@ pub struct ReadFlash {
     pub entry: u16,
     /// Bytes into the page, a multiple of four below the page's size.
     pub offset: u32,
+}
+
+/// The words' answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum WordsRead {
+    Read(Words),
+    /// The driver holds the controllers: the take ran.
+    Driven,
 }
 
 /// The words read, each as the register holds it.
@@ -122,6 +142,41 @@ pub enum Pulsed {
     Done { words: Words, cycles: u32 },
     /// A reset is held out (`FORCE_NORST`): no pulse was written.
     HeldOut(Resets),
+    /// The driver holds the controllers: the take ran.
+    Driven,
+}
+
+/// What a take found: whether the words read as its set-up writes them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Found {
+    Equal,
+    Differs,
+}
+
+/// What one take found, and so what it did: the controllers that differ
+/// are reset and set up, the clock that differs is written.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Start {
+    /// The two flash controllers' words.
+    pub controllers: Found,
+    /// The keeper's flash clock.
+    pub clock: Found,
+}
+
+/// A take's answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Taken {
+    /// What the take found, what the take after it found, and the masked
+    /// stretch's length in the hart's cycles.
+    Done {
+        first: Start,
+        second: Start,
+        cycles: u32,
+    },
+    /// A take did not end: its wait failed.
+    Failed,
+    /// The driver holds the controllers already: a take ran before.
+    Driven,
 }
 
 /// Entries of the flash MMU.
@@ -134,6 +189,8 @@ pub enum MmuEntries {
     },
     /// `first` is no chunk of the window's entries.
     OutOfWindow,
+    /// The driver holds the controllers: the take ran.
+    Driven,
 }
 
 /// A word read through the flash's window.
@@ -153,6 +210,7 @@ oer_protocols_hil_agent::service! {
         Pulse(Pulse) => command pulse,
         ReadMmu(ReadMmu) => command read_mmu,
         ReadFlash(ReadFlash) => command read_flash,
+        Take(Take) => command take,
     }
 }
 

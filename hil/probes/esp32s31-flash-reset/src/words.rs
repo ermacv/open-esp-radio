@@ -1,12 +1,20 @@
 //! The words the probe keeps, each whole as the hardware has it
-//! (`record-words` in the register model's policy, tasks/711 Q-C3), and the
-//! reset's pulse.
+//! (`record-words` in the register model's policy, tasks/711 Q-C3), the
+//! reset's pulse and the flash driver's take.
 
+use oer_chips_esp32s31_drivers_flash::Flash;
 use oer_chips_esp32s31_hal::system::root::FlashParts;
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Reset};
+use oer_chips_esp32s31_ip_spi_mem_c_block::FlashController;
+use oer_chips_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
+use oer_chips_family_boot::Access;
+use oer_chips_family_boot::cache::{FetchSuspendRegisters, SuspendWaits};
+use oer_chips_family_boot::flash::{self, FlashStart, StartOwners};
+use oer_chips_family_boot::wait::{BootBudget, BootDeadline, BootWait};
 use oer_hil_services_flash_reset::{
-    Ctrl2, MMU_CHUNK, ResetLine, ResetState, Resets, TimingCali, Words,
+    Ctrl2, Found, MMU_CHUNK, ResetLine, ResetState, Resets, Start, TimingCali, Words,
 };
+use oer_portable_time::{Duration, Instant};
 
 /// A reset as the service carries it.
 #[inline(always)]
@@ -88,6 +96,183 @@ pub fn pulse(flash: &FlashParts, clocks: &mut BootClocks) -> (Words, u32) {
         clocks.reset_flash_controller(Reset::Released);
         let words = read(flash, clocks);
         (words, oer_portable_riscv::cycle32().wrapping_sub(start))
+    })
+}
+
+/// The fetch the take suspends, in this image: nothing fetches from the
+/// flash. The runtime's code lies in PSRAM and the take's in SRAM, the
+/// hart's interrupts are masked for the stretch, and the reset run showed
+/// the flash controller's reset leaves the PSRAM's reads as they were
+/// (research/711-spi0-reset-run §10: the image answered after it). So the
+/// suspension has nothing to stop: its words are not written, every engine
+/// reads idle, and a freeze is done as soon as it is asked.
+struct NoFlashFetch {
+    freeze: Freeze,
+}
+
+/// What the take's suspension last asked of the cache's freeze.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Freeze {
+    Thawed,
+    Frozen,
+}
+
+impl FetchSuspendRegisters for NoFlashFetch {
+    #[inline(always)]
+    fn shut_fetch(&mut self, _: Access<'_>, _: bool) {}
+
+    #[inline(always)]
+    fn autoload_enabled(&self, _: Access<'_>) -> bool {
+        false
+    }
+
+    #[inline(always)]
+    fn set_autoload(&mut self, _: Access<'_>, _: bool) {}
+
+    #[inline(always)]
+    fn autoload_done(&self, _: Access<'_>) -> bool {
+        true
+    }
+
+    #[inline(always)]
+    fn preload_done(&self, _: Access<'_>) -> bool {
+        true
+    }
+
+    #[inline(always)]
+    fn sync_done(&self, _: Access<'_>) -> bool {
+        true
+    }
+
+    #[inline(always)]
+    fn lock_done(&self, _: Access<'_>) -> bool {
+        true
+    }
+
+    #[inline(always)]
+    fn select_freeze_mode_zero(&mut self, _: Access<'_>) {}
+
+    #[inline(always)]
+    fn set_freeze(&mut self, _: Access<'_>, frozen: bool) {
+        self.freeze = if frozen {
+            Freeze::Frozen
+        } else {
+            Freeze::Thawed
+        };
+    }
+
+    #[inline(always)]
+    fn freeze_done(&self, _: Access<'_>) -> bool {
+        self.freeze == Freeze::Frozen
+    }
+}
+
+/// The time of the take's waits: none passes, since no wait of
+/// [`NoFlashFetch`] is refused its first attempt.
+struct Still;
+
+impl oer_portable_clock::Clock for Still {
+    #[inline(always)]
+    fn now(&self) -> Instant {
+        Instant::EPOCH
+    }
+}
+
+/// The bound of each wait of the suspension, none of which waits.
+const WAIT: Duration = Duration::from_micros(1);
+
+/// A wait of the suspension, by its name.
+const fn wait(name: &'static str) -> BootWait {
+    match BootWait::new(name, WAIT) {
+        Ok(wait) => wait,
+        Err(_) => panic!("a wait's bound is not zero"),
+    }
+}
+
+const WAITS: SuspendWaits = const {
+    SuspendWaits {
+        autoload: wait("autoload"),
+        preload: wait("preload"),
+        sync: wait("sync"),
+        lock: wait("lock"),
+        freeze: wait("freeze"),
+        thaw: wait("thaw"),
+    }
+};
+
+/// The take's budget: its waits' bounds, below a watchdog nothing here
+/// arms anew.
+const BUDGET: BootBudget = const {
+    match BootBudget::below(Duration::from_millis(1), Duration::from_secs(1)) {
+        Some(budget) => budget,
+        None => panic!("the budget is below its watchdog"),
+    }
+};
+
+/// What a take found, as the service carries it.
+#[inline(always)]
+fn start(start: FlashStart) -> Start {
+    let found = |words| match words {
+        flash::Words::Equal => Found::Equal,
+        flash::Words::Differs => Found::Differs,
+    };
+    Start {
+        controllers: found(start.controllers),
+        clock: found(start.clock),
+    }
+}
+
+/// One take of the flash driver (`oer_chips_family_boot::flash::take`, the
+/// one the bootstrap runs before the tuning): `None` if a wait of it
+/// failed. A function of its own in SRAM, so that the driver's reset and
+/// set-ups, inlined into it, run from there as the pulse does.
+#[oer_portable_hot::hot(1)]
+fn once(
+    driver: &mut Flash,
+    clocks: &mut BootClocks,
+    fetch: &mut NoFlashFetch,
+    deadline: &BootDeadline<'_, Still>,
+) -> Option<Start> {
+    flash::take(
+        StartOwners {
+            flash: driver,
+            keeper: clocks,
+            cache: fetch,
+        },
+        WAITS,
+        deadline,
+    )
+    .ok()
+    .map(start)
+}
+
+/// The flash driver's take and then the same take once more, with this
+/// hart's interrupts masked from before the first to after the second.
+/// The driver is made of the controllers' parts and keeps them: nothing
+/// gives a block's part back. `None` is a take whose wait failed.
+///
+/// After the probe's pulse the first take finds the controllers' words at
+/// their reset values and resets them itself before both set-ups; the
+/// second shows what the first left.
+#[oer_portable_hot::hot(1)]
+pub fn take(parts: FlashParts, clocks: &mut BootClocks) -> Option<(Start, Start, u32)> {
+    let mut driver = Flash::new(
+        FlashController::new(parts.cache_side),
+        FlashCommandPort::new(parts.command_port),
+    );
+    let mut fetch = NoFlashFetch {
+        freeze: Freeze::Thawed,
+    };
+    let deadline = BootDeadline::start(&Still, BUDGET);
+    oer_portable_riscv::interrupt_free(|| {
+        let begun = oer_portable_riscv::cycle32();
+        let first = once(&mut driver, clocks, &mut fetch, &deadline)?;
+        let second = once(&mut driver, clocks, &mut fetch, &deadline)?;
+        Some((
+            first,
+            second,
+            oer_portable_riscv::cycle32().wrapping_sub(begun),
+        ))
     })
 }
 

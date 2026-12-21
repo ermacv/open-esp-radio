@@ -29,6 +29,11 @@ const WORDS: Words = Words {
     },
 };
 
+const DIFFERS: Start = Start {
+    controllers: Found::Differs,
+    clock: Found::Differs,
+};
+
 #[test]
 fn the_largest_answer_and_every_request_fit_one_frame() {
     let largest = MmuEntries::Read {
@@ -41,6 +46,13 @@ fn the_largest_answer_and_every_request_fit_one_frame() {
         cycles: u32::MAX,
     };
     assert!(encoded_length(&pulsed) <= MAX_POSTCARD_BYTES);
+    assert!(encoded_length(&WordsRead::Read(WORDS)) <= MAX_POSTCARD_BYTES);
+    let taken = Taken::Done {
+        first: DIFFERS,
+        second: DIFFERS,
+        cycles: u32::MAX,
+    };
+    assert!(encoded_length(&taken) <= MAX_POSTCARD_BYTES);
     assert!(encoded_length(&ReadMmu { first: u16::MAX }) <= MAX_POSTCARD_BYTES);
     assert!(
         encoded_length(&ReadFlash {
@@ -62,6 +74,25 @@ fn an_answer_comes_back_as_it_was_sent() {
 }
 
 #[test]
-fn the_service_has_four_endpoints_and_their_answers() {
-    assert_eq!(Request::KEYS.len(), 8);
+fn a_take_s_answer_keeps_what_each_take_found_apart() {
+    let sent = Taken::Done {
+        first: DIFFERS,
+        second: Start {
+            controllers: Found::Equal,
+            clock: Found::Differs,
+        },
+        cycles: 77,
+    };
+    let mut buffer = [0_u8; MAX_POSTCARD_BYTES];
+    let bytes = postcard::to_slice(&sent, &mut buffer).unwrap();
+    assert_eq!(postcard::from_bytes::<Taken>(bytes).unwrap(), sent);
+    for other in [Taken::Failed, Taken::Driven] {
+        let bytes = postcard::to_slice(&other, &mut buffer).unwrap();
+        assert_eq!(postcard::from_bytes::<Taken>(bytes).unwrap(), other);
+    }
+}
+
+#[test]
+fn the_service_has_five_endpoints_and_their_answers() {
+    assert_eq!(Request::KEYS.len(), 10);
 }
