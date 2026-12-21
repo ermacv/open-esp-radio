@@ -66,8 +66,8 @@ its own: every instant and every arena is its caller's. It holds today:
 - the A-MPDU limits (`PpduLimit`: the port's subframes, the lower of the
   access point's Maximum A-MPDU Length and the port's length at the
   aggregate's rate, and the rate's PPDU time limit,
-  `PhyRate::max_txtime`) and the retry policy (`AggregateRetry`)
-  under the station's transmit agreements.
+  `PhyRate::max_txtime`) and the attempts an aggregate's member may miss
+  (`AggregateRetry`) under the station's transmit agreements.
 
 The engine's receive half. Each section that touches received units
 (`Engine::received` at the ring's signal, `returned` when the network gave
@@ -134,7 +134,9 @@ the engine's `Frame` record beside each frame). The plane holds no frame
 and no book of frames: the port carries each record and gives it back
 where it asks of it, at a publication, a settlement and a withdrawal.
 `DataPlane::link` takes one link's `DataLink` (header template,
-`AcAdmission`, retry policy, HT limits and each TID's `TxWindow`) into its
+the EDCA set its queues are given, whose access categories close
+admission and name each MSDU's lifetime, the aggregate retry policy, HT
+limits and each TID's `TxWindow`) into its
 `Linkage::Linked` variant, a new generation of the link that every record
 laid under it carries; `DataPlane::stop` ends it and withdraws what the
 port holds of it on a free hardware queue (`DataLoss::LeftBehind`);
@@ -164,21 +166,30 @@ list as the caller's rate plan gives its PPDU (`Publishing::Went` or
 `Nothing`): the head's record names it, an A-MPDU under the TID's
 agreement when the record after the head joins (`Ppdu::Aggregate`, with
 the access point's spacing and the protection the BSS asks), else a single
-MPDU with its own retry plan (`Ppdu::Single`), so the frames of a TID
-whose agreement ended drain one MPDU at a time; each next record joins
-while it is of the head's TID and link, inside the window and within the
-bound. A head of an ended link is withdrawn, left behind. The rate
-selection answers the kind the plane asks in its own type
-(`PlanRates::single`, a retry plan; `PlanRates::aggregate`, an aggregate's
-rates), so no answer is of a kind the plane did not ask.
+MPDU (`Ppdu::Single`, one transmission at one stage: a rate and a
+protection), so the frames of a TID whose agreement ended drain one MPDU
+at a time; each next record joins while it is of the head's TID and link,
+inside the window and within the bound. A head of an ended link is
+withdrawn, left behind; a head whose MSDU outlived its access category's
+lifetime (`EdcaAcParameters::msdu_lifetime`) is withdrawn expired. Only a
+head is read so: a frame behind it waits for its turn at the head or for
+its settlement. The rate selection answers the kind the plane asks in its
+own type (`PlanRates::single`, a retry plan; `PlanRates::aggregate`, an
+aggregate's rates), so no answer is of a kind the plane did not ask. The
+plan is asked at each publication and each settlement, never kept: the
+frame's single transmissions pick its stage of the plan as it is now, and
+a plan whose transmissions ran out, or no plan, sends nothing.
 
 `DataPlane::completed` settles the first chain that ended (`TxPort::settle`):
-acknowledged frames are delivered; missing ones of an A-MPDU are kept where
-they lie, marked Retry, with the same numbers, until their MSDU's lifetime
-or the policy's attempts run out, then dropped; attempts are a frame's, and
-a frame that did not go spent none. A single MPDU had the port's retry plan
-and is never sent again: it is delivered or dropped, under an agreement
-too. A drop under an agreement moves its window and owes a BlockAckReq
+acknowledged frames are delivered; missing ones are kept where they lie,
+with the same numbers, until their MSDU's lifetime runs out, or their
+aggregates the agreement's attempts (`AggregateRetry::attempts`), or
+their single transmissions the plan's (`RetryPlan::transmissions`), then
+dropped. The two counts are a frame's own and count only what may have
+reached a receiver: a member that leaves the aggregates starts its single
+plan at the first stage, and a frame with no plan now stays. A kept frame
+is marked Retry once a transmission of it reached the air; a CTS timeout
+before its MPDU leaves it as it was. A drop under an agreement moves its window and owes a BlockAckReq
 (`Settled::bar`, which `Station::tx_block_ack_request` takes); the end's
 `RateLesson` teaches the rate selection, a single MPDU's response through
 the caller's ACK evidence, and `Settled::cost` is what the attempt cost.

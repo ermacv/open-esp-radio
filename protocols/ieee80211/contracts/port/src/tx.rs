@@ -1,10 +1,10 @@
 //! The values of a transmission and of its completion.
 //!
-//! An attempt of the port ([`Attempt`](crate::Attempt)) is one frame
-//! exchange by its retry plan ([`RetryPlan`](crate::RetryPlan)), which the
-//! backend carries out below the port; its one [`TxOutcome`] reports how
-//! it ended, how many transmissions it made and at which rate the last
-//! went. The header the caller encodes lives in a transmit buffer of the
+//! A single MPDU's publication is one transmission at one stage
+//! ([`TxStage`]): its rate and its protection. Its retries are the
+//! engine's, by its plan ([`RetryPlan`]), which never crosses the port; its
+//! one [`TxOutcome`] reports how the transmission ended and at which rate
+//! it went. The header the caller encodes lives in a transmit buffer of the
 //! port; the body, such as a network frame's payload, travels by
 //! ownership as a [`TxBody`]. Whether the backend sends the body from its
 //! owner's memory or copies it into its own is the backend's choice, not
@@ -265,8 +265,8 @@ pub enum SingleResponse<A> {
     },
 }
 
-/// The known end of a single MPDU's plan, with the backend's response
-/// evidence `A` and lost-air evidence `D`.
+/// The known end of a single MPDU's one transmission, with the backend's
+/// response evidence `A` and lost-air evidence `D`.
 ///
 /// A delivery without a transmission is not representable. The response
 /// variant is the one the backend observed; which response the frame
@@ -296,10 +296,10 @@ pub enum SingleEnd<A, D> {
         /// The response that ended it.
         response: SingleResponse<A>,
     },
-    /// The plan exhausted its ACK/BlockAck response budget.
+    /// The transmission drew no ACK or BlockAck.
     AckTimeout(Air),
-    /// The plan exhausted its protection response budget; `None` when no
-    /// MPDU of the attempt reached air.
+    /// The protection exchange drew no CTS; `None` when the MPDU did not
+    /// reach the air.
     CtsTimeout(Option<Air>),
     /// Internal contention exhausted the backend's budget. No rate sample.
     ContentionLimit(Option<Air>),
@@ -431,6 +431,18 @@ impl<A, D> SingleOutcome<A, D> {
 /// The stages a retry plan holds at most.
 pub const RETRY_STAGES: usize = 4;
 
+/// One transmission's rate and protection: what a single MPDU's publication
+/// is sent at. The port sends it once; a count of transmissions and the
+/// stages after it are the engine's plan's ([`RetryPlan`]) and do not cross
+/// the port.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TxStage<R> {
+    /// The transmission's rate.
+    pub rate: R,
+    /// The control exchange that protects it.
+    pub protection: Protection,
+}
+
 /// One stage of a retry plan: a rate, the transmissions at it and their
 /// protection.
 #[derive(Debug)]
@@ -444,12 +456,14 @@ pub struct RetryStage<R> {
 }
 
 /// The retry plan of an individual frame: its stages in order, as the
-/// rate table mac80211 hands its drivers.
-/// The backend transmits the head of its queue by the plan before the next
-/// attempt of that queue and keeps the frame's sequence number. A transmission
-/// without an ACK sets the Retry bit, which stays; a CTS timeout or a collision
-/// sets nothing. An exhausted plan ends the attempt unacknowledged. A backend
-/// whose hardware retries carries the plan out there.
+/// rate table mac80211 hands its drivers. The plan is the engine's: it
+/// sends the frame once a publication, at the stage its earlier
+/// transmissions reach ([`Self::stage_at`]), keeps the frame's sequence
+/// number and its place at the head of its queue between them, and gives
+/// it up when the plan's transmissions ran out. The port sends once what it
+/// is given ([`TxStage`]). A transmission without its ACK sets the Retry
+/// bit, which stays; a CTS timeout before the MPDU went, or a collision,
+/// sets nothing.
 #[derive(Debug)]
 pub struct RetryPlan<R> {
     /// The first stage: a plan always has one.
@@ -498,6 +512,40 @@ impl<R> RetryPlan<R> {
             None => Ok(self),
             Some(stage) => Err((self, stage)),
         }
+    }
+
+    /// The stage of the transmission after `sent` transmissions: the stage
+    /// whose run holds it, its rate and protection; `None` when the plan's
+    /// transmissions ran out.
+    ///
+    /// ```
+    /// # use core::num::NonZeroU8;
+    /// # use oer_protocols_ieee80211_contracts_port::{Protection, RetryPlan, RetryStage};
+    /// let stage = |rate, transmissions| RetryStage {
+    ///     rate,
+    ///     transmissions: NonZeroU8::new(transmissions).unwrap(),
+    ///     protection: Protection::None,
+    /// };
+    /// let plan = RetryPlan::new(stage('a', 2)).then(stage('b', 1)).ok().unwrap();
+    /// let rates: Vec<_> = (0..4).map(|sent| plan.stage_at(sent).map(|s| s.rate)).collect();
+    /// assert_eq!(rates, [Some('a'), Some('a'), Some('b'), None]);
+    /// ```
+    pub fn stage_at(&self, sent: u8) -> Option<TxStage<R>>
+    where
+        R: Copy,
+    {
+        let mut left = u16::from(sent);
+        for stage in self.stages() {
+            let run = u16::from(stage.transmissions.get());
+            if left < run {
+                return Some(TxStage {
+                    rate: stage.rate,
+                    protection: stage.protection,
+                });
+            }
+            left = left.saturating_sub(run);
+        }
+        None
     }
 
     /// The first stage.

@@ -701,7 +701,13 @@ impl StaFrameClass {
 impl StaRatePlan {
     /// The retry plan of an individual frame at this plan's rates, as
     /// `rates` select them; `carried` turns a rate into the port's. `None`
-    /// when no stage of the selection is carried.
+    /// when no stage of the selection is carried. A port publishes one
+    /// transmission at one stage ([`TxStage`]), so the plan is walked by
+    /// whoever sends the frame, one stage a publication; the station's own
+    /// frames have no path through the port's transmit book yet, and no
+    /// caller but the tests reads this plan.
+    ///
+    /// [`TxStage`]: oer_protocols_ieee80211_contracts_port::TxStage
     pub fn individual<R, M: RxMetadata, A, BA>(
         self,
         rates: &impl RateSelection<M, A, BA>,
@@ -1965,7 +1971,11 @@ fn handover_data<T: StaTypes, K>(
     });
     Some(oer_protocols_ieee80211_core_datapath::plane::DataLink {
         header,
-        admission: AcAdmission::from_edca(connected.peer.associated.edca),
+        // The set the port's queues are given (`SetEdca`): the access
+        // point's contention, the standard's MSDU lifetimes.
+        edca: oer_protocols_ieee80211_contracts_port::EdcaParameterSet::from_wmm(
+            connected.peer.associated.edca,
+        ),
         retry: tx.map(StaTxBlockAck::retry_members),
         ht,
         windows: [None; 8],

@@ -37,7 +37,8 @@ pub struct StaTxBlockAckPolicy {
     pub retry: TxBlockAckRetry,
     /// How long an agreement may carry no data before the station ends it.
     pub inactivity: Duration,
-    /// How long an aggregate's missing member is retried.
+    /// How often an aggregate's missing member is retried; how long is its
+    /// access category's MSDU lifetime, of the link's EDCA set.
     pub retry_members: oer_protocols_ieee80211_core_datapath::AggregateRetry,
 }
 
@@ -113,7 +114,7 @@ impl StaTxBlockAck {
         if policy.inactivity == Duration::ZERO {
             return Err(StaTxBlockAckPolicyError::ZeroInactivity);
         }
-        if policy.retry_members.attempts == 0 || policy.retry_members.lifetime == Duration::ZERO {
+        if policy.retry_members.attempts == 0 {
             return Err(StaTxBlockAckPolicyError::NoMemberRetry);
         }
         // Validate before building, so the error names the policy's field.

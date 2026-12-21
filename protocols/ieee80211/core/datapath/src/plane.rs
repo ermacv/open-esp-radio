@@ -27,14 +27,18 @@
 //!
 //! [`DataPlane::publish`] asks the port to publish each access category's
 //! list: the head's record names the PPDU, an A-MPDU under its TID's
-//! agreement when the record after it joins, else a single MPDU with its
-//! own retry plan; each next record joins while it is of the head's TID
-//! and link, inside the window and within the bound. A head of an ended
-//! link is withdrawn, left behind. [`DataPlane::completed`] settles the
-//! first chain that ended: a frame acknowledged is delivered; a missing
-//! one is dropped once its MSDU's lifetime or the policy's attempts ran
-//! out, and kept where it lies otherwise, marked Retry, with the same
-//! sequence and packet numbers. A frame dropped under an agreement moves
+//! agreement when the record after it joins, else one transmission of a
+//! single MPDU at the stage of its plan that its single transmissions
+//! pick; each next record joins while it is of the head's TID and link,
+//! inside the window and within the bound. A head of an ended link is
+//! withdrawn, left behind; a head whose MSDU outlived its access
+//! category's lifetime is withdrawn expired. [`DataPlane::completed`]
+//! settles the first chain that ended: a frame acknowledged is delivered;
+//! a missing one is dropped once its MSDU's lifetime ran out, or its
+//! aggregates the agreement's attempts, or its single transmissions its
+//! plan's, and kept where it lies otherwise, with the same sequence and
+//! packet numbers, marked Retry once a transmission of it reached the
+//! air. A frame dropped under an agreement moves
 //! the TID's window, and the recipient's is owed a BlockAckReq
 //! ([`Settled::bar`]). The end also teaches the rate selection
 //! ([`RateLesson`]) and charges what it cost ([`crate::cost`]).
@@ -46,8 +50,8 @@ use crate::engine::ACCESS_POINT;
 use crate::events::DataEvent;
 use crate::numbers::{TxKey, TxNumbers};
 use crate::record::{
-    AggregatePlan, Ended, EngineTx, Frame, LinkSerial, Settling, SinglePlan, settle_one, subframe,
-    withdraw_named,
+    AggregatePlan, Ended, EngineTx, Frame, LinkSerial, Settling, SinglePlan, expired, settle_one,
+    subframe, withdraw_named,
 };
 use core::marker::PhantomData;
 use oer_portable_bounded::Length;
@@ -55,9 +59,9 @@ use oer_portable_events::EventSink;
 use oer_portable_time::Instant;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateOutcome, AggregatePpdu, AmpduRate, GateOpen, Joins, MpduLength, NoBuffer, PhyRate,
-    PortRate, Ppdu, Publish, Published, RetryPlan, RxMetadata, SingleEnd, SingleOutcome,
-    SingleResponse, Station, TxOutcome,
+    AggregateOutcome, AggregatePpdu, AmpduRate, EdcaParameterSet, GateOpen, Joins, MpduLength,
+    NoBuffer, PhyRate, PortRate, Ppdu, Publish, Published, RetryPlan, RxMetadata, SingleEnd,
+    SingleOutcome, SingleResponse, Station, TxOutcome,
 };
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
 use oer_protocols_ieee80211_core_upper_mac::{
@@ -166,9 +170,10 @@ impl Withdrawn {
 pub struct DataLink {
     /// The prefix of every data MPDU of the association.
     pub header: StaDataHeaderTemplate,
-    /// The access categories the link's EDCA parameters close.
-    pub admission: AcAdmission,
-    /// How long a frame a BlockAck missed is retried; `None` for a link
+    /// The link's EDCA set, the one the port's queues contend with: the
+    /// access categories it closes, and how long an MSDU of each lives.
+    pub edca: EdcaParameterSet,
+    /// How often a frame a BlockAck missed is retried; `None` for a link
     /// without transmit agreements, whose frames never aggregate.
     pub retry: Option<AggregateRetry>,
     /// The access point's A-MPDU limits; `None` for a non-HT access point.
@@ -281,8 +286,9 @@ impl PpduPlan {
 }
 
 /// The rates of the plane's publications, asked by the kind the plane
-/// planned: a single MPDU's plan, or an aggregate's rate with its plan of a
-/// prefix of one frame. Each answers its own kind, so no answer is of a
+/// planned: a single MPDU's retry plan, whose stage the frame's single
+/// transmissions pick, asked at each publication and settlement, or an
+/// aggregate's rate. Each answers its own kind, so no answer is of a
 /// kind the plane did not ask; `None` when the policy gives none now, and
 /// the list waits.
 pub trait PlanRates<'id, K> {
@@ -296,8 +302,6 @@ pub trait PlanRates<'id, K> {
 pub struct AggregateRates<'id, K> {
     /// The aggregate's rate.
     pub rate: AmpduRate<'id, K>,
-    /// The plan of a prefix of one frame.
-    pub alone: RetryPlan<PortRate<'id, K>>,
 }
 
 /// What one arena's end teaches the rate selection, in the outcome form it
@@ -470,6 +474,13 @@ impl DataPlane {
         self.link_of(record).is_some()
     }
 
+    /// Whether `record`, of the link that holds now, outlived its MSDU
+    /// lifetime at `now`.
+    fn outlived(&self, record: &Frame<1>, now: Instant) -> bool {
+        self.link_of(record)
+            .is_some_and(|link| expired(record, now, link.edca))
+    }
+
     /// The plane's whole state, for the engine's search.
     #[cfg(test)]
     pub(crate) fn key(&self) -> std::string::String {
@@ -494,7 +505,7 @@ impl DataPlane {
     pub fn tid(&self, priority: WmmUserPriority) -> Option<WmmUserPriority> {
         let link = self.current()?;
         if link.header.peer_qos() == PeerQos::Qos {
-            link.admission.admitted_user_priority(priority)
+            AcAdmission::from_edca(link.edca.wmm()).admitted_user_priority(priority)
         } else {
             Some(WmmUserPriority::UP0)
         }
@@ -565,7 +576,7 @@ impl DataPlane {
                     if !self.holds(&record) {
                         return;
                     }
-                    if record.attempts == 0 {
+                    if !record.reached_air() {
                         let run = record.tid.select_mut(&mut unsent);
                         *run = Some(Withdrawn::widen(*run, record.sequence));
                     } else {
@@ -672,7 +683,7 @@ impl DataPlane {
         // The final priority names the frame's TID, its sequence space and
         // its access category; a non-QoS link has one queue, best effort.
         let tid = if header.peer_qos() == PeerQos::Qos {
-            match data.admission.admitted_user_priority(priority) {
+            match AcAdmission::from_edca(data.edca.wmm()).admitted_user_priority(priority) {
                 Some(tid) => tid,
                 None => return Intake::Refused(IntakeRefusal::NoAdmittedAccessCategory),
             }
@@ -737,6 +748,7 @@ impl DataPlane {
             psdu,
             admitted: now,
             attempts: 0,
+            singles: 0,
         };
         let laid = port.lay::<Station>(category, link, record, |buffer| {
             let mut front = [0_u8; FRONT];
@@ -763,13 +775,15 @@ impl DataPlane {
     }
 
     /// Publish each access category's list whose hardware queue is free, as
-    /// `rates` gives the plans their rates, behind the open gate: a head of
-    /// an ended link is withdrawn, left behind, and the list asked again.
-    /// Whether a chain went ([`Publishing`]).
+    /// `rates` gives the plans their rates, behind the open gate, at `now`:
+    /// a head of an ended link is withdrawn, left behind, a head whose MSDU
+    /// outlived its lifetime is withdrawn, expired, and the list asked
+    /// again. Whether a chain went ([`Publishing`]).
     pub fn publish<'id, P, R, E, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &mut P,
         _gate: &GateOpen<'id>,
+        now: Instant,
         rates: &mut R,
         events: &mut E,
     ) -> Publishing
@@ -781,11 +795,13 @@ impl DataPlane {
         let mut went = Publishing::Nothing;
         for category in WmmAccessCategory::ALL {
             // Longest run: the port's `FRAMES` buffers, a head of an ended
-            // link withdrawn each pass, and one pass that publishes.
+            // link or an expired one withdrawn each pass, and one pass that
+            // publishes.
             for _ in 0..=FRAMES {
                 let mut publication = Publication {
                     plane: self,
                     rates: &mut *rates,
+                    now,
                     head: Head::Asked,
                     brand: PhantomData,
                 };
@@ -797,16 +813,17 @@ impl DataPlane {
                     Published::Busy => break,
                     Published::Nothing => {}
                 }
-                if !matches!(publication.head, Head::EndedLink) {
-                    break;
-                }
+                let loss = match publication.head {
+                    Head::EndedLink => crate::events::DataLoss::LeftBehind,
+                    Head::Expired => crate::events::DataLoss::Expired,
+                    Head::Asked | Head::Joining(_) => break,
+                };
                 // The head is the oldest frame the book asks: it is taken
                 // at once.
-                match port.withdraw(category, |record| !self.holds(record)) {
+                let gone = |record: &Frame<1>| !self.holds(record) || self.outlived(record, now);
+                match port.withdraw(category, gone) {
                     oer_protocols_ieee80211_contracts_port::Withdrawn::Taken(_) => {
-                        oer_portable_events::report(events, || {
-                            DataEvent::DataLost(crate::events::DataLoss::LeftBehind)
-                        });
+                        oer_portable_events::report(events, || DataEvent::DataLost(loss));
                     }
                     oer_protocols_ieee80211_contracts_port::Withdrawn::None
                     | oer_protocols_ieee80211_contracts_port::Withdrawn::Busy => break,
@@ -818,10 +835,13 @@ impl DataPlane {
 
     /// Settle the first chain the port ended, at `now`: its tally, its
     /// window moved and the BlockAckReq owed. `None` while no chain ended.
-    pub(crate) fn completed<'id, P, E, const BYTES: usize, const FRAMES: usize>(
+    /// A kept single's end is the plan `rates` gives now: lost once its
+    /// attempts reach the plan's transmissions.
+    pub(crate) fn completed<'id, P, R, E, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         now: Instant,
+        rates: &mut R,
         events: &mut E,
     ) -> Option<Settled<P::Ack, P::BlockAck, P::Denial>>
     where
@@ -829,13 +849,29 @@ impl DataPlane {
         P::Ack: Copy,
         P::BlockAck: Copy,
         P::Denial: Copy,
+        R: PlanRates<'id, P::Caps>,
         E: EventSink<DataEvent>,
     {
-        let retry = self.current().and_then(|link| link.retry);
+        // A record of no link leaves as an ended link's before its lifetime
+        // or its budget is read: the standard's set stands in unread.
+        let (retry, edca) = self
+            .current()
+            .map_or((None, EdcaParameterSet::STANDARD_DEFAULT), |link| {
+                (link.retry, link.edca)
+            });
+        let budget = |record: &Frame<1>| {
+            rates
+                .single(PpduPlan {
+                    tid: record.tid,
+                    kind: PpduKind::Single,
+                })
+                .map(|plan| plan.transmissions())
+        };
         let ended = settle_one(
             port,
-            Settling::Running { now, retry },
+            Settling::Running { now, retry, edca },
             &|record: &Frame<1>| self.holds(record),
+            budget,
             events,
         )?;
         let bar = match (ended.of, ended.window_to) {
@@ -875,7 +911,14 @@ pub(crate) fn rest_port<'id, P, E, const PEERS: usize, const BYTES: usize, const
     E: EventSink<DataEvent>,
 {
     for _ in WmmAccessCategory::ALL {
-        let ended = settle_one(port, Settling::Resting, &|_: &Frame<PEERS>| true, events);
+        // At rest every frame leaves: no plan is read.
+        let ended = settle_one(
+            port,
+            Settling::Resting,
+            &|_: &Frame<PEERS>| true,
+            |_: &Frame<PEERS>| None,
+            events,
+        );
         if ended.is_none() {
             break;
         }
@@ -892,6 +935,9 @@ enum Head {
     Asked,
     /// The head is of an ended link: nothing goes, and it is withdrawn.
     EndedLink,
+    /// The head's MSDU outlived its lifetime: nothing goes, and it is
+    /// withdrawn.
+    Expired,
     /// The head began an aggregate, whose frames join it.
     Joining(Joining),
 }
@@ -901,6 +947,7 @@ enum Head {
 struct Publication<'p, 'r, 'id, K, R> {
     plane: &'p DataPlane,
     rates: &'r mut R,
+    now: Instant,
     head: Head,
     brand: PhantomData<fn(&'id ()) -> K>,
 }
@@ -960,10 +1007,14 @@ where
             self.head = Head::EndedLink;
             return None;
         };
+        if expired(head, self.now, link.edca) {
+            self.head = Head::Expired;
+            return None;
+        }
         let tid = head.tid;
         // An aggregate under the TID's agreement on an HT link, when the
-        // record after the head joins it; a single MPDU otherwise, with its
-        // own retry plan.
+        // record after the head joins it; a single MPDU otherwise, at its
+        // plan's stage.
         let joining = (*tid.select(&self.plane.limits)).map(|limit| Joining {
             tid,
             link: head.link,
@@ -992,8 +1043,15 @@ where
                     tid,
                     kind: PpduKind::Single,
                 };
-                let single = self.rates.single(plan)?.with_protection(protect);
-                Some(Ppdu::Single(single))
+                // The plan is asked at each publication: the head's singles
+                // pick its stage of the plan as it is now. A plan whose
+                // transmissions ran out sends nothing: the head waits for
+                // its settlement's end, its lifetime or its link's.
+                let stage = self.rates.single(plan)?.stage_at(head.singles)?;
+                Some(Ppdu::Single(SinglePlan {
+                    protection: protect(&stage.rate),
+                    ..stage
+                }))
             }
             Some((joining, ht)) => {
                 let plan = PpduPlan {
@@ -1002,13 +1060,12 @@ where
                         spacing: ht.spacing,
                     },
                 };
-                let AggregateRates { rate, alone } = self.rates.aggregate(plan)?;
+                let AggregateRates { rate } = self.rates.aggregate(plan)?;
                 self.head = Head::Joining(joining);
                 Some(Ppdu::Aggregate(AggregatePpdu {
                     rate,
                     spacing: ht.spacing,
                     protection: policy.every_he_txop_protection(rate.rate().get()),
-                    alone: alone.with_protection(protect),
                 }))
             }
         }
@@ -1017,7 +1074,7 @@ where
     fn joins(&mut self, next: &Frame<1>) -> Joins {
         match &mut self.head {
             Head::Joining(joining) => joining.join(next),
-            Head::Asked | Head::EndedLink => Joins::No,
+            Head::Asked | Head::EndedLink | Head::Expired => Joins::No,
         }
     }
 }

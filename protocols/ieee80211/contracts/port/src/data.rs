@@ -23,8 +23,8 @@ use oer_protocols_radio_port::ClockError;
 use crate::life::{PortBase, RadioPort};
 use crate::receive::ReceivePort;
 use crate::{
-    AmpduRate, GateOpen, Ieee80211Instant, InterfaceRole, PortRate, Protection, RetryPlan,
-    StationHe, SupportedBlockAck, SupportedEdca, TbttEvent, TxTypes,
+    AmpduRate, GateOpen, Ieee80211Instant, InterfaceRole, Protection, StationHe, SupportedBlockAck,
+    SupportedEdca, TbttEvent, TxTypes,
 };
 
 /// The brand of one installation, invariant in `'id`.
@@ -285,8 +285,6 @@ pub struct AggregatePpdu<'id, K> {
     /// The control exchange that protects the aggregate, as the upper MAC's
     /// policy decided it this publication.
     pub protection: Protection,
-    /// The plan of a prefix of one frame.
-    pub alone: RetryPlan<PortRate<'id, K>>,
 }
 
 impl<K> Clone for AggregatePpdu<'_, K> {

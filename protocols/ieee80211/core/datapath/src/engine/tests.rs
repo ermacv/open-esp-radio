@@ -12,13 +12,12 @@ use core::num::NonZeroU8;
 use oer_portable_time::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::{
-    AmpduRate, ChainLength, FrameSet, Protection, RetryStage,
+    AmpduRate, ChainLength, EdcaParameterSet, FrameSet, Protection, RetryStage,
 };
 use oer_protocols_ieee80211_contracts_port::{HardwareIs, RadioPort, TxPort, VifRole};
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{
     CcmpPacketNumberStep, InstalledCcmpTxKey, SoftwareCcmpKey,
 };
-use oer_protocols_ieee80211_core_upper_mac::qos::AcAdmission;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_testing_model::AccessPointModel;
 use oer_protocols_ieee80211_testing_model::Programmed;
@@ -44,6 +43,10 @@ mod search_rx;
 /// The pressure episode's bound the tests' engines take: the deleted
 /// actor's 10 ms.
 pub(super) const LATE: Duration = Duration::from_millis(10);
+
+/// The access point's MSDU lifetime in the tests: an hour, which no test
+/// reaches but those of the lifetime.
+pub(super) const AP_LIFETIME: Duration = Duration::from_secs(3_600);
 
 /// The receive policy the tests' engines take: the episode's bound, and a
 /// reorder gap of 100 ms.
@@ -312,7 +315,6 @@ impl<'id> Rates<'id, ModelCaps> for Fixed<'id> {
     ) -> Option<AggregateRates<'id, ModelCaps>> {
         Some(AggregateRates {
             rate: self.aggregate.rate,
-            alone: self.aggregate.alone,
         })
     }
 
@@ -428,10 +430,7 @@ pub(super) fn fixed<'id, L: Records, const P: usize, R>(
     let aggregate: AmpduRate<'id, ModelCaps> = port.ampdu_rate(port.rate(ht()).unwrap()).unwrap();
     Fixed {
         plan: once(single),
-        aggregate: AggregateRates {
-            rate: aggregate,
-            alone: once(single),
-        },
+        aggregate: AggregateRates { rate: aggregate },
         lessons: 0,
     }
 }
@@ -449,8 +448,8 @@ pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<Mode
                 LinkProtection::Open,
             )
             .unwrap(),
-            admission: AcAdmission::default(),
-            retry: Some(AggregateRetry { lifetime, attempts }),
+            edca: lives(lifetime),
+            retry: Some(AggregateRetry { attempts }),
             ht: Some(HtLimits {
                 spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction,
                 max_length: 65_535,
@@ -463,6 +462,20 @@ pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<Mode
         port: ModelLink { protected: true },
         numbers: fresh_numbers(),
     }
+}
+
+/// The standard's contention with every access category's MSDUs living
+/// `lifetime`.
+pub(super) fn lives(lifetime: Duration) -> EdcaParameterSet {
+    EdcaParameterSet::new(
+        oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet::STANDARD_DEFAULT,
+        oer_protocols_ieee80211_contracts_port::ByCategory {
+            best_effort: lifetime,
+            background: lifetime,
+            video: lifetime,
+            voice: lifetime,
+        },
+    )
 }
 
 /// A link's numbers from zero, a space a TID.
@@ -1909,7 +1922,7 @@ fn access_point_with_radio<'e, 'id, const PEERS: usize, const POOL: usize>(
         right,
     } = run;
     let mut around = Around::new(port, Net::new());
-    let engine = ApEngine::place(slot, budget, POLICY, rights);
+    let engine = ApEngine::place(slot, budget, POLICY, lives(AP_LIFETIME), rights);
     let DataPlace::Stopped(data) = engine.data() else {
         panic!("a new engine's data is stopped");
     };
@@ -1958,6 +1971,40 @@ fn an_access_points_msdu_is_laid_and_its_memory_comes_home_at_once() {
                 .any(|event| matches!(event, Event::Lost(_))),
             "a delivered single loses nothing"
         );
+    });
+}
+
+/// An access point's single that never reaches the air (its protection
+/// draws no CTS) stays, its plan's transmission unspent, until its access
+/// category's MSDU lifetime of the engine's EDCA set runs out: then the
+/// next end that does not deliver it drops it expired.
+#[test]
+fn an_access_points_single_that_never_reaches_the_air_lives_its_edca_lifetime() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
+        around.port.set_air(BEST_EFFORT, Air::Hold);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(around.port.published().len(), 1);
+        // A second short of its lifetime: kept, and sent again.
+        around.pass(AP_LIFETIME.as_micros() - 1_000_000);
+        around.port.set_air(BEST_EFFORT, Air::NoCts);
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        assert_eq!(laid(&around).len(), 1, "kept");
+        assert!(
+            !around
+                .seen
+                .0
+                .iter()
+                .any(|event| matches!(event, Event::Lost(_))),
+            "nothing lost before its lifetime"
+        );
+        assert_eq!(around.port.published().len(), 2, "sent again");
+        around.pass(1_000_000);
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        assert!(laid(&around).is_empty());
+        assert!(around.seen.0.contains(&Event::Lost(DataLoss::Expired)));
     });
 }
 
@@ -2356,10 +2403,11 @@ fn a_member_that_waited_in_its_queue_past_its_lifetime_still_has_its_lifetime_on
 }
 
 /// A kept member that outlives its lifetime while the gate closes and stays
-/// closed is not dropped then: the lifetime is read at a settlement. It
-/// goes once more when the gate opens, and that miss drops it expired.
+/// closed is not dropped then: nothing reads its lifetime while nothing
+/// is published. When the gate opens, the publication finds it expired at
+/// the head and withdraws it without sending it once more.
 #[test]
-fn a_kept_member_that_ages_while_the_gate_closes_goes_once_more_and_its_miss_expires_it() {
+fn a_kept_member_that_ages_while_the_gate_closes_is_withdrawn_expired_when_it_opens() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         let (engine, mut around) = aggregating(run, &mut slot, |_| {});
@@ -2386,9 +2434,7 @@ fn a_kept_member_that_ages_while_the_gate_closes_goes_once_more_and_its_miss_exp
             };
             let _ = shut.open(gate, &mut around.turn());
         }
-        assert_eq!(around.port.published().len(), 2);
-        around.port.set_air(BEST_EFFORT, Air::NoAck);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        assert_eq!(around.port.published().len(), 1, "nothing went again");
         assert!(laid(&around).is_empty(), "{}", shown(&around));
         assert_eq!(expired(&around), 2);
     });
