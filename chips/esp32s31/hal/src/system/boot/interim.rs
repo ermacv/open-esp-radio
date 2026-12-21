@@ -6,10 +6,10 @@
 //! Each method is one atom of a device, or two in the order the trait's
 //! sequence wrote them before; no method decides.
 
-use oer_chips_esp32s31_ip_hp_alive_sys::PllGates;
-use oer_chips_esp32s31_ip_hp_sys_clkrst::{BootClocks, FlashClock};
-use oer_chips_esp32s31_ip_lp_aon_clkrst::CpllDivider;
-use oer_chips_esp32s31_ip_pmu::BootPower;
+use oer_chips_esp32s31_ip_hp_alive_sys_block::PllGates;
+use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, FlashClock};
+use oer_chips_esp32s31_ip_lp_aon_clkrst_block::CpllDivider;
+use oer_chips_esp32s31_ip_pmu_block::BootPower;
 use oer_chips_esp32s31_pac::{dictionaries::ClockGate, instances};
 use oer_chips_family_boot::{Access, flash::FlashClockRegisters};
 use oer_portable_bounded::bits::U32;

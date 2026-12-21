@@ -18,8 +18,8 @@
 use core::cell::{Cell, RefCell};
 use std::{vec, vec::Vec};
 
-use oer_chips_esp32s31_ip_hp_sys_clkrst::{BootClocks, BusDividers, CpuRoot};
-use oer_chips_esp32s31_ip_lp_aon_clkrst::{CpllDivider, CpllDividers};
+use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, BusDividers, CpuRoot};
+use oer_chips_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, CpllDividers};
 use oer_chips_esp32s31_pac::{
     hp_alive_sys::HpAliveSysPllClock,
     hp_sys_clkrst::{HpSysClkrstBootClock, ana_pll_ctrl0, root_clk_ctrl0, soc_clk_sel},

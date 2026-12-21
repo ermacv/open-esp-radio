@@ -9,7 +9,7 @@
 //! follow its watchdog's stop.
 //!
 //! ```compile_fail,E0599
-//! # use oer_chips_esp32s31_ip_hp_sys_clkrst::TimerGroup1Clock;
+//! # use oer_chips_esp32s31_ip_hp_sys_clkrst_block::TimerGroup1Clock;
 //! fn twice(group: TimerGroup1Clock) {
 //!     let running = group.run_from_reset();
 //!     running.run_from_reset(); // the running group has no reset

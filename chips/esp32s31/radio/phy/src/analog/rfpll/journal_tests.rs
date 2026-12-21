@@ -885,9 +885,9 @@ pub(crate) fn vendor_direct_frequency<A: oer_tools_test_journal::Answers>(
         },
     };
     use oer_chips_esp32s31_hal::radio::phy::registers::analog_master;
-    use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
-    use oer_chips_esp32s31_ip_i2c_ana_mst::routed;
-    use oer_chips_esp32s31_ip_i2c_ana_mst::routed_field;
+    use oer_chips_esp32s31_ip_i2c_ana_mst_block as analog_bus;
+    use oer_chips_esp32s31_ip_i2c_ana_mst_block::routed;
+    use oer_chips_esp32s31_ip_i2c_ana_mst_block::routed_field;
     let field = |hardware: &mut MarkedOver<'_, '_, A>, written: analog_i2c::Field, value| {
         analog_bus::write_field(
             analog_master(hardware),
@@ -1006,9 +1006,9 @@ fn vendor_track<A: oer_tools_test_journal::Answers>(
         capacitor_search_status::CAPACITOR_SEARCH_STATUS, lock_status::CALIBRATED_CAPACITOR_HIGH,
     };
     use oer_chips_esp32s31_hal::radio::phy::registers::analog_master;
-    use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
-    use oer_chips_esp32s31_ip_i2c_ana_mst::routed;
-    use oer_chips_esp32s31_ip_i2c_ana_mst::routed_field;
+    use oer_chips_esp32s31_ip_i2c_ana_mst_block as analog_bus;
+    use oer_chips_esp32s31_ip_i2c_ana_mst_block::routed;
+    use oer_chips_esp32s31_ip_i2c_ana_mst_block::routed_field;
     let field = |hardware: &mut MarkedOver<'_, '_, A>, written: analog_i2c::Field, value| {
         analog_bus::write_field(
             analog_master(hardware),

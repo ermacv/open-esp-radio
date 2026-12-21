@@ -1320,8 +1320,8 @@ dependencies = [
 name = "oer-chips-esp32s31-drivers-brownout"
 version = "0.1.0"
 dependencies = [
- "oer-chips-esp32s31-ip-i2c-ana-mst",
- "oer-chips-esp32s31-ip-lp-ana",
+ "oer-chips-esp32s31-ip-i2c-ana-mst-block",
+ "oer-chips-esp32s31-ip-lp-ana-block",
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
  "oer-chips-family-boot",
@@ -1338,10 +1338,10 @@ dependencies = [
 name = "oer-chips-esp32s31-drivers-cpu-clock"
 version = "0.1.0"
 dependencies = [
- "oer-chips-esp32s31-ip-hp-alive-sys",
- "oer-chips-esp32s31-ip-hp-sys-clkrst",
- "oer-chips-esp32s31-ip-lp-aon-clkrst",
- "oer-chips-esp32s31-ip-pmu",
+ "oer-chips-esp32s31-ip-hp-alive-sys-block",
+ "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-chips-esp32s31-ip-lp-aon-clkrst-block",
+ "oer-chips-esp32s31-ip-pmu-block",
  "oer-chips-esp32s31-pac",
  "oer-chips-family-boot",
  "oer-portable-address-space",
@@ -1357,17 +1357,17 @@ dependencies = [
 name = "oer-chips-esp32s31-drivers-psram"
 version = "0.1.0"
 dependencies = [
- "oer-chips-esp32s31-ip-hp-alive-sys",
- "oer-chips-esp32s31-ip-hp-sys-clkrst",
- "oer-chips-esp32s31-ip-i2c-ana-mst",
- "oer-chips-esp32s31-ip-iomux-mspi-pin",
- "oer-chips-esp32s31-ip-memspi2",
- "oer-chips-esp32s31-ip-memspi3",
- "oer-chips-esp32s31-ip-pmu",
+ "oer-chips-esp32s31-ip-hp-alive-sys-block",
+ "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-chips-esp32s31-ip-i2c-ana-mst-block",
+ "oer-chips-esp32s31-ip-iomux-mspi-pin-block",
+ "oer-chips-esp32s31-ip-memspi2-block",
+ "oer-chips-esp32s31-ip-memspi3-block",
+ "oer-chips-esp32s31-ip-pmu-block",
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
  "oer-chips-family-boot",
- "oer-devices-ap-octal-psram",
+ "oer-devices-ap-octal-psram-device",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-clock",
@@ -1384,8 +1384,8 @@ dependencies = [
 name = "oer-chips-esp32s31-drivers-slow-clock"
 version = "0.1.0"
 dependencies = [
- "oer-chips-esp32s31-ip-hp-sys-clkrst",
- "oer-chips-esp32s31-ip-timg",
+ "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-chips-esp32s31-ip-timg-block",
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
  "oer-chips-family-boot",
@@ -1403,9 +1403,9 @@ dependencies = [
 name = "oer-chips-esp32s31-drivers-watchdog"
 version = "0.1.0"
 dependencies = [
- "oer-chips-esp32s31-ip-hp-sys-clkrst",
- "oer-chips-esp32s31-ip-lp-wdt",
- "oer-chips-esp32s31-ip-timg",
+ "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-chips-esp32s31-ip-lp-wdt-block",
+ "oer-chips-esp32s31-ip-timg-block",
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
  "oer-chips-family-boot",
@@ -1424,17 +1424,17 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "critical-section",
- "oer-chips-esp32s31-ip-hp-alive-sys",
- "oer-chips-esp32s31-ip-hp-sys-clkrst",
- "oer-chips-esp32s31-ip-i2c-ana-mst",
- "oer-chips-esp32s31-ip-iomux-mspi-pin",
- "oer-chips-esp32s31-ip-lp-ana",
- "oer-chips-esp32s31-ip-lp-aon-clkrst",
- "oer-chips-esp32s31-ip-lp-wdt",
- "oer-chips-esp32s31-ip-memspi2",
- "oer-chips-esp32s31-ip-memspi3",
- "oer-chips-esp32s31-ip-pmu",
- "oer-chips-esp32s31-ip-timg",
+ "oer-chips-esp32s31-ip-hp-alive-sys-block",
+ "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-chips-esp32s31-ip-i2c-ana-mst-block",
+ "oer-chips-esp32s31-ip-iomux-mspi-pin-block",
+ "oer-chips-esp32s31-ip-lp-ana-block",
+ "oer-chips-esp32s31-ip-lp-aon-clkrst-block",
+ "oer-chips-esp32s31-ip-lp-wdt-block",
+ "oer-chips-esp32s31-ip-memspi2-block",
+ "oer-chips-esp32s31-ip-memspi3-block",
+ "oer-chips-esp32s31-ip-pmu-block",
+ "oer-chips-esp32s31-ip-timg-block",
  "oer-chips-esp32s31-knowledge",
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
@@ -1475,7 +1475,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-chips-esp32s31-ip-hp-alive-sys"
+name = "oer-chips-esp32s31-ip-hp-alive-sys-block"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-pac",
@@ -1484,7 +1484,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-chips-esp32s31-ip-hp-sys-clkrst"
+name = "oer-chips-esp32s31-ip-hp-sys-clkrst-block"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-pac",
@@ -1496,7 +1496,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-chips-esp32s31-ip-i2c-ana-mst"
+name = "oer-chips-esp32s31-ip-i2c-ana-mst-block"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-pac",
@@ -1512,7 +1512,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-chips-esp32s31-ip-iomux-mspi-pin"
+name = "oer-chips-esp32s31-ip-iomux-mspi-pin-block"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-pac",
@@ -1524,7 +1524,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-chips-esp32s31-ip-lp-ana"
+name = "oer-chips-esp32s31-ip-lp-ana-block"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-pac",
@@ -1533,7 +1533,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-chips-esp32s31-ip-lp-aon-clkrst"
+name = "oer-chips-esp32s31-ip-lp-aon-clkrst-block"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-pac",
@@ -1542,7 +1542,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-chips-esp32s31-ip-lp-wdt"
+name = "oer-chips-esp32s31-ip-lp-wdt-block"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-pac",
@@ -1554,7 +1554,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-chips-esp32s31-ip-memspi2"
+name = "oer-chips-esp32s31-ip-memspi2-block"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-knowledge",
@@ -1567,7 +1567,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-chips-esp32s31-ip-memspi3"
+name = "oer-chips-esp32s31-ip-memspi3-block"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-pac",
@@ -1580,7 +1580,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-chips-esp32s31-ip-pmu"
+name = "oer-chips-esp32s31-ip-pmu-block"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-pac",
@@ -1589,7 +1589,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-chips-esp32s31-ip-timg"
+name = "oer-chips-esp32s31-ip-timg-block"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-pac",
@@ -1641,7 +1641,7 @@ dependencies = [
  "oer-chips-esp32s31-drivers-slow-clock",
  "oer-chips-esp32s31-drivers-watchdog",
  "oer-chips-esp32s31-hal",
- "oer-chips-esp32s31-ip-pmu",
+ "oer-chips-esp32s31-ip-pmu-block",
  "oer-chips-esp32s31-platform-layout",
  "oer-chips-family-boot",
  "oer-chips-family-drivers-system-timer",
@@ -1710,7 +1710,7 @@ name = "oer-chips-esp32s31-radio-phy"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-hal",
- "oer-chips-esp32s31-ip-i2c-ana-mst",
+ "oer-chips-esp32s31-ip-i2c-ana-mst-block",
  "oer-chips-esp32s31-testing-models",
  "oer-chips-family-platform-interrupt-table",
  "oer-chips-family-radio-phy",
@@ -1735,7 +1735,7 @@ name = "oer-chips-esp32s31-testing-models"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-pac",
- "oer-devices-ap-octal-psram",
+ "oer-devices-ap-octal-psram-device",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-command-port",
@@ -1952,7 +1952,7 @@ name = "oer-chips-family-registers-analog-i2c"
 version = "0.1.0"
 
 [[package]]
-name = "oer-devices-ap-octal-psram"
+name = "oer-devices-ap-octal-psram-device"
 version = "0.1.0"
 dependencies = [
  "oer-portable-bounded",
@@ -2016,7 +2016,7 @@ dependencies = [
  "heapless",
  "oer-chips-esp32s31-drivers-watchdog",
  "oer-chips-esp32s31-hal",
- "oer-chips-esp32s31-ip-i2c-ana-mst",
+ "oer-chips-esp32s31-ip-i2c-ana-mst-block",
  "oer-chips-esp32s31-platform-board",
  "oer-chips-esp32s31-platform-runtime",
  "oer-chips-esp32s31-radio-phy",
@@ -2105,7 +2105,7 @@ dependencies = [
  "heapless",
  "oer-chips-esp32s31-drivers-watchdog",
  "oer-chips-esp32s31-hal",
- "oer-chips-esp32s31-ip-i2c-ana-mst",
+ "oer-chips-esp32s31-ip-i2c-ana-mst-block",
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-platform-board",
  "oer-chips-esp32s31-platform-runtime",

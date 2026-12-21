@@ -266,7 +266,7 @@ fn vendor_field<A: Answers>(
     hardware: &mut Marked<'_, '_, A>,
     value: crate::analog::i2c::FieldValue,
 ) -> bool {
-    oer_chips_esp32s31_ip_i2c_ana_mst::write_field(
+    oer_chips_esp32s31_ip_i2c_ana_mst_block::write_field(
         oer_chips_esp32s31_hal::radio::phy::registers::analog_master(hardware),
         value,
         runs::poll(counter, 20),
@@ -281,7 +281,7 @@ pub(super) fn vendor_byte<A: Answers>(
     hardware: &mut Marked<'_, '_, A>,
     value: u8,
 ) -> bool {
-    use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
+    use oer_chips_esp32s31_ip_i2c_ana_mst_block as analog_bus;
     analog_bus::write_byte(
         oer_chips_esp32s31_hal::radio::phy::registers::analog_master(hardware),
         analog_bus::routed(crate::analog::i2c::analog_i2c::txrf::tx_capacitor_low::ADDRESS)
@@ -358,7 +358,7 @@ fn capacitance(bank: u8, value: u8) -> crate::analog::i2c::FieldValue {
     use crate::analog::i2c::analog_i2c::txrf::tx_capacitor_low::{
         TX_CAPACITOR_HIGH, TX_CAPACITOR_LOW,
     };
-    oer_chips_esp32s31_ip_i2c_ana_mst::routed_field(if bank == 0 {
+    oer_chips_esp32s31_ip_i2c_ana_mst_block::routed_field(if bank == 0 {
         TX_CAPACITOR_LOW
     } else {
         TX_CAPACITOR_HIGH

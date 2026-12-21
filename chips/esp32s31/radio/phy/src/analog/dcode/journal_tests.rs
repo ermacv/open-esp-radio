@@ -130,8 +130,8 @@ fn vendor_dcode(counter: &Marking<'_, Devices>, hardware: &mut MarkedHardware<'_
         radio::phy::frequency::sample_frequency_ready, radio::phy::frequency::start_channel_switch,
         radio::phy::registers::analog_master,
     };
-    use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
-    use oer_chips_esp32s31_ip_i2c_ana_mst::routed_field;
+    use oer_chips_esp32s31_ip_i2c_ana_mst_block as analog_bus;
+    use oer_chips_esp32s31_ip_i2c_ana_mst_block::routed_field;
     for (label, index, mhz) in [
         ("channel 1", 12, 2_412),
         ("channel 5", 32, 2_432),

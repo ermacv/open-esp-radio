@@ -6,7 +6,7 @@
 //!   transaction. The model takes it from the port's words as written,
 //!   read by the PAC's accessors over a copy of the block: the command
 //!   phase's value (the die's command, one of the device's
-//!   `oer-devices-ap-octal-psram`), the address, and the first data word. A write transaction leaves the data word's two bytes in the
+//!   `oer-devices-ap-octal-psram-device`), the address, and the first data word. A write transaction leaves the data word's two bytes in the
 //!   register at the address and the one after it. A read transaction
 //!   answers the first data word with those two registers.
 //! - The command word reads busy as the model's [`Completion`] says, then
@@ -22,7 +22,7 @@ use alloc::{boxed::Box, vec::Vec};
 use core::cell::Cell;
 
 use oer_chips_esp32s31_pac::{instances, spi1_mem_s::Memspi3Psram};
-use oer_devices_ap_octal_psram::commands;
+use oer_devices_ap_octal_psram_device::commands;
 use oer_portable_bounded::Index;
 use oer_portable_command_port::Dummy;
 use oer_tools_test_journal::{Answers, Read, Write, offset};

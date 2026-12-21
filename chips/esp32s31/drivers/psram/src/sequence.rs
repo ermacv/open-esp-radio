@@ -2,11 +2,11 @@
 //! the chip, where [`bring_up`] runs them, and for the tests, which run
 //! [`start`] over the register journal.
 
-use oer_chips_esp32s31_ip_hp_sys_clkrst::{ReferenceDivider, ReferenceDividers, Reset};
-use oer_chips_esp32s31_ip_i2c_ana_mst::{FieldValue, Request};
-use oer_chips_esp32s31_ip_memspi2::{self as memspi2, EntryIndex, PsramMmu};
-use oer_chips_esp32s31_ip_memspi3::{self as memspi3, Ended, PsramCommandPort};
-use oer_chips_esp32s31_ip_pmu::{CurrentLimit, PsramSupplyLevel};
+use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{ReferenceDivider, ReferenceDividers, Reset};
+use oer_chips_esp32s31_ip_i2c_ana_mst_block::{FieldValue, Request};
+use oer_chips_esp32s31_ip_memspi2_block::{self as memspi2, EntryIndex, PsramMmu};
+use oer_chips_esp32s31_ip_memspi3_block::{self as memspi3, Ended, PsramCommandPort};
+use oer_chips_esp32s31_ip_pmu_block::{CurrentLimit, PsramSupplyLevel};
 use oer_chips_family_boot::{
     Access,
     analog::{AnalogBus, FieldBus},
@@ -15,7 +15,7 @@ use oer_chips_family_boot::{
     psram::{self, MappedPsram, PsramMemory},
     wait::{BootDeadline, BootWait, WaitFailure},
 };
-use oer_devices_ap_octal_psram::{
+use oer_devices_ap_octal_psram_device::{
     CommandPort, Input, Placed, density, density_bytes, read_pair,
     registers::{mr0, mr2, mr4, mr8},
     write_pair,

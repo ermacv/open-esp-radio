@@ -20,7 +20,7 @@ use crate::radio::{BringUpObserver, Failure, Place, Radio, RadioTimer, RfOpen, U
 use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_hal::radio::phy::power_words::ModemBus;
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
-use oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus;
+use oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_chips_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 use oer_chips_esp32s31_radio_phy::owner::{ChipPhy, PhyStateRight};
 use oer_hil_services_radio_pair::{

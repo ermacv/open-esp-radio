@@ -20,7 +20,7 @@ oer-chips-esp32s31-drivers-slow-clock = { path = "../../drivers/slow-clock" }
 oer-chips-esp32s31-drivers-cpu-clock = { path = "../../drivers/cpu-clock" }
 oer-chips-esp32s31-drivers-psram = { path = "../../drivers/psram" }
 oer-chips-esp32s31-drivers-watchdog = { path = "../../drivers/watchdog" }
-oer-chips-esp32s31-ip-pmu = { path = "../../ip/pmu" }
+oer-chips-esp32s31-ip-pmu-block = { path = "../../ip/pmu/block" }
 oer-chips-family-boot = { path = "../../../family/boot" }
 oer-chips-family-drivers-system-timer = { path = "../../../family/drivers/system-timer" }
 oer-portable-time = { path = "../../../../portable/time" }

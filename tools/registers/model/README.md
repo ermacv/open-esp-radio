@@ -1275,7 +1275,7 @@ The PAC renders nothing of the device: its crate renders its type.
 
 | Crate | Reads | Depends on |
 | --- | --- | --- |
-| `oer-tools-registers-shape` | a device's directory (`model/type.toml`, `model/sources.toml`); byte registers by index, their fields and dictionaries, a device's commands; their render | `portable/bounded`, `tools/os/durable`: no chip, no `tools/chip` crate |
+| `oer-tools-registers-shape` | a device's directory (`type/type.toml`, `type/sources.toml`); byte registers by index, their fields and dictionaries, a device's commands; their render | `portable/bounded`, `tools/os/durable`: no chip, no `tools/chip` crate |
 | `oer-tools-registers-model` | a chip's register model and facts, and the devices its facts name, through the shape | the shape, `tools/chip/*` |
 | a device's crate recipe (`devices/<device>/build.rs`) | its own directory | the shape alone |
 

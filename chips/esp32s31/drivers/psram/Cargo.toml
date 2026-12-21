@@ -8,15 +8,15 @@ repository.workspace = true
 description = "ESP32-S31 octal PSRAM: its cold bring-up over its IP blocks, its mapping and the one loan of its bytes"
 
 [dependencies]
-oer-chips-esp32s31-ip-hp-alive-sys = { path = "../../ip/hp-alive-sys" }
-oer-chips-esp32s31-ip-hp-sys-clkrst = { path = "../../ip/hp-sys-clkrst" }
-oer-chips-esp32s31-ip-i2c-ana-mst = { path = "../../ip/i2c-ana-mst" }
-oer-chips-esp32s31-ip-iomux-mspi-pin = { path = "../../ip/iomux-mspi-pin" }
-oer-chips-esp32s31-ip-memspi2 = { path = "../../ip/memspi2" }
-oer-chips-esp32s31-ip-memspi3 = { path = "../../ip/memspi3" }
-oer-chips-esp32s31-ip-pmu = { path = "../../ip/pmu" }
+oer-chips-esp32s31-ip-hp-alive-sys-block = { path = "../../ip/hp-alive-sys/block" }
+oer-chips-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
+oer-chips-esp32s31-ip-i2c-ana-mst-block = { path = "../../ip/i2c-ana-mst/block" }
+oer-chips-esp32s31-ip-iomux-mspi-pin-block = { path = "../../ip/iomux-mspi-pin/block" }
+oer-chips-esp32s31-ip-memspi2-block = { path = "../../ip/memspi2/block" }
+oer-chips-esp32s31-ip-memspi3-block = { path = "../../ip/memspi3/block" }
+oer-chips-esp32s31-ip-pmu-block = { path = "../../ip/pmu/block" }
 oer-chips-family-boot = { path = "../../../family/boot" }
-oer-devices-ap-octal-psram = { path = "../../../../devices/ap-octal-psram" }
+oer-devices-ap-octal-psram-device = { path = "../../../../devices/ap-octal-psram/device" }
 oer-portable-bounded = { path = "../../../../portable/bounded" }
 oer-portable-clock = { path = "../../../../portable/clock" }
 oer-portable-command-port = { path = "../../../../portable/command-port" }

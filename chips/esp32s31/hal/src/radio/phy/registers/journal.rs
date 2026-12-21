@@ -251,7 +251,7 @@ pub fn modem_bus_clock<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Option<Re
 /// bus and the temperature sensor's device.
 struct Parts<'l, A: Answers, M: Copy> {
     registers: RadioPhyRegisters<JournalPlacement<'l, A, M>>,
-    bus: oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus<Journal<'l, A, M>, Journal<'l, A, M>>,
+    bus: oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus<Journal<'l, A, M>, Journal<'l, A, M>>,
     sensor: TemperatureDevice<JournalPlacement<'l, A, M>>,
 }
 
@@ -337,7 +337,7 @@ fn parts<A: Answers, M: Copy>(
             },
             hp_sys_clkrst_radio,
             pmu_radio,
-            active_power: oer_chips_esp32s31_ip_pmu::ActivePower::new(pmu_active_ck_power),
+            active_power: oer_chips_esp32s31_ip_pmu_block::ActivePower::new(pmu_active_ck_power),
             modem_syscon_radio,
             modem_syscon_clock_reset,
             phy_agc_recovered_gaps,
@@ -365,7 +365,7 @@ fn parts<A: Answers, M: Copy>(
         },
         mac_local_time,
     };
-    let bus = oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus::new(i2c_ana_mst, phy_i2c_command_ram);
+    let bus = oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(i2c_ana_mst, phy_i2c_command_ram);
     let sensor = TemperatureDevice::of_parts(lp_periclkrst, lp_tsens, pmu_sar_i2c);
     Ok(Parts {
         registers,

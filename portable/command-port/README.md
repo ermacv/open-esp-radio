@@ -12,5 +12,5 @@ take it; a port checks at compile time that its fields hold every length.
 `longest_cycles` counts the longest transaction of a mode, from which a
 port's user names the bound of one transaction's wait.
 
-Its readers: the PSRAM's command port block (`chips/esp32s31/ip/memspi3`)
+Its readers: the PSRAM's command port block (`chips/esp32s31/ip/memspi3/block`)
 and the PSRAM device (`devices/ap-octal-psram`).

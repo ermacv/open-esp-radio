@@ -3,7 +3,7 @@
 //! the threshold's byte, each wait's own bound, a threshold that does not
 //! end before the event is armed, and the boot's deadline.
 
-use oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus;
+use oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_chips_esp32s31_pac::{
     analog_i2c::{Address, Host},
     i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite},

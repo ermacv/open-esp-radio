@@ -631,7 +631,7 @@ pub fn configure_bt_filter<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P
 /// SOURCE: ROM_REV0_PHY_I2C. ROM `phy_i2c_master_mem_txcap` stores TXRF
 /// register 2 with the readback in command slot one.
 pub(crate) fn publish_tx_cap<P: Placement, R: Placement>(
-    bus: &mut oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus<P, R>,
+    bus: &mut oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P, R>,
     value: u8,
 ) {
     bus.write_command_slot(

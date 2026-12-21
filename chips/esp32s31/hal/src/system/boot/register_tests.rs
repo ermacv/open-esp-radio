@@ -22,10 +22,10 @@ use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualClock;
 
 use super::{BootClockTree, CacheMap, CacheRegisters, FlashRegisters};
-use oer_chips_esp32s31_ip_hp_alive_sys::PllGates;
-use oer_chips_esp32s31_ip_hp_sys_clkrst::BootClocks;
-use oer_chips_esp32s31_ip_lp_aon_clkrst::CpllDivider;
-use oer_chips_esp32s31_ip_pmu::BootPower;
+use oer_chips_esp32s31_ip_hp_alive_sys_block::PllGates;
+use oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
+use oer_chips_esp32s31_ip_lp_aon_clkrst_block::CpllDivider;
+use oer_chips_esp32s31_ip_pmu_block::BootPower;
 use oer_chips_esp32s31_pac::{
     cache::cache_host, hp_alive_sys::HpAliveSysPllClock as HpAliveSys,
     hp_sys_clkrst::HpSysClkrstBootClock as HpSysClkrst, instances,

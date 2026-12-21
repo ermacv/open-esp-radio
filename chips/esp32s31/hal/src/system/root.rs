@@ -22,10 +22,10 @@
 //! ```
 
 use core::mem::MaybeUninit;
-use oer_chips_esp32s31_ip_hp_alive_sys::PllGates;
-use oer_chips_esp32s31_ip_hp_sys_clkrst::BootClocks;
-use oer_chips_esp32s31_ip_lp_aon_clkrst::CpllDivider;
-use oer_chips_esp32s31_ip_pmu::{ActivePower, BootPower};
+use oer_chips_esp32s31_ip_hp_alive_sys_block::PllGates;
+use oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
+use oer_chips_esp32s31_ip_lp_aon_clkrst_block::CpllDivider;
+use oer_chips_esp32s31_ip_pmu_block::{ActivePower, BootPower};
 use oer_chips_esp32s31_pac::ownership::{
     BootPeripherals, InterruptMatrixPeripherals, MacLocalTimePeripherals, Partitions,
     SocPeripherals, WatchdogPeripherals,
@@ -162,9 +162,9 @@ impl Root {
                 lp_periclkrst_rng_init,
                 CoreControlRegisters::new(core_control),
             ),
-            brownout: oer_chips_esp32s31_ip_lp_ana::BrownoutDetector::new(lp_ana_brownout),
+            brownout: oer_chips_esp32s31_ip_lp_ana_block::BrownoutDetector::new(lp_ana_brownout),
             analog: AnalogBus::new(
-                oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus::new(
+                oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(
                     analog_bus.i2c_ana_mst,
                     analog_bus.phy_i2c_command_ram,
                 ),
@@ -173,9 +173,9 @@ impl Root {
                     radio_phy.modem_syscon_clock_reset,
                 ),
             ),
-            main_watchdog0: oer_chips_esp32s31_ip_timg::MainWatchdog0::new(timg0_wdt),
-            rtc_watchdog: oer_chips_esp32s31_ip_lp_wdt::RtcWatchdog::new(lp_wdt),
-            super_watchdog: oer_chips_esp32s31_ip_lp_wdt::SuperWatchdog::new(lp_wdt_swd),
+            main_watchdog0: oer_chips_esp32s31_ip_timg_block::MainWatchdog0::new(timg0_wdt),
+            rtc_watchdog: oer_chips_esp32s31_ip_lp_wdt_block::RtcWatchdog::new(lp_wdt),
+            super_watchdog: oer_chips_esp32s31_ip_lp_wdt_block::SuperWatchdog::new(lp_wdt_swd),
             clock: crate::system::boot::BootClockTree {
                 clocks: BootClocks::new(hp_sys_clkrst_boot_clock),
                 divider: CpllDivider::new(lp_aon_clkrst_cpll),
@@ -185,18 +185,18 @@ impl Root {
             active_power: ActivePower::new(radio_phy.pmu_active_ck_power),
             lp_fast_clock: LpFastClock::new(radio_phy.lp_aon_radio_clock),
             psram: PsramParts {
-                controller: oer_chips_esp32s31_ip_memspi2::PsramController::new(memspi2_psram),
-                port: oer_chips_esp32s31_ip_memspi3::PsramCommandPort::new(memspi3_psram),
-                pads: oer_chips_esp32s31_ip_iomux_mspi_pin::PsramPads::new(iomux_mspi_psram_pins),
-                mmu: oer_chips_esp32s31_ip_memspi2::PsramMmu::new(memspi2_psram_mmu),
+                controller: oer_chips_esp32s31_ip_memspi2_block::PsramController::new(memspi2_psram),
+                port: oer_chips_esp32s31_ip_memspi3_block::PsramCommandPort::new(memspi3_psram),
+                pads: oer_chips_esp32s31_ip_iomux_mspi_pin_block::PsramPads::new(iomux_mspi_psram_pins),
+                mmu: oer_chips_esp32s31_ip_memspi2_block::PsramMmu::new(memspi2_psram_mmu),
             },
             cache: CacheRegisters::new(cache_boot),
             flash: FlashRegisters::new(spi0_flash, spi1_flash),
             flash_window: FLASH_MMU_WINDOW,
-            frequency_counter: oer_chips_esp32s31_ip_timg::FrequencyCounter::new(
+            frequency_counter: oer_chips_esp32s31_ip_timg_block::FrequencyCounter::new(
                 slow_clock_calibration.timg0_calibration,
             ),
-            calibration_clock: oer_chips_esp32s31_ip_hp_sys_clkrst::CalibrationClock::new(
+            calibration_clock: oer_chips_esp32s31_ip_hp_sys_clkrst_block::CalibrationClock::new(
                 slow_clock_calibration.hp_sys_clkrst_timg0_calibration,
             ),
         }
@@ -305,16 +305,16 @@ impl Root {
             },
             debug: adoption::DebugParts(debug),
             watchdogs: adoption::WatchdogParts {
-                main0: oer_chips_esp32s31_ip_timg::MainWatchdog0::new(timg0_wdt),
-                main1: oer_chips_esp32s31_ip_timg::MainWatchdog1::new(timg1_wdt),
-                group0: oer_chips_esp32s31_ip_hp_sys_clkrst::TimerGroup0Clock::new(
+                main0: oer_chips_esp32s31_ip_timg_block::MainWatchdog0::new(timg0_wdt),
+                main1: oer_chips_esp32s31_ip_timg_block::MainWatchdog1::new(timg1_wdt),
+                group0: oer_chips_esp32s31_ip_hp_sys_clkrst_block::TimerGroup0Clock::new(
                     hp_sys_clkrst_timg0,
                 ),
-                group1: oer_chips_esp32s31_ip_hp_sys_clkrst::TimerGroup1Clock::new(
+                group1: oer_chips_esp32s31_ip_hp_sys_clkrst_block::TimerGroup1Clock::new(
                     hp_sys_clkrst_timg1,
                 ),
-                rtc: oer_chips_esp32s31_ip_lp_wdt::RtcWatchdog::new(lp_wdt),
-                super_watchdog: oer_chips_esp32s31_ip_lp_wdt::SuperWatchdog::new(lp_wdt_swd),
+                rtc: oer_chips_esp32s31_ip_lp_wdt_block::RtcWatchdog::new(lp_wdt),
+                super_watchdog: oer_chips_esp32s31_ip_lp_wdt_block::SuperWatchdog::new(lp_wdt_swd),
             },
             resources: RuntimeResources {
                 aes: crate::peripherals::aes::AesParts::new(aes, crypto_clock, axi_dma),
@@ -372,16 +372,16 @@ pub struct Bootstrap {
     /// The SoC initialization.
     pub soc: Soc,
     /// The brownout detector's IP device.
-    pub brownout: oer_chips_esp32s31_ip_lp_ana::BrownoutDetector,
+    pub brownout: oer_chips_esp32s31_ip_lp_ana_block::BrownoutDetector,
     /// The analog bus with its master's clock, off, for the bootstrap's
     /// users of the analog registers.
     pub analog: AnalogBus,
     /// Timer group 0's main watchdog's IP device.
-    pub main_watchdog0: oer_chips_esp32s31_ip_timg::MainWatchdog0,
+    pub main_watchdog0: oer_chips_esp32s31_ip_timg_block::MainWatchdog0,
     /// The RTC watchdog's IP device, as the loader left it.
-    pub rtc_watchdog: oer_chips_esp32s31_ip_lp_wdt::RtcWatchdog,
+    pub rtc_watchdog: oer_chips_esp32s31_ip_lp_wdt_block::RtcWatchdog,
     /// The super watchdog's IP device.
-    pub super_watchdog: oer_chips_esp32s31_ip_lp_wdt::SuperWatchdog,
+    pub super_watchdog: oer_chips_esp32s31_ip_lp_wdt_block::SuperWatchdog,
     /// The clock tree's boot devices: the CPU clock's root, dividers,
     /// update and PLL, the flash clock, the memory PLL and the PSRAM
     /// supply.
@@ -389,7 +389,7 @@ pub struct Bootstrap {
     /// Explicit LP-fast root selection, before any LP consumer starts.
     pub lp_fast_clock: LpFastClock,
     /// The PLLs' active-state power.
-    pub active_power: ActivePower<oer_chips_esp32s31_ip_pmu::Plls>,
+    pub active_power: ActivePower<oer_chips_esp32s31_ip_pmu_block::Plls>,
     /// The PSRAM's controller, command port, pads and MMU.
     pub psram: PsramParts,
     /// The L1 cache's fetch suspension and sync engine.
@@ -399,9 +399,9 @@ pub struct Bootstrap {
     /// The flash MMU's window.
     pub flash_window: MmuWindow,
     /// Timer group zero's frequency counter, which measures RC_SLOW.
-    pub frequency_counter: oer_chips_esp32s31_ip_timg::FrequencyCounter,
+    pub frequency_counter: oer_chips_esp32s31_ip_timg_block::FrequencyCounter,
     /// The frequency counter's target word.
-    pub calibration_clock: oer_chips_esp32s31_ip_hp_sys_clkrst::CalibrationClock,
+    pub calibration_clock: oer_chips_esp32s31_ip_hp_sys_clkrst_block::CalibrationClock,
 }
 
 /// The radio's partitions of the root, as `take()` hands them out.
@@ -422,7 +422,7 @@ struct RadioParts {
 pub(crate) struct RadioPartitions {
     pub(crate) shared: SharedRadioRegisters,
     pub(crate) wifi: WifiPartition,
-    pub(crate) analog: oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus,
+    pub(crate) analog: oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus,
     pub(crate) sensor: crate::peripherals::temperature_sensor::TemperatureDevice,
 }
 
@@ -468,7 +468,7 @@ impl RadioPartitions {
                 mac: WifiMacPartition::new(wifi_mac, wifi_mac_interface, local_time),
                 rx_dma: WifiRxDmaRegisters::new(wifi_rx_dma),
             },
-            analog: oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus::new(
+            analog: oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(
                 analog_bus.i2c_ana_mst,
                 analog_bus.phy_i2c_command_ram,
             ),
@@ -666,7 +666,7 @@ pub struct ProtocolPartitions {
     /// modem clocks.
     pub phy: crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
     /// The analog bus: a PHY's registration is lent it for its life.
-    pub analog: oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus,
+    pub analog: oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus,
     /// The temperature sensor's device: its owner powers it and lends the
     /// powered sensor to what reads it.
     pub sensor: crate::peripherals::temperature_sensor::TemperatureDevice,

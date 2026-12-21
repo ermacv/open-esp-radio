@@ -1,5 +1,5 @@
 #![no_std]
-use oer_chips_esp32s31_ip_memspi2::PsramMmu;
+use oer_chips_esp32s31_ip_memspi2_block::PsramMmu;
 use oer_chips_family_boot::{mmu::MappedRange, psram::MappedPsram};
 
 pub fn loan(owner: PsramMmu, observed: MappedRange) {

@@ -74,7 +74,7 @@ pub(crate) fn configure_i2c_initialization_stage_two<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<(), crate::fault::PhyFault> {
-    oer_chips_esp32s31_ip_i2c_ana_mst::write_parallel_pairs(
+    oer_chips_esp32s31_ip_i2c_ana_mst_block::write_parallel_pairs(
         oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
         StageTwoPair::every()
             .into_iter()
@@ -112,7 +112,7 @@ pub fn configure_open_i2c_power(registers: &mut impl SharedPhyAccess) {
 
 /// A field the PHY writes on its routed byte, and the value written.
 pub(crate) type FieldValue =
-    oer_portable_byte_registers::FieldValue<oer_chips_esp32s31_ip_i2c_ana_mst::Request>;
+    oer_portable_byte_registers::FieldValue<oer_chips_esp32s31_ip_i2c_ana_mst_block::Request>;
 
 /// The most waits one command on the bus makes, an observation settle each:
 /// a write's idle host before its start and its completion (a read waits
@@ -142,7 +142,7 @@ pub(crate) fn write_field<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<(), crate::fault::PhyFault> {
-    oer_chips_esp32s31_ip_i2c_ana_mst::write_field(
+    oer_chips_esp32s31_ip_i2c_ana_mst_block::write_field(
         oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
         value,
         crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),
@@ -151,7 +151,7 @@ pub(crate) fn write_field<
 }
 
 /// A byte the PHY reads or writes on the analog bus, routed (`routed_byte!`).
-pub(crate) type Byte = oer_chips_esp32s31_ip_i2c_ana_mst::Request;
+pub(crate) type Byte = oer_chips_esp32s31_ip_i2c_ana_mst_block::Request;
 
 /// A field the PHY reads on its routed byte (`routed_field!`), whose values
 /// are `V`: a code, or its field's dictionary.
@@ -181,7 +181,7 @@ pub(crate) fn read_byte<K: oer_portable_settle::SettleCounter + crate::wait::Wai
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<u8, crate::fault::PhyFault> {
-    oer_chips_esp32s31_ip_i2c_ana_mst::read_byte(
+    oer_chips_esp32s31_ip_i2c_ana_mst_block::read_byte(
         oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
         byte,
         crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),
@@ -206,7 +206,7 @@ pub(crate) fn write_byte<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<(), crate::fault::PhyFault> {
-    oer_chips_esp32s31_ip_i2c_ana_mst::write_byte(
+    oer_chips_esp32s31_ip_i2c_ana_mst_block::write_byte(
         oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
         byte,
         value,
@@ -232,7 +232,7 @@ pub(crate) fn read_field<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<u8, crate::fault::PhyFault> {
-    oer_chips_esp32s31_ip_i2c_ana_mst::read_field(
+    oer_chips_esp32s31_ip_i2c_ana_mst_block::read_field(
         oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
         field,
         crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),

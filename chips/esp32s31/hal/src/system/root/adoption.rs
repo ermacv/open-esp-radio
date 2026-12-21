@@ -5,9 +5,9 @@ use super::{
     Timg0AlarmParts, Timg1AlarmParts, Uart0ClockRegisters, WifiInterruptBanks,
 };
 use crate::system::cores;
-use oer_chips_esp32s31_ip_hp_sys_clkrst::{TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running};
-use oer_chips_esp32s31_ip_lp_wdt::{ArmedRtcWatchdog, RtcWatchdog, SuperWatchdog};
-use oer_chips_esp32s31_ip_timg::{MainWatchdog0, MainWatchdog1};
+use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running};
+use oer_chips_esp32s31_ip_lp_wdt_block::{ArmedRtcWatchdog, RtcWatchdog, SuperWatchdog};
+use oer_chips_esp32s31_ip_timg_block::{MainWatchdog0, MainWatchdog1};
 use oer_chips_esp32s31_pac::ownership::DebugPeripherals;
 use oer_chips_family_boot::adoption::{self, InitError, Port};
 

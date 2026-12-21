@@ -6,10 +6,10 @@ mod model;
 
 use std::vec::Vec;
 
-use oer_chips_esp32s31_ip_hp_alive_sys::PllGates;
-use oer_chips_esp32s31_ip_hp_sys_clkrst::{BootClocks, BusDividers, CpuRoot, MemDivider};
-use oer_chips_esp32s31_ip_lp_aon_clkrst::{CpllDivider, CpllDividers};
-use oer_chips_esp32s31_ip_pmu::{ActivePower, BootPower, Plls};
+use oer_chips_esp32s31_ip_hp_alive_sys_block::PllGates;
+use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, BusDividers, CpuRoot, MemDivider};
+use oer_chips_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, CpllDividers};
+use oer_chips_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls};
 use oer_chips_esp32s31_pac::{
     hp_alive_sys::HpAliveSysPllClock, hp_sys_clkrst::HpSysClkrstBootClock,
     lp_aonclkrst::LpAonClkrstCpll, pmu::PmuActiveCkPower, pmu::PmuBootClock,

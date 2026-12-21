@@ -50,14 +50,14 @@
 #[cfg(test)]
 extern crate std;
 
-pub use oer_chips_esp32s31_ip_hp_sys_clkrst::{
+pub use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{
     TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running,
 };
-use oer_chips_esp32s31_ip_lp_wdt::WdtStg0;
-pub use oer_chips_esp32s31_ip_lp_wdt::{
+use oer_chips_esp32s31_ip_lp_wdt_block::WdtStg0;
+pub use oer_chips_esp32s31_ip_lp_wdt_block::{
     ArmedRtcWatchdog, RtcWatchdog, SlowTicks, Stage0Hold, SuperWatchdog,
 };
-pub use oer_chips_esp32s31_ip_timg::{MainWatchdog0, MainWatchdog1};
+pub use oer_chips_esp32s31_ip_timg_block::{MainWatchdog0, MainWatchdog1};
 use oer_chips_family_boot::slow_clock::Hertz;
 use oer_portable_mmio::Placement;
 use oer_portable_time::Duration;

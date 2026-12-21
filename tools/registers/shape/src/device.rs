@@ -1,6 +1,6 @@
 //! A device a package, a module or a board carries beside the SoC, as its
-//! directory holds it: `model/type.toml`, its byte registers by index and
-//! its commands, and `model/sources.toml`, what they cite. Its reading
+//! directory holds it: `type/type.toml`, its byte registers by index and
+//! its commands, and `type/sources.toml`, what they cite. Its reading
 //! and its render read no file of a chip.
 
 use std::{
@@ -174,7 +174,7 @@ impl Device {
     /// The two files the device at `directory` is read from: its type and
     /// its sources.
     pub fn files(directory: &Path) -> [PathBuf; 2] {
-        let model = directory.join("model");
+        let model = directory.join("type");
         [model.join("type.toml"), model.join("sources.toml")]
     }
 

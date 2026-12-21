@@ -176,7 +176,7 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
     pub(crate) pmu_radio: oer_chips_esp32s31_pac::pmu::PmuRadio<P::Pmu>,
     /// The active state's clock power, in the radio's stage.
     pub(crate) active_power:
-        oer_chips_esp32s31_ip_pmu::ActivePower<oer_chips_esp32s31_ip_pmu::Radio, P::Pmu>,
+        oer_chips_esp32s31_ip_pmu_block::ActivePower<oer_chips_esp32s31_ip_pmu_block::Radio, P::Pmu>,
     pub(crate) modem_syscon_radio:
         oer_chips_esp32s31_pac::modem_syscon::ModemSysconRadio<P::ModemSyscon>,
     pub(crate) modem_syscon_clock_reset:
@@ -295,7 +295,7 @@ impl RadioPhyRegisters {
                 },
                 hp_sys_clkrst_radio: parts.hp_sys_clkrst_radio,
                 pmu_radio: parts.pmu_radio,
-                active_power: oer_chips_esp32s31_ip_pmu::ActivePower::new(
+                active_power: oer_chips_esp32s31_ip_pmu_block::ActivePower::new(
                     parts.pmu_active_ck_power,
                 ),
                 modem_syscon_radio: parts.modem_syscon_radio,
@@ -336,9 +336,9 @@ impl<P: RadioPlacement> RadioPhyRegisters<P> {
 }
 
 /// Lend the analog bus's master the PHY is lent to one whole transaction
-/// of [`oer_chips_esp32s31_ip_i2c_ana_mst`].
+/// of [`oer_chips_esp32s31_ip_i2c_ana_mst_block`].
 pub fn analog_master<A: crate::system::owner::SharedPhyAccess + ?Sized>(
     registers: &mut A,
-) -> oer_chips_esp32s31_ip_i2c_ana_mst::Master<'_, <A::Placement as RadioPlacement>::I2c> {
+) -> oer_chips_esp32s31_ip_i2c_ana_mst_block::Master<'_, <A::Placement as RadioPlacement>::I2c> {
     crate::system::owner::analog_bus_mut(registers).master()
 }

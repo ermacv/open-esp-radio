@@ -962,12 +962,12 @@ mod analog_bus {
     use oer_chips_esp32s31_hal::radio::phy::registers::analog_master;
     use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
     use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
-    use oer_chips_esp32s31_ip_i2c_ana_mst as bus;
-    use oer_chips_esp32s31_ip_i2c_ana_mst::Fault;
-    use oer_chips_esp32s31_ip_i2c_ana_mst::Request;
-    use oer_chips_esp32s31_ip_i2c_ana_mst::read_byte;
-    use oer_chips_esp32s31_ip_i2c_ana_mst::routed;
-    use oer_chips_esp32s31_ip_i2c_ana_mst::routed_field;
+    use oer_chips_esp32s31_ip_i2c_ana_mst_block as bus;
+    use oer_chips_esp32s31_ip_i2c_ana_mst_block::Fault;
+    use oer_chips_esp32s31_ip_i2c_ana_mst_block::Request;
+    use oer_chips_esp32s31_ip_i2c_ana_mst_block::read_byte;
+    use oer_chips_esp32s31_ip_i2c_ana_mst_block::routed;
+    use oer_chips_esp32s31_ip_i2c_ana_mst_block::routed_field;
     use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
     use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
     use oer_chips_esp32s31_testing_models::analog_bus::HostScript;

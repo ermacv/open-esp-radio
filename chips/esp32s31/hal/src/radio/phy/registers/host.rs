@@ -109,7 +109,7 @@ pub(crate) fn with_registers_memory<R>(
             },
             hp_sys_clkrst_radio,
             pmu_radio,
-            active_power: oer_chips_esp32s31_ip_pmu::ActivePower::new(pmu_active_ck_power),
+            active_power: oer_chips_esp32s31_ip_pmu_block::ActivePower::new(pmu_active_ck_power),
             modem_syscon_radio,
             modem_syscon_clock_reset,
             phy_agc_recovered_gaps,

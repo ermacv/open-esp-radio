@@ -29,7 +29,7 @@ use oer_chips_esp32s31_hal::radio::phy::registers::analog_master;
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_chips_esp32s31_hal::types::PhyClockPair;
 use oer_chips_esp32s31_hal::types::TxIqMismatchPolarity;
-use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
+use oer_chips_esp32s31_ip_i2c_ana_mst_block as analog_bus;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_chips_esp32s31_testing_models::phy::baseband::without_tone_word_reads;
 use std::vec::Vec;

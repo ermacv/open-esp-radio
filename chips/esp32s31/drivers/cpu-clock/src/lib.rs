@@ -46,12 +46,12 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_chips_esp32s31_ip_hp_alive_sys::PllGates;
-use oer_chips_esp32s31_ip_hp_sys_clkrst::{
+use oer_chips_esp32s31_ip_hp_alive_sys_block::PllGates;
+use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{
     BootClocks, BusDividers, CpuRoot, RESET_DIVIDERS, RESET_ROOT,
 };
-use oer_chips_esp32s31_ip_lp_aon_clkrst::{CpllDivider, CpllDividers};
-use oer_chips_esp32s31_ip_pmu::{ActivePower, BootPower, Plls};
+use oer_chips_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, CpllDividers};
+use oer_chips_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls};
 use oer_chips_family_boot::wait::{BootDeadline, BootWait, WaitFailure};
 use oer_portable_clock::Clock;
 use oer_portable_mmio::Placement;

@@ -8,8 +8,8 @@ repository.workspace = true
 description = "ESP32-S31 brownout detector: the application's policy, set up once by the bootstrap over the detector's IP block and the analog bus"
 
 [dependencies]
-oer-chips-esp32s31-ip-i2c-ana-mst = { path = "../../ip/i2c-ana-mst" }
-oer-chips-esp32s31-ip-lp-ana = { path = "../../ip/lp-ana" }
+oer-chips-esp32s31-ip-i2c-ana-mst-block = { path = "../../ip/i2c-ana-mst/block" }
+oer-chips-esp32s31-ip-lp-ana-block = { path = "../../ip/lp-ana/block" }
 oer-chips-family-boot = { path = "../../../family/boot" }
 oer-portable-clock = { path = "../../../../portable/clock" }
 oer-portable-mmio = { path = "../../../../portable/mmio" }
