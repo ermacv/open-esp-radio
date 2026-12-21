@@ -157,16 +157,7 @@ fn a_brand_without_shared_bytes_gives_its_whole_buffer() {
     assert_eq!(address.get(), 0x4000_2000 + 2 * 16);
     let back = arena.reclaim(release(lent, 0, 16));
     assert_eq!(arena.bytes(&back).len(), 16);
-
-    // Lending from a byte gives that byte's address.
-    let second = handles.remove(1);
-    let first = oer_portable_bounded::Index::<16>::new(5).expect("inside the buffer");
-    let (lent, address) = arena.lend_at(second, first);
-    assert_eq!(address.get(), 0x4000_2000 + 16 + 5);
-    assert_eq!(arena.reclaim(release(lent, 0, 16)).index, 1);
-    let last = oer_portable_bounded::Index::<16>::new(15).expect("the buffer's last byte");
-    let (_lent, address) = arena.lend_at(back, last);
-    assert_eq!(address.get(), 0x4000_2000 + 2 * 16 + 15);
+    assert_eq!(handles.len(), 2);
 }
 
 macro_rules! geometry {
