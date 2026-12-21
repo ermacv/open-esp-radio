@@ -253,6 +253,9 @@ pub(crate) enum Settling {
     /// At the radio's stop, which ended every chain on the air: each of
     /// its frames is lost with its fate unknown, and leaves.
     Resting,
+    /// While the data runs with no link: every frame is of an ended link,
+    /// and leaves as one, neither retrying nor moving a window.
+    Unlinked,
 }
 
 /// A chain's end as both forms settle it: its frames' fates, asked frame
@@ -420,6 +423,10 @@ where
                 // The stop ended the chain on the air: what came of it is
                 // not known.
                 report(self.events, || DataEvent::DataLost(DataLoss::Indeterminate));
+                return Delivery::Leaves;
+            }
+            Settling::Unlinked => {
+                tally.chain_link = ChainLink::Ended;
                 return Delivery::Leaves;
             }
         };

@@ -813,14 +813,21 @@ impl DataPlane {
                     Published::Busy => break,
                     Published::Nothing => {}
                 }
-                let loss = match publication.head {
-                    Head::EndedLink => crate::events::DataLoss::LeftBehind,
-                    Head::Expired => crate::events::DataLoss::Expired,
+                let (loss, spent) = match publication.head {
+                    Head::EndedLink => (crate::events::DataLoss::LeftBehind, None),
+                    Head::Expired => (crate::events::DataLoss::Expired, None),
+                    Head::RetryLimit { tid, sequence } => {
+                        (crate::events::DataLoss::RetryLimit, Some((tid, sequence)))
+                    }
                     Head::Asked | Head::Joining(_) => break,
                 };
                 // The head is the oldest frame the book asks: it is taken
                 // at once.
-                let gone = |record: &Frame<1>| !self.holds(record) || self.outlived(record, now);
+                let gone = |record: &Frame<1>| {
+                    !self.holds(record)
+                        || self.outlived(record, now)
+                        || spent == Some((record.tid, record.sequence))
+                };
                 match port.withdraw(category, gone) {
                     oer_protocols_ieee80211_contracts_port::Withdrawn::Taken(_) => {
                         oer_portable_events::report(events, || DataEvent::DataLost(loss));
@@ -852,12 +859,14 @@ impl DataPlane {
         R: PlanRates<'id, P::Caps>,
         E: EventSink<DataEvent>,
     {
-        // A record of no link leaves as an ended link's before its lifetime
-        // or its budget is read: the standard's set stands in unread.
-        let (retry, edca) = self
+        // With no link every record is an ended link's: it leaves before a
+        // lifetime or a budget would be read.
+        let settling = self
             .current()
-            .map_or((None, EdcaParameterSet::STANDARD_DEFAULT), |link| {
-                (link.retry, link.edca)
+            .map_or(Settling::Unlinked, |link| Settling::Running {
+                now,
+                retry: link.retry,
+                edca: link.edca,
             });
         let budget = |record: &Frame<1>| {
             rates
@@ -869,7 +878,7 @@ impl DataPlane {
         };
         let ended = settle_one(
             port,
-            Settling::Running { now, retry, edca },
+            settling,
             &|record: &Frame<1>| self.holds(record),
             budget,
             events,
@@ -938,6 +947,12 @@ enum Head {
     /// The head's MSDU outlived its lifetime: nothing goes, and it is
     /// withdrawn.
     Expired,
+    /// The head's single plan is shorter now than its single transmissions:
+    /// nothing goes, and it is withdrawn.
+    RetryLimit {
+        tid: WmmUserPriority,
+        sequence: SequenceNumber,
+    },
     /// The head began an aggregate, whose frames join it.
     Joining(Joining),
 }
@@ -1044,10 +1059,17 @@ where
                     kind: PpduKind::Single,
                 };
                 // The plan is asked at each publication: the head's singles
-                // pick its stage of the plan as it is now. A plan whose
-                // transmissions ran out sends nothing: the head waits for
-                // its settlement's end, its lifetime or its link's.
-                let stage = self.rates.single(plan)?.stage_at(head.singles)?;
+                // pick its stage of the plan as it is now. No plan sends
+                // nothing and the head waits; a plan shorter now than the
+                // head's single transmissions has spent them, and the head
+                // is withdrawn.
+                let Some(stage) = self.rates.single(plan)?.stage_at(head.singles) else {
+                    self.head = Head::RetryLimit {
+                        tid,
+                        sequence: head.sequence,
+                    };
+                    return None;
+                };
                 Some(Ppdu::Single(SinglePlan {
                     protection: protect(&stage.rate),
                     ..stage
@@ -1074,7 +1096,7 @@ where
     fn joins(&mut self, next: &Frame<1>) -> Joins {
         match &mut self.head {
             Head::Joining(joining) => joining.join(next),
-            Head::Asked | Head::EndedLink | Head::Expired => Joins::No,
+            Head::Asked | Head::EndedLink | Head::Expired | Head::RetryLimit { .. } => Joins::No,
         }
     }
 }

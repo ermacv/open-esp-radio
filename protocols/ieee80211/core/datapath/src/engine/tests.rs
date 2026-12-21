@@ -2008,6 +2008,54 @@ fn an_access_points_single_that_never_reaches_the_air_lives_its_edca_lifetime() 
     });
 }
 
+/// An access point's head whose plan shrank below the transmissions it
+/// spent is withdrawn at its retry limit when it is published, not left
+/// at the head until its lifetime: a plan of three, two transmissions
+/// unanswered, then a plan of one.
+#[test]
+fn an_access_points_head_whose_plan_shrank_is_withdrawn_at_its_retry_limit() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        let rate = around.rates.plan.first().rate;
+        around.rates.plan = RetryPlan::new(RetryStage {
+            rate,
+            transmissions: NonZeroU8::new(3).unwrap(),
+            protection: Protection::None,
+        });
+        around.port.set_air(BEST_EFFORT, Air::Hold);
+        around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
+        let _ = engine.offered(&mut around.turn());
+        // The first transmission goes unanswered: kept and sent again.
+        around.port.set_air(BEST_EFFORT, Air::NoAck);
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        assert_eq!(around.port.published().len(), 2);
+        // The gate closes while the second is on the air; its miss is kept.
+        {
+            let mut data = ap_flowing(&mut *engine);
+            let GatePlace::Open(open) = data.gate() else {
+                panic!("the gate is open");
+            };
+            let _ = open.close(&mut around.turn());
+        }
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let gate = around.told.gate.take().unwrap();
+        assert_eq!(laid(&around).len(), 1, "kept after two");
+        // The plan is one transmission now; the gate opens.
+        around.rates.plan = once(rate);
+        {
+            let mut data = ap_flowing(&mut *engine);
+            let GatePlace::Shut(shut) = data.gate() else {
+                panic!("the gate is shut");
+            };
+            let _ = shut.open(gate, &mut around.turn());
+        }
+        assert_eq!(around.port.published().len(), 2, "nothing went again");
+        assert!(laid(&around).is_empty());
+        assert!(around.seen.0.contains(&Event::Lost(DataLoss::RetryLimit)));
+    });
+}
+
 /// An access point's client's named TID is told its number once its single
 /// on the air ended, and its next data MPDU carries it.
 #[test]

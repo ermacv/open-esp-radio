@@ -3087,16 +3087,23 @@ where
                     Published::Busy => break,
                     Published::Nothing => {}
                 }
-                let loss = match publication.head {
-                    Head::EndedLink => DataLoss::LeftBehind,
-                    Head::Expired => DataLoss::Expired,
+                let (loss, spent) = match publication.head {
+                    Head::EndedLink => (DataLoss::LeftBehind, None),
+                    Head::Expired => (DataLoss::Expired, None),
+                    Head::RetryLimit {
+                        peer,
+                        tid,
+                        sequence,
+                    } => (DataLoss::RetryLimit, Some((peer, tid, sequence))),
                     Head::Asked => break,
                 };
                 // The head is the oldest frame the book asks: it is taken
                 // at once.
                 let now = turn.now;
                 let gone = |record: &Frame<PEERS>| {
-                    !form.holds(&*entries, record) || expired(record, now, form.edca)
+                    !form.holds(&*entries, record)
+                        || expired(record, now, form.edca)
+                        || spent == Some((record.peer, record.tid, record.sequence))
                 };
                 match turn.port.withdraw(category, gone) {
                     PortWithdrawn::Taken(_) => {
@@ -3409,7 +3416,7 @@ impl<const PEERS: usize> ApPlaces<PEERS> {
 
 /// What a publication's head turned out to be.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Head {
+enum Head<const PEERS: usize> {
     /// The port has not asked yet, or the head goes.
     Asked,
     /// The head is of an ended link: nothing goes, and it is withdrawn.
@@ -3417,6 +3424,13 @@ enum Head {
     /// The head's MSDU outlived its lifetime: nothing goes, and it is
     /// withdrawn.
     Expired,
+    /// The head's single plan is shorter now than its single transmissions:
+    /// nothing goes, and it is withdrawn.
+    RetryLimit {
+        peer: Peer<PEERS>,
+        tid: WmmUserPriority,
+        sequence: SequenceNumber,
+    },
 }
 
 /// One access category's publication of an access point: its head alone,
@@ -3426,7 +3440,7 @@ struct Singling<'a, 'r, L, R, const PEERS: usize> {
     entries: &'a [Entry<ClientLink<L>>; PEERS],
     rates: &'r mut R,
     now: Instant,
-    head: Head,
+    head: Head<PEERS>,
 }
 
 impl<'id, K, L, R, const PEERS: usize>
@@ -3455,12 +3469,22 @@ where
             Entry::Linked(_) | Entry::Free => return None,
         }
         // The plan is asked at each publication: the head's singles pick
-        // its stage of the plan as it is now; a plan whose transmissions
-        // ran out sends nothing.
-        self.rates
+        // its stage of the plan as it is now. No plan sends nothing and the
+        // head waits; a plan shorter now than the head's single
+        // transmissions has spent them, and the head is withdrawn.
+        let Some(stage) = self
+            .rates
             .single(head.peer, head.tid)?
             .stage_at(head.singles)
-            .map(Ppdu::Single)
+        else {
+            self.head = Head::RetryLimit {
+                peer: head.peer,
+                tid: head.tid,
+                sequence: head.sequence,
+            };
+            return None;
+        };
+        Some(Ppdu::Single(stage))
     }
 
     fn joins(&mut self, _record: &Frame<PEERS>) -> Joins {

@@ -433,6 +433,64 @@ cases! {
     an_aggregate_s_cts_timeout_leaves_its_members_retry_bit_clear => aggregate_unreached,
     a_single_without_a_plan_stays_and_the_publication_withdraws_it_expired => single_without_plan,
     a_member_that_goes_alone_starts_its_single_plan_at_the_first_stage => member_alone,
+    a_head_whose_plan_shrank_below_its_transmissions_is_withdrawn_at_its_retry_limit => plan_shrank,
+    a_chain_that_ends_with_no_link_releases_its_frames_as_an_ended_link_s => ended_unlinked,
+}
+
+fn ended_unlinked(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.taken(0, BE);
+    world.publish();
+    // The link ends while its single is on the air: the chain stays the
+    // port's, and nothing else is held.
+    let mut told = Told::default();
+    world.plane.stop(&mut world.port, &mut told);
+    assert!(told.lost.is_empty());
+    assert_eq!(world.listed(), [0]);
+    // Its miss settles with no link: the frame leaves as an ended link's,
+    // neither kept nor lost, and teaches nothing.
+    world.answer(Air::NoAck);
+    let settled = world.settle();
+    assert!(settled.lost.is_empty());
+    assert!(settled.lesson.is_none());
+    assert!(world.listed().is_empty());
+    assert_eq!(world.returned_sequences(), [0]);
+}
+
+/// A plan of `transmissions` at `rate`, one stage.
+fn times<R>(rate: R, transmissions: u8) -> RetryPlan<R> {
+    RetryPlan::new(RetryStage {
+        rate,
+        transmissions: NonZeroU8::new(transmissions).unwrap(),
+        protection: Protection::None,
+    })
+}
+
+fn plan_shrank(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.plan = Some(times(world.single, 3));
+    world.taken(0, BE);
+    // Two transmissions of a plan of three: kept each time.
+    for _ in 0..2 {
+        world.publish();
+        world.answer(Air::NoAck);
+        assert!(world.settle().lost.is_empty());
+    }
+    assert_eq!(world.listed(), [0]);
+    // The plan is one transmission now: the head has spent it. The
+    // publication sends nothing and withdraws it, so it does not stand at
+    // the head until its lifetime.
+    world.plan = Some(once(world.single));
+    let (went, told) = world.publish_told();
+    assert_eq!(went, Publishing::Nothing);
+    assert_eq!(told.lost, [DataLoss::RetryLimit]);
+    assert!(world.listed().is_empty());
+    assert_eq!(world.port.published().len(), 2, "it went twice");
+    // The category is free: the next MSDU goes.
+    world.taken(1, BE);
+    let (went, frames) = world.publish();
+    assert_eq!(went, Went::Single);
+    assert_eq!(sequence(&frames[0]), 1);
 }
 
 /// A plan of two transmissions at `first`, then one at `then`.
