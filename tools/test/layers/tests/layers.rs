@@ -12471,3 +12471,13 @@ mod pac_authority {
         assert_eq!(found.len(), 1);
     }
 }
+
+/// A unit's directory holds its parts: the device's code is the component
+/// `device`, whatever its package is named; another part has no device role.
+#[test]
+fn a_device_is_the_device_component_of_its_unit_s_directory() {
+    assert_eq!(role("devices/ap-octal-psram/device"), Some(Role::Device));
+    assert_eq!(role("devices/another-die/device"), Some(Role::Device));
+    assert_eq!(role("devices/ap-octal-psram/model"), None);
+    assert_eq!(role("devices/ap-octal-psram"), None);
+}
