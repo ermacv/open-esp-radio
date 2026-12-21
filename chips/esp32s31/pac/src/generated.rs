@@ -343577,6 +343577,84 @@ pub mod wifi_mac {
     pub const TXOP_LIST_MEMORY_OFFSET: u32 = 5460;
     /// Value lists fields of one meaning share, each with its sources.
     pub mod dictionaries {
+        /// A transmit queue's top-level completion status, the same four bits in PRIMARY and ALTERNATE: hal_mac_get_txq_complete selects one of the two words and lmacProcessTxComplete dispatches its bits 15:12. Status 3 and every status above 5 end in the vendor's wifi_assert and have no name.
+        ///
+        /// SOURCE: BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221.
+        /// The declared values of the `TX_COMPLETION_STATUS` dictionary.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum TxCompletionStatus {
+            /// lmacProcessTxSuccess: the frame exchange succeeded. Read from the jump table of lmacProcessTxComplete; not observed on a stand.
+            Success = 0x0,
+            /// lmacProcessTxRtsError: the protection exchange failed; the detail byte names how. Read from the jump table of lmacProcessTxComplete; not observed on a stand.
+            RtsError = 0x1,
+            /// lmacProcessCtsTimeout: no CTS answered the protection frame. Read from the jump table of lmacProcessTxComplete; not observed on a stand.
+            CtsTimeout = 0x2,
+            /// lmacProcessTxError: the transmission failed; the detail byte names how. Read from the jump table of lmacProcessTxComplete; not observed on a stand.
+            TxError = 0x4,
+            /// lmacProcessAckTimeout: no acknowledgement answered the frame. Read from the jump table of lmacProcessTxComplete; not observed on a stand.
+            AckTimeout = 0x5,
+        }
+
+        impl TxCompletionStatus {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<4> {
+                match self {
+                    TxCompletionStatus::Success => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    TxCompletionStatus::RtsError => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                    TxCompletionStatus::CtsTimeout => {
+                        oer_portable_bounded::bits::U32::constant::<0x2>()
+                    }
+                    TxCompletionStatus::TxError => {
+                        oer_portable_bounded::bits::U32::constant::<0x4>()
+                    }
+                    TxCompletionStatus::AckTimeout => {
+                        oer_portable_bounded::bits::U32::constant::<0x5>()
+                    }
+                }
+            }
+
+            /// The declared value `bits`, if it is one.
+            #[inline]
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<4>) -> Option<Self> {
+                match bits.get() {
+                    0x0 => Some(Self::Success),
+                    0x1 => Some(Self::RtsError),
+                    0x2 => Some(Self::CtsTimeout),
+                    0x4 => Some(Self::TxError),
+                    0x5 => Some(Self::AckTimeout),
+                    _ => None,
+                }
+            }
+        }
+
+        impl From<TxCompletionStatus> for oer_portable_bounded::bits::U32<4> {
+            #[inline]
+            fn from(value: TxCompletionStatus) -> Self {
+                match value {
+                    TxCompletionStatus::Success => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    TxCompletionStatus::RtsError => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                    TxCompletionStatus::CtsTimeout => {
+                        oer_portable_bounded::bits::U32::constant::<0x2>()
+                    }
+                    TxCompletionStatus::TxError => {
+                        oer_portable_bounded::bits::U32::constant::<0x4>()
+                    }
+                    TxCompletionStatus::AckTimeout => {
+                        oer_portable_bounded::bits::U32::constant::<0x5>()
+                    }
+                }
+            }
+        }
+
         /// An ER-SU ACK rate byte: the ordinary rate, or the extended-range one. hal_he_set_ersu_ack_rate writes the same byte to all four RATE fields of ERSU_ACK_RATE, argument zero selecting 0x80 and nonzero 0xa0.
         ///
         /// SOURCE: BLOB_LIBPP_HAL_HE_INIT_SUFFIX, BLOB_LIBPP_HAL_BF_CONFIG.
@@ -384959,6 +385037,14 @@ pub mod wifi_mac {
                 oer_portable_bounded::bits::U32::<4>::field::<12>(self.0)
             }
 
+            /// The `STATUS` field as its declared value, if it is one.
+            #[inline]
+            pub const fn status_variant(self) -> Option<super::dictionaries::TxCompletionStatus> {
+                super::dictionaries::TxCompletionStatus::from_bits(
+                    oer_portable_bounded::bits::U32::<4>::field::<12>(self.0),
+                )
+            }
+
             /// Complete libpp[hal_mac_tx.o]::hal_mac_get_txq_complete copies PRIMARY bits 23:16 to result byte two. Complete libpp[lmac.o]::lmacProcessTxSuccess passes that byte into the descriptor ACK-SNR slot. Complete libpp[trc.o]::rcUpdateTxDone adds the pinned wDevCtrl byte 0x60 and narrows to a signed byte before libpp[trc.o]::rcUpdateAckSnr. This field is meaningful only for a successful completion.
             #[inline]
             pub const fn ack_snr_encoded(self) -> u8 {
@@ -385046,6 +385132,14 @@ pub mod wifi_mac {
             #[inline]
             pub const fn status(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<12>(self.0)
+            }
+
+            /// The `STATUS` field as its declared value, if it is one.
+            #[inline]
+            pub const fn status_variant(self) -> Option<super::dictionaries::TxCompletionStatus> {
+                super::dictionaries::TxCompletionStatus::from_bits(
+                    oer_portable_bounded::bits::U32::<4>::field::<12>(self.0),
+                )
             }
 
             /// Observed source use; the individual hardware meaning is unknown.

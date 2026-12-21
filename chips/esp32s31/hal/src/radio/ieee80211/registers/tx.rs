@@ -585,7 +585,7 @@ impl MacHtMcs {
 }
 
 pub use oer_chips_esp32s31_pac::wifi_mac::dictionaries::{
-    FecCoding, GuardInterval, HtChannelWidth,
+    FecCoding, GuardInterval, HtChannelWidth, TxCompletionStatus,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -897,9 +897,39 @@ impl MacTxFlow {
     }
 }
 
+/// A completion's top-level status as the queue's result word holds it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MacTxCompletionStatus {
+    /// A status the register model names.
+    Named(TxCompletionStatus),
+    /// A status the model does not name: 3 or above 5, which end in the
+    /// vendor's assertion (SOURCE: the dictionary's
+    /// `BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221`). The hardware must
+    /// not give it; the bits are kept for the diagnostic record.
+    Unnamed(U32<4>),
+}
+
+impl MacTxCompletionStatus {
+    /// The status the result word's bits name.
+    const fn observed(bits: U32<4>) -> Self {
+        match TxCompletionStatus::from_bits(bits) {
+            Some(status) => Self::Named(status),
+            None => Self::Unnamed(bits),
+        }
+    }
+
+    /// The bits the result word held.
+    pub const fn bits(self) -> U32<4> {
+        match self {
+            Self::Named(status) => status.bits(),
+            Self::Unnamed(bits) => bits,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacTxCompletionObservation {
-    status: u8,
+    status: MacTxCompletionStatus,
     detail: u8,
     /// This queue completed as part of a hardware Trigger-based transmit flow.
     ///
@@ -915,7 +945,7 @@ pub struct MacTxCompletionObservation {
 }
 
 impl MacTxCompletionObservation {
-    pub const fn status(self) -> u8 {
+    pub const fn status(self) -> MacTxCompletionStatus {
         self.status
     }
 
@@ -948,7 +978,7 @@ impl MacTxCompletionObservation {
 
     /// Construct a semantic completion supplied by a native hardware model.
     #[cfg(any(test, feature = "test-support"))]
-    pub const fn new_model(status: u8, detail: u8) -> Self {
+    pub const fn new_model(status: MacTxCompletionStatus, detail: u8) -> Self {
         Self {
             status,
             detail,
@@ -1965,10 +1995,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let alternate = completion.read_alternate(bank);
         let last_transmission = MacTxFlow::observed(last_tx_was_trigger_based);
         let (status, detail) = if matches!(last_transmission, MacTxFlow::TriggerBased) {
-            (alternate.status().to_u8(), alternate.detail())
+            (alternate.status(), alternate.detail())
         } else {
-            (primary.status().to_u8(), primary.detail())
+            (primary.status(), primary.detail())
         };
+        let status = MacTxCompletionStatus::observed(status);
         let common = &mut self.mac.wifi_mac_tx_common;
         let flow = MacTxFlow::observed(queue::queue_in_trigger_flow(common, queue));
         queue::acknowledge_completion(common, queue);

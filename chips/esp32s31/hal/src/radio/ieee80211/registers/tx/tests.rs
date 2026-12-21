@@ -233,7 +233,10 @@ fn a_completion_is_read_from_the_alternate_result_after_a_trigger_based_send() {
         .expect("every completion bit reads set");
     assert_eq!(completion.last_transmission(), MacTxFlow::TriggerBased);
     assert_eq!(completion.flow(), MacTxFlow::TriggerBased);
-    assert_eq!(completion.status(), 0xf);
+    assert_eq!(
+        completion.status(),
+        MacTxCompletionStatus::Unnamed(U32::constant::<0xf>())
+    );
     assert_eq!(completion.detail(), 0xff);
     assert_eq!(completion.trigger_based_packet_count(), 0x7f);
     assert_eq!(completion.secondary_trigger_based_packet_count(), 0x7f);
@@ -841,5 +844,25 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
             a2.ampdu_length_valid(),
             matches!(format, MacHeTxFormat::Ampdu)
         );
+    }
+}
+
+#[test]
+fn a_completion_status_is_a_model_name_or_the_bits_the_vendor_asserts_on() {
+    let named = [
+        (0, TxCompletionStatus::Success),
+        (1, TxCompletionStatus::RtsError),
+        (2, TxCompletionStatus::CtsTimeout),
+        (4, TxCompletionStatus::TxError),
+        (5, TxCompletionStatus::AckTimeout),
+    ];
+    for code in 0..16_u32 {
+        let bits = U32::<4>::new(code).expect("every code below 16 fits four bits");
+        let status = MacTxCompletionStatus::observed(bits);
+        match named.iter().find(|(value, _)| *value == code) {
+            Some((_, name)) => assert_eq!(status, MacTxCompletionStatus::Named(*name), "{code}"),
+            None => assert_eq!(status, MacTxCompletionStatus::Unnamed(bits), "{code}"),
+        }
+        assert_eq!(status.bits(), bits, "{code}");
     }
 }
