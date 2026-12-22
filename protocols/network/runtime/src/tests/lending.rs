@@ -152,7 +152,7 @@ fn a_slow_lending_socket_leaves_the_copying_socket_and_control_their_own() {
             // credit, and the copying socket's datagram still comes.
             arrive(&wire, LENDING, b"no credit");
             arrive(&wire, COPYING, b"copied");
-            let copied = copying.receive().await.unwrap();
+            let copied = super::datagram(copying.receive().await.unwrap());
             assert_eq!(copied.block.octets(), b"copied");
             copying.release(copied.block).unwrap();
             // Control traffic needs no credit either: the service resolves the
@@ -517,3 +517,28 @@ fn a_run_cancelled_after_a_return_keeps_what_it_took() {
 }
 
 mod diagnostics;
+
+/// Its third arrival, beside the lent and the copied.
+#[test]
+fn a_lending_socket_hears_that_nobody_has_the_port() {
+    with_local_network(|right| {
+        let (mut service, _copying, mut lending, wire, stop) = lending(right, 4, 1);
+        let clock = Box::leak(Box::new(VirtualClock::new()));
+        let mut drops = Drops::default();
+        let drive = async {
+            {
+                let mut state = wire.0.borrow_mut();
+                let word = super::undelivered::nobody(LENDING, super::peer());
+                state.incoming.push_back(word);
+                state.wake();
+            }
+            let Received::Undelivered(word) = lending.receive().await.unwrap() else {
+                panic!("nothing was received");
+            };
+            assert_eq!(word, super::undelivered::unreachable(super::peer()));
+            stop.try_send(()).ok().unwrap();
+        };
+        run_tasks(clock, service.run(clock, &mut drops), drive);
+        assert!(drops.0.is_empty());
+    });
+}

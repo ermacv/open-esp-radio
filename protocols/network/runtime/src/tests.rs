@@ -675,6 +675,16 @@ async fn fill<'n, B: 'n>(socket: &mut TestSocket<'n, B>, data: &[u8]) -> Block<'
 }
 
 /// Let the service run out of work.
+/// The datagram that arrived.
+pub(crate) fn datagram<B, const SIZE: usize>(
+    arrival: oer_protocols_network_core::Arrival<'_, B, SIZE>,
+) -> oer_protocols_network_core::Datagram<'_, B, SIZE> {
+    match arrival {
+        oer_protocols_network_core::Arrival::Datagram(datagram) => datagram,
+        oer_protocols_network_core::Arrival::Undelivered(word) => panic!("a word came: {word:?}"),
+    }
+}
+
 async fn settle() {
     for _ in 0..16 {
         yield_now().await;
@@ -756,7 +766,7 @@ fn a_received_datagram_reaches_the_socket_and_its_block_returns() {
                 wire.incoming.push_back(udp_frame(5000, b"in"));
                 wire.wake();
             }
-            let datagram = socket.receive().await.unwrap();
+            let datagram = datagram(socket.receive().await.unwrap());
             assert_eq!(datagram.block.octets(), b"in");
             assert_eq!(datagram.remote, peer());
             socket.release(datagram.block).ok().unwrap();
@@ -1800,7 +1810,7 @@ fn a_received_datagram_counts_toward_its_group() {
                 wire.incoming.push_back(udp_frame(5001, b"held"));
                 wire.wake();
             }
-            let datagram = second.receive().await.unwrap();
+            let datagram = datagram(second.receive().await.unwrap());
             assert!(pin!(second.reserve()).poll(cx).is_pending());
             settle().await;
             assert!(
@@ -2832,8 +2842,8 @@ fn a_datagram_is_taken_without_waiting_once_it_is_here() {
                 wire.wake();
             }
             let datagram = loop {
-                if let Some(datagram) = socket.try_receive() {
-                    break datagram;
+                if let Some(arrival) = socket.try_receive() {
+                    break datagram(arrival);
                 }
                 yield_now().await;
             };
@@ -3076,6 +3086,7 @@ mod rx_load;
 mod streams;
 mod turns;
 mod two_networks;
+mod undelivered;
 
 #[test]
 fn a_lease_ends_in_the_service_s_own_wait_and_the_watch_tells() {

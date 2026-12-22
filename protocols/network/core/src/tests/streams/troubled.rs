@@ -17,23 +17,23 @@ use crate::{
     Coalesce, ConnectionId, ConnectionOptions, Delivery, Ending, IcmpDrop, NetEvent, Progress,
 };
 
-const UNREACHABLE: u8 = 3;
-const QUENCH: u8 = 4;
-const EXCEEDED: u8 = 11;
-const PROBLEM: u8 = 12;
+pub(in crate::tests) const UNREACHABLE: u8 = 3;
+pub(in crate::tests) const QUENCH: u8 = 4;
+pub(in crate::tests) const EXCEEDED: u8 = 11;
+pub(in crate::tests) const PROBLEM: u8 = 12;
 
-/// A segment as somebody on the way quotes it.
+/// A packet of ours as somebody on the way quotes it.
 #[derive(Clone, Copy)]
-struct Quote {
-    source: [u8; 4],
-    destination: [u8; 4],
-    protocol: u8,
-    ports: (u16, u16),
-    sequence: u32,
+pub(in crate::tests) struct Quote {
+    pub(in crate::tests) source: [u8; 4],
+    pub(in crate::tests) destination: [u8; 4],
+    pub(in crate::tests) protocol: u8,
+    pub(in crate::tests) ports: (u16, u16),
+    pub(in crate::tests) sequence: u32,
 }
 
 /// An ICMP message about `quote`, with `rest` in its header.
-fn message(kind: u8, code: u8, rest: u16, quote: Quote) -> Vec<u8> {
+pub(in crate::tests) fn message(kind: u8, code: u8, rest: u16, quote: Quote) -> Vec<u8> {
     let mut message = std::vec![kind, code, 0, 0, 0, 0];
     message.extend(rest.to_be_bytes());
     message.extend([0x45, 0, 0x05, 0xDC, 0, 9, 0x40, 0, 63, quote.protocol, 0, 0]);

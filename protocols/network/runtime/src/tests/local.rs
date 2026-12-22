@@ -26,7 +26,7 @@ use oer_portable_time_virtual::VirtualClock;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_core::{
     Block, BlockPlace, Brand, Declined, Group, Interface, NetEvent, NetworkClaim, NetworkOwner,
-    Outcome, Payload, Remote, SendRefusal, WorkId, claim, with_local_network,
+    Outcome, Payload, Remote, SendRefusal, Undelivered, WorkId, claim, with_local_network,
 };
 use oer_protocols_network_port::{
     EthernetFrameView, FramePort, FrameSource, LinkSnapshot, LinkState, Unpublished,
@@ -72,6 +72,7 @@ enum Call {
     Refused(Tag, SendRefusal),
     Filled(Tag),
     Ended(Tag, Outcome),
+    Undelivered(Undelivered),
 }
 
 #[derive(Clone, Debug)]
@@ -249,6 +250,10 @@ impl Produce for Script {
         let ended = source.end.is_some_and(LocalEnd::is_ended);
         source.ended_after_end.push(ended);
         source.held.retain(|item| item.tag != work.tag);
+    }
+
+    fn undelivered(&mut self, word: Undelivered) {
+        self.0.borrow_mut().calls.push(Call::Undelivered(word));
     }
 
     fn register(&mut self, cx: &mut Context<'_>, interest: Interest) -> bool {
@@ -2366,5 +2371,38 @@ fn a_link_down_in_packet_turns_stops_the_frames_at_the_next_turn() {
             assert!(polls < 1000, "the frames go on once the link is up");
         }
         assert_eq!(script.filled(), 200, "each once");
+    });
+}
+
+/// The word names no work: that ended when the port took it.
+#[test]
+fn a_producer_hears_that_nobody_has_the_port() {
+    with_local_network(|right| {
+        let Bench {
+            mut service,
+            script,
+            line,
+            clock,
+            ..
+        } = direct(right);
+        let mut events = ();
+        let mut run = pin!(service.run(clock, &mut events));
+        let (count, waker) = counter();
+        let a = tag(0, 0);
+        script.push(a, broadcast(), 16);
+        settle(&mut run, &count, &waker);
+        let heard = script.calls().len();
+        assert_eq!(
+            script.calls().last(),
+            Some(&Call::Ended(a, Outcome::Accepted))
+        );
+        let word = super::undelivered::nobody(LOCAL_PORT, peer());
+        line.0.borrow_mut().incoming.push_back(word);
+        line.open(Room::Free);
+        settle(&mut run, &count, &waker);
+        assert_eq!(
+            script.calls_from(heard),
+            [Call::Undelivered(super::undelivered::unreachable(peer()))]
+        );
     });
 }

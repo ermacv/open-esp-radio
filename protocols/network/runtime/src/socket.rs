@@ -10,7 +10,7 @@ use core::task::Poll;
 use crate::boundary::{Bell, Queue, Receiver, Sender, put};
 use embassy_futures::select::{select, select3};
 use oer_portable_bounded::Index;
-use oer_protocols_network_core::{Block, Datagram, Outcome, Pool, Remote, SendRefusal};
+use oer_protocols_network_core::{Arrival, Block, Outcome, Pool, Remote, SendRefusal};
 
 pub(crate) use lent::{LateLoans, LentEnd, lending_lanes};
 pub use lent::{LendingLanes, LendingSocket, Lent, Received};
@@ -263,7 +263,7 @@ pub struct SocketLanes<
 > {
     requests: Queue<Request<'m, B, SIZE>, DEPTH>,
     answers: Queue<Answer<'a, 'm, B, SIZE, DEPTH>, ANSWERS>,
-    datagrams: Queue<Datagram<'m, B, SIZE>, RECEIVED>,
+    arrivals: Queue<Arrival<'m, B, SIZE>, RECEIVED>,
     /// A dropped socket's last message, used once.
     abandon: Queue<Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>, 1>,
     results: [Queue<Sent, 1>; CREDITS],
@@ -283,7 +283,7 @@ impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CRED
         Self {
             requests: Queue::empty(),
             answers: Queue::empty(),
-            datagrams: Queue::empty(),
+            arrivals: Queue::empty(),
             abandon: Queue::empty(),
             results: [const { Queue::empty() }; CREDITS],
             credits: None,
@@ -326,14 +326,14 @@ pub(crate) fn lanes<
     let SocketLanes {
         requests,
         answers,
-        datagrams,
+        arrivals,
         abandon,
         results,
         credits,
     } = storage;
     let (request_sender, request_receiver) = requests.split();
     let (answer_sender, answer_receiver) = answers.split();
-    let (datagram_sender, datagram_receiver) = datagrams.split();
+    let (arrival_sender, arrival_receiver) = arrivals.split();
     let (abandon_sender, abandon_receiver) = abandon.split();
     let credits = &*credits.insert(Credits::new(results));
     (
@@ -341,7 +341,7 @@ pub(crate) fn lanes<
             requests: request_sender,
             inbound: Some(Inbound {
                 answers: answer_receiver,
-                datagrams: datagram_receiver,
+                arrivals: arrival_receiver,
                 reserved: [const { None }; RESERVE_AHEAD],
                 stopped: None,
             }),
@@ -354,7 +354,7 @@ pub(crate) fn lanes<
         ServiceEnd {
             requests: request_receiver,
             answers: answer_sender,
-            datagrams: datagram_sender,
+            arrivals: arrival_sender,
             abandon: abandon_receiver,
             credits,
             ending: Ending(credits),
@@ -374,7 +374,7 @@ pub(crate) struct ServiceEnd<
 > {
     pub(crate) requests: Receiver<'a, Request<'m, B, SIZE>, DEPTH>,
     pub(crate) answers: Sender<'a, Answer<'a, 'm, B, SIZE, DEPTH>, ANSWERS>,
-    pub(crate) datagrams: Sender<'a, Datagram<'m, B, SIZE>, RECEIVED>,
+    pub(crate) arrivals: Sender<'a, Arrival<'m, B, SIZE>, RECEIVED>,
     pub(crate) abandon: Receiver<'a, Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>, 1>,
     pub(crate) credits: &'a Credits<'a, CREDITS>,
     pub(crate) ending: Ending<'a, CREDITS>,
@@ -439,7 +439,7 @@ impl Drop for Observer<'_> {
 /// message hands all this over, so every block keeps an owner.
 pub(crate) struct Inbound<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize> {
     answers: Receiver<'a, Answer<'a, 'm, B, SIZE, DEPTH>, ANSWERS>,
-    datagrams: Receiver<'a, Datagram<'m, B, SIZE>, RECEIVED>,
+    arrivals: Receiver<'a, Arrival<'m, B, SIZE>, RECEIVED>,
     reserved: [Option<Block<'m, B, SIZE>>; RESERVE_AHEAD],
     /// The request lane, after a stop.
     stopped: Option<Receiver<'a, Request<'m, B, SIZE>, DEPTH>>,
@@ -482,8 +482,10 @@ impl<'m, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize>
         if let Some(requests) = &self.stopped {
             drain_requests(requests, pool, |_| {});
         }
-        while let Some(datagram) = self.datagrams.try_receive() {
-            pool.give(datagram.block);
+        while let Some(arrival) = self.arrivals.try_receive() {
+            if let Arrival::Datagram(datagram) = arrival {
+                pool.give(datagram.block);
+            }
         }
     }
 }
@@ -830,25 +832,26 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
         })
     }
 
-    /// The next received datagram.
+    /// The next arrival: a datagram, or the word that one this socket sent did not
+    /// arrive.
     ///
     /// # Errors
     /// [`SocketClosed`], once all that arrived was read.
-    pub async fn receive(&mut self) -> Result<Datagram<'m, B, SIZE>, SocketClosed> {
+    pub async fn receive(&mut self) -> Result<Arrival<'m, B, SIZE>, SocketClosed> {
         loop {
             // In this order: nothing follows a close in the lane.
             self.take_answers();
             let Some(inbound) = &mut self.inbound else {
                 return Err(SocketClosed);
             };
-            if let Some(datagram) = inbound.datagrams.try_receive() {
-                return Ok(datagram);
+            if let Some(arrival) = inbound.arrivals.try_receive() {
+                return Ok(arrival);
             }
             if self.life == Life::Closed {
                 return Err(SocketClosed);
             }
             let _any = select3(
-                inbound.datagrams.ready(),
+                inbound.arrivals.ready(),
                 inbound.answers.ready(),
                 self.credits.ended(),
             )
@@ -856,10 +859,10 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
         }
     }
 
-    /// [`Self::receive`] without waiting: the next datagram if one is here.
-    pub fn try_receive(&mut self) -> Option<Datagram<'m, B, SIZE>> {
+    /// [`Self::receive`] without waiting: the next arrival if one is here.
+    pub fn try_receive(&mut self) -> Option<Arrival<'m, B, SIZE>> {
         self.take_answers();
-        self.inbound.as_mut()?.datagrams.try_receive()
+        self.inbound.as_mut()?.arrivals.try_receive()
     }
 
     /// Give a block back.
@@ -905,12 +908,12 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
         }
     }
 
-    /// Datagrams in the lane.
+    /// Arrivals in the lane.
     #[cfg(test)]
     pub(crate) fn received(&self) -> usize {
         self.inbound
             .as_ref()
-            .map_or(0, |lanes| lanes.datagrams.len())
+            .map_or(0, |lanes| lanes.arrivals.len())
     }
 
     /// After a stop, the next block its lanes hold, one call each: a
@@ -928,8 +931,12 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
                 return Some(block);
             }
         }
-        let datagram = inbound.datagrams.try_receive()?;
-        Some(datagram.block)
+        while let Some(arrival) = inbound.arrivals.try_receive() {
+            if let Arrival::Datagram(datagram) = arrival {
+                return Some(datagram.block);
+            }
+        }
+        None
     }
 }
 

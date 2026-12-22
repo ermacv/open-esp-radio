@@ -38,9 +38,9 @@ oer-protocols-network-runtime = { path = "../../runtime" }
 # The test-only link publisher, for a network side composed without a lifecycle.
 oer-protocols-ieee80211-runtime = { path = "../../../ieee80211/runtime" }
 oer-protocols-radio-port = { path = "../../../radio/port" }
-# Another reading of RFC 9293, the peer of our TCP's tests: no product package
+# Another reading of the same RFCs, the peer of our TCP's and datagrams' tests: no product package
 # asks it, which a layer test holds.
-smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ethernet", "proto-ipv4", "socket-tcp"] }
+smoltcp = { version = "=0.14.0", default-features = false, features = ["medium-ethernet", "proto-ipv4", "socket-tcp", "socket-udp"] }
 oer-protocols-radio-regulatory = { path = "../../../radio/regulatory", features = ["test-support"] }
 
 [lints]

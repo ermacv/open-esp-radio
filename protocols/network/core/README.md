@@ -565,6 +565,29 @@ a lease without end. Everything
 else (broadcast echoes, other types, malformed, too long, over a bound) is
 counted (`NetEvent::Icmp`) and never answered.
 
+### A word about a datagram
+
+A host or a router may say by ICMP that a datagram of ours did not arrive. The socket that
+sent it hears so (RFC 1122, 4.1.3.3): `receive` gives an `Arrival`, a datagram or an
+`Undelivered`, which names where it was sent and one of three words.
+
+| The message | The word |
+|---|---|
+| Destination Unreachable, port (3) or protocol (2) | `PortUnreachable` |
+| fragmentation needed (4) | `TooLarge`, the most data the way takes: the MTU less 28 octets, never below 40. A router that names none means 576 (RFC 1191, 3 and 5). `Unreachable` if the datagram was no larger |
+| any other of these, Time Exceeded, Parameter Problem | `Unreachable`: lost on the way, and no proof that the next will be |
+| Source Quench | none (RFC 6633, 5) |
+
+It is the socket's if the message quotes a datagram from our address and the socket's port,
+to one host. Every other is `IcmpDrop::Stray`. That is all that is checked: the core
+keeps no list of what it sent, so a word is a hint. The core changes nothing by it, and the
+application compares it with whom it asked (RFC 8085, 5.2). A way that drops ICMP says nothing.
+
+A word waits in the socket's receive queue and takes no block. It is laid only where another
+place stays free beside it, or into an empty queue, so the last place is a datagram's; one that
+finds none is counted (`NetEvent::ReceiveFull`). One equal to a word that waits is not laid
+twice. A local producer's socket has no receiver: its word is asked for (`next_undelivered`).
+
 A brand is made by its scope, `with_local_network`, which gives the one right to
 claim it (`NetworkClaim`, neither `Copy` nor `Clone`). `claim` takes that right and
 cannot refuse: it gives one pool and the right to one core, and `claim_with_tcp` one

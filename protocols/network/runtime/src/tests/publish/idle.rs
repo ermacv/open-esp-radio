@@ -85,7 +85,7 @@ fn a_turn_with_nothing_ready_walks_nothing_and_work_after_it_goes() {
                 wire.ended.push_back(1);
                 wire.wake();
             }
-            let datagram = a.receive().await.unwrap();
+            let datagram = super::super::datagram(a.receive().await.unwrap());
             assert_eq!(datagram.block.octets(), b"in");
             a.release(datagram.block).ok().unwrap();
             settle().await;

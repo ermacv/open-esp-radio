@@ -53,6 +53,11 @@ place once, as before. A producer's works are kept and matched in the same way.
 atomic, and an end that would leave the executor does not build. So nobody meets another
 half way through a step, and no call is refused for that.
 
+`Socket::receive` gives an `Arrival`: a datagram, or the word that one this socket sent did not
+arrive (`Undelivered`; what it says and what it does not prove is in the core's README). It
+comes after its command ended `Accepted`, which says that the port took the frame. A
+`LendingSocket` gives it as `Received::Undelivered`, and a producer hears `Produce::undelivered`.
+
 A block comes from the service, which takes a turn. `reserve_ahead` lets a socket hold
 up to `RESERVE_AHEAD` ready, so a sender runs a batch on one turn. A socket asks for
 what it lacks in one request, of at most `RESERVE_AHEAD` blocks. Taking a block

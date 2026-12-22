@@ -33,8 +33,8 @@ pub enum IcmpDrop {
     /// answer, a Source Quench is dropped (RFC 9293, 3.9.2.2, MUST-55), and RFC
     /// 1122, 3.2.2 has the rest discarded.
     Other,
-    /// A word of a packet that is not under way: of no connection, of a segment
-    /// that was acknowledged, or a guess (RFC 5927, 4.1).
+    /// A word of a packet that no socket sent, or of a segment that is not under
+    /// way: of no connection, acknowledged, or a guess (RFC 5927, 4.1).
     Stray,
     /// The data does not fit a block.
     TooLong,

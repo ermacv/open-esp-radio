@@ -69,6 +69,21 @@ impl UdpHeader {
         ))
     }
 
+    /// The header at the front of `quoted`, whose data may be missing: an ICMP
+    /// message quotes eight octets of a payload at least (RFC 792). `None` if
+    /// the header is cut.
+    #[must_use]
+    pub fn parse_quoted(quoted: &[u8]) -> Option<Self> {
+        let mut reader = Reader::new(quoted);
+        let ports = reader.read().ok()?;
+        let numbers = UdpNumbers::from_bytes(reader.read().ok()?);
+        Some(Self {
+            ports: Ports::from_bytes(ports),
+            length: numbers.length(),
+            checksum: numbers.checksum(),
+        })
+    }
+
     /// The header's octets.
     pub const fn to_bytes(&self) -> [u8; UDP_HEADER_LEN] {
         let [source_high, source_low, destination_high, destination_low] = self.ports.to_bytes();

@@ -15,7 +15,9 @@ use core::task::Context;
 
 use crate::boundary::{Bell, Queue, Receiver, Sender};
 use embassy_futures::select::select4;
-use oer_protocols_network_core::{Datagram, GROUPS, LentDatagram, Loan, Loans, Remote};
+use oer_protocols_network_core::{
+    Arrival, Datagram, GROUPS, LentDatagram, Loan, Loans, Remote, Undelivered,
+};
 use oer_protocols_network_port::{EthernetFrame, FrameLengthError};
 
 use super::{Socket, SocketClosed, SocketLanes, lanes};
@@ -76,6 +78,8 @@ pub enum Received<'a, 'm, B, const SIZE: usize, H> {
     Copied(Datagram<'m, B, SIZE>),
     /// A datagram in the port's own buffer.
     Lent(Lent<'a, H>),
+    /// A datagram this socket sent did not arrive.
+    Undelivered(Undelivered),
 }
 
 /// The storage of a lending socket: its lanes, and the lane of its loans.
@@ -301,7 +305,8 @@ impl<
         &mut self.socket
     }
 
-    /// The next received datagram, lent or copied.
+    /// The next arrival: a datagram, lent or copied, or the word that one this
+    /// socket sent did not arrive.
     ///
     /// # Errors
     /// [`SocketClosed`], once all that arrived was read.
@@ -320,7 +325,7 @@ impl<
             };
             let _any = select4(
                 self.lent.ready(),
-                inbound.datagrams.ready(),
+                inbound.arrivals.ready(),
                 inbound.answers.ready(),
                 self.socket.credits.ended(),
             )
@@ -328,7 +333,7 @@ impl<
         }
     }
 
-    /// [`Self::receive`] without waiting: the next datagram if one is here.
+    /// [`Self::receive`] without waiting: the next arrival if one is here.
     pub fn try_receive(&mut self) -> Option<Received<'a, 'm, B, SIZE, H>> {
         self.socket.take_answers();
         self.take()
@@ -341,11 +346,14 @@ impl<
             .socket
             .inbound
             .as_ref()
-            .map(|inbound| &inbound.datagrams);
+            .map(|inbound| &inbound.arrivals);
         let copied = || {
             copies
                 .and_then(|lane| lane.try_receive())
-                .map(Received::Copied)
+                .map(|arrival| match arrival {
+                    Arrival::Datagram(datagram) => Received::Copied(datagram),
+                    Arrival::Undelivered(word) => Received::Undelivered(word),
+                })
         };
         let loaned = || lent.try_receive().map(Received::Lent);
         let received = if self.copy_next {
@@ -367,7 +375,7 @@ mod tests {
 
     use oer_protocols_ieee802_wire::{EtherType, Eui48};
     use oer_protocols_network_core::{
-        BlockPlace, Brand, Datagram, NetworkClaim, Pool, Remote, claim, with_local_network,
+        Arrival, BlockPlace, Brand, Datagram, NetworkClaim, Pool, Remote, claim, with_local_network,
     };
     use oer_protocols_network_port::{EthernetFrame, EthernetFrameView, FrameLengthError};
     use oer_protocols_network_wire::address::Ipv4Address;
@@ -426,11 +434,11 @@ mod tests {
         block.fill(b"copy").unwrap();
         assert!(
             ends.end
-                .datagrams
-                .try_send(Datagram {
+                .arrivals
+                .try_send(Arrival::Datagram(Datagram {
                     remote: PEER,
                     block,
-                })
+                }))
                 .is_ok()
         );
         for n in 0..LANE {
@@ -498,7 +506,7 @@ mod tests {
             };
             assert_eq!(copy.block.octets(), b"copy");
             // A second copy waits behind one loan only.
-            assert!(ends.end.datagrams.try_send(copy).is_ok());
+            assert!(ends.end.arrivals.try_send(Arrival::Datagram(copy)).is_ok());
             assert!(matches!(ends.socket.try_receive(), Some(Received::Lent(_))));
             assert!(matches!(
                 ends.socket.try_receive(),
