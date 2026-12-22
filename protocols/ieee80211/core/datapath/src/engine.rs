@@ -37,7 +37,8 @@
 //! - the gate's, the contract's own ([`GateNow`]), lent with the port
 //!   inside [`FlowingData::gate`], which makes the intake's pass after it;
 //!   its closing ends in the port ([`Told::gate_closed`]);
-//! - [`KeyPlace`]: [`IdleKey::change`], [`IdleKey::remove`]. A key, a receive agreement and
+//! - [`KeyPlace`]: [`EmptyKey::install`], [`InstalledKey::remove`]: a key goes
+//!   into an empty place alone. A key, a receive agreement and
 //!   the receive rule are written through the port at once, in the
 //!   engine's step; a key only while nothing protected is on the air,
 //!   which the engine waits for itself: its intake stands until the write
@@ -69,12 +70,10 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 
 use oer_portable_events::{EventSink, report};
 use oer_portable_time::{Duration, Instant};
-#[cfg(test)]
-use oer_protocols_ieee80211_contracts_port::KeyIs;
 use oer_protocols_ieee80211_contracts_port::{
     AccessPoint as AccessPointRole, AgreementSlot, BackoffSource, ByCategory, Contention, GateIs,
     GateNow, GroupPlace, GroupSlot, HardwareIs, Ieee80211Capabilities, InterfaceLayout,
-    InterfaceRights, InterfaceRole, Joins, KeyNow, KeyPlace as PortKeyPlace, LinkCommands,
+    InterfaceRights, InterfaceRole, Joins, KeyIs, KeyNow, KeyPlace as PortKeyPlace, LinkCommands,
     MpduLength, PLACES, PairwiseSlot, PortRate, PortSink, Ppdu, Publish, Published, RadioLayout,
     ReceiveOff, Received, RemainingLifetime, RetryPlan, RulePlace, RxHeader, RxMetadata, Signal,
     Station as StationRole, Stopped, SupportedEdca, TbttEvent, TransmitGate, TxFacts, TxResponse,
@@ -85,13 +84,20 @@ use oer_protocols_ieee80211_core_installation::Rest;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     RX_BLOCK_ACK_WINDOW, ReplyPlace, RxAgreements, RxBlockAckStorage, RxBlockAckTypes,
 };
+#[cfg(test)]
+use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayLane;
+use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
+use oer_protocols_ieee80211_core_upper_mac::duplicate::RxDuplicateFilter;
 use oer_protocols_ieee80211_wire::address::Bssid;
 use oer_protocols_ieee80211_wire::block_ack::frame::{ADDBA_ACTION_BODY_LEN, BlockAckAction};
+use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::data::{
     DataInterfaceRole, LLC_SNAP_HEADER_LEN, MsduHeader, PeerQos, plan_data_encapsulation,
 };
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, MacHeader, QosAckPolicy};
 use oer_protocols_ieee80211_wire::he::BssColor;
+#[cfg(test)]
+use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::{LinkProtection, Spp};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -449,12 +455,23 @@ impl<K, const PEERS: usize> ApPlaces<K, PEERS> {
     }
 }
 
-/// The station's pairwise key: the contract's place, which holds the
-/// link's transmit key of packet numbers `T` exactly while the port's key
-/// is installed, and the write that waits for the air.
+/// The station's pairwise key: the contract's place, which holds what the
+/// engine keeps of the key exactly while the port's key is installed, and
+/// the write that waits for the air.
 pub struct StationKey<'id, T> {
-    place: PortKeyPlace<'id, StationRole, T>,
+    place: PortKeyPlace<'id, StationRole, LinkKey<T>>,
     write: KeyWrite<T>,
+}
+
+/// What the engine keeps of an installed pairwise key, in the key's place:
+/// it begins and ends with the installation, so a frame is counted against
+/// no key but the one installed.
+struct LinkKey<T> {
+    /// The link's transmit key of packet numbers `T`.
+    transmit: T,
+    /// The highest packet number taken as received, a lane a TID (IEEE Std
+    /// 802.11-2020, 12.5.3.4.4).
+    receive: CcmpRxReplayState,
 }
 
 /// The key write the station's key waits for: the engine's own wait for
@@ -463,9 +480,8 @@ pub struct StationKey<'id, T> {
 enum KeyWrite<T> {
     /// Nothing waits.
     Quiet,
-    /// This key is installed once the air is quiet: the installed key's
-    /// removal first, then its installation.
-    Change(KeyChange<T>),
+    /// This key is installed once the air is quiet, into the empty place.
+    Install(NewKey<T>),
     /// The installed key is removed once the air is quiet.
     Removal,
 }
@@ -475,7 +491,7 @@ enum KeyAir<'a, T> {
     /// No write waits: the intake goes, protected with the link's transmit
     /// key while the port's key is installed.
     Quiet(Option<&'a mut T>),
-    /// A change or a removal waits for the air: nothing goes.
+    /// An installation or a removal waits for the air: nothing goes.
     Waits,
 }
 
@@ -497,7 +513,7 @@ impl<const PEERS: usize> keys_sealed::Sealed for ApKeys<'_, PEERS> {}
 pub enum KeyWriteIs {
     /// No write waits.
     Quiet,
-    /// A change or a removal waits for the air.
+    /// An installation or a removal waits for the air.
     Waits,
 }
 
@@ -519,32 +535,44 @@ pub trait KeyPlaces<'id>: keys_sealed::Sealed {
 
     /// The places, as the search that merges equal states names them.
     #[cfg(test)]
-    fn describe(&self) -> &'static str;
+    fn describe(&self) -> std::string::String;
 }
 
 impl<'id, T> KeyPlaces<'id> for StationKey<'id, T> {
     fn write_is(&self) -> KeyWriteIs {
         match self.write {
             KeyWrite::Quiet => KeyWriteIs::Quiet,
-            KeyWrite::Change(_) | KeyWrite::Removal => KeyWriteIs::Waits,
+            KeyWrite::Install(_) | KeyWrite::Removal => KeyWriteIs::Waits,
         }
     }
 
     fn rest(&mut self, stopped: &Stopped<'id>) {
         self.write = KeyWrite::Quiet;
-        self.place.rest(stopped, |_transmit| {});
+        self.place.rest(stopped, |_key| {});
     }
 
     #[cfg(test)]
-    fn describe(&self) -> &'static str {
-        match (&self.write, self.place.is()) {
-            (KeyWrite::Quiet, KeyIs::Empty) => "empty",
-            (KeyWrite::Quiet, KeyIs::Installed) => "installed",
-            (KeyWrite::Change(_), KeyIs::Empty) => "empty, installing",
-            (KeyWrite::Change(_), KeyIs::Installed) => "installed, changing",
-            (KeyWrite::Removal, KeyIs::Empty) => "empty, removing",
-            (KeyWrite::Removal, KeyIs::Installed) => "installed, removing",
+    fn describe(&self) -> std::string::String {
+        let write = match &self.write {
+            KeyWrite::Quiet => "quiet",
+            KeyWrite::Install(_) => "installing",
+            KeyWrite::Removal => "removing",
+        };
+        let mut name = std::format!("{write} {:?}", self.place.is());
+        // The lanes that took a number: the rest are as they began.
+        if let Some(key) = self.place.live() {
+            for lane in (0..16)
+                .filter_map(Tid::new)
+                .map(CcmpReplayLane::Tid)
+                .chain([CcmpReplayLane::NonQos])
+            {
+                let highest = key.receive.highest(lane);
+                if highest != CcmpPacketNumber::ZERO {
+                    name.push_str(&std::format!(" {lane:?}:{}", highest.value()));
+                }
+            }
         }
+        name
     }
 }
 
@@ -562,17 +590,24 @@ impl<'id, T> StationKey<'id, T> {
     fn write<P: LinkCommands<'id>>(&mut self, port: &mut P) -> Option<KeyEnd> {
         match core::mem::replace(&mut self.write, KeyWrite::Quiet) {
             KeyWrite::Quiet => None,
-            KeyWrite::Change(KeyChange {
+            KeyWrite::Install(NewKey {
                 peer,
                 key,
                 spp,
                 transmit,
             }) => {
-                let empty = match self.place.now() {
-                    KeyNow::Installed(live) => live.remove(port, |_old| {}),
-                    KeyNow::Empty(empty) => empty,
+                // An installation is asked of an empty place's view alone,
+                // and nothing is written while it waits: the place is empty.
+                let KeyNow::Empty(empty) = self.place.now() else {
+                    return None;
                 };
-                empty.install(port, peer, &key, spp, transmit);
+                // A new key was used for nothing yet: every lane begins at
+                // zero, the number no frame carries.
+                let live = LinkKey {
+                    transmit,
+                    receive: CcmpRxReplayState::new(CcmpPacketNumber::ZERO),
+                };
+                empty.install(port, peer, &key, spp, live);
                 Some(KeyEnd::Installed)
             }
             KeyWrite::Removal => {
@@ -591,9 +626,16 @@ impl<'id, T> StationKey<'id, T> {
     /// port's key is installed, or a write waits, which stops the intake.
     fn air(&mut self) -> KeyAir<'_, T> {
         match self.write {
-            KeyWrite::Quiet => KeyAir::Quiet(self.place.live_mut()),
-            KeyWrite::Change(_) | KeyWrite::Removal => KeyAir::Waits,
+            KeyWrite::Quiet => KeyAir::Quiet(self.place.live_mut().map(|key| &mut key.transmit)),
+            KeyWrite::Install(_) | KeyWrite::Removal => KeyAir::Waits,
         }
+    }
+
+    /// The installed key's receive frontiers; none without a key. A write
+    /// that waits changes nothing of them: the key is installed until it is
+    /// written.
+    fn received(&mut self) -> Option<&mut CcmpRxReplayState> {
+        self.place.live_mut().map(|key| &mut key.receive)
     }
 }
 
@@ -606,15 +648,15 @@ impl<'id, const PEERS: usize> KeyPlaces<'id> for ApKeys<'id, PEERS> {
     fn rest(&mut self, _stopped: &Stopped<'id>) {}
 
     #[cfg(test)]
-    fn describe(&self) -> &'static str {
-        "idle"
+    fn describe(&self) -> std::string::String {
+        "idle".into()
     }
 }
 
 /// A key the controller installs: the port's entry (its peer, the key and
 /// the association's SPP A-MSDU decision) and the link's transmit key of
 /// packet numbers.
-pub struct KeyChange<T> {
+pub struct NewKey<T> {
     pub peer: IndividualAddress,
     pub key: Ccmp128Key,
     pub spp: Spp,
@@ -760,6 +802,9 @@ struct Linked<E> {
     link: E,
     carrying: Carrying,
     hold: Hold,
+    /// The last frame accepted from the peer in each of its sequence
+    /// spaces: a link's, so a new link remembers nothing of the last.
+    accepted: RxDuplicateFilter,
 }
 
 /// One entry of the peer table.
@@ -831,9 +876,10 @@ pub struct Engine<
 > {
     /// The MSDUs a section takes at most.
     budget: u8,
-    /// The links made: a link's generation, which its receive agreements
-    /// belong to.
-    links: u8,
+    /// The links made and the keys removed: what receive agreements belong
+    /// to. A key's removal ends them as a link's end does, since what they
+    /// retain was received under it.
+    receiving: u8,
     /// The places, built once.
     places: Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, WINDOW>,
     data: Data,
@@ -1039,7 +1085,7 @@ impl<
     ) -> &'s mut Self {
         slot.write(Self {
             budget: if budget == 0 { 1 } else { budget },
-            links: 0,
+            receiving: 0,
             places,
             data: Data::Stopped,
             entries: [const { Entry::Free }; PEERS],
@@ -1171,8 +1217,8 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        self.advance_places(turn);
-        self.intake(turn)
+        let places = self.advance_places(turn);
+        earliest(places, self.intake(turn))
     }
 
     /// The port's transmit facts: each chain's end, then
@@ -1190,8 +1236,8 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         self.ended(Seal(()), facts, tbtt, turn);
-        self.advance_places(turn);
-        self.intake(turn)
+        let places = self.advance_places(turn);
+        earliest(places, self.intake(turn))
     }
 
     /// The ring has units: one receive round.
@@ -1207,8 +1253,7 @@ where
     ) -> Rest {
         let rest = self.receive_flowing(turn);
         // A wait the round ended (the air quiet for a key) advances.
-        self.advance_places(turn);
-        rest
+        earliest(rest, self.advance_places(turn))
     }
 
     /// The network gave lent units back: one receive round, which takes
@@ -1225,8 +1270,7 @@ where
     ) -> Rest {
         let rest = self.receive_flowing(turn);
         // A wait the round ended (the air quiet for a key) advances.
-        self.advance_places(turn);
-        rest
+        earliest(rest, self.advance_places(turn))
     }
 
     /// A receive wake's instant: the pressure episode's bound or the ring's
@@ -1243,8 +1287,7 @@ where
     ) -> Rest {
         let rest = self.receive_flowing(turn);
         // A wait the round ended (the air quiet for a key) advances.
-        self.advance_places(turn);
-        rest
+        earliest(rest, self.advance_places(turn))
     }
 
     /// End `peer`'s link: its queued MSDUs go home, its entry is free.
@@ -1276,12 +1319,13 @@ where
         link: EntryOf<P, F, T>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        self.links = self.links.wrapping_add(1);
+        self.receiving = self.receiving.wrapping_add(1);
         self.link_form(Seal(()), peer);
         *peer.slot(&mut self.entries) = Entry::Linked(Linked {
             link,
             carrying: Carrying::Carrying,
             hold: Hold::Nothing,
+            accepted: RxDuplicateFilter::new(),
         });
         // The peer's accounts start anew: what was on the air when its last
         // link ended charged them after the unlink.
@@ -1341,7 +1385,9 @@ where
     }
 
     /// The places' waits: the gate's closing polled, the key that waits
-    /// written once the air is quiet, what ended told.
+    /// written once the air is quiet, what ended told. A removed key's round
+    /// gives back what the reorder retained under it, before its end is
+    /// told: what the round leaves is answered.
     fn advance_places<
         N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -1351,7 +1397,7 @@ where
     >(
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) {
+    ) -> Rest {
         if let Some(running) = self.running_mut()
             && let GateNow::Closing(closing) = running.gate.now()
             && closing
@@ -1364,9 +1410,18 @@ where
             // What the port holds unpublished was written under the old
             // key: it is withdrawn, its numbers back.
             self.keyed(Seal(()), turn.port, turn.events);
+            let rest = match end {
+                KeyEnd::Removed => {
+                    self.receiving = self.receiving.wrapping_add(1);
+                    self.receive_flowing(turn)
+                }
+                KeyEnd::Installed => Rest::Wake(None),
+            };
             turn.told.key_ended(end);
             self.queues.unblock();
+            return rest;
         }
+        Rest::Wake(None)
     }
 
     /// The intake: drain, fill, publish, again while it moved something,
@@ -1520,18 +1575,23 @@ impl<
 
 /// What the station's key place is now.
 pub enum KeyPlace<'a, E> {
-    /// No write waits: a key may be installed.
-    Idle(IdleKey<'a, E>),
-    /// A key's write (a change or a removal) waits for the air; it ends in
-    /// [`Told::key_ended`].
-    Changing(ChangingKey<'a, E>),
+    /// Empty, and no write waits: a key may be installed.
+    Empty(EmptyKey<'a, E>),
+    /// A key is installed, and no write waits: it may be removed.
+    Installed(InstalledKey<'a, E>),
+    /// A key's write (its installation or its removal) waits for the air;
+    /// it ends in [`Told::key_ended`].
+    Writing(WritingKey<'a, E>),
 }
 
-/// The idle key place's handle.
-pub struct IdleKey<'a, E>(&'a mut E);
+/// The empty key place's handle.
+pub struct EmptyKey<'a, E>(&'a mut E);
 
-/// A changing key's handle: it offers no transition.
-pub struct ChangingKey<'a, E>(PhantomData<&'a mut E>);
+/// The handle of the place of an installed key.
+pub struct InstalledKey<'a, E>(&'a mut E);
+
+/// The handle of a key's place whose write waits: it offers no transition.
+pub struct WritingKey<'a, E>(PhantomData<&'a mut E>);
 
 impl<
     'a,
@@ -1677,8 +1737,8 @@ where
         // The link's receive agreements end: what the reorder retains goes
         // back, and their ends begin.
         let received = engine.receive_flowing(turn);
-        engine.advance_places(turn);
-        earliest(received, engine.intake(turn))
+        let places = engine.advance_places(turn);
+        earliest(earliest(received, places), engine.intake(turn))
     }
 
     /// Change the linked entry, then run a receive round (a hold or its
@@ -1702,8 +1762,8 @@ where
         }
         self.engine.queues.unblock();
         let received = self.engine.receive_flowing(turn);
-        self.engine.advance_places(turn);
-        earliest(received, self.engine.intake(turn))
+        let places = self.engine.advance_places(turn);
+        earliest(earliest(received, places), self.engine.intake(turn))
     }
 
     /// Hold the link's data.
@@ -2154,11 +2214,11 @@ where
     /// The key's place.
     pub fn key(&mut self) -> KeyPlace<'_, station!()> {
         let engine = &mut *self.engine;
-        match engine.running_mut() {
-            Some(running) if running.keys.write_is() == KeyWriteIs::Waits => {
-                KeyPlace::Changing(ChangingKey(PhantomData))
-            }
-            _ => KeyPlace::Idle(IdleKey(engine)),
+        let keys = &engine.places.keys;
+        match (keys.write_is(), keys.place.is()) {
+            (KeyWriteIs::Waits, _) => KeyPlace::Writing(WritingKey(PhantomData)),
+            (KeyWriteIs::Quiet, KeyIs::Empty) => KeyPlace::Empty(EmptyKey(engine)),
+            (KeyWriteIs::Quiet, KeyIs::Installed) => KeyPlace::Installed(InstalledKey(engine)),
         }
     }
 
@@ -2186,19 +2246,25 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> IdleKey<'a, station!()>
+> EmptyKey<'a, station!()>
 where
     P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    /// Install `change` as the link's key: the intake stands, and once
-    /// nothing protected is on the air the installed key is removed, when
-    /// there is one, and `change` installed at once; then what the arenas
-    /// hold unpublished goes home and the key is the link's
-    /// ([`Told::key_ended`]).
-    pub fn change<
+    /// Install `key` as the link's: the intake stands, and once nothing is
+    /// on the air it is written; then what the arenas hold unpublished goes
+    /// home and the key is the link's ([`Told::key_ended`]).
+    ///
+    /// Its frames are counted from the first. A frame says nothing of the
+    /// installation it was decrypted under, so the caller keeps an order:
+    /// the last key's removal ended ([`KeyEnd::Removed`]) before the
+    /// handshake that made `key` began. The ring gives its frames in the
+    /// order they came, so whatever was decrypted under the last key was
+    /// read before the handshake's own. No role renews a pairwise key
+    /// inside a link.
+    pub fn install<
         N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
@@ -2206,24 +2272,45 @@ where
         D: BackoffSource,
     >(
         self,
-        change: KeyChange<T>,
+        key: NewKey<T>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let engine = self.0;
-        // The handle is an idle place's: the change waits for the air, and
-        // is written at once when it is quiet.
+        // The handle is an empty place's: the installation waits for the
+        // air, and is written at once when it is quiet.
         if let Some(running) = engine.running_mut() {
-            running.keys.write = KeyWrite::Change(change);
+            running.keys.write = KeyWrite::Install(key);
         }
-        engine.advance_places(turn);
-        engine.intake(turn)
+        let places = engine.advance_places(turn);
+        earliest(places, engine.intake(turn))
     }
+}
 
+impl<
+    'a,
+    'id,
+    P: EnginePort<'id, 1, BYTES, FRAMES>,
+    T: TxKey,
+    const POOL: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const WINDOW: usize,
+> InstalledKey<'a, station!()>
+where
+    P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>,
+    P::Ack: Copy,
+    P::BlockAck: Copy,
+    P::Denial: Copy,
+{
     /// Remove the link's key: the intake stands, and once nothing protected
-    /// is on the air the installed key is removed, when there is one; then
-    /// what the arenas hold unpublished goes home and the slot is empty
+    /// is on the air the key is removed; then what the arenas hold
+    /// unpublished goes home, the link's receive agreements end, what they
+    /// retained goes back undelivered, and the slot is empty
     /// ([`Told::key_ended`] with [`KeyEnd::Removed`]). Protected data finds
-    /// no key from then on and is refused, never sent open.
+    /// no key from then on and is refused, sent or received.
     pub fn remove<
         N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -2238,8 +2325,8 @@ where
         if let Some(running) = engine.running_mut() {
             running.keys.write = KeyWrite::Removal;
         }
-        engine.advance_places(turn);
-        engine.intake(turn)
+        let places = engine.advance_places(turn);
+        earliest(places, engine.intake(turn))
     }
 }
 
@@ -2335,8 +2422,7 @@ where
     ) -> Rest {
         let rest = self.engine.station_round(Flow::Flowing, Some(action), turn);
         // A wait the round ended (the air quiet for a key) advances.
-        self.engine.advance_places(turn);
-        rest
+        earliest(rest, self.engine.advance_places(turn))
     }
 
     /// The TID's transmit agreement ended.
@@ -2439,6 +2525,7 @@ where
             form: StationPlaces { plane, .. },
             receive,
             agreements,
+            keys,
             ..
         } = &mut self.places;
         // The access point's frames to the station or to a group, while it
@@ -2452,9 +2539,9 @@ where
                 link.management,
             )
         });
-        let carrying = match &self.entries {
-            [Entry::Linked(linked)] => Some(linked.carrying),
-            [Entry::Free] => None,
+        let (carrying, accepted) = match &mut self.entries {
+            [Entry::Linked(linked)] => (Some(linked.carrying), Some(&mut linked.accepted)),
+            [Entry::Free] => (None, None),
         };
         // A QoS link admits receive agreements; without a link, or a BSSID
         // that is no individual address, the agreements end.
@@ -2467,7 +2554,26 @@ where
                 Some((.., PeerQos::Qos, _)) => RxAgreements::Admitted,
                 _ => RxAgreements::Declined,
             },
-            link: carrying.and(bssid).map(|_| self.links),
+            link: carrying.and(bssid).map(|_| self.receiving),
+        };
+        let senders = match (link, carrying, accepted) {
+            (Some((bssid, own, protection, _, management)), Some(carrying), Some(accepted)) => {
+                Some(FromAccessPoint {
+                    bssid,
+                    peer: RxPeer {
+                        peer: ACCESS_POINT,
+                        own,
+                        protection,
+                        management,
+                        carrying,
+                    },
+                    checks: Checks {
+                        key: keys.received(),
+                        accepted,
+                    },
+                })
+            }
+            _ => None,
         };
         receive.round(
             turn.port,
@@ -2477,20 +2583,70 @@ where
             Links {
                 flow,
                 verified,
-                peer_of: |header: &RxHeader| {
-                    let (bssid, own, protection, _, management) = link?;
-                    let to_us =
-                        header.receiver == own || IndividualAddress::new(header.receiver).is_none();
-                    (header.transmitter == bssid && to_us).then_some(RxPeer {
-                        peer: ACCESS_POINT,
-                        protection,
-                        management,
-                        carrying: carrying?,
-                    })
-                },
+                senders,
                 reorder: Reordering::Station(reorder),
             },
         )
+    }
+}
+
+/// The one sender a linked station hears, its access point: its frames to
+/// the station or to a group.
+struct FromAccessPoint<'a> {
+    bssid: Eui48,
+    peer: RxPeer<1>,
+    checks: Checks<'a>,
+}
+
+impl Senders<1> for Option<FromAccessPoint<'_>> {
+    fn of(&self, header: &RxHeader) -> Option<RxPeer<1>> {
+        let from = self.as_ref()?;
+        let to_us =
+            header.receiver == from.peer.own || IndividualAddress::new(header.receiver).is_none();
+        (header.transmitter == from.bssid && to_us).then_some(from.peer)
+    }
+
+    fn checks(&mut self, _peer: Peer<1>) -> Option<Checks<'_>> {
+        let Checks { key, accepted } = &mut self.as_mut()?.checks;
+        Some(Checks {
+            key: key.as_deref_mut(),
+            accepted,
+        })
+    }
+}
+
+/// The senders of an access point, its linked clients: their frames to it.
+struct Clients<'a, L, const PEERS: usize>(&'a mut [Entry<ClientLink<L>>; PEERS]);
+
+impl<L, const PEERS: usize> Senders<PEERS> for Clients<'_, L, PEERS> {
+    fn of(&self, header: &RxHeader) -> Option<RxPeer<PEERS>> {
+        Peer::<PEERS>::every().find_map(|peer| match peer.entry(self.0) {
+            Entry::Linked(linked)
+                if header.transmitter == Eui48::new(linked.link.client)
+                    && header.receiver == Eui48::new(linked.link.access_point) =>
+            {
+                Some(RxPeer {
+                    peer,
+                    own: header.receiver,
+                    protection: LinkProtection::Open,
+                    management: FrameProtection::Unprotected,
+                    carrying: linked.carrying,
+                })
+            }
+            _ => None,
+        })
+    }
+
+    /// A client's key is not the engine's yet: its protected frames are
+    /// refused, no key.
+    fn checks(&mut self, peer: Peer<PEERS>) -> Option<Checks<'_>> {
+        match peer.slot(self.0) {
+            Entry::Linked(linked) => Some(Checks {
+                key: None,
+                accepted: &mut linked.accepted,
+            }),
+            Entry::Free => None,
+        }
     }
 }
 
@@ -2570,7 +2726,7 @@ where
                 ],
             queues,
             budget,
-            links: _,
+            receiving: _,
             _fits: _,
         } = self
         else {
@@ -3189,7 +3345,6 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let running = &mut self.places;
-        let entries = &self.entries;
         // A client's frames to the access point.
         running.receive.round(
             turn.port,
@@ -3199,22 +3354,7 @@ where
             Links {
                 flow,
                 verified: None,
-                peer_of: |header: &RxHeader| {
-                    Peer::<PEERS>::every().find_map(|peer| match peer.entry(entries) {
-                        Entry::Linked(linked)
-                            if header.transmitter == Eui48::new(linked.link.client)
-                                && header.receiver == Eui48::new(linked.link.access_point) =>
-                        {
-                            Some(RxPeer {
-                                peer,
-                                protection: LinkProtection::Open,
-                                management: FrameProtection::Unprotected,
-                                carrying: linked.carrying,
-                            })
-                        }
-                        _ => None,
-                    })
-                },
+                senders: Clients(&mut self.entries),
                 reorder: Reordering::<'_, 'id, P::Caps, AGREEMENTS, WINDOW>::AccessPoint,
             },
         )
@@ -3586,10 +3726,12 @@ where
                 Entry::Free => write!(key, "free;"),
                 Entry::Linked(linked) => write!(
                     key,
-                    "{}|{:?}|{:?};",
+                    "{}|{:?}|{:?}|{:?};",
                     linked.link.key(),
                     linked.carrying,
-                    linked.hold
+                    linked.hold,
+                    // A filter that accepted nothing is as any other.
+                    (linked.accepted != RxDuplicateFilter::new()).then_some(linked.accepted)
                 ),
             };
         }
@@ -3600,7 +3742,7 @@ where
 
 mod receive;
 pub use receive::{AMSDU_MSDUS, CopyPermit, EthernetSpan, LendPermit, Room, RxRefusal, RxRefusals};
-use receive::{Flow, Links, Receive, Reorder, Reordering, RxPeer};
+use receive::{Checks, Flow, Links, Receive, Reorder, Reordering, RxPeer, Senders};
 
 #[cfg(test)]
 mod tests;

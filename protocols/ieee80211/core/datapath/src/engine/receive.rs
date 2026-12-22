@@ -11,6 +11,25 @@
 //! close. The ring is read in every round: a management frame, EAPOL and a
 //! BlockAckReq pass at once, whatever waits for the network.
 //!
+//! Of the frames of one key and one lane the network and the controller get
+//! each packet number once, in rising order, and of a peer's retries one.
+//! The hardware decrypts a frame and checks its integrity; it compares no
+//! packet number and hides no duplicate. A data frame of a link passes, in
+//! this order:
+//!
+//! - the port's evidence and the installed key its CCMP header names
+//!   ([`RxRefusal::Unverified`], [`RxRefusal::NoKey`]);
+//! - the duplicate filter and a look at its lane's highest packet number
+//!   ([`RxRefusal::Duplicate`], [`RxRefusal::Replayed`]), which change
+//!   nothing: a frame that would be refused later moves no window;
+//! - the reorder, when an agreement orders it;
+//! - as it leaves the reorder, the commit of its packet number to the lane,
+//!   and of its Sequence Control to the filter.
+//!
+//! An unprotected EAPOL frame of a protected link goes from the ring to the
+//! controller beside all of this: anybody can have sent it, so it takes no
+//! number of a window and leaves nothing in the filter.
+//!
 //! A data unit for the network is decapsulated in its place once (its
 //! Ethernet addresses written before the EtherType its LLC/SNAP header
 //! holds), then lent to the network while it has room to borrow, else
@@ -36,11 +55,14 @@ use oer_protocols_ieee80211_contracts_port::{
     RxEvidence, RxHead, RxHeader, RxMetadata, UnitHandle,
 };
 use oer_protocols_ieee80211_core_installation::Rest;
-use oer_protocols_ieee80211_wire::ccmp::CCMP_HEADER_LEN;
+use oer_protocols_ieee80211_wire::ccmp::{
+    CCMP_HEADER_LEN, CcmpHeader, CcmpKeyId, CcmpPacketNumber,
+};
 use oer_protocols_ieee80211_wire::data::{DataInterfaceRole, decapsulate_data_frames};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 
 use super::{Agreements, Carrying, Network, Peer, Told};
+use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_port::Station as StationRole;
 
 mod pressure;
@@ -48,6 +70,8 @@ use oer_protocols_ieee80211_contracts_port::Ieee80211Capabilities;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     RxAgreements, RxBlockAckRefused, RxDisposition, RxView,
 };
+use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpReplayLane, CcmpRxReplayState};
+use oer_protocols_ieee80211_core_upper_mac::duplicate::{RetrySubfield, RxDuplicateFilter};
 use oer_protocols_ieee80211_wire::address::Bssid;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     BlockAckAction, DelbaInitiator, parse_block_ack_action,
@@ -135,6 +159,18 @@ pub enum RxRefusal {
     /// Protected data without the port's evidence of its integrity, or
     /// unprotected data other than EAPOL on a protected link.
     Unverified,
+    /// Protected by a key that is not installed here: none is, or its CCMP
+    /// header names another than its address asks for.
+    NoKey,
+    /// A packet number of its key and lane already taken, or below one.
+    Replayed,
+    /// A retry of the last frame taken from the peer in its sequence space.
+    Duplicate,
+    /// A group frame this interface sent, back from its access point.
+    Own,
+    /// An A-MSDU with EAPOL among its MSDUs: EAPOL is the controller's and
+    /// comes alone, so nothing of the unit is delivered.
+    AggregatedEapol,
     /// Data whose MSDU does not decapsulate: no RFC 1042 header, a
     /// fragment, a truncated A-MSDU.
     Undecapsulable,
@@ -154,6 +190,11 @@ pub struct RxRefusals {
     pub no_place_to_wait: u16,
     pub late: u16,
     pub unverified: u16,
+    pub no_key: u16,
+    pub replayed: u16,
+    pub duplicate: u16,
+    pub own: u16,
+    pub aggregated_eapol: u16,
     pub undecapsulable: u16,
     pub amsdu_too_long: u16,
     pub reorder: u16,
@@ -168,6 +209,11 @@ impl RxRefusals {
             RxRefusal::NoPlaceToWait => &mut self.no_place_to_wait,
             RxRefusal::Late => &mut self.late,
             RxRefusal::Unverified => &mut self.unverified,
+            RxRefusal::NoKey => &mut self.no_key,
+            RxRefusal::Replayed => &mut self.replayed,
+            RxRefusal::Duplicate => &mut self.duplicate,
+            RxRefusal::Own => &mut self.own,
+            RxRefusal::AggregatedEapol => &mut self.aggregated_eapol,
             RxRefusal::Undecapsulable => &mut self.undecapsulable,
             RxRefusal::AmsduTooLong => &mut self.amsdu_too_long,
             RxRefusal::Reorder => &mut self.reorder,
@@ -182,12 +228,33 @@ impl RxRefusals {
 pub(super) struct RxPeer<const PEERS: usize> {
     /// The peer.
     pub(super) peer: Peer<PEERS>,
+    /// The interface's own address.
+    pub(super) own: Eui48,
     /// Whether its data is protected.
     pub(super) protection: LinkProtection,
     /// Whether its individually addressed robust management frames are.
     pub(super) management: FrameProtection,
     /// Whether its data goes, or the controller holds the link.
     pub(super) carrying: Carrying,
+}
+
+/// What a link remembers of its peer's frames, for the checks of the next.
+pub(super) struct Checks<'a> {
+    /// The installed pairwise key's receive frontiers; none without a key.
+    pub(super) key: Option<&'a mut CcmpRxReplayState>,
+    /// The last frame accepted in each sequence space.
+    pub(super) accepted: &'a mut RxDuplicateFilter,
+}
+
+/// The linked peers a round's frames are from, as the form's links know
+/// them.
+pub(super) trait Senders<const PEERS: usize> {
+    /// Who sent a frame of `header` to this interface; `None` for a frame
+    /// of no link of ours.
+    fn of(&self, header: &RxHeader) -> Option<RxPeer<PEERS>>;
+
+    /// What `peer`'s link remembers; `None` for a peer that is not linked.
+    fn checks(&mut self, peer: Peer<PEERS>) -> Option<Checks<'_>>;
 }
 
 /// Whether the data flows or stops, as a round reads it.
@@ -204,7 +271,7 @@ pub enum Flow {
 pub(super) struct Links<
     'a,
     'id,
-    F,
+    S,
     K: Ieee80211Capabilities,
     const BANKS: usize,
     const WINDOW: usize,
@@ -213,7 +280,7 @@ pub(super) struct Links<
     /// A Block Ack Action of the link the controller verified, for the
     /// agreements.
     pub(super) verified: Option<BlockAckAction>,
-    pub(super) peer_of: F,
+    pub(super) senders: S,
     pub(super) reorder: Reordering<'a, 'id, K, BANKS, WINDOW>,
 }
 
@@ -266,6 +333,11 @@ impl<'id> Receive<'id> {
                 no_place_to_wait: 0,
                 late: 0,
                 unverified: 0,
+                no_key: 0,
+                replayed: 0,
+                duplicate: 0,
+                own: 0,
+                aggregated_eapol: 0,
                 undecapsulable: 0,
                 amsdu_too_long: 0,
                 reorder: 0,
@@ -305,7 +377,7 @@ impl<'id> Receive<'id> {
         P,
         N,
         C,
-        F,
+        S,
         K,
         const BANKS: usize,
         const WINDOW: usize,
@@ -316,19 +388,19 @@ impl<'id> Receive<'id> {
         network: &mut N,
         told: &mut C,
         now: Instant,
-        links: Links<'_, 'id, F, K, BANKS, WINDOW>,
+        links: Links<'_, 'id, S, K, BANKS, WINDOW>,
     ) -> Rest
     where
         P: DataPlanePort<'id, Caps = K>,
         N: Network<M, P::Lent>,
         C: Told<'id>,
-        F: Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
+        S: Senders<PEERS>,
         K: Ieee80211Capabilities,
     {
         let Links {
             flow,
             verified,
-            peer_of,
+            mut senders,
             reorder: mut reordering,
         } = links;
         let mut reorder = match &mut reordering {
@@ -343,8 +415,9 @@ impl<'id> Receive<'id> {
         if let Some(reorder) = &mut reorder {
             let mut agreements = reorder.agreements.view();
             // The stop ends the links before its round: the link is none.
-            let ended = reorder.link.is_none();
-            if ended && agreements.association().is_some() {
+            // A link made anew, or its key removed, is another than theirs.
+            let running = agreements.association();
+            if running.is_some() && running != reorder.link {
                 // The frames they retained go back first, undelivered.
                 for handle in agreements.held() {
                     round.release(handle);
@@ -371,7 +444,7 @@ impl<'id> Receive<'id> {
         // what the round reads of each: until the head still waits.
         while let Some(head) = self.pressure.head() {
             let need = need(&round, head, &mut self.msdus);
-            let link = link(&round, head, &peer_of);
+            let link = link(&round, head, &senders);
             match self.pressure.next(need, link, flow, now, &mut room) {
                 Decision::Kept => break,
                 decision => self.carry(&mut round, decision, network),
@@ -384,7 +457,7 @@ impl<'id> Receive<'id> {
             &mut room,
             network,
             told,
-            &peer_of,
+            &mut senders,
             now,
             None,
         );
@@ -400,7 +473,7 @@ impl<'id> Receive<'id> {
                     self.refusals.count(RxRefusal::Place);
                     continue;
                 };
-                match route(&view, &peer_of) {
+                match route(&view, &mut senders) {
                     Route::Back => {}
                     Route::Controller(peer) => told.frame(peer, &view),
                     Route::Refuse(reason) => self.refusals.count(reason),
@@ -409,7 +482,7 @@ impl<'id> Receive<'id> {
                             offer(&mut round, reorder, action, told, now);
                         }
                     }
-                    Route::Control | Route::Network | Route::Eapol => {
+                    Route::Control | Route::Data => {
                         let control = matches!(view.head, RxHead::Control(_));
                         let handle = unit.take();
                         // The places taken outside the core before the frame
@@ -429,7 +502,13 @@ impl<'id> Receive<'id> {
                             Some(handle) if control => round.release(handle),
                             Some(handle) => {
                                 self.next_in_order(
-                                    &mut round, handle, &mut room, network, told, &peer_of, now,
+                                    &mut round,
+                                    handle,
+                                    &mut room,
+                                    network,
+                                    told,
+                                    &mut senders,
+                                    now,
                                     taken,
                                 );
                             }
@@ -443,7 +522,7 @@ impl<'id> Receive<'id> {
                             &mut room,
                             network,
                             told,
-                            &peer_of,
+                            &mut senders,
                             now,
                             Some((place, taken)),
                         );
@@ -533,21 +612,21 @@ impl<'id> Receive<'id> {
         clippy::too_many_arguments,
         reason = "the round, the reorder, the network's room and end, the controller and the links"
     )]
-    fn ready<M, P, N, C, F, K, const BANKS: usize, const WINDOW: usize, const PEERS: usize>(
+    fn ready<M, P, N, C, S, K, const BANKS: usize, const WINDOW: usize, const PEERS: usize>(
         &mut self,
         round: &mut Round<'_, 'id, P>,
         reorder: &mut Option<&mut Reorder<'_, 'id, K, BANKS, WINDOW>>,
         room: &mut Room,
         network: &mut N,
         told: &mut C,
-        peer_of: &F,
+        senders: &mut S,
         now: Instant,
         newcomer: Option<(u8, Taken)>,
     ) where
         P: DataPlanePort<'id>,
         N: Network<M, P::Lent>,
         C: Told<'id>,
-        F: Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
+        S: Senders<PEERS>,
         K: Ieee80211Capabilities,
     {
         let Some(reorder) = reorder else {
@@ -562,50 +641,59 @@ impl<'id> Receive<'id> {
                 Some((place, taken)) if place == handle.place() => taken,
                 _ => Taken::InPlace,
             };
-            self.next_in_order(round, handle, room, network, told, peer_of, now, taken);
+            self.next_in_order(round, handle, room, network, told, senders, now, taken);
         }
     }
 
-    /// A unit the reorder let go in order: EAPOL to the controller, read in
-    /// place and back; data offered to the pressure rule with its need and
-    /// link, and what it decides carried out.
+    /// A unit the reorder let go in order: its packet number and its
+    /// Sequence Control are taken, or it is refused; then EAPOL goes to the
+    /// controller, read in place and back; data is offered to the pressure
+    /// rule with its need and link, and what it decides carried out.
+    ///
+    /// The packet number is read here, before a delivery writes Ethernet
+    /// addresses over its header; what waits for the network was checked.
     #[expect(
         clippy::too_many_arguments,
         reason = "the round, the unit, the network's room and end, the controller, the links, the clock and its place"
     )]
-    fn next_in_order<M, P, N, C, F, const PEERS: usize>(
+    fn next_in_order<M, P, N, C, S, const PEERS: usize>(
         &mut self,
         round: &mut Round<'_, 'id, P>,
         handle: UnitHandle<'id>,
         room: &mut Room,
         network: &mut N,
         told: &mut C,
-        peer_of: &F,
+        senders: &mut S,
         now: Instant,
         taken: Taken,
     ) where
         P: DataPlanePort<'id>,
         N: Network<M, P::Lent>,
         C: Told<'id>,
-        F: Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
+        S: Senders<PEERS>,
     {
-        let read = match round.unit(&handle) {
-            Some(view) if eapol(&view) => {
-                let peer = match view.head {
-                    RxHead::Frame(header) => peer_of(header).map(|from| from.peer),
-                    RxHead::Control(_) => None,
-                };
-                told.frame(peer, &view);
-                true
+        let from = round.unit(&handle).and_then(|view| {
+            let from = senders.of(view.head.header()?)?;
+            Some((from, view))
+        });
+        let link = match from {
+            Some((from, view)) => {
+                if let Err(reason) = accept(&view, senders, from.peer) {
+                    round.release(handle);
+                    self.refusals.count(reason);
+                    return;
+                }
+                if eapol(&view) {
+                    told.frame(Some(from.peer), &view);
+                    round.release(handle);
+                    return;
+                }
+                from.carrying.into()
             }
-            _ => false,
+            // Its link ended while the reorder held it.
+            None => Link::Held,
         };
-        if read {
-            round.release(handle);
-            return;
-        }
         let need = need(round, &handle, &mut self.msdus);
-        let link = link(round, &handle, peer_of);
         let decision = self
             .pressure
             .offer(handle, need, link, taken, P::STAGING, now, room);
@@ -700,24 +788,29 @@ fn need<'id, P: DataPlanePort<'id>>(
     }
 }
 
+impl From<Carrying> for Link {
+    fn from(carrying: Carrying) -> Self {
+        match carrying {
+            Carrying::Carrying => Self::Carrying,
+            Carrying::Held => Self::Held,
+        }
+    }
+}
+
 /// Whether a unit's link carries: a held link's (or of no link) is held.
-fn link<'id, P, F, const PEERS: usize>(
+fn link<'id, P, S, const PEERS: usize>(
     round: &Round<'_, 'id, P>,
     handle: &UnitHandle<'id>,
-    peer_of: &F,
+    senders: &S,
 ) -> Link
 where
     P: DataPlanePort<'id>,
-    F: Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
+    S: Senders<PEERS>,
 {
-    let held = round
+    round
         .unit(handle)
-        .and_then(|view| match view.head {
-            RxHead::Frame(header) => peer_of(header),
-            RxHead::Control(_) => None,
-        })
-        .is_none_or(|from| from.carrying == Carrying::Held);
-    if held { Link::Held } else { Link::Carrying }
+        .and_then(|view| senders.of(view.head.header()?))
+        .map_or(Link::Held, |from| from.carrying.into())
 }
 
 /// Where a staged unit goes.
@@ -727,14 +820,12 @@ enum Route<const PEERS: usize> {
     Back,
     /// Read by the controller inside the round, then back.
     Controller(Option<Peer<PEERS>>),
-    /// Taken for the network.
-    Network,
+    /// Taken for the network, or EAPOL for the controller: it takes its
+    /// number in a receive agreement's window first, and goes on when the
+    /// reorder releases it (at once without an agreement).
+    Data,
     /// A control frame: the reorder reads a BlockAckReq.
     Control,
-    /// EAPOL of the linked peer: it takes its number in a receive
-    /// agreement's window first, and the controller reads it when the
-    /// reorder releases it (at once without an agreement).
-    Eapol,
     /// An open Block Ack Action of a receive agreement, of a linked peer
     /// whose management frames are not protected: the agreements take it.
     Agreements(BlockAckAction),
@@ -778,13 +869,6 @@ fn offer<'id, P, C, K, const BANKS: usize, const WINDOW: usize>(
         return;
     };
     let mut agreements = reorder.agreements.view();
-    // A new association ends the agreements of the last: the frames they
-    // retained go back first, undelivered.
-    if agreements.association() != Some(association) {
-        for handle in agreements.held() {
-            round.release(handle);
-        }
-    }
     let answer = agreements.offer(
         round.link(),
         now,
@@ -801,15 +885,16 @@ fn offer<'id, P, C, K, const BANKS: usize, const WINDOW: usize>(
     }
 }
 
-/// The route of a staged unit.
+/// The route of a staged unit. It takes nothing: a frame's packet number
+/// and Sequence Control are taken as it leaves the reorder ([`accept`]).
 fn route<M: RxMetadata, const PEERS: usize>(
     view: &Received<'_, M>,
-    peer_of: &impl Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
+    senders: &mut impl Senders<PEERS>,
 ) -> Route<PEERS> {
     let RxHead::Frame(header) = view.head else {
         return Route::Control;
     };
-    let from = peer_of(header);
+    let from = senders.of(header);
     if header.control.is_management_frame() {
         // Of a link that protects its management frames every Action is the
         // controller's, which verifies it: a protected frame's body begins
@@ -839,21 +924,146 @@ fn route<M: RxMetadata, const PEERS: usize>(
     if protected && !verified(view.meta.common().crypto) {
         return Route::Refuse(RxRefusal::Unverified);
     }
-    if eapol(view) {
-        return Route::Eapol;
-    }
+    let eapol = eapol(view);
     if !protected && from.protection == LinkProtection::Ccmp {
-        return Route::Refuse(RxRefusal::Unverified);
+        // Anybody can have sent it: EAPOL is the controller's to judge, and
+        // reaches it beside the window and the filter, which it would move.
+        return if eapol {
+            Route::Controller(Some(from.peer))
+        } else {
+            Route::Refuse(RxRefusal::Unverified)
+        };
     }
-    if from.carrying == Carrying::Held {
+    if from.carrying == Carrying::Held && !eapol {
         return Route::Refuse(RxRefusal::LinkHeld);
     }
-    Route::Network
+    if returned(header, from.own) {
+        return Route::Refuse(RxRefusal::Own);
+    }
+    match look(view, header, senders, from.peer) {
+        Ok(()) => Route::Data,
+        Err(reason) => Route::Refuse(reason),
+    }
 }
 
-/// Whether a data frame's first MSDU is EAPOL.
+/// Whether a data frame is this interface's own group frame, which its
+/// access point sent to the whole BSS, the interface with it (IEEE Std
+/// 802.11-2020, 10.3.6). An A-MSDU's Address 3 names no source.
+fn returned(header: &RxHeader, own: Eui48) -> bool {
+    header.control.ds() == 2
+        && !individual(header)
+        && header.address3 == own
+        && !header.qos.is_some_and(|qos| qos.amsdu())
+}
+
+/// Whether a frame is addressed to one station.
+const fn individual(header: &RxHeader) -> bool {
+    IndividualAddress::new(header.receiver).is_some()
+}
+
+/// What a protected frame counts in: its lane and its packet number.
+struct Numbered {
+    lane: CcmpReplayLane,
+    number: CcmpPacketNumber,
+}
+
+/// What a data frame counts in under the installed key its address asks
+/// for; `None` for an unprotected frame. The address decides the key and the
+/// CCMP header has to name the same: a group key's holder, which is every
+/// client of a BSS, sends no individually addressed frame with it.
+fn numbered<M>(view: &Received<'_, M>, header: &RxHeader) -> Result<Option<Numbered>, RxRefusal> {
+    if !header.control.protected() {
+        return Ok(None);
+    }
+    let ccmp = view
+        .bytes
+        .get(usize::from(header.body)..)
+        .and_then(|body| body.first_chunk::<CCMP_HEADER_LEN>())
+        .and_then(|bytes| CcmpHeader::parse(*bytes).ok())
+        .ok_or(RxRefusal::Undecapsulable)?;
+    // A group key is not the engine's yet.
+    if !individual(header) || ccmp.key_id() != CcmpKeyId::PAIRWISE {
+        return Err(RxRefusal::NoKey);
+    }
+    Ok(Some(Numbered {
+        lane: header
+            .qos
+            .map_or(CcmpReplayLane::NonQos, |qos| CcmpReplayLane::Tid(qos.tid())),
+        number: ccmp.packet_number(),
+    }))
+}
+
+/// Look whether a data frame of `peer` was taken before, and change
+/// nothing. What this refuses, [`accept`] would refuse too, a frontier
+/// only rising while its key lives; refused here it never moves the window
+/// of an agreement, whose Sequence Number is not authenticated (IEEE Std
+/// 802.11-2020, 12.5.3.3.3).
+fn look<M, const PEERS: usize>(
+    view: &Received<'_, M>,
+    header: &RxHeader,
+    senders: &mut impl Senders<PEERS>,
+    peer: Peer<PEERS>,
+) -> Result<(), RxRefusal> {
+    let numbered = numbered(view, header)?;
+    // The sender was found linked: `None` does not happen.
+    let Checks { key, accepted } = senders.checks(peer).ok_or(RxRefusal::LinkHeld)?;
+    let key = match numbered {
+        Some(numbered) => Some((numbered, key.ok_or(RxRefusal::NoKey)?)),
+        None => None,
+    };
+    let retry = if header.control.retry() {
+        RetrySubfield::Set
+    } else {
+        RetrySubfield::Clear
+    };
+    // A group frame is not acknowledged and has no retry.
+    if individual(header)
+        && accepted.is_duplicate(
+            retry,
+            header.sequence_control,
+            header.qos.map(|qos| qos.tid()),
+        )
+    {
+        return Err(RxRefusal::Duplicate);
+    }
+    if let Some((Numbered { lane, number }, key)) = key {
+        // The candidate is let go: nothing is committed.
+        key.prepare(lane, number)
+            .map(drop)
+            .map_err(|_| RxRefusal::Replayed)?;
+    }
+    Ok(())
+}
+
+/// Take a data frame of `peer` in its order: its packet number is its
+/// lane's highest from now on, its Sequence Control the last accepted of
+/// its sequence space.
+fn accept<M, const PEERS: usize>(
+    view: &Received<'_, M>,
+    senders: &mut impl Senders<PEERS>,
+    peer: Peer<PEERS>,
+) -> Result<(), RxRefusal> {
+    let RxHead::Frame(header) = view.head else {
+        return Ok(());
+    };
+    let numbered = numbered(view, header)?;
+    // The sender was found linked: `None` does not happen.
+    let Checks { key, accepted } = senders.checks(peer).ok_or(RxRefusal::LinkHeld)?;
+    if let Some(Numbered { lane, number }) = numbered {
+        key.ok_or(RxRefusal::NoKey)?
+            .commit_immediate(lane, number)
+            .map_err(|_| RxRefusal::Replayed)?;
+    }
+    if individual(header) {
+        accepted.accept(header.sequence_control, header.qos.map(|qos| qos.tid()));
+    }
+    Ok(())
+}
+
+/// Whether a data frame is EAPOL: one MSDU of its EtherType. Inside an
+/// A-MSDU it is refused with the unit ([`RxRefusal::AggregatedEapol`]).
 fn eapol<M>(view: &Received<'_, M>) -> bool {
-    matches!(first_ether_type(view), Some(EtherType::EAPOL))
+    matches!(only_ether_type(view), Some(EtherType::EAPOL))
 }
 
 /// Whether the port's evidence says the frame was decrypted and its
@@ -888,11 +1098,14 @@ const fn role_of(header: &RxHeader) -> DataInterfaceRole {
     }
 }
 
-/// The EtherType of a data frame's first MSDU, when it decapsulates.
-fn first_ether_type<M>(view: &Received<'_, M>) -> Option<EtherType> {
+/// The EtherType of a data frame of one MSDU, when it decapsulates.
+fn only_ether_type<M>(view: &Received<'_, M>) -> Option<EtherType> {
     let RxHead::Frame(header) = view.head else {
         return None;
     };
+    if header.qos.is_some_and(|qos| qos.amsdu()) {
+        return None;
+    }
     let role = role_of(header);
     let (offset, length) = payload_of(header, view.bytes)?;
     let mut frames = decapsulate_data_frames(role, view.bytes, offset, length).ok()?;
@@ -924,6 +1137,10 @@ fn msdus<M>(
     let start = view.bytes.as_ptr().addr();
     for frame in frames {
         let frame = frame.map_err(|_| RxRefusal::Undecapsulable)?;
+        if frame.ether_type == EtherType::EAPOL {
+            // Alone it went to the controller: this is an A-MSDU's.
+            return Err(RxRefusal::AggregatedEapol);
+        }
         // The payload follows the EtherType: its offset in the unit names
         // where the Ethernet frame begins once its addresses are written.
         let payload = frame

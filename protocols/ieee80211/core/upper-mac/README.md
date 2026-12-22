@@ -86,7 +86,8 @@ peer, borrowed by an admission candidate until commit, for the station's
 data, and the access point's and the RSN receiver's protected management
 frames; key material, headers and PN values are wire vocabulary.
 `sequence` owns the transmit sequence spaces (`SequenceCounter`) of the station and the access point. `duplicate` owns
-receive duplicate history, `fragmentation` bounded MSDU reassembly and its
+receive duplicate history, asked before a frame's checks and told once they
+passed, `fragmentation` bounded MSDU reassembly and its
 reassembly refusals (`OpenDataReassemblyError`, over the wire's frame
 refusals), and `receive` the replay commit boundary. `ccmp`'s
 `CcmpPacketNumberStep` is how far a key's transmit PN advances per MPDU.

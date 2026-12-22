@@ -711,8 +711,8 @@ const HOUR: Duration = EdcaParameterSet::DEFAULT_MSDU_LIFETIME;
 
 /// The access point's pairwise key of material `byte`, with its transmit
 /// key of packet numbers from one.
-fn key_change(byte: u8) -> KeyChange<Key> {
-    KeyChange {
+fn new_key(byte: u8) -> NewKey<Key> {
+    NewKey {
         peer: IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap(),
         key: oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[byte; 16]),
         spp: oer_protocols_ieee80211_wire::security::Spp::NotNegotiated,
@@ -720,8 +720,8 @@ fn key_change(byte: u8) -> KeyChange<Key> {
     }
 }
 
-/// Ask the station's linked access point's key to change to `byte`'s.
-fn change_key<'id, const POOL: usize>(
+/// Ask the key of `byte` installed for the station's linked access point.
+fn install_key<'id, const POOL: usize>(
     engine: &mut StationEngine<'id, POOL>,
     around: &mut Around<'id, StationModel>,
     byte: u8,
@@ -730,10 +730,10 @@ fn change_key<'id, const POOL: usize>(
     let PeerPlace::Linked(mut linked) = data.peer(ACCESS_POINT) else {
         panic!("the access point is linked");
     };
-    let KeyPlace::Idle(idle) = linked.key() else {
-        panic!("no key write waits");
+    let KeyPlace::Empty(empty) = linked.key() else {
+        panic!("no key is installed and no write waits");
     };
-    idle.change(key_change(byte), &mut around.turn())
+    empty.install(new_key(byte), &mut around.turn())
 }
 
 /// Ask the linked access point's key removed.
@@ -745,10 +745,10 @@ fn remove_key<'id, const POOL: usize>(
     let PeerPlace::Linked(mut linked) = data.peer(ACCESS_POINT) else {
         panic!("the access point is linked");
     };
-    let KeyPlace::Idle(idle) = linked.key() else {
-        panic!("no key write waits");
+    let KeyPlace::Installed(installed) = linked.key() else {
+        panic!("a key is installed and no write waits");
     };
-    idle.remove(&mut around.turn())
+    installed.remove(&mut around.turn())
 }
 
 /// Whether the station holds a transmit key: its port key is installed, and
@@ -764,12 +764,12 @@ fn transmit_key<const POOL: usize>(engine: &StationEngine<'_, POOL>) -> bool {
 }
 
 /// Whether a key's write waits for the air, as the key's view says.
-fn key_changing<'id, const POOL: usize>(engine: &mut StationEngine<'id, POOL>) -> bool {
+fn key_waits<'id, const POOL: usize>(engine: &mut StationEngine<'id, POOL>) -> bool {
     let mut data = station_flowing(engine);
     let PeerPlace::Linked(mut linked) = data.peer(ACCESS_POINT) else {
         panic!("the access point is linked");
     };
-    matches!(linked.key(), KeyPlace::Changing(_))
+    matches!(linked.key(), KeyPlace::Writing(_))
 }
 
 /// Mutant 5 of the model: a key's write runs the intake. The change waits
@@ -783,8 +783,8 @@ fn a_key_change_waits_for_the_air_and_its_write_runs_the_intake() {
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.port.published().len(), 1);
-        let _ = change_key(&mut *engine, &mut around, 1);
-        assert!(key_changing(&mut *engine), "the arena is on the air");
+        let _ = install_key(&mut *engine, &mut around, 1);
+        assert!(key_waits(&mut *engine), "the arena is on the air");
         around.net.offer(2, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(
@@ -817,35 +817,38 @@ fn key_writes(around: &Around<'_, StationModel>) -> Vec<bool> {
         .collect()
 }
 
-/// The engine's order of a key's write: a rekey while a chain written under
-/// the installed key is on the air waits for its end, and no key is written
-/// under it. Without the wait the model counts the write.
+/// The engine's order of a key's write: a removal while a chain written
+/// under the installed key is on the air waits for its end, and no key is
+/// written under it; the next key goes into the empty place. Without the
+/// wait the model counts the write.
 #[test]
-fn a_rekey_waits_while_a_protected_chain_is_on_the_air() {
+fn a_removal_waits_while_a_protected_chain_is_on_the_air_and_a_key_follows_it() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
-        let _ = change_key(&mut *engine, &mut around, 1);
+        let _ = install_key(&mut *engine, &mut around, 1);
         assert_eq!(key_writes(&around), [true], "the air was quiet");
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.port.published().len(), 1);
-        let _ = change_key(&mut *engine, &mut around, 2);
+        let _ = remove_key(&mut *engine, &mut around);
         let _ = engine.round(&mut around.turn());
         assert_eq!(
             around.port.counts().keys_under_air,
             0,
             "no key is written under the protected chain"
         );
-        assert!(
-            key_changing(&mut *engine),
-            "the protected chain is on the air"
-        );
+        assert!(key_waits(&mut *engine), "the protected chain is on the air");
         assert_eq!(key_writes(&around), [true]);
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        assert_eq!(key_writes(&around), [true, false]);
+        let _ = install_key(&mut *engine, &mut around, 2);
         assert_eq!(key_writes(&around), [true, false, true]);
-        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Installed]);
+        assert_eq!(
+            around.told.keys,
+            [KeyEnd::Installed, KeyEnd::Removed, KeyEnd::Installed]
+        );
         assert_eq!(around.port.counts().keys_under_air, 0);
     });
 }
@@ -867,12 +870,12 @@ fn a_key_change_waits_for_the_air_and_the_intake_goes_on_under_the_new_key() {
         // beside it under the old key.
         assert_eq!(around.port.published().len(), 1);
         assert!(mpdu_of(&around, 2).is_some(), "2 was laid beside the air");
-        let _ = change_key(&mut *engine, &mut around, 1);
+        let _ = install_key(&mut *engine, &mut around, 1);
         around.net.offer(3, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         let _ = engine.round(&mut around.turn());
         // The key's write waits for the air; nothing is taken.
-        assert!(key_changing(&mut *engine));
+        assert!(key_waits(&mut *engine));
         assert_eq!(engine.queued(), 1);
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
@@ -912,7 +915,7 @@ fn a_key_change_owes_a_block_ack_request_for_a_transmitted_frame_it_sent_home() 
         }
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.port.published().len(), 1);
-        let _ = change_key(&mut *engine, &mut around, 1);
+        let _ = install_key(&mut *engine, &mut around, 1);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         // Both missed and were kept for a retry; the key's end sent them
@@ -952,7 +955,7 @@ fn a_key_change_owes_a_block_ack_request_to_the_next_number_and_it_ends_once_sen
         assert_eq!(around.port.published().len(), 1);
         assert_eq!(engine.queued(), 0);
         assert!(mpdu_of(&around, 3).is_some(), "3 was laid");
-        let _ = change_key(&mut *engine, &mut around, 1);
+        let _ = install_key(&mut *engine, &mut around, 1);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         assert_eq!(around.told.keys, [KeyEnd::Installed]);
@@ -1357,22 +1360,6 @@ fn a_section_takes_its_budget_and_owes_a_round_while_more_wait() {
     });
 }
 
-/// A rekey is the installed key's removal and the new one's installation,
-/// written at once while the air is quiet: the controller is told the
-/// installation's end once.
-#[test]
-fn a_rekey_removes_the_installed_key_and_installs_the_new_one() {
-    running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
-        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
-        let _ = change_key(&mut *engine, &mut around, 1);
-        let _ = change_key(&mut *engine, &mut around, 2);
-        assert!(!key_changing(&mut *engine));
-        assert_eq!(key_writes(&around), [true, false, true]);
-        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Installed]);
-    });
-}
-
 /// A removal asked in a running link waits for the frame written under the
 /// key to end, as a change does: then the key is removed, the slot told
 /// empty, and the link holds no transmit key.
@@ -1381,12 +1368,12 @@ fn a_removal_waits_for_the_air_then_removes_the_key_and_tells_it() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
-        let _ = change_key(&mut *engine, &mut around, 1);
+        let _ = install_key(&mut *engine, &mut around, 1);
         let _ = engine.round(&mut around.turn());
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         let _ = remove_key(&mut *engine, &mut around);
-        assert!(key_changing(&mut *engine), "the removal waits for the air");
+        assert!(key_waits(&mut *engine), "the removal waits for the air");
         assert_eq!(key_writes(&around), [true]);
         assert_eq!(around.told.keys, [KeyEnd::Installed]);
         around.port.set_air(BEST_EFFORT, Air::Ack);
@@ -1405,7 +1392,7 @@ fn an_msdu_offered_while_a_removal_waits_is_not_written() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
-        let _ = change_key(&mut *engine, &mut around, 1);
+        let _ = install_key(&mut *engine, &mut around, 1);
         let _ = engine.round(&mut around.turn());
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
@@ -1434,33 +1421,20 @@ fn an_msdu_offered_while_the_gate_closes_is_not_written() {
     });
 }
 
-/// A removal of an empty place writes nothing and is told at once.
+/// A stop while a key's removal waits for the air writes nothing and tells
+/// no key's end (it is the end of the run's keys), and an end read after it
+/// writes nothing either.
 #[test]
-fn a_removal_of_no_key_writes_nothing_and_is_told() {
+fn a_stop_during_a_removal_writes_nothing_and_tells_no_end() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
-        let _ = remove_key(&mut *engine, &mut around);
-        let _ = engine.round(&mut around.turn());
-        assert_eq!(key_writes(&around), [] as [bool; 0]);
-        assert_eq!(around.told.keys, [KeyEnd::Removed]);
-    });
-}
-
-/// A stop during a rekey's removal ends the link the new key was for: the
-/// new key is not installed, the stop tells no key's end (it is the end of
-/// the run's keys), and an end read after it installs nothing.
-#[test]
-fn a_stop_during_a_rekey_installs_no_new_key() {
-    running::<StationModel, _>(|run| {
-        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
-        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
-        let _ = change_key(&mut *engine, &mut around, 1);
+        let _ = install_key(&mut *engine, &mut around, 1);
         let _ = engine.round(&mut around.turn());
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
-        // The rekey's removal waits for the arena on the air.
-        let _ = change_key(&mut *engine, &mut around, 2);
+        // The removal waits for the arena on the air.
+        let _ = remove_key(&mut *engine, &mut around);
         station_flowing(&mut *engine).stop(&mut around.turn());
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
         assert_eq!(around.told.keys, [KeyEnd::Installed]);
@@ -1482,7 +1456,7 @@ fn a_stop_during_a_key_change_drops_it_and_the_rest_shuts_the_gate() {
             station_with_radio(run, &mut slot, 4, 2, HOUR);
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
-        let _ = change_key(&mut *engine, &mut around, 1);
+        let _ = install_key(&mut *engine, &mut around, 1);
         station_flowing(&mut *engine).stop(&mut around.turn());
         // The change was the stopped link's: it is not installed, and
         // nothing is told.
@@ -1897,7 +1871,7 @@ fn a_halt_with_a_key_installed_rests_its_place_empty_and_the_second_run_installs
         let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         let (engine, mut around, running, mut right) =
             station_with_radio(run, &mut slot, 4, 2, HOUR);
-        let _ = change_key(&mut *engine, &mut around, 1);
+        let _ = install_key(&mut *engine, &mut around, 1);
         let _ = engine.round(&mut around.turn());
         assert!(transmit_key(engine));
         assert_eq!(key_writes(&around), [true]);
@@ -1915,7 +1889,7 @@ fn a_halt_with_a_key_installed_rests_its_place_empty_and_the_second_run_installs
             "nothing is written since the radio's stop"
         );
         flow_again(&mut *engine, &mut around);
-        let _ = change_key(&mut *engine, &mut around, 2);
+        let _ = install_key(&mut *engine, &mut around, 2);
         let _ = engine.round(&mut around.turn());
         assert!(transmit_key(engine));
         assert_eq!(key_writes(&around), [true], "installed, no removal");

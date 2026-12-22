@@ -34,13 +34,15 @@ its own: every instant and every arena is its caller's. It holds today:
   place (`TransmitGate`: shut, open, closing), its closing the one
   operation that is polled; every write of a slot answers at once. The
   key places are the form's (`Form::Keys`, `KeyPlaces`): the station's key
-  is the contract's `KeyPlace`, which holds the link's transmit key while
-  the port's key is installed, with the engine's own wait for the air
+  is the contract's `KeyPlace`, which holds the link's transmit key and the
+  key's receive frontiers while the port's key is installed, with the engine's own wait for the air
   (`KeyWriteIs::{Quiet, Waits}`): a key is written only while nothing
   written under the installed key is on the air, and a write that waits
-  stops the intake. A write is a change (`IdleKey::change`: the installed
-  key removed, the new one installed) or a removal in a running link
-  (`IdleKey::remove`, a leave's); each ends in `Told::key_ended`. An access point's places are `ApKeys`, a pairwise
+  stops the intake. A key goes into an empty place alone
+  (`EmptyKey::install`), and an installed one is removed
+  (`InstalledKey::remove`, a leave's), which ends the link's receive
+  agreements and gives back what they retain; each write ends in
+  `Told::key_ended`. An access point's places are `ApKeys`, a pairwise
   place a client held idle (its clients' keys are its controller's until
   step 16 installs them through the engine); the interface's receive
   rule's right is held off (`ReceiveOff`), its controller asking for its
@@ -112,6 +114,47 @@ nothing waits; the units the network holds are the installation machine's
 to wait for (`UnitsHome`). The rule is `design/engine-model-rx.py`'s, and
 the crate's search over the real engine checks its properties by the same
 numbers.
+
+**What reaches the network is fresh, and once.** The hardware decrypts a
+frame and checks its integrity; it compares no packet number and hides no
+duplicate. Of the frames of one key and one lane (a TID, or the frames
+without one) the network and the controller get each packet number once, in
+rising order, and of a peer's retries one. A data frame of a link passes, in
+this order, and each refusal has its count (`RxRefusal`):
+
+| Check | Refusal | State, and its life |
+|---|---|---|
+| the port's evidence; the installed key by the frame's address, its CCMP header naming the same | `Unverified`, `NoKey` | the key's place |
+| the link's hold (not for EAPOL) | `LinkHeld` | the link |
+| our own group frame, back from the access point (IEEE Std 802.11-2020, 10.3.6) | `Own` | none |
+| the duplicate filter; a look at the lane's highest packet number | `Duplicate`, `Replayed` | changes nothing |
+| the reorder, when an agreement orders the frame | `Reorder` | the agreement |
+| as it leaves the reorder: the packet number taken, the Sequence Control kept for the filter | `Replayed` | the key's installation; the link |
+
+A frame's Sequence Number is not authenticated, so the look before the
+reorder keeps a recorded frame from moving an agreement's window. An
+unprotected EAPOL frame of a protected link can be anybody's: it goes from
+the ring to the controller beside the window and the filter. An A-MSDU with
+EAPOL in it is refused whole (`AggregatedEapol`).
+
+A frame says nothing of the installation it was decrypted under. The order
+of the ring does, while the last key's removal ends before the handshake of
+the next begins: this is the caller's to keep (`EmptyKey::install`).
+
+What these checks leave open, each of which loses frames and delivers none
+twice:
+
+- A frame recorded while its original waits behind a hole of the reorder has
+  a number above the lane's highest: sent again as another Sequence Number,
+  it moves the window once.
+- A BlockAckReq is an unprotected control frame: a forged one moves the
+  window.
+
+Protected group frames are refused, `NoKey`, until the engine installs the
+group's keys, and so are the protected frames of an access point's clients
+until it installs theirs. The station's machine
+(`oer-protocols-ieee80211-core-roles-sta`) still keeps a replay check of its
+own, which nothing joins to the engine.
 
 A station's receive agreements and their reorder are `upper-mac`'s owner
 (`RxBlockAckStorage`), held in the running data in the place of the

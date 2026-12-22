@@ -71,8 +71,8 @@ enum Ask {
     OpenGate,
     Flows,
     StopData,
-    /// The link's key changes (its installation, or a rekey).
-    ChangeKey,
+    /// A key is installed in the link's empty place.
+    InstallKey,
     /// The link's installed key is removed (a leave).
     RemoveKey,
 }
@@ -282,14 +282,18 @@ impl<'w, 'id> World<'w, 'id> {
         self.engine.places.gate.is() == GateIs::Shut
     }
 
-    /// Whether the key's place admits a change.
-    fn key_idle(&mut self) -> bool {
+    /// What the key's place offers: an installation, a removal, or nothing.
+    fn key_ask(&mut self) -> Option<Ask> {
         match self.engine.data() {
             DataPlace::Flowing(mut flowing) => match flowing.peer(ACCESS_POINT) {
-                PeerPlace::Linked(mut linked) => matches!(linked.key(), KeyPlace::Idle(_)),
-                PeerPlace::Free(_) => false,
+                PeerPlace::Linked(mut linked) => match linked.key() {
+                    KeyPlace::Empty(_) => Some(Ask::InstallKey),
+                    KeyPlace::Installed(_) => Some(Ask::RemoveKey),
+                    KeyPlace::Writing(_) => None,
+                },
+                PeerPlace::Free(_) => None,
             },
-            DataPlace::Stopped(_) => false,
+            DataPlace::Stopped(_) => None,
         }
     }
 
@@ -358,11 +362,8 @@ impl<'w, 'id> World<'w, 'id> {
         if linked && held {
             asks.extend([Ask::Release, Ask::Unlink]);
         }
-        if linked && self.key_idle() {
-            asks.push(Ask::ChangeKey);
-            if self.key == KeyTold::Installed {
-                asks.push(Ask::RemoveKey);
-            }
+        if linked {
+            asks.extend(self.key_ask());
         }
         if matches!(naming, Some(Naming::Draining(_) | Naming::Named(_))) {
             asks.push(Ask::Named);
@@ -755,22 +756,22 @@ impl<'w, 'id> World<'w, 'id> {
                             }
                         }
                     }
-                    Ask::ChangeKey => match linked.key() {
-                        KeyPlace::Idle(idle) => {
+                    Ask::InstallKey => match linked.key() {
+                        KeyPlace::Empty(empty) => {
                             self.keying = Awaited::Yes;
-                            Some(idle.change(key_change(1), &mut turn))
+                            Some(empty.install(new_key(1), &mut turn))
                         }
-                        KeyPlace::Changing(_) => {
+                        KeyPlace::Installed(_) | KeyPlace::Writing(_) => {
                             self.problems.push(refused);
                             None
                         }
                     },
                     Ask::RemoveKey => match linked.key() {
-                        KeyPlace::Idle(idle) => {
+                        KeyPlace::Installed(installed) => {
                             self.keying = Awaited::Yes;
-                            Some(idle.remove(&mut turn))
+                            Some(installed.remove(&mut turn))
                         }
-                        KeyPlace::Changing(_) => {
+                        KeyPlace::Empty(_) | KeyPlace::Writing(_) => {
                             self.problems.push(refused);
                             None
                         }
