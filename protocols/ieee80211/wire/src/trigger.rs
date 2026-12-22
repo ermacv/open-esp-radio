@@ -633,7 +633,8 @@ pub fn parse_trigger_bfrp_dependent(bytes: &[u8]) -> Result<u8, TriggerParseErro
 /// A MU-BAR Trigger Dependent User Info: its BAR Control and BAR
 /// Information (the Starting Sequence Control) fields.
 ///
-/// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.22.5 (MU-BAR variant User Info).
+/// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.22.4 (MU-BAR Trigger frame
+/// format: Trigger Dependent User Info).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TriggerMuBarDependentInfo {
     pub bar_control: BarControlFields,

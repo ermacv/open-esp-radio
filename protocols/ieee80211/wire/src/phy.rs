@@ -144,7 +144,7 @@ pub enum HtGuardInterval {
 }
 
 /// Whether an HE SU PPDU uses dual carrier modulation (IEEE 802.11ax-2021,
-/// 27.3.12.10, the DCM field of HE-SIG-A).
+/// 27.3.12.15; 27.3.11.7, the DCM field of HE-SIG-A).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Dcm {
     Used,
@@ -415,7 +415,8 @@ impl CodeRate {
 
 impl HeRate {
     /// An HE SU rate; `None` for dual carrier modulation outside MCS 0, 1, 3
-    /// and 4 with one or two spatial streams (IEEE 802.11ax-2021 27.3.12.10).
+    /// and 4 (IEEE 802.11ax-2021 27.3.12.15) with one or two spatial streams
+    /// (27.3.12.9).
     pub const fn new(
         mcs: HeMcs,
         spatial_streams: SpatialStreams,
@@ -634,14 +635,12 @@ pub const HT_MIXED_MAX_TXTIME: Duration = const {
 };
 
 /// The longest PPDU of the HE PHY, aPPDUMaxTime: 5.484 ms (IEEE Std
-/// 802.11ax-2021, Table 27-53, as the page "Packet Size and Duration
-/// Dependencies" of MathWorks' WLAN Toolbox R2023b quotes it: a secondary
-/// source).
+/// 802.11ax-2021, 27.4.4, Table 27-54).
 /// See [`PhyRate::max_txtime`].
 ///
 /// It is what the L-SIG's 12-bit LENGTH carries of an HE SU PPDU: 3 octets
 /// for each 4 us after the first 20, less 3 and less the 2 that tell the
-/// format apart, by the equation as patents quote it.
+/// format apart (27.3.11.5, Equation (27-11)).
 pub const HE_SU_MAX_TXTIME: Duration = Duration::from_micros(5_484);
 
 /// A span of a PPDU's time on air counted in nanoseconds, finer than the
