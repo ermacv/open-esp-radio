@@ -24,9 +24,10 @@ fn an_announcement_round_trips_through_its_elements_and_its_action() {
         ),
     ] {
         let announcement = ChannelSwitch::to(target, mode, count);
-        let mut elements = [0_u8; 8];
-        let length = announcement.encode_elements(&mut elements).unwrap();
-        let parsed = parse_channel_switch(&elements[..length]).unwrap().unwrap();
+        let (elements, length) = announcement.elements();
+        let parsed = parse_channel_switch(length.prefix(&elements))
+            .unwrap()
+            .unwrap();
         assert_eq!(parsed, announcement);
         assert_eq!(parsed.target(target.band()), Ok(target));
 
@@ -38,13 +39,6 @@ fn an_announcement_round_trips_through_its_elements_and_its_action() {
             Ok(Some(announcement))
         );
     }
-    // Too short a buffer encodes nothing.
-    let announcement = ChannelSwitch::to(
-        channel(Band::Ghz2_4, 1, ChannelWidth::Mhz40Above),
-        ChannelSwitchMode::Continue,
-        3,
-    );
-    assert_eq!(announcement.encode_elements(&mut [0; 7]), None);
 }
 
 #[test]
@@ -130,10 +124,11 @@ fn an_extended_announcement_round_trips_with_its_operating_class() {
             announcement.operating_class,
             Some(OperatingClass::new(class))
         );
-        let mut elements = [0_u8; 6];
-        let length = announcement.encode_elements(&mut elements).unwrap();
+        let (elements, length) = announcement.elements();
         assert_eq!(elements[..2], [60, 4]);
-        let parsed = parse_channel_switch(&elements[..length]).unwrap().unwrap();
+        let parsed = parse_channel_switch(length.prefix(&elements))
+            .unwrap()
+            .unwrap();
         // The other band's channel is named by the class, not the band the
         // station is on.
         assert_eq!(parsed.target(Band::Ghz2_4), Ok(target));
@@ -145,7 +140,7 @@ fn read_announcement(announcement: Option<ChannelSwitch>) {
     if let Some(announcement) = announcement {
         let _ = announcement.target(Band::Ghz2_4);
         let _ = announcement.target(Band::Ghz5);
-        let _ = announcement.encode_elements(&mut [0; 8]);
+        let _ = announcement.elements();
         let _ = announcement.encode_action(&mut [0; 10]);
     }
 }
@@ -189,7 +184,6 @@ fn an_announcement_encodes_nothing_into_a_short_buffer() {
         ChannelSwitchMode::Continue,
         2,
     );
-    assert_eq!(plain.encode_elements(&mut [0; 4]), None);
     assert_eq!(plain.encode_action(&mut [0; 1]), None);
     assert_eq!(plain.encode_action(&mut [0; 6]), None);
     let mut action = [0; 7];
@@ -200,7 +194,7 @@ fn an_announcement_encodes_nothing_into_a_short_buffer() {
         ChannelSwitchMode::Continue,
         2,
     );
-    assert_eq!(extended.encode_elements(&mut [0; 5]), None);
+    assert_eq!(extended.encode_action(&mut [0; 7]), None);
 }
 
 /// Another action of either category announces nothing, whatever follows.

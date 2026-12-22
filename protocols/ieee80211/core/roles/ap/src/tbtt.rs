@@ -1,9 +1,39 @@
-//! Target beacon transmission time schedule of the access point.
+//! The access point's TSF as its beacons follow it: its link to the owner's
+//! clock and the schedule of the target beacon transmission times.
+
+use core::num::NonZeroU64;
 
 use oer_portable_time::{Duration, Instant};
+use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TsfDuration, TsfInstant};
 
-/// Advance the beacon schedule `send_tick + k * interval` (`k >= 1`) to the
-/// first target beacon transmission time not before `now`.
+/// A TSF on the owner's clock: where it began from zero. The two count the
+/// same microseconds from there, since the owner takes the moment anew at
+/// each start of the TSF; no drift is carried.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TsfLink {
+    zero: Instant,
+}
+
+impl TsfLink {
+    /// The TSF that restarted from zero at `now`.
+    pub const fn started(now: Instant) -> Self {
+        Self { zero: now }
+    }
+
+    /// The TSF's value at `now`.
+    pub const fn tsf(self, now: Instant) -> TsfInstant {
+        TsfInstant::from_micros(now.saturating_duration_since(self.zero).as_micros())
+    }
+
+    /// When the TSF is at `at`.
+    pub const fn owner(self, at: TsfInstant) -> Instant {
+        self.zero
+            .saturating_add(Duration::from_micros(at.as_micros()))
+    }
+}
+
+/// Advance the beacon schedule `due + k * interval` (`k >= 1`) to the first
+/// target beacon transmission time not before `now`.
 ///
 /// This is the closed-form equivalent of the vendor loop that adds
 /// `interval` at least once and then until the next tick is at most one
@@ -11,34 +41,18 @@ use oer_portable_time::{Duration, Instant};
 /// in a wrapping `u32` microsecond tick; on the `u64` axis a cursor ahead of
 /// `now` advances by exactly one interval instead of wrapping around.
 ///
-/// Returns `None` for a zero interval or a tick past the end of time.
-pub const fn next_tbtt(send_tick: Instant, interval: Duration, now: Instant) -> Option<Instant> {
-    let interval = interval.as_micros();
-    if interval == 0 {
-        return None;
-    }
-
-    // The vendor body always adds once, but an exact interval multiple may
+/// Returns `None` past the end of time.
+pub fn next_tbtt(due: TsfInstant, interval: BeaconInterval, now: TsfInstant) -> Option<TsfInstant> {
+    let late = now.as_micros().saturating_sub(due.as_micros());
+    // The vendor's body always adds once, but an exact interval multiple may
     // stop at zero remaining distance.
-    let elapsed = now.saturating_duration_since(send_tick).as_micros();
-    let steps = if elapsed == 0 {
-        1
-    } else {
-        let Some(previous) = elapsed.checked_sub(1) else {
-            return None;
-        };
-        let Some(complete) = previous.checked_div(interval) else {
-            return None;
-        };
-        let Some(steps) = complete.checked_add(1) else {
-            return None;
-        };
-        steps
+    let steps = match NonZeroU64::new(late) {
+        Some(late) => late.div_ceil(interval.micros()),
+        None => NonZeroU64::MIN,
     };
-    match steps.checked_mul(interval) {
-        Some(advance) => send_tick.checked_add(Duration::from_micros(advance)),
-        None => None,
-    }
+    due.checked_add(TsfDuration::from_micros(
+        interval.micros().get().checked_mul(steps.get())?,
+    ))
 }
 
 #[cfg(test)]

@@ -1,6 +1,4 @@
 use super::*;
-use crate::security::{BssSecurityElements, test_elements};
-use crate::sequence::seq;
 use oer_protocols_ieee802_wire::Eui48;
 
 pub(crate) const TEST_ADVERTISEMENT: crate::ap::profile::Advertisement = {
@@ -115,15 +113,11 @@ fn wmm_parameters_round_trip_each_access_category_and_admission_bit() {
 
 #[test]
 fn beacon_association_and_peer_rate_admission_use_the_supplied_profile() {
-    use crate::{
-        ap::{
-            ApManagementRequest, parse_ap_management_request,
-            write_ht_association_response_frame_for_security,
-        },
-        beacon::write_ht_beacon,
-        channel::Ghz2_4Channel,
-        ssid::Ssid,
+    use crate::ap::{
+        AP_ASSOCIATION_RESPONSE_LEN, ApAssociationAnswer, ApAssociationKind, ApAssociationResponse,
+        ApManagementRequest, parse_ap_management_request,
     };
+    use crate::beacon::tests::{bss, written};
     let profile = Advertisement::new(
         LegacyRates::new([0x82; 8], [0x84; 4]),
         TEST_ADVERTISEMENT.ht,
@@ -142,37 +136,27 @@ fn beacon_association_and_peer_rate_admission_use_the_supplied_profile() {
     };
     let address = [2, 0, 0, 0, 0, 1];
     let peer = [2, 0, 0, 0, 0, 2];
-    let channel = Ghz2_4Channel::mhz20(6).unwrap();
-    let mut beacon = [0; 256];
-    write_ht_beacon(
-        &profile,
-        &mut beacon,
-        Eui48::new(address),
-        &Ssid::new(b"profile").unwrap(),
-        crate::channel::Channel::from_ghz2_4_channel(channel),
-        crate::tsf::TimeUnits::new(100),
-        2,
-        seq(0),
-        BssSecurityElements::OPEN,
+    let bss = crate::beacon::ApBss {
+        advertisement: &profile,
         protection,
-    )
-    .unwrap();
+        ..bss(&crate::security::BssSecurityElements::OPEN)
+    };
+    let beacon = written(&bss);
     assert_eq!(u16::from_le_bytes(beacon[34..36].try_into().unwrap()), 1);
-    let mut response = [0; 256];
-    write_ht_association_response_frame_for_security(
-        &profile,
-        &mut response,
-        Eui48::new(address),
-        Eui48::new(peer),
-        crate::ap::ApAssociationKind::Association,
-        crate::ap::ApAssociationAnswer::Accepted(crate::management::AssociationId::new(1).unwrap()),
-        seq(0),
-        crate::channel::Channel::from_ghz2_4_channel(channel),
-        None,
-        test_elements::WPA2_PERSONAL,
+    let mut response = [0; AP_ASSOCIATION_RESPONSE_LEN];
+    ApAssociationResponse {
+        advertisement: &profile,
+        access_point: Eui48::new(address),
+        peer: Eui48::new(peer),
+        kind: ApAssociationKind::Association,
+        answer: ApAssociationAnswer::Accepted(crate::management::AssociationId::new(1).unwrap()),
+        sequence: crate::sequence::seq(0),
+        channel: bss.channel.get(),
+        peer_ht: None,
+        security: LinkProtection::Ccmp,
         protection,
-    )
-    .unwrap();
+    }
+    .write(&mut response);
     assert_eq!(
         u16::from_le_bytes(response[24..26].try_into().unwrap()),
         0x0011
@@ -189,7 +173,7 @@ fn beacon_association_and_peer_rate_admission_use_the_supplied_profile() {
     assert!(matches!(
         parse_ap_management_request(&profile, &request, Eui48::new(address)),
         Some(ApManagementRequest::Association {
-            maximum_legacy_rate_500kbps: 4,
+            legacy_rate: Some(crate::phy::LegacyRate::Dsss2M(_)),
             ..
         })
     ));

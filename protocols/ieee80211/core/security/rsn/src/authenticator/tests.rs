@@ -118,7 +118,7 @@ fn send_message1(handshake: &mut RsnApHandshake) -> u64 {
     let RsnApMessage::Message1(message1) = handshake.message() else {
         panic!("Message 1 is the message of an unkeyed handshake");
     };
-    let frame = message1.build::<512>().unwrap();
+    let frame = message1.build::<512>();
     let key = frame.key_frame().unwrap();
     assert_eq!(key.message(), EapolKeyMessage::PairwiseMessage1);
     assert_eq!(key.nonce(), ANONCE);
@@ -383,22 +383,6 @@ fn a_zero_nonce_starts_no_handshake() {
         )
         .err(),
         Some(RsnStateError::ZeroNonce)
-    );
-}
-
-#[test]
-fn a_spent_replay_counter_builds_nothing_more() {
-    let mut unkeyed = started(&STATION_RSN);
-    unkeyed.last_counter = ReplayCounter::new(u64::MAX);
-    let RsnApMessage::Message1(message1) = unkeyed.message() else {
-        panic!("Message 1 is the message of an unkeyed handshake");
-    };
-    assert!(message1.build::<512>().is_none());
-    let mut keyed = awaiting_message4();
-    keyed.last_counter = ReplayCounter::new(u64::MAX);
-    assert_eq!(
-        build_message3::<512, _>(&mut keyed, 0, &mut SoftwareAes128).err(),
-        Some(RsnApUnbuilt::ReplayCounterSpent)
     );
 }
 

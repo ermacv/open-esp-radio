@@ -20,7 +20,8 @@ Commit and Confirm body codecs, whose scalar, element and confirm are byte
 values for `oer-protocols-ieee80211-core-security-rsn` to interpret, and extension element IDs
 (`sae`), the AAD and nonce of a CCMP-protected MPDU (`ccmp::protected`),
 the BIP Management MIC element (`bip`), single information elements
-(`element`), RSN element and RSNXE encoders, beacon template element edits, the HE-SIG-B user field codecs
+(`element`), RSN element and RSNXE encoders, an access point's beacon and probe
+response written whole from its BSS (`beacon::ApBss`), the HE-SIG-B user field codecs
 and the HE Capabilities element of a 20 MHz-only, one-stream 2.4 GHz station
 from its named HE MAC and PHY capability fields (`he::he_capability_ie`).
 The chip's RX-report SIG-B streams live in the S31 MAC.
@@ -30,8 +31,9 @@ Production code forbids unsafe and denies every sans-IO panic lint, including
 retains the common workspace bans and the complete sans-IO catalogue. Tests
 may assert; shared `test-support` builds keep the production code's policy.
 Fixed fields retain array widths through compile-time offset admission.
-Counted RSN lists retain complete borrowed byte spans and yield fixed arrays;
-in-place moves admit both ranges before changing any byte.
+Counted RSN lists retain complete borrowed byte spans and yield fixed arrays.
+The writers of an access point's own frames take an array that holds their
+longest frame, which the build checks, and answer its length.
 
 ## Known defects
 

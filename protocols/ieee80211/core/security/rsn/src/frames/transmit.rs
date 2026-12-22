@@ -6,6 +6,7 @@ use super::{
     RsnKeyConfirmationKey,
 };
 use crate::AkmKeys;
+use oer_portable_bounded::Length;
 use oer_portable_crypto::block::Aes128Engine;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::eapol::{
@@ -292,6 +293,11 @@ impl<const N: usize> RsnTxFrame<N> {
 
     pub fn as_bytes(&self) -> &[u8] {
         self.packet.as_bytes()
+    }
+
+    /// The place of the packet and its length there.
+    pub const fn bounded(&self) -> (&[u8; N], Length<N>) {
+        self.packet.bounded()
     }
 
     pub fn key_frame(

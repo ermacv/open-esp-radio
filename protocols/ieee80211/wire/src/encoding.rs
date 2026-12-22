@@ -4,59 +4,6 @@ use crate::data::{AMSDU_SUBFRAME_HEADER_LEN, MsduParts};
 mod fixed;
 pub(crate) use fixed::write_array;
 
-/// Admit both ranges before moving overlapping bytes. The borrowed enclosing
-/// region proves every read/write boundary; each split separates one output
-/// byte from its still-unmodified source. No scratch payload is needed.
-pub(crate) fn move_within(
-    storage: &mut [u8],
-    source: core::ops::Range<usize>,
-    destination: usize,
-) -> Result<(), oer_portable_wire::Error> {
-    let length = source
-        .end
-        .checked_sub(source.start)
-        .ok_or(oer_portable_wire::Error::ValueOutOfRange)?;
-    let destination_end = destination
-        .checked_add(length)
-        .ok_or(oer_portable_wire::Error::LengthOverflow)?;
-    let required = source.end.max(destination_end);
-    let remaining = storage.len();
-    let mut region = storage
-        .get_mut(source.start.min(destination)..required)
-        .ok_or(oer_portable_wire::Error::Truncated {
-            required,
-            remaining,
-        })?;
-    if destination > source.start {
-        // Positive separation; subtracting one selects a source in `rest`,
-        // which excludes the destination byte just split off.
-        let gap = destination
-            .abs_diff(source.start)
-            .checked_sub(1)
-            .ok_or(oer_portable_wire::Error::ValueOutOfRange)?;
-        while let Some((output, rest)) = region.split_last_mut() {
-            let Some(&input) = rest.iter().rev().nth(gap) else {
-                break;
-            };
-            *output = input;
-            region = rest;
-        }
-    } else if destination < source.start {
-        let gap = destination
-            .abs_diff(source.start)
-            .checked_sub(1)
-            .ok_or(oer_portable_wire::Error::ValueOutOfRange)?;
-        while let Some((output, rest)) = region.split_first_mut() {
-            let Some(&input) = rest.get(gap) else { break };
-            *output = input;
-            region = rest;
-        }
-    } else {
-        // The destination is the source's start: nothing moves.
-    }
-    Ok(())
-}
-
 /// The parts retain every byte through capacity admission and publication.
 /// There is no independent length or final-offset field to disagree with the
 /// frame. Empty optional elements contribute neither bytes nor capacity.
@@ -67,6 +14,28 @@ impl<'a, const N: usize> FrameParts<'a, N> {
     /// the required capacity; an unrepresentable total requires `usize::MAX`.
     pub(crate) fn write(self, output: &mut [u8]) -> Result<usize, usize> {
         FragmentPlan(self.0.into_iter().map(Fragment::Borrowed)).write(output)
+    }
+
+    /// Write parts whose types bound them to at most `M` octets together,
+    /// which the caller's writer checks at build: how many were written.
+    /// Nothing is refused, and nothing is cut.
+    pub(crate) fn fit<const M: usize>(
+        self,
+        output: &mut [u8; M],
+    ) -> oer_portable_bounded::Length<M> {
+        let mut length = oer_portable_bounded::Length::ZERO;
+        for part in self.0 {
+            let end = length.get().saturating_add(part.len());
+            // Always both: the parts end within `M`.
+            if let (Some(to), Ok(end)) = (
+                output.get_mut(length.get()..end),
+                oer_portable_bounded::Length::new(end),
+            ) {
+                oer_portable_bounded::copy(to, part);
+                length = end;
+            }
+        }
+        length
     }
 
     pub(crate) fn write_amsdu(
@@ -218,57 +187,6 @@ mod tests {
     use oer_protocols_ieee802_wire::{EtherType, Eui48};
 
     #[test]
-    fn overlapping_moves_match_memmove_and_refuse_invalid_ranges_without_writes() {
-        use super::move_within;
-        // Every overlap, direction, empty range and endpoint in a small owner.
-        let original = [0, 1, 2, 3, 4, 5, 6, 7];
-        for start in 0..=9 {
-            for end in 0..=9 {
-                for destination in 0..=9 {
-                    let mut actual = original;
-                    let result = move_within(&mut actual, start..end, destination);
-                    if start <= end
-                        && end <= original.len()
-                        && destination + (end - start) <= original.len()
-                    {
-                        let mut expected = original;
-                        expected.copy_within(start..end, destination);
-                        assert_eq!(result, Ok(()));
-                        assert_eq!(actual, expected, "{start}..{end} -> {destination}");
-                    } else {
-                        assert!(result.is_err(), "{start}..{end} -> {destination}");
-                        assert_eq!(actual, original);
-                    }
-                }
-            }
-        }
-        let mut storage = original;
-        assert_eq!(
-            move_within(&mut storage, 0..1, usize::MAX),
-            Err(oer_portable_wire::Error::LengthOverflow)
-        );
-        assert_eq!(
-            move_within(&mut storage, core::ops::Range { start: 5, end: 3 }, 0),
-            Err(oer_portable_wire::Error::ValueOutOfRange)
-        );
-        assert_eq!(
-            move_within(&mut storage, 0..9, 0),
-            Err(oer_portable_wire::Error::Truncated {
-                required: 9,
-                remaining: 8
-            })
-        );
-        assert_eq!(
-            move_within(&mut storage, 0..2, 7),
-            Err(oer_portable_wire::Error::Truncated {
-                required: 9,
-                remaining: 8
-            })
-        );
-        assert_eq!(storage, original);
-    }
-
-    #[test]
     fn capacity_admission_precedes_writing_and_preserves_the_unused_tail() {
         let parts = [b"header".as_slice(), b"".as_slice(), b"body".as_slice()];
         let mut short = [0xa5; 9];
@@ -279,6 +197,20 @@ mod tests {
         assert_eq!(FrameParts(parts).write(&mut output), Ok(10));
         assert_eq!(&output[..10], b"headerbody");
         assert_eq!(&output[10..], &[0xa5; 2]);
+    }
+
+    #[test]
+    fn parts_that_fit_by_their_types_are_written_whole_before_an_untouched_tail() {
+        for (parts, expected) in [
+            ([&b"head"[..], b"", b"body"], &b"headbody"[..]),
+            ([b"", b"", b""], b""),
+            ([b"a", b"bcdefghi", b"j"], b"abcdefghij"),
+        ] {
+            let mut output = [0xa5; 10];
+            let length = FrameParts(parts).fit(&mut output);
+            assert_eq!(length.prefix(&output), expected);
+            assert!(output[length.get()..].iter().all(|octet| *octet == 0xa5));
+        }
     }
 
     fn msdu(destination: [u8; 6], source: [u8; 6], payload: &[u8]) -> super::MsduParts<'_> {

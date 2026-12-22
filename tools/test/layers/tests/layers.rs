@@ -8895,10 +8895,6 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
         BY_CONTROLLER,
     ),
     (
-        "protocols/ieee80211/core/roles/ap/src/beacon.rs::ApBeacon.channel_switch",
-        BY_CONTROLLER,
-    ),
-    (
         "protocols/ieee80211/core/roles/sta/src/ftm.rs::FtmPartialResult.pending",
         BY_CONTROLLER,
     ),
@@ -10478,24 +10474,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::cast_possible_truncation",
         1,
         BY_CONFORMANCE,
-    ),
-    (
-        "protocols/ieee80211/wire/src/ap.rs",
-        "clippy::too_many_arguments",
-        1,
-        "the frame writer keeps each independently reviewed 802.11 field explicit at its boundary",
-    ),
-    (
-        "protocols/ieee80211/wire/src/beacon.rs",
-        "clippy::too_many_arguments",
-        1,
-        "the frame writer keeps the caller-owned local profile and independent 802.11 fields explicit",
-    ),
-    (
-        "protocols/ieee80211/wire/src/beacon.rs",
-        "unused_assignments",
-        1,
-        "unknown, to read",
     ),
     (
         "protocols/ieee80211/wire/src/data.rs",
