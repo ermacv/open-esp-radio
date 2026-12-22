@@ -56,6 +56,15 @@ pub struct TxBlockAckAlarm {
     pub deadline: Instant,
 }
 
+/// What an alarm did ([`TxBlockAckSession::on_alarm`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TxBlockAckAlarmed {
+    /// It cancelled the negotiation it was set for, which had no answer.
+    Cancelled,
+    /// That negotiation ended before: nothing changed.
+    Stale,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AddbaRequest {
     pub generation: u32,
@@ -254,17 +263,17 @@ impl TxBlockAckSession {
         Ok(TxBlockAckResponse::Operational(agreement))
     }
 
-    /// Consume one exact async timer edge. Returns true only when it cancelled
-    /// the currently outstanding negotiation.
-    pub fn on_alarm(&mut self, alarm: TxBlockAckAlarm) -> bool {
+    /// Consume one exact async timer edge: it cancels the negotiation it was
+    /// set for, while that is the one out.
+    pub fn on_alarm(&mut self, alarm: TxBlockAckAlarm) -> TxBlockAckAlarmed {
         if alarm.generation != self.generation
             || !matches!(self.phase, TxBlockAckPhase::Awaiting { .. })
         {
-            return false;
+            return TxBlockAckAlarmed::Stale;
         }
         self.phase = TxBlockAckPhase::Idle;
         self.generation = next_generation(self.generation);
-        true
+        TxBlockAckAlarmed::Cancelled
     }
 
     /// Mark delivered MSDUs: bit i names `starting_sequence + i`.
