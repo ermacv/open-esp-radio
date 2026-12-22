@@ -79,7 +79,7 @@ fn a_finished_stream_waits_for_nothing() {
         b.one();
         b.gives(&id, b"b");
         b.none();
-        b.net.finish(at(b.now), &id).unwrap();
+        b.net.finish(at(b.now), &id);
         let last = b.one();
         assert_eq!((&last.text[..], last.then()), (&b"b"[..], Then::End));
     });
@@ -258,7 +258,7 @@ fn a_fin_waits_for_a_window_and_probes_it() {
         let id = b.open();
         b.window = 0;
         b.acknowledges(0);
-        b.net.finish(at(b.now), &id).unwrap();
+        b.net.finish(at(b.now), &id);
         b.none();
         let sent = b.pass(1000);
         assert_eq!(sent.len(), 1);
@@ -309,10 +309,10 @@ fn a_silent_peer_ends_it_after_the_applications_time() {
             assert_eq!(b.ended(&id), None);
             assert!(matches!(
                 b.net.progress(&id),
-                Ok(Progress::Open {
+                Progress::Open {
                     delivery,
                     ..
-                }) if (delivery == Delivery::Delayed) == (window != 0)
+                } if (delivery == Delivery::Delayed) == (window != 0)
             ));
             b.pass(1);
             assert_eq!(b.ended(&id), Some(Ending::TimedOut));
@@ -502,7 +502,7 @@ fn a_fin_nobody_acknowledges_ends_by_the_applications_time() {
                 b.closes();
                 b.one();
             }
-            b.net.finish(at(b.now), &id).unwrap();
+            b.net.finish(at(b.now), &id);
             b.pass(PATIENCE - 1);
             assert_eq!(b.ended(&id), None);
             b.pass(1);
@@ -533,7 +533,7 @@ fn a_delivery_is_delayed_until_something_arrives() {
     bench(|b| {
         let id = b.open();
         let delivery = |b: &super::bench::Bench<'_, _>, id| match b.net.progress(id) {
-            Ok(Progress::Open { delivery, .. }) => delivery,
+            Progress::Open { delivery, .. } => delivery,
             other => panic!("it is open: {other:?}"),
         };
         b.gives(&id, b"ab");

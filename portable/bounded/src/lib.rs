@@ -24,10 +24,12 @@ use core::num::NonZeroUsize;
 pub mod bits;
 mod copy;
 mod length;
+mod row;
 pub mod set;
 
 pub use copy::copy;
 pub use length::{Length, LengthError};
+pub use row::{Entries, Filled, Row, RowIndex};
 pub use set::{Member, Set};
 
 /// A number below `COUNT`: an element of a register array, or any number

@@ -8,6 +8,7 @@ use core::marker::PhantomData;
 
 use heapless::{Deque, Vec, VecView};
 use oer_portable_bounded::Index;
+use oer_portable_bounded::{Entries, Filled, Row, RowIndex};
 use oer_portable_time::{Duration, Instant};
 use oer_portable_wire::Writer;
 use oer_protocols_ieee802_wire::Eui48;
@@ -77,21 +78,36 @@ pub struct ConnectionStorage<
     const ANSWERS: usize,
     const LISTENERS: usize,
 > {
-    given: [Deque<Given<'m, B, SIZE>, BLOCKS>; PLACES],
-    flights: [Flight<SEGMENTS>; PLACES],
-    cells: [Deque<Block<'m, B, SIZE>, CELLS>; PLACES],
-    places: Vec<Place<'t, 'm, B, SIZE>, PLACES>,
+    rings: [Rings<'m, B, SIZE, BLOCKS, CELLS, SEGMENTS>; PLACES],
+    /// Made in their place by [`Self::open`], over `rings`; so is `table`.
+    row: Option<[Place<'t, 'm, B, SIZE>; PLACES]>,
     waits: Vec<Wait, WAITS>,
     answers: Vec<Answer, ANSWERS>,
     listeners: Vec<Listening, LISTENERS>,
     halves: Vec<Half, PLACES>,
-    /// Made in its place by [`Self::open`].
     table: Option<Connections<'t, 'm, B, SIZE>>,
 }
 
-/// The storage of a network without connections.
+/// What one place's stores lie in.
+#[derive(Debug)]
+struct Rings<
+    'm,
+    B,
+    const SIZE: usize,
+    const BLOCKS: usize,
+    const CELLS: usize,
+    const SEGMENTS: usize,
+> {
+    given: Deque<Given<'m, B, SIZE>, BLOCKS>,
+    flight: Flight<SEGMENTS>,
+    cells: Deque<Block<'m, B, SIZE>, CELLS>,
+}
+
+/// The storage of a network without connections, the least there is: nobody
+/// listens, and its composition opens none. A table has a place at least, so
+/// that a [`ConnectionId`] always finds one.
 pub type NoConnections<'t, 'm, B, const SIZE: usize> =
-    ConnectionStorage<'t, 'm, B, SIZE, 0, 1, 1, 1, 0, 0, 0>;
+    ConnectionStorage<'t, 'm, B, SIZE, 1, 1, 1, 1, 1, 1, 0>;
 
 impl<
     't,
@@ -110,11 +126,8 @@ impl<
     #[must_use]
     pub const fn new() -> Self {
         const {
-            if PLACES > 255 {
-                panic!("a place is numbered in one octet");
-            }
-            if PLACES != 0 && (WAITS == 0 || ANSWERS == 0) {
-                panic!("a table with places has a wait and an answer");
+            if WAITS == 0 || ANSWERS == 0 {
+                panic!("a table has a wait and an answer");
             }
             if SEGMENTS < BLOCKS {
                 panic!("a block given is a segment at least");
@@ -127,10 +140,14 @@ impl<
             }
         }
         Self {
-            given: [const { Deque::new() }; PLACES],
-            flights: [const { Flight::new() }; PLACES],
-            cells: [const { Deque::new() }; PLACES],
-            places: Vec::new(),
+            rings: [const {
+                Rings {
+                    given: Deque::new(),
+                    flight: Flight::new(),
+                    cells: Deque::new(),
+                }
+            }; PLACES],
+            row: None,
             waits: Vec::new(),
             answers: Vec::new(),
             listeners: Vec::new(),
@@ -145,32 +162,27 @@ impl<
         &'t mut self,
         terms: TcpTerms,
         secret: Secret,
-    ) -> Opened<'t, 'm, B, SIZE, PLACES, BLOCKS, CELLS> {
+    ) -> Opened<'t, 'm, B, SIZE, PLACES, BLOCKS, CELLS>
+    where
+        Entries<PLACES>: Filled<PLACES>,
+    {
         let Self {
-            given,
-            flights,
-            cells,
-            places,
+            rings,
+            row,
             waits,
             answers,
             listeners,
             halves,
             table,
         } = self;
-        for ((given, flight), cells) in given.iter_mut().zip(flights).zip(cells) {
-            let place = Place {
-                standing: Standing::Free,
-                stores: Stores::new(given, flight.view_mut(), cells),
-            };
-            // As many as there are of each.
-            if places.push(place).is_err() {
-                break;
-            }
-        }
+        let row = row.insert(rings.each_mut().map(|rings| Place {
+            standing: Standing::VACANT,
+            stores: Stores::new(&mut rings.given, rings.flight.view_mut(), &mut rings.cells),
+        }));
         let table = table.insert(Connections {
             terms,
             secret,
-            places,
+            places: Row::new(row),
             waits,
             answers,
             listeners,
@@ -263,7 +275,10 @@ pub fn claim_with_tcp<
 ) -> (
     Claimed<'m, B, SIZE, POOL>,
     Opened<'t, 'm, B, SIZE, PLACES, BLOCKS, CELLS>,
-) {
+)
+where
+    Entries<PLACES>: Filled<PLACES>,
+{
     (claim(right, blocks), storage.open(terms, secret))
 }
 
@@ -325,7 +340,7 @@ impl<
 pub struct Connections<'t, 'm, B, const SIZE: usize> {
     terms: TcpTerms,
     secret: Secret,
-    places: &'t mut [Place<'t, 'm, B, SIZE>],
+    places: Row<'t, Place<'t, 'm, B, SIZE>>,
     /// Oldest first.
     waits: &'t mut VecView<Wait>,
     /// Oldest first.
@@ -357,14 +372,21 @@ struct Place<'t, 'm, B, const SIZE: usize> {
 )]
 #[derive(Debug, Eq, PartialEq)]
 enum Standing {
-    Free,
     Running(Running),
-    /// The connection ended, and its holder has not taken the end. What it
-    /// received before a peer's close is still there to read.
+    /// The last connection here ended so. While its end is not told, its
+    /// holder may read what came before a peer's close; told, the place is
+    /// free.
     Ended {
-        serial: Serial,
         ending: Ending,
+        told: EndTold,
     },
+}
+
+/// Whether the holder of a connection that ended has its end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EndTold {
+    Yes,
+    NotYet,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -443,15 +465,18 @@ enum Says {
 }
 
 /// A connection: the right to use it. It is not a copy, and
-/// [`Core::abort`](crate::Core::abort) or a taken end consumes it.
+/// [`Core::abort`](crate::Core::abort) or a taken end consumes it. Its brand
+/// has one table, where its place is its own until then, over every core: so it
+/// is never refused.
 #[derive(Debug, Eq, PartialEq)]
 pub struct ConnectionId<B> {
-    place: u8,
-    serial: Serial,
+    place: RowIndex,
     brand: Tag<B>,
 }
 
-/// A listener: the right to what connects to its port. It is not a copy.
+/// A listener: the right to what connects to its port. It is not a copy, and
+/// [`Core::unlisten`](crate::Core::unlisten) consumes it. It ends with its core:
+/// nobody connects to it from then on.
 #[derive(Debug, Eq, PartialEq)]
 pub struct ListenerId<B> {
     serial: Serial,
@@ -489,11 +514,6 @@ pub struct Accepted<B> {
     pub connection: ConnectionId<B>,
     pub remote: Remote,
 }
-
-/// The handle names no listener of this table: another table's core gave it,
-/// or its core retired. A final refusal.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StaleListener;
 
 /// A SYN a listener hears.
 struct Knock {
@@ -554,8 +574,6 @@ pub enum WriteRefusal {
     Full,
     /// The stream was finished, or the connection ended. A final refusal.
     Over,
-    /// As [`StaleConnection`].
-    Stale,
 }
 
 /// What a read finds.
@@ -572,25 +590,10 @@ pub enum Read<'m, B, const SIZE: usize> {
     Ended(Ending),
 }
 
-/// Why nothing was read.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ReadRefusal {
-    /// There is text, and it needs a block that the pool has not: the next
-    /// read after one came back has it.
-    NoBlock,
-    /// As [`StaleConnection`].
-    Stale,
-}
-
-/// Why an end was not taken.
+/// A connection that has not ended, back to its holder:
+/// [`Core::progress`](crate::Core::progress) says when it did.
 #[derive(Debug, Eq, PartialEq)]
-pub enum EndRefused<B> {
-    /// The connection has not ended: it comes back, and
-    /// [`Core::progress`](crate::Core::progress) says when it did.
-    NotYet(ConnectionId<B>),
-    /// As [`StaleConnection`].
-    Stale,
-}
+pub struct NotEnded<B>(pub ConnectionId<B>);
 
 /// How a connection stands.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -621,11 +624,6 @@ pub struct End {
     /// reached it or not.
     pub acknowledged: u64,
 }
-
-/// The handle names no connection of this table: another table's core gave
-/// it. A final refusal.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StaleConnection;
 
 /// What a table drops, for the core to count.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -727,20 +725,6 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
         }
     }
 
-    fn at(&self, id: &ConnectionId<B>) -> Result<&Place<'t, 'm, B, SIZE>, StaleConnection> {
-        self.places
-            .get(usize::from(id.place))
-            .filter(|place| place.standing.serial() == Some(id.serial))
-            .ok_or(StaleConnection)
-    }
-
-    fn of(&mut self, id: &ConnectionId<B>) -> Result<&mut Place<'t, 'm, B, SIZE>, StaleConnection> {
-        self.places
-            .get_mut(usize::from(id.place))
-            .filter(|place| place.standing.serial() == Some(id.serial))
-            .ok_or(StaleConnection)
-    }
-
     /// Whether nobody has `pair`, a connection, a handshake or TIME-WAIT, whose
     /// peer would take a new SYN for an old one's, and no listener its port.
     fn is_free(&self, pair: &Pair) -> bool {
@@ -763,7 +747,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
         });
         let mut pair = self.next_pair(offset, local, remote);
         let taken = [
-            self.places.len(),
+            self.places.len().get(),
             self.halves.capacity(),
             self.waits.capacity(),
             self.listeners.capacity(),
@@ -1094,36 +1078,31 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
 
     /// The oldest connection of the listener nobody was given yet: it is the
     /// application's now.
-    fn oldest(&mut self, id: &ListenerId<B>) -> Result<Option<Accepted<B>>, StaleListener> {
-        if !self.listeners.iter().any(|heard| heard.serial == id.serial) {
-            return Err(StaleListener);
-        }
-        let oldest = (0_u8..)
-            .zip(self.places.iter_mut())
+    fn oldest(&mut self, id: &ListenerId<B>) -> Option<Accepted<B>> {
+        let (place, running) = self
+            .places
+            .indexed_mut()
             .filter_map(|(at, place)| match &mut place.standing {
                 Standing::Running(running) if running.holder == Holder::Listener(id.serial) => {
                     Some((at, running))
                 }
                 _ => None,
             })
-            .min_by_key(|(_, running)| running.serial);
-        Ok(oldest.map(|(place, running)| {
-            running.holder = Holder::Application;
-            Accepted {
-                connection: ConnectionId {
-                    place,
-                    serial: running.serial,
-                    brand: PhantomData,
-                },
-                remote: running.pair.remote,
-            }
-        }))
+            .min_by_key(|(_, running)| running.serial)?;
+        running.holder = Holder::Application;
+        Some(Accepted {
+            connection: ConnectionId {
+                place,
+                brand: PhantomData,
+            },
+            remote: running.pair.remote,
+        })
     }
 
     fn free_places(&self) -> usize {
         self.places
             .iter()
-            .filter(|place| place.standing == Standing::Free)
+            .filter(|place| place.standing.is_free())
             .count()
     }
 
@@ -1205,7 +1184,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
         let place = self
             .places
             .iter_mut()
-            .find(|place| place.standing == Standing::Free)
+            .find(|place| place.standing.is_free())
             .ok_or(Told::OpeningDropped)?;
         let half = take_out(&mut *self.halves, at).ok_or(Told::OpeningDropped)?;
         place.stores.send.begin(half.opening.first(), pool);
@@ -1256,7 +1235,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
         let place = self
             .places
             .iter_mut()
-            .find(|place| place.standing.serial() == Some(serial));
+            .find(|place| matches!(&place.standing, Standing::Running(running) if running.serial == serial));
         if let Some(place) = place {
             place.end(ending, pool);
             self.ends = self.ends.wrapping_add(1);
@@ -1280,11 +1259,20 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
 }
 
 impl Standing {
-    const fn serial(&self) -> Option<Serial> {
-        match self {
-            Self::Free => None,
-            Self::Running(Running { serial, .. }) | Self::Ended { serial, .. } => Some(*serial),
-        }
+    /// Nobody's: as after a connection of a core that is gone.
+    const VACANT: Self = Self::Ended {
+        ending: Ending::Retired,
+        told: EndTold::Yes,
+    };
+
+    const fn is_free(&self) -> bool {
+        matches!(
+            self,
+            Self::Ended {
+                told: EndTold::Yes,
+                ..
+            }
+        )
     }
 }
 
@@ -1298,44 +1286,46 @@ impl<'t, 'm, B, const SIZE: usize> Place<'t, 'm, B, SIZE> {
     const fn holder(&self) -> Option<Holder> {
         match &self.standing {
             Standing::Running(running) => Some(running.holder),
-            Standing::Free | Standing::Ended { .. } => None,
+            Standing::Ended { .. } => None,
         }
     }
 
-    fn end<const N: usize>(&mut self, ending: Ending, pool: &mut Pool<'m, B, SIZE, N>) {
-        let Standing::Running(Running { serial, holder, .. }) = &self.standing else {
-            return;
+    /// How the connection here ended: so, or before.
+    fn end<const N: usize>(&mut self, ending: Ending, pool: &mut Pool<'m, B, SIZE, N>) -> Ending {
+        let holder = match &self.standing {
+            Standing::Running(running) => running.holder,
+            Standing::Ended { ending, .. } => return *ending,
         };
-        let (serial, holder) = (*serial, *holder);
         self.stores.send.release(pool);
         if ending != Ending::Finished {
             // RFC 9293, 3.10.7.4 and 3.10.8: "all segment queues should be
             // flushed".
             self.stores.receive.release(pool);
         }
-        self.standing = match holder {
-            Holder::Application => Standing::Ended { serial, ending },
+        let told = match holder {
+            Holder::Application => EndTold::NotYet,
             Holder::Listener(_) => {
                 // Nobody was given it, so nobody takes its end.
                 self.stores.receive.release(pool);
-                Standing::Free
+                EndTold::Yes
             }
         };
+        self.standing = Standing::Ended { ending, told };
+        ending
     }
 
     /// The place is free, and its end told. A running connection is aborted.
-    fn leave<const N: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, N>) -> Option<End> {
-        self.end(Ending::Aborted, pool);
-        let Standing::Ended { ending, .. } = &self.standing else {
-            return None;
-        };
-        let ending = *ending;
+    fn leave<const N: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, N>) -> End {
+        let ending = self.end(Ending::Aborted, pool);
         self.stores.receive.release(pool);
-        self.standing = Standing::Free;
-        Some(End {
+        self.standing = Standing::Ended {
+            ending,
+            told: EndTold::Yes,
+        };
+        End {
             ending,
             acknowledged: self.stores.acknowledged,
-        })
+        }
     }
 }
 
@@ -1430,6 +1420,7 @@ impl<'t, 'm, B, const SIZE: usize> Connects<'m, B, SIZE> for &mut Connections<'t
 pub(crate) mod sealed {
     use core::marker::PhantomData;
 
+    use oer_portable_bounded::RowIndex;
     use oer_portable_time::Instant;
     use oer_protocols_ieee802_wire::Eui48;
     use oer_protocols_network_wire::address::Ipv4Address;
@@ -1437,10 +1428,9 @@ pub(crate) mod sealed {
 
     use super::{
         Accepted, Answer, Carries, ConnectRefused, ConnectionId, Connections, DueSegment, End,
-        EndRefused, HANDSHAKE, Holder, ListenOptions, ListenRefused, ListenerId, Listening,
-        NoSegment, NoTcp, Progress, Reached, Read, ReadRefusal, Running, Says, SegmentFrame,
-        SegmentText, StaleConnection, StaleListener, Standing, Stored, Stray, Told, Wanted, Which,
-        WriteRefusal, WriteRefused,
+        HANDSHAKE, Holder, ListenOptions, ListenRefused, ListenerId, Listening, NoSegment, NoTcp,
+        NotEnded, Progress, Reached, Read, Running, Says, SegmentFrame, SegmentText, Standing,
+        Stored, Stray, Told, Wanted, Which, WriteRefusal, WriteRefused,
     };
     use crate::block::{Block, Group, Pool};
     use crate::interface::Ipv4;
@@ -1535,7 +1525,7 @@ pub(crate) mod sealed {
             window: WindowBlocks,
             segment_size: u16,
             pool: &Pool<'m, B, SIZE, N>,
-        ) -> Result<Option<Accepted<B>>, StaleListener>;
+        ) -> Option<Accepted<B>>;
         /// End the listener, its handshakes and the connections nobody was
         /// given: `Ok(Err(_))` if a peer could not be told.
         fn unlisten<const N: usize>(
@@ -1544,20 +1534,20 @@ pub(crate) mod sealed {
             station: impl Fn(Ipv4Address) -> Option<Eui48>,
             serials: &mut Serials,
             pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> Result<Result<(), Told>, StaleListener>;
+        ) -> Result<(), Told>;
         /// Whether a place is free.
         ///
         /// # Errors
         /// [`ConnectRefused::NoPlace`].
-        fn vacant(&self) -> Result<u8, ConnectRefused>;
+        fn vacant(&self) -> Result<RowIndex, ConnectRefused>;
         fn open<const N: usize>(
             &mut self,
             now: Instant,
-            place: u8,
+            place: RowIndex,
             wanted: Wanted,
             serial: Serial,
             pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> Result<ConnectionId<B>, ConnectRefused>;
+        ) -> ConnectionId<B>;
         fn write(
             &mut self,
             now: Instant,
@@ -1569,27 +1559,34 @@ pub(crate) mod sealed {
             id: &ConnectionId<B>,
             segment_size: u16,
             pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> Result<Read<'m, B, SIZE>, ReadRefusal>;
+        ) -> Result<Read<'m, B, SIZE>, NoBlock>;
         fn finish<const N: usize>(
             &mut self,
             now: Instant,
             id: &ConnectionId<B>,
             pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> Result<(), StaleConnection>;
+        );
         fn abort<const N: usize>(
             &mut self,
             id: ConnectionId<B>,
             station: impl FnOnce(Ipv4Address) -> Option<Eui48>,
             serials: &mut Serials,
             pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> Result<(End, Result<(), Told>), StaleConnection>;
-        fn progress(&self, id: &ConnectionId<B>) -> Result<Progress, StaleConnection>;
-        fn stored(&self, id: &ConnectionId<B>) -> Result<Stored, StaleConnection>;
+        ) -> (End, Result<(), Told>);
+        /// The end of a connection, which it has now if it had none: its peer is
+        /// not told.
+        fn leave<const N: usize>(
+            &mut self,
+            id: ConnectionId<B>,
+            pool: &mut Pool<'m, B, SIZE, N>,
+        ) -> End;
+        fn progress(&self, id: &ConnectionId<B>) -> Progress;
+        fn stored(&self, id: &ConnectionId<B>) -> Stored;
         fn take_end<const N: usize>(
             &mut self,
             id: ConnectionId<B>,
             pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> Result<End, EndRefused<B>>;
+        ) -> Result<End, NotEnded<B>>;
     }
 
     impl<'m, B, const SIZE: usize> Streams<'m, B, SIZE> for NoTcp {
@@ -1652,8 +1649,8 @@ pub(crate) mod sealed {
             Self: 'a;
 
         fn places(&self) -> u8 {
-            // 255 at most, or its storage does not build.
-            u8::try_from(self.places.len()).unwrap_or(u8::MAX)
+            // A row has 64 at most.
+            u8::try_from(self.places.len().get()).unwrap_or(u8::MAX)
         }
 
         fn input<const N: usize>(
@@ -1964,15 +1961,14 @@ pub(crate) mod sealed {
             window: WindowBlocks,
             segment_size: u16,
             pool: &Pool<'m, B, SIZE, N>,
-        ) -> Result<Option<Accepted<B>>, StaleListener> {
+        ) -> Option<Accepted<B>> {
             let Room { most, .. } = self.room(window);
             let accepted = self.oldest(id)?;
-            if let Some(accepted) = &accepted
-                && let Ok(place) = self.of(&accepted.connection)
-                && let Standing::Running(Running {
-                    state: State::Open(open),
-                    ..
-                }) = &mut place.standing
+            let place = self.places.slot(accepted.connection.place);
+            if let Standing::Running(Running {
+                state: State::Open(open),
+                ..
+            }) = &mut place.standing
             {
                 place.stores.receive.grow(most);
                 open.widen(
@@ -1981,7 +1977,7 @@ pub(crate) mod sealed {
                     pool.free_for(Group::streams()),
                 );
             }
-            Ok(accepted)
+            Some(accepted)
         }
 
         fn unlisten<const N: usize>(
@@ -1990,28 +1986,21 @@ pub(crate) mod sealed {
             station: impl Fn(Ipv4Address) -> Option<Eui48>,
             serials: &mut Serials,
             pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> Result<Result<(), Told>, StaleListener> {
-            let at = self
-                .listeners
-                .iter()
-                .position(|heard| heard.serial == id.serial)
-                .ok_or(StaleListener)?;
+        ) -> Result<(), Told> {
             let mut told = Ok(());
-            while let Some(Accepted { connection, .. }) = self.oldest(&id)? {
-                // It was just named, so it is not stale.
-                if let Ok((_, reset)) = self.abort(connection, &station, serials, pool) {
-                    told = told.and(reset);
-                }
+            while let Some(Accepted { connection, .. }) = self.oldest(&id) {
+                let (_, reset) = self.abort(connection, &station, serials, pool);
+                told = told.and(reset);
             }
             self.halves.retain(|half| half.listener != id.serial);
-            super::take_out(&mut *self.listeners, at);
-            Ok(told)
+            self.listeners.retain(|heard| heard.serial != id.serial);
+            told
         }
 
-        fn vacant(&self) -> Result<u8, ConnectRefused> {
-            (0_u8..)
-                .zip(self.places.iter())
-                .find(|(_, place)| place.standing == Standing::Free)
+        fn vacant(&self) -> Result<RowIndex, ConnectRefused> {
+            self.places
+                .indexed()
+                .find(|(_, place)| place.standing.is_free())
                 .map(|(at, _)| at)
                 .ok_or(ConnectRefused::NoPlace)
         }
@@ -2019,11 +2008,11 @@ pub(crate) mod sealed {
         fn open<const N: usize>(
             &mut self,
             now: Instant,
-            place: u8,
+            place: RowIndex,
             wanted: Wanted,
             serial: Serial,
             pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> Result<ConnectionId<B>, ConnectRefused> {
+        ) -> ConnectionId<B> {
             let Wanted {
                 local,
                 remote,
@@ -2034,10 +2023,7 @@ pub(crate) mod sealed {
             let pair = self.pair(local, remote);
             let room = self.room(window);
             let number = self.secret.first_number(now, &pair);
-            let at = self
-                .places
-                .get_mut(usize::from(place))
-                .ok_or(ConnectRefused::NoPlace)?;
+            let at = self.places.slot(place);
             at.stores.send.begin(number.plus(Span::ONE), pool);
             at.stores.acknowledged = 0;
             at.standing = Standing::Running(Running {
@@ -2052,11 +2038,10 @@ pub(crate) mod sealed {
             if self.halves.len() > self.free_places() {
                 super::take_out(&mut *self.halves, 0);
             }
-            Ok(ConnectionId {
+            ConnectionId {
                 place,
-                serial,
                 brand: PhantomData,
-            })
+            }
         }
 
         fn write(
@@ -2066,9 +2051,7 @@ pub(crate) mod sealed {
             block: Block<'m, B, SIZE>,
         ) -> Result<(), WriteRefused<'m, B, SIZE>> {
             let refused = |reason, block| Err(WriteRefused { reason, block });
-            let Ok(place) = self.of(id) else {
-                return refused(WriteRefusal::Stale, block);
-            };
+            let place = self.places.slot(id.place);
             let Standing::Running(running) = &mut place.standing else {
                 return refused(WriteRefusal::Over, block);
             };
@@ -2100,13 +2083,9 @@ pub(crate) mod sealed {
             id: &ConnectionId<B>,
             segment_size: u16,
             pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> Result<Read<'m, B, SIZE>, ReadRefusal> {
-            let place = self.of(id).map_err(|StaleConnection| ReadRefusal::Stale)?;
-            let text = place
-                .stores
-                .receive
-                .read(pool)
-                .map_err(|NoBlock| ReadRefusal::NoBlock)?;
+        ) -> Result<Read<'m, B, SIZE>, NoBlock> {
+            let place = self.places.slot(id.place);
+            let text = place.stores.receive.read(pool)?;
             if let Standing::Running(Running {
                 state: State::Open(open),
                 ..
@@ -2126,7 +2105,7 @@ pub(crate) mod sealed {
                     state: State::Open(open),
                     ..
                 }) if open.hears() == Hears::Nothing => Read::Finished,
-                Standing::Free | Standing::Running(_) => Read::Nothing,
+                Standing::Running(_) => Read::Nothing,
                 Standing::Ended {
                     ending: Ending::Finished,
                     ..
@@ -2140,20 +2119,21 @@ pub(crate) mod sealed {
             now: Instant,
             id: &ConnectionId<B>,
             pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> Result<(), StaleConnection> {
-            let place = self.of(id)?;
+        ) {
+            let place = self.places.slot(id.place);
             let Standing::Running(running) = &mut place.standing else {
-                return Ok(());
+                return;
             };
             match &mut running.state {
                 // RFC 9293, 3.10.4: SYN-SENT is deleted.
-                State::Opening(_) => place.end(Ending::Aborted, pool),
+                State::Opening(_) => {
+                    place.end(Ending::Aborted, pool);
+                }
                 State::Open(open) => {
                     let beside = open.beside(&place.stores.receive);
                     open.finish(now, &place.stores.send, &running.options, beside);
                 }
             }
-            Ok(())
         }
 
         fn abort<const N: usize>(
@@ -2162,8 +2142,8 @@ pub(crate) mod sealed {
             station: impl FnOnce(Ipv4Address) -> Option<Eui48>,
             serials: &mut Serials,
             pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> Result<(End, Result<(), Told>), StaleConnection> {
-            let place = self.of(&id)?;
+        ) -> (End, Result<(), Told>) {
+            let place = self.places.slot(id.place);
             // RFC 9293, 3.10.5: a synchronized peer is told. If its station
             // is not known, its next segment is.
             let told = match &place.standing {
@@ -2183,23 +2163,30 @@ pub(crate) mod sealed {
                 }),
                 _ => None,
             };
-            let end = place.leave(pool).ok_or(StaleConnection)?;
-            Ok((end, told.map_or(Ok(()), |answer| self.owe(answer))))
+            let end = place.leave(pool);
+            (end, told.map_or(Ok(()), |answer| self.owe(answer)))
         }
 
-        fn stored(&self, id: &ConnectionId<B>) -> Result<Stored, StaleConnection> {
-            let stores = &self.at(id)?.stores;
-            Ok(Stored {
+        fn leave<const N: usize>(
+            &mut self,
+            id: ConnectionId<B>,
+            pool: &mut Pool<'m, B, SIZE, N>,
+        ) -> End {
+            self.places.slot(id.place).leave(pool)
+        }
+
+        fn stored(&self, id: &ConnectionId<B>) -> Stored {
+            let stores = &self.places.entry(id.place).stores;
+            Stored {
                 given: stores.send.blocks(),
                 unread: stores.receive.unread(),
-            })
+            }
         }
 
-        fn progress(&self, id: &ConnectionId<B>) -> Result<Progress, StaleConnection> {
-            let place = self.at(id)?;
+        fn progress(&self, id: &ConnectionId<B>) -> Progress {
+            let place = self.places.entry(id.place);
             let acknowledged = place.stores.acknowledged;
-            Ok(match &place.standing {
-                Standing::Free => return Err(StaleConnection),
+            match &place.standing {
                 Standing::Running(running) => match &running.state {
                     State::Opening(_) => Progress::Opening,
                     State::Open(open) => Progress::Open {
@@ -2211,19 +2198,19 @@ pub(crate) mod sealed {
                     ending: *ending,
                     acknowledged,
                 }),
-            })
+            }
         }
 
         fn take_end<const N: usize>(
             &mut self,
             id: ConnectionId<B>,
             pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> Result<End, EndRefused<B>> {
-            let place = self.of(&id).map_err(|StaleConnection| EndRefused::Stale)?;
+        ) -> Result<End, NotEnded<B>> {
+            let place = self.places.slot(id.place);
             if matches!(place.standing, Standing::Running(_)) {
-                return Err(EndRefused::NotYet(id));
+                return Err(NotEnded(id));
             }
-            place.leave(pool).ok_or(EndRefused::Stale)
+            Ok(place.leave(pool))
         }
     }
 }

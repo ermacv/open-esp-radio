@@ -270,10 +270,16 @@ places, blocks, cells and the rest, checked when it is built. `claim_with_tcp` g
 to a brand together with the pool's blocks, by the brand's one right: so a brand has one
 table, as it has one pool, through every core that takes them. It gives back the table
 and `Holds`, the proof of its numbers. The table's type has none of them, so tables of
-any sizes share one copy of the code. An
-image whose networks differ in having TCP gives them one type too: the one without has
-the table of `NoConnections`, a storage of no place, which takes 128 octets on a 32-bit
-chip. With `NoTcp` there it would have the core and the service twice.
+any sizes share one copy of the code. An image whose networks differ in having TCP
+gives them one type too: the one without has the table of `NoConnections`, the least
+there is, which takes 896 octets on a 32-bit chip. Nobody listens there, so a
+stranger's segment is reset (3.10.7.1). With `NoTcp` there it would have the core and
+the service twice.
+
+**A handle is never refused.** `ConnectionId` is no copy, its brand has one table, and an
+ended connection keeps its place until `take_end` or `abort` takes the handle, over the
+next core too. So it always finds its own place. A table has one place at least
+(`oer_portable_bounded::Row`), and a read by the handle's index asks for nothing.
 
 An application opens one with `connect`, gives its stream blocks with `write`,
 takes the peer's with `read`, and ends its half with `finish`. `write` accepts

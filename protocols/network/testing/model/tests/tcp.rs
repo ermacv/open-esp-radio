@@ -317,7 +317,7 @@ fn run(case: Case, seed: u64) -> (End, u64) {
             }
             // Our application.
             if id.is_none()
-                && let Some(accepted) = net.accept(&listener, WINDOW).unwrap()
+                && let Some(accepted) = net.accept(&listener, WINDOW)
             {
                 id = Some(accepted.connection);
             }
@@ -332,7 +332,7 @@ fn run(case: Case, seed: u64) -> (End, u64) {
             }
             while let Some(id) = &id
                 && given < case.ours
-                && matches!(net.progress(id), Ok(Progress::Open { .. }))
+                && matches!(net.progress(id), Progress::Open { .. })
                 && let Some(mut block) = net.pool().take()
             {
                 let length = (1 + chance.below(SIZE)).min(case.ours - given);
@@ -349,10 +349,10 @@ fn run(case: Case, seed: u64) -> (End, u64) {
             if let Some(id) = &id
                 && !we_closed
                 && given == case.ours
-                && matches!(net.progress(id), Ok(Progress::Open { .. }))
+                && matches!(net.progress(id), Progress::Open { .. })
                 && (matches!(case.we, Closes::AtOnce) || matches!(net.read(id), Ok(Read::Finished)))
             {
-                net.finish(at(now), id).unwrap();
+                net.finish(at(now), id);
                 we_closed = true;
             }
             // Theirs.
@@ -419,7 +419,7 @@ fn run(case: Case, seed: u64) -> (End, u64) {
             }
             let state = sockets.get::<tcp::Socket<'_>>(handle).state();
             if let Some(ended) = &id
-                && let Ok(Progress::Ended(end)) = net.progress(ended)
+                && let Progress::Ended(end) = net.progress(ended)
                 && matches!(state, tcp::State::Closed | tcp::State::TimeWait)
                 && !sockets.get::<tcp::Socket<'_>>(handle).can_recv()
             {

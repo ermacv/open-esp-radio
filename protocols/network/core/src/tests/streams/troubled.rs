@@ -141,7 +141,7 @@ fn no_error_ends_an_open_connection() {
                     b.pass(100);
                 }
                 assert!(matches!(
-                    b.net.progress(&id).unwrap(),
+                    b.net.progress(&id),
                     Progress::Open {
                         delivery: Delivery::Going,
                         ..
@@ -329,7 +329,7 @@ fn over<B: core::fmt::Debug>(
     let began = b.now;
     let mut given = 0;
     for _ in 0..100_000 {
-        while given < octets && b.net.stored(id).unwrap().given < 4 {
+        while given < octets && b.net.stored(id).given < 4 {
             let more = SIZE.min(octets - given);
             b.gives(id, &text(given, more));
             given += more;
@@ -460,7 +460,7 @@ fn flight<B: core::fmt::Debug>(
     way: &mut Way,
     given: &mut usize,
 ) -> usize {
-    while b.net.stored(id).unwrap().given < 4 {
+    while b.net.stored(id).given < 4 {
         b.gives(id, &text(*given, SIZE));
         *given += SIZE;
     }
@@ -540,6 +540,35 @@ fn a_way_that_is_down_for_a_while_is_no_narrow_one() {
     }
 }
 
+/// Three segments were taken for lost by a word, and arrive after all: they are
+/// one record then, and nobody sent a segment as large as that. So a way that
+/// turns silent and narrow is still found by the timer.
+#[test]
+fn what_arrives_in_pieces_proves_no_large_segment() {
+    for permits in [Permits::Sacks, Permits::None] {
+        bench(|b| {
+            b.selective = permits;
+            let id = b.open();
+            for at in 0..3 {
+                b.gives(&id, &text(at * 1460, 1460));
+            }
+            let sent = b.all();
+            assert_eq!(sent.len(), 3);
+            b.told((UNREACHABLE, 4, 1000), b.quote(sent[0].sequence()));
+            b.acknowledges(3 * 1460);
+            let mut way = Way::new(800, Says::Silent);
+            way.has.push((0, 3 * 1460));
+            b.gives(&id, &text(3 * 1460, 960));
+            for _ in 0..900 {
+                for (_, seen) in b.pass(10) {
+                    way.carries(b, &[seen]);
+                }
+            }
+            assert_eq!(b.acknowledged(&id), 3 * 1460 + 960);
+        });
+    }
+}
+
 /// One of a middle size arrives on a silent narrow way, by itself: the next are
 /// as large as that one, and not as large as those that never did.
 #[test]
@@ -571,7 +600,7 @@ fn a_fin_goes_again_with_the_last_piece() {
     bench(|b| {
         let id = b.open_with(OPTIONS);
         b.gives(&id, &text(0, 1460));
-        b.net.finish(super::super::at(b.now), &id).unwrap();
+        b.net.finish(super::super::at(b.now), &id);
         let sent = b.all();
         let first = sent[0].sequence();
         assert_eq!(sent.last().unwrap().then(), Then::End);
