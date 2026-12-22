@@ -9,7 +9,6 @@ use oer_portable_time_virtual::VirtualClock;
 mod cache;
 mod flash;
 mod mmu;
-mod psram;
 mod slow_clock;
 mod soc_drivers;
 mod wait;

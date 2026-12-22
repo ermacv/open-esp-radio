@@ -1,4 +1,4 @@
-//! The bring-up's steps, its constants and the MMU's adapter: built for
+//! The bring-up's steps, its constants and the MMU's table: built for
 //! the chip, where [`bring_up`] runs them, and for the tests, which run
 //! [`start`] over the register journal.
 
@@ -9,11 +9,10 @@ use oer_chips_esp32s31_ip_memspi3_block::{self as memspi3, Ended, PsramCommandPo
 use oer_chips_esp32s31_ip_pmu_block::{CurrentLimit, PsramSupplyLevel};
 use oer_chips_esp32s31_knowledge::devices::PSRAM_CHIP_SELECT;
 use oer_chips_family_boot::{
-    Access,
+    Access, BootFailure,
     analog::{AnalogBus, FieldBus},
-    cache::{CacheGeometry, CacheSyncRegisters},
-    mmu::{MmuEntry, MmuRegisters, MmuTarget, MmuWindow},
-    psram::{self, MappedPsram, PsramMemory},
+    cache::{CacheGeometry, CacheSyncRegisters, invalidate_data},
+    mmu::{self, MappedRange, MmuRegisters, MmuWindow},
     wait::{BootDeadline, BootWait, WaitFailure},
 };
 use oer_devices_ap_octal_psram_device::{
@@ -31,6 +30,7 @@ use oer_portable_mmio::Placement;
 
 use crate::{
     MEMORY_PLL, NotMapped, PSRAM_CLOCK, PsramDevices, PsramProfile, PsramStartFailure, PsramWaits,
+    Size,
 };
 
 /// The divisor from the memory PLL to the PSRAM's clock: the PLL's rate a
@@ -177,53 +177,54 @@ const REFERENCE_DIVIDERS: ReferenceDividers = ReferenceDividers {
     reference_50m: ReferenceDivider::from_code(9),
 };
 
-/// The PSRAM MMU as the family's mapping takes it: its window the chip
-/// facts' rendered one ([`memspi2::WINDOW_BASE`]), its entries and its page
-/// field the PAC's.
+/// The PSRAM MMU's window: the chip facts' rendered base
+/// ([`memspi2::WINDOW_BASE`]) and page, the PAC's entries and page field.
 ///
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/soc/esp32s31/include/soc/ext_mem_defs.h:19,76,85,94`
 /// (`SOC_MMU_PAGE_SIZE`, `SOC_MMU_PSRAM_VALID_VAL_MASK` 0x3ff,
 /// `SOC_MMU_ENTRY_NUM`, `SOC_MMU_PSRAM_VADDR_BASE`).
-pub(crate) struct Mmu<P: Placement>(pub(crate) PsramMmu<P>);
-
-impl<P: Placement> PsramMemory for Mmu<P> {
-    const WINDOW: MmuWindow = MmuWindow {
-        virtual_base: memspi2::WINDOW_BASE,
-        page_bytes: memspi2::PAGE_BYTES,
-        first_entry: 0,
-        entries: const {
-            match memspi2::ENTRIES.to_be_bytes() {
-                [0, 0, high, low] => u16::from_be_bytes([high, low]),
-                _ => panic!("the MMU's entries are a 16-bit count"),
-            }
-        },
-        physical_pages: memspi2::PHYSICAL_PAGES,
+pub(crate) const WINDOW: MmuWindow = const {
+    let entries = match memspi2::ENTRIES.to_be_bytes() {
+        [0, 0, high, low] => u16::from_be_bytes([high, low]),
+        _ => panic!("the MMU's entries are a 16-bit count"),
     };
-}
+    match MmuWindow::new(
+        memspi2::WINDOW_BASE,
+        memspi2::PAGE_BYTES,
+        entries,
+        memspi2::PHYSICAL_PAGES,
+    ) {
+        Some(window) => window,
+        None => panic!("the PSRAM MMU's pages fill its window"),
+    }
+};
 
-/// A PSRAM entry maps PSRAM alone: a flash target, or a page past the
-/// page field, is written invalid and reads back otherwise. An index past
-/// the MMU's entries, which the window never gives, reads as no entry and
-/// writes nothing.
-impl<P: Placement> MmuRegisters for Mmu<P> {
-    fn read_entry(&mut self, _: Access<'_>, index: u16) -> Option<MmuEntry> {
-        let index = EntryIndex::new(usize::from(index)).ok()?;
-        self.0.read_entry(index).map(|page| MmuEntry {
-            target: MmuTarget::Psram,
-            page: page.get(),
-        })
+/// The PSRAM MMU's table, lent to the family's mapping. The window names
+/// no index past the table's entries and no page past the entry's field:
+/// such an index reads as an entry not to be mapped and writes nothing,
+/// such a page is written invalid and reads back otherwise.
+pub(crate) struct Mmu<'a, P: Placement>(pub(crate) &'a mut PsramMmu<P>);
+
+impl<P: Placement> MmuRegisters for Mmu<'_, P> {
+    const WINDOW: MmuWindow = WINDOW;
+
+    fn read_entry(&mut self, _: Access<'_>, index: u16) -> mmu::Entry {
+        let Ok(index) = EntryIndex::new(usize::from(index)) else {
+            return mmu::Entry::Foreign;
+        };
+        match self.0.read_entry(index) {
+            memspi2::Entry::Free => mmu::Entry::Free,
+            memspi2::Entry::Page(page) => mmu::Entry::Page(page.get()),
+            memspi2::Entry::Foreign => mmu::Entry::Foreign,
+        }
     }
 
-    fn write_entry(&mut self, _: Access<'_>, index: u16, entry: MmuEntry) {
+    fn write_entry(&mut self, _: Access<'_>, index: u16, page: u32) {
         let Ok(index) = EntryIndex::new(usize::from(index)) else {
             return;
         };
-        let page = match entry.target {
-            MmuTarget::Psram => U32::new(entry.page).ok(),
-            MmuTarget::Flash => None,
-        };
-        self.0.write_entry(index, page);
+        self.0.write_entry(index, U32::new(page).ok());
     }
 }
 
@@ -258,21 +259,20 @@ where
     S: CacheSyncRegisters,
     K: Clock + ?Sized,
 {
-    let mapped = start(devices, mmu, cache, geometry, profile, waits, deadline)?;
-    let (Mmu(owner), mapped) = mapped.into_parts();
+    let Mapped { mmu, range } = start(devices, mmu, cache, geometry, profile, waits, deadline)?;
     // The MMU's one owner ends before the loan: nothing maps the window
     // again while the slice lives.
-    drop(owner);
+    drop(mmu);
     #[expect(
         unsafe_code,
         reason = "the PSRAM's driver lends the bytes it mapped, once"
     )]
     // SAFETY: the body brought the PSRAM up, read MR2 and checked that its
-    // density is the profile's size, then handed `mmu` to the family's
-    // `psram::map`. Only that function makes a `MappedPsram`, and only
-    // after it mapped `mapped.len` bytes from the PSRAM's first page into
-    // the window at `mapped.virtual_start`, read every entry back and
-    // dropped the window's lines from the data cache: the range is the
+    // density is the profile's size, then mapped it through `mmu`. Only
+    // `start` makes a `Mapped`, and only after it mapped `range.len`
+    // bytes from the PSRAM's first page into the MMU's window at
+    // `range.virtual_start`, read every entry back and dropped the
+    // window's lines from the data cache: the range is the
     // PSRAM's own memory, mapped, and coherent. `mmu` is the PSRAM MMU's
     // one owner (the PAC's single claim issues its words once, and this
     // function takes the concrete fixed-place type by value) and it ended
@@ -281,15 +281,23 @@ where
     // `u8` bit pattern is valid, and the mapping lives through the
     // hand-over.
     Ok(unsafe {
-        core::slice::from_raw_parts_mut(mapped.virtual_start as *mut u8, mapped.len as usize)
+        core::slice::from_raw_parts_mut(range.virtual_start as *mut u8, range.len as usize)
     })
 }
 
-/// What [`start`] ends with: the mapping's witness over the MMU's adapter,
-/// or the failure with the MMU's owner given back.
-pub(crate) type Started<F, P> = Result<MappedPsram<Mmu<P>>, NotMapped<F, PsramMmu<P>>>;
+/// The PSRAM up and mapped: the bytes the window shows and the MMU's
+/// owner, which maps nothing else while this holds it. [`start`] alone
+/// makes it.
+pub(crate) struct Mapped<P: Placement> {
+    pub(crate) mmu: PsramMmu<P>,
+    pub(crate) range: MappedRange,
+}
 
-/// Steps 1 to 7: the PSRAM up and mapped, the MMU's owner in the witness.
+/// What [`start`] ends with: the mapping, or the failure with the MMU's
+/// owner given back.
+pub(crate) type Started<F, P> = Result<Mapped<P>, NotMapped<F, PsramMmu<P>>>;
+
+/// Steps 1 to 7: the PSRAM up and mapped, the MMU's owner with the range.
 pub(crate) fn start<A, B, C, D, E, F, G, N, S, K, P>(
     devices: PsramDevices<'_, A, B, C, D, E, F, G, N>,
     mmu: PsramMmu<P>,
@@ -312,24 +320,45 @@ where
     K: Clock + ?Sized,
     P: Placement,
 {
-    if let Err(failure) = initialize(devices, profile, waits, deadline) {
-        return Err(NotMapped { mmu, failure });
+    let mut mmu = mmu;
+    let mapped = initialize(devices, profile, waits, deadline).and_then(|()| {
+        map(&mut mmu, profile.size(), cache, geometry, waits, deadline)
+            .map_err(PsramStartFailure::Mapping)
+    });
+    match mapped {
+        Ok(range) => Ok(Mapped { mmu, range }),
+        Err(failure) => Err(NotMapped { mmu, failure }),
     }
-    psram::map(
-        Mmu(mmu),
-        profile.size().to_u32(),
+}
+
+/// Step 7: `size` bytes of PSRAM mapped into the window from its first
+/// page, then the window's lines dropped from the data cache.
+///
+/// SOURCE: esp-hal 1f646c5 `esp-hal/src/psram/esp32s31.rs:136-187` (the
+/// mapping after the density, then the cache's invalidation).
+fn map<P, S, K>(
+    mmu: &mut PsramMmu<P>,
+    size: Size,
+    cache: &mut S,
+    geometry: CacheGeometry<S::Map>,
+    waits: PsramWaits,
+    deadline: &BootDeadline<'_, K>,
+) -> Result<MappedRange, BootFailure>
+where
+    P: Placement,
+    S: CacheSyncRegisters,
+    K: Clock + ?Sized,
+{
+    let range = mmu::map(&mut Mmu(mmu), WINDOW.virtual_base(), 0, size.to_u32())?;
+    invalidate_data(
         cache,
         geometry,
+        range.virtual_start,
+        range.len,
         waits.cache_sync,
         deadline,
-    )
-    .map_err(|error| {
-        let (Mmu(mmu), failure) = error.into_parts();
-        NotMapped {
-            mmu,
-            failure: PsramStartFailure::Mapping(failure),
-        }
-    })
+    )?;
+    Ok(range)
 }
 
 /// Steps 1 to 6.

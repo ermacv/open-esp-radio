@@ -769,15 +769,15 @@ needs:
   its own read-only flash sections.
 - The PSRAM's driver (`oer-chips-esp32s31-drivers-psram`) takes the reset
   root's PSRAM MMU (`PsramMmu`, its one fixed-place owner) by value and runs
-  the cold bring-up over the devices it is lent. The family's `psram::map`
-  alone creates `MappedPsram<R>`, with private fields and the same owner;
-  failure retains it in `PsramError<R>`, and the driver gives it back in
-  `NotMapped`. The driver's private `PsramMemory` adapter fixes the MMU
-  window (the chip facts' rendered base, the PAC's entries and page field),
-  so caller-supplied geometry cannot authorize a slice at an arbitrary
-  address. Its `bring_up` consumes the witness, retires the MMU's owner and
-  creates one `&'static mut [u8]`, at its single unsafe site; no public
-  function makes a slice from a witness. Observed ranges and other owners
+  the cold bring-up over the devices it is lent. Its private `start`
+  alone makes the mapping's value, the MMU's owner with the range it mapped;
+  a failure gives the owner back in `NotMapped`. The MMU's window is a
+  constant of the driver's private table (the chip facts' rendered base, the
+  PAC's entries and page field), so caller-supplied geometry cannot
+  authorize a slice at an arbitrary address. Its `bring_up` consumes the
+  mapping's value, retires the MMU's owner and creates one
+  `&'static mut [u8]`, at its single unsafe site; no public function takes
+  or gives that value. Observed ranges and other owners
   cannot authorize that loan. Chip UI twins
   (`chips/esp32s31/drivers/psram/tests/chip-ui`) check these ownership
   boundaries. The safe `stage`

@@ -35,12 +35,11 @@
 //! - [`cache`]: code published to instruction fetch (data written back, the
 //!   instruction caches invalidated) and instruction fetch suspended around a
 //!   flash access;
-//! - [`mmu`]: an MMU entry read with its valid flag and target checked, and a
-//!   range mapped into free entries;
+//! - [`mmu`]: a range mapped into free entries of an MMU table's window, each
+//!   entry read back;
 //! - [`flash`]: the flash read through the SPI1 user command port and the
 //!   flash clock's timing sweep;
-//! - [`psram`]: the PSRAM's mapping into its MMU window, the last step of a
-//!   chip driver's bring-up, and the witness only that mapping makes.
+//! - [`psram`]: the PSRAM's failure, a chip driver's to report.
 //!
 //! A command the hardware clears when it completes (a cache sync, an SPI
 //! user command) starts only while none runs: its start

@@ -11,7 +11,9 @@ use oer_chips_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_chips_esp32s31_ip_i2c_ana_mst_block::{FieldValue, Request, routed_field};
 use oer_chips_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
-use oer_chips_esp32s31_ip_memspi2_block::{EntryIndex, PsramController, PsramMmu};
+use oer_chips_esp32s31_ip_memspi2_block::{
+    Entry as MmuEntry, EntryIndex, PHYSICAL_PAGES, PsramController, PsramMmu,
+};
 use oer_chips_esp32s31_ip_memspi3_block::PsramCommandPort;
 use oer_chips_esp32s31_ip_memspi3_model::Completion;
 use oer_chips_esp32s31_ip_pmu_block::{ActivePower, BootPower};
@@ -32,11 +34,12 @@ use oer_chips_family_boot::{
     Access, BootFailure, Busy, MmuFailure,
     analog::{AnalogBus, FieldBus},
     cache::{CacheFailure, CacheGeometry, CacheSyncRegisters, LineRange, SyncCommand},
-    mmu::{MappedRange, MmuTarget, MmuWindow},
+    mmu::{Entry, MappedRange, MmuRegisters, MmuWindow, map},
     wait::{BootBudget, BootDeadline, BootWait, BoundedWait, WaitFailure},
 };
 use oer_devices_ap_octal_psram_device::registers::mr2;
 use oer_devices_ap_octal_psram_model::Command;
+use oer_portable_bounded::bits::U32;
 use oer_portable_clock::Clock;
 use oer_portable_mmio::{Block, hook::Hooked};
 use oer_portable_time::{Duration, Instant};
@@ -45,7 +48,7 @@ use oer_tools_test_journal::{
     Answers, Direction, JournalBlock, JournalLog, Read, Region, Write, offset,
 };
 
-use crate::sequence::{Mmu, start};
+use crate::sequence::{Mapped, Mmu, WINDOW, start};
 use crate::{PsramDevices, PsramProfile, PsramStartFailure, PsramWaits, Size};
 
 const MIB: u32 = 1024 * 1024;
@@ -164,21 +167,30 @@ impl<'a> AnalogBus for Bus<'a> {
 
 /// The cache's sync engine: it notes each range and command, and ends a
 /// command at its first poll, or never.
-#[derive(Default)]
-struct Cache {
+struct Cache<'a> {
+    accesses: &'a dyn Fn() -> usize,
     stuck: bool,
+    asked: Asked,
+}
+
+/// What the cache's sync engine was asked.
+#[derive(Default)]
+struct Asked {
     seen: Vec<(u32, u32)>,
+    /// The journal's length at each range.
+    after: Vec<usize>,
     commands: Vec<SyncCommand>,
 }
 
-impl CacheSyncRegisters for Cache {
+impl CacheSyncRegisters for Cache<'_> {
     type Map = ();
     fn set_range(&mut self, _: Access<'_>, (): (), range: LineRange) -> Result<(), CacheFailure> {
-        self.seen.push((range.start(), range.size()));
+        self.asked.seen.push((range.start(), range.size()));
+        self.asked.after.push((self.accesses)());
         Ok(())
     }
     fn start(&mut self, _: Access<'_>, command: SyncCommand) -> Result<(), Busy> {
-        self.commands.push(command);
+        self.asked.commands.push(command);
         Ok(())
     }
     fn done(&self, _: Access<'_>) -> bool {
@@ -186,9 +198,15 @@ impl CacheSyncRegisters for Cache {
     }
 }
 
+/// The PSRAM MMU's content word.
+const CONTENT: oer_portable_address_space::Offset =
+    offset!(oer_chips_esp32s31_pac::spi_mem_s::mmu_item_content::OFFSET);
+
 /// The command port's model, and the journal time of every write.
 struct Timed {
     model: Model,
+    /// The PSRAM MMU's content reads as an entry never written.
+    forgets_pages: core::cell::Cell<bool>,
     writes: RefCell<Vec<(Region, oer_portable_address_space::Offset, u64)>>,
 }
 
@@ -200,6 +218,12 @@ impl Answers for Timed {
             .push((write.region, write.offset, write.now.as_micros()));
     }
     fn answer(&self, read: &Read) -> u32 {
+        if self.forgets_pages.get()
+            && read.region == regions::memspi2::REGION
+            && read.offset == CONTENT
+        {
+            return 0;
+        }
         Answers::answer(&self.model, read)
     }
 }
@@ -219,6 +243,7 @@ struct Memories {
 fn journal(registers: [u8; 10], completion: Completion) -> (Log, Memories) {
     let mut log = JournalLog::new(Timed {
         model: Model::new(registers, completion),
+        forgets_pages: core::cell::Cell::new(false),
         writes: RefCell::new(Vec::new()),
     });
     let memories = Memories {
@@ -241,11 +266,11 @@ fn mmu<'a>(log: &'a Log, memories: &Memories) -> PsramMmu<Hooked<'a, Log>> {
 /// What one bring-up answered and what the fakes saw.
 struct Run {
     answered: Result<MappedRange, PsramStartFailure<WaitFailure>>,
-    /// The owner given back (by the witness or the failure) wrote its
+    /// The owner given back (with the mapping or the failure) wrote its
     /// entry to the PSRAM MMU's words: it is the owner over them.
     owner_returned: bool,
     bus: Vec<Seen>,
-    cache: Cache,
+    cache: Asked,
 }
 
 /// Bring the PSRAM up over `log`, the analog bus stuck or not, the cache's
@@ -262,8 +287,9 @@ fn run(log: &Log, memories: &Memories, profile: PsramProfile, stuck: (bool, bool
         seen: RefCell::new(Vec::new()),
     };
     let mut cache = Cache {
+        accesses: &accesses,
         stuck: stuck.1,
-        ..Cache::default()
+        asked: Asked::default(),
     };
     let mut clocks = BootClocks::new(HpSysClkrstBootClock::new(
         Block::hooked(log, memories.clkrst).unwrap(),
@@ -303,11 +329,7 @@ fn run(log: &Log, memories: &Memories, profile: PsramProfile, stuck: (bool, bool
         &deadline,
     );
     let (answered, mut owner) = match result {
-        Ok(mapped) => {
-            let range = mapped.mapped();
-            let (Mmu(owner), _) = mapped.into_parts();
-            (Ok(range), owner)
-        }
+        Ok(Mapped { mmu, range }) => (Ok(range), mmu),
         Err(not_mapped) => {
             let failure = not_mapped.failure();
             let (owner, _) = not_mapped.into_parts();
@@ -323,7 +345,7 @@ fn run(log: &Log, memories: &Memories, profile: PsramProfile, stuck: (bool, bool
         answered,
         owner_returned,
         bus: bus.seen.take(),
-        cache,
+        cache: cache.asked,
     }
 }
 
@@ -364,7 +386,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
             len: 16 * MIB,
         })
     );
-    assert!(run.owner_returned, "the witness holds the MMU's owner");
+    assert!(run.owner_returned, "the mapping holds the MMU's owner");
 
     // The mode registers: MR0 read latency 6, fixed, drive strength 0;
     // MR4 write latency 3; MR8 burst length 3, row-boundary crossing,
@@ -457,6 +479,12 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
         [(oer_chips_esp32s31_ip_memspi2_block::WINDOW_BASE, 16 * MIB)]
     );
     assert_eq!(run.cache.commands, [SyncCommand::Invalidate]);
+    // The lines are dropped after the last entry's write: past it the
+    // journal holds the run's own write alone.
+    let contents = writes_at(&log, regions::memspi2::REGION, CONTENT);
+    let after = run.cache.after[0];
+    assert_eq!(contents.iter().filter(|(at, _)| *at < after).count(), 256);
+    assert_eq!(contents.len(), 257);
 }
 
 #[test]
@@ -710,35 +738,83 @@ fn a_mapping_whose_lines_are_not_dropped_keeps_the_owner_and_lends_nothing() {
 }
 
 #[test]
-fn the_mmu_s_adapter_writes_psram_pages_alone_and_no_index_past_its_entries() {
-    use oer_chips_family_boot::{mmu::map, psram::PsramMemory};
-    let window = <Mmu<Hooked<'_, Log>> as PsramMemory>::WINDOW;
-    let page = window.page_bytes;
-    let (log, memories) = journal(REGISTERS, Completion::Never);
-    let mut adapter = Mmu(mmu(&log, &memories));
+fn a_page_that_does_not_read_back_keeps_the_owner_and_drops_no_line() {
+    let (log, memories) = journal(REGISTERS, Completion::AfterBusyReads(0));
+    log.answers().forgets_pages.set(true);
+    let run = run(&log, &memories, profile(16 * MIB), (false, false));
     assert_eq!(
-        map(
-            &mut adapter,
-            window,
-            MmuTarget::Flash,
-            window.virtual_base,
-            0,
-            page
-        ),
-        Err(BootFailure::Mmu(MmuFailure::Readback)),
-        "a flash page is written invalid"
+        run.answered,
+        Err(PsramStartFailure::Mapping(BootFailure::Mmu(
+            MmuFailure::Readback
+        )))
     );
-    let wide = MmuWindow {
-        physical_pages: 2 * window.physical_pages,
-        ..window
+    assert!(run.owner_returned, "the failure gives the owner back");
+    assert!(run.cache.seen.is_empty());
+}
+
+#[test]
+fn a_valid_entry_without_the_psram_s_flag_stops_the_mapping_unwritten() {
+    let (log, memories) = journal(REGISTERS, Completion::AfterBusyReads(0));
+    // Valid, naming page 0, which the mapping's first entry is to name.
+    Memspi2PsramMmu::new(Block::hooked(&log, memories.memspi2).unwrap()).modify_mmu_item_content(
+        |w| {
+            w.set_valid();
+        },
+    );
+    let left = log.accesses().len();
+    let run = run(&log, &memories, profile(16 * MIB), (false, false));
+    assert_eq!(
+        run.answered,
+        Err(PsramStartFailure::Mapping(BootFailure::Mmu(
+            MmuFailure::Occupied
+        )))
+    );
+    assert!(run.owner_returned, "the failure gives the owner back");
+    assert!(run.cache.seen.is_empty());
+    let contents: Vec<_> = writes_at(&log, regions::memspi2::REGION, CONTENT)
+        .into_iter()
+        .filter(|(at, _)| *at >= left)
+        .collect();
+    assert_eq!(contents.len(), 1, "the run's own write alone");
+}
+
+/// The driver's table behind a window an entry longer and of twice its
+/// pages: what no caller of the family's mapping can name of the
+/// driver's own. `BLIND` finds every entry free without asking.
+struct Wide<'a, 'b, const BLIND: bool>(Mmu<'b, Hooked<'a, Log>>);
+
+impl<const BLIND: bool> MmuRegisters for Wide<'_, '_, BLIND> {
+    const WINDOW: MmuWindow = match MmuWindow::new(
+        WINDOW.virtual_base(),
+        WINDOW.page_bytes(),
+        WINDOW.entries() + 1,
+        2 * PHYSICAL_PAGES,
+    ) {
+        Some(window) => window,
+        None => panic!("the test's window"),
     };
+    fn read_entry(&mut self, access: Access<'_>, index: u16) -> Entry {
+        if BLIND {
+            return Entry::Free;
+        }
+        self.0.read_entry(access, index)
+    }
+    fn write_entry(&mut self, access: Access<'_>, index: u16, page: u32) {
+        self.0.write_entry(access, index, page);
+    }
+}
+
+#[test]
+fn a_page_past_the_field_maps_nothing_and_an_index_past_the_table_touches_no_word() {
+    let base = WINDOW.virtual_base();
+    let page = WINDOW.page_bytes();
+    let (log, memories) = journal(REGISTERS, Completion::Never);
+    let mut owner = mmu(&log, &memories);
     assert_eq!(
         map(
-            &mut adapter,
-            wide,
-            MmuTarget::Psram,
-            window.virtual_base,
-            window.physical_pages * page,
+            &mut Wide::<false>(Mmu(&mut owner)),
+            base,
+            PHYSICAL_PAGES * page,
             page
         ),
         Err(BootFailure::Mmu(MmuFailure::Readback)),
@@ -747,52 +823,27 @@ fn the_mmu_s_adapter_writes_psram_pages_alone_and_no_index_past_its_entries() {
     let content = Memspi2PsramMmu::new(Block::hooked(&log, memories.memspi2).unwrap())
         .read_mmu_item_content();
     assert!(!content.valid());
-    let past = MmuWindow {
-        first_entry: window.entries,
-        entries: 1,
-        ..window
-    };
+
+    let past = base + u32::from(WINDOW.entries()) * page;
     let before = log.accesses().len();
     assert_eq!(
-        map(
-            &mut adapter,
-            past,
-            MmuTarget::Psram,
-            window.virtual_base,
-            0,
-            page
-        ),
+        map(&mut Wide::<false>(Mmu(&mut owner)), past, 0, page),
+        Err(BootFailure::Mmu(MmuFailure::Occupied))
+    );
+    assert_eq!(
+        map(&mut Wide::<true>(Mmu(&mut owner)), past, 0, page),
         Err(BootFailure::Mmu(MmuFailure::Readback))
     );
-    assert!(
-        log.accesses()[before..]
-            .iter()
-            .all(|access| access.direction == Direction::Read),
-        "an index past the entries touches no word"
-    );
-    let last = MmuWindow {
-        first_entry: window.entries - 1,
-        entries: 1,
-        ..window
-    };
+    assert_eq!(log.accesses().len(), before, "no word read or written");
+
+    let last = u32::from(WINDOW.entries() - 1) * page;
     assert_eq!(
-        map(
-            &mut adapter,
-            last,
-            MmuTarget::Psram,
-            window.virtual_base,
-            7 * page,
-            page
-        )
-        .map(|mapped| mapped.len),
+        map(&mut Mmu(&mut owner), base + last, 7 * page, page).map(|mapped| mapped.len),
         Ok(page)
     );
-    let Mmu(mut owner) = adapter;
     assert_eq!(
-        owner
-            .read_entry(EntryIndex::new(usize::from(window.entries - 1)).unwrap())
-            .map(|page| page.get()),
-        Some(7)
+        owner.read_entry(EntryIndex::new(usize::from(WINDOW.entries() - 1)).unwrap()),
+        MmuEntry::Page(U32::constant::<7>())
     );
 }
 

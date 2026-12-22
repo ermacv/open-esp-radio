@@ -31,8 +31,9 @@
 //!    crossing, x8), each read then written back as a pair, then MR2's
 //!    density read and compared with the profile's size;
 //! 6. the cache's octal DDR access;
-//! 7. the family's [`map`](oer_chips_family_boot::psram::map): the size
-//!    mapped from the first page, the window's data cache lines dropped;
+//! 7. the size mapped from the PSRAM's first page into the MMU's window
+//!    ([`mmu::map`](oer_chips_family_boot::mmu::map)), the window's data
+//!    cache lines dropped;
 //! 8. the MMU's owner retired and the mapped bytes lent.
 //!
 //! Every step before 7 keeps the MMU's owner: a failure gives it back
