@@ -17,9 +17,9 @@ its service tasks once and an image adds its own after them. A base on
 another executor fails const evaluation and one of another binding or mode
 fails the `Extends` bound.
 Each task lives in a static slot of its own type; a start writes the task's
-start (its arguments and how to make its future) in place, once: a second
-start is refused (`AlreadyStarted`). The executor makes the future in place
-at the task's first poll, in its own context, and the future never moves.
+start in place, once: a second
+start is refused (`AlreadyStarted`). The executor makes the future in place, around
+the start's handle, at the task's first poll, in its own context, and the future never moves.
 The executor keeps one ready bit per task (at most `MAX_TASKS`), polls each
 task ready when a round starts once, by a direct call per task, and drops a
 finished task's future in place. A task woken during a round waits for the
@@ -69,8 +69,8 @@ image links one.
 `level_task!`, whose host is the vector of a `Task` entry of the image's
 table (`TaskPart => Host, …, Task`). Its place (`level/place.rs`'s
 `LevelPlace`, whose operations name who may call each) is one static: the
-stage (`Empty`, `Start`, `Running`, `Ended`), the storage of the future, the
-slot of the line's pend and the one-slot hand-over of the end, which carries
+stage (`Empty`, `Started`, `Running`, `Ended`), the start's slot, the storage of
+the future, the slot of the line's pend and the one-slot hand-over of the end, which carries
 the output.
 
 - `bind` takes the entry's token: the router binds the line disabled and
@@ -81,7 +81,8 @@ the output.
   `Resting` (the bind's and a retirement's) and `Ended`.
 - `LevelLine::start` takes `Resting`, writes the start and enables and
   pends the line.
-- The entry makes the future in place at its first poll and polls it under
+- The entry makes the future in place, at its first poll, around the start's
+  handle ([below](#a-start-in-its-place)) and polls it under
   its poll boundary (`level_entry`) with the level waker: the binding's one
   vtable, whose level kind takes an even word for a slot's address (a task's
   word is odd) and pends its line.
@@ -112,50 +113,54 @@ the output.
 - A level's task, its owner and its raisers are on hart 0; the module's doc
   says what a level's task on hart 1 needs.
 
+## A start in its place
+
+A task's start, an executor's and a level's, stays in the slot its starter wrote
+it to. The future is made around `Given`, a one-word handle to that slot, and its
+body takes the start itself:
+
+```rust
+async fn host_task(start: Given<'_, Host>) {
+    let mut host = start.take();
+    serve(host.console, &mut host.owner).await
+}
+```
+
+So a new future holds its handle and its state, and there is no start of hundreds
+of octets for the compiler to lay out anew in a frame of the future's size. That a
+future is written straight into its place is still the compiler's choice, not the
+language's promise: the image's report names a frame above the move limit.
+
+A body that keeps a large start whole, as above, lays it once, where it lives between
+the waits. Taken apart at the `take`, it crosses the frame of every poll.
+
+The handle's lifetime is its future's (`TaskHost::Future<'a>`,
+`LevelHost::Future<'a>`): a body that would keep it in an output or a static does not
+compile (`tests/chip-ui/start_handle.rs`). So the slot is free once the future is
+dropped. A handle dropped untaken drops the start.
+
 ## Radio interrupt levels
 
 [`executor`](src/lib.rs) (`oer-soc-espressif-family-platform-executor`) places
 the image's contexts on one core: the radio interrupts at the `radio` level
-(P4 in the application's grid: the MAC and PWR sources and the radio
-doorbell), the radio executor (`InterruptExecutor` on `FROM_CPU` line 2) at
+(P4 in the application's grid: the MAC and PWR sources), the radio executor (`InterruptExecutor` on `FROM_CPU` line 2) at
 P2, the application below it. The table declares
 named levels once. Signal declarations check each handler above its receiving
-executor, or each raising task below it. Request bindings check the receiving
-handler above the requesting executor, on the same hart.
+executor, or each raising task below it.
 Equal CLIC levels on one hart cannot preempt each other.
-
-The radio executor never writes the registers a radio-level handler owns. It records
-a request in memory both sides see and rings the `Doorbell`, a software
-interrupt (`FROM_CPU` line 3) that is one source of the radio handler's part:
-`ring` fences and raises the line. `DoorbellLine::split` consumes the software
-interrupt, so no executor can use the line, and hands out the
-`DoorbellAcknowledger` for that part and the unbound `DoorbellLine`; only
-`Doorbell::<B, SWI, HandlerEntry, Executor, ExecutorEntry>::new::<Member>(line, &bound)` makes the
-ringing half, once the router bound a part whose sources hold the line's
-(`Member::SOURCE` in `HandlerEntry::Part::SOURCES`, checked when the image compiles).
-The same constructor checks that the handler preempts the requesting
-executor's tasks and that `ExecutorEntry` names `Executor` as a signal's
-raiser does: an interrupt-mode executor's entry of class `Executor`, or a
-thread executor's wake entry, whose tasks run at level zero. The handler's
-entry and the requester remain in the doorbell type; wrappers derive their
-metadata from it.
-A part of the line alone is the acknowledger itself, which names the line's
-source. The handler first lowers the interrupt through the acknowledger,
-then takes the requests, so a ring after the take is not lost. The request
-protocol belongs to the driver whose handler applies it.
 
 Portable protocol policy cannot depend on this execution domain. The
 architecture audit follows transitive normal/build dependencies to enforce
 that boundary; portable packages cannot depend on these concrete ESP32-S31
 runtimes.
 
-Constructing an executor or the doorbell consumes its line's typed block (`FROM_CPU_<N>`, a
+Constructing an executor consumes its line's typed block (`FROM_CPU_<N>`, a
 shared block: every context raises it through `&self`). Wakers raise the
 published line; only the line's handler lowers it, and it lowers it before it
 takes the work, so a raise during the work runs another round. A raise
-reads the line back. Every raise (`raise_interrupt`, `Doorbell::ring`)
+reads the line back. Every raise (`raise_interrupt`)
 fences `w, o` after the raiser's published facts and before the device
-write, and every handler round (`serve`, the acknowledgers) lowers, fences
+write, and every handler round (`serve`) lowers, fences
 `o, rw` and only then takes the facts: a memory fence alone orders no MMIO
 access. Across harts this order is conditional on two hardware
 preconditions the repository does not establish: the core honors the I/O
@@ -254,9 +259,7 @@ the platform's `Comparator`; fixed source numbers are checked in const contexts.
 
 The interrupt table uses numeric levels and harts and each part's
 `InterruptSource`, with no vendor enum. Executor start and timer binding
-consume the table token and interrupt part through `Router::bind`. Doorbell
-setup returns its acknowledger before the image binds the handler's part,
-and its ringing half only after.
+consume the table token and interrupt part through `Router::bind`.
 Constructors consume owned HAL parts from the reset root; only the PAC root
 claims hardware.
 

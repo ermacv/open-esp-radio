@@ -1,5 +1,6 @@
-oer_soc_espressif_family_platform_interrupt_table::__fake_parts!();
-include!("support/doorbell.rs");
+#[path = "__SOFTWARE_LINE__"]
+mod software_line;
+use software_line::SoftwareInterrupt;
 #[cfg(ui_reject)]
 const INDEX: u8 = 4;
 #[cfg(not(ui_reject))]

@@ -164,11 +164,13 @@ Below it are, by directory (`/` ends a domain), for the S31 workspace:
 | The loan of the PSRAM's bytes | `soc/espressif/esp32s31/drivers/psram` |
 
 `oer-soc-espressif-family-platform-executor`'s `level::place` holds a level task's place and every
-operation on it, each naming who may call it: its stage (`Empty`, `Start`,
-`Running`, `Ended`), which its line's entry enters while the line is enabled
+operation on it, each naming who may call it: its stage (`Empty`, `Started`,
+`Running`, `Ended`) and its start's slot, which its line's entry enters while the line is enabled
 and its owner's handle (`LevelOwner`), strictly below it on its hart, while
 it is disabled; its future's storage, made and dropped in place by the
-entry; the line's pend in a slot that the bind writes once, before any other
+entry, the start read out of its slot once by the future's handle to it
+(`given::Given`, whose lifetime is the future's; the executor's task slots
+lend theirs the same way); the line's pend in a slot that the bind writes once, before any other
 use, and nothing writes again; and the end's one-slot hand-over, which
 carries the output. The owner's handle stays in its owner's place; its
 transitions take it by `&mut`, the order kept by two zero-sized proofs
@@ -418,9 +420,6 @@ no owner. The signal context checks name no binding and so no fatal path: they
 treat an invalid ID as no executor's context and refuse with `ForeignContext`;
 every executor round enters its context through the reset path first. These
 selections use no unsafe code.
-
-`Doorbell::new::<Member>` makes its ringing owner only after its const
-member/line/binding checks.
 
 Executor and time-driver setup return route or counter-latch refusals through
 `Result`. Each `Failure<P, T>` holds its inputs in `ManuallyDrop`; dropping a

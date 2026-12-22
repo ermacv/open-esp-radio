@@ -12,7 +12,6 @@ use oer_soc_espressif_family_platform_port::AlarmPart;
 pub trait InterruptTypes {
     type AppWake: InterruptSource;
     type RadioWake: InterruptSource;
-    type Doorbell: InterruptSource;
     type AppAlarm: AlarmPart;
     type RadioAlarm: AlarmPart;
     type Phy: InterruptSource;
@@ -21,7 +20,6 @@ pub trait InterruptTypes {
 impl InterruptTypes for Esp32s31 {
     type AppWake = hw::software_interrupt::FromCpu0Irq;
     type RadioWake = hw::software_interrupt::FromCpu2Irq;
-    type Doorbell = hw::software_interrupt::FromCpu3Irq;
     type AppAlarm = hw::system_timer::SystimerAlarm1;
     type RadioAlarm = hw::system_timer::SystimerAlarm0;
     type Phy = hw::timg0_alarm::Timg0AlarmInterrupt;

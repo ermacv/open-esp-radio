@@ -61,13 +61,8 @@
 //!   interrupt, whose entry names `wake_handler::<B, SWI, _>`.
 //! - `InterruptExecutor<B, SWI>` polls its tasks in its software interrupt's
 //!   handler, whose table entry names the type `Round<Tasks>`, at that interrupt's level: the
-//!   radio executor (P2). Signal declarations and request bindings check
+//!   radio executor (P2). Signal declarations check
 //!   their direction against the entries' levels and harts when the image compiles.
-//! - `Doorbell<B, SWI, HandlerEntry, Executor, ExecutorEntry>` is a software interrupt at the radio interrupts' level
-//!   (the `radio` level, `FROM_CPU` line 3) that an executor below them rings to have a request
-//!   applied there; its handler starts with `DoorbellAcknowledger::acknowledge`. Its line
-//!   is a source of the radio handler's part: the ringing half takes the
-//!   router's `Bound` proof of that part (`Doorbell::new`).
 //! - [`peer`]: a request from a task on one hart to a task on another over
 //!   one in-place request slot, both directions notified by raising the
 //!   other executor's signal (`FromPeerHart`); wakers never cross harts.
@@ -101,8 +96,6 @@ mod chip;
 mod context;
 #[cfg(any(feature = "chip", test))]
 mod deadline_cell;
-#[cfg(feature = "chip")]
-mod doorbell;
 #[cfg(feature = "chip")]
 mod executor;
 #[cfg(any(feature = "chip", test))]
@@ -150,8 +143,6 @@ mod timer_queue;
 
 #[cfg(feature = "chip")]
 pub use binding::{Binding, Storage, TimeDriver};
-#[cfg(feature = "chip")]
-pub use doorbell::{Doorbell, DoorbellAcknowledger, DoorbellLine, LineAcknowledger};
 #[cfg(feature = "chip")]
 pub use executor::{
     Executor, InterruptContext, InterruptExecutor, Round, ThreadContext, wake_handler,

@@ -16,8 +16,8 @@
 //! - **A start** ([`LevelLine::start`]) takes [`Resting`], writes the start
 //!   into the place, enables the line and pends it: the acceptance point.
 //! - **The poll** ([`enter`]) is the place's one entry operation, under the
-//!   vector's witness: the future made in place from the start at the first
-//!   entry, polled with the level waker, and at its end dropped and its
+//!   vector's witness: the future made in place around the start's handle
+//!   ([`Given`](crate::Given)) at the first entry, polled with the level waker, and at its end dropped and its
 //!   output sent.
 //! - **The end** ([`LevelLine::ended`]) gives the output with [`Ended`];
 //!   **the retirement** ([`LevelLine::retire`]) takes it, disables the line,

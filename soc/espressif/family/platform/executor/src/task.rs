@@ -17,11 +17,11 @@
 //!
 //! A start may run in a lower context than the executor that polls the task
 //! (the radio executor's tasks start from the application). The starter
-//! claims the slot, writes the task's start (its arguments and how to make
-//! its future, [`TaskHost`]) and only then publishes it and sets the
+//! claims the slot, writes the task's start and only then publishes it and
+//! sets the
 //! task's bit, so a poll that preempts the start finds no task to poll. The
-//! executor makes the future in place at the task's first poll, in its own
-//! context: only the start crosses contexts, so an interrupt-mode
+//! executor makes the future in place, around the start's handle
+//! ([`TaskHost`], [`Given`]), at the task's first poll, in its own context: only the start crosses contexts, so an interrupt-mode
 //! executor's starts are `Send` ([`Admits`]) and its futures need not be.
 //!
 //! Each task's poll boundary, its instance of the never-inlined `poll_task`,
@@ -252,9 +252,9 @@ const LIVE: u8 = 3;
 const POLLING: u8 = 4;
 const DONE: u8 = 5;
 
-/// One task's static slot: its start, written once by the starter, then its
-/// future, made in place at the first poll and polled in place by its
-/// executor.
+/// One task's static slot: its start, written once by the starter, and
+/// beside it its future, made in place around the start's handle at the first
+/// poll and polled in place by its executor.
 pub struct Task<H: TaskHost, T> {
     state: AtomicU8,
     index: u8,
@@ -767,12 +767,12 @@ use tests::ready;
 
 /// Declare the tasks of one executor.
 ///
-/// Each task names its arguments and the `async fn` (or any function
-/// returning a future with output `()`) that makes its future from them. The
+/// Each task names its start's type and its body, the `async fn` that takes the
+/// start's handle ([`Given`](crate::Given)). The
 /// macro declares a type for the set, implementing [`Tasks`], with one start
-/// function per task: `Set::task(&spawner, arguments…)`. Each task's start
-/// (its arguments), then its future, which its executor makes from them at
-/// its first poll, lives in a static slot in a module named after the task,
+/// function per task: `Set::task(&spawner, start)`. Each task's start and,
+/// beside it, its future, which its executor makes around the start's handle
+/// at its first poll, live in a static slot in a module named after the task,
 /// so the crate enables `type_alias_impl_trait`.
 ///
 /// ```ignore
@@ -780,9 +780,9 @@ use tests::ready;
 ///     /// The radio executor's tasks (P2).
 ///     pub(crate) RadioTasks: InterruptExecutor<Esp32s31, 2> {
 ///         /// The radio system's actor.
-///         radio_actor(actor: &'static mut Actor) = radio_actor;
+///         radio_actor: &'static mut Actor = radio_actor;
 ///         #[cfg(feature = "timers")]
-///         p2_timers(lines: Lines) = measure::p2_timers;
+///         p2_timers: Lines = measure::p2_timers;
 ///     }
 /// }
 /// RadioTasks::radio_actor(&radio, actor)?;

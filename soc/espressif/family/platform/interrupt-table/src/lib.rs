@@ -325,13 +325,6 @@ pub struct Context {
     pub hart: u8,
 }
 
-/// Whether a request handler preempts its executor on the same hart.
-/// Binding APIs assert this predicate in inline const blocks.
-#[must_use]
-pub const fn request_direction(handler: Context, executor: Context) -> bool {
-    handler.hart == executor.hart && handler.level > executor.level
-}
-
 /// Arbitration among pending lines of the same level, from the chip facts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TieBreak {

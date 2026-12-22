@@ -42,17 +42,13 @@ fn a_start_nobody_took_drops_with_its_handle() {
 }
 
 #[test]
-fn a_new_future_is_its_handle_and_its_state() {
-    async fn body(start: Given<'_, [u8; 1024]>) -> u8 {
-        let start = start.take();
-        core::future::ready(()).await;
-        start[7]
+fn a_future_let_go_before_its_first_poll_drops_the_start_it_did_not_take() {
+    async fn body(start: Given<'_, Counted<'_>>) {
+        let _start = start.take();
+        core::future::pending::<()>().await;
     }
-    let mut place = UnsafeCell::new(MaybeUninit::new([3; 1024]));
-    let mut future = core::pin::pin!(body(given(&mut place)));
-    let mut context = core::task::Context::from_waker(core::task::Waker::noop());
-    assert_eq!(
-        future.as_mut().poll(&mut context),
-        core::task::Poll::Ready(3)
-    );
+    let drops = Cell::new(0);
+    let mut place = held(&drops);
+    drop(body(given(&mut place)));
+    assert_eq!(drops.get(), 1);
 }

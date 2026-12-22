@@ -443,7 +443,8 @@ impl Future for Local {
 }
 
 struct LocalSet;
-static LOCAL_TASK: Task<Boxed<Local, fn() -> Local>, LocalSet> = Task::new::<0>();
+type LocalHost = Boxed<Local, fn() -> Local>;
+static LOCAL_TASK: Task<LocalHost, LocalSet> = Task::new::<0>();
 impl Tasks for LocalSet {
     type Binding = TestBinding;
     type Mode = Interrupt;
