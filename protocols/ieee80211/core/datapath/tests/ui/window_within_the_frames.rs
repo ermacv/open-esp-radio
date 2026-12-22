@@ -19,7 +19,7 @@ pub type Station<const WINDOW: usize> = Engine<
     WINDOW,
 >;
 pub type Agreements<const FRAMES: usize, const WINDOW: usize> =
-    RxBlockAckStorage<'static, oer_protocols_ieee80211_contracts_port::Station, EngineAgreements<'static, oer_protocols_ieee80211_contracts_port::Station, ModelCaps>, u8, 1, FRAMES, WINDOW>;
+    RxBlockAckStorage<'static, oer_protocols_ieee80211_contracts_port::Station, EngineAgreements<'static, oer_protocols_ieee80211_contracts_port::Station, ModelCaps>, 1, 1, FRAMES, WINDOW>;
 
 // The retained frames hold a whole window.
 #[cfg(not(ui_reject))]

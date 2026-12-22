@@ -7417,16 +7417,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         BY_CONTROLLER,
     ),
     (
-        "protocols/ieee80211/core/upper-mac/src/block_ack/banks.rs::_queued",
-        1,
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/upper-mac/src/block_ack/banks.rs::_sent",
-        1,
-        BY_CONTROLLER,
-    ),
-    (
         "protocols/ieee80211/runtime/src/installation.rs::_released",
         1,
         BY_RADIO_LIFE,
@@ -9135,10 +9125,6 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
         BY_CONTROLLER,
     ),
     (
-        "protocols/ieee80211/core/upper-mac/src/block_ack/banks.rs::Header.association",
-        BY_CONTROLLER,
-    ),
-    (
         "protocols/ieee80211/wire/src/scan.rs::ScanRecord.ds_channel",
         "correct: a beacon's DS Parameter Set, absent when it carries none (tasks/402)",
     ),
@@ -10431,7 +10417,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "protocols/ieee80211/core/datapath/src/engine/receive.rs",
         "clippy::too_many_arguments",
         2,
-        "the round, the reorder, the network's room and end, the controller and the links / the round, the unit, the network's room and end, the controller, the links, the clock and its place",
+        "the round, the agreements, the network's room and end, the controller and the links / the round, the unit, the network's room and end, the controller, the links, the clock and its place",
     ),
     (
         "protocols/ieee80211/core/datapath/src/engine/receive/pressure.rs",
@@ -10492,12 +10478,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::too_many_arguments",
         1,
         "unknown, to read",
-    ),
-    (
-        "protocols/ieee80211/core/upper-mac/src/block_ack/banks.rs",
-        "clippy::too_many_arguments",
-        3,
-        "the frame's owner, view and metadata, the caller's room and event sink / the validated action's fields, the caller's event sink and where released frames go",
     ),
     (
         "protocols/ieee80211/testing/conformance/src/lib.rs",

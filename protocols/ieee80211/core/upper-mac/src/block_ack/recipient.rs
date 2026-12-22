@@ -58,13 +58,6 @@ pub enum AmsduInAmpdu {
     NotDelivered,
 }
 
-/// Whether a hardware bank is free for a new agreement.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BankRoom {
-    Free,
-    Exhausted,
-}
-
 /// Fixed fields of one parsed ADDBA Request, without another action variant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RxAddbaRequest {
@@ -110,6 +103,18 @@ impl RxAddbaRequest {
     /// The Buffer Size the request asks for, as received.
     pub const fn window(&self) -> BufferSize {
         self.window
+    }
+
+    /// The response that declines it, its parameters as asked.
+    pub const fn declined(&self) -> AddbaResponse {
+        AddbaResponse {
+            dialog_token: self.dialog_token,
+            status: AddbaStatus::RequestDeclined,
+            tid: self.tid,
+            window: self.window,
+            timeout: self.timeout,
+            amsdu: false,
+        }
     }
 }
 
@@ -171,9 +176,7 @@ enum GapWait {
 }
 
 impl RxBlockAckNegotiation {
-    /// `capacity` is the integration's retained-frame budget, with a credit
-    /// reserved for the MPDU that closes a gap. No bank means an explicit
-    /// refusal, even when every peer parameter is otherwise supported.
+    /// `widest` is the widest window the integration grants.
     /// `amsdu_in_ampdu` is whether the backend delivers an MPDU carrying an
     /// A-MSDU inside an A-MPDU; the response grants A-MSDUs in the
     /// agreement only when the request asks and the backend delivers them.
@@ -181,8 +184,7 @@ impl RxBlockAckNegotiation {
         request: RxAddbaRequest,
         maximum_tid: Tid,
         amsdu_in_ampdu: AmsduInAmpdu,
-        capacity: u16,
-        bank: BankRoom,
+        widest: BlockAckWindow,
         now: Instant,
     ) -> Result<Self, AddbaResponse> {
         let RxAddbaRequest {
@@ -194,20 +196,8 @@ impl RxBlockAckNegotiation {
             timeout,
             starting_sequence,
         } = request;
-        let response = AddbaResponse {
-            dialog_token,
-            status: AddbaStatus::RequestDeclined,
-            tid,
-            window,
-            timeout,
-            amsdu: false,
-        };
-        // The retained frames bound the window: none is no agreement.
-        let Some(retained) = BlockAckWindow::new(capacity.min(DEFAULT_WINDOW.get())) else {
-            return Err(response);
-        };
-        if policy == BlockAckPolicy::Delayed || tid > maximum_tid || bank == BankRoom::Exhausted {
-            return Err(response);
+        if policy == BlockAckPolicy::Delayed || tid > maximum_tid {
+            return Err(request.declined());
         }
         let inactivity = if timeout == TimeUnits::ZERO {
             Inactivity::Off
@@ -216,7 +206,7 @@ impl RxBlockAckNegotiation {
                 .checked_add(inactivity_duration(timeout))
                 .and_then(|at| NonZeroU64::new(at.as_micros()))
             else {
-                return Err(response);
+                return Err(request.declined());
             };
             Inactivity::At(deadline)
         };
@@ -231,7 +221,7 @@ impl RxBlockAckNegotiation {
         Ok(Self {
             dialog_token,
             tid,
-            window: asked.at_most(DEFAULT_WINDOW).at_most(retained),
+            window: asked.at_most(DEFAULT_WINDOW).at_most(widest),
             timeout,
             amsdu: amsdu == Amsdu::Permitted && amsdu_in_ampdu == AmsduInAmpdu::Delivered,
             starting_sequence,
@@ -335,14 +325,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         Some(if identical {
             self.response()
         } else {
-            AddbaResponse {
-                dialog_token: request.dialog_token,
-                status: AddbaStatus::RequestDeclined,
-                tid: request.tid,
-                window: request.window,
-                timeout: request.timeout,
-                amsdu: false,
-            }
+            request.declined()
         })
     }
 
@@ -378,21 +361,13 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         }
     }
 
-    /// Whether an MPDU of `sequence` would be retained, not released at
-    /// once: it does not close the window's hole.
-    ///
-    /// # Errors
-    ///
-    /// The sequence is a buffered duplicate.
-    pub fn retains(&self, sequence: SequenceNumber) -> Result<bool, RxReorderError> {
-        self.reorder.retains_on_ingest(sequence)
-    }
-
-    pub fn peer_delba(&self, action: BlockAckAction) -> bool {
-        matches!(
-            action,
-            BlockAckAction::Delba { tid, initiator: oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator::Originator, .. } if tid == self.tid
-        )
+    /// Since when the window waits for its hole, by the instant the wait
+    /// ends: the earliest is the oldest hole's. `None` while none is open.
+    pub fn hole(&self) -> Option<Instant> {
+        match self.gap {
+            GapWait::Idle => None,
+            GapWait::Until(deadline) => Some(Instant::from_micros(deadline.get())),
+        }
     }
 
     /// Take the common in-order MPDU without a release list: `true` when
@@ -455,11 +430,21 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
             GapWait::Until(deadline) if now.as_micros() < deadline.get() => return Ok(None),
             GapWait::Until(_) => {}
         }
+        self.give_up_hole(now, gap_timeout).map(Some)
+    }
+
+    /// Stop waiting for the first hole, due or not: the window moves past
+    /// it, and the run behind it is released.
+    pub fn give_up_hole(
+        &mut self,
+        now: Instant,
+        gap_timeout: Duration,
+    ) -> Result<RxReorderRelease<WINDOW>, RxBlockAckError> {
         let next = gap_deadline(now, gap_timeout)?;
         let released = self.reorder.expire_gap();
         self.gap = GapWait::Idle;
         self.update_gap(next);
-        Ok(Some(released))
+        Ok(released)
     }
 
     /// A forward BAR releases retained MPDUs through the requested start,
