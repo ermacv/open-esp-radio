@@ -4,8 +4,8 @@ The boundary between the network and the radio. The radio owns peer and
 physical execution state; the network core owns its blocks, sockets and the
 choice of work before a frame is built. The application supplies credentials,
 an interface's addressing and socket workloads. The network core carries
-UDP, ARP, DHCP, ICMP echo and TCP; the runtime has no TCP socket yet, so no
-image uses one.
+UDP, ARP, DHCP, ICMP echo and TCP; the runtime gives an application a seat
+for each TCP connection. No image uses one yet.
 
 ## The network core
 
@@ -22,7 +22,9 @@ gives an instance is what its types ask for:
 
 - the blocks (`BlockPlace`) and the right to their brand, which lives as long
   as its scope (`with_local_network`);
-- the lanes of each socket (`SocketLanes`, `LendingLanes`), the lane that
+- the lanes of each socket (`SocketLanes`, `LendingLanes`) and of each TCP
+  seat (`StreamLanes`), the table of connections (`Connections`) and the
+  numbers of blocks of each (`Plan`), the lane that
   stops the service (`StopLane`) and the watch of its address
   (`ConfigurationWatch`);
 - the interface: its address given (`Interface::new`), given and served with
@@ -48,7 +50,7 @@ Two ends:
 | Crate | Owns | Does not own |
 | --- | --- | --- |
 | `oer-protocols-network-core` (`protocols/network/core`) | the sans-IO core with one owner: UDP, ARP, DHCP, ICMP echo, blocks, choosing work before a frame is built | tasks, queues, time |
-| `oer-protocols-network-runtime` (`protocols/network/runtime`) | the core's task, its sockets and its local producer, and `DevicePort`, whose frames carry the buffers' tickets and whose notices are the buffers' ends | protocol state, the port's implementation |
+| `oer-protocols-network-runtime` (`protocols/network/runtime`) | the core's task, its sockets, its TCP seats and its local producer, and `DevicePort`, whose frames carry the buffers' tickets and whose notices are the buffers' ends | protocol state, the port's implementation |
 | `oer-protocols-network-testing-model` (`protocols/network/testing/model`) | a host model of one shared medium with several peers, and the scenarios over the real stack (its [README](../protocols/network/testing/model/README.md)) | product code; no product package depends on it |
 | `oer-protocols-network-port` (`protocols/network/port`) | link state, frame and admission errors, the `NetDevice` contract, and `FramePort`, `FrameSource` and `OwnedTransmit`, the core's port | queues, allocator, executor, hardware |
 | `oer-protocols-network-wire` (`protocols/network/wire`) | Ethernet II, VLAN, IPv4, IPv6 and UDP header fields, TCP headers and options, IPv4 and IPv6 addresses; it depends on `oer-portable-wire` and the IEEE 802 wire alone | decisions about a packet, IEEE 802.11 formats |

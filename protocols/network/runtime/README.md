@@ -101,7 +101,8 @@ Memory is shared and has two guards. A block counts toward the `Group` of the po
 was taken for until the pool has it back, so moving it between sockets, or dropping
 the socket that handed it over, changes nothing: the charge is on the block, in the
 pool, for reservations and received data alike. A group has one limit, set where it
-is made, which pins no block. When no block is free and a socket under its limit
+is made, which pins no block. The streams' group alone has blocks of its own ("Streams"),
+which no socket is granted and which count as no pressure on the others. When no block is free and a socket under its limit
 waits, `MemoryPolicy` may evict: the oldest queued datagram past `evict_after` that
 counts toward the group holding the most, and more than the waiter's. It ends
 `Outcome::Evicted`, and only datagrams the port has not taken can be evicted, never an
@@ -176,6 +177,68 @@ is over at its first poll, by a ready source or by a time already due, yields
 before the next turn, so one poll holds at most one turn after a wait. A source
 that says it is ready for good therefore costs a turn a poll, and it cannot
 hold the executor.
+
+## Streams
+
+`Service::with_streams` gives the service TCP: a seat for each of the lanes it is
+given, over the table its core was lent. Without it there are none, at no cost.
+
+| Call | What it does |
+| --- | --- |
+| `Seat::client`, `Client::connect` | opens a connection; its error says why there is none |
+| `Service::listen`, `Server::accept` | listens on a port for some seats; the next stranger's connection |
+| `Connection::halves` | a `Writer` and a `Reader`, for a program that waits for both |
+| `Writer::reserve`, `Room::send` | a block of the connection's own to write in; it goes next in the stream |
+| `Writer::progress` | asks how many octets the peer has, and whether delivery is delayed (SHLD-9) |
+| `Writer::finish` | our FIN; reading goes on |
+| `Reader::received` | the next `Text`, `Finished`, `Ended` with the end, or `Gone` |
+| `Connection::close` | finishes, and waits for the end as long as it was told, then aborts |
+
+**A connection borrows its seat,** a room and a text borrow the connection. So a seat
+has one connection at a time, its lanes come back by the borrow, and no block of one
+connection reaches the next. A server of N connections at once has N seats.
+
+**Blocks and words cross, and nothing else** (`streams/lanes.rs`). The core's handles
+stay with the service. Every lane has a slot for all that can enter it, so no call is
+refused for a full lane and the service waits for no application: a block of a seat is
+in one place at a time, and each word goes once in a connection. The depths are checked
+when the service compiles. Each lane ends with a last word, `Rested` for a connection
+that was left and `Gone` for a service that ended. A seat's lanes wake through waker
+cells, as a socket's: both sides share a hart.
+
+**A dropped wait loses nothing.** `reserve`, `received` and `progress` take what lies in a
+lane, or leave it for the next call. A dropped `accept` still asks: who comes waits in the
+seat. `connect` and `close` hold the connection while they wait, so dropped they drop it,
+and a dropped connection resets its peer.
+
+**An end is said once,** in a slot of its own, after all the peer's text. The core's place
+is free from then on; until then an application holds it only by text it does not read.
+`close` answers a text that is unread, or comes later, with a RST (3.6.1, SHLD-3): its
+peer is not told that it arrived.
+
+### Whose memory it is
+
+A composition writes its numbers as a `Plan`: for each seat how many blocks it may write in
+and have unacknowledged, how many its window has, and how many texts its reader has out;
+how many strangers may wait for a seat, and the window of each until then; and what is left
+for datagrams. The numbers of a seat are its own, up to the table's `BLOCKS`, `CELLS` and
+the lanes' `READ`.
+
+`Kept::of` makes the pool keep the sum, and a composition whose pool does not hold it, with
+the datagrams' number beside it, does not build. So a connection has its blocks from the
+start. An application that does not read, write or accept stops its own peer, and takes
+nothing of another's. `listen` refuses strangers past the plan's number, since that is said
+at run time.
+
+A next service with streams needs all of them again: `Ended::serve_streams` waits until the
+applications of the last one dropped what they held.
+
+### When the service ends
+
+`Service::retire` says each connection's end, `Retired` with the octets its peer has if
+nothing ended it before, and then `Gone`. What lies in a reader's lane is still read first.
+A service that is dropped says `Gone` alone: nobody knows the count then, and none is
+said. No wait outlives either.
 
 ## Lending sockets
 

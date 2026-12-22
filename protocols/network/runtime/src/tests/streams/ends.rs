@@ -1,0 +1,300 @@
+//! How a connection goes and how it ends.
+
+use super::*;
+
+/// SYN-SENT to TIME-WAIT, by the application's calls: a stream each way, both
+/// ends, and what is said of the end.
+#[test]
+fn a_client_opens_talks_and_closes() {
+    with_seats(async |client, _, peer, clock| {
+        let remote = peer.remote();
+        for round in 0..3_u8 {
+            let opening = client.connect(remote, OPTIONS);
+            let (connection, ()) = join(opening, async {
+                peer.accepts().await;
+            })
+            .await;
+            let mut connection = connection.ok().unwrap();
+            assert_eq!(connection.remote(), remote);
+            assert!(!peer.hears_one().await.is_syn(), "the handshake's end");
+            let (mut writer, mut reader) = connection.halves();
+            let mut room = writer.reserve().await.unwrap();
+            room.fill(&[round; 5]).unwrap();
+            room.send().unwrap();
+            let question = peer.hears_one().await;
+            assert_eq!(question.text, [round; 5]);
+            peer.acknowledges(&question);
+            let progress = writer.progress().await.unwrap();
+            assert_eq!((progress.octets, progress.delivery), (5, Delivery::Going));
+            peer.says(b"answer");
+            let Said::Text(text) = reader.received().await else {
+                panic!("a text came");
+            };
+            assert_eq!(text.octets(), b"answer");
+            drop(text);
+            peer.closes();
+            assert!(matches!(reader.received().await, Said::Finished));
+            // Ours goes on: half closed.
+            let mut room = writer.reserve().await.unwrap();
+            room.fill(b"more").unwrap();
+            room.send().unwrap();
+            writer.finish();
+            writer.finish();
+            let last = peer.hears().await;
+            let last = last.last().unwrap();
+            assert!(last.is_fin());
+            assert_eq!(last.text, b"more");
+            peer.acknowledges(last);
+            let Said::Ended(end) = reader.received().await else {
+                panic!("it ended");
+            };
+            assert_eq!((end.ending, end.acknowledged), (Ending::Finished, 9));
+            // Whoever asks again hears the same, and nothing waits.
+            let Said::Ended(again) = reader.received().await else {
+                panic!("it stays ended");
+            };
+            assert_eq!(again, end);
+            assert_eq!(writer.reserve().await.err(), Some(Over));
+            drop(connection);
+            pass(clock, 1).await;
+            assert!(!peer.hears().await.iter().any(peer::Seen::is_reset));
+        }
+    });
+}
+
+/// LISTEN to a close by the peer: texts and the end in their order.
+#[test]
+fn a_server_takes_what_comes() {
+    with_seats(async |_, server, peer, clock| {
+        for from in [4000, 4001] {
+            let (connection, answer) = join(server.accept(), peer.connects(from)).await;
+            let mut connection = connection.unwrap();
+            assert_eq!(connection.remote().port, from);
+            // Who waits has two blocks of window, and the seat six.
+            assert_eq!(answer.window(), 2 * SIZE);
+            assert_eq!(peer.hears_one().await.window(), 6 * SIZE);
+            peer.says(b"one");
+            peer.says(b"two");
+            peer.closes();
+            let (mut writer, mut reader) = connection.halves();
+            let mut whole = Vec::new();
+            while let Said::Text(text) = reader.received().await {
+                whole.extend_from_slice(text.octets());
+            }
+            assert_eq!(whole, b"onetwo", "and then it finished");
+            let mut room = writer.reserve().await.unwrap();
+            room.fill(b"answer").unwrap();
+            room.send().unwrap();
+            let closing = connection.close(clock, REST);
+            let (end, ()) = join(closing, async {
+                let sent = peer.hears().await;
+                peer.acknowledges(sent.iter().find(|seen| seen.is_fin()).unwrap());
+            })
+            .await;
+            let end = end.unwrap();
+            assert_eq!((end.ending, end.acknowledged), (Ending::Finished, 6));
+            peer.hears().await;
+        }
+    });
+}
+
+/// A client without a connection hears why, and its seat serves again.
+#[test]
+fn a_connection_that_does_not_open_says_why() {
+    with_seats(async |client, _, peer, clock| {
+        let nobody = Remote {
+            port: 0,
+            ..peer.remote()
+        };
+        assert_eq!(
+            client.connect(nobody, OPTIONS).await.err(),
+            Some(NotOpened::Refused(ConnectRefused::NotAHost))
+        );
+        let remote = peer.remote();
+        let (refused, ()) = join(client.connect(remote, OPTIONS), async {
+            let syn = peer.hears_one().await;
+            peer.ours = syn.header.ports.source;
+            peer.got = syn.header.sequence.get().wrapping_add(1);
+            peer.resets();
+        })
+        .await;
+        let Some(NotOpened::Ended(end)) = refused.err() else {
+            panic!("nobody listens there");
+        };
+        assert_eq!((end.ending, end.acknowledged), (Ending::Refused, 0));
+        let before = clock.now();
+        let silent = client.connect(remote, OPTIONS).await;
+        let Some(NotOpened::Ended(end)) = silent.err() else {
+            panic!("nobody answers");
+        };
+        assert_eq!(end.ending, Ending::TimedOut);
+        assert!(clock.now().saturating_duration_since(before) >= Duration::from_secs(180));
+        peer.hears().await;
+        let (connection, _) = join(client.connect(remote, OPTIONS), peer.accepts()).await;
+        assert!(connection.is_ok());
+    });
+}
+
+/// What the peer said before its reset is flushed (RFC 9293, 3.10.7.4), and
+/// both halves hear of the end.
+#[test]
+fn a_reset_ends_both_halves() {
+    with_seats(async |client, _, peer, _| {
+        let remote = peer.remote();
+        let (connection, _) = join(client.connect(remote, OPTIONS), peer.accepts()).await;
+        let mut connection = connection.ok().unwrap();
+        let (mut writer, mut reader) = connection.halves();
+        let mut room = writer.reserve().await.unwrap();
+        room.fill(b"late").unwrap();
+        let (end, ()) = join(reader.received(), async {
+            settle().await;
+            peer.resets();
+        })
+        .await;
+        assert!(matches!(
+            end,
+            Said::Ended(End {
+                ending: Ending::Reset,
+                acknowledged: 0
+            })
+        ));
+        // Written after the end: it is nobody's, and its block goes home.
+        room.send().unwrap();
+        // The one that was granted before, and no more.
+        assert!(writer.reserve().await.is_ok());
+        assert_eq!(writer.reserve().await.err(), Some(Over));
+        assert_eq!(writer.progress().await, Err(Over));
+        drop(end);
+        drop(connection);
+        // Or it asks first how its text fares.
+        peer.hears().await;
+        let (connection, _) = join(client.connect(remote, OPTIONS), peer.accepts()).await;
+        let mut connection = connection.ok().unwrap();
+        settle().await;
+        peer.resets();
+        settle().await;
+        let (mut writer, _) = connection.halves();
+        assert_eq!(writer.progress().await, Err(Over));
+        assert_eq!(writer.progress().await, Err(Over));
+    });
+}
+
+/// SHLD-3: a peer whose text nobody will read is told that it was lost,
+/// whether it came before the close or after.
+#[test]
+fn a_close_over_unread_text_resets_the_peer() {
+    for before in [true, false] {
+        with_seats(async |client, _, peer, clock| {
+            let remote = peer.remote();
+            let (connection, _) = join(client.connect(remote, OPTIONS), peer.accepts()).await;
+            let connection = connection.ok().unwrap();
+            peer.hears().await;
+            if before {
+                peer.says(b"never read");
+                settle().await;
+            }
+            let (end, ()) = join(connection.close(clock, REST), async {
+                if !before {
+                    let fin = peer.hears_one().await;
+                    peer.acknowledges(&fin);
+                    peer.says(b"never read");
+                }
+            })
+            .await;
+            assert_eq!(end.unwrap().ending, Ending::Aborted);
+            assert!(peer.hears().await.last().unwrap().is_reset());
+        });
+    }
+}
+
+/// The time an application gives its close: our FIN is acknowledged, theirs
+/// never comes.
+#[test]
+fn a_close_waits_as_long_as_it_was_told() {
+    with_seats(async |client, _, peer, clock| {
+        let remote = peer.remote();
+        let (connection, _) = join(client.connect(remote, OPTIONS), peer.accepts()).await;
+        let connection = connection.ok().unwrap();
+        peer.hears().await;
+        let began = clock.now();
+        let (end, ()) = join(connection.close(clock, Duration::from_millis(700)), async {
+            let fin = peer.hears_one().await;
+            peer.acknowledges(&fin);
+        })
+        .await;
+        assert_eq!(end.unwrap().ending, Ending::Aborted);
+        let took = clock.now().saturating_duration_since(began);
+        assert_eq!(took, Duration::from_millis(700));
+        assert!(peer.hears_one().await.is_reset());
+    });
+}
+
+/// A port is refused for what the application said wrong, with its seats, and
+/// is listened on until its last seat goes.
+#[test]
+fn a_port_is_listened_on_as_long_as_it_has_a_seat() {
+    with_local_network(|right| {
+        let mut bench = bench(right);
+        let [first, second, third] = bench.seats;
+        let zero = Listen { port: 0, ..LISTEN };
+        let Err(NotListening {
+            reason,
+            seats: [first],
+        }) = bench.service.listen(zero, [first])
+        else {
+            panic!("port 0 is nobody's");
+        };
+        assert_eq!(reason, NoListener::Refused(ListenRefused::NotAPort));
+        let many = Listen {
+            waiting: 3,
+            ..LISTEN
+        };
+        let Err(NotListening {
+            reason,
+            seats: [first],
+        }) = bench.service.listen(many, [first])
+        else {
+            panic!("the plan has two");
+        };
+        assert_eq!(reason, NoListener::Waiting);
+        let one = Listen {
+            waiting: 1,
+            ..LISTEN
+        };
+        let Ok([first, second]) = bench.service.listen(one, [first, second]) else {
+            panic!("the port is free");
+        };
+        // One more would wait than there is memory for.
+        let beside = Listen { port: 81, ..LISTEN };
+        let Err(NotListening {
+            reason,
+            seats: [third],
+        }) = bench.service.listen(beside, [third])
+        else {
+            panic!("one and two are three");
+        };
+        assert_eq!(reason, NoListener::Waiting);
+        let again = Listen { port: HTTP, ..one };
+        let Err(NotListening {
+            reason,
+            seats: [third],
+        }) = bench.service.listen(again, [third])
+        else {
+            panic!("the port is taken");
+        };
+        assert_eq!(reason, NoListener::Refused(ListenRefused::PortInUse));
+        let (ended, ()) = drive(bench.service, bench.stop, bench.clock, async {
+            let peer = &mut bench.peer;
+            peer.knocks(4000).await;
+            drop(first);
+            peer.knocks(4001).await;
+            drop(second);
+            settle().await;
+            // Nobody listens there.
+            peer.streams(Then::More, &[]);
+            assert!(peer.hears_one().await.is_reset());
+            drop(third);
+        });
+        assert_eq!(ended.retired.pool.free(), POOL);
+    });
+}

@@ -45,6 +45,7 @@ mod observation;
 mod returns;
 mod service;
 mod socket;
+mod streams;
 mod watch;
 
 pub use device::DevicePort;
@@ -62,6 +63,11 @@ pub use service::{
 pub use socket::{
     LateSocket, LendingLanes, LendingSocket, Lent, Observer, RESERVE_AHEAD, Received, Refusal,
     Refused, Sent, Socket, SocketClosed, SocketLanes,
+};
+pub use streams::{
+    Acknowledged, Client, Connection, Kept, LateSeat, LateSeats, Listen, Listens, NoListener,
+    NotListening, NotOpened, NotSent, Over, Plan, Reader, Room, Said, Seat, Seating, Seats, Server,
+    ServiceGone, Share, StreamLanes, Text, Unsendable, Waiting, Writer, down_lane, up_lane,
 };
 pub use watch::{ConfigurationWatch, WatchRefused, Watched};
 
