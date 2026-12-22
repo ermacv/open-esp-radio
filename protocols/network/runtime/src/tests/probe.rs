@@ -55,14 +55,14 @@ impl Diagnostics for Probe {
         probed.on
     }
 
-    fn clock(&mut self) -> u64 {
+    fn clock(&mut self) -> crate::Reading {
         let mut probed = self.0.borrow_mut();
         assert!(
             probed.on,
             "the clock was read while the diagnostics were off"
         );
         probed.clock += 1;
-        probed.clock
+        crate::Reading::new(probed.clock)
     }
 
     fn add(&mut self, counted: &Diagnosis) {

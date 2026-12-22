@@ -7,12 +7,13 @@
 //!
 //! A place of the table is one address, so two clients never hold one. Its
 //! state says until when it holds, and every message reads it at its own
-//! time: nothing here has a timer. A lease is bound when its REQUEST is read,
+//! time: only a probe's wait has a timer. A lease is bound when its REQUEST is read,
 //! so a lost ACK costs a repeated REQUEST, which is answered alike.
 //!
-//! Two things it does not do: it probes no address before an offer (RFC 2131,
-//! 2.2 and 3.1 (2), a SHOULD), and its table does not outlive a reboot (see
-//! [`Link`]).
+//! An address new to its client is asked for on the link before it is offered
+//! (RFC 2131, 2.2 and 3.1 (2), a SHOULD; [`Probe`]). Its place is held as an
+//! offer's from the DISCOVER on, and the OFFER follows the probe's end. The
+//! table does not outlive a reboot (see [`Link`]).
 
 use heapless::Vec;
 use oer_portable_bounded::{Index, Length};
@@ -33,6 +34,9 @@ use crate::serial::{Serial, Serials};
 /// one turn of the service takes in. A reply past them is dropped, and its
 /// client asks again, RFC 2131, 4.1.
 const REPLIES: usize = 8;
+/// Addresses probed at once: their OFFERs are replies, so no more of them. A
+/// DISCOVER past them takes nothing, and its client asks again.
+const PROBES: usize = REPLIES;
 /// Replies owed at once to clients without a place: each keeps its client's
 /// name, and they are rare.
 const STRAYS: usize = 1;
@@ -52,6 +56,25 @@ pub enum Link {
     /// here, and hears a NAK otherwise. A departure from RFC 2131, 4.3.2
     /// (see `LeaseTable::without_record`).
     WeAloneServe,
+}
+
+/// Whether an address is asked for on the link before a client that has no
+/// record of it is offered it.
+///
+/// SOURCE: RFC 2131, 2.2: "the allocating server SHOULD probe the reused
+/// address before allocating the address"; 3.1 (2): "Servers SHOULD be
+/// implemented so that network administrators MAY choose to disable probes of
+/// newly allocated addresses". The probe is an ARP request, which a host
+/// answers whatever it filters of ICMP. 3.1 (4) and 3.2 (2) have no address
+/// checked at a REQUEST.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Probe {
+    /// It is offered at once.
+    Never,
+    /// One request goes out, and an answer within this long from then keeps
+    /// the address from the client. The OFFER waits as long, so a station that
+    /// sleeps longer is not heard.
+    Wait(Duration),
 }
 
 /// How long a lease is: whole seconds, at least one, and not RFC 2131, 3.3's
@@ -104,8 +127,10 @@ pub struct Serving {
     /// How long after its end a lease still keeps its address from others: a
     /// client's clock may run behind ours, RFC 2131, 3.3.
     pub kept: Duration,
-    /// How long an address a client declined rests, RFC 2131, 4.3.3.
+    /// How long an address found in use rests: one a client declined,
+    /// RFC 2131, 4.3.3, or one a probe was answered for.
     pub declined: Duration,
+    pub probe: Probe,
     pub link: Link,
 }
 
@@ -267,12 +292,13 @@ impl Identity {
 enum Lease {
     /// Nothing ever did, or what did gave it up.
     Free,
-    /// An offer, which ends by itself.
+    /// An offer, or what a probe holds for one; it ends by itself.
     Offered { client: Identity, until: Instant },
     /// A lease. Past its end it is the client's previous address, which it is
     /// offered again, RFC 2131, 4.3.1, until another client needs it.
     Bound { client: Identity, until: Instant },
-    /// A client found the address in use, RFC 2131, 4.3.3.
+    /// The address is in use: a client found it so, RFC 2131, 4.3.3, or a
+    /// probe did.
     Declined { until: Instant },
 }
 
@@ -346,6 +372,25 @@ struct Owed {
     asked: Asked,
 }
 
+/// A probe of a place's address, for the client the place is held for.
+#[derive(Clone, Copy, Debug)]
+struct Probing {
+    serial: Serial,
+    place: PlaceIndex,
+    /// The client's last DISCOVER, which the OFFER answers.
+    asked: Asked,
+    step: ProbeStep,
+}
+
+/// Where a probe stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ProbeStep {
+    /// Its request is owed to the port.
+    Asking,
+    /// The port took the request: an answer counts until then.
+    Hearing(Instant),
+}
+
 /// A reply owed to a client without a place: a NAK or an INFORM's ACK.
 #[derive(Debug)]
 struct Stray {
@@ -361,7 +406,7 @@ struct Stray {
 /// ```
 /// use oer_portable_time::Duration;
 /// use oer_protocols_network_core::{
-///     Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Servers, Serving, Terms,
+///     Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Probe, Servers, Serving, Terms,
 /// };
 /// use oer_protocols_network_wire::address::Ipv4Address;
 ///
@@ -382,6 +427,7 @@ struct Stray {
 ///         offer: Duration::from_secs(30),
 ///         kept: Duration::from_secs(60),
 ///         declined: Duration::from_secs(600),
+///         probe: Probe::Wait(Duration::from_millis(500)),
 ///         link: Link::OthersMayServe,
 ///     }) else {
 ///         panic!("a range of hosts")
@@ -395,6 +441,7 @@ struct Stray {
 pub struct LeaseTable<P: ?Sized = [LeasePlace]> {
     serving: Serving,
     owed: Vec<Owed, REPLIES>,
+    probes: Vec<Probing, PROBES>,
     strays: Vec<Stray, STRAYS>,
     places: P,
 }
@@ -405,6 +452,7 @@ impl<const PLACES: usize> LeaseTable<[LeasePlace; PLACES]> {
         Self {
             serving: terms.0,
             owed: Vec::new(),
+            probes: Vec::new(),
             strays: Vec::new(),
             places: [const { LeasePlace::new() }; PLACES],
         }
@@ -431,12 +479,16 @@ pub enum NoServer {}
 pub enum ServerEvent {
     /// A client found this address in use: it rests, RFC 2131, 4.3.3.
     Declined(Ipv4Address),
+    /// A probe of this address was answered: it rests, and its client is
+    /// offered another.
+    InUse(Ipv4Address),
     /// No address is left for a DISCOVER.
     Exhausted,
     /// A client asks to keep an address the table has no record of, and other
     /// servers may know it: no answer, RFC 2131, 4.3.2.
     NoRecord,
-    /// The replies owed are at their bound: the client asks again.
+    /// The replies owed or the probes are at their bound: the client asks
+    /// again.
     Busy,
     /// Not a DHCP message, RFC 2131, 2.
     Malformed(DhcpError),
@@ -487,12 +539,20 @@ pub enum Cast {
     Broadcast,
 }
 
-/// A reply as the core lists it.
+/// What the server owes the port, as the core lists it.
 #[derive(Clone, Copy, Debug)]
 pub struct Due {
     pub(crate) serial: Serial,
-    pub(crate) length: usize,
-    pub(crate) peer: Eui48,
+    pub(crate) frame: DueFrame,
+}
+
+/// What a frame owed is.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum DueFrame {
+    /// A reply of `length` octets, to the station `peer`.
+    Reply { length: usize, peer: Eui48 },
+    /// An ARP request, to every station.
+    Probe,
 }
 
 /// Where a reply goes, RFC 2131, 4.1: its IP destination and its station.
@@ -752,9 +812,113 @@ impl LeaseTable {
             .map_err(|_| ServerEvent::Busy)
     }
 
-    /// Forget what `place`'s client was owed.
+    /// Forget what `place`'s client was owed, and what was asked for it.
     fn withdraw(&mut self, place: PlaceIndex) {
         self.owed.retain(|owed| owed.place != place);
+        self.probes.retain(|probe| probe.place != place);
+    }
+
+    /// Offer `index` to the client it is held for, for a whole lease.
+    fn offer(
+        &mut self,
+        now: Instant,
+        serials: &mut Serials,
+        index: PlaceIndex,
+        asked: Asked,
+    ) -> Result<(), ServerEvent> {
+        let holds = now.saturating_add(self.serving.offer);
+        if let Some(LeasePlace(Lease::Offered { until, .. })) =
+            self.places.get_mut(usize::from(index.0))
+        {
+            *until = holds.max(*until);
+        }
+        self.owe(serials, index, Answer::Offer(self.serving.lease), asked)
+    }
+
+    /// Hold the free `index` for `client`, and ask for its address on the
+    /// link first where the terms say so.
+    fn allocate(
+        &mut self,
+        now: Instant,
+        serials: &mut Serials,
+        index: PlaceIndex,
+        client: Identity,
+        asked: Asked,
+    ) -> Result<(), ServerEvent> {
+        let Probe::Wait(wait) = self.serving.probe else {
+            self.set(index, Lease::Offered { client, until: now });
+            return self.offer(now, serials, index, asked);
+        };
+        if self.probes.is_full() {
+            return Err(ServerEvent::Busy);
+        }
+        self.withdraw(index);
+        let until = now.saturating_add(wait).saturating_add(self.serving.offer);
+        self.set(index, Lease::Offered { client, until });
+        self.probes
+            .push(Probing {
+                serial: serials.next(),
+                place: index,
+                asked,
+                step: ProbeStep::Asking,
+            })
+            .map_err(|_| ServerEvent::Busy)
+    }
+
+    /// The station `from` says that it has `address`: a probe of it is
+    /// answered, unless by its own client, which may still have the address.
+    fn heard(
+        &mut self,
+        now: Instant,
+        address: Ipv4Address,
+        from: Eui48,
+        serials: &mut Serials,
+    ) -> Result<(), ServerEvent> {
+        let answered = self.probes.iter().find(|probe| {
+            self.address(probe.place) == address && probe.asked.hardware.station() != Some(from)
+        });
+        let Some(&Probing { place, asked, .. }) = answered else {
+            return Ok(());
+        };
+        self.withdraw(place);
+        let rests = Lease::Declined {
+            until: now.saturating_add(self.serving.declined),
+        };
+        let held = self
+            .places
+            .get_mut(usize::from(place.0))
+            .map(|place| core::mem::replace(&mut place.0, rests));
+        // Its client is offered another; with none left it hears nothing now,
+        // and its next DISCOVER tells of it.
+        if let Some(Lease::Offered { client, .. }) = held
+            && let Some(other) = self.choose(now, None)
+        {
+            // The probe that ended left its room to this one.
+            self.allocate(now, serials, other, client, asked)?;
+        }
+        Err(ServerEvent::InUse(address))
+    }
+
+    /// Offer each address a probe asked for and nobody answered by `now`;
+    /// `tell` hears what is told of it. Longest run: a pass for each probe.
+    fn unanswered(
+        &mut self,
+        now: Instant,
+        serials: &mut Serials,
+        mut tell: impl FnMut(ServerEvent),
+    ) {
+        for _ in 0..PROBES {
+            let quiet = self
+                .probes
+                .iter()
+                .find(|probe| matches!(probe.step, ProbeStep::Hearing(until) if now >= until));
+            let Some(&Probing { place, asked, .. }) = quiet else {
+                return;
+            };
+            if let Err(event) = self.offer(now, serials, place, asked) {
+                tell(event);
+            }
+        }
     }
 
     /// Owe `answer` to a client without a place.
@@ -773,6 +937,24 @@ impl LeaseTable {
                 client: Identity::of(client),
             })
             .map_err(|_| ServerEvent::Busy)
+    }
+
+    /// The reply of `serial` is owed no more.
+    fn settled(&mut self, serial: Serial) {
+        self.owed.retain(|owed| owed.serial != serial);
+        self.strays.retain(|stray| stray.serial != serial);
+    }
+
+    /// Give up the probes `which` names: their places are free, and nobody
+    /// was offered them. Longest run: a pass for each probe.
+    fn abandon(&mut self, which: impl Fn(&Probing) -> bool) {
+        for _ in 0..PROBES {
+            let Some(&Probing { place, .. }) = self.probes.iter().find(|probe| which(probe)) else {
+                return;
+            };
+            self.withdraw(place);
+            self.set(place, Lease::Free);
+        }
     }
 
     /// Refuse `client`'s address, RFC 2131, 4.3.2.
@@ -816,7 +998,6 @@ impl LeaseTable {
         message: &DhcpMessage<'_>,
         asked: Asked,
     ) -> Result<(), ServerEvent> {
-        let offered = now.saturating_add(self.serving.offer);
         let (index, until) = match self.known(client) {
             // Its lease stands as it was: a DISCOVER takes nothing of it and
             // adds nothing to it. It is told the time left, or, when it asks
@@ -833,15 +1014,24 @@ impl LeaseTable {
                 // This may be a late repeat of the DISCOVER that won the
                 // lease, so the offer keeps the address no shorter than the
                 // lease's end does.
-                None => (index, offered.max(until.saturating_add(self.serving.kept))),
+                None => (index, until.saturating_add(self.serving.kept)),
             },
-            Some((index, _)) => (index, offered),
+            // It asks again while its address is probed: the OFFER, when it
+            // comes, answers the last it sent.
+            Some((index, _)) => {
+                if let Some(probe) = self.probes.iter_mut().find(|probe| probe.place == index) {
+                    probe.asked = asked;
+                    return Ok(());
+                }
+                (index, now)
+            }
             None => {
                 let wish = super::address_of(message.option(OptionCode::REQUESTED_ADDRESS));
                 let index = self.choose(now, wish).ok_or(ServerEvent::Exhausted)?;
-                (index, offered)
+                return self.allocate(now, serials, index, Identity::of(client), asked);
             }
         };
+        // The address is the client's own: it is offered with no probe.
         self.set(
             index,
             Lease::Offered {
@@ -849,7 +1039,7 @@ impl LeaseTable {
                 until,
             },
         );
-        self.owe(serials, index, Answer::Offer(self.serving.lease), asked)
+        self.offer(now, serials, index, asked)
     }
 
     /// What `message` asks, by RFC 2131, Table 4; none when its fields are of
@@ -1138,8 +1328,8 @@ impl Serves for NoServer {}
 
 pub(crate) mod sealed {
     use super::{
-        Cast, Due, Instant, Ipv4, LeaseTable, NoServer, Reply, Serial, Serials, Server,
-        ServerEvent, ServerReply, Way,
+        Cast, Due, DueFrame, Eui48, Instant, Ipv4, LeaseTable, NoServer, Probe, ProbeStep, Reply,
+        Serial, Serials, Server, ServerEvent, ServerReply, Way,
     };
     use oer_portable_wire::{Error, Writer};
     use oer_protocols_network_wire::address::Ipv4Address;
@@ -1163,15 +1353,34 @@ pub(crate) mod sealed {
             bytes: &[u8],
             serials: &mut Serials,
         ) -> Result<(), ServerEvent>;
-        /// The oldest reply owed after `after`'s serial; with `None`, the
+        /// The oldest frame owed after `after`'s serial; with `None`, the
         /// oldest.
         fn due_after(&self, after: Option<Serial>) -> Option<Due>;
+        /// The address the probe of `serial` asks for, while its request is
+        /// owed.
+        fn asks(&self, serial: Serial) -> Option<Ipv4Address>;
         /// The reply of `serial`, while it is owed.
         fn reply(&self, serial: Serial) -> Option<Self::Reply<'_>>;
-        /// The reply of `serial` went, or was refused for good: its client
-        /// asks again if it needs it, RFC 2131, 4.1.
-        fn settle(&mut self, serial: Serial);
-        /// Drop what is owed: a core begins.
+        /// The port took the frame of `serial` at `now`: a reply is owed no
+        /// more, and a probe's wait begins.
+        fn went(&mut self, now: Instant, serial: Serial);
+        /// The port refused the frame of `serial` for good: a reply is owed
+        /// no more, and an address that was not asked for is not offered. The
+        /// client asks again, RFC 2131, 4.1.
+        fn refused(&mut self, serial: Serial);
+        /// The station `from` says that it has `address`.
+        fn heard(
+            &mut self,
+            now: Instant,
+            address: Ipv4Address,
+            from: Eui48,
+            serials: &mut Serials,
+        ) -> Result<(), ServerEvent>;
+        /// Take what time brings at `now`; `tell` hears what is told of it.
+        fn tick(&mut self, now: Instant, serials: &mut Serials, tell: impl FnMut(ServerEvent));
+        /// When [`Self::tick`] has something.
+        fn deadline(&self) -> Option<Instant>;
+        /// Drop what is owed and give up what is probed: a core begins.
         fn rest(&mut self);
     }
 
@@ -1199,32 +1408,91 @@ pub(crate) mod sealed {
 
         fn due_after(&self, after: Option<Serial>) -> Option<Due> {
             let table: &LeaseTable = self.0;
+            let asking = table
+                .probes
+                .iter()
+                .filter(|probe| probe.step == ProbeStep::Asking);
             let serial = table
                 .owed
                 .iter()
                 .map(|owed| owed.serial)
                 .chain(table.strays.iter().map(|stray| stray.serial))
+                .chain(asking.clone().map(|probe| probe.serial))
                 .filter(|serial| after.is_none_or(|after| *serial > after))
                 .min()?;
-            let reply = table.reply(serial)?;
-            Some(Due {
-                serial,
-                length: reply.length(),
-                peer: reply.route().peer,
-            })
+            let probe = asking.clone().find(|probe| probe.serial == serial);
+            let frame = match probe {
+                Some(_) => DueFrame::Probe,
+                None => {
+                    let reply = table.reply(serial)?;
+                    DueFrame::Reply {
+                        length: reply.length(),
+                        peer: reply.route().peer,
+                    }
+                }
+            };
+            Some(Due { serial, frame })
+        }
+
+        fn asks(&self, serial: Serial) -> Option<Ipv4Address> {
+            let probe = self
+                .0
+                .probes
+                .iter()
+                .find(|probe| probe.serial == serial && probe.step == ProbeStep::Asking)?;
+            Some(self.0.address(probe.place))
         }
 
         fn reply(&self, serial: Serial) -> Option<Reply<'_>> {
             self.0.reply(serial)
         }
 
-        fn settle(&mut self, serial: Serial) {
-            self.0.owed.retain(|owed| owed.serial != serial);
-            self.0.strays.retain(|stray| stray.serial != serial);
+        fn went(&mut self, now: Instant, serial: Serial) {
+            self.0.settled(serial);
+            if let Probe::Wait(wait) = self.0.serving.probe
+                && let Some(probe) = self
+                    .0
+                    .probes
+                    .iter_mut()
+                    .find(|probe| probe.serial == serial)
+            {
+                probe.step = ProbeStep::Hearing(now.saturating_add(wait));
+            }
+        }
+
+        fn refused(&mut self, serial: Serial) {
+            self.0.settled(serial);
+            self.0.abandon(|probe| probe.serial == serial);
+        }
+
+        fn heard(
+            &mut self,
+            now: Instant,
+            address: Ipv4Address,
+            from: Eui48,
+            serials: &mut Serials,
+        ) -> Result<(), ServerEvent> {
+            self.0.heard(now, address, from, serials)
+        }
+
+        fn tick(&mut self, now: Instant, serials: &mut Serials, tell: impl FnMut(ServerEvent)) {
+            self.0.unanswered(now, serials, tell);
+        }
+
+        fn deadline(&self) -> Option<Instant> {
+            self.0
+                .probes
+                .iter()
+                .filter_map(|probe| match probe.step {
+                    ProbeStep::Asking => None,
+                    ProbeStep::Hearing(until) => Some(until),
+                })
+                .min()
         }
 
         fn rest(&mut self) {
             self.0.owed.clear();
+            self.0.abandon(|_| true);
             self.0.strays.clear();
         }
     }
@@ -1254,7 +1522,33 @@ pub(crate) mod sealed {
             match *self {}
         }
 
-        fn settle(&mut self, _: Serial) {
+        fn asks(&self, _: Serial) -> Option<Ipv4Address> {
+            match *self {}
+        }
+
+        fn went(&mut self, _: Instant, _: Serial) {
+            match *self {}
+        }
+
+        fn refused(&mut self, _: Serial) {
+            match *self {}
+        }
+
+        fn heard(
+            &mut self,
+            _: Instant,
+            _: Ipv4Address,
+            _: Eui48,
+            _: &mut Serials,
+        ) -> Result<(), ServerEvent> {
+            match *self {}
+        }
+
+        fn tick(&mut self, _: Instant, _: &mut Serials, _: impl FnMut(ServerEvent)) {
+            match *self {}
+        }
+
+        fn deadline(&self) -> Option<Instant> {
             match *self {}
         }
 

@@ -4,9 +4,10 @@
 use super::*;
 use crate::{ConfigurationWatch, Service, StopLane};
 use embassy_futures::join::join;
+use oer_portable_clock::{Clock, Timer};
 use oer_portable_time::Duration;
 use oer_protocols_network_core::{
-    Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Server, Servers, Serving, Terms,
+    Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Probe, Server, Servers, Serving, Terms,
 };
 
 const STATION: [u8; 6] = [2, 0, 0, 0, 0, 0x51];
@@ -71,6 +72,7 @@ fn a_station_leases_from_an_access_point_in_the_same_task() {
         offer: Duration::from_secs(30),
         kept: Duration::from_secs(20),
         declined: Duration::from_secs(60),
+        probe: Probe::Wait(Duration::from_millis(500)),
         link: Link::OthersMayServe,
     })
     .unwrap();
@@ -101,7 +103,9 @@ fn a_station_leases_from_an_access_point_in_the_same_task() {
                         stop_station.try_send(()).ok().unwrap();
                         break lease.ipv4.address();
                     }
-                    yield_now().await;
+                    // Time goes on: a probe is awaited before the offer.
+                    let next = Clock::now(&clock).saturating_add(Duration::from_millis(1));
+                    clock.wait_until(next).await;
                 }
             };
             let (_ends, address) = run_tasks(&clock, networks, air);

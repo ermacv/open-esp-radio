@@ -27,7 +27,7 @@ use oer_protocols_network_wire::transport::{Ports, UDP_HEADER_LEN, UdpHeader};
 use oer_protocols_network_wire::udp_frame::UdpFrameTemplate;
 
 use crate::block::{Block, CoreBrand, Group, Pool, Tag};
-use crate::dhcp::server::{Cast, NoServer, ServerEvent, ServerReply, Serves};
+use crate::dhcp::server::{Cast, Due, DueFrame, NoServer, ServerEvent, ServerReply, Serves};
 use crate::dhcp::{Client, Destination, DhcpDrop, DhcpState, Lease, Outgoing};
 use crate::diagnostics::{Count, counted};
 use crate::echo::{Echoes, IcmpDrop, Owed};
@@ -82,7 +82,7 @@ enum Work {
     Dhcp {
         serial: Serial,
     },
-    /// The DHCP server's owed reply.
+    /// What the DHCP server owes: a reply, or a probe's request.
     Leasing {
         serial: Serial,
     },
@@ -1877,6 +1877,16 @@ impl<
         {
             self.neighbors_moved();
         }
+        if let Some(server) = self.address.server_mut()
+            && let Err(event) = server.heard(
+                now,
+                packet.sender_protocol,
+                packet.sender_hardware,
+                &mut self.serial,
+            )
+        {
+            report(events, || NetEvent::Leasing(event));
+        }
         if for_us && packet.operation == Operation::Request {
             let reply = Reply {
                 serial: self.next_serial(),
@@ -2170,6 +2180,11 @@ impl<
         if self.address.client().is_some() {
             self.tick_dhcp(now, pool, events);
         }
+        if let Some(server) = self.address.server_mut() {
+            server.tick(now, &mut self.serial, |event| {
+                report(events, || NetEvent::Leasing(event));
+            });
+        }
         let mut changes = self.neighbor_changes;
         let dhcp = self.address.dhcp_hop();
         // An expired neighbor some work still needs is asked again. The
@@ -2254,7 +2269,8 @@ impl<
             .neighbors
             .deadline(|address| data_needs(sockets, echoes, address) || dhcp == Some(address));
         let client = self.address.client().and_then(Client::deadline);
-        [neighbors, client].into_iter().flatten().min()
+        let server = self.address.server().and_then(|server| server.deadline());
+        [neighbors, client, server].into_iter().flatten().min()
     }
 
     /// Whether certainly no work is ready, as [`Self::demands`] would find
@@ -2360,16 +2376,19 @@ impl<
                     server.due_after(Some(due.serial))
                 })
             })
-            .map(move |due| Demand {
-                ready: Ready {
-                    class: Class::Control,
-                    length: HEADERS.saturating_add(due.length),
-                    peer: due.peer,
-                    flow: None,
-                    dscp: BEST_EFFORT,
-                },
-                work: Work::Leasing { serial: due.serial },
-                brand,
+            .map(move |due| {
+                let (length, peer) = leasing_ready(&due);
+                Demand {
+                    ready: Ready {
+                        class: Class::Control,
+                        length,
+                        peer,
+                        flow: None,
+                        dscp: BEST_EFFORT,
+                    },
+                    work: Work::Leasing { serial: due.serial },
+                    brand,
+                }
             });
         let echoes = self.echoes.iter().filter_map(move |owed| {
             let found = self.neighbors.find(now, owed.hop)?;
@@ -2578,12 +2597,16 @@ impl<
         Some(Frame::Dhcp { headers, message })
     }
 
-    /// The server's reply of `serial`. What it says and where it goes were
+    /// What the server owes under `serial`. What it says and where it goes were
     /// settled when it was owed, so its grant cannot name another station.
     #[cold]
     #[inline(never)]
     fn leasing_frame(&self, serial: Serial) -> Option<Frame<'_, T, S::Reply<'_>>> {
-        let reply = self.address.server()?.reply(serial)?;
+        let server = self.address.server()?;
+        if let Some(address) = server.asks(serial) {
+            return self.arp_frame(Operation::Request, Eui48::BROADCAST, Eui48::ZERO, address);
+        }
+        let reply = server.reply(serial)?;
         let way = reply.route();
         let headers = UdpHeaders::new(
             &EthernetHeader {
@@ -2607,13 +2630,6 @@ impl<
             reply.length(),
         )?;
         Some(Frame::Leasing { headers, reply })
-    }
-
-    /// The server's reply of `serial` went, or never will.
-    fn end_leasing(&mut self, serial: Serial) {
-        if let Some(server) = self.address.server_mut() {
-            server.settle(serial);
-        }
     }
 
     #[cold]
@@ -2825,7 +2841,11 @@ impl<
                 }
                 self.forget_unneeded();
             }
-            Work::Leasing { serial } => self.end_leasing(serial),
+            Work::Leasing { serial } => {
+                if let Some(server) = self.address.server_mut() {
+                    server.refused(serial);
+                }
+            }
             Work::Echo { serial, .. } => self.end_echo(serial, pool),
         }
     }
@@ -2924,7 +2944,9 @@ impl<
             }
             Work::Leasing { serial } => {
                 self.identification = self.identification.wrapping_add(1);
-                self.end_leasing(serial);
+                if let Some(server) = self.address.server_mut() {
+                    server.went(now, serial);
+                }
             }
             Work::Echo { serial, .. } => {
                 self.identification = self.identification.wrapping_add(1);
@@ -3054,6 +3076,14 @@ impl<
             CoreBrand { brand, serial },
             server,
         )
+    }
+}
+
+/// The length of the frame of `due`, and the station it goes to.
+const fn leasing_ready(due: &Due) -> (usize, Eui48) {
+    match due.frame {
+        DueFrame::Reply { length, peer } => (HEADERS.saturating_add(length), peer),
+        DueFrame::Probe => (ARP_FRAME, Eui48::BROADCAST),
     }
 }
 
@@ -3210,9 +3240,10 @@ impl<
                     {
                         Some(due) => {
                             self.at = DemandAt::Leasing(Some(due.serial));
+                            let (length, peer) = leasing_ready(&due);
                             return Some(control(
-                                HEADERS.saturating_add(due.length),
-                                due.peer,
+                                length,
+                                peer,
                                 Work::Leasing { serial: due.serial },
                             ));
                         }

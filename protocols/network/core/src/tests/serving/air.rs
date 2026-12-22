@@ -456,8 +456,12 @@ fn among(
 /// it, under every loss, repeat and delay, with a flood of strangers beside.
 #[test]
 fn no_address_ever_has_two_holders() {
-    for link in [Link::OthersMayServe, Link::WeAloneServe] {
-        let (mut passed, mut held) = (0, 0);
+    let wait = Probe::Wait(Duration::from_millis(500));
+    for (link, probe) in [
+        (Link::OthersMayServe, Probe::Never),
+        (Link::OthersMayServe, wait),
+        (Link::WeAloneServe, wait),
+    ] {
         for seed in 0..3 {
             let wild: Vec<Box<dyn Client>> = (1..=6)
                 .map(|number| {
@@ -472,18 +476,23 @@ fn no_address_ever_has_two_holders() {
                 .collect();
             let mut wild = Some(wild);
             among(5, Some(400), wild.take().unwrap(), &mut |clients| {
-                let serving = Serving { link, ..terms() };
+                let serving = Serving {
+                    link,
+                    probe,
+                    ..terms()
+                };
                 serve::<6>(serving, |access| {
                     let mut net = Net::new(Air::Bad, seed);
                     net.flood = Some(40);
                     net.run(access, clients, 90 * 60 * 1000 / STEP);
-                    passed += net.seen.passed;
-                    held += net.seen.held;
+                    // What makes a run worth its name, asked of each: its
+                    // addresses did change hands, and were mostly held.
+                    let (passed, held) = (net.seen.passed, net.seen.held);
+                    assert!(passed > 10, "addresses hardly changed hands: {passed}");
+                    assert!(held > 50_000, "clients hardly held any: {held}");
                 });
             });
         }
-        assert!(passed > 50, "addresses hardly changed hands: {passed}");
-        assert!(held > 50_000, "clients hardly held any: {held}");
     }
 }
 
@@ -566,6 +575,38 @@ fn after_a_reboot_a_server_among_others_says_nothing() {
             );
             assert!(clients.iter().all(|client| !client.confirmed()));
             assert!(clients.iter().all(|client| client.holds(net.now).is_some()));
+        });
+    });
+}
+
+/// The gap after a reboot, closed by the probe: the server knows nothing of
+/// the clients, they use their addresses in silence, and whoever comes is
+/// offered none of them, for they answer.
+#[test]
+fn after_a_reboot_a_probe_finds_the_addresses_in_use() {
+    let serving = || Serving {
+        probe: Probe::Wait(Duration::from_millis(1000)),
+        ..terms()
+    };
+    among(3, None, vec![], &mut |clients| {
+        let mut net = Net::new(Air::Clear, 5);
+        serve::<8>(serving(), |access| net.run(access, clients, 40));
+        assert!(clients.iter().all(|client| client.confirmed()));
+        for client in &mut *clients {
+            client.rejoins();
+        }
+        with_local_network(|right| {
+            let clock = Clock { start: 0, drift: 0 };
+            let mut all: Clients<'_> = core::mem::take(clients);
+            all.push(Box::new(Own::new(right, 9, clock, None)));
+            serve::<8>(serving(), |access| net.run(access, &mut all, 60));
+            let held: Vec<_> = all.iter().map(|client| client.holds(net.now)).collect();
+            assert!(held.iter().all(Option::is_some), "{held:?}");
+            let found = net
+                .events
+                .iter()
+                .filter(|event| matches!(event, ServerEvent::InUse(_)));
+            assert_eq!(found.count(), 3, "one for each in use");
         });
     });
 }
