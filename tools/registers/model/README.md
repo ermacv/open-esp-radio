@@ -447,7 +447,8 @@ that instance in the root, not a second review.
 schema = 4
 chip = "esp32s31"
 interrupt-sources = { count = 169, sources = ["IDF_INTERRUPTS_H"] }
-types = ["types/timg.toml", "types/bbpll.toml"]   # relative to the root
+types = ["types/uart.toml", "types/bbpll.toml"]   # relative to the root
+units = ["ip/espressif/timg"]     # relative to the checkout
 layouts = ["layouts/rx-descriptor.toml"]
 
 [[instances]]
@@ -552,6 +553,20 @@ absolute address (an `AnalogAddress` in the analog space) and the identity
 (`TIMG0.T1.CONFIG.EN`). Every `sources` entry must exist in the evidence
 catalogs. Every check here runs on load and fails with a typed
 `chip_model::Error` that names the file and the entity.
+
+A type lies in one of two places. A block of the chip's own, and one that
+has no facts of its own yet, is a file of `types`. A **unit** is a directory
+`ip/<vendor>/<unit>` of `units`, whose facts name no chip
+([shape](../shape/README.md#a-unit-s-directory)): its type is one of the
+model's, its sources are its own, and its registers and divisions are
+rendered by its own crate. Its instances are the root's, as any other's, and
+loading refuses one that
+
+- leaves a clock, a reset or an interrupt output the unit asks for unbound,
+  binds one twice or binds a role the unit does not name;
+- has a mux before no clock of the unit;
+- has a field that gates, resets or selects another block's input;
+- is hart-local.
 
 ### Fixed clocks, resets and selectors
 
@@ -842,6 +857,22 @@ unclaimed. Field-level ownership of any other word does not exist. An
 `[[unclaimed]]` entry takes either `instances` (whole instances, which no
 part names) or `instance` with the same selectors, and a nonblank
 `reason`.
+
+A part on a unit's instance names the unit's `division` and nothing else:
+the words, the triggers and the interrupt are the unit's facts'.
+
+```toml
+[[partitions.parts]]
+name = "Timg0Timer0"
+instance = "TIMG0"
+division = "Timer0"
+```
+
+Two parts take no division of one instance twice. A division no part names is
+held by nobody, and needs no `[[unclaimed]]` entry; no other row of the policy
+names a unit's word. The PAC claims the words of the divisions that have an
+owner, divides them with the unit's own function, and implements the unit's
+`Outputs` for each instance.
 
 A part's flags:
 
@@ -1283,9 +1314,10 @@ type.
 | `oer-tools-registers-shape` | a block type's text, its symbols resolved; a device's directory (`facts/type.toml`, `facts/sources.toml`); byte registers by index, their fields and dictionaries, a device's commands, its mapped access, its chip select's times and its speed rows; their render | `portable/bounded`, `portable/address-space`, `tools/os/durable`, `tools/registers/contracts`: no chip, no `tools/chip` crate |
 | `oer-tools-registers-model` | a chip's register model and facts, and the devices its facts name, through the shape | the shape, `tools/chip/*` |
 | a device's crate recipe (`devices/<device>/build.rs`) | its own directory | the shape alone |
+| a unit's block crate recipe (`ip/<vendor>/<unit>/block/build.rs`) | its own directory | the shape alone |
 
 The chip reads a device's type to check its instance; a device reads
-nothing of a chip.
+nothing of a chip. A unit reads nothing of a chip either.
 
 ## Register bit states
 

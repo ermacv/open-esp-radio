@@ -273,11 +273,15 @@ pub fn supported(fs: &dyn FileSystem, root: &Path) -> Result<Vec<String>> {
 /// second stage (where the boot stage word lies).
 const SERVICE_PARTS: [&str; 3] = ["facts", "registers", "vendor/esp-idf"];
 
+/// Where the units lie, each in its vendor's directory: `<vendor>/<unit>`.
+const UNITS: &str = "ip";
+
 /// The files below `root` the LAB service reads, relative to `root` and
 /// sorted: every file of each `chips/<dir>/facts`, `chips/<dir>/registers`
 /// and `chips/<dir>/vendor/esp-idf`, and of the `facts/` of each device a
-/// chip's layers name ([`Facts::devices`]: `devices/<device>/facts`), whose
-/// type the register model reads.
+/// chip's layers name ([`Facts::devices`]: `devices/<device>/facts`) and of
+/// each unit (`ip/<vendor>/<unit>/facts`), whose types the register model
+/// reads.
 /// The service reads its chip profiles ([`Profile::load`], [`Profile::all`])
 /// and the register models a reset cause names from them, so a copy of
 /// exactly these files serves as its repository: `cargo stand` carries one
@@ -299,9 +303,31 @@ pub fn service_inputs(fs: &dyn FileSystem, root: &Path) -> Result<Vec<PathBuf>> 
             walk(fs, root, &Path::new(device).join("facts"), &mut files)?;
         }
     }
+    let units = Path::new(UNITS);
+    for vendor in directories(fs, root, units)? {
+        for unit in directories(fs, root, &vendor)? {
+            walk(fs, root, &unit.join("facts"), &mut files)?;
+        }
+    }
     files.sort();
     files.dedup();
     Ok(files)
+}
+
+/// The directories in `relative`, by their paths; none when it is no
+/// directory.
+fn directories(fs: &dyn FileSystem, root: &Path, relative: &Path) -> Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    if fs.kind(&root.join(relative))? != Some(Kind::Directory) {
+        return Ok(found);
+    }
+    for name in fs.read_dir(&root.join(relative))? {
+        let child = relative.join(name);
+        if fs.kind(&root.join(&child))? == Some(Kind::Directory) {
+            found.push(child);
+        }
+    }
+    Ok(found)
 }
 
 /// Every file below `relative`, depth first; nothing when it is no
@@ -357,7 +383,15 @@ mod tests {
             fs.put(&root.join("devices/ap-octal-psram").join(file), b"")
                 .unwrap();
         }
+        // A unit's facts, and not its block's code.
+        for file in ["facts/type.toml", "facts/unit.toml", "block/src/lib.rs"] {
+            fs.put(&root.join("ip/espressif/timg").join(file), b"")
+                .unwrap();
+        }
         let inputs = service_inputs(&fs, root).unwrap();
+        assert!(inputs.contains(&PathBuf::from("ip/espressif/timg/facts/type.toml")));
+        assert!(inputs.contains(&PathBuf::from("ip/espressif/timg/facts/unit.toml")));
+        assert!(!inputs.contains(&PathBuf::from("ip/espressif/timg/block/src/lib.rs")));
         assert!(inputs.contains(&PathBuf::from("chips/esp32s31/registers/chip.toml")));
         assert!(inputs.contains(&PathBuf::from("devices/ap-octal-psram/facts/type.toml")));
         assert!(inputs.contains(&PathBuf::from("devices/ap-octal-psram/facts/sources.toml")));

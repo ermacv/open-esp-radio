@@ -20,6 +20,7 @@ test-support = [
 ]
 
 [dependencies]
+oer-ip-espressif-timg-block = { path = "../../../ip/espressif/timg/block" }
 oer-portable-clock = { path = "../../../portable/clock" }
 oer-chips-family-radio-phy = { path = "../../family/radio/phy" }
 oer-chips-family-radio-power = { path = "../../family/radio/power" }
@@ -54,7 +55,6 @@ oer-chips-esp32s31-ip-pmu-block = { path = "../ip/pmu/block" }
 oer-chips-esp32s31-ip-i2c-ana-mst-block = { path = "../ip/i2c-ana-mst/block" }
 oer-chips-esp32s31-ip-lp-ana-block = { path = "../ip/lp-ana/block" }
 oer-chips-esp32s31-ip-lp-wdt-block = { path = "../ip/lp-wdt/block" }
-oer-chips-esp32s31-ip-timg-block = { path = "../ip/timg/block" }
 oer-chips-esp32s31-ip-memspi2-block = { path = "../ip/memspi2/block" }
 oer-chips-esp32s31-ip-memspi3-block = { path = "../ip/memspi3/block" }
 oer-portable-command-port = { path = "../../../portable/command-port" }

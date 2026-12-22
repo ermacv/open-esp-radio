@@ -35,6 +35,9 @@ pub(super) struct Owner<'p> {
     /// The division the part is a member of, if its instance's parts
     /// observe or split each other's words.
     pub(super) division: Option<usize>,
+    /// The part is a division of its instance's unit, whose crate has its
+    /// type and its accessors: the module of them and the division.
+    pub(super) unit: Option<(String, &'p str)>,
     /// The interrupt sources the policy names for the part.
     pub(super) sources: Vec<u16>,
     /// Whether each hart reaches its own copy of the part's words.
@@ -189,6 +192,10 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
                 base: instance.base,
                 words: Reached::default(),
                 division: None,
+                unit: model
+                    .unit_of(&part.instance)
+                    .zip(part.division.as_deref())
+                    .map(|(placed, division)| (placed.module(), division)),
                 sources,
                 hart_local,
             });
@@ -311,6 +318,8 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
             }
         }
     }
+    // A unit's divisions share a block as their unit says.
+    links.retain(|(a, _)| owners.get(*a).is_none_or(|owner| owner.unit.is_none()));
     // Connected parts form one division.
     let mut root = (0..owners.len()).collect::<Vec<_>>();
     fn find(root: &mut [usize], mut node: usize) -> usize {
@@ -547,6 +556,7 @@ fn nest(items: &[String]) -> String {
 pub(super) fn render_root(
     output: &mut String,
     ownership: &Ownership<'_>,
+    model: &ChipModel,
     policy: &ChipPolicy,
     plans: &BTreeMap<&str, TypePlan<'_>>,
 ) -> Result<(), Error> {
@@ -595,7 +605,12 @@ pub(super) fn render_root(
                     "its member name is another part's",
                 ));
             }
-            let path = format!("super::{}::{}", module(&owner.type_name), owner.name());
+            let path = match &owner.unit {
+                Some((module, division)) => {
+                    format!("{module}::{division}<{}>", place(&owner.part.instance))
+                }
+                None => format!("super::{}::{}", module(&owner.type_name), owner.name()),
+            };
             if owner.part.hart_proof.is_some() {
                 let copies = (0..ownership.harts)
                     .map(|hart| format!("{path}<{hart}>"))
@@ -647,7 +662,7 @@ pub(super) fn render_root(
     let mut local = Vec::new();
     let mut statements = String::new();
     for (position, owner) in ownership.owners.iter().enumerate() {
-        if owner.division.is_some() {
+        if owner.division.is_some() || owner.unit.is_some() {
             continue;
         }
         let path = format!("super::{}::{}", module(&owner.type_name), owner.name());
@@ -701,6 +716,62 @@ pub(super) fn render_root(
             local.extend(blocks);
         } else {
             common.extend(blocks);
+        }
+    }
+    // Each instance of a unit: the claims its unit states, those with an
+    // owned division. A division of such a claim no part names is given to
+    // nobody.
+    let mut claimed = 0_usize;
+    for instance in model.instances() {
+        let Some(placed) = model.units().get(&instance.block_type) else {
+            continue;
+        };
+        let owned = |division: &str| {
+            ownership.owners.iter().position(|owner| {
+                owner.part.instance == instance.name
+                    && owner.unit.as_ref().is_some_and(|(_, of)| *of == division)
+            })
+        };
+        let module = placed.module();
+        for claim in placed.unit.claims() {
+            let owners = claim
+                .divisions
+                .iter()
+                .map(|division| owned(division))
+                .collect::<Vec<_>>();
+            if owners.iter().all(Option::is_none) {
+                continue;
+            }
+            let binding = format!("unit_{claimed}");
+            claimed += 1;
+            let words = format!("{module}::{}", claim.words);
+            claims.push(format!(
+                "oer_portable_mmio::Block<{}, {words}>",
+                place(&instance.name)
+            ));
+            let given = owners
+                .iter()
+                .map(|owner| {
+                    owner.map_or_else(|| "_".to_owned(), |position| format!("owner_{position}"))
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = match &claim.divide {
+                Some(divide) => writeln!(
+                    statements,
+                    "let ({given},) = {module}::{divide}({binding});"
+                ),
+                None => writeln!(
+                    statements,
+                    "let {given} = {module}::{}::new({binding});",
+                    claim.divisions.join("")
+                ),
+            };
+            bindings.push(binding);
+            common.push(format!(
+                "({}, <{words} as oer_portable_mmio::Registers>::WORDS, <{words} as oer_portable_mmio::Registers>::BYTES)",
+                base(&instance.name)
+            ));
         }
     }
     let per_hart = if local.is_empty() {

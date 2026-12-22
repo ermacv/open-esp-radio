@@ -20,6 +20,3 @@ description = "SOURCE: s31-a rev0, hw7-20261026-generic-02/-03 usb.json:first po
 id = "HW7_S31_SYSTIMER_20261026"
 description = "SOURCE: s31-a rev0, hw7-20261026-generic-02/-04 systimer0/1.json:unit0 one-shot comparators0/1 independently assertRAW/ST/source 33/34. WORK_EN0 retainspending; INT_ENA0 hidesST/output, reenable redelivers. CLR clears at WORK_EN0/1 and ENA0/1; masked CLR then past target16ticks produces newRAW/delivery. Tested ST=RAW&ENA for these lanes only; no universal interleaving/wrap guarantee. Details: oer-notes/evidence/chips-notes/chips/esp32s31/registers/evidence/irq-generic.toml (source HW7_S31_SYSTIMER_20261026)."
 
-[[sources]]
-id = "HW7_S31_TIMG0_20261026"
-description = "SOURCE: s31-a rev0, hw7-20261026-generic-03 timer0.json:XTAL/div40, increasing one-shot count agrees nominal1MHz. Expiry clearsALARM_EN but retains counter/pending; stop/mask retainsRAW, reenable redelivers; CLR works at ENA0/1 and future rearm succeeds. Past target0 fires after zeroRAW control. WDT configuration/source/gate/IRQ and T1 gate unchanged; no active-WDT, other-divider or reload qualification (see HW23). Details: oer-notes/evidence/chips-notes/chips/esp32s31/registers/evidence/irq-generic.toml (source HW7_S31_TIMG0_20261026)."

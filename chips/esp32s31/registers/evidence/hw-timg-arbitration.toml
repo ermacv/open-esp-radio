@@ -1,13 +1,5 @@
 schema = 1
 
 [[sources]]
-id = "HW23_S31_TIMG0_RELOAD_20261027"
-description = "SOURCE: s31-a rev0, hw23-20261027-timg-arbitration-01 selections190..192, probee4016ef7: XTAL/div40, 40MHz CPU. LOAD strobe loads both halves; LOADHI/LO writes alone do not. Stop/mask/load-zero/strobe/start produces10/100/1000-tick RAW; observed rate agrees with1MHz. Rearm retains old RAW/ST until separate CLR. Poll brackets do not establish exact comparator/IRQ latency, clear-arrival priority, wrap or load guarantees. Details: oer-notes/evidence/chips-notes/chips/esp32s31/registers/evidence/hw-timg-arbitration.toml (source HW23_S31_TIMG0_RELOAD_20261027)."
-
-[[sources]]
-id = "HW23_S31_TIMG0_COMPARATOR_20261027"
-description = "SOURCE: s31-a rev0, hw23-20261027-timg-arbitration-01 selections193..194, probee4016ef7: alarm9999/10000/11000 at stopped count10000 stays quiet4096cycles with T_EN0; below/equal expires promptly after T_EN1. Running count10001 armed for0 also expires. ALARM_EN clears while T_EN remains1. No exact comparator equation or running-equality alignment. Details: oer-notes/evidence/chips-notes/chips/esp32s31/registers/evidence/hw-timg-arbitration.toml (source HW23_S31_TIMG0_COMPARATOR_20261027)."
-
-[[sources]]
 id = "HW23_S31_P2_ARBITRATION_20261027"
 description = "SOURCE: s31-a rev0, hw23-20261027-timg-arbitration-01 selections195..196, probee4016ef7: both T0/source 25 and FROM_CPU2/source 67 positively pending at P2/MNLBITS3. Swapping assignments between16/17 still enters17 then16; handlers disable only their CPU lines. Qualifies highest-line tie-break for this hart0/P2 pair; other pairs, levels, harts and sustained fairness remain unmeasured. Details: oer-notes/evidence/chips-notes/chips/esp32s31/registers/evidence/hw-timg-arbitration.toml (source HW23_S31_P2_ARBITRATION_20261027)."

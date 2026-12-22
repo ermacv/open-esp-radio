@@ -16,7 +16,8 @@
 //! }
 //! ```
 //!
-//! SOURCE: the model's `ESP_IDF_4D59230D_S31_TIMG_WDT` (`WDT_FLASHBOOT_MOD_EN`
+//! SOURCE: the timer group's `ESP_IDF_4D59230D_S31_TIMG_WDT`
+//! (`ip/espressif/timg/facts/sources.toml`: `WDT_FLASHBOOT_MOD_EN`
 //! resets to one).
 
 use oer_chips_esp32s31_pac::{

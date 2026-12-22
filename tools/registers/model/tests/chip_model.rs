@@ -468,6 +468,7 @@ sources = ["SRC_HEADER"]
     fn load(&self) -> TestResult<ChipModel> {
         Ok(ChipModel::load(
             &self.fs,
+            &self.dir,
             &self.dir.join("root.toml"),
             &self.evidence()?,
             &self.facts,
@@ -477,6 +478,7 @@ sources = ["SRC_HEADER"]
     fn rejection(&self) -> TestResult<Error> {
         match ChipModel::load(
             &self.fs,
+            &self.dir,
             &self.dir.join("root.toml"),
             &self.evidence()?,
             &self.facts,

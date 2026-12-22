@@ -1,0 +1,342 @@
+//! A unit read from its facts and rendered: no chip, no instance.
+
+use oer_tools_os_durable::Memory;
+use std::path::Path;
+
+use super::{Claim, Unit};
+use crate::Error;
+
+const TYPE: &str = r#"
+schema = 3
+
+[type]
+name = "PULSE"
+description = "A synthetic pulse counter."
+sources = ["SRC"]
+
+[[interrupt-outputs]]
+name = "FIRST"
+description = "The first count's end."
+sources = ["SRC"]
+
+[[interrupt-outputs]]
+name = "SECOND"
+sources = ["SRC"]
+
+[review]
+sources = ["SRC"]
+provenance = "imported"
+accuracy = "exact"
+completeness = "complete"
+naming = "vendor"
+
+[[registers]]
+name = "CONTROL"
+offset = 0x0
+
+[[registers.fields]]
+name = "COUNT"
+bits = "7:0"
+class = "plain"
+
+[[registers]]
+name = "STATUS"
+offset = 0x4
+
+[[registers.fields]]
+name = "ENDED"
+bits = "0"
+class = "read-only"
+
+[[registers]]
+name = "CLEAR"
+offset = 0x8
+
+[[registers.fields]]
+name = "FIRST_CLR"
+bits = "0"
+class = "write-trigger"
+
+[[registers.fields]]
+name = "SECOND_CLR"
+bits = "1"
+class = "write-trigger"
+
+[[registers.fields]]
+name = "THIRD_CLR"
+bits = "2"
+class = "write-trigger"
+
+[[registers]]
+name = "RESTART"
+offset = 0xc
+
+[[registers.fields]]
+name = "A_RST"
+bits = "0"
+class = "write-trigger"
+
+[[registers.fields]]
+name = "B_RST"
+bits = "1"
+class = "write-trigger"
+
+[[registers]]
+name = "DATE"
+offset = 0x10
+
+[[registers.fields]]
+name = "DATE"
+bits = "31:0"
+class = "plain"
+"#;
+
+const UNIT: &str = r#"
+[inputs]
+clocks = ["bus"]
+resets = ["block"]
+sources = ["SRC"]
+
+[[divisions]]
+name = "Counter"
+description = "The count and both restarts."
+registers = ["CONTROL", "RESTART"]
+sources = ["SRC"]
+
+[[divisions]]
+name = "FirstInterrupt"
+description = "The status and the first count's strobe."
+registers = ["STATUS"]
+triggers = [{ register = "CLEAR", fields = ["FIRST_CLR"] }]
+interrupt = "FIRST"
+sources = ["SRC"]
+
+[[divisions]]
+name = "SecondInterrupt"
+description = "The second count's strobe."
+triggers = [{ register = "CLEAR", fields = ["SECOND_CLR"] }]
+interrupt = "SECOND"
+sources = ["SRC"]
+
+[undivided]
+registers = ["DATE"]
+triggers = [{ register = "CLEAR", fields = ["THIRD_CLR"] }]
+reason = "Nothing reads them."
+"#;
+
+/// The directory the test's unit lies in.
+const DIRECTORY: &str = "/ip/vendor/pulse";
+
+/// The unit's files with each edit `(from, to)` applied once to its
+/// divisions.
+fn files(edits: &[(&str, &str)]) -> Memory {
+    let mut text = UNIT.to_owned();
+    for (from, to) in edits {
+        assert!(text.contains(from), "the unit holds no {from:?}");
+        text = text.replacen(from, to, 1);
+    }
+    let fs = Memory::new();
+    for (file, text) in [
+        ("type.toml", TYPE),
+        ("unit.toml", text.as_str()),
+        (
+            "sources.toml",
+            "[[sources]]\nid = \"SRC\"\ndescription = \"A manual.\"\n",
+        ),
+    ] {
+        fs.put(
+            &Path::new(DIRECTORY).join("facts").join(file),
+            text.as_bytes(),
+        )
+        .expect("the file system in memory takes it");
+    }
+    fs
+}
+
+fn unit() -> Unit {
+    Unit::load(&files(&[]), Path::new(DIRECTORY)).expect("the unit loads")
+}
+
+fn refusal(edits: &[(&str, &str)]) -> Error {
+    Unit::load(&files(edits), Path::new(DIRECTORY)).expect_err("the unit is refused")
+}
+
+#[test]
+fn a_unit_s_claims_are_each_division_alone_and_the_ones_that_split_a_word_at_once() {
+    let unit = unit();
+    assert_eq!(unit.name(), "PULSE");
+    assert_eq!(
+        unit.claims(),
+        [
+            Claim {
+                words: "CounterWords".to_owned(),
+                divide: None,
+                divisions: vec!["Counter"],
+            },
+            Claim {
+                words: "PulseDivision".to_owned(),
+                divide: Some("pulse_divide".to_owned()),
+                divisions: vec!["FirstInterrupt", "SecondInterrupt"],
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_unit_asks_its_instance_for_the_source_of_each_handler_s_part() {
+    let rust = unit().render().expect("the unit renders");
+    for line in [
+        "pub trait Outputs: oer_portable_mmio::Instance {",
+        "const FIRST: oer_portable_mmio::SourceNumber;",
+        "const SECOND: oer_portable_mmio::SourceNumber;",
+        "for FirstInterrupt<oer_portable_mmio::At<I>>",
+        "SourceNumber = I::FIRST;",
+        "for SecondInterrupt<oer_portable_mmio::At<I>>",
+        "SourceNumber = I::SECOND;",
+        "pub const SIZE: usize = 0x14;",
+    ] {
+        assert!(rust.contains(line), "no {line:?} in\n{rust}");
+    }
+    // No instance is named: a division's place is its user's.
+    for division in ["Counter", "FirstInterrupt", "SecondInterrupt"] {
+        assert!(rust.contains(&format!(
+            "pub struct {division}<P: oer_portable_mmio::Placement>("
+        )));
+    }
+    assert!(!rust.contains("for Counter<oer_portable_mmio::At<I>>"));
+    assert!(!rust.contains("Claim ="), "a claim is its chip's");
+}
+
+#[test]
+fn every_word_lies_in_one_division_or_is_named_as_undivided() {
+    for (edit, entity, reason) in [
+        (
+            ("registers = [\"DATE\"]\n", ""),
+            "PULSE.DATE",
+            "no division holds the word",
+        ),
+        (
+            ("[\"THIRD_CLR\"]", "[\"FIRST_CLR\"]"),
+            "PULSE.undivided",
+            "CLEAR.FIRST_CLR is named twice",
+        ),
+        (
+            (
+                "triggers = [{ register = \"CLEAR\", fields = [\"THIRD_CLR\"] }]\n",
+                "",
+            ),
+            "PULSE.CLEAR.THIRD_CLR",
+            "no division holds the trigger",
+        ),
+        (
+            ("[\"DATE\"]", "[\"DATE\", \"STATUS\"]"),
+            "PULSE.undivided",
+            "STATUS is named twice",
+        ),
+        (
+            ("[\"DATE\"]", "[\"DATE\", \"CLEAR\"]"),
+            "PULSE.undivided",
+            "CLEAR is named twice",
+        ),
+        (
+            ("[\"DATE\"]", "[\"DATES\"]"),
+            "PULSE.undivided",
+            "DATES is no register",
+        ),
+        (
+            ("[\"THIRD_CLR\"]", "[\"FOURTH_CLR\"]"),
+            "PULSE.undivided",
+            "CLEAR has no field FOURTH_CLR",
+        ),
+        (
+            ("reason = \"Nothing reads them.\"", "reason = \" \""),
+            "PULSE.undivided",
+            "needs its reason",
+        ),
+    ] {
+        let error = refusal(&[edit]);
+        assert_eq!(error.entity, entity, "{error}");
+        assert!(error.reason.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn only_a_word_of_write_triggers_is_split() {
+    let error = refusal(&[(
+        "{ register = \"CLEAR\", fields = [\"SECOND_CLR\"] }",
+        "{ register = \"CONTROL\", fields = [\"COUNT\"] }",
+    )]);
+    assert!(error.reason.contains("which alone is split"), "{error}");
+}
+
+#[test]
+fn a_division_is_one_type_that_serves_one_output_of_the_type() {
+    for (edit, reason) in [
+        (
+            ("interrupt = \"SECOND\"", "interrupt = \"THIRD\""),
+            "no interrupt output",
+        ),
+        (
+            ("interrupt = \"SECOND\"", "interrupt = \"FIRST\""),
+            "another division serves",
+        ),
+        (
+            ("name = \"SecondInterrupt\"", "name = \"Counter\""),
+            "is taken",
+        ),
+        (
+            ("name = \"Counter\"", "name = \"counter\""),
+            "UpperCamelCase",
+        ),
+        (
+            ("\"The second count's strobe.\"", "\"\""),
+            "needs a description",
+        ),
+        (
+            ("registers = [\"CONTROL\", \"RESTART\"]\n", ""),
+            "names no word",
+        ),
+    ] {
+        let error = refusal(&[edit]);
+        assert!(error.reason.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn an_entry_cites_a_source_of_the_unit() {
+    let unknown = refusal(&[(
+        "sources = [\"SRC\"]\n\n[[divisions]]",
+        "sources = [\"OTHER\"]\n\n[[divisions]]",
+    )]);
+    assert!(
+        unknown.reason.contains("OTHER, no source of the unit"),
+        "{unknown}"
+    );
+    let none = refusal(&[(
+        "sources = [\"SRC\"]\n\n[undivided]",
+        "sources = []\n\n[undivided]",
+    )]);
+    assert!(none.reason.contains("cites no source"), "{none}");
+}
+
+#[test]
+fn a_role_is_asked_for_once() {
+    let error = refusal(&[("clocks = [\"bus\"]", "clocks = [\"bus\", \"bus\"]")]);
+    assert!(error.reason.contains("named twice"), "{error}");
+}
+
+#[test]
+fn one_block_divides_into_one_set_of_divisions() {
+    // The restarts split between two divisions that share no word with the
+    // interrupts': two sets.
+    let error = refusal(&[(
+        "registers = [\"CONTROL\", \"RESTART\"]\nsources = [\"SRC\"]\n",
+        "registers = [\"CONTROL\"]\n\
+         triggers = [{ register = \"RESTART\", fields = [\"A_RST\"] }]\n\
+         sources = [\"SRC\"]\n\n\
+         [[divisions]]\nname = \"Other\"\ndescription = \"The other restart.\"\n\
+         triggers = [{ register = \"RESTART\", fields = [\"B_RST\"] }]\n\
+         sources = [\"SRC\"]\n",
+    )]);
+    assert!(error.reason.contains("two sets"), "{error}");
+}

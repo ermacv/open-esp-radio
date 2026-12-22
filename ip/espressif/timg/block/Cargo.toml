@@ -1,0 +1,25 @@
+[package]
+name = "oer-ip-espressif-timg-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+description = "Espressif's timer group: its two timers' states, its main watchdog and its frequency counter, over the registers its facts give, bound to no chip"
+readme = "README.md"
+
+[dependencies]
+oer-portable-bounded = { path = "../../../../portable/bounded" }
+oer-portable-mmio = { path = "../../../../portable/mmio" }
+
+[build-dependencies]
+oer-tools-registers-shape = { path = "../../../../tools/registers/shape" }
+
+[dev-dependencies]
+oer-portable-address-space = { path = "../../../../portable/address-space" }
+oer-portable-mmio = { path = "../../../../portable/mmio", features = ["test-support"] }
+oer-tools-test-journal = { path = "../../../../tools/test/journal" }
+
+[lints]
+workspace = true

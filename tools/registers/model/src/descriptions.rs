@@ -11,8 +11,9 @@ use crate::{Error, Result};
 /// The files and directories of `chip`'s register model whose descriptions
 /// cite vendor code, relative to the repository root: the evidence sources,
 /// the block types, the memory layouts and the chip's shared definitions.
-pub fn description_paths(chip: &str) -> [PathBuf; 4] {
-    [
+/// The facts of the units its root names are its too ([`descriptions`]).
+fn description_paths(chip: &str) -> Vec<PathBuf> {
+    vec![
         PathBuf::from(format!("chips/{chip}/registers/evidence")),
         PathBuf::from(format!("chips/{chip}/registers/types")),
         PathBuf::from(format!("chips/{chip}/registers/layouts")),
@@ -20,8 +21,28 @@ pub fn description_paths(chip: &str) -> [PathBuf; 4] {
     ]
 }
 
+/// The facts of the units `chip`'s root names, relative to the repository
+/// root; none for a chip without a root.
+fn unit_facts(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<Vec<PathBuf>> {
+    let path = root.join(format!("chips/{chip}/registers/chip.toml"));
+    if !is(fs, &path, Kind::File) {
+        return Ok(Vec::new());
+    }
+    let document = crate::read_text(fs, &path)?
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|error| Error::manifest("chip root", &path, error))?;
+    Ok(document
+        .get("units")
+        .and_then(toml_edit::Item::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(toml_edit::Value::as_str)
+        .map(|unit| Path::new(unit).join("facts"))
+        .collect())
+}
+
 /// Every `description` string of the TOML files at or below `chip`'s
-/// [`description_paths`] that exist, in path order, with the file it is
+/// register model's paths and its units' facts that exist, in path order, with the file it is
 /// in, relative to `root`, in `fs`.
 pub fn descriptions(
     fs: &dyn FileSystem,
@@ -29,7 +50,10 @@ pub fn descriptions(
     chip: &str,
 ) -> Result<Vec<(PathBuf, String)>> {
     let mut texts = Vec::new();
-    for path in description_paths(chip) {
+    for path in description_paths(chip)
+        .into_iter()
+        .chain(unit_facts(fs, root, chip)?)
+    {
         let path = root.join(path);
         let mut files = Vec::new();
         if is(fs, &path, Kind::File) {
@@ -149,6 +173,19 @@ mod tests {
             b"[[flags]]\nname = \"MAP\"\ndescription = \"BIT(PMU_HP_ICG_MODEM_CODE_SLEEP)\"\n",
         )
         .unwrap();
+        fs.put(
+            &root.join("chips/chip/registers/chip.toml"),
+            b"units = [\"ip/vendor/unit\"]\n",
+        )
+        .unwrap();
+        for unit in ["unit", "another"] {
+            fs.put(
+                &root.join(format!("ip/vendor/{unit}/facts/type.toml")),
+                b"[type]\ndescription = \"a unit of rom_i2c_writeReg\"\n",
+            )
+            .unwrap();
+        }
+        let unit = PathBuf::from("ip/vendor/unit/facts/type.toml");
         let model = PathBuf::from("chips/chip/registers/types/radio/a.toml");
         let evidence = PathBuf::from("chips/chip/registers/evidence/e.toml");
         let definitions = PathBuf::from("chips/chip/registers/dictionaries.toml");
@@ -163,6 +200,7 @@ mod tests {
                 ),
                 (model, "inline phy_enable".to_owned()),
                 (definitions, "BIT(PMU_HP_ICG_MODEM_CODE_SLEEP)".to_owned()),
+                (unit, "a unit of rom_i2c_writeReg".to_owned()),
             ]
         );
     }

@@ -250,6 +250,9 @@ pub struct Register {
     pub read_side_effect: Option<Sourced>,
     #[serde(default)]
     pub read_safe: Option<ReadSafe>,
+    /// The word is written only whole, every named field given.
+    #[serde(default)]
+    pub stored_whole: Option<StoredWhole>,
     #[serde(default)]
     pub fields: Vec<Field>,
     #[serde(default)]
@@ -289,6 +292,17 @@ pub struct Reserved {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Sourced {
+    pub sources: Vec<String>,
+}
+
+/// The access form of a word no read-modify-write may write back, because
+/// the hardware also changes it: a store gives every named field its value
+/// and keeps the reserved bits as they are read. `reason` says what of the
+/// word asks for it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct StoredWhole {
+    pub reason: String,
     pub sources: Vec<String>,
 }
 

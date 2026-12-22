@@ -3,11 +3,12 @@ name = "oer-chips-esp32s31-pac"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "Apache-2.0"
 repository.workspace = true
 description = "The ESP32-S31 PAC: the exact hardware model generated from the chip's register model"
 
 [dependencies]
+oer-ip-espressif-timg-block = { path = "../../../ip/espressif/timg/block" }
 oer-chips-family-registers-analog-i2c = { path = "../../family/registers/analog-i2c" }
 oer-portable-byte-registers = { path = "../../../portable/byte-registers" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics"] }

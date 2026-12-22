@@ -5,12 +5,10 @@
 use core::cell::Cell;
 use std::vec::Vec;
 
-use oer_chips_esp32s31_pac::{
-    hp_sys_clkrst::{HpSysClkrstTimg0Calibration, timergrp0_tgrt_ctrl0},
-    timg::{Timg0Calibration, rtccalicfg, rtccalicfg1, rtccalicfg2},
-};
+use oer_chips_esp32s31_pac::hp_sys_clkrst::{HpSysClkrstTimg0Calibration, timergrp0_tgrt_ctrl0};
 use oer_chips_esp32s31_testing_models::regions;
 use oer_chips_family_boot::wait::{BootBudget, BootDeadline};
+use oer_ip_espressif_timg_block::registers::{Calibration, rtccalicfg, rtccalicfg1, rtccalicfg2};
 use oer_portable_address_space::Offset;
 use oer_portable_mmio::Block;
 use oer_portable_settle::SettleCounter;
@@ -210,7 +208,7 @@ fn run(counter: Counter, target: u32) -> (Log, Result<SlowClockRate, MeasureFail
         else {
             panic!("the memories hold their blocks");
         };
-        let mut counter = FrequencyCounter::new(Timg0Calibration::new(timg0));
+        let mut counter = FrequencyCounter::new(Calibration::new(timg0));
         let mut clock = CalibrationClock::new(HpSysClkrstTimg0Calibration::new(clkrst));
         let ticking = Ticking(log.time());
         let budget = BootBudget::below(Duration::from_secs(1), Duration::from_secs(9))

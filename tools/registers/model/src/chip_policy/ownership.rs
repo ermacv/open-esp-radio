@@ -237,7 +237,10 @@ pub(super) fn check(
             if !part_names.insert(part.name.as_str()) {
                 return Err(context.error(&entity, ErrorKind::Duplicate(format!("part {entity}"))));
             }
-            check_flags(context, &entity, part)?;
+            // A division's facts are checked in its unit, over its sources.
+            if part.division.is_none() {
+                check_flags(context, &entity, part)?;
+            }
             let id = PartId {
                 partition: partition_position,
                 part: part_position,
@@ -317,7 +320,12 @@ pub(super) fn check(
             }
         }
     }
-    for (word, state) in index.words.iter().zip(&coverage.states) {
+    for (word, state) in index
+        .words
+        .iter()
+        .zip(&coverage.states)
+        .filter(|(word, _)| !word.unit)
+    {
         match state {
             None => return Err(context.error(word.identity(), ErrorKind::Uncovered)),
             Some(State::Fields(fields)) => {

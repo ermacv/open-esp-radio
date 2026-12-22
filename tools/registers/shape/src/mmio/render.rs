@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{
     BlockType, Definitions, Dictionary, Field, FieldClass, Integer, ONE_BIT, Register, bits,
     parse_bits,
-    source::{Arithmetic, DMA_REGION, VendorNarrowing},
+    source::{Arithmetic, DMA_REGION, StoredWhole, VendorNarrowing},
 };
 use crate::{
     Error,
@@ -1118,6 +1118,34 @@ pub fn render_retain(output: &mut String, field: &FieldPlan<'_>) {
     );
 }
 
+/// What a type's module holds of the type itself: its geometry, its
+/// dictionaries and its register modules.
+///
+/// # Errors
+///
+/// A dictionary the render cannot give.
+pub fn render_type(output: &mut String, plan: &TypePlan<'_>) -> Result<(), Error> {
+    for value in &plan.block.file.geometry {
+        if let Some(description) = &value.description {
+            push_doc(output, description, "");
+        }
+        line(
+            output,
+            format_args!(
+                "/// Hardware geometry. SOURCE: {}.\npub const {}: u32 = {};",
+                value.sources.join(", "),
+                value.name,
+                value.value
+            ),
+        );
+    }
+    render_dictionaries(output, plan.block)?;
+    for template in &plan.templates {
+        render_register_module(output, template);
+    }
+    Ok(())
+}
+
 /// The register modules of one type: masks, offsets, value types and the
 /// `R`, `W` and `Snapshot` images.
 pub fn render_register_module(output: &mut String, template: &Template<'_>) {
@@ -1412,6 +1440,9 @@ pub fn render_register_module(output: &mut String, template: &Template<'_>) {
         }
         output.push_str("}\n\n");
     }
+    if let Some(stored) = &template.register.stored_whole {
+        render_whole(output, template, stored);
+    }
     if template.trigger_set() {
         output.push_str(
             "/// The write-trigger fields one write of the register sets together;\n\
@@ -1446,6 +1477,42 @@ pub fn render_register_module(output: &mut String, template: &Template<'_>) {
         output.push_str("}\n\n");
     }
     output.push_str("}\n\n");
+}
+
+/// The value of a word stored whole: a struct of every named field, so a
+/// store that leaves one out does not compile.
+fn render_whole(output: &mut String, template: &Template<'_>, stored: &StoredWhole) {
+    let mut members = String::new();
+    let mut image = String::from("kept");
+    for field in &template.fields {
+        let member = field.method();
+        line(
+            &mut members,
+            format_args!(
+                "/// `{}`.\npub {member}: {},",
+                field.field.name,
+                field.write_type(None)
+            ),
+        );
+        text(
+            &mut image,
+            format_args!(" | {}", field.positioned_of(&format!("self.{member}"))),
+        );
+    }
+    output.push_str("/// Every named field of the register, which is stored whole:\n");
+    push_doc(output, &clean(&stored.reason), "");
+    line(
+        output,
+        format_args!(
+            "///\n/// SOURCE: {}.\n\
+             #[derive(Clone, Copy, Debug, Eq, PartialEq)]\n\
+             pub struct Whole {{\n{members}}}\n\n\
+             impl Whole {{\n\
+             /// The fields in their places beside the bits `kept`.\n\
+             #[inline]\npub(super) fn image(self, kept: u32) -> u32 {{\n{image}\n}}\n}}\n",
+            stored.sources.join(", ")
+        ),
+    );
 }
 
 /// A writable one-bit field without named values: `set_x()` writes one,
@@ -2253,6 +2320,21 @@ fn render_owned(
              #[inline]\npub fn acknowledge_{stem}(&mut self{index}, snapshot: {module}::Snapshot) {{\n\
              {acknowledgement}\n}}\n",
                 only(&format!("self.0.{}", call.read()), template.declared()),
+            ),
+        );
+        return Ok(());
+    }
+    if template.register.stored_whole.is_some() {
+        let kept = without(&format!("self.0.{}", call.read()), template.declared());
+        line(
+            body,
+            format_args!(
+                "/// Store `{name}` whole: every named field as given, the reserved bits\n\
+                 /// as read.\n\
+                 #[inline]\npub fn store_{stem}(&mut self{index}, fields: {module}::Whole) {{\n\
+                 let kept = {kept};\n\
+                 self.0.{};\n}}\n",
+                call.write("fields.image(kept)")
             ),
         );
         return Ok(());

@@ -133,7 +133,9 @@ watchdog clocks. MWDT0 keeps that authority inside `StoppedMainWatchdog`.
 `Hardware::timg0_alarm` adopts two disjoint owners without writes:
 `Timg0AlarmProgram` owns T0 configuration, alarm, load and the whole ENA word;
 `Timg0AlarmInterrupt` owns the whole RAW/ST words and only T0 CLR. Both lack
-group-reset access. The program owner can travel in the actor's transaction
+group-reset access. The words are the unit's divisions (`ip/espressif/timg`),
+and so are the states of T0's configuration word; the divider, one count a
+microsecond of the crystal, is the HAL's. The program owner can travel in the actor's transaction
 bundle: the actor can arm before depositing it, and the handler can rearm
 while holding it.
 Only the interrupt owner is bound permanently to the handler. They share no
@@ -179,7 +181,7 @@ SOURCE for stop/load-zero/T0LOAD-strobe/start: ESP-IDF 4d80c1b2,
 `:293-297` (reload value), `:319-322` (software reload).
 SOURCE: `HW23_S31_TIMG0_RELOAD_20261027`,
 `HW23_S31_TIMG0_COMPARATOR_20261027` and `HW7_S31_TIMG0_20261026` in
-`registers/evidence/`: LOAD strobes reset both counter halves; rearm retains
+`ip/espressif/timg/facts/sources.toml`: LOAD strobes reset both counter halves; rearm retains
 pending. These facts do not establish exact comparator or IRQ latency.
 No image binds the alarm's interrupt today.
 
@@ -197,7 +199,7 @@ runtime's PHY receives the same part, `LpAonRadioClock`, through the
 separate runtime root. RC_FAST has no startup profile.
 
 Timer group zero's frequency counter is the IP block
-`oer-chips-esp32s31-ip-timg-block` (`FrequencyCounter`), and its target word is
+`oer-ip-espressif-timg-block` (`FrequencyCounter`), and its target word is
 `CalibrationClock` of `oer-chips-esp32s31-ip-hp-sys-clkrst-block`: the split makes
 both for the bootstrap, whose binding lends them to the chip's low-power
 clocks' driver.

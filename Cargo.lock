@@ -1401,10 +1401,10 @@ version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
  "oer-chips-esp32s31-ip-lp-aon-clkrst-block",
- "oer-chips-esp32s31-ip-timg-block",
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
  "oer-chips-family-boot",
+ "oer-ip-espressif-timg-block",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-clock",
@@ -1453,10 +1453,10 @@ version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
  "oer-chips-esp32s31-ip-lp-wdt-block",
- "oer-chips-esp32s31-ip-timg-block",
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
  "oer-chips-family-boot",
+ "oer-ip-espressif-timg-block",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-clock",
@@ -1485,7 +1485,6 @@ dependencies = [
  "oer-chips-esp32s31-ip-pmu-block",
  "oer-chips-esp32s31-ip-spi-mem-c-block",
  "oer-chips-esp32s31-ip-spi1-mem-c-block",
- "oer-chips-esp32s31-ip-timg-block",
  "oer-chips-esp32s31-knowledge",
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
@@ -1502,6 +1501,7 @@ dependencies = [
  "oer-chips-family-radio-modem-clock",
  "oer-chips-family-radio-phy",
  "oer-chips-family-radio-power",
+ "oer-ip-espressif-timg-block",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-byte-registers",
@@ -1714,18 +1714,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-chips-esp32s31-ip-timg-block"
-version = "0.1.0"
-dependencies = [
- "oer-chips-esp32s31-pac",
- "oer-chips-esp32s31-testing-models",
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-mmio",
- "oer-tools-test-journal",
-]
-
-[[package]]
 name = "oer-chips-esp32s31-knowledge"
 version = "0.1.0"
 dependencies = [
@@ -1741,6 +1729,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "oer-chips-family-registers-analog-i2c",
+ "oer-ip-espressif-timg-block",
  "oer-portable-bounded",
  "oer-portable-byte-registers",
  "oer-portable-memory",
@@ -2490,6 +2479,17 @@ dependencies = [
  "postcard",
  "postcard-schema",
  "serde",
+]
+
+[[package]]
+name = "oer-ip-espressif-timg-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-tools-registers-shape",
+ "oer-tools-test-journal",
 ]
 
 [[package]]

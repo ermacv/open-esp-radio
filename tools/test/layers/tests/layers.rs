@@ -1093,6 +1093,11 @@ enum Role {
     /// `chips/<chip>/ip/*/block`: one IP block's devices and their atoms, each
     /// device over one PAC partition. It names no other block.
     Ip,
+    /// `ip/<vendor>/<unit>/block`: a block inside a SoC bound to no chip, its
+    /// registers rendered from its own facts beside it. It stands on
+    /// `portable/` alone: the chip's PAC makes its instances and claims
+    /// their words.
+    Unit,
     /// A chip driver on `ip` alone: its sequence, waits and failure over its
     /// blocks' devices, given every wanted value by its caller. It names no
     /// HAL item.
@@ -1198,7 +1203,6 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/esp32s31/ip/pmu/block", Role::Ip),
     ("chips/esp32s31/ip/i2c-ana-mst/block", Role::Ip),
     ("chips/esp32s31/ip/lp-ana/block", Role::Ip),
-    ("chips/esp32s31/ip/timg/block", Role::Ip),
     ("chips/esp32s31/ip/lp-wdt/block", Role::Ip),
     ("chips/esp32s31/ip/memspi2/block", Role::Ip),
     ("chips/esp32s31/ip/memspi3/block", Role::Ip),
@@ -1282,6 +1286,7 @@ fn role(path: &str) -> Option<Role> {
     match path.split('/').collect::<Vec<_>>().as_slice() {
         ["devices", _, "model"] => return Some(Role::DeviceModel),
         ["chips", _, "ip", _, "model"] => return Some(Role::BlockModel),
+        ["ip", _, _, "block"] => return Some(Role::Unit),
         _ => {}
     }
     if let Some(role) = ROLES
@@ -1363,7 +1368,14 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 | Role::Portable
                 | Role::Protocol(Wire | Port)
         ),
-        Role::Pac => matches!(to, Role::Facts | Role::Portable | Role::HardwareAccess),
+        // The PAC gives the units their instances and claims their words.
+        Role::Pac => matches!(
+            to,
+            Role::Unit | Role::Facts | Role::Portable | Role::HardwareAccess
+        ),
+        // A unit is bound to no chip: no PAC, no chip's facts, no other
+        // block.
+        Role::Unit => matches!(to, Role::Portable | Role::HardwareAccess),
         // A block stands on its PAC partitions alone: no other block, no HAL.
         // A block's device, and the family's register vocabulary its
         // transactions are typed by (the analog bus's fields).
@@ -1379,7 +1391,12 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             family_driver
                 || matches!(
                     to,
-                    Role::Ip | Role::Device | Role::Facts | Role::Portable | Role::HardwareAccess
+                    Role::Ip
+                        | Role::Unit
+                        | Role::Device
+                        | Role::Facts
+                        | Role::Portable
+                        | Role::HardwareAccess
                 )
         }
         Role::PlatformContract => matches!(
@@ -1395,6 +1412,7 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                     to,
                     Role::Pac
                         | Role::Ip
+                        | Role::Unit
                         | Role::PlatformContract
                         | Role::Facts
                         | Role::Portable
@@ -8334,11 +8352,12 @@ const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
     ("chips/family/radio/phy", 0, 7, BY_PHY_PROGRAMS),
 ];
 
-/// The package whose one `bool` parameter is a bit's value: the PAC (the
-/// layer tests' role `Pac`), whose generated value forms of a one-bit field
-/// take it. It expects `fn_params_excessive_bools` at its crate root for good.
+/// The packages whose one `bool` parameter is a bit's value: the PAC and the
+/// units (the layer tests' roles `Pac` and `Unit`), whose generated value
+/// forms of a one-bit field take it. Each expects `fn_params_excessive_bools`
+/// in its crate root for good.
 fn bit_parameters(path: &str) -> bool {
-    matches!(role(path), Some(Role::Pac))
+    matches!(role(path), Some(Role::Pac | Role::Unit))
 }
 
 /// Whether `file` may expect the bool lints: the crate root of a deferred
@@ -9472,6 +9491,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::fn_params_excessive_bools",
         1,
         "generated, for good: the value form of a one-bit field (`assign_`, `retain_…_if`, `with_…_assigned`, `store_assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument",
+    ),
+    (
+        "ip/espressif/timg/block/src/lib.rs",
+        "clippy::fn_params_excessive_bools",
+        1,
+        "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument",
     ),
     (
         "chips/esp32s31/pac/src/lib.rs",
@@ -12305,6 +12330,44 @@ fn a_device_is_the_device_component_of_its_unit_s_directory() {
         Some(Role::DeviceModel)
     );
     assert_eq!(role("devices/ap-octal-psram"), None);
+}
+
+/// A block that is a unit is the component `block` of its directory in
+/// `ip/<vendor>/`, whatever its package is named, and stands on `portable/`
+/// alone: the chip stands on it, never it on a chip.
+#[test]
+fn a_unit_is_bound_to_no_chip_and_the_chip_stands_on_it() {
+    assert_eq!(role("ip/espressif/timg/block"), Some(Role::Unit));
+    assert_eq!(role("ip/another/block/block"), Some(Role::Unit));
+    for part in [
+        "ip/espressif/timg",
+        "ip/espressif/timg/facts",
+        "ip/espressif/block",
+    ] {
+        assert_eq!(role(part), None, "{part}");
+    }
+    let unit = "ip/espressif/timg/block";
+    for from in [Role::Pac, Role::Hal, Role::IpDriver] {
+        assert!(role_allows(from, Role::Unit, unit), "{from:?}");
+    }
+    assert!(role_allows(
+        Role::Unit,
+        Role::HardwareAccess,
+        "portable/mmio"
+    ));
+    assert!(role_allows(Role::Unit, Role::Portable, "portable/bounded"));
+    for (to, path) in [
+        (Role::Pac, "chips/esp32s31/pac"),
+        (Role::Hal, "chips/esp32s31/hal"),
+        (Role::Ip, "chips/esp32s31/ip/pmu/block"),
+        (Role::Unit, unit),
+        (Role::Facts, "chips/esp32s31/knowledge"),
+        (Role::Device, "devices/d/device"),
+    ] {
+        assert!(!role_allows(Role::Unit, to, path), "{path}");
+    }
+    // A chip's own block stands on its PAC, never on a unit.
+    assert!(!role_allows(Role::Ip, Role::Unit, unit));
 }
 
 /// A unit's model is the component `model` of its directory, a device's

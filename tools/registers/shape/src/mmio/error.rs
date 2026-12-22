@@ -80,6 +80,8 @@ pub enum ErrorKind {
     Port(String),
     #[error("{0} is allowed only in a byte-registers type")]
     ByteRegistersOnly(&'static str),
+    #[error("stored whole: {0}")]
+    StoredWhole(String),
     #[error("read-safe: {0}")]
     ReadSafe(String),
     #[error("view: {0}")]

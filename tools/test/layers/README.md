@@ -33,8 +33,9 @@ other `portable/` support, firmware images and tools.
 | Role | Packages | Direct normal dependencies allowed |
 | --- | --- | --- |
 | `Facts` | `espressif/{facts,efuse}`, `esp32s31/knowledge` | facts, portable, shared vocabulary, wire |
-| `Pac` | `esp32s31/pac` | facts, portable, hardware access |
-| `Hal` | `esp32s31/hal` | PAC, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
+| `Unit` | `ip/<vendor>/<unit>/block`, by its path | portable, hardware access |
+| `Pac` | `esp32s31/pac` | units, facts, portable, hardware access |
+| `Hal` | `esp32s31/hal` | PAC, units, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
 | `HardwareDriver` | `espressif/{analog,boot,coex,modem-clock,usb-serial-jtag,watchdog}`, `esp32s31/{boot,crypto,phy}` | HAL, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher |
 | `ChipAdapter` | `esp32s31/radio/ieee80211/port` | as a hardware driver, and chip adapters |
 | `CoreSidePolicy` | `espressif/ieee80211-policy` | wire, port, cipher, cores, facts, observation contracts, portable, shared vocabulary |

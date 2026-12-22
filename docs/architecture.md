@@ -69,7 +69,10 @@ image                boot (chosen peripherals and services), application tasks
   IP blocks          one block's devices and their atoms over its PAC
                      partitions (`chips/<chip>/ip/`)
   PAC                the exact hardware model, generated: blocks, field
-                     accessors, value domains, DMA pointers, ownership parts
+                     accessors, value domains, DMA pointers, ownership parts;
+                     the units' instances and the one claim
+  units              one block's devices and atoms over its own registers,
+                     bound to no chip (`ip/<vendor>/<unit>/block`)
   facts              chip, module and board facts, the register model,
                      hardware-free knowledge
 ```
@@ -120,7 +123,8 @@ dependencies ([layer tests](../tools/test/layers/README.md)).
 | Level | Roles | May | May not |
 | --- | --- | --- | --- |
 | Facts | `Facts` | values, tables and pure functions with their `SOURCE:` | hardware access, waits, operation order |
-| PAC | `Pac` | generated accessors, the one claim, owned parts; beside ownership its policy holds the catalogue of named transactions | hand-written sequences, polls, policy |
+| Unit | `Unit` | a block's registers and divisions, rendered from its own facts, its devices, typestate and atoms, generic over the place of its instance | a chip, its PAC or its facts, another block, waits, policy |
+| PAC | `Pac` | generated accessors, the one claim, owned parts, the units' instances with what they bind; beside ownership its policy holds the catalogue of named transactions | hand-written sequences, polls, policy |
 | HAL | `Hal` | the root and its partitions, owners, typestate, routing; atoms; implementations of the family drivers' register ports and of the platform contracts; the DMA memory core | waits, polls, deadlines, `async`, retries, error policy, reference counts and membership, algorithms, startup order; chip drivers, services, protocols |
 | Driver | `HardwareDriver`, `ChipAdapter` | sequences over register ports or HAL atoms, waits that yield to the executor (named boot waits before it), typed errors, stop and recovery, calibration and scheduling algorithms | the PAC, raw pointers, protocol cores and runtimes, the platform runtime |
 | Platform | `PlatformContract`, `Platform` | startup order, the boot deadline, staging, handoff and adoption, entry and trap ABI, interrupt table, executor, fatal policy | register access past the HAL; chip knowledge past the platform port |

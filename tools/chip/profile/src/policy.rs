@@ -996,9 +996,14 @@ mod tests {
             reason = 'the local packet buffer'\nceiling_bytes = 8192\n";
         fs.put(&path, extension.as_bytes()).unwrap();
         let mut policy = StackPolicy::load(&fs, &path).unwrap();
-        assert_eq!(policy.frame_exceptions.runtime.len(), 1);
-        assert_eq!(policy.frame_exceptions.runtime[0].ceiling_bytes, 8192);
-        policy.frame_exceptions = FrameExceptions::default();
+        // The extension's exception, and with it taken out the base's own,
+        // whatever they are.
+        let added = policy
+            .frame_exceptions
+            .runtime
+            .pop()
+            .expect("the extension's exception");
+        assert_eq!(added.ceiling_bytes, 8192);
         assert_eq!(policy, base);
 
         for invalid in [

@@ -8,26 +8,20 @@ use oer_chips_esp32s31_drivers_watchdog as watchdog;
 use oer_chips_esp32s31_hal::{
     peripherals::{system_timer, usb_serial_jtag},
     system::boot,
-    system::root::{Bootstrap, Root},
+    system::root::{Bootstrap, MainWatchdog0, Root},
 };
 use oer_chips_family_drivers_system_timer::{LatchStuck, Monotonic};
 use oer_chips_family_platform_bootstrap::startup::{BootProfile, Owners, Tuning};
 
 type WatchdogParts = (
-    watchdog::MainWatchdog0,
+    MainWatchdog0,
     watchdog::RtcWatchdog,
     watchdog::SuperWatchdog,
 );
-type Watchdogs = watchdog::BootWatchdogs<
-    watchdog::MainWatchdog0,
-    watchdog::RtcWatchdog,
-    watchdog::SuperWatchdog,
->;
-type ArmedWatchdogs = watchdog::BootWatchdogs<
-    watchdog::MainWatchdog0,
-    watchdog::ArmedRtcWatchdog,
-    watchdog::SuperWatchdog,
->;
+type Watchdogs =
+    watchdog::BootWatchdogs<MainWatchdog0, watchdog::RtcWatchdog, watchdog::SuperWatchdog>;
+type ArmedWatchdogs =
+    watchdog::BootWatchdogs<MainWatchdog0, watchdog::ArmedRtcWatchdog, watchdog::SuperWatchdog>;
 
 /// The S31 cold-start profile, at the default CPU clock.
 pub struct S31;

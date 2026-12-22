@@ -103,11 +103,13 @@ impl ChipPolicy {
                 },
             ));
         }
+        resolve_divisions(context, model, &mut file.partitions)?;
         resolve_clears(context, model, &mut file.interrupt_snapshots)?;
         let index = Index::new(context, model)?;
         let coverage = ownership::check(context, &index, &file)?;
         let owners = transactions::check(context, &index, &coverage, &file)?;
         check_interrupts(context, model, &file)?;
+        check_unit_rows(context, model, &file, &owners)?;
         let claims = coverage.claims(&index);
         Ok(Self {
             path: path.to_owned(),
@@ -186,6 +188,148 @@ fn check_interrupts(
                     return Err(fail(format!("{name} is already served")));
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+/// Give each part on a unit's instance the words of the division it names
+/// and the source its instance binds to that division's interrupt output.
+fn resolve_divisions(
+    context: Context<'_>,
+    model: &ChipModel,
+    partitions: &mut [Partition],
+) -> Result<(), Error> {
+    for partition in partitions {
+        for part in &mut partition.parts {
+            let entity = format!("{}.{}", partition.name, part.name);
+            let fail = |reason: String| context.error(&entity, ErrorKind::Division(reason));
+            let (name, placed) = match (&part.division, model.unit_of(&part.instance)) {
+                (None, None) => continue,
+                (Some(name), Some(placed)) => (name, placed),
+                (Some(_), None) => {
+                    return Err(fail(format!("{} is no instance of a unit", part.instance)));
+                }
+                (None, Some(placed)) => {
+                    return Err(fail(format!(
+                        "names no division of {}, whose words its unit divides",
+                        placed.unit.name()
+                    )));
+                }
+            };
+            let states_more = !part.registers.is_empty()
+                || !part.elements.is_empty()
+                || !part.triggers.is_empty()
+                || !part.observes.is_empty()
+                || !part.interrupt.is_empty()
+                || part.isr_side
+                || part.shared
+                || part.hart_proof.is_some()
+                || part.read_only
+                || part.copy
+                || part.description.is_some()
+                || !part.sources.is_empty();
+            if states_more {
+                return Err(fail(format!(
+                    "states more than its division {name}, whose facts are the unit's"
+                )));
+            }
+            let Some(division) = placed.unit.division(name) else {
+                return Err(fail(format!(
+                    "{name} is no division of {}",
+                    placed.unit.name()
+                )));
+            };
+            part.registers.clone_from(&division.registers);
+            part.triggers = division
+                .triggers
+                .iter()
+                .map(|split| Triggers {
+                    register: split.register.clone(),
+                    fields: split.fields.clone(),
+                })
+                .collect();
+            if let Some(output) = &division.interrupt {
+                part.isr_side = true;
+                part.interrupt = model
+                    .interrupts()
+                    .iter()
+                    .filter(|interrupt| {
+                        interrupt.instance == part.instance
+                            && interrupt.output.as_ref() == Some(output)
+                    })
+                    .map(|interrupt| interrupt.name.clone())
+                    .collect();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The words of a unit's instance are the unit's to describe: no row of the
+/// policy but a part's `division` names them. The PAC cannot give another
+/// crate's type a method, so such a row would render nothing.
+fn check_unit_rows(
+    context: Context<'_>,
+    model: &ChipModel,
+    file: &PolicyFile,
+    owners: &BTreeMap<String, PartId>,
+) -> Result<(), Error> {
+    let refuse = |entity: &str, instance: &str| {
+        context.error(
+            entity,
+            ErrorKind::Division(format!(
+                "names words of {instance}, an instance of a unit: they are described in the unit's facts"
+            )),
+        )
+    };
+    let of = |reference: &str| {
+        let instance = reference.split_once('.')?.0;
+        model.unit_of(instance).map(|_| instance.to_owned())
+    };
+    let part = |id: &PartId| {
+        file.partitions
+            .get(id.partition)
+            .and_then(|partition| partition.parts.get(id.part))
+            .filter(|part| part.division.is_some())
+    };
+    for (name, id) in owners {
+        if let Some(part) = part(id) {
+            return Err(refuse(name, &part.instance));
+        }
+    }
+    let named = file
+        .record_words
+        .iter()
+        .map(|record| (record.register.as_str(), record.register.as_str()))
+        .chain(
+            file.vendor_narrowings
+                .iter()
+                .map(|narrowing| (narrowing.name.as_str(), narrowing.field.as_str())),
+        );
+    for (entity, reference) in named {
+        if let Some(instance) = of(reference) {
+            return Err(refuse(entity, &instance));
+        }
+    }
+    for read in &file.partition_image_reads {
+        let parts = file
+            .partitions
+            .iter()
+            .filter(|partition| partition.name == read.partition)
+            .flat_map(|partition| &partition.parts);
+        if let Some(part) = parts.into_iter().find(|part| part.division.is_some()) {
+            return Err(refuse(&read.name, &part.instance));
+        }
+    }
+    for unclaimed in &file.unclaimed {
+        if let Some(instance) = unclaimed
+            .instance
+            .iter()
+            .chain(&unclaimed.instances)
+            .find(|instance| model.unit_of(instance).is_some())
+        {
+            return Err(refuse("unclaimed", instance));
         }
     }
     Ok(())
@@ -301,6 +445,9 @@ impl Context<'_> {
 struct Word<'m> {
     register: &'m ExpandedRegister,
     template: &'m Register,
+    /// Its instance is a unit's, whose facts hold every word of it to a
+    /// division or say that none has it.
+    unit: bool,
     /// A command register of its type.
     command: bool,
 }
@@ -542,6 +689,7 @@ impl<'m> Index<'m> {
             words.push(Word {
                 register,
                 template,
+                unit: model.unit_of(&register.instance).is_some(),
                 command: block_type
                     .file
                     .commands

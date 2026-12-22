@@ -1,13 +1,15 @@
 # Register shape (oer-tools-registers-shape)
 
-The shape of a register space bound to no chip: a block reached by MMIO,
-byte registers by index, their fields and dictionaries, and a device's
-commands; their reading and their render.
+The shape of a register space bound to no chip: a block reached by MMIO and
+a unit made of one, byte registers by index, their fields and dictionaries,
+and a device's commands; their reading and their render.
 
 | Reader | What it takes |
 | --- | --- |
 | `oer-tools-registers-model` | `mmio`: every block type of a chip's root, read, checked and rendered, and the rules of a name's review (`review`); the byte registers' render, for a chip's analog blocks; a device's type, read from the directory a chip's facts name, to check the command port's instance |
 | a device's crate recipe (`devices/<device>/build.rs`) | `device::render_into`: the device's type read from its directory and written into the crate's `OUT_DIR` |
+| a unit's block crate recipe (`ip/<vendor>/<unit>/block/build.rs`) | `unit::render_into`: the unit's registers and divisions read from its directory and written into the crate's `OUT_DIR` |
+| `cargo registers unit` | a unit checked by itself, its render printed for a review |
 | `cargo registers device` | the device's type checked by itself, its render printed for a review |
 
 A device's directory holds its facts, `facts/type.toml` and `facts/sources.toml`.
@@ -29,7 +31,38 @@ chip adds comes in as values: the numbers its facts give a symbol are in
 the text before `BlockType::read`, the dictionaries its types share are
 `Definitions`, and the RAM regions and the layouts' ranges a field names are
 `TypePlan::new`'s arguments. The render gives a register's module and the
-accessors of an owner's words; where an instance lies, which words an owner
-holds and the policy's transactions are the model's.
+accessors of an owner's words, and an owner's type (`mmio::owner`): a part
+of a chip's policy and a division of a unit alike. Where an instance lies
+and the policy's transactions are the model's.
+
+A register the hardware also changes states `stored-whole`, with its reason
+and sources: its one write is `store_<register>`, whose argument is a struct
+of every named field, so a store that leaves one out does not compile, and
+which keeps the reserved bits as read. The type is refused when a bit is
+neither a field nor reserved, when a store can give a field no value, when a
+one-bit field does not name both its values, and when the hardware changes
+none of its fields.
+
+## A unit's directory
+
+A unit (`unit`) is a block inside a SoC that names no chip. Its directory,
+`ip/<vendor>/<unit>`, holds in `facts/`:
+
+- `type.toml`, its registers, a block type file of the schema above, with its
+  `[[interrupt-outputs]]`;
+- `unit.toml`:
+  - `[inputs]`, the roles of the `clocks` and `resets` it asks for;
+  - `[[divisions]]`, each one owner's words: `registers`, held whole, and
+    `triggers`, its fields of a word of one-bit write triggers that divisions
+    split; `interrupt` names the output its owner, a handler, serves;
+  - `[undivided]`, the words no division holds, with the reason. Each word
+    lies in one division or is named here;
+- `sources.toml`, what both cite.
+
+The render gives the registers, a type a division, generic over the place of
+its instance, and `Outputs`, a trait of the instance with a constant an
+output: a handler's division has its interrupt source only at an instance
+that gives them. Divisions that split a word are divided from one block
+(`<unit>_divide`); a unit has at most one such set.
 
 This crate reads no file of a chip and depends on no `tools/chip` crate.

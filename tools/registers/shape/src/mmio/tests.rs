@@ -210,3 +210,95 @@ fn a_source_the_caller_does_not_know_is_refused() {
         "{error}"
     );
 }
+
+/// The type with its first word stored whole: a self-clearing bit and one
+/// the hardware also writes beside its divider and its trigger, the other
+/// bits reserved. `edit` replaces a part of the word's text.
+fn stored_whole(from: &str, to: &str) -> String {
+    let word = "name = \"CONFIG\"\noffset = 0x4\n\
+         reserved = { mask = 0x40001fff, sources = [\"SRC\"] }\n\
+         stored-whole = { reason = \"The hardware changes it.\", sources = [\"SRC\"] }\n";
+    let hardware = "[[registers.fields]]\nname = \"RUN\"\nbits = \"29\"\nclass = \"hardware-written\"\n\
+         values = [{ name = \"STOPPED\", value = 0 }, { name = \"RUNNING\", value = 1 }]\n\n\
+         [[registers.fields]]\nname = \"START\"";
+    let start = "bits = \"31\"\nclass = \"write-trigger\"\n";
+    let named = format!(
+        "{start}values = [{{ name = \"NONE\", value = 0 }}, {{ name = \"START\", value = 1 }}]\n"
+    );
+    let text = TYPE
+        .replacen(start, &named, 1)
+        .replacen("name = \"CONFIG\"\noffset = 0x4\n", word, 1)
+        .replacen("[[registers.fields]]\nname = \"START\"", hardware, 1);
+    assert!(text.contains(from), "the word holds no {from:?}");
+    text.replacen(from, to, 1)
+}
+
+#[test]
+fn a_word_stored_whole_takes_every_named_field_and_keeps_the_reserved_bits() {
+    let block = read(&stored_whole("", "")).expect("the word is stored whole");
+    let plan = TypePlan::new(&block, WINDOW, &BTreeMap::new(), &[]).expect("the type plans");
+    let config = plan
+        .templates
+        .iter()
+        .find(|template| template.key == "CONFIG")
+        .expect("the register is there");
+    let mut module = String::new();
+    render_register_module(&mut module, config);
+    let whole = module
+        .split_once("pub struct Whole {")
+        .expect("the value of the store")
+        .1;
+    for field in ["divider", "run", "start"] {
+        assert!(whole.contains(&format!("pub {field}: ")), "{whole}");
+    }
+    let mut methods = String::new();
+    render_methods(
+        &mut methods,
+        config,
+        "config",
+        Call::Fixed(config.elements.first().expect("one element").offset),
+        Mode::Owned,
+    )
+    .expect("the owner's methods render");
+    // Its one write, after the read that keeps the reserved bits.
+    assert!(
+        methods.contains("pub fn store_config(&mut self, fields: config::Whole)"),
+        "{methods}"
+    );
+    assert_eq!(methods.matches("write::<").count(), 1, "{methods}");
+    assert!(!methods.contains("modify_config"), "{methods}");
+}
+
+#[test]
+fn a_word_is_stored_whole_only_when_a_store_gives_every_bit_and_nothing_else_writes_it() {
+    for (from, to, reason) in [
+        ("mask = 0x40001fff", "mask = 0x00001fff", "0x40000000"),
+        (
+            "class = \"write-trigger\"",
+            "class = \"write-one-to-clear\"",
+            "gives START no value",
+        ),
+        (
+            "class = \"hardware-written\"",
+            "class = \"plain\"",
+            "the hardware changes none",
+        ),
+        ("\"The hardware changes it.\"", "\" \"", "needs its reason"),
+        (
+            "stored-whole = ",
+            "data-port = { sources = [\"SRC\"] }\nstored-whole = ",
+            "a port has its own store",
+        ),
+        (
+            "stored-whole = ",
+            "read-side-effect = { sources = [\"SRC\"] }\nstored-whole = ",
+            "a read changes it",
+        ),
+    ] {
+        let error = read(&stored_whole(from, to)).expect_err("the word is refused");
+        assert!(
+            matches!(&error.kind, ErrorKind::StoredWhole(text) if text.contains(reason)),
+            "{error}"
+        );
+    }
+}

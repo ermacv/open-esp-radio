@@ -21,11 +21,14 @@
 //! TIMG0 stand observations (HW7, HW23) were not repeated on TIMG1.
 
 use super::timg0_alarm::{
-    InterruptRegisters, InvalidDelay, MAX_DELAY_MICROS, Observation, ProgramRegisters, acknowledge,
+    InterruptRegisters, InvalidDelay, MAX_DELAY_MICROS, MICROSECOND, Observation, acknowledge,
     arm_after, disarm,
 };
-use oer_chips_esp32s31_pac::{instances, ownership::TimerGroup1Peripherals, timg};
+use oer_chips_esp32s31_pac::{instances, ownership::TimerGroup1Peripherals};
 use oer_chips_family_platform_interrupt_table::EventAuthority;
+use oer_ip_espressif_timg_block::registers::{
+    Timer0, Timer0Interrupt, Timer1, Timer1Interrupt, int_ena_timers::T0IntEna,
+};
 use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{At, InterruptSource, Placement};
 use oer_portable_time::Duration;
@@ -67,21 +70,21 @@ pub struct Timg1Timer1Parts {
 /// T1's configuration, counter, alarm and load words, without its enable
 /// lane, which [`Timg1AlarmProgram::open_timer1`] opens once.
 #[must_use = "dropping the program part permanently loses its register authority"]
-pub struct Timg1Timer1Program<P: Placement = TimerPlacement>(timg::Timg1Timer1<P>);
+pub struct Timg1Timer1Program<P: Placement = TimerPlacement>(Timer1<P>);
 
 /// Only T1's acknowledgement strobe. This affine owner stays in the handler
 /// for the image's lifetime; it cannot program, enable or observe.
 #[must_use = "the interrupt table retains this owner for the image's lifetime"]
-pub struct Timg1Timer1Interrupt<P: Placement = TimerPlacement>(timg::Timg1Timer1Interrupt<P>);
+pub struct Timg1Timer1Interrupt<P: Placement = TimerPlacement>(Timer1Interrupt<P>);
 
-impl<P: Placement> InterruptSource for Timg1Timer1Interrupt<P> {
+impl InterruptSource for Timg1Timer1Interrupt {
     // SOURCE: generated TIMERGRP1_T1/source29 interrupt facts in the
     // register model.
     const SOURCE: oer_portable_mmio::SourceNumber =
-        <timg::Timg1Timer1Interrupt<P> as InterruptSource>::SOURCE;
+        <Timer1Interrupt<TimerPlacement> as InterruptSource>::SOURCE;
 }
 
-impl<P: Placement> Timg1Timer1Program<P> {
+impl Timg1Timer1Program {
     /// Replace the old target with a positive interval counted from a fresh
     /// zero: stop, load zero and the target, then start with the alarm on.
     /// T1's enable lane stays as [`Timg1AlarmProgram::open_timer1`] left it.
@@ -94,11 +97,29 @@ impl<P: Placement> Timg1Timer1Program<P> {
     pub fn arm_after(
         &mut self,
         delay: Duration,
-        _authority: &impl EventAuthority<Timg1Timer1Interrupt<P>>,
+        _authority: &impl EventAuthority<Timg1Timer1Interrupt>,
     ) -> Result<(), InvalidDelay> {
         self.arm(delay)
     }
 
+    /// Move the alarm of the counter [`arm_after`](Self::arm_after) started
+    /// to `target` microseconds from that zero and enable it again, without
+    /// stopping, reloading or resetting the divider. A target the counter
+    /// already passed fires at once.
+    ///
+    /// # Errors
+    /// [`InvalidDelay`] for a target past the counter's range, before any
+    /// write.
+    pub fn alarm_at(
+        &mut self,
+        target: Duration,
+        _authority: &impl EventAuthority<Timg1Timer1Interrupt>,
+    ) -> Result<(), InvalidDelay> {
+        self.move_alarm(target)
+    }
+}
+
+impl<P: Placement> Timg1Timer1Program<P> {
     fn arm(&mut self, delay: Duration) -> Result<(), InvalidDelay> {
         let micros = delay.as_micros();
         if micros == 0 || micros > MAX_DELAY_MICROS {
@@ -113,25 +134,9 @@ impl<P: Placement> Timg1Timer1Program<P> {
             w.set_t_load_hi(U32::constant::<0>());
         });
         self.0.trigger_t1load_t_load(1);
-        self.0.configure_timg1_timer1_armed();
+        self.0.arm(MICROSECOND);
         oer_portable_riscv::fence();
         Ok(())
-    }
-
-    /// Move the alarm of the counter [`arm_after`](Self::arm_after) started
-    /// to `target` microseconds from that zero and enable it again, without
-    /// stopping, reloading or resetting the divider. A target the counter
-    /// already passed fires at once.
-    ///
-    /// # Errors
-    /// [`InvalidDelay`] for a target past the counter's range, before any
-    /// write.
-    pub fn alarm_at(
-        &mut self,
-        target: Duration,
-        _authority: &impl EventAuthority<Timg1Timer1Interrupt<P>>,
-    ) -> Result<(), InvalidDelay> {
-        self.move_alarm(target)
     }
 
     fn move_alarm(&mut self, target: Duration) -> Result<(), InvalidDelay> {
@@ -140,7 +145,7 @@ impl<P: Placement> Timg1Timer1Program<P> {
             return Err(InvalidDelay { requested: target });
         }
         self.set_alarm(micros);
-        self.0.configure_timg1_timer1_alarm_running();
+        self.0.enable_alarm(MICROSECOND);
         oer_portable_riscv::fence();
         Ok(())
     }
@@ -148,7 +153,7 @@ impl<P: Placement> Timg1Timer1Program<P> {
     /// Stop T1 with its alarm off. Its enable lane stays open; an alarm
     /// that fired before the stop stays pending for the handler.
     pub fn disarm(&mut self) {
-        self.0.configure_timg1_timer1_stopped();
+        self.0.stop(MICROSECOND);
         oer_portable_riscv::fence();
     }
 
@@ -180,21 +185,21 @@ impl<P: Placement> Timg1Timer1Interrupt<P> {
 /// T0 configuration, alarm, load and the whole interrupt-enable word.
 /// This affine owner can move to the handler; it cannot acknowledge.
 #[must_use = "dropping the program part permanently loses its register authority"]
-pub struct Timg1AlarmProgram<P: Placement = TimerPlacement>(timg::Timg1Timer0<P>);
+pub struct Timg1AlarmProgram<P: Placement = TimerPlacement>(Timer0<P>);
 
 /// The group's RAW/ST words and only T0's CLR strobe. This affine owner
 /// stays in the handler for the image's lifetime; it cannot program or enable.
 #[must_use = "the interrupt table retains this owner for the image's lifetime"]
-pub struct Timg1AlarmInterrupt<P: Placement = TimerPlacement>(timg::Timg1InterruptBank<P>);
+pub struct Timg1AlarmInterrupt<P: Placement = TimerPlacement>(Timer0Interrupt<P>);
 
-impl<P: Placement> InterruptSource for Timg1AlarmInterrupt<P> {
+impl InterruptSource for Timg1AlarmInterrupt {
     // SOURCE: generated TIMERGRP1_T0/source28 and ESP-IDF 4d80c1b2
     // interrupt facts in the register model.
     const SOURCE: oer_portable_mmio::SourceNumber =
-        <timg::Timg1InterruptBank<P> as InterruptSource>::SOURCE;
+        <Timer0Interrupt<TimerPlacement> as InterruptSource>::SOURCE;
 }
 
-impl<P: Placement> Timg1AlarmProgram<P> {
+impl Timg1AlarmProgram {
     /// Replace the old target with a positive interval counted from a fresh
     /// zero: stop and mask, load zero and the target, start, then unmask.
     /// Does not acknowledge pending: the handler's interrupt part does that.
@@ -204,9 +209,9 @@ impl<P: Placement> Timg1AlarmProgram<P> {
     pub fn arm_after(
         &mut self,
         delay: Duration,
-        _authority: &impl EventAuthority<Timg1AlarmInterrupt<P>>,
+        _authority: &impl EventAuthority<Timg1AlarmInterrupt>,
     ) -> Result<(), InvalidDelay> {
-        arm_after(self, delay)
+        arm_after(&mut self.0, delay)
     }
 
     /// Move the alarm of the counter [`arm_after`](Self::arm_after) started
@@ -225,22 +230,21 @@ impl<P: Placement> Timg1AlarmProgram<P> {
     pub fn alarm_at(
         &mut self,
         target: Duration,
-        _authority: &impl EventAuthority<Timg1AlarmInterrupt<P>>,
+        _authority: &impl EventAuthority<Timg1AlarmInterrupt>,
     ) -> Result<(), InvalidDelay> {
         alarm_at(self, target)
     }
+}
 
+impl<P: Placement> Timg1AlarmProgram<P> {
     /// Stop and mask T0 without acknowledging RAW.
     pub fn disarm(&mut self) {
-        disarm(self);
+        disarm(&mut self.0);
     }
 
     /// Whether T0's peripheral delivery lane is enabled.
     pub fn enabled(&self) -> bool {
-        matches!(
-            self.0.read_int_ena_timers().t0_int_ena(),
-            oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Enabled
-        )
+        matches!(self.0.read_int_ena_timers().t0_int_ena(), T0IntEna::Enabled)
     }
 
     /// Open T1's delivery lane in the group's enable word, which this
@@ -267,12 +271,12 @@ impl<P: Placement> Timg1AlarmInterrupt<P> {
     /// Neither ENA nor counter/alarm programming changes; this never rearms.
     /// A spurious entry with RAW zero issues no clear.
     pub fn acknowledge(&mut self) -> Observation {
-        acknowledge(self)
+        acknowledge(&mut self.0)
     }
 
     /// Read T0 RAW/ST, including pending hidden by masking.
     pub fn observe(&self) -> Observation {
-        InterruptRegisters::observe(self)
+        InterruptRegisters::observe(&self.0)
     }
 }
 
@@ -285,7 +289,7 @@ fn alarm_at<P: Placement>(
         return Err(InvalidDelay { requested: target });
     }
     program.set_alarm(micros);
-    program.0.configure_timg1_timer0_alarm_running();
+    program.0.enable_alarm(MICROSECOND);
     oer_portable_riscv::fence();
     Ok(())
 }
@@ -303,65 +307,21 @@ impl<P: Placement> Timg1AlarmProgram<P> {
     }
 }
 
-impl<P: Placement> ProgramRegisters for Timg1AlarmProgram<P> {
-    fn stop(&mut self) {
-        self.0.configure_timg1_timer0_stopped();
-    }
-
-    fn enable(&mut self, lane: oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna) {
-        // Preserve T1, WDT, reserved and unknown lanes. No RAW/CLR authority.
-        self.0.modify_int_ena_timers(|w| {
-            w.set_t0_int_ena(lane);
-        });
-    }
-
-    fn load_interval(&mut self, micros: u64) {
-        // Admission in `arm_after` proves the target fits the alarm words.
-        self.set_alarm(micros);
-        self.0.modify_t0loadlo(|w| {
-            w.set_t_load_lo(0);
-        });
-        self.0.modify_t0loadhi(|w| {
-            w.set_t_load_hi(U32::constant::<0>());
-        });
-        // SOURCE: ESP-IDF 4d80c1b2 components/esp_hal_timg/esp32s31/include/
-        // hal/timer_ll.h:293-321 (set_reload_value / trigger_soft_reload).
-        self.0.trigger_t0load_t_load(1);
-    }
-
-    fn start(&mut self) {
-        // SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, sourced fixed image:
-        // increment, divider40 plus divider reset, no autoreload, EN+ALARM.
-        self.0.configure_timg1_timer0_armed();
-    }
-}
-
-impl<P: Placement> InterruptRegisters for Timg1AlarmInterrupt<P> {
-    fn observe(&self) -> Observation {
-        Observation {
-            pending: self.0.read_int_raw_timers().t0_int_raw(),
-            asserted: self.0.read_int_st_timers().t0_int_st(),
-        }
-    }
-
-    fn clear_timer0(&mut self) {
-        self.0.trigger_int_clr_timers_t0_int_clr();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::peripherals::timg0_alarm::ProgramRegisters;
+    use oer_ip_espressif_timg_block::registers::{t0config, t1config};
 
     fn program(words: &mut [u32]) -> Timg1AlarmProgram<oer_portable_mmio::Host<'_>> {
-        Timg1AlarmProgram(timg::Timg1Timer0::host(words).expect("host memory holds the block"))
+        Timg1AlarmProgram(Timer0::host(words).expect("host memory holds the block"))
     }
 
     #[test]
     fn a_running_alarm_moves_its_target_and_reenables_it_without_a_reload() {
         let mut words = [0; instances::timg1::SIZE / 4];
         let mut timer = program(&mut words);
-        timer.0.configure_timg1_timer0_armed();
+        timer.0.arm(MICROSECOND);
         timer.0.modify_t0loadlo(|w| {
             w.set_t_load_lo(7);
         });
@@ -369,8 +329,10 @@ mod tests {
         assert_eq!(timer.0.read_t0alarmlo().t_alarm_lo(), 0x2345_6789);
         assert_eq!(timer.0.read_t0alarmhi().t_alarm_hi().get(), 1);
         let config = timer.0.read_t0config();
-        assert!(config.t_en() && config.t_increase() && config.t_alarm_en());
-        assert!(!config.t_autoreload());
+        assert_eq!(config.t_en(), t0config::TEn::Enabled);
+        assert_eq!(config.t_increase(), t0config::TIncrease::Increment);
+        assert_eq!(config.t_alarm_en(), t0config::TAlarmEn::Enabled);
+        assert_eq!(config.t_autoreload(), t0config::TAutoreload::Disabled);
         assert_eq!(config.t_divider(), 40, "the divider stays");
         assert_eq!(
             timer.0.read_t0loadlo().t_load_lo(),
@@ -380,7 +342,7 @@ mod tests {
     }
 
     fn timer1(words: &mut [u32]) -> Timg1Timer1Program<oer_portable_mmio::Host<'_>> {
-        Timg1Timer1Program(timg::Timg1Timer1::host(words).expect("host memory holds the block"))
+        Timg1Timer1Program(Timer1::host(words).expect("host memory holds the block"))
     }
 
     #[test]
@@ -393,16 +355,22 @@ mod tests {
                 .expect("a positive delay fits");
             assert_eq!(timer.0.read_t1alarmlo().t_alarm_lo(), 1000);
             let config = timer.0.read_t1config();
-            assert!(config.t_en() && config.t_increase() && config.t_alarm_en());
+            assert_eq!(config.t_en(), t1config::TEn::Enabled);
+            assert_eq!(config.t_increase(), t1config::TIncrease::Increment);
+            assert_eq!(config.t_alarm_en(), t1config::TAlarmEn::Enabled);
             assert_eq!(config.t_divider(), 40);
             timer
                 .move_alarm(Duration::from_micros(3000))
                 .expect("the target fits");
             assert_eq!(timer.0.read_t1alarmlo().t_alarm_lo(), 3000);
-            assert!(timer.0.read_t1config().t_alarm_en());
+            assert_eq!(
+                timer.0.read_t1config().t_alarm_en(),
+                t1config::TAlarmEn::Enabled
+            );
             timer.disarm();
             let config = timer.0.read_t1config();
-            assert!(!config.t_en() && !config.t_alarm_en());
+            assert_eq!(config.t_en(), t1config::TEn::Disabled);
+            assert_eq!(config.t_alarm_en(), t1config::TAlarmEn::Disabled);
         }
         let program = program(&mut words);
         assert!(!program.enabled() && !program.timer1_open());
@@ -425,14 +393,8 @@ mod tests {
         let mut program = program(&mut words);
         program.open_timer1();
         assert!(program.timer1_open() && !program.enabled());
-        ProgramRegisters::enable(
-            &mut program,
-            oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Enabled,
-        );
-        ProgramRegisters::enable(
-            &mut program,
-            oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Disabled,
-        );
+        ProgramRegisters::enable(&mut program.0, T0IntEna::Enabled);
+        ProgramRegisters::enable(&mut program.0, T0IntEna::Disabled);
         assert!(program.timer1_open(), "T0's lane writes keep T1's");
     }
 

@@ -398,15 +398,16 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   binding of a line to its source and handler, memory layout, stack
   placement) are generated from that source; only what the facts
   cannot express is written by hand.
-- **Hardware access.** MMIO only through typed PAC accessors. A missing field
-  is added to `chips/<chip>/registers/` and regenerated (`cargo registers
-  generate --chip <chip>`), never written as a local mask or shift. Code
-  preserves reserved and unknown bits; the one exception is a PAC policy
-  fixed image marked `whole-word`, a vendor's store of a whole word with
-  its `SOURCE:`. Write-trigger (WT/WTC) and `read-observed` words follow
-  [tools/registers/model/README.md](tools/registers/model/README.md).
-  A register the code wrote is not read again to decide anything, unless
-  its `SOURCE:` does so.
+- **Hardware access.** MMIO only through typed accessors, the PAC's or a
+  unit's. A missing field is added to `chips/<chip>/registers/` and regenerated
+  (`cargo registers generate --chip <chip>`), or for a unit to its `facts/`,
+  which its own crate renders; it is never written as a local mask or shift.
+  Code preserves reserved and unknown bits; the one exception is a PAC policy
+  fixed image marked `whole-word`, a vendor's store of a whole word with its
+  `SOURCE:`. Write-trigger (WT/WTC) and `read-observed` words follow
+  [tools/registers/model/README.md](tools/registers/model/README.md). A
+  register the code wrote is not read again to decide anything, unless its
+  `SOURCE:` does so.
 - **Hardware dictionaries and geometry.** Field codes and opcodes are named
   values in the register model, including analog-I2C and hardware-consumed
   memory layouts; HAL selects the generated names. Field widths, maxima,
@@ -449,25 +450,27 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   An existing test that creates a file or starts a program outside this
   exception is debt to remove, never a precedent to repeat.
 - **Generated files.** `chips/*/pac/src/generated.rs` and
-  `chips/*/vendor/facts/**/*.toml` (including TOML files directly in
-  `facts/`) are never read whole or edited by hand: grep them by path,
-  regenerate them. `cargo registers generate --chip <chip>` renders the PAC
-  from `chips/<chip>/registers/chip.toml`, `types/`, `layouts/`,
-  `evidence/` and the schema-7 `policy.toml`, and the chip's linker
-  scripts (`chips/*/platform/layout/linker/`: `runtime.x`, `bootstrap.x`
-  and each module's `modules/<module>/module.x`) from the chip's facts,
-  the family's link rows (`[link]` of `chips/family/facts/layers/family.toml`)
-  and the model's DMA pointer bits; the scripts may be read, never edited.
-  What else is rendered from the facts lies in no file of the tree: the
-  layout crate's recipe renders its `section!` from the same link rows,
-  the one source of every input section name the code writes but
-  `#[hot]`'s, which is `oer-portable-hot`'s own, and its zeroed regions
-  from the family's `[[sections]]`; the bootstrap crate's recipe renders
-  its entry's stack top and clear from that table; the image checks render
-  the stack analysis's coverage reviews in memory from the chip's facts,
-  that table and `stack-coverage-reviews.toml`. `cargo registers generate
-  --chip <chip> --print <dir>` writes these four into a directory for a
-  review to diff.
+  `chips/*/vendor/facts/**/*.toml` (including TOML files directly in `facts/`)
+  are never read whole or edited by hand: grep them by path, regenerate them.
+  `cargo registers generate --chip <chip>` renders the PAC from
+  `chips/<chip>/registers/chip.toml`, `types/`, `layouts/`, `evidence/`, the
+  schema-7 `policy.toml` and the facts of the units `chip.toml` names, and the
+  chip's linker scripts (`chips/*/platform/layout/linker/`: `runtime.x`,
+  `bootstrap.x` and each module's `modules/<module>/module.x`) from the chip's
+  facts, the family's link rows (`[link]` of
+  `chips/family/facts/layers/family.toml`) and the model's DMA pointer bits;
+  the scripts may be read, never edited. What else is rendered from the facts
+  lies in no file of the tree: a unit's block renders its registers and
+  divisions in its recipe (`cargo registers unit --path ip/<vendor>/<unit>
+  --print <dir>` writes them for a review); the layout crate's recipe renders
+  its `section!` from the same link rows, the one source of every input section
+  name the code writes but `#[hot]`'s, which is `oer-portable-hot`'s own, and
+  its zeroed regions from the family's `[[sections]]`; the bootstrap crate's
+  recipe renders its entry's stack top and clear from that table; the image
+  checks render the stack analysis's coverage reviews in memory from the chip's
+  facts, that table and `stack-coverage-reviews.toml`. `cargo registers
+  generate --chip <chip> --print <dir>` writes the last four into a directory
+  for a review to diff.
 - **Sources.** No vendor binaries, disassembly or credentials in git. A
   recovered value carries its `SOURCE:`. From sources without a license only
   facts, never code or verbatim tables
@@ -516,12 +519,20 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   model and its sans-IO operations over a transport's interface of
   `portable/`; it names no chip, and the driver that joins it to a
   chip's blocks is the chip's),
+  `ip/` the blocks inside a SoC that name no chip, each a unit
+  (`ip/<vendor>/<unit>`: `facts/`, its registers, how its words divide
+  among owners, how a word is accessed and what it asks of the SoC;
+  `block/`, its devices, whose recipe renders the facts; `model/`, its
+  host model; it stands on `portable/` alone, and the chip makes its
+  instances, binds what they ask for and gives its divisions their
+  owners),
   `chips/` the hardware layers
   (`chips/family` what every chip of the family shares, `chips/<chip>` one
-  chip, `chips/<chip>/app` its application entry), `oer/` the application
-  entry an image uses, `examples/` examples on it, `hil/` checks on hardware
-  (`agent`, `services`, `images` on the entry, `probes` below it,
-  `scenarios` their host programs). A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. Executables only in `examples/`, `hil/`,
+  chip, `chips/<chip>/ip` the chip's own blocks, whose fields name other
+  blocks of it, `chips/<chip>/app` its application entry), `oer/` the
+  application entry an image uses, `examples/` examples on it, `hil/` checks
+  on hardware (`agent`, `services`, `images` on the entry, `probes` below
+  it, `scenarios` their host programs). A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. Executables only in `examples/`, `hil/`,
   `tools/` and a chip's `bootstrap`. A crate's code and its build recipe
   are two things. The code (`src/`, `[dependencies]`) runs on the chip;
   the recipe (`build.rs`, `[build-dependencies]`) runs on the host, is a
@@ -540,6 +551,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   path (`oer-chips-esp32s31-hal`, `oer-hil-probes-esp32s31-rx-ring`); the
   entry is `oer`. A crate never sits inside another; a new crate needs a
   reason (dependency direction, license, target, independent consumer).
+  A unit is named after its type, never after an instance, under the
+  vendor that defines its registers or commands: the maker, or the body
+  of the standard it follows. A block becomes a unit when it has facts and
+  a render of its own, never before: until then it lies in `chips/<chip>/ip`
+  and its type in the chip's register model.
   A module read by one crate lives in that crate, unless a rule names its
   home (a hand-over between contexts is `portable/hand-over`'s, whoever
   reads it). Any other module enters `portable/` with two readers in the

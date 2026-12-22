@@ -63,6 +63,8 @@ pub enum ErrorKind {
         expected: &'static str,
         found: &'static str,
     },
+    #[error("unit: {0}")]
+    Unit(String),
     #[error("extent: {0}")]
     Extent(String),
     #[error("hart-local: {0}")]

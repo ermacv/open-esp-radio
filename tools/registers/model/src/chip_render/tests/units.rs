@@ -1,0 +1,402 @@
+//! A unit's instances in a chip: their PAC, and what the root and the
+//! policy may say of them.
+
+use super::try_render;
+
+const DIRECTORY: &str = "ip/vendor/pulse";
+
+const TYPE: &str = r#"
+schema = 3
+
+[type]
+name = "PULSE"
+description = "A synthetic pulse counter."
+sources = ["PULSE_MANUAL"]
+
+[[interrupt-outputs]]
+name = "FIRST"
+sources = ["PULSE_MANUAL"]
+
+[[interrupt-outputs]]
+name = "SECOND"
+sources = ["PULSE_MANUAL"]
+
+[review]
+sources = ["PULSE_MANUAL"]
+provenance = "imported"
+accuracy = "exact"
+completeness = "complete"
+naming = "vendor"
+
+[[registers]]
+name = "CONTROL"
+offset = 0x0
+
+[[registers.fields]]
+name = "GO"
+bits = "0"
+class = "plain"
+
+[[registers]]
+name = "STATUS"
+offset = 0x4
+
+[[registers.fields]]
+name = "ENDED"
+bits = "0"
+class = "read-only"
+
+[[registers]]
+name = "CLEAR"
+offset = 0x8
+
+[[registers.fields]]
+name = "FIRST_CLR"
+bits = "0"
+class = "write-trigger"
+
+[[registers.fields]]
+name = "SECOND_CLR"
+bits = "1"
+class = "write-trigger"
+"#;
+
+const UNIT: &str = r#"
+[inputs]
+clocks = ["count"]
+sources = ["PULSE_MANUAL"]
+
+[[divisions]]
+name = "Counter"
+description = "The count."
+registers = ["CONTROL"]
+sources = ["PULSE_MANUAL"]
+
+[[divisions]]
+name = "FirstInterrupt"
+description = "The status and the first strobe."
+registers = ["STATUS"]
+triggers = [{ register = "CLEAR", fields = ["FIRST_CLR"] }]
+interrupt = "FIRST"
+sources = ["PULSE_MANUAL"]
+
+[[divisions]]
+name = "SecondInterrupt"
+description = "The second strobe."
+triggers = [{ register = "CLEAR", fields = ["SECOND_CLR"] }]
+interrupt = "SECOND"
+sources = ["PULSE_MANUAL"]
+"#;
+
+const SOURCES: &str = "[[sources]]\nid = \"PULSE_MANUAL\"\ndescription = \"Its manual.\"\n";
+
+/// Two instances of the unit, every output and clock of each bound.
+const INSTANCES: &str = r#"
+[[instances]]
+name = "PULSE0"
+type = "PULSE"
+base = 0x60008000
+extent = { size = 0x100 }
+sources = ["SRC_HEADER"]
+clocks = [{ role = "count", field = "RADIO0.RAD_ENABLE.RX", sources = ["SRC_HEADER"] }]
+
+[[instances]]
+name = "PULSE1"
+type = "PULSE"
+base = 0x60009000
+extent = { size = 0x100 }
+sources = ["SRC_HEADER"]
+clocks = [{ role = "count", field = "RADIO1.RAD_CONFIG.RAD_ENABLE", sources = ["SRC_HEADER"] }]
+
+[[interrupts]]
+name = "PULSE0_FIRST"
+source = 3
+instance = "PULSE0"
+output = "FIRST"
+sources = ["SRC_HEADER"]
+
+[[interrupts]]
+name = "PULSE0_SECOND"
+source = 4
+instance = "PULSE0"
+output = "SECOND"
+sources = ["SRC_HEADER"]
+
+[[interrupts]]
+name = "PULSE1_FIRST"
+source = 5
+instance = "PULSE1"
+output = "FIRST"
+sources = ["SRC_HEADER"]
+
+[[interrupts]]
+name = "PULSE1_SECOND"
+source = 6
+instance = "PULSE1"
+output = "SECOND"
+sources = ["SRC_HEADER"]
+
+[[unbound-interrupts]]"#;
+
+/// The first instance's every division has an owner; of the second only the
+/// first handler's.
+const PARTITIONS: &str = r#"
+[[partitions]]
+name = "PulsePeripherals"
+member = "pulses"
+description = "The pulse counters."
+
+[[partitions.parts]]
+name = "Counter0"
+instance = "PULSE0"
+division = "Counter"
+
+[[partitions.parts]]
+name = "First0"
+instance = "PULSE0"
+division = "FirstInterrupt"
+
+[[partitions.parts]]
+name = "Second0"
+instance = "PULSE0"
+division = "SecondInterrupt"
+
+[[partitions.parts]]
+name = "First1"
+instance = "PULSE1"
+division = "FirstInterrupt"
+
+[[partitions]]"#;
+
+/// The synthetic chip with the unit, `edits` applied to its texts: `(from,
+/// to)` once each, in whichever of them holds `from`: its rendering or the
+/// refusal.
+fn with_unit(edits: &[(&str, &str)]) -> Result<String, String> {
+    rendered_with(&texts(edits))
+}
+
+/// The unit's two files, its instances and its parts, `edits` applied.
+fn texts(edits: &[(&str, &str)]) -> [String; 4] {
+    let mut texts = [TYPE, UNIT, INSTANCES, PARTITIONS].map(str::to_owned);
+    for (from, to) in edits {
+        let text = texts
+            .iter_mut()
+            .find(|text| text.contains(from))
+            .unwrap_or_else(|| panic!("no text holds {from:?}"));
+        *text = text.replacen(from, to, 1);
+    }
+    texts
+}
+
+fn rendered_with([block, unit, instances, partitions]: &[String; 4]) -> Result<String, String> {
+    let facts = |file: &str| format!("{DIRECTORY}/facts/{file}");
+    let type_path = facts("type.toml");
+    let unit_path = facts("unit.toml");
+    let sources_path = facts("sources.toml");
+    // The gates of its clocks carry named values.
+    let gate = |name: &str| format!("name = \"{name}\"\nbits = \"0\"\nclass = \"plain\"\n");
+    let named = |name: &str| {
+        format!(
+            "{}values = [{{ name = \"GATED\", value = 0 }}, {{ name = \"RUNNING\", value = 1 }}]\n",
+            gate(name)
+        )
+    };
+    let (rx, enable) = (gate("RX"), gate("RAD_ENABLE"));
+    let (named_rx, named_enable) = (named("RX"), named("RAD_ENABLE"));
+    try_render(&[
+        ("types/radio.toml", rx.as_str(), named_rx.as_str()),
+        ("types/radio.toml", &enable, &named_enable),
+        ("chip.toml", "count = 3", "count = 7"),
+        (
+            "chip.toml",
+            "layouts = [",
+            &format!("units = [\"{DIRECTORY}\"]\nlayouts = ["),
+        ),
+        ("chip.toml", "[[unbound-interrupts]]", instances),
+        ("policy.toml", "[[partitions]]", partitions),
+        (&type_path, "", block),
+        (&unit_path, "", unit),
+        (&sources_path, "", SOURCES),
+    ])
+}
+
+fn refusal(edits: &[(&str, &str)]) -> String {
+    match with_unit(edits) {
+        Ok(_) => panic!("the chip renders with {edits:?}"),
+        Err(error) => error,
+    }
+}
+
+#[test]
+fn a_unit_s_type_is_its_crate_s_and_its_instances_are_the_chip_s() {
+    let rust = with_unit(&[]).expect("the chip with a unit renders");
+    let module = "oer_ip_vendor_pulse_block::registers";
+    for line in [
+        format!("impl {module}::Outputs for Pulse0 {{"),
+        "const FIRST: oer_portable_mmio::SourceNumber = super::Interrupt::PULSE0_FIRST.source();"
+            .to_owned(),
+        "const SECOND: oer_portable_mmio::SourceNumber = super::Interrupt::PULSE1_SECOND.source();"
+            .to_owned(),
+        format!(
+            "pub counter0: {module}::Counter<oer_portable_mmio::At<super::instances::Pulse0>>,"
+        ),
+        format!(
+            "pub first1: {module}::FirstInterrupt<oer_portable_mmio::At<super::instances::Pulse1>>,"
+        ),
+        // Each claim's block and what the unit divides it into; the second
+        // instance's other handler is given to nobody, and its counter,
+        // which no part names, is not claimed at all.
+        format!(
+            "oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Pulse1>, {module}::PulseDivision>"
+        ),
+        format!(",) = {module}::pulse_divide(unit_1);"),
+        format!(", _,) = {module}::pulse_divide(unit_2);"),
+    ] {
+        assert!(rust.contains(&line), "no {line:?}");
+    }
+    assert!(
+        !rust.contains("pub mod pulse {"),
+        "the module is the unit's"
+    );
+    assert_eq!(rust.matches(&format!("{module}::CounterWords>")).count(), 1);
+    assert!(!rust.contains("unit_3"), "three claims");
+}
+
+#[test]
+fn an_instance_binds_every_role_and_every_output_its_unit_asks_for() {
+    for (edit, reason) in [
+        (
+            (
+                "clocks = [{ role = \"count\", field = \"RADIO1.RAD_CONFIG.RAD_ENABLE\", sources = [\"SRC_HEADER\"] }]\n",
+                "",
+            ),
+            "leaves the clock count of PULSE unbound",
+        ),
+        (
+            (
+                "role = \"count\", field = \"RADIO1",
+                "role = \"bus\", field = \"RADIO1",
+            ),
+            "binds the clock bus, which PULSE does not ask for",
+        ),
+        (
+            (
+                "clocks = [{ role = \"count\", field = \"RADIO1",
+                "resets = [{ role = \"count\", field = \"RADIO1",
+            ),
+            "leaves the clock count of PULSE unbound",
+        ),
+        (
+            (
+                "source = 6\ninstance = \"PULSE1\"\noutput = \"SECOND\"",
+                "source = 6\ninstance = \"RADIO1\"",
+            ),
+            "binds 0 interrupt sources to the output SECOND",
+        ),
+        (
+            (
+                "source = 6\ninstance = \"PULSE1\"\noutput = \"SECOND\"",
+                "source = 6\ninstance = \"PULSE1\"\noutput = \"FIRST\"",
+            ),
+            "binds 2 interrupt sources to the output FIRST",
+        ),
+        (
+            (
+                "name = \"PULSE1\"\ntype = \"PULSE\"\n",
+                "name = \"PULSE1\"\ntype = \"PULSE\"\nmuxes = [{ role = \"bus\", field = \"RADIO1.RAD_CONFIG.RAD_ENABLE\", inputs = { 0 = \"XTAL\" }, sources = [\"SRC_HEADER\"] }]\n",
+            ),
+            "binds the mux bus before no clock",
+        ),
+        (
+            ("RADIO1.RAD_CONFIG.RAD_ENABLE", "PULSE0.CONTROL.GO"),
+            "a unit's field gates",
+        ),
+    ] {
+        let error = refusal(&[edit]);
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn a_part_of_a_unit_s_instance_names_its_division_and_nothing_else() {
+    let last = "instance = \"PULSE1\"\ndivision = \"FirstInterrupt\"\n";
+    for (to, reason) in [
+        (
+            "instance = \"PULSE1\"\nregisters = [\"STATUS\"]\n",
+            "names no division of PULSE",
+        ),
+        (
+            "instance = \"PULSE1\"\ndivision = \"ThirdInterrupt\"\n",
+            "ThirdInterrupt is no division of PULSE",
+        ),
+        (
+            "instance = \"PULSE1\"\ndivision = \"FirstInterrupt\"\nregisters = [\"STATUS\"]\n",
+            "states more than its division",
+        ),
+        (
+            "instance = \"PULSE1\"\ndivision = \"FirstInterrupt\"\ninterrupt = \"PULSE1_SECOND\"\n",
+            "states more than its division",
+        ),
+        (
+            "instance = \"RADIO0\"\ndivision = \"FirstInterrupt\"\n",
+            "RADIO0 is no instance of a unit",
+        ),
+        (
+            "instance = \"PULSE0\"\ndivision = \"FirstInterrupt\"\n",
+            "is held by part PulsePeripherals.First0 already",
+        ),
+    ] {
+        let error = refusal(&[(last, to)]);
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn no_row_of_the_policy_describes_a_unit_s_word() {
+    for (row, named) in [
+        (
+            "[[unclaimed]]\ninstance = \"PULSE1\"\nregisters = [\"CONTROL\"]\nreason = \"No owner.\"\n",
+            "unclaimed",
+        ),
+        (
+            "[[unclaimed]]\ninstances = [\"PULSE1\"]\nreason = \"No owner.\"\n",
+            "already",
+        ),
+        (
+            "[[record-words]]\nregister = \"PULSE0.STATUS\"\nreason = \"A record.\"\nsources = [\"SRC_DRIVER\"]\n",
+            "PULSE0.STATUS",
+        ),
+        (
+            "[[fixed-register-images]]\nname = \"start_pulse\"\nregister = \"PULSE0.CONTROL\"\nvalue = 1\nwhole-word = true\nsources = [\"SRC_DRIVER\"]\n",
+            "start_pulse",
+        ),
+        (
+            "[[partition-image-reads]]\nname = \"pulse_image\"\npartition = \"PulsePeripherals\"\nsources = [\"SRC_DRIVER\"]\n",
+            "pulse_image",
+        ),
+    ] {
+        let error = refusal(&[(
+            "\n[[partitions]]\nname = \"PulsePeripherals\"",
+            &format!("\n{row}\n[[partitions]]\nname = \"PulsePeripherals\""),
+        )]);
+        assert!(error.contains(named), "{error}");
+    }
+}
+
+#[test]
+fn a_unit_lies_in_its_vendor_s_directory_and_its_type_is_one() {
+    let wrong = try_render(&[(
+        "chip.toml",
+        "layouts = [",
+        "units = [\"devices/pulse\"]\nlayouts = [",
+    )])
+    .expect_err("a unit elsewhere is refused");
+    assert!(wrong.contains("ip/<vendor>/<unit>"), "{wrong}");
+    let twice = refusal(&[("name = \"PULSE\"", "name = \"COUNTER\"")]);
+    assert!(twice.contains("type COUNTER"), "{twice}");
+    let unread = refusal(&[("registers = [\"CONTROL\"]", "registers = [\"CONTROLS\"]")]);
+    assert!(
+        unread.contains(DIRECTORY) && unread.contains("CONTROLS is no register"),
+        "{unread}"
+    );
+}

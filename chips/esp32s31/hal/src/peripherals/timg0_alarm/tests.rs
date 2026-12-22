@@ -5,6 +5,8 @@ use oer_portable_clock::Clock;
 use oer_portable_time::Instant;
 use oer_portable_time_virtual::VirtualClock;
 
+use oer_ip_espressif_timg_block::registers::t0config;
+
 use super::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -88,11 +90,8 @@ impl ProgramRegisters for Program<'_> {
         self.0.record(Operation::Stop);
     }
 
-    fn enable(&mut self, lane: oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna) {
-        let enabled = matches!(
-            lane,
-            oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Enabled
-        );
+    fn enable(&mut self, lane: T0IntEna) {
+        let enabled = matches!(lane, T0IntEna::Enabled);
         self.0.enabled.set(enabled);
         self.0.record(Operation::Enable(enabled));
     }
@@ -162,14 +161,14 @@ fn program_stop_and_mask_retain_raw_for_permanent_irq_owner() {
     hardware.advance(1);
     program.stop();
     assert!(irq.observe().asserted, "stop is no acknowledgement");
-    program.enable(oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Disabled);
+    program.enable(T0IntEna::Disabled);
     assert!(irq.observe().pending && !irq.observe().asserted);
-    program.enable(oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Enabled);
+    program.enable(T0IntEna::Enabled);
     assert!(irq.observe().asserted, "unmask redelivers retained RAW");
     disarm(&mut program);
     assert!(irq.observe().pending && !irq.observe().asserted);
     assert!(acknowledge(&mut irq).pending);
-    program.enable(oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Enabled);
+    program.enable(T0IntEna::Enabled);
     assert!(!irq.observe().asserted);
 }
 
@@ -263,13 +262,14 @@ fn spurious_irq_acknowledgement_preserves_a_future_alarm() {
 fn pac_program_adapter_sets_target_reload_and_preserves_sibling_enables() {
     for fill in [0, u32::MAX] {
         let mut words = vec![fill; instances::timg0::SIZE / size_of::<u32>()];
-        let mut program =
-            Timg0AlarmProgram(timg::Timg0Timer0::host(&mut words).expect("memory fits"));
+        let mut program = Timg0AlarmProgram(Timer0::host(&mut words).expect("memory fits"));
         let micros = 0x1_0000_0011;
-        arm_after(&mut program, Duration::from_micros(micros)).expect("delay fits");
+        arm_after(&mut program.0, Duration::from_micros(micros)).expect("delay fits");
         let config = program.0.read_t0config();
-        assert!(config.t_en() && config.t_alarm_en() && config.t_increase());
-        assert!(!config.t_autoreload());
+        assert_eq!(config.t_en(), t0config::TEn::Enabled);
+        assert_eq!(config.t_alarm_en(), t0config::TAlarmEn::Enabled);
+        assert_eq!(config.t_increase(), t0config::TIncrease::Increment);
+        assert_eq!(config.t_autoreload(), t0config::TAutoreload::Disabled);
         assert_eq!(program.0.read_t0alarmlo().t_alarm_lo(), 17);
         assert_eq!(program.0.read_t0alarmhi().t_alarm_hi().get(), 1);
         assert_eq!(program.0.read_t0loadlo().t_load_lo(), 0);
@@ -279,7 +279,8 @@ fn pac_program_adapter_sets_target_reload_and_preserves_sibling_enables() {
         assert_eq!(enables.t1_int_ena(), fill != 0);
         assert_eq!(enables.wdt_int_ena(), fill != 0);
         program.disarm();
-        assert!(!program.0.read_t0config().t_en() && !program.enabled());
+        assert_eq!(program.0.read_t0config().t_en(), t0config::TEn::Disabled);
+        assert!(!program.enabled());
         assert_eq!(program.0.read_int_ena_timers().t1_int_ena(), fill != 0);
         assert_eq!(program.0.read_int_ena_timers().wdt_int_ena(), fill != 0);
     }
@@ -288,8 +289,9 @@ fn pac_program_adapter_sets_target_reload_and_preserves_sibling_enables() {
 #[test]
 fn pac_irq_adapter_observes_raw_independently_of_programming() {
     let mut words = vec![u32::MAX; instances::timg0::SIZE / size_of::<u32>()];
-    let mut irq =
-        Timg0AlarmInterrupt(timg::Timg0InterruptBank::host(&mut words).expect("memory fits"));
+    let (timer0, _) =
+        oer_ip_espressif_timg_block::registers::timg_host(&mut words).expect("memory fits");
+    let mut irq = Timg0AlarmInterrupt(timer0);
     let event = irq.acknowledge();
     assert!(event.pending && event.asserted);
     // Plain Host memory has no hardware CLR effects. Side-effect behavior,
