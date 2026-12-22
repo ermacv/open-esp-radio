@@ -112,7 +112,7 @@ macro_rules! app_descriptor {
         #[unsafe(link_section = $crate::section!(".flash.appdesc"))]
         // USED-BY: the second-stage loader reads it from the image
         // (ESP-IDF `bootloader_support`), and the image pipeline refuses an
-        // ELF without it (`tools/image/build/src/encode.rs`); no code
+        // ELF without it (`build/image/build/src/encode.rs`); no code
         // references it.
         #[used]
         pub static APP_DESCRIPTOR: $crate::AppDescriptor = const {

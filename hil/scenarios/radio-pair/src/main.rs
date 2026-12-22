@@ -25,6 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use oer_hil_host_harness::{Case, Cx, Failure, Role, Scenario, check};
 use oer_hil_services_radio_pair::{
     self as service, BringUp, BroughtUp, Counters, Expect, Expecting, HandOver, HandedOver,
     PhyRecord, PhySearches, ReceiveCounters, ReceiverRequest, Record, RegistrationWaits, Round,
@@ -32,7 +33,6 @@ use oer_hil_services_radio_pair::{
     Target, Targeted, Turn, TurnKind, Turned, TurnedRf, Window, Windowed,
 };
 use oer_protocols_hil_protocol::Service as _;
-use oer_tools_hil_harness::{Case, Cx, Failure, Role, Scenario, check};
 
 const RECEIVER: &str = "receiver";
 const SENDER: &str = "sender";
@@ -368,17 +368,17 @@ const RESTORE: [Case; 1] = [Case {
 }];
 
 /// The scenario's cases by the build they are for.
-const GROUPS: [oer_tools_hil_harness::Group; 6] = [
-    oer_tools_hil_harness::Group::for_role(RECEIVER, &[], &CASES),
-    oer_tools_hil_harness::Group::for_role(RECEIVER, &["small-ring"], &SMALL_RING),
-    oer_tools_hil_harness::Group::for_role(RECEIVER, &["buffers-1664"], &DECIDED),
-    oer_tools_hil_harness::Group::for_role(RECEIVER, &["buffers-1664", "ht40"], &HT40),
-    oer_tools_hil_harness::Group::for_role(SENDER, &["buffers-64"], &COUNT),
-    oer_tools_hil_harness::Group::for_role(RECEIVER, &["restore-fields"], &RESTORE),
+const GROUPS: [oer_hil_host_harness::Group; 6] = [
+    oer_hil_host_harness::Group::for_role(RECEIVER, &[], &CASES),
+    oer_hil_host_harness::Group::for_role(RECEIVER, &["small-ring"], &SMALL_RING),
+    oer_hil_host_harness::Group::for_role(RECEIVER, &["buffers-1664"], &DECIDED),
+    oer_hil_host_harness::Group::for_role(RECEIVER, &["buffers-1664", "ht40"], &HT40),
+    oer_hil_host_harness::Group::for_role(SENDER, &["buffers-64"], &COUNT),
+    oer_hil_host_harness::Group::for_role(RECEIVER, &["restore-fields"], &RESTORE),
 ];
 
-fn main() -> oer_tools_hil_harness::Main {
-    oer_tools_hil_harness::main(&SCENARIO, &GROUPS)
+fn main() -> oer_hil_host_harness::Main {
+    oer_hil_host_harness::main(&SCENARIO, &GROUPS)
 }
 
 /// Which snapshot of a boot.

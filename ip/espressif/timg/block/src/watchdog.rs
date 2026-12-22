@@ -15,7 +15,7 @@
 //! `esp-hal/src/timer/timg.rs:655-669` (the S31 latches its configuration,
 //! a disable included); the unit's `ESP_IDF_4D59230D_S31_TIMG_WDT`.
 
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
 
 use crate::registers::{Watchdog, wdtwprotect::WdtWkey};
 

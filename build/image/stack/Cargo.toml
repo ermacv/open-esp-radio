@@ -1,0 +1,37 @@
+[package]
+name = "oer-build-image-stack"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Worst-case stack bounds of a static RV32 image from its machine code"
+
+[dependencies]
+oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
+# The ULEB128 reader of `.stack_sizes` records.
+gimli = { workspace = true, features = ["read-core"] }
+oer-analysis-elf = { path = "../../../analysis/elf" }
+oer-analysis-riscv-analysis = { path = "../../../analysis/riscv-analysis" }
+oer-analysis-riscv-decode = { path = "../../../analysis/riscv-decode" }
+oer-analysis-riscv-lift = { path = "../../../analysis/riscv-lift" }
+oer-analysis-riscv-model = { path = "../../../analysis/riscv-model" }
+oer-analysis-riscv-program = { path = "../../../analysis/riscv-program" }
+oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+oer-build-image-taken = { path = "../taken" }
+
+[dev-dependencies]
+oer-build-chip-facts = { path = "../../chip/facts" }
+oer-build-chip-render = { path = "../../chip/render" }
+oer-tools-os-process = { path = "../../../tools/os/process", features = ["test-support"] }
+oer-tools-repository-toolchain = { path = "../../../tools/repository/toolchain" }
+# The memfds the trap exits' toolchain test hands rustc.
+rustix = { workspace = true, features = ["fs"] }
+object = { workspace = true, features = ["elf", "std", "write"] }
+
+[lints]
+workspace = true
+

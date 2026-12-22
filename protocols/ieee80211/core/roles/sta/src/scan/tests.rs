@@ -1,5 +1,5 @@
 use super::{BssObservation, ScanCompleteness, ScanObservation, ScanTable, best_matching_ssid};
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{
     ht::{HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN},

@@ -8,7 +8,7 @@
 
 use core::cell::Cell;
 
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_pac::wifi_mac::control;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_tools_test_journal::{Answers, Read, RunInstant, Write, offset};

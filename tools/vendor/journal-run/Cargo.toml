@@ -9,14 +9,14 @@ publish = false
 description = "A function of an image laid out from its ELF, run on a bus onto a journal over device models, and two journals compared in two planes"
 
 [dependencies]
-oer-portable-address-space = { path = "../../../portable/address-space" }
+oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
 oer-analysis-elf = { path = "../../../analysis/elf" }
 oer-analysis-riscv-decode = { path = "../../../analysis/riscv-decode" }
 oer-analysis-riscv-program = { path = "../../../analysis/riscv-program" }
 oer-analysis-riscv-execute = { path = "../../../analysis/riscv-execute" }
 oer-analysis-riscv-model = { path = "../../../analysis/riscv-model" }
 oer-tools-test-journal = { path = "../../test/journal" }
-oer-portable-time = { path = "../../../portable/time" }
+oer-portable-values-time = { path = "../../../portable/values/time" }
 
 [lints]
 workspace = true

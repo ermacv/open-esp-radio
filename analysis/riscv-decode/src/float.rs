@@ -12,7 +12,7 @@
 use crate::effects::{Access, AccessKind, LoadWidth, Memory, Registers, Width};
 use crate::{FReg, Reg};
 use core::fmt;
-use oer_portable_bounded::bits::U8;
+use oer_portable_values_bounded::bits::U8;
 
 /// One operand register and the file it names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]

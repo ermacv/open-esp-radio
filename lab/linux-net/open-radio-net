@@ -1,0 +1,459 @@
+#!/bin/sh
+set -eu
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+LC_ALL=C
+export LC_ALL
+
+# The helper runs from the checkout under the operator: its programs are the
+# checkout's, and its state, its daemons' control sockets, pid files and
+# leases lie in the operator's runtime directory
+# (`oer_lab_fixture::linux_net` names the same places).
+SELF=$(/usr/bin/readlink -f "$0")
+ROOT=${SELF%/lab/linux-net/open-radio-net}
+# CAP_NET_BIND_SERVICE (10), CAP_NET_ADMIN (12) and CAP_NET_RAW (13).
+AMBIENT=0x3400
+HOSTAPD="$ROOT/target/hil/hostapd/hostapd"
+UDHCPC="$ROOT/target/hil/udhcpc/busybox"
+CLIENT_TOOL="$ROOT/target/debug/open-radio-net-client"
+README=lab/linux-net/README.md
+
+# The state's places, for the operations that keep state.
+use_state() {
+    RUN_DIR="${XDG_RUNTIME_DIR:?}/open-esp-radio/linux-net"
+    HOSTAPD_PID="$RUN_DIR/hostapd.pid"
+    DNSMASQ_PID="$RUN_DIR/dnsmasq.pid"
+    DNSMASQ_LEASES="$RUN_DIR/dnsmasq.leases"
+    CTRL_DIR="$RUN_DIR/hostapd"
+    STATE_DIR="$RUN_DIR"
+    PHY_STATE="$STATE_DIR/phy"
+    MAC_STATE="$STATE_DIR/mac"
+    RFKILL_ID_STATE="$STATE_DIR/rfkill-id"
+    RFKILL_SOFT_STATE="$STATE_DIR/rfkill-soft"
+    WPA_PID="$STATE_DIR/wpa-supplicant.pid"
+    WPA_CONFIG="$STATE_DIR/wpa-supplicant.conf"
+    AP_CONFIG="$STATE_DIR/hostapd.conf"
+    WPA_CTRL="$RUN_DIR/wpa-control"
+    /bin/mkdir -p -m 0700 "$RUN_DIR"
+}
+
+# Whether the checkout's build $1 is there; else name it and the command $2
+# that makes it.
+built() {
+    if test -x "$1"; then
+        return 0
+    fi
+    echo "open-radio-net: $1 is missing; build it with \`$2\` ($README)" >&2
+    return 1
+}
+
+HOSTAPD_BUILD="cargo stand fixture build-hostapd"
+UDHCPC_BUILD="cargo stand fixture build-udhcpc"
+CLIENT_BUILD="CARGO_TARGET_DIR=target cargo build --locked -p oer-lab-fixture-helpers"
+
+# An operation's build, which it cannot run without.
+need() {
+    built "$1" "$2" || exit 69
+}
+
+usage() {
+    echo "usage: open-radio-net {capabilities|identity|ap|client|client-dhcp|monitor|monitor-1|monitor-6|monitor-11|observer|managed|stop|status|kernel-log}" >&2
+    exit 64
+}
+
+test "$#" -eq 1 || usage
+
+stop_pidfile() {
+    pidfile=$1
+    if test ! -f "$pidfile"; then
+        return
+    fi
+    pid=$(/bin/cat "$pidfile")
+    case "$pid" in
+        ''|*[!0-9]*) ;;
+        *)
+            /bin/kill "$pid" 2>/dev/null || true
+            # A new wpa_supplicant must not race the previous daemon while it
+            # is still releasing the same nl80211 interface. This previously
+            # produced an intermittent twenty-second scan with zero frames
+            # transmitted by the client, while the target AP kept beaconing.
+            attempts=0
+            while /bin/kill -0 "$pid" 2>/dev/null && test "$attempts" -lt 100; do
+                attempts=$((attempts + 1))
+                /bin/sleep 0.02
+            done
+            ;;
+    esac
+    /bin/rm -f "$pidfile"
+}
+
+stop_radio_services() {
+    radio_cleanup_status=0
+    if test -f "$STATE_DIR/client-session.json" || test -f "$STATE_DIR/client-lease.json"; then
+        if built "$CLIENT_TOOL" "$CLIENT_BUILD"; then
+            "$CLIENT_TOOL" stop-dhcp || radio_cleanup_status=1
+        else
+            radio_cleanup_status=1
+        fi
+    fi
+    stop_pidfile "$WPA_PID" || radio_cleanup_status=1
+    stop_pidfile "$DNSMASQ_PID" || radio_cleanup_status=1
+    stop_pidfile "$HOSTAPD_PID" || radio_cleanup_status=1
+    /usr/bin/iw dev mon0 del 2>/dev/null || true
+    /usr/bin/ip link set wlan0 down 2>/dev/null || true
+    /usr/bin/ip address flush dev wlan0 2>/dev/null || true
+    /bin/rm -f "$WPA_CONFIG" "$AP_CONFIG" || radio_cleanup_status=1
+    /bin/rm -f "$STATE_DIR/client-network.json" || radio_cleanup_status=1
+    /bin/rm -f "$CTRL_DIR/hostapd.log" || radio_cleanup_status=1
+    /bin/rm -rf "$WPA_CTRL" || radio_cleanup_status=1
+    return "$radio_cleanup_status"
+}
+
+discard_pending_client() {
+    /bin/rm -f "$STATE_DIR/client-pending.conf" "$STATE_DIR/client-pending.json"
+}
+
+remember_wifi_identity() {
+    if test ! -e /sys/class/net/wlan0/phy80211; then
+        return
+    fi
+    phy_link=$(/usr/bin/readlink /sys/class/net/wlan0/phy80211) || return
+    phy=$(/usr/bin/basename "$phy_link") || return
+    mac=$(/bin/cat /sys/class/net/wlan0/address) || return
+    /bin/mkdir -p "$STATE_DIR" || return
+    /usr/bin/printf '%s\n' "$phy" >"$PHY_STATE" || return
+    /usr/bin/printf '%s\n' "$mac" >"$MAC_STATE"
+}
+
+acquire_wifi_rfkill() {
+    phy=$(/bin/cat "$PHY_STATE")
+    if test ! -s "$RFKILL_ID_STATE" || test ! -s "$RFKILL_SOFT_STATE"; then
+        /bin/rm -f "$RFKILL_ID_STATE" "$RFKILL_SOFT_STATE"
+        for entry in /sys/class/rfkill/rfkill*; do
+            test -e "$entry/type" || continue
+            test "$(/bin/cat "$entry/type")" = wlan || continue
+            test "$(/bin/cat "$entry/name")" = "$phy" || continue
+            id=${entry##*/rfkill}
+            /usr/bin/printf '%s\n' "$id" >"$RFKILL_ID_STATE"
+            /bin/cat "$entry/soft" >"$RFKILL_SOFT_STATE"
+            break
+        done
+    fi
+    test -s "$RFKILL_ID_STATE"
+    test -s "$RFKILL_SOFT_STATE"
+    id=$(/bin/cat "$RFKILL_ID_STATE")
+    case "$id" in ''|*[!0-9]*) return 1;; esac
+    entry="/sys/class/rfkill/rfkill$id"
+    test "$(/bin/cat "$entry/type")" = wlan
+    test "$(/bin/cat "$entry/name")" = "$phy"
+    test "$(/bin/cat "$entry/hard")" = 0
+    /usr/bin/rfkill unblock "$id"
+    test "$(/bin/cat "$entry/soft")" = 0
+}
+
+restore_wifi_rfkill() {
+    if test ! -s "$RFKILL_ID_STATE" || test ! -s "$RFKILL_SOFT_STATE"; then
+        return
+    fi
+    id=$(/bin/cat "$RFKILL_ID_STATE") || return
+    initial=$(/bin/cat "$RFKILL_SOFT_STATE") || return
+    phy=$(/bin/cat "$PHY_STATE") || return
+    case "$id" in ''|*[!0-9]*) return 1;; esac
+    case "$initial" in 0|1) ;; *) return 1;; esac
+    entry="/sys/class/rfkill/rfkill$id"
+    test "$(/bin/cat "$entry/type")" = wlan || return
+    test "$(/bin/cat "$entry/name")" = "$phy" || return
+    if test "$initial" = 1; then
+        /usr/bin/rfkill block "$id" || return
+    else
+        /usr/bin/rfkill unblock "$id" || return
+    fi
+    test "$(/bin/cat "$entry/soft")" = "$initial" || return
+    /bin/rm -f "$RFKILL_ID_STATE" "$RFKILL_SOFT_STATE"
+}
+
+restore_managed_interface() {
+    if test -e /sys/class/net/wlan0; then
+        /usr/bin/iw dev wlan0 set type managed || return
+        return
+    fi
+    test -s "$PHY_STATE" || return
+    test -s "$MAC_STATE" || return
+    phy=$(/bin/cat "$PHY_STATE") || return
+    mac=$(/bin/cat "$MAC_STATE") || return
+    test -e "/sys/class/ieee80211/$phy" || return
+    /usr/bin/iw phy "$phy" interface add wlan0 type managed addr "$mac"
+}
+
+recreate_managed_interface() {
+    # Repeated target-AP stop/start qualification keeps the Intel PHY alive
+    # across many independent peer epochs. Merely killing wpa_supplicant and
+    # toggling IFF_UP eventually leaves an iwlwifi firmware peer context that
+    # reports authentication attempts to cfg80211 but puts no usable frame on
+    # air. Recreating only the managed wdev releases that fixture-owned state;
+    # the physical adapter, MAC identity and AP-under-test remain unchanged.
+    if test -e /sys/class/net/wlan0; then
+        /usr/bin/iw dev wlan0 del
+    fi
+    restore_managed_interface
+    # NetworkManager leaves every wlan0 to the fixture: the stand's
+    # `keyfile.unmanaged-devices` (lab/router/stand/networkmanager),
+    # which `cargo stand doctor` checks, is authoritative for each new netdev.
+    /usr/bin/ip address flush dev wlan0 2>/dev/null || true
+}
+
+# A fixed stdin protocol: no caller-provided paths or hostapd directives.
+read_ap_profile() {
+    IFS= read -r ap_ssid_hex
+    IFS= read -r ap_passphrase
+    IFS= read -r ap_country
+    IFS= read -r ap_channel
+    IFS= read -r ap_width
+    IFS= read -r ap_he
+    IFS= read -r ap_address
+    IFS= read -r ap_dhcp
+    IFS= read -r ap_noscan
+    IFS= read -r ap_phy
+    case "$ap_noscan" in 0) ;; 1) case "$ap_width" in HT40+|HT40-) ;; *) return 64;; esac;; *) return 64;; esac
+    # `dsss` is a Clause 16 (802.11b) BSS without ERP or HT: a real non-ERP
+    # overlapping BSS for neighbouring ERP/HT protection experiments.
+    case "$ap_phy" in ht) ;; dsss) test "$ap_width" = HT20 || return 64;; *) return 64;; esac
+    case "$ap_ssid_hex" in ''|*[!0-9a-f]*) return 64;; esac
+    test "${#ap_ssid_hex}" -le 64
+    test "$(( ${#ap_ssid_hex} % 2 ))" -eq 0
+    test "${#ap_passphrase}" -ge 8
+    test "${#ap_passphrase}" -le 63
+    case "$ap_passphrase" in *"$(printf '\r')"*) return 64;; esac
+    case "$ap_country" in [A-Z][A-Z]) ;; *) return 64;; esac
+    case "$ap_channel" in [1-9]|1[0-3]) ;; *) return 64;; esac
+    case "$ap_width" in
+        HT20) ap_ht='[SHORT-GI-20]';;
+        HT40+) test "$ap_channel" -le 9; ap_ht='[HT40+][SHORT-GI-20][SHORT-GI-40]';;
+        HT40-) test "$ap_channel" -ge 5; ap_ht='[HT40-][SHORT-GI-20][SHORT-GI-40]';;
+        *) return 64;;
+    esac
+    case "$ap_he" in 0) ;; 1) if test "$ap_width" != HT20 || test "$ap_phy" != ht; then return 64; fi;; *) return 64;; esac
+    # A DSSS BSS only exists on the air: it carries no network service.
+    if test "$ap_phy" = dsss; then
+        if test "$ap_address" != none || test "$ap_dhcp" != none; then return 64; fi
+        return 0
+    fi
+    # Validate the small network argument grammar before touching the radio.
+    # ip/dnsmasq additionally validate address and mask semantics.
+    case "$ap_address" in ''|*[!0-9./]*) return 64;; esac
+    case "$ap_dhcp" in ''|*[!0-9.,]*) return 64;; esac
+    printf '%s\n' "$ap_address" | /usr/bin/awk -F/ 'NF != 2 || $2 < 1 || $2 > 30 {exit 1} {n=split($1,a,"."); if(n!=4) exit 1; for(i=1;i<=4;i++) if(a[i]=="" || a[i]>255) exit 1}'
+    printf '%s\n' "$ap_dhcp" | /usr/bin/awk -F, 'NF != 3 {exit 1} {for(j=1;j<=3;j++) {n=split($j,a,"."); if(n!=4) exit 1; for(i=1;i<=4;i++) if(a[i]=="" || a[i]>255) exit 1}}'
+}
+
+write_ap_profile() {
+    printf 'interface=wlan0\ndriver=nl80211\nctrl_interface=%s\n' "$CTRL_DIR"
+    if test "$ap_phy" = dsss; then
+        printf 'ssid2=%s\ncountry_code=%s\nhw_mode=b\nchannel=%s\n' "$ap_ssid_hex" "$ap_country" "$ap_channel"
+        printf 'supported_rates=10 20 55 110\nbasic_rates=10 20\nwmm_enabled=0\n'
+    else
+        printf 'ssid2=%s\ncountry_code=%s\nhw_mode=g\nchannel=%s\n' "$ap_ssid_hex" "$ap_country" "$ap_channel"
+        printf 'ieee80211n=1\nht_capab=%s\nieee80211ax=%s\nwmm_enabled=1\n' "$ap_ht" "$ap_he"
+    fi
+    printf 'noscan=%s\nht_coex=1\n' "$ap_noscan"
+    printf 'auth_algs=1\nwpa=2\nwpa_passphrase=%s\nwpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\n' "$ap_passphrase"
+}
+
+start_ap() {
+    read_ap_profile
+    remember_wifi_identity
+    acquire_wifi_rfkill
+    stop_radio_services
+    restore_managed_interface
+    /usr/bin/ip link set wlan0 up
+    umask 077
+    write_ap_profile >"$AP_CONFIG"
+    /bin/rm -rf "$CTRL_DIR"
+    /bin/mkdir -m 0700 "$CTRL_DIR"
+    # Daemonization otherwise discards the scan/coexistence decision made
+    # after startup. Keep it readable by the operator until cleanup.
+    : >"$CTRL_DIR/hostapd.log"
+    # The installed hostapd can omit CONFIG_DEBUG_FILE. Capture its foreground
+    # output instead of relying on -f (which can silently do nothing).
+    (exec /usr/bin/setsid /usr/bin/stdbuf -oL -eL "$HOSTAPD" -d "$AP_CONFIG") \
+        </dev/null >"$CTRL_DIR/hostapd.log" 2>&1 &
+    printf '%s\n' "$!" >"$HOSTAPD_PID"
+    # The Rust owner attaches to hostapd's control socket and waits for ENABLED.
+    if test "$ap_phy" != dsss; then
+        /usr/bin/ip address add "$ap_address" dev wlan0
+        /usr/bin/dnsmasq \
+            --conf-file=/dev/null \
+            --interface=wlan0 \
+            --bind-interfaces \
+            --dhcp-range="$ap_dhcp,1h" \
+            --dhcp-leasefile="$DNSMASQ_LEASES" \
+            --pid-file="$DNSMASQ_PID"
+    fi
+}
+
+start_monitor() {
+    frequency=$1
+    width=$2
+    remember_wifi_identity
+    acquire_wifi_rfkill
+    stop_radio_services
+    phy=$(/bin/cat "$PHY_STATE")
+    mac=$(/bin/cat "$MAC_STATE")
+    # iwlwifi kept a firmware channel context owned by the managed wdev even
+    # after changing wlan0's type. That made both DOWN-before-frequency and
+    # UP-before-frequency sequences fail with EBUSY. Destroy the managed wdev
+    # and create a genuine standalone monitor wdev instead. PHY/MAC identity
+    # is retained in the operator's runtime directory so `managed` can always
+    # recreate wlan0.
+    /usr/bin/iw dev wlan0 del
+    /usr/bin/iw phy "$phy" interface add mon0 type monitor addr "$mac"
+    # The standalone iwlwifi wdev acquires its firmware channel context when
+    # it becomes UP. Unlike a type-converted managed wdev, frequency selection
+    # after this transition is no longer rejected as busy.
+    /usr/bin/ip link set mon0 up
+    /usr/bin/iw dev mon0 set freq "$frequency" "$width"
+}
+
+start_client() {
+    umask 077
+    # Validate the complete typed request before changing the radio. Only the
+    # address mode and frequency leave the private profile renderer.
+    setup=$("$CLIENT_TOOL" profile)
+    IFS=' ' read -r address frequency extra <<EOF
+$setup
+EOF
+    test -z "$extra"
+
+    remember_wifi_identity
+    acquire_wifi_rfkill
+    stop_radio_services
+    recreate_managed_interface
+    /usr/bin/ip link set wlan0 up
+    /bin/rm -rf "$WPA_CTRL"
+    /bin/mkdir -m 0700 "$WPA_CTRL"
+
+    /bin/mv "$STATE_DIR/client-pending.conf" "$WPA_CONFIG"
+    /bin/mv "$STATE_DIR/client-pending.json" "$STATE_DIR/client-network.json"
+    /usr/bin/wpa_supplicant -B -P "$WPA_PID" -i wlan0 -c "$WPA_CONFIG" >/dev/null 2>&1
+    # The Rust owner subscribes before ENABLE_NETWORK and waits on events.
+    /usr/bin/iw dev wlan0 set power_save off
+    case "$address" in none|dhcp) ;; *) /usr/bin/ip address add "$address" dev wlan0;; esac
+}
+
+restore_managed() {
+    managed_restore_status=0
+    remember_wifi_identity || managed_restore_status=1
+    stop_radio_services || managed_restore_status=1
+    discard_pending_client || managed_restore_status=1
+    restore_managed_interface || managed_restore_status=1
+    restore_wifi_rfkill || managed_restore_status=1
+    return "$managed_restore_status"
+}
+
+if test "$1" != capabilities; then
+    # The network operations run with the launcher's three capabilities,
+    # raised ambient for this shell and every program it starts. A direct
+    # call re-enters through the launcher once.
+    ambient=$(/usr/bin/awk '$1 == "CapAmb:" { print $2 }' /proc/self/status)
+    if test "$(( 0x$ambient & AMBIENT ))" -ne "$(( AMBIENT ))"; then
+        LAUNCHER="${HOME:?}/.local/libexec/oer-net-caps"
+        if test "${OPEN_RADIO_NET_ENTERED-}" = 1; then
+            echo "open-radio-net: $LAUNCHER did not raise its capabilities ($README)" >&2
+            exit 77
+        fi
+        if test ! -x "$LAUNCHER"; then
+            echo "open-radio-net: $LAUNCHER is missing or not executable ($README, one-time setup)" >&2
+            exit 77
+        fi
+        OPEN_RADIO_NET_ENTERED=1
+        export OPEN_RADIO_NET_ENTERED
+        exec "$LAUNCHER" \
+            --inh-caps +net_admin,+net_raw,+net_bind_service \
+            --ambient-caps +net_admin,+net_raw,+net_bind_service \
+            -- /bin/sh "$SELF" "$@"
+    fi
+    unset OPEN_RADIO_NET_ENTERED
+fi
+
+case "$1" in
+    capabilities)
+        /usr/bin/printf 'schema=17 station_ap=ht20,ht40,he20 legacy_ap=dsss client=ht,non-ht client_security=open,wpa2 client_ipv4=none,static,dhcp client_session=status,ping,disconnect client_ping=100x1s observer=20,40 managed=1 rfkill=restore\n'
+        ;;
+    identity)
+        if test -e /sys/class/net/wlan0/phy80211; then
+            /usr/bin/basename "$(/usr/bin/readlink /sys/class/net/wlan0/phy80211)"
+        else
+            use_state
+            phy=$(/bin/cat "$PHY_STATE")
+            case "$phy" in phy[0-9]*) ;; *) exit 1;; esac
+            test -d "/sys/class/ieee80211/$phy"
+            /usr/bin/printf '%s\n' "$phy"
+        fi
+        ;;
+    ap)
+        need "$HOSTAPD" "$HOSTAPD_BUILD"
+        use_state
+        start_ap
+        ;;
+    client)
+        need "$CLIENT_TOOL" "$CLIENT_BUILD"
+        use_state
+        start_client
+        ;;
+    client-dhcp)
+        need "$CLIENT_TOOL" "$CLIENT_BUILD"
+        need "$UDHCPC" "$UDHCPC_BUILD"
+        exec "$CLIENT_TOOL" dhcp
+        ;;
+    monitor)
+        # Compatibility mode: retain an associated/AP wlan0 and add a monitor
+        # view on its existing channel.
+        /usr/bin/iw dev mon0 del 2>/dev/null || true
+        phy=$(/usr/bin/basename "$(/usr/bin/readlink /sys/class/net/wlan0/phy80211)")
+        test -n "$phy"
+        /usr/bin/iw phy "$phy" interface add mon0 type monitor
+        /usr/bin/ip link set mon0 up
+        ;;
+    monitor-1)
+        use_state
+        start_monitor 2412 HT20
+        ;;
+    monitor-6)
+        use_state
+        start_monitor 2437 HT20
+        ;;
+    monitor-11)
+        use_state
+        start_monitor 2462 HT20
+        ;;
+    observer)
+        IFS=' ' read -r frequency width extra
+        test -z "$extra"
+        case "$frequency" in 24[1-6][27]|2472) ;; *) usage;; esac
+        case "$width" in HT20|HT40+|HT40-) ;; *) usage;; esac
+        use_state
+        start_monitor "$frequency" "$width"
+        ;;
+    managed)
+        use_state
+        restore_managed
+        ;;
+    stop)
+        use_state
+        stop_status=0
+        stop_radio_services || stop_status=1
+        discard_pending_client || stop_status=1
+        exit "$stop_status"
+        ;;
+    status)
+        /usr/bin/iw dev
+        /usr/bin/ip -brief address show wlan0 2>/dev/null || true
+        /usr/bin/ip -brief address show mon0 2>/dev/null || true
+        ;;
+    kernel-log)
+        /usr/bin/journalctl --dmesg --no-pager --lines=300
+        ;;
+    *)
+        usage
+        ;;
+esac

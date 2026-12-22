@@ -1,6 +1,6 @@
 //! The same operations by the `p256` crate, an operation at a time.
 //!
-//! Not through `oer-portable-curve-software`: that engine answers a point
+//! Not through `oer-portable-crypto-software-curve`: that engine answers a point
 //! with its y, which costs it a root. Here a point comes from its x and the
 //! parity of its y, before the time is taken, and answers with the same, so
 //! that the time is the operation's alone.

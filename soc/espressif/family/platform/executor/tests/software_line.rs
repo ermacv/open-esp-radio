@@ -30,9 +30,9 @@ fn a_software_interrupt_past_the_last_is_rejected_at_monomorphization() {
     fs::write(
         scratch.path().join("Cargo.toml"),
         format!(
-            "[package]\nname = \"software-line\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[lib]\npath = \"case.rs\"\n[dependencies]\noer-soc-espressif-family-platform-port = {{ path = {:?} }}\noer-portable-riscv = {{ path = {:?} }}\n",
+            "[package]\nname = \"software-line\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[lib]\npath = \"case.rs\"\n[dependencies]\noer-soc-espressif-family-platform-port = {{ path = {:?} }}\noer-portable-machine-riscv = {{ path = {:?} }}\n",
             manifest.join("../port"),
-            manifest.join("../../../../../portable/riscv")
+            manifest.join("../../../../../portable/machine/riscv")
         ),
     )
     .expect("write isolated compiler manifest");

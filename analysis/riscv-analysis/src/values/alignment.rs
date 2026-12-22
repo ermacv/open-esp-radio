@@ -2,7 +2,7 @@
 //! No execution samples, instruction decoding or second value interpreter.
 use super::*;
 use oer_analysis_riscv_decode::{Comparison, IntegerOp};
-use oer_portable_address_space::Displacement;
+use oer_portable_values_address_space::Displacement;
 
 pub(super) mod relations;
 

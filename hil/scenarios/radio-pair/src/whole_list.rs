@@ -8,10 +8,10 @@
 //! acknowledged given. On the ring of sixteen these cases are not in the
 //! run (their group is for `receiver=small-ring`).
 
+use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
     self as service, Burst, Bursted, Rate, Record, To, Window, Windowed,
 };
-use oer_tools_hil_harness::{Cx, Failure};
 
 use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver, target};
 use crate::ring_full::burst_bound;

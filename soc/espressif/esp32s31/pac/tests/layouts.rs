@@ -13,9 +13,9 @@
 //! The generated memory layouts as values and cells: the builders and
 //! getters agree, a field takes a number of its width, cells keep what
 //! they were given, and typed addresses round-trip. Field positions are the
-//! generator's to prove (`tools/registers/generate`), not repeated here.
+//! generator's to prove (`build/registers/generate`), not repeated here.
 
-use oer_portable_bounded::bits::U16;
+use oer_portable_values_bounded::bits::U16;
 
 use oer_soc_espressif_esp32s31_pac::layouts::{
     DmaRef, DmaWindowAddress, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl, WifiTxDmaDescriptor,

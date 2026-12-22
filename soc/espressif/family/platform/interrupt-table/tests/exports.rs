@@ -26,7 +26,7 @@ fn safe_table_exports_resolve_transitive_paths_and_restrict_token_construction()
         .join("../../../../../portable/memory/placement")
         .canonicalize()
         .unwrap();
-    // Macro expansions must resolve oer-portable-riscv through interrupt-table, without
+    // Macro expansions must resolve oer-portable-machine-riscv through interrupt-table, without
     // requiring the consumer to declare that transitive dependency.
     fs::write(
         scratch.path().join("Cargo.toml"),

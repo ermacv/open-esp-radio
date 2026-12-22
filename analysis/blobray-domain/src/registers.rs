@@ -1,6 +1,6 @@
 //! Register-access observations are separate from physical hardware declarations.
 use crate::*;
-use oer_portable_address_space::{Address, Image};
+use oer_portable_values_address_space::{Address, Image};
 
 /// For a load or selected call-result word: what happens to each bit of the loaded value inside the function.
 /// Every bit of the access or result-word width is in exactly one class:

@@ -55,9 +55,9 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_bounded::{Index, bits::U32};
-use oer_portable_command_port::{Dummy, MappedAccess, SpiMode};
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_ports_command_port::{Dummy, MappedAccess, SpiMode};
+use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::MspiClockDivision,
     instances,
@@ -502,9 +502,9 @@ pub const PAGE_BITS: u32 = mmu_item_content::PADDR_WIDTH;
 pub type Page = U32<PAGE_BITS>;
 
 #[cfg(test)]
-impl<'a> FlashController<oer_portable_mmio::Host<'a>> {
+impl<'a> FlashController<oer_portable_machine_mmio::Host<'a>> {
     /// The controller over host memory from the instance's base.
-    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         Ok(Self::new(Spi0Flash::host(words)?))
     }
 }

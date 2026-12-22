@@ -181,7 +181,9 @@ impl Symbolizer {
     /// code.
     pub fn frames(
         &self,
-        address: oer_portable_address_space::Address<oer_portable_address_space::Image>,
+        address: oer_portable_values_address_space::Address<
+            oer_portable_values_address_space::Image,
+        >,
     ) -> Result<Vec<Frame>> {
         let error = |error: gimli::Error| Error::new(format!("DWARF at {address:#010x}: {error}"));
         let mut frames = self

@@ -1,7 +1,7 @@
 # oer-protocols-network-runtime
 
 The task that owns a network core, and the sockets applications hold. It binds
-no executor: time comes from `oer-portable-time`, and a composition declares the
+no executor: time comes from `oer-portable-values-time`, and a composition declares the
 task that polls `Service::run` and then calls `Service::retire`.
 
 One task owns the core. A socket talks to it through queues, and blocks travel
@@ -49,7 +49,7 @@ right's command leaves the right where it is. The result goes to its tag's
 place once, as before. A producer's works are kept and matched in the same way.
 
 **A service and all who use it are tasks of one executor.** What lies between them is
-`oer-portable-hand-over`'s kind for that (`boundary.rs` names it once): no word there is
+`oer-portable-memory-hand-over`'s kind for that (`boundary.rs` names it once): no word there is
 atomic, and an end that would leave the executor does not build. So nobody meets another
 half way through a step, and no call is refused for that.
 

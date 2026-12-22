@@ -2,7 +2,7 @@
 //! receive keeper's task and the probe's, where the report crosses as words.
 
 use oer_hil_services_radio_pair::Seat;
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 
 /// A seat's kind, at bit 0 of its word: the probe's own format between the
 /// keeper's task and the probe's.

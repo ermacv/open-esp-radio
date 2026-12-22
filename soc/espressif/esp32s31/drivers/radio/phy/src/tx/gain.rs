@@ -25,7 +25,7 @@ pub(crate) struct Value {
 }
 
 /// A position in a transmit gain table.
-pub(crate) type GainPosition = oer_portable_bounded::Index<18>;
+pub(crate) type GainPosition = oer_portable_values_bounded::Index<18>;
 
 /// Walk `table` from `index` to the entry bracketing `target`.
 pub(crate) fn select_gain_position(

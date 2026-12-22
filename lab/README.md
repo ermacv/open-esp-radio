@@ -1,0 +1,20 @@
+# The laboratory
+
+`lab/` holds the HIL stand's equipment and its programs: which boards there are,
+who uses them and since when ([repository layout](../docs/repository-layout.md)).
+Who has no laboratory needs nothing of it. The stand has one user; a tool has no
+protection against its operator. A tool runs as the operator, takes what
+the host's one-time setup gives that account (a group, a udev rule, a file
+capability), and checks nothing of its operator: no sudoers policy, no
+root-owned copy of a program, no check of an installed file's owner or
+mode. What coordinates runs stays: the LAB service's leases and their
+claims.
+
+| Folder | Holds |
+| --- | --- |
+| `board/` | what the stand adds to an attached board: its hub port, power and ladder of resets |
+| `router/` | the lab router and its SSH |
+| `arbiter/`, `model/`, `records/` | the leases, the stand file's model, and the records the stand's programs exchange and store |
+| `service/`, `client/`, `cli/`, `stand/` | the LAB service, its client, the client commands, and `cargo stand` over both |
+| `fixture/`, `fixture-helpers/`, `linux-net/` | the Linux fixture's contract, its helper programs, their provider |
+| `peers/` | ESP-IDF projects the stand's boards run beside ours |

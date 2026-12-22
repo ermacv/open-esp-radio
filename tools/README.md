@@ -1,37 +1,31 @@
 # Tools
 
-What runs on the developer's machine, by domain; the analyzer of binaries is a
-root of its own, [`analysis/`](../analysis/blobray-README.md), and so are the operations on one
-attached board, [`board/`](../board/README.md). A domain holds
+The programs over the host's other roots and the checks of the repository, by
+domain. The roots before it answer a question of their own:
+[`build/`](../build/README.md) how an image comes of facts and code,
+[`analysis/`](../analysis/blobray-README.md) what a binary does,
+[`board/`](../board/README.md) how one speaks with an attached board,
+[`lab/`](../lab/README.md) who uses which board of a laboratory, and
+`hil/host/` how a scenario runs ([hil](../hil/README.md)). A domain holds
 its libraries and its program; the layout and its rules are
-[docs/repository-layout.md](../docs/repository-layout.md).
+[docs/repository-layout.md](../docs/repository-layout.md), and what this page
+says of a tool holds for all of them.
 
 ```text
 tools/
   os/         operating-system bindings: processes, serial ports, durable files
   repository/ what a tool knows of this repository: its checkout and Git, the pinned
               toolchain's programs, the command tree every tool prints
-  test/       the layer test (names, unsafe boundary), the compile-fail test support and
-              the register journal (journal/): memories behind portable/mmio's hooked
-              placement, the record, the device models' contract, the comparison of two runs
-  chip/       the chip facts' model, its renders and links, and the chips' profiles and stack policy
-  pins/       the vendor pins: artifacts/ reads and fetches them, cli/ is `cargo pins`
-  regulatory/ `cargo regdb`: the regulatory domains' data against wireless-regdb, and its render
-  registers/  the register model and its generation; cli/ is `cargo registers`
-  image/      the image pipeline: bundle format, build, checks, stack analysis, ESP-IDF; cli/ is `cargo fw`,
-              linker/ the image linker rustc runs
-  lab/        the stand: board/ what it adds to a board (its hub port, power, ladder of
-              resets), router/ the lab router and its SSH, leases, fixtures, records/ the
-              records the stand's programs exchange and store; cli/ is `cargo stand`,
-              fixture/ the Linux fixture contract (a library), fixture-helpers/ the
-              Linux helper programs, linux-net/ their provider
-  hil/        link/ the host end of the HIL core, harness/ a scenario program's run,
-              cli/ is `cargo hil` (scenarios: hil/scenarios/)
+  fw/         `cargo fw`: build, check and compare an image, write it to a board, run it
+  test/       the layer test (names, roots, unsafe boundary), the compile-fail test support,
+              the tests' time (time-virtual/) and the register journal (journal/): memories
+              behind portable/machine/mmio's hooked placement, the record, the device
+              models' contract, the comparison of two runs
   vendor/     the ROM and library copies, lineage, provenance and the PHY archive audit; cli/ is
               `cargo vendor-check`, run/ is `cargo vendor-run` (a vendor's functions run
               against our procedures) over journal-run/ (a function of an image
               run on a bus onto a journal), blobray/ is `cargo blobray` (Blobray over pinned
-              artifacts), boot-chain/ the SDK's second stage and partition table
+              artifacts)
 ```
 
 A program is one package: `main.rs` and its own modules. Code moves into a
@@ -83,18 +77,16 @@ advisory database is fetched into `$CARGO_HOME/advisory-dbs`, the default
 | Task | Entry point |
 | --- | --- |
 | Analyze a captured binary or vendor library | [Blobray](../analysis/blobray-README.md) |
-| Edit or generate the register model | [Register generation](registers/generate/README.md) |
-| Build, inspect or run an application image | [`cargo fw`](image/cli/README.md) |
-| Inspect the image artifact format | [Image bundle](image/bundle/README.md) |
+| Edit or generate the register model | [Register generation](../build/registers/generate/README.md) |
+| Build, inspect or run an application image | [`cargo fw`](fw/README.md) |
+| Inspect the image artifact format | [Image bundle](../build/image/bundle/README.md) |
 | Audit a source-only PHY archive | [PHY archive audit](vendor/cli/PHY_ARCHIVE.md) |
-| Fetch pinned vendor inputs | [Pins library](pins/artifacts/README.md), `cargo pins` |
-| Share the stand: queue, leases, boards | [Arbiter](lab/arbiter/README.md), [a board of the stand](lab/board/STAND.md), `cargo stand --help` |
-| Read or change a record of the stand (a claim, a journal event, the status, a router operation) | [Lab records](lab/records/README.md) |
-| Run a HIL scenario | [`cargo hil`](hil/cli/README.md), [scenarios](../hil/README.md) |
-| Install Linux fixture software | [Fixture contract](lab/fixture/README.md) |
+| Fetch pinned vendor inputs | [Pins library](../build/pins/artifacts/README.md), `cargo pins` |
+| Share the stand: queue, leases, boards | [Arbiter](../lab/arbiter/README.md), [a board of the stand](../lab/board/STAND.md), `cargo stand --help` |
+| Read or change a record of the stand (a claim, a journal event, the status, a router operation) | [Lab records](../lab/records/README.md) |
+| Run a HIL scenario | [`cargo hil`](../hil/host/cli/README.md), [scenarios](../hil/README.md) |
+| Install Linux fixture software | [Fixture contract](../lab/fixture/README.md) |
 | Read the mutants of a sans-IO pull request | [Mutation testing](#mutation-testing) |
-
-Host package paths are listed in the [workspace inventory](../docs/repository-layout.md#workspace-packages).
 
 ## Mutation testing
 

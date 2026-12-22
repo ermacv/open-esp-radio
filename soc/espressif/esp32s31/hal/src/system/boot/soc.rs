@@ -16,8 +16,8 @@
 //! `oer-notes/research/s31-soc-init.md`.
 
 use crate::system::platform::{Hart, SecondaryHart, core_control::CoreControlRegisters};
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     hp_apm::HpApmFilter, hp_mem_apm::HpMemApmFilter, instances, lp_apm::LpApmFilter,
     lp_peri_clkrst::LpPericlkrstRngInit, trng::TrngInit,

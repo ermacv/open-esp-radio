@@ -14,10 +14,10 @@
 //! matched again. Nothing here encodes a frame or holds one: a frame is made
 //! when it goes.
 
-use oer_portable_bounded::Index;
-use oer_portable_crypto::block::Aes128Engine;
-use oer_portable_crypto::random::RandomSource;
-use oer_portable_time::{Duration, Instant};
+use oer_portable_crypto_engine::block::Aes128Engine;
+use oer_portable_crypto_engine::random::RandomSource;
+use oer_portable_values_bounded::Index;
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_rsn::authenticator::{

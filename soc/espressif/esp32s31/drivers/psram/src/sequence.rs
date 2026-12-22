@@ -8,12 +8,12 @@ use oer_ip_ap_memory_octal_psram_block::{
     speeds::{self, Speed},
     write_pair,
 };
-use oer_portable_bounded::{Index, bits::U32};
-use oer_portable_clock::Clock;
-use oer_portable_command_port::{
+use oer_portable_machine_mmio::Placement;
+use oer_portable_ports_clock::Clock;
+use oer_portable_ports_command_port::{
     CommandPort, INPUT_WORDS, Input, MappedAccess, OctalDdr, Transaction,
 };
-use oer_portable_mmio::Placement;
+use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_esp32s31_ip_cache_block::{Caches, Command, Lines, SyncEngine};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     ReferenceDivider, ReferenceDividers, Reset,

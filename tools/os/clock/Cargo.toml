@@ -10,15 +10,15 @@ description = "Host waits bounded by a clock the caller passes: the host's monot
 
 [features]
 # The virtual time (`VirtualTime`) other packages' tests pass.
-test-support = ["dep:oer-portable-time-virtual"]
+test-support = ["dep:oer-tools-test-time-virtual"]
 
 [dependencies]
-oer-portable-clock = { path = "../../../portable/clock" }
-oer-portable-time = { path = "../../../portable/time" }
-oer-portable-time-virtual = { path = "../../../portable/time-virtual", optional = true }
+oer-portable-ports-clock = { path = "../../../portable/ports/clock" }
+oer-portable-values-time = { path = "../../../portable/values/time" }
+oer-tools-test-time-virtual = { path = "../../test/time-virtual", optional = true }
 
 [dev-dependencies]
-oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
+oer-tools-test-time-virtual = { path = "../../test/time-virtual" }
 
 [lints]
 workspace = true

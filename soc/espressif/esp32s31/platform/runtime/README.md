@@ -58,7 +58,7 @@ interrupted `ra`, which the staged runtime's interrupt entry recorded
 (`stacks::interrupted_ra`; the sampler's level is the hart's highest, so no
 entry runs between); in a function that calls nothing it names the caller.
 
-The handler and the task share four queues of `portable/hand-over` and no
+The handler and the task share four queues of `portable/memory/hand-over` and no
 flag: the session (the timer's program with the schedule and the account)
 goes to the handler at the start and back at its end; a stop is found at the
 next tick; and the samples, `N` of 12 octets each, are taken by the task

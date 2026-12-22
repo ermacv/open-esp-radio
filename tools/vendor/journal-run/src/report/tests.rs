@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::planes::{Asked, Mark, view};
-use oer_portable_address_space::Offset;
+use oer_portable_values_address_space::Offset;
 use oer_tools_test_journal::{Entry, EntryIndex, Region};
 
 /// The region of `bytes` bytes from `base`, named `name`: a test's region

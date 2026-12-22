@@ -90,7 +90,7 @@ pub fn maximum_unprotected_apep_bytes(
     // `ic_set_he_rts_threshold_bytes_tab+0x12a`) keep the vendor's low 16
     // bits. A positive sub-symbol budget produces 65533;
     // clamping that result to zero would change the recovered policy.
-    oer_portable_bounded::bits::U16::<16>::field_u64::<0>(
+    oer_portable_values_bounded::bits::U16::<16>::field_u64::<0>(
         (bits.wrapping_mul(symbols).wrapping_sub(22) >> 3).cast_unsigned(),
     )
     .get()

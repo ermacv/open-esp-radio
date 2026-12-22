@@ -5,8 +5,8 @@
 //! after a software reset.
 
 use super::{Hart, SecondaryHart};
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::{HpSysClkrstCore, HpSysClkrstUart0},
     hp_system::HpSysCoreStallStatus,
@@ -244,11 +244,11 @@ impl<P: Placement> Uart0ClockRegisters<P> {
 #[cfg(any(test, feature = "test-support"))]
 impl<'a>
     CoreControlRegisters<
-        oer_portable_mmio::Host<'a>,
-        oer_portable_mmio::Host<'a>,
-        oer_portable_mmio::Host<'a>,
-        oer_portable_mmio::Host<'a>,
-        oer_portable_mmio::Host<'a>,
+        oer_portable_machine_mmio::Host<'a>,
+        oer_portable_machine_mmio::Host<'a>,
+        oer_portable_machine_mmio::Host<'a>,
+        oer_portable_machine_mmio::Host<'a>,
+        oer_portable_machine_mmio::Host<'a>,
     >
 {
     /// Each block over its own host memory from its instance's base.
@@ -258,7 +258,7 @@ impl<'a>
         clocks: &'a mut [u32],
         reset: &'a mut [u32],
         system: &'a mut [u32],
-    ) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         Ok(Self {
             stall: PmuCpuStall::host(stall)?,
             status: HpSysCoreStallStatus::host(status)?,
@@ -281,9 +281,9 @@ pub const HOST_SIZES: [usize; 5] = [
 ];
 
 #[cfg(any(test, feature = "test-support"))]
-impl<'a> Uart0ClockRegisters<oer_portable_mmio::Host<'a>> {
+impl<'a> Uart0ClockRegisters<oer_portable_machine_mmio::Host<'a>> {
     /// The block over host memory from its instance's base.
-    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         HpSysClkrstUart0::host(words).map(Self)
     }
 }
@@ -331,7 +331,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
         *hart.at_mut(stops) = Some(stopped);
     }
     fn fence(&self) {
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
     fn held(&self, hart: Hart) -> bool {
         self.held(hart)

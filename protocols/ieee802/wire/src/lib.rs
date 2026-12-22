@@ -21,7 +21,7 @@
 //!
 //! SOURCE: IEEE Std 802-2014, 8.2 (Universal addresses) and 9.2 (EtherTypes).
 
-use oer_portable_wire::{Error, Reader};
+use oer_portable_values_wire::{Error, Reader};
 
 /// A 48-bit address, of either kind.
 ///
@@ -79,7 +79,7 @@ impl Eui48 {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The first octet of an address.
     /// SOURCE: IEEE Std 802-2014, 8.2.2 (the I/G and U/L bits).
     struct FirstOctet[1] (little) {
@@ -170,7 +170,7 @@ impl GroupAddress {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The Length/Type field.
     /// SOURCE: IEEE Std 802.3-2022, 3.2.6 (Length/Type field); RFC 1042,
     /// "SNAP header", which carries it after the prefix.

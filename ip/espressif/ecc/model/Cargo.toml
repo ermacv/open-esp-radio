@@ -10,13 +10,13 @@ description = "The host model of Espressif's ECC accelerator on the curve P-256:
 
 [dependencies]
 oer-ip-espressif-ecc-block = { path = "../block" }
-oer-portable-address-space = { path = "../../../../portable/address-space" }
-oer-portable-time = { path = "../../../../portable/time" }
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+oer-portable-values-time = { path = "../../../../portable/values/time" }
 oer-tools-test-journal = { path = "../../../../tools/test/journal" }
 p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "expose-field"] }
 
 [dev-dependencies]
-oer-portable-mmio = { path = "../../../../portable/mmio", features = ["test-support"] }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
 
 [lints]
 workspace = true

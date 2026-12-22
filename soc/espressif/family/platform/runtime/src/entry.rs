@@ -41,8 +41,8 @@ _runtime_start:
 
 "#,
     boot_hart = const crate::BOOT_HART,
-    mtvt = const oer_portable_riscv::clic::MTVT,
-    clic_mode = const oer_portable_riscv::machine::MTVEC_CLIC_MODE,
+    mtvt = const oer_portable_machine_riscv::clic::MTVT,
+    clic_mode = const oer_portable_machine_riscv::machine::MTVEC_CLIC_MODE,
 );
 
 // A core with the F extension (`riscv32imafc`) starts its task code with the
@@ -66,7 +66,7 @@ _runtime_enable_fpu:
     ret
     .size _runtime_enable_fpu, . - _runtime_enable_fpu
 "#,
-    fs = const oer_portable_riscv::machine::status::FS_MASK,
+    fs = const oer_portable_machine_riscv::machine::status::FS_MASK,
 );
 
 #[cfg(not(target_feature = "f"))]
@@ -175,8 +175,8 @@ _runtime_secondary_report_h\hart:
     include_str!(concat!(env!("OUT_DIR"), "/secondary.s")),
     handshake = sym crate::secondary::HANDSHAKE,
     mtvec_alignment = const crate::vectors::MTVEC_ALIGNMENT_BYTES,
-    mie = const oer_portable_riscv::machine::status::MIE,
-    mtvec_mode = const oer_portable_riscv::machine::MTVEC_MODE,
+    mie = const oer_portable_machine_riscv::machine::status::MIE,
+    mtvec_mode = const oer_portable_machine_riscv::machine::MTVEC_MODE,
     entered = const core::mem::offset_of!(crate::secondary::Handshake, entered),
     ack = const core::mem::offset_of!(crate::secondary::Handshake, ack),
     ready = const core::mem::offset_of!(crate::secondary::Handshake, ready),

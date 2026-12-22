@@ -19,8 +19,8 @@ use oer_soc_espressif_family_platform_executor::{Executor, InterruptExecutor};
 use oer_soc_espressif_family_platform_interrupt_table::signal::{FromPeerHart, IrqSignal};
 use oer_soc_espressif_family_platform_runtime::panic::{self, FaultReason, PreviousFault};
 use oer_soc_espressif_family_platform_runtime::SecondaryHandoff;
-use oer_portable_hand_over::RequestSlot;
-use oer_portable_clock::{Clock as _, Timer as _};
+use oer_portable_memory_hand_over::RequestSlot;
+use oer_portable_ports_clock::{Clock as _, Timer as _};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     contexts { app_wake: 1; hart1_executor: 2; }
@@ -73,8 +73,8 @@ type LivenessResponder = Responder<Hart1Executor, Hart0Executor>;
 /// The liveness supervision of hart 1, as boot-smoke's: a beat every
 /// 100 ms, each echoed within 50 ms. Stated configuration.
 const LIVENESS: Period = match Period::new(
-    oer_portable_time::Duration::from_millis(100),
-    oer_portable_time::Duration::from_millis(50),
+    oer_portable_values_time::Duration::from_millis(100),
+    oer_portable_values_time::Duration::from_millis(50),
 ) {
     Ok(period) => period,
     Err(_) => panic!("the liveness deadline lies within its period"),
@@ -82,10 +82,10 @@ const LIVENESS: Period = match Period::new(
 
 /// The abandoned request's deadline after its post: longer than two beat
 /// periods, so beats complete after the post and before the deadline.
-const ABANDON: oer_portable_time::Duration = oer_portable_time::Duration::from_millis(300);
+const ABANDON: oer_portable_values_time::Duration = oer_portable_values_time::Duration::from_millis(300);
 
 /// How often the probe looks for the stand's arming word.
-const ARM_POLL: oer_portable_time::Duration = oer_portable_time::Duration::from_millis(50);
+const ARM_POLL: oer_portable_values_time::Duration = oer_portable_values_time::Duration::from_millis(50);
 
 /// The one watched channel: the supervisor issues its seat 0.
 const WATCHED: usize = 1;
@@ -176,7 +176,7 @@ fn armed() -> bool {
     PROBE
         .try_lock()
         .is_some_and(|words| {
-            let [state, ..] = oer_portable_mmio::read_volatile(&*words);
+            let [state, ..] = oer_portable_machine_mmio::read_volatile(&*words);
             state == ARMED
         })
 }
@@ -205,7 +205,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
     let previous = panic::peek_previous_fault();
     let injected = read_injected();
     let Some(root) = Root::take() else {
-        fail(oer_portable_diagnostics::name!("root-taken"; 32));
+        fail(oer_portable_records_diagnostics::name!("root-taken"; 32));
     };
     let ((runtime_system_timer, runtime_software_interrupts, runtime_watchdogs, reset_causes, hart1), _psram, mut adopted) =
         match oer_soc_espressif_family_platform_runtime::adoption::run::<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, _, _, _>(
@@ -239,21 +239,21 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
     };
     clear();
     let Some(interrupts) = Interrupts::take() else {
-        fail(oer_portable_diagnostics::name!("interrupt-table"; 32));
+        fail(oer_portable_records_diagnostics::name!("interrupt-table"; 32));
     };
     let software = runtime_software_interrupts;
     let hart1_executor = InterruptExecutor::<Esp32s31, 1>::new(software.line1);
     let Some((supervisor, responder)) =
         liveness::pair(&BEAT_SEAT, &BEAT_POSTED, &BEAT_ANSWERED, LIVENESS, &OBLIGATIONS)
     else {
-        fail(oer_portable_diagnostics::name!("liveness-claimed"; 32));
+        fail(oer_portable_records_diagnostics::name!("liveness-claimed"; 32));
     };
     let Some(seat) = supervisor.watch() else {
-        fail(oer_portable_diagnostics::name!("obligation-seat"; 32));
+        fail(oer_portable_records_diagnostics::name!("obligation-seat"; 32));
     };
     let Some((client, server)) = oer_soc_espressif_family_platform_executor::peer::pair(&SLOT, &POSTED, &ANSWERED, seat)
     else {
-        fail(oer_portable_diagnostics::name!("channel-claimed"; 32));
+        fail(oer_portable_records_diagnostics::name!("channel-claimed"; 32));
     };
     let timer = runtime_system_timer;
     let timers = oer_soc_espressif_family_platform_executor::init::<Esp32s31, 0, _, _, _, _>(
@@ -284,13 +284,13 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         match executor
             .run(&hart, &mut router, interrupts.wake, software.irq0, (), move |spawner| {
                 if Tasks::rtc_watchdog(spawner, watchdog).is_err() {
-                    fail(oer_portable_diagnostics::name!("task-start"; 32));
+                    fail(oer_portable_records_diagnostics::name!("task-start"; 32));
                 }
             })
             .unwrap_or_else(|failure| failure.reset()) {}
     }
     let Ok(Some(mut cores)) = Cores::take() else {
-        fail(oer_portable_diagnostics::name!("cores-taken"; 32));
+        fail(oer_portable_records_diagnostics::name!("cores-taken"; 32));
     };
     let hart1 = oer_soc_espressif_esp32s31_platform_runtime::secondary::launch_hart1(
         &mut cores,
@@ -320,7 +320,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
                 || Tasks::supervise(spawner, supervisor).is_err()
                 || Tasks::abandon(spawner, client).is_err()
             {
-                fail(oer_portable_diagnostics::name!("task-start"; 32));
+                fail(oer_portable_records_diagnostics::name!("task-start"; 32));
             }
         })
         .unwrap_or_else(|failure| failure.reset()) {}
@@ -374,7 +374,7 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         .unwrap_or_else(|failure| failure.reset());
     if Hart1Tasks::respond(&spawner, server).is_err() || Hart1Tasks::beat(&spawner, liveness).is_err()
     {
-        fail(oer_portable_diagnostics::name!("hart1-task-start"; 32));
+        fail(oer_portable_records_diagnostics::name!("hart1-task-start"; 32));
     }
     match adopted.enable_interrupts() {
         Ok(_router_and_hart) => oer_soc_espressif_family_platform_runtime::idle(),
@@ -432,11 +432,11 @@ async fn abandon_when_armed(start: oer_soc_espressif_family_platform_executor::G
     let mut client = start.take();
     while !armed() {
         if EmbassyClock.wait_for(ARM_POLL).await.is_err() {
-            fail(oer_portable_diagnostics::name!("arm-poll-time"; 32));
+            fail(oer_portable_records_diagnostics::name!("arm-poll-time"; 32));
         }
     }
     let Ok(deadline) = EmbassyClock.deadline_after(ABANDON) else {
-        fail(oer_portable_diagnostics::name!("abandon-deadline"; 32));
+        fail(oer_portable_records_diagnostics::name!("abandon-deadline"; 32));
     };
     // The next boot's expectation exists before the obligation does.
     store_injected(Injected {
@@ -446,7 +446,7 @@ async fn abandon_when_armed(start: oer_soc_espressif_family_platform_executor::G
     });
     ABANDONED.store(1, Ordering::Release);
     if client.post(Ask { value: 7, answer: 0 }, deadline).is_err() {
-        fail(oer_portable_diagnostics::name!("abandon-post"; 32));
+        fail(oer_portable_records_diagnostics::name!("abandon-post"; 32));
     }
     let mut line = *b"OER-PROBE peer-overdue posted channel=00000000 deadline=0000000000000000\r\n";
     put_hex(&mut line, 38, CHANNEL);
@@ -484,9 +484,9 @@ fn put_hex(line: &mut [u8], at: usize, word: u32) {
 }
 
 /// Retain and report a failed boot step before explicitly resetting the image.
-fn fail<const B: usize>(reason: oer_portable_diagnostics::Name<B>) -> ! {
+fn fail<const B: usize>(reason: oer_portable_records_diagnostics::Name<B>) -> ! {
     oer_soc_espressif_family_platform_runtime::fatal::boot_failure::<Port>(reason.as_str(), || {
-        let _note = usb_serial_jtag::fatal_note(&oer_portable_diagnostics::Note::runtime_fail(reason));
+        let _note = usb_serial_jtag::fatal_note(&oer_portable_records_diagnostics::Note::runtime_fail(reason));
     })
 }
 

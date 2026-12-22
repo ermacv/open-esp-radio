@@ -1,7 +1,7 @@
 //! Performing the accounting's edges over a chip's register port.
 
 use super::{ModemClockTable, ModemClocks, Released};
-use oer_portable_bounded::Member;
+use oer_portable_values_bounded::Member;
 
 /// The chip profile binds a dependency to one physical action.
 pub enum Action<Device, Clock> {

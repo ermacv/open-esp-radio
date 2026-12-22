@@ -122,7 +122,7 @@ pub mod interface;
 
 use core::{fmt::Debug, marker::PhantomData};
 
-use oer_portable_time::{Duration, Instant};
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
     ArbiterAuthority, Ieee80211Capabilities, SupportedChannel,
 };

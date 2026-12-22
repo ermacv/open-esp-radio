@@ -2,9 +2,9 @@
 //! register accesses, over its model: each operation against the PAC's
 //! accessors with literal values, and what the model holds after it.
 
-use oer_portable_bounded::Index;
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::LayoutWord;
+use oer_portable_machine_mmio::LayoutWord;
+use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::layouts::PhyFrequencyMemoryRecordCapAndSdm;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
 
@@ -429,7 +429,7 @@ fn the_transmit_capacitor_is_command_slot_one_to_txrf_register_2() {
         |hardware| super::publish_tx_cap(hardware, 0x9c),
         |hardware| {
             crate::system::owner::analog_bus_mut(hardware).write_command_slot(
-                oer_portable_bounded::Index::constant::<1>(),
+                oer_portable_values_bounded::Index::constant::<1>(),
                 oer_soc_espressif_esp32s31_pac::analog_i2c::Address::new(0x6b, 2),
                 0x9c,
             );

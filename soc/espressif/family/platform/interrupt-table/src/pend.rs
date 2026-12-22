@@ -10,7 +10,7 @@
 
 use core::marker::PhantomData;
 
-use oer_portable_riscv::OnHart;
+use oer_portable_machine_riscv::OnHart;
 
 use crate::{Bound, Class, Entry, Here, TaskBound};
 
@@ -39,7 +39,7 @@ pub trait PendLine<const H: u8>: Sync {
 /// let vector = INTERRUPT_TABLE.iter().find(|binding| binding.line == 21).unwrap().handler.unwrap();
 /// vector();
 /// assert_eq!(PENDS.load(Relaxed), 1);
-/// PEND.get().unwrap().from_task(&oer_portable_riscv::OnHart::host());
+/// PEND.get().unwrap().from_task(&oer_portable_machine_riscv::OnHart::host());
 /// assert_eq!(PENDS.load(Relaxed), 2);
 /// # let _ = timer;
 /// ```
@@ -88,7 +88,7 @@ pub trait PendLine<const H: u8>: Sync {
 /// # pub struct FakePendLine;
 /// # impl oer_soc_espressif_family_platform_interrupt_table::PendLine<0> for FakePendLine {
 /// #     const LINE: u8 = 18;
-/// #     fn pend(&self, _: &oer_portable_riscv::OnHart<0>) {}
+/// #     fn pend(&self, _: &oer_portable_machine_riscv::OnHart<0>) {}
 /// # }
 /// # pub fn on_keeper(_: &mut KeeperPart) {}
 /// # pub fn on_timer(_: &mut TimerIrq) {}
@@ -116,7 +116,7 @@ pub trait PendLine<const H: u8>: Sync {
 /// # pub struct FakePendLine;
 /// # impl oer_soc_espressif_family_platform_interrupt_table::PendLine<0> for FakePendLine {
 /// #     const LINE: u8 = 34;
-/// #     fn pend(&self, _: &oer_portable_riscv::OnHart<0>) {}
+/// #     fn pend(&self, _: &oer_portable_machine_riscv::OnHart<0>) {}
 /// # }
 /// # pub fn on_keeper(_: &mut KeeperPart) {}
 /// # pub fn on_timer(_: &mut TimerIrq) {}
@@ -146,7 +146,7 @@ pub trait PendLine<const H: u8>: Sync {
 /// # pub static PENDS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 /// # impl oer_soc_espressif_family_platform_interrupt_table::PendLine<0> for FakePendLine {
 /// #     const LINE: u8 = 34;
-/// #     fn pend(&self, _: &oer_portable_riscv::OnHart<0>) {
+/// #     fn pend(&self, _: &oer_portable_machine_riscv::OnHart<0>) {
 /// #         PENDS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
 /// #     }
 /// # }
@@ -169,7 +169,7 @@ pub trait PendLine<const H: u8>: Sync {
 /// # let tokens = Interrupts::take().unwrap();
 /// let keeper = router.bind(tokens.keeper, KeeperPart::default()).unwrap();
 /// let pend = oer_soc_espressif_family_platform_interrupt_table::Pend::<KeeperToken, UpperToken, RadioToken, FakePendLine, 0>::new(&keeper, FakePendLine);
-/// pend.from_level(&oer_portable_riscv::OnHart::host());
+/// pend.from_level(&oer_portable_machine_riscv::OnHart::host());
 /// assert_eq!(PENDS.load(core::sync::atomic::Ordering::Relaxed), 1);
 /// ```
 ///
@@ -183,7 +183,7 @@ pub trait PendLine<const H: u8>: Sync {
 /// # let keeper = router.bind(tokens.keeper, KeeperPart::default()).unwrap();
 /// # let timer = router.bind(tokens.timer, TimerIrq::default()).unwrap();
 /// // The timer's entry is a handler: it raises through its witness alone.
-/// KeeperPend::new(&keeper, FakePendLine).from_level(&oer_portable_riscv::OnHart::host());
+/// KeeperPend::new(&keeper, FakePendLine).from_level(&oer_portable_machine_riscv::OnHart::host());
 /// # let _ = timer;
 /// ```
 ///

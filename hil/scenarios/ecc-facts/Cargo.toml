@@ -10,7 +10,7 @@ description = "The ECC accelerator's facts on the stand: its times and answers a
 
 [dependencies]
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
-oer-tools-hil-harness = { path = "../../../tools/hil/harness" }
+oer-hil-host-harness = { path = "../../host/harness" }
 oer-hil-services-ecc-facts = { path = "../../services/ecc-facts" }
 aes = { version = "0.8.4", default-features = false }
 p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "expose-field", "hash2curve"] }

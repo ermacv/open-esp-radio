@@ -49,7 +49,7 @@ pub(crate) fn release(mask: &mut impl Mask, token: u32) {
     if token & MIE != 0 {
         mask.give_interrupts();
     }
-    mask.restore_threshold(oer_portable_bounded::bits::U8::<8>::field_u32::<8>(token).get());
+    mask.restore_threshold(oer_portable_values_bounded::bits::U8::<8>::field_u32::<8>(token).get());
 }
 
 #[cfg(target_arch = "riscv32")]
@@ -62,22 +62,22 @@ pub(crate) mod hart {
     impl super::Mask for Csrs {
         #[inline(always)]
         fn swap_threshold(&mut self, threshold: u8) -> u8 {
-            oer_portable_riscv::swap_interrupt_threshold(threshold)
+            oer_portable_machine_riscv::swap_interrupt_threshold(threshold)
         }
 
         #[inline(always)]
         fn take_interrupts(&mut self) -> bool {
-            oer_portable_riscv::take_interrupts()
+            oer_portable_machine_riscv::take_interrupts()
         }
 
         #[inline(always)]
         fn give_interrupts(&mut self) {
-            oer_portable_riscv::enable_interrupts();
+            oer_portable_machine_riscv::enable_interrupts();
         }
 
         #[inline(always)]
         fn restore_threshold(&mut self, threshold: u8) {
-            oer_portable_riscv::restore_interrupt_threshold(threshold);
+            oer_portable_machine_riscv::restore_interrupt_threshold(threshold);
         }
     }
 

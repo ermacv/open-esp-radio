@@ -3,7 +3,7 @@
 //! shows our models' register accesses and nothing of the vendor's bytes.
 
 use oer_analysis_riscv_execute::Stop;
-use oer_portable_address_space::{Address, Image};
+use oer_portable_values_address_space::{Address, Image};
 use oer_tools_vendor_journal_run::{
     planes::{Planed, Viewed},
     report::{self as planes_report, Side, Verdict, made_in},

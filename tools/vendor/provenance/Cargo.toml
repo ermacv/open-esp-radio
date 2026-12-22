@@ -15,11 +15,11 @@ oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-repository-checkout = { path = "../../repository/checkout" }
 oer-analysis-elf = { path = "../../../analysis/elf" }
 oer-analysis-function-identity = { path = "../../../analysis/function-identity" }
-oer-tools-registers-model = { path = "../../registers/model" }
-oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
+oer-build-registers-model = { path = "../../../build/registers/model" }
+oer-build-pins-artifacts = { path = "../../../build/pins/artifacts" }
 
 [dev-dependencies]
-oer-portable-address-space = { path = "../../../portable/address-space" }
+oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
 oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 
 [lints]

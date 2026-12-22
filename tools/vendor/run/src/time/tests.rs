@@ -6,7 +6,11 @@ use oer_tools_vendor_journal_run::planes::{Asked, Mark, view};
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
 /// ends inside the 32-bit space.
 const fn region(name: &'static str, base: u32, bytes: usize) -> Region {
-    match Region::new(name, oer_portable_address_space::Address::new(base), bytes) {
+    match Region::new(
+        name,
+        oer_portable_values_address_space::Address::new(base),
+        bytes,
+    ) {
         Some(region) => region,
         None => panic!("a test's region ends inside the 32-bit space"),
     }
@@ -17,7 +21,7 @@ const STATUS: Region = region("status", 0x6000_0000, 0x10);
 fn write(value: u32) -> Entry<Mark> {
     Entry::Access(Access {
         region: STATUS,
-        offset: oer_portable_address_space::Offset::new(4),
+        offset: oer_portable_values_address_space::Offset::new(4),
         width: Width::Word,
         direction: Direction::Write,
         value,

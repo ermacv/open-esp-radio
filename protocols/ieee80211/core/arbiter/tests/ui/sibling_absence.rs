@@ -2,7 +2,7 @@
 use oer_protocols_ieee80211_core_arbiter::{AbsencePlace, Arbiter, ChannelRequest, Lease, NoReservation};
 use oer_protocols_ieee80211_contracts_port::Ieee80211Capabilities;
 use oer_protocols_radio_port::{Child, Root};
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 
 pub fn request<'id, K: Ieee80211Capabilities>(
     arbiter: &mut Arbiter<'id, K, NoReservation, Child<Root<oer_protocols_radio_port::LocalId<'id>>, 0>>,

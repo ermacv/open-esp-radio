@@ -2,7 +2,7 @@
 //! operation against the PAC's accessors with literal values on a second
 //! journal, over memory of no bits and of every bit set.
 
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable;
 
 use super::ops;

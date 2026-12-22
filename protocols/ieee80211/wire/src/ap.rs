@@ -17,7 +17,7 @@ use crate::management::{
 use crate::management::{AuthenticationAlgorithm, AuthenticationTransaction};
 use crate::phy::{DsssPreamble, LegacyRate};
 use crate::status::{ReasonCode, StatusCode};
-use oer_portable_bounded::Length;
+use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 
 use crate::{
@@ -246,7 +246,7 @@ pub fn parse_ap_management_request<'a>(
     frame: &'a [u8],
     access_point: Eui48,
 ) -> Option<ApManagementRequest<'a>> {
-    let mut reader = oer_portable_wire::Reader::new(frame);
+    let mut reader = oer_portable_values_wire::Reader::new(frame);
     let header = reader.array::<MANAGEMENT_HEADER_LEN>().ok()?;
     let body = reader.remaining();
     let [
@@ -323,7 +323,7 @@ pub fn parse_ap_management_request<'a>(
     }
     let management_body = if protected {
         {
-            let mut reader = oer_portable_wire::Reader::new(body);
+            let mut reader = oer_portable_values_wire::Reader::new(body);
             reader.take(CCMP_HEADER_LEN).ok()?;
             reader.remaining()
         }
@@ -332,7 +332,7 @@ pub fn parse_ap_management_request<'a>(
     };
     match subtype {
         ManagementSubtype::Authentication => {
-            let mut reader = oer_portable_wire::Reader::new(management_body);
+            let mut reader = oer_portable_values_wire::Reader::new(management_body);
             let fields = crate::management::AuthenticationFields::from_bytes(reader.read().ok()?);
             let body = reader.remaining();
             let algorithm = fields.algorithm();
@@ -358,7 +358,7 @@ pub fn parse_ap_management_request<'a>(
             } else {
                 ApAssociationKind::Association
             };
-            let mut reader = oer_portable_wire::Reader::new(management_body);
+            let mut reader = oer_portable_values_wire::Reader::new(management_body);
             let capabilities =
                 crate::management::CapabilityInformation::from_bytes(reader.read().ok()?);
             let _listen_interval: [u8; 2] = reader.read().ok()?;
@@ -390,7 +390,7 @@ pub fn parse_ap_management_request<'a>(
             })
         }
         ManagementSubtype::Disassociation | ManagementSubtype::Deauthentication => {
-            let mut reader = oer_portable_wire::Reader::new(management_body);
+            let mut reader = oer_portable_values_wire::Reader::new(management_body);
             let reason = crate::management::ReasonCodeField::from_bytes(reader.read().ok()?).code();
             if subtype == ManagementSubtype::Disassociation {
                 Some(ApManagementRequest::Disassociation { peer, reason })
@@ -450,7 +450,7 @@ impl ApManagementSubtype {
 
     /// A robust subtype in a management header, without authenticating it.
     pub fn parse(frame: &[u8]) -> Option<Self> {
-        let mut reader = oer_portable_wire::Reader::new(frame);
+        let mut reader = oer_portable_values_wire::Reader::new(frame);
         let control = reader.array().ok()?;
         let control = FrameControlFields::from_bytes(*control);
         if control.version() != 0 || control.kind() != FrameType::Management || control.ds() != 0 {
@@ -524,7 +524,7 @@ impl<const B: usize> ApProtectedManagementFrame<'_, B> {
 /// type and subtype). The vendor's access point reads the same fields
 /// ([`ApAssociationResponse::write`]).
 fn wmm_information(bytes: &[u8]) -> WmmInformation {
-    let mut remaining = oer_portable_wire::Reader::new(bytes);
+    let mut remaining = oer_portable_values_wire::Reader::new(bytes);
     while let [id, length, ..] = *remaining.remaining() {
         let length = usize::from(length);
         let Some(record) = length
@@ -547,7 +547,7 @@ fn association_security_observation(
     bytes: &[u8],
     capability: crate::management::CapabilityInformation,
 ) -> ApAssociationSecurityObservation<'_> {
-    let mut remaining = oer_portable_wire::Reader::new(bytes);
+    let mut remaining = oer_portable_values_wire::Reader::new(bytes);
     let mut observation = ApAssociationSecurityObservation {
         capability,
         rsn_ie: crate::scan::ElementOccurrence::Absent,
@@ -592,7 +592,7 @@ fn shared_legacy_rate(
     preamble: DsssPreamble,
 ) -> Option<LegacyRate> {
     let mut highest: Option<LegacyRate> = None;
-    let mut remaining = oer_portable_wire::Reader::new(bytes);
+    let mut remaining = oer_portable_values_wire::Reader::new(bytes);
     while let Ok(&[id, length]) = remaining.array::<2>() {
         let Ok(value) = remaining.take(usize::from(length)) else {
             break;
@@ -654,7 +654,7 @@ pub fn write_open_authentication_response<const N: usize>(
 /// ```compile_fail,E0080
 /// use oer_protocols_ieee80211_wire::{ap, management, sequence, status};
 /// use oer_protocols_ieee802_wire::Eui48;
-/// fn short(body: (&[u8; 98], oer_portable_bounded::Length<98>)) {
+/// fn short(body: (&[u8; 98], oer_portable_values_bounded::Length<98>)) {
 ///     let _length = ap::write_sae_authentication(
 ///         &mut [0; 127],
 ///         Eui48::BROADCAST,
@@ -665,7 +665,7 @@ pub fn write_open_authentication_response<const N: usize>(
 ///         sequence::SequenceNumber::ZERO,
 ///     );
 /// }
-/// # let _built: fn((&[u8; 98], oer_portable_bounded::Length<98>)) = short;
+/// # let _built: fn((&[u8; 98], oer_portable_values_bounded::Length<98>)) = short;
 /// ```
 pub fn write_sae_authentication<const N: usize, const B: usize>(
     output: &mut [u8; N],

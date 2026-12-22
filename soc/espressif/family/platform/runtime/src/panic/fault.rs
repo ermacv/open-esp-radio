@@ -67,45 +67,81 @@ pub enum FaultReason {
 }
 
 impl FaultReason {
-    pub const fn class(self) -> oer_portable_diagnostics::fault::Class {
+    pub const fn class(self) -> oer_portable_records_diagnostics::fault::Class {
         match self {
-            Self::ExecutorClaimed => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
-            Self::LinePublished => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
-            Self::CounterPublished => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
-            Self::CounterLatchStuck => oer_portable_diagnostics::fault::Class::UnexpectedHardware,
-            Self::TimerInstalled => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
-            Self::TimerBinding => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
-            Self::TimerBankUnavailable => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
-            Self::MissingComparator => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
+            Self::ExecutorClaimed => {
+                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
+            }
+            Self::LinePublished => {
+                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
+            }
+            Self::CounterPublished => {
+                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
+            }
+            Self::CounterLatchStuck => {
+                oer_portable_records_diagnostics::fault::Class::UnexpectedHardware
+            }
+            Self::TimerInstalled => {
+                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
+            }
+            Self::TimerBinding => oer_portable_records_diagnostics::fault::Class::SoftwareInvariant,
+            Self::TimerBankUnavailable => {
+                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
+            }
+            Self::MissingComparator => {
+                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
+            }
             Self::RouteWrongControlBits => {
-                oer_portable_diagnostics::fault::Class::ConfigurationBoot
+                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
             }
             Self::RouteWrongInterruptCount => {
-                oer_portable_diagnostics::fault::Class::ConfigurationBoot
+                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
             }
-            Self::RouteWrongLevelBits => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
-            Self::RouteWrongHart => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
-            Self::RouteForeignRoute => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
-            Self::RouteWrongLine => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
-            Self::RouteNoSuchLevel => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
-            Self::HilConsole => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
-            Self::HilCheckpoint => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
-            Self::HilRateOverflow => oer_portable_diagnostics::fault::Class::Exhaustion,
-            Self::HilRequested => oer_portable_diagnostics::fault::Class::RequestedReset,
-            Self::RequestUnanswered => oer_portable_diagnostics::fault::Class::Cancellation,
-            Self::SecondaryLaunch => oer_portable_diagnostics::fault::Class::ConfigurationBoot,
-            Self::SecondaryEarlyFault => oer_portable_diagnostics::fault::Class::UnexpectedHardware,
-            Self::PeerUnanswered => oer_portable_diagnostics::fault::Class::Cancellation,
-            Self::LivenessOverdue => oer_portable_diagnostics::fault::Class::Cancellation,
-            Self::LivenessBroken => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
-            Self::WakerCrossedHarts => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
+            Self::RouteWrongLevelBits => {
+                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
+            }
+            Self::RouteWrongHart => {
+                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
+            }
+            Self::RouteForeignRoute => {
+                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
+            }
+            Self::RouteWrongLine => {
+                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
+            }
+            Self::RouteNoSuchLevel => {
+                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
+            }
+            Self::HilConsole => oer_portable_records_diagnostics::fault::Class::SoftwareInvariant,
+            Self::HilCheckpoint => {
+                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
+            }
+            Self::HilRateOverflow => oer_portable_records_diagnostics::fault::Class::Exhaustion,
+            Self::HilRequested => oer_portable_records_diagnostics::fault::Class::RequestedReset,
+            Self::RequestUnanswered => oer_portable_records_diagnostics::fault::Class::Cancellation,
+            Self::SecondaryLaunch => {
+                oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
+            }
+            Self::SecondaryEarlyFault => {
+                oer_portable_records_diagnostics::fault::Class::UnexpectedHardware
+            }
+            Self::PeerUnanswered => oer_portable_records_diagnostics::fault::Class::Cancellation,
+            Self::LivenessOverdue => oer_portable_records_diagnostics::fault::Class::Cancellation,
+            Self::LivenessBroken => {
+                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
+            }
+            Self::WakerCrossedHarts => {
+                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
+            }
             Self::BindingStorageClaimed => {
-                oer_portable_diagnostics::fault::Class::SoftwareInvariant
+                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
             }
             Self::BindingHandlerOccupied => {
-                oer_portable_diagnostics::fault::Class::SoftwareInvariant
+                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
             }
-            Self::SignalContext => oer_portable_diagnostics::fault::Class::SoftwareInvariant,
+            Self::SignalContext => {
+                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant
+            }
         }
     }
 
@@ -205,17 +241,17 @@ mod tests {
             (
                 FaultReason::LivenessOverdue,
                 "LivenessOverdue",
-                oer_portable_diagnostics::fault::Class::Cancellation,
+                oer_portable_records_diagnostics::fault::Class::Cancellation,
             ),
             (
                 FaultReason::LivenessBroken,
                 "LivenessBroken",
-                oer_portable_diagnostics::fault::Class::SoftwareInvariant,
+                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant,
             ),
             (
                 FaultReason::WakerCrossedHarts,
                 "WakerCrossedHarts",
-                oer_portable_diagnostics::fault::Class::SoftwareInvariant,
+                oer_portable_records_diagnostics::fault::Class::SoftwareInvariant,
             ),
         ] {
             assert_eq!(FaultReason::from_code(reason as u32), Some(reason));

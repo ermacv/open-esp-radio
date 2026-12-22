@@ -7,7 +7,7 @@ use std::{
     task::{Wake, Waker},
 };
 
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 
 use crate::WaitClock;
 

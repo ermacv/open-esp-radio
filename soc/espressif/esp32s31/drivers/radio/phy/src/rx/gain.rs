@@ -2,7 +2,7 @@
 //! inputs and its outcome. The gain encodings are generated at compile
 //! time; the measured DC tables live in the caller's place.
 
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 
 use crate::{
     analog::{
@@ -29,7 +29,7 @@ use crate::{
     scope::{Level, within},
     wait::WaitTally,
 };
-use oer_portable_settle::{SettleCounter, SettleLimit};
+use oer_portable_ports_settle::{SettleCounter, SettleLimit};
 use oer_soc_espressif_esp32s31_hal::{
     system::owner::SharedPhyContext,
     types::{PhyClockPair, PhyRxGainDcCalibration},
@@ -108,9 +108,9 @@ const SEARCH_CONTROL: u16 = 0x800;
 
 /// The settle before each search's estimate.
 pub(crate) const SEARCH_SETTLE_MICROS: u64 = 10;
-const SEARCH_SETTLE: SettleLimit = match SettleLimit::new(oer_portable_time::Duration::from_micros(
-    SEARCH_SETTLE_MICROS,
-)) {
+const SEARCH_SETTLE: SettleLimit = match SettleLimit::new(
+    oer_portable_values_time::Duration::from_micros(SEARCH_SETTLE_MICROS),
+) {
     Some(limit) => limit,
     None => panic!("the search's settle lies within the longest a settle may wait"),
 };
@@ -129,7 +129,7 @@ const DCO_UNSET: u16 = 0x100;
 /// shared field's two writes, every gain's force tests and search, the five
 /// fine searches, then both banks' publication.
 #[cfg(test)]
-pub(crate) const RX_GAIN_BOUND: oer_portable_time::Duration = {
+pub(crate) const RX_GAIN_BOUND: oer_portable_values_time::Duration = {
     use crate::analog::pbus::FORCE_TEST_BOUND;
     let force = FORCE_TEST_BOUND.as_micros();
     let field = crate::analog::i2c::FIELD_WRITE_WAITS * crate::wait::poll::OBSERVATION_MICROS;
@@ -149,7 +149,9 @@ pub(crate) const RX_GAIN_BOUND: oer_portable_time::Duration = {
         + (RX_ON.len() + RX_OFF.len()) as u64 * force
         + 3;
     let publish = 2 * (2 * RX_ON.len() as u64 * force + 3);
-    oer_portable_time::Duration::from_micros(2 * bank + force + 2 * field + gains + fine + publish)
+    oer_portable_values_time::Duration::from_micros(
+        2 * bank + force + 2 * field + gains + fine + publish,
+    )
 };
 #[cfg(test)]
 pub(crate) const BASEBAND_ROUNDS: u8 = 12;
@@ -452,9 +454,10 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
             let registers = cleared.registers();
             let value =
                 oer_soc_espressif_esp32s31_hal::radio::phy::pbus::read_result(registers, BB_SECOND);
-            let population =
-                oer_portable_bounded::bits::U8::<8>::field_u32::<0>((value & 0x3f).count_ones())
-                    .get();
+            let population = oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
+                (value & 0x3f).count_ones(),
+            )
+            .get();
             let threshold = calibration_threshold(request, population);
             let path = calibration_path(request.stage);
             let mut policy = PhyRxDcCalibrationPolicyState::new(request.initial);

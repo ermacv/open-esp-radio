@@ -3,11 +3,11 @@
 `oer-soc-espressif-family-platform-layout` is the chip-neutral contract of the staged
 boot: the `Layout` type, in which each chip's layout crate
 (`soc/<vendor>/<soc>/platform/layout`) generates its address map from the chip facts
-(`oer-tools-chip-facts`), the stage-two image header and checksum, the
+(`oer-build-chip-facts`), the stage-two image header and checksum, the
 input sections the boot zeroes. It is a `no_std` library without hardware
 access, shared by the bootstrap, the stage-two runtime and the chip
 layouts. The links read the same facts through each chip's rendered
-scripts ([`oer-tools-chip-render`](../../../../../tools/chip/render/README.md)'s
+scripts ([`oer-build-chip-render`](../../../../../build/chip/render/README.md)'s
 `script`), whose sections are the family's link rows
 (`[link]` of [`family.toml`](../../facts/layers/family.toml)).
 
@@ -38,7 +38,7 @@ encoding it; this check also rejects a cached reused ELF during a diagnostic
 run. The report is `bootstrap-placement.txt`. Every allocated flash section
 must have an exact allowlisted metadata/payload name and non-writable,
 non-executable flags; an ordinary or orphan constant is rejected regardless
-of its name. The [image checks](../../../../../tools/image/checks/README.md) own
+of its name. The [image checks](../../../../../build/image/checks/README.md) own
 that allowlist.
 
 The S31 loader requires exactly two mapped ESP image records in its shared

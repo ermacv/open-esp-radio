@@ -3,7 +3,7 @@
 //! SOURCE: RFC 826 (Packet format); hardware and protocol numbers from the
 //! IANA ARP Parameters registry.
 
-use oer_portable_wire::{Error, Reader, Writer};
+use oer_portable_values_wire::{Error, Reader, Writer};
 
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 
@@ -26,7 +26,7 @@ pub enum ArpError {
     Truncated,
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// ar$op: what the packet does.
     /// SOURCE: RFC 826 (Definitions).
     pub enum Operation: u16 {
@@ -37,7 +37,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The fixed fields, before the addresses.
     /// SOURCE: RFC 826 (Packet format).
     struct Fixed[8] (big) {

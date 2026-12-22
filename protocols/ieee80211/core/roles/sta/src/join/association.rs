@@ -14,7 +14,7 @@ use {
     },
 };
 
-use oer_portable_time::{Duration, Instant};
+use oer_portable_values_time::{Duration, Instant};
 
 use super::STA_RESPONSE_TIMEOUT;
 
@@ -289,7 +289,7 @@ impl StaAssociationRuntime {
         // fixed margin/product preserves its exact value.
         // The station waits on its own clock, the image's monotonic time.
         let wait = ComebackTime::new(comeback.get().saturating_add(COMEBACK_MARGIN_TU))
-            .span::<oer_portable_time::Monotonic>();
+            .span::<oer_portable_values_time::Monotonic>();
         let Some(until) = now.checked_add(wait) else {
             return self.fail(StaAssociationFailure::DeadlineOverflow);
         };

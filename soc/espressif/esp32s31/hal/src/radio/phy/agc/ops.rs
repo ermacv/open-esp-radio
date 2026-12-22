@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 
 use crate::radio::phy::registers::{AgcRegisters, PhyPlacement};
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 
 /// Complete rev0 ROM `phy_reg_update_new` saturation-gain image.
 ///

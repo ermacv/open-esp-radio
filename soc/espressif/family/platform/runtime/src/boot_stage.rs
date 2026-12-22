@@ -25,7 +25,7 @@ pub fn entered() {
         // Volatile: this image never reads the word, and a plain store to a
         // static nothing here reads is dropped by the optimizer (seen on
         // the board: the runtime's section linked empty).
-        oer_portable_mmio::write_volatile(&mut *word, BootStage::RuntimeEntered.word());
+        oer_portable_machine_mmio::write_volatile(&mut *word, BootStage::RuntimeEntered.word());
     }
 }
 

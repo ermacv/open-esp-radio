@@ -315,7 +315,7 @@ carries no frames.
   hardware writes back (`NEXT`, `LAST`) is outside input and stays checked,
   against the arena rather than the window. Host tests keep the `HostDma`
   space with the same types.
-- **The unsafe boundary.** Volatile word access lives in `portable/mmio`;
+- **The unsafe boundary.** Volatile word access lives in `portable/machine/mmio`;
   generated layout accessors use its safe API. The HAL holds the one
   placement constructor (justified by the linker assertion and a single
   `take`) and the protocol core, where a CPU view of a buffer is created
@@ -326,5 +326,5 @@ carries no frames.
 
 S31 layouts live in `soc/espressif/esp32s31/registers/layouts/` and are included by
 `chip.toml`. Host tools load the same register model through
-`oer_tools_registers_model::Chip::load`; generated layout accessors live in the
+`oer_build_registers_model::Chip::load`; generated layout accessors live in the
 PAC.

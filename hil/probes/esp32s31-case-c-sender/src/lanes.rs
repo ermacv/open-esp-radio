@@ -2,8 +2,8 @@
 //! from its hardware: the lanes the request names, and the counts of how
 //! their frames ended.
 use oer_hil_services_radio_pair as service;
-use oer_portable_bounded::Index;
-use oer_portable_bounded::bits::{U8, U16};
+use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::bits::{U8, U16};
 use service::{EndWords, LaneEnds, Order, QUEUE_REPEATS, QueueRun, Refusal};
 
 /// A transmit queue and the contention its frame is published with.

@@ -5,7 +5,7 @@
 //!
 //! SOURCE: RFC 791, 3.2 (Addressing); RFC 4291, 2 (IPv6 Addressing).
 
-use oer_portable_wire::{Error, Reader};
+use oer_portable_values_wire::{Error, Reader};
 
 /// An IPv4 address.
 ///
@@ -19,7 +19,7 @@ use oer_portable_wire::{Error, Reader};
 #[repr(transparent)]
 pub struct Ipv4Address([u8; Self::LEN]);
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// An IPv4 address as the number its network and host bits are counted
     /// in, the most significant first.
     /// SOURCE: RFC 791, 2.3 (Function Description, Addressing).

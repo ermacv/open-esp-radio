@@ -2,45 +2,45 @@
 //! The stand's clients reach its hardware only through the LAB service:
 //! `cargo fw`, `cargo hil`, `cargo stand`, the HIL harness and the HIL
 //! scenarios that read the service's answers build against
-//! its protocol and client (`oer-tools-lab-client`), never against the service,
+//! its protocol and client (`oer-lab-client`), never against the service,
 //! the board drivers (`oer-board-device` beneath them) or the router's SSH, directly or through another crate.
-//! The records they exchange (`oer-tools-lab-records`) lie below every one
+//! The records they exchange (`oer-lab-records`) lie below every one
 //! of their writers and readers. One package, named here, holds both the
 //! service and the client commands: `cargo stand`'s executable
-//! (`oer-tools-lab-stand`), whose `serve` runs the service from the tree
+//! (`oer-lab-stand`), whose `serve` runs the service from the tree
 //! the client is run from. No other package reaches the service.
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The service's implementation and the drivers only it runs.
 const IMPLEMENTATION: [&str; 4] = [
     "oer-board-device",
-    "oer-tools-lab-service",
-    "oer-tools-lab-board",
-    "oer-tools-lab-router",
+    "oer-lab-service",
+    "oer-lab-board",
+    "oer-lab-router",
 ];
 /// The one package that reaches both the service and a client: `cargo
 /// stand`'s executable.
-const ENTRY: &str = "oer-tools-lab-stand";
+const ENTRY: &str = "oer-lab-stand";
 
 /// The service's clients.
 const CLIENTS: [&str; 5] = [
-    "oer-tools-lab-client",
-    "oer-tools-hil-harness",
-    "oer-tools-hil-cli",
-    "oer-tools-image-cli",
-    "oer-tools-lab-cli",
+    "oer-lab-client",
+    "oer-hil-host-harness",
+    "oer-hil-host-cli",
+    "oer-tools-fw",
+    "oer-lab-cli",
 ];
 
 /// The records' writers and readers, none of which the records reach.
 const RECORD_USERS: [&str; 8] = [
-    "oer-tools-lab-arbiter",
-    "oer-tools-lab-client",
-    "oer-tools-lab-router",
-    "oer-tools-lab-service",
-    "oer-tools-lab-cli",
-    "oer-tools-hil-harness",
-    "oer-tools-hil-cli",
-    "oer-tools-image-cli",
+    "oer-lab-arbiter",
+    "oer-lab-client",
+    "oer-lab-router",
+    "oer-lab-service",
+    "oer-lab-cli",
+    "oer-hil-host-harness",
+    "oer-hil-host-cli",
+    "oer-tools-fw",
 ];
 
 /// Every package of `Cargo.lock` with the names of its dependencies.
@@ -100,58 +100,58 @@ fn clients_reach_the_hardware_only_through_the_lab_service() {
             .collect::<Vec<_>>();
         assert!(
             forbidden.is_empty(),
-            "{client} builds against {forbidden:?}: use oer-tools-lab-client and a service operation"
+            "{client} builds against {forbidden:?}: use oer-lab-client and a service operation"
         );
     }
-    assert!(closure(&lock, "oer-tools-lab-service").contains("oer-tools-lab-board"));
+    assert!(closure(&lock, "oer-lab-service").contains("oer-lab-board"));
 }
 
 #[test]
 fn only_the_named_entry_holds_the_service_beside_a_client() {
     let lock = lock();
     let entry = closure(&lock, ENTRY);
-    assert!(entry.contains("oer-tools-lab-service") && entry.contains("oer-tools-lab-cli"));
+    assert!(entry.contains("oer-lab-service") && entry.contains("oer-lab-cli"));
     let reaching = lock
         .keys()
         .filter(|package| {
             !IMPLEMENTATION.contains(&package.as_str())
-                && closure(&lock, package).contains("oer-tools-lab-service")
+                && closure(&lock, package).contains("oer-lab-service")
         })
         .cloned()
         .collect::<Vec<_>>();
     assert_eq!(
         reaching,
         [ENTRY],
-        "only {ENTRY} may build against oer-tools-lab-service"
+        "only {ENTRY} may build against oer-lab-service"
     );
 }
 
 #[test]
 fn the_records_lie_below_their_writers_and_readers() {
     let lock = lock();
-    let records = closure(&lock, "oer-tools-lab-records");
+    let records = closure(&lock, "oer-lab-records");
     for user in RECORD_USERS {
         assert!(lock.contains_key(user), "{user} is not in Cargo.lock");
         assert!(
             !records.contains(user),
-            "oer-tools-lab-records builds against {user}"
+            "oer-lab-records builds against {user}"
         );
     }
     // A command that only asks the service builds without its scheduler, and
     // the router's parse without the client it answers.
     for client in [
-        "oer-tools-lab-client",
-        "oer-tools-hil-harness",
-        "oer-tools-hil-cli",
-        "oer-tools-image-cli",
+        "oer-lab-client",
+        "oer-hil-host-harness",
+        "oer-hil-host-cli",
+        "oer-tools-fw",
     ] {
         assert!(
-            !closure(&lock, client).contains("oer-tools-lab-arbiter"),
-            "{client} builds against oer-tools-lab-arbiter: its records are oer-tools-lab-records'"
+            !closure(&lock, client).contains("oer-lab-arbiter"),
+            "{client} builds against oer-lab-arbiter: its records are oer-lab-records'"
         );
     }
     assert!(
-        !closure(&lock, "oer-tools-lab-router").contains("oer-tools-lab-client"),
-        "oer-tools-lab-router builds against oer-tools-lab-client: the station link is oer-tools-lab-records'"
+        !closure(&lock, "oer-lab-router").contains("oer-lab-client"),
+        "oer-lab-router builds against oer-lab-client: the station link is oer-lab-records'"
     );
 }

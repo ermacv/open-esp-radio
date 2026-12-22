@@ -5,7 +5,7 @@
 //! longest the alarm holds is asked again by the task's driver when the
 //! alarm comes.
 
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_hal::peripherals::timg0_alarm::{
     AlarmDelay, Timg0AlarmInterrupt, Timg0AlarmProgram,
 };

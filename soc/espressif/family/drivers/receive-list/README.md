@@ -20,7 +20,7 @@ answers, changing nothing, with the proof the HAL's rebind atom takes
 (`Exchangeable`) or with what blocks it (`RebindBlocked`). A chain's join is
 one too: `ChainUnit::fit::<L>` answers with the proof whose join into a place
 of `L` bytes cannot refuse, or with what refuses (`CopyRefused`), the unit
-back. The order's walk implements the walk of `oer-portable-receive-keeper`,
+back. The order's walk implements the walk of `oer-soc-espressif-family-drivers-receive-keeper`,
 which decides what is done with each unit.
 
 The state between services is two positions (`ReceiveList`), held by the

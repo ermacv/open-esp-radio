@@ -135,7 +135,7 @@ fn vendor_conversion<A: Answers>(
             ready
         }
         crate::tx::sar::ReadyPoll::Reference => {
-            oer_portable_settle::settle(runs::poll(counter, 20), || {
+            oer_portable_ports_settle::settle(runs::poll(counter, 20), || {
                 power_detector::sample_ready(hardware).then_some(())
             })
             .is_ok()
@@ -392,12 +392,12 @@ pub(super) mod bounds {
     /// at most one sample past it, so its run less that count is at most
     /// the sum of their limits.
     pub(in crate::target_port::journal_tests) struct Counting<'t> {
-        time: &'t oer_portable_time_virtual::VirtualCounter,
+        time: &'t oer_tools_test_time_virtual::VirtualCounter,
         settles: Cell<u64>,
     }
 
-    impl oer_portable_settle::SettleCounter for Counting<'_> {
-        fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+    impl oer_portable_ports_settle::SettleCounter for Counting<'_> {
+        fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
             self.settles.set(self.settles.get() + 1);
             limit.micros()
         }
@@ -445,7 +445,9 @@ pub(super) mod bounds {
     /// command.
     pub(in crate::target_port::journal_tests) fn slow_pbus() -> PbusScript {
         PbusScript::Idle(HostIdle::AfterEachCommand(
-            oer_portable_time::Duration::from_micros(crate::wait::poll::OBSERVATION_MICROS + 1),
+            oer_portable_values_time::Duration::from_micros(
+                crate::wait::poll::OBSERVATION_MICROS + 1,
+            ),
         ))
     }
 
@@ -698,7 +700,7 @@ pub(super) mod bounds {
     fn the_tx_dc_through_the_power_detector_spins_within_its_bounds() {
         let search = crate::tx::dc_power_detector::TX_DC_PWDET_SEARCH_BOUND.as_micros();
         let request = crate::tx::dc_power_detector::PhyTxDcPwdetSearchRequest {
-            row: oer_portable_bounded::Index::constant::<0>(),
+            row: oer_portable_values_bounded::Index::constant::<0>(),
             initial: [0x100; 4],
         };
         let (result, micros) = spun(
@@ -841,7 +843,7 @@ pub(super) mod bounds {
     #[test]
     fn each_bound_is_its_exact_sum() {
         use crate::tx::{calibration, dc_offset, dc_power_detector, power, power_detector, sar};
-        let micros = |bound: oer_portable_time::Duration| bound.as_micros();
+        let micros = |bound: oer_portable_values_time::Duration| bound.as_micros();
         let tone = 1 + 2 + 39;
         assert_eq!(micros(sar::TONE_CONVERSION_BOUND), tone);
         assert_eq!(micros(sar::REFERENCE_CONVERSION_BOUND), 1 + 2 + 20);

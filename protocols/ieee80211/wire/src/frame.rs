@@ -209,7 +209,7 @@ enum AddressLayout {
 impl AddressFields {
     /// The address fields of `frame`.
     pub fn parse(frame: &[u8]) -> Result<Self, AddressFieldsError> {
-        let mut reader = oer_portable_wire::Reader::new(frame);
+        let mut reader = oer_portable_values_wire::Reader::new(frame);
         let truncated = |_| AddressFieldsError::Truncated;
         let control = FrameControlFields::from_bytes(reader.read().map_err(truncated)?);
         if control.version() != 0 {
@@ -416,7 +416,7 @@ pub struct DecodedHeader<'a> {
 impl<'a> DecodedHeader<'a> {
     /// Decode the complete MAC/QoS/HT-Control header.
     pub fn decode(frame: &'a [u8]) -> Option<Self> {
-        let mut reader = oer_portable_wire::Reader::new(frame);
+        let mut reader = oer_portable_values_wire::Reader::new(frame);
         let control = FrameControl::new(FrameControlFields::from_bytes(reader.read().ok()?))?;
         let fields = control.fields();
         let duration = DurationId::from_bytes(reader.read().ok()?);
@@ -424,15 +424,16 @@ impl<'a> DecodedHeader<'a> {
         let address2 = Eui48::read(&mut reader).ok()?;
         let address3 = Eui48::read(&mut reader).ok()?;
         let sequence_control = SequenceControl::from_bytes(reader.read().ok()?);
-        let direction = |reader: &mut oer_portable_wire::Reader<'a>| -> Option<DataDirection> {
-            Some(match (fields.to_ds_bit(), fields.from_ds_bit()) {
-                (false, false) => DataDirection::Neither,
-                (true, false) => DataDirection::ToDs,
-                (false, true) => DataDirection::FromDs,
-                (true, true) => DataDirection::Wds(Eui48::read(reader).ok()?),
-            })
-        };
-        let ht = |reader: &mut oer_portable_wire::Reader<'a>| -> Option<Option<[u8; 4]>> {
+        let direction =
+            |reader: &mut oer_portable_values_wire::Reader<'a>| -> Option<DataDirection> {
+                Some(match (fields.to_ds_bit(), fields.from_ds_bit()) {
+                    (false, false) => DataDirection::Neither,
+                    (true, false) => DataDirection::ToDs,
+                    (false, true) => DataDirection::FromDs,
+                    (true, true) => DataDirection::Wds(Eui48::read(reader).ok()?),
+                })
+            };
+        let ht = |reader: &mut oer_portable_values_wire::Reader<'a>| -> Option<Option<[u8; 4]>> {
             if fields.order() {
                 Some(Some(reader.read().ok()?))
             } else {
@@ -534,10 +535,10 @@ pub enum QosAckPolicy {
 
 impl QosAckPolicy {
     /// The two-bit subfield.
-    pub const fn field(self) -> oer_portable_bounded::bits::U8<2> {
+    pub const fn field(self) -> oer_portable_values_bounded::bits::U8<2> {
         match self {
-            Self::Normal => oer_portable_bounded::bits::U8::constant::<0>(),
-            Self::NoAck => oer_portable_bounded::bits::U8::constant::<1>(),
+            Self::Normal => oer_portable_values_bounded::bits::U8::constant::<0>(),
+            Self::NoAck => oer_portable_values_bounded::bits::U8::constant::<1>(),
         }
     }
 }
@@ -804,10 +805,10 @@ impl MacHeader {
 
     /// Write the header at the start of `out` and return its length. A
     /// shorter `out` is refused before any octet is written.
-    pub fn encode(&self, out: &mut [u8]) -> Result<usize, oer_portable_wire::Error> {
+    pub fn encode(&self, out: &mut [u8]) -> Result<usize, oer_portable_values_wire::Error> {
         let len = self.header_len();
         let Some(header) = out.get_mut(..len) else {
-            return Err(oer_portable_wire::Error::Truncated {
+            return Err(oer_portable_values_wire::Error::Truncated {
                 required: len,
                 remaining: out.len(),
             });
@@ -819,7 +820,7 @@ impl MacHeader {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1 (Frame Control field).
     pub struct FrameControlFields[2] (little) {
         pub version, with_version: u8 = 0..2;
@@ -858,7 +859,7 @@ oer_portable_wire::bitfield! {
         pub order, with_order: bool = 15..16;
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The Duration/ID field: a duration in microseconds, or, in a PS-Poll,
     /// the AID; its meaning is the frame's.
     /// SOURCE: IEEE Std 802.11-2020, 9.2.4.2 (Duration/ID field, Table
@@ -874,7 +875,7 @@ impl DurationId {
         Self::from_bytes([0; 2]).with_value(value)
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.2.4.5 (QoS Control field).
     pub struct QosControl[2] (little) {
         pub tid, with_tid: (Tid) = 0..4;
@@ -884,7 +885,7 @@ oer_portable_wire::bitfield! {
         pub upper, with_upper: {u8} = 8..16;
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11ax-2021, 9.2.4.6 (HT Control field).
     pub struct HtControl[4] (little) {
         pub vht, with_vht: bool = 0..1;
@@ -893,12 +894,12 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1.3 (Type and Subtype subfields).
     pub enum FrameType: u8 [2] { Management = 0, Control = 1, Data = 2, Extension = 3 }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The subtype of a management frame.
     /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1.3, Table 9-1 (Valid type and
     /// subtype combinations, type 00).
@@ -920,7 +921,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The subtype of a control frame.
     /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1.3, Table 9-1 (Valid type and
     /// subtype combinations, type 01); IEEE Std 802.11ax-2021 Table 9-1
@@ -943,7 +944,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The subtype of a data frame.
     /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1.3, Table 9-1 (Valid type and
     /// subtype combinations, type 10).

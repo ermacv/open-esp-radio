@@ -81,7 +81,7 @@ pub enum EspNowVersionError {
 /// v1/v2 parser; this function is not admission by itself.
 pub fn esp_now_wire_version(body: &[u8]) -> Result<EspNowWireVersion, EspNowVersionError> {
     const MINIMUM: usize = ESP_NOW_V1_ACTION_OVERHEAD;
-    let mut reader = oer_portable_wire::Reader::new(body);
+    let mut reader = oer_portable_values_wire::Reader::new(body);
     // Category, OUI, the random value, then the vendor element's ID,
     // Length, OUI, Type and Version.
     let &[
@@ -265,14 +265,14 @@ impl EspNowRandomValue {
 /// was checked or that the frame is fresh.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 #[repr(transparent)]
-pub struct EspNowCcmpPacketNumber(oer_portable_bounded::bits::U64<48>);
+pub struct EspNowCcmpPacketNumber(oer_portable_values_bounded::bits::U64<48>);
 
 impl EspNowCcmpPacketNumber {
     pub const fn new(value: u64) -> Result<Self, EspNowCcmpPacketNumberError> {
         if value == 0 {
             return Err(EspNowCcmpPacketNumberError::Zero);
         }
-        match oer_portable_bounded::bits::U64::new(value) {
+        match oer_portable_values_bounded::bits::U64::new(value) {
             Some(value) => Ok(Self(value)),
             None => Err(EspNowCcmpPacketNumberError::Exceeds48Bits(value)),
         }
@@ -283,7 +283,7 @@ impl EspNowCcmpPacketNumber {
     }
 
     /// The PN as its 48-bit field holds it.
-    pub const fn wire(self) -> oer_portable_bounded::bits::U64<48> {
+    pub const fn wire(self) -> oer_portable_values_bounded::bits::U64<48> {
         self.0
     }
 
@@ -317,12 +317,12 @@ impl core::error::Error for EspNowCcmpPacketNumberError {}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EspNowV1Payload<'payload> {
     bytes: &'payload [u8],
-    length: oer_portable_bounded::Length<ESP_NOW_V1_MAX_PAYLOAD_LEN>,
+    length: oer_portable_values_bounded::Length<ESP_NOW_V1_MAX_PAYLOAD_LEN>,
 }
 
 impl<'payload> EspNowV1Payload<'payload> {
     pub const fn new(bytes: &'payload [u8]) -> Result<Self, EspNowV1WireError> {
-        match oer_portable_bounded::Length::new(bytes.len()) {
+        match oer_portable_values_bounded::Length::new(bytes.len()) {
             Some(length) => Ok(Self { bytes, length }),
             None => Err(EspNowV1WireError::PayloadTooLong {
                 length: bytes.len(),
@@ -339,7 +339,7 @@ impl<'payload> EspNowV1Payload<'payload> {
     }
 
     /// The payload's length, admitted within the 250-octet maximum.
-    pub const fn length(self) -> oer_portable_bounded::Length<ESP_NOW_V1_MAX_PAYLOAD_LEN> {
+    pub const fn length(self) -> oer_portable_values_bounded::Length<ESP_NOW_V1_MAX_PAYLOAD_LEN> {
         self.length
     }
 
@@ -439,7 +439,7 @@ impl<'payload> EspNowV1Action<'payload> {
 
     /// Parse one complete v1 Action body and reject trailing or partial IEs.
     pub fn parse(input: &'payload [u8]) -> Result<Self, EspNowV1WireError> {
-        let mut reader = oer_portable_wire::Reader::new(input);
+        let mut reader = oer_portable_values_wire::Reader::new(input);
         let Ok(
             &[
                 category,
@@ -480,7 +480,7 @@ impl<'payload> EspNowV1Action<'payload> {
                 actual: element_body.len(),
             });
         }
-        let mut reader = oer_portable_wire::Reader::new(element_body);
+        let mut reader = oer_portable_values_wire::Reader::new(element_body);
         let Ok(&[o0, o1, o2, element_type, version]) =
             reader.array::<VENDOR_ELEMENT_FIXED_BODY_LEN>()
         else {
@@ -575,7 +575,7 @@ impl<'payload> EspNowV1Frame<'payload> {
             .ok_or(EspNowV1WireError::OutputTooSmall { required })?;
         header.fill(0);
         let frame_control = ACTION_FRAME_CONTROL.with_retry(self.retry);
-        let mut writer = oer_portable_wire::Writer::new(header);
+        let mut writer = oer_portable_values_wire::Writer::new(header);
         let too_small = |_| EspNowV1WireError::OutputTooSmall { required };
         writer.write(&frame_control.to_bytes()).map_err(too_small)?;
         writer.u16_le(0).map_err(too_small)?;
@@ -591,7 +591,7 @@ impl<'payload> EspNowV1Frame<'payload> {
 
     /// Parse one complete unprotected, unfragmented ESP-NOW v1 Action MPDU.
     pub fn parse(input: &'payload [u8]) -> Result<Self, EspNowV1WireError> {
-        let mut reader = oer_portable_wire::Reader::new(input);
+        let mut reader = oer_portable_values_wire::Reader::new(input);
         let header = reader
             .array::<ESP_NOW_MANAGEMENT_HEADER_LEN>()
             .map_err(|_| EspNowV1WireError::FrameTooShort {
@@ -669,7 +669,7 @@ impl<'frame> EspNowProtectedV1Envelope<'frame> {
         let too_short = || EspNowProtectedV1WireError::FrameTooShort {
             minimum: ESP_NOW_V1_MIN_PROTECTED_MPDU_LEN,
         };
-        let mut reader = oer_portable_wire::Reader::new(input);
+        let mut reader = oer_portable_values_wire::Reader::new(input);
         let management_header = reader
             .array::<ESP_NOW_MANAGEMENT_HEADER_LEN>()
             .map_err(|_| too_short())?;
@@ -992,14 +992,14 @@ impl fmt::Display for EspNowV1WireError {
 
 impl core::error::Error for EspNowV1WireError {}
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// Common version nibble used before selecting the ESP-NOW format.
     /// SOURCE: Espressif ESP-NOW specification, Frame Format (vendor-specific content).
     pub struct EspNowVersion[1] (little) {
         pub version, with_version: u8 = 0..4;
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// ESP-NOW v1 vendor-specific element control octet.
     /// SOURCE: Espressif ESP-NOW specification, Frame Format (vendor-specific content).
     pub struct EspNowV1Control[1] (little) {

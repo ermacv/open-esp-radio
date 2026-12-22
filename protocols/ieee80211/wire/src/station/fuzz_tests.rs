@@ -36,7 +36,10 @@ fn sae_seeds() -> Vec<Vec<u8>> {
             Eui48::new(LOCAL),
             crate::management::AuthenticationTransaction::new(transaction),
             crate::status::StatusCode::new(status),
-            (&body.0, oer_portable_bounded::Length::new(body.1).unwrap()),
+            (
+                &body.0,
+                oer_portable_values_bounded::Length::new(body.1).unwrap(),
+            ),
             seq(2),
         )
         .get();

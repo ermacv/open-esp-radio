@@ -278,7 +278,7 @@ fn count(places: &[Place], part: &[Place]) -> usize {
 #[test]
 fn a_busy_master_is_pulsed_and_waited_for() {
     let (answer, busy, _) = registered(models(HostIdle::After(
-        oer_portable_time::Duration::from_micros(500),
+        oer_portable_values_time::Duration::from_micros(500),
     )));
     assert_eq!(answer, Ok(()));
     let (_, idle, _) = registered(models(HostIdle::AtFirstRead));

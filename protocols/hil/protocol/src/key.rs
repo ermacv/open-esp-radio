@@ -14,7 +14,7 @@
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The number a key's octets encode.
     /// SOURCE: postcard-schema 0.2.5, `key::hash::fnv1a64` (the hash's octets,
     /// least significant first).

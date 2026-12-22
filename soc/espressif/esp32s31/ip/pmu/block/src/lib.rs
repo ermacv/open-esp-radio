@@ -29,8 +29,8 @@ mod active;
 
 pub use active::{ActivePower, Plls, Radio};
 
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{instances, pmu::PmuBootClock};
 
 /// A PLL's lane in the PMU's immediate tie fields (`IMM_HP_CK_POWER_1`):

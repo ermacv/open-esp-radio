@@ -146,8 +146,8 @@
 //! ```
 
 use core::marker::PhantomData;
-use oer_portable_bounded::Index;
-use oer_portable_bounded::bits::U8;
+use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee802_wire::{Eui48, GroupAddress, IndividualAddress};
 use oer_protocols_ieee80211_wire::block_ack::frame::WindowWithin;
 use oer_protocols_ieee80211_wire::extensions::wmm::{WmmAcParameters, WmmParameterSet};
@@ -611,7 +611,10 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     }
 
     /// The lifetime of an MSDU of `category`.
-    pub const fn msdu_lifetime(&self, category: WmmAccessCategory) -> oer_portable_time::Duration {
+    pub const fn msdu_lifetime(
+        &self,
+        category: WmmAccessCategory,
+    ) -> oer_portable_values_time::Duration {
         self.parameters.msdu_lifetime(category)
     }
 }

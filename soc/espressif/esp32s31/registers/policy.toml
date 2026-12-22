@@ -1,6 +1,6 @@
 # The ESP32-S31 ownership policy (schema 7) over the chip root `chip.toml`:
 # partitions of parts, unclaimed words and the transactions the PAC renders.
-# Format: tools/registers/model/README.md, "Ownership policy".
+# Format: build/registers/model/README.md, "Ownership policy".
 schema = 7
 chip = "esp32s31"
 
@@ -353,7 +353,7 @@ name = "ClicPending"
 instance = "CLIC"
 registers = ["IP%s"]
 shared = true
-hart-proof = "oer_portable_riscv::OnHart"
+hart-proof = "oer_portable_machine_riscv::OnHart"
 description = "Each hart's copy is that hart's own CLIC pending bytes, one a line: every context of that hart stores a line's whole byte, pended or cleared, through `&self` with that hart's proof, and reads none. A level task's raisers pend its line and the router clears it at its bind; the router and the fatal path read the bytes as observers."
 sources = ["ESP_IDF_4D59230D_S31_CLIC", "HW_S31_CLIC_LINE_BYTES_20261119"]
 
@@ -362,7 +362,7 @@ name = "ClicEnables"
 instance = "CLIC"
 registers = ["IE%s"]
 shared = true
-hart-proof = "oer_portable_riscv::OnHart"
+hart-proof = "oer_portable_machine_riscv::OnHart"
 description = "Each hart's copy is that hart's own CLIC enable bytes, one a line: a line's whole byte is stored, enabled or disabled, through `&self` with that hart's proof, and read by none of its writers. The router enables and disables the lines it binds; its checks and the fatal path read the bytes through the CLIC's parts that observe them."
 sources = ["ESP_IDF_4D59230D_S31_CLIC", "HW_S31_CLIC_LINE_BYTES_20261119"]
 

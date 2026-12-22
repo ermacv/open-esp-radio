@@ -25,7 +25,7 @@ impl<'s, F: Fn(u64) -> Option<&'s CallSummary>> CallAt<'s> for F {
     }
 }
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// An argument register of the psABI, `a0` to `a7`: an entry source an
     /// audit of a function's contract follows.
     #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -56,8 +56,10 @@ impl ArgumentRegister {
 
     /// The registers past a signature's first `arguments`: those an audit
     /// of its entries follows. Eight or more arguments leave none.
-    pub fn past(arguments: u8) -> oer_portable_bounded::Set<Self> {
-        oer_portable_bounded::Set::of_each(Self::EVERY.into_iter().skip(usize::from(arguments)))
+    pub fn past(arguments: u8) -> oer_portable_values_bounded::Set<Self> {
+        oer_portable_values_bounded::Set::of_each(
+            Self::EVERY.into_iter().skip(usize::from(arguments)),
+        )
     }
 
     /// Its register number: `a0` is `x10`.
@@ -77,7 +79,7 @@ impl ArgumentRegister {
 
 /// The entry registers of `registers` as the evaluator's word of register
 /// numbers.
-fn entry_word(registers: oer_portable_bounded::Set<ArgumentRegister>) -> u32 {
+fn entry_word(registers: oer_portable_values_bounded::Set<ArgumentRegister>) -> u32 {
     registers
         .members()
         .fold(0, |word, register| word | 1 << register.number())
@@ -154,7 +156,7 @@ impl ArgumentProgram {
         calls: &dyn CallAt<'_>,
         c: &mut Work,
         observe: &mut ObserveArgument<'_>,
-        entry_registers: oer_portable_bounded::Set<ArgumentRegister>,
+        entry_registers: oer_portable_values_bounded::Set<ArgumentRegister>,
     ) -> Result<SummaryOutcome<ArgumentSummary>> {
         let (limit, scope) = self.allowance(true);
         let entry_registers = entry_word(entry_registers);
@@ -434,7 +436,7 @@ mod tests {
                     &|_| None,
                     &mut c,
                     &mut |_, _, _| Ok(()),
-                    oer_portable_bounded::Set::all(),
+                    oer_portable_values_bounded::Set::all(),
                 )
             } else {
                 program.summarize(&|_| None, &mut c)

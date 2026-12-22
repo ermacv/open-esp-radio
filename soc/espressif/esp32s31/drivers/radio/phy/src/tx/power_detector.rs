@@ -54,8 +54,8 @@ const SAMPLES_PER_REFERENCE: core::num::NonZeroU8 =
 /// exit's seven and the work mode's two settles, and the two references'
 /// conversions.
 #[cfg(test)]
-pub(crate) const PWDET_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const PWDET_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         crate::tx::calibration::ENTER_TX_CALIBRATION_BOUND.as_micros()
             + crate::tx::calibration::EXIT_TX_CALIBRATION_BOUND.as_micros()
             + 2 * PHY_PWDET_SAMPLES_PER_REFERENCE as u64
@@ -79,7 +79,9 @@ pub(crate) const PWDET_BOUND: oer_portable_time::Duration =
 /// saw ready, the record keeping `site`. An entry that failed takes down
 /// the work mode alone; a later fault takes the calibration path down
 /// first.
-pub(crate) fn pwdet<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
+pub(crate) fn pwdet<
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+>(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
     environment: crate::tx::calibration::PhyTxCalibrationParameters,

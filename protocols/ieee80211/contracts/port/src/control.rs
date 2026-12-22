@@ -1,8 +1,8 @@
 //! Settings, keys and lifecycle of the lower-MAC port.
 
-use oer_portable_bounded::Set;
+use oer_portable_values_bounded::Set;
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// The role of a virtual interface, which decides the frames its address
     /// filter admits and the TSF it keeps.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -14,7 +14,7 @@ oer_portable_bounded::members! {
     }
 }
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// One admission rule of a receive filter.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
     pub enum ReceiveRule {

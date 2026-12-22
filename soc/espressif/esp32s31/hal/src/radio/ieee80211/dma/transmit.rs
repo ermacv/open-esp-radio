@@ -25,9 +25,9 @@
 
 use core::mem::MaybeUninit;
 
-use oer_portable_bounded::{Index, Length};
 use oer_portable_memory_dma::DmaLayout;
 use oer_portable_memory_placement::Occupied;
+use oer_portable_values_bounded::{Index, Length};
 
 use super::descriptor::TxDescriptor;
 use super::receive::Unplaced;

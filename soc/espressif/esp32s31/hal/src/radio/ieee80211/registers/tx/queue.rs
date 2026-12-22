@@ -4,9 +4,9 @@
 //! queue-vector arrays; every leaf here takes the logical queue.
 
 use crate::types::MacTxQueueIndex;
-use oer_portable_bounded::bits::U32;
-use oer_portable_bounded::{Index, Set};
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
+use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_bounded::{Index, Set};
 use oer_soc_espressif_esp32s31_pac::wifi_mac::{
     AcknowledgeMacTxCompletionConsumed, WifiMacTxCommon, WifiMacTxQueueControl,
     WifiMacTxQueueVector,

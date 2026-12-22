@@ -9,7 +9,7 @@ use oer_analysis_blobray_domain::{
 use oer_analysis_elf::classify::SectionFlags;
 use oer_analysis_elf::{SectionKind, SymbolKind};
 use oer_analysis_riscv_model::{Error, ErrorCode, FunctionRecord, ObjectId, Result, Work};
-use oer_portable_address_space::Offset;
+use oer_portable_values_address_space::Offset;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;

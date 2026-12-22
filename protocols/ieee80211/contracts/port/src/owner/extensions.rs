@@ -9,7 +9,7 @@
 use core::marker::PhantomData;
 use core::num::NonZeroU32;
 
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{HeRate, HtRate, PhyRate};
 

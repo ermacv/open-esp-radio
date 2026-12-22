@@ -1,0 +1,22 @@
+[package]
+name = "oer-build-image-bundle"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The image bundle format: the files one image build made, their manifest, and the verified flash snapshot every flash writer reads"
+
+[dependencies]
+oer-build-chip-profile = { path = "../../chip/profile" }
+oer-build-chip-facts = { path = "../../chip/facts" }
+oer-tools-os-durable = { path = "../../../tools/os/durable" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+oer-tools-os-durable = { path = "../../../tools/os/durable", features = ["test-support"] }
+
+[lints]
+workspace = true

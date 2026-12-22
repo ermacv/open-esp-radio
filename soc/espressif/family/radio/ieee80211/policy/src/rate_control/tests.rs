@@ -364,8 +364,8 @@ fn ampdu_owner_accepts_checked_counts_without_a_post_mutation_error() {
 
 #[test]
 fn the_vendor_word_wraps_from_the_clock_start() {
-    use oer_portable_clock::CLOCK_EPOCH_OFFSET;
-    use oer_portable_time::Duration;
+    use oer_portable_ports_clock::CLOCK_EPOCH_OFFSET;
+    use oer_portable_values_time::Duration;
     // A clock starts at the epoch offset: the vendor word has bit 31 set
     // from the first read and wraps 2^31 us later.
     let start = Instant::EPOCH.checked_add(CLOCK_EPOCH_OFFSET).unwrap();
@@ -805,7 +805,7 @@ mod seam {
         assert_eq!(control.association().filtered_ack_snr(), None);
         assert_eq!(
             control.observe_ampdu(
-                oer_portable_time::Instant::from_micros(1_000),
+                oer_portable_values_time::Instant::from_micros(1_000),
                 tally(4, 4),
                 &Evidence::Measured(30)
             ),
@@ -821,7 +821,7 @@ mod seam {
             &ht_peer_at_20_mhz(oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short),
             metric(60),
         );
-        let now = oer_portable_time::Instant::from_micros(1_000);
+        let now = oer_portable_values_time::Instant::from_micros(1_000);
         assert_eq!(
             control.observe_ampdu(now, tally(4, 4), &Evidence::Measured(30)),
             Ok(())
@@ -860,7 +860,7 @@ mod seam {
         let before = control.ampdu_rate();
         assert_eq!(
             control.observe_ampdu(
-                oer_portable_time::Instant::from_micros(1_000),
+                oer_portable_values_time::Instant::from_micros(1_000),
                 tally(4, 4),
                 &Evidence::Measured(30)
             ),

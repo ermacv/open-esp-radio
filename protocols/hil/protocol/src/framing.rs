@@ -22,7 +22,7 @@ const _: () = {
         panic!("the header must hold every fixed-width field");
     }
 };
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// What follows the magic, up to the key: this crate's framing version
     /// [`FRAMING_VERSION`].
     struct Numbers[26] (little) {
@@ -35,7 +35,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The payload's length, which ends the header: this crate's framing
     /// version [`FRAMING_VERSION`].
     struct PayloadLength[2] (little) {
@@ -43,7 +43,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The CRC-32C of the header and the payload, which ends a frame: this
     /// crate's framing version [`FRAMING_VERSION`].
     struct FrameChecksum[4] (little) {

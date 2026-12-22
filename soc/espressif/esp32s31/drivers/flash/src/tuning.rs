@@ -33,9 +33,9 @@
 //! loads of the flash window with its instruction bus shut, equal to those
 //! with it open).
 
-use oer_portable_bounded::Index;
-use oer_portable_clock::Clock;
-use oer_portable_mmio::{Placement, read_volatile};
+use oer_portable_machine_mmio::{Placement, read_volatile};
+use oer_portable_ports_clock::Clock;
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::InputTiming;
 use oer_soc_espressif_family_boot::{

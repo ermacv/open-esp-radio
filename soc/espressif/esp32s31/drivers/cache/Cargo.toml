@@ -10,17 +10,17 @@ description = "ESP32-S31 L1 caches at boot: autoload off, a core's instruction f
 [dependencies]
 oer-soc-espressif-esp32s31-ip-cache-block = { path = "../../ip/cache/block" }
 oer-soc-espressif-family-boot = { path = "../../../family/boot" }
-oer-portable-clock = { path = "../../../../../portable/clock" }
-oer-portable-mmio = { path = "../../../../../portable/mmio" }
-oer-portable-time = { path = "../../../../../portable/time" }
+oer-portable-ports-clock = { path = "../../../../../portable/ports/clock" }
+oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
+oer-portable-values-time = { path = "../../../../../portable/values/time" }
 
 [dev-dependencies]
 oer-soc-espressif-esp32s31-ip-cache-model = { path = "../../ip/cache/model" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
-oer-portable-mmio = { path = "../../../../../portable/mmio", features = ["test-support"] }
-oer-portable-settle = { path = "../../../../../portable/settle" }
-oer-portable-time-virtual = { path = "../../../../../portable/time-virtual" }
+oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio", features = ["test-support"] }
+oer-portable-ports-settle = { path = "../../../../../portable/ports/settle" }
+oer-tools-test-time-virtual = { path = "../../../../../tools/test/time-virtual" }
 oer-tools-test-journal = { path = "../../../../../tools/test/journal" }
 
 [lints]

@@ -31,7 +31,7 @@ use crate::{
     image::Image,
     planes::{Asked, Mark},
 };
-use oer_portable_address_space::{Address, Image as Space};
+use oer_portable_values_address_space::{Address, Image as Space};
 
 #[cfg(test)]
 mod tests;

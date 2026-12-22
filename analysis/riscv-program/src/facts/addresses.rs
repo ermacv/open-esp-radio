@@ -6,7 +6,7 @@ use oer_analysis_elf::{
     Executable, LinkedRelocation as Relocation, LinkedSymbol as Symbol, Target,
 };
 use oer_analysis_riscv_model::*;
-use oer_portable_address_space::{Address, Image, Offset};
+use oer_portable_values_address_space::{Address, Image, Offset};
 
 /// A relocation's numerical ELF value. An undefined symbol's value is kept
 /// for consumers whose existing policy reads it, without calling it resolved.

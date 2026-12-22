@@ -134,7 +134,7 @@ pub fn calculate_wifi_tx_gain(request: PhyWifiTxGainRequest) -> PhyWifiTxGainIma
     };
     // Two generated values a word of each halfword image, in the order
     // they are generated; their bytes fill half of a byte image's word.
-    for half in oer_portable_bounded::Index::<16>::every() {
+    for half in oer_portable_values_bounded::Index::<16>::every() {
         let first = next_wifi_tx_gain(&mut generator).value;
         let second = next_wifi_tx_gain(&mut generator).value;
         let word_32 = half.coarse::<8>().slot(&mut image.output_32);

@@ -79,10 +79,10 @@ use oer_protocols_ieee80211_wire::management::ReasonCodeField;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
 
 use crate::events::{ConnectStep, RsnDrop, ScanOutcome, StaEvent};
-use oer_portable_crypto::curve::{Completion, Operation};
-use oer_portable_crypto::random::{RandomRefused, RandomSource};
-use oer_portable_events::{EventSink, report};
+use oer_portable_crypto_engine::curve::{Completion, Operation};
+use oer_portable_crypto_engine::random::{RandomRefused, RandomSource};
 use oer_portable_memory_placement::Occupied;
+use oer_portable_records_events::{EventSink, report};
 use oer_protocols_ieee80211_contracts_port::{
     AckHeader, ConnectionFrame, HeaderSpec, Ieee80211Capabilities, MpduLength, RxMetadata,
     SingleEnd, SingleOutcome, SizedFrame, Station as StationRole, StationReceive, SupportedChannel,
@@ -134,7 +134,7 @@ use {
 use crate::association::{StaAssociatedPeer, StaHePower, StaPhyRequest, negotiate};
 use crate::receive::{Management, Received, observe_scan};
 // The machine's tests build receive metadata through `use super::*`.
-use oer_portable_time::{Duration, Instant};
+use oer_portable_values_time::{Duration, Instant};
 #[cfg(test)]
 use oer_protocols_ieee80211_contracts_port::RxEvidence;
 
@@ -734,7 +734,7 @@ pub enum StaRxError<S> {
 
 /// What the station's AES engine answers when it stops.
 pub type AesStop<C> =
-    <<C as StaCallbacks>::AesEngine as oer_portable_crypto::block::Aes128Engine>::Stop;
+    <<C as StaCallbacks>::AesEngine as oer_portable_crypto_engine::block::Aes128Engine>::Stop;
 
 impl<S> From<oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason> for StaRxError<S> {
     fn from(reason: oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason) -> Self {
@@ -847,7 +847,7 @@ pub trait StaCallbacks {
     /// the chip's accelerator. A refused key or block fails the operation as
     /// a handled error: an unwrap like corrupted key data, a received
     /// management frame like one that does not verify.
-    type AesEngine: oer_portable_crypto::block::Aes128Engine;
+    type AesEngine: oer_portable_crypto_engine::block::Aes128Engine;
     /// Fresh randomness for each handshake and PMF SA Query procedure.
     fn nonce(&mut self) -> [u8; 32];
     /// The engine for the next AES operation.
@@ -1836,7 +1836,7 @@ impl ConnectedRsn {
     }
 
     #[inline(never)]
-    fn receive<E: oer_portable_crypto::block::Aes128Engine>(
+    fn receive<E: oer_portable_crypto_engine::block::Aes128Engine>(
         &mut self,
         eapol: OwnedEapolFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
         protection: EapolProtection,
@@ -1857,7 +1857,7 @@ impl ConnectedRsn {
         }
     }
 
-    fn receive_eapol<E: oer_portable_crypto::block::Aes128Engine>(
+    fn receive_eapol<E: oer_portable_crypto_engine::block::Aes128Engine>(
         &mut self,
         eapol: OwnedEapolFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
         protection: EapolProtection,
@@ -2007,7 +2007,7 @@ impl ConnectedRsn {
         &mut self,
         frame: RsnGroupKeyFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
         protection: EapolProtection,
-        engine: &mut impl oer_portable_crypto::block::Aes128Engine,
+        engine: &mut impl oer_portable_crypto_engine::block::Aes128Engine,
         events: &mut impl EventSink<StaEvent>,
     ) -> Result<(), StaDisconnectReason> {
         match self.supplicant.prepare_group_key_install(frame, engine) {
@@ -6412,7 +6412,7 @@ fn leave_disabled<T: StaTypes, K>(_connected: &Connected<T, K>) -> Change<T, K> 
         step: LeaveStep::Disabled,
     }
 }
-fn finish_handshake_install<T: StaTypes, K, E: oer_portable_crypto::block::Aes128Engine>(
+fn finish_handshake_install<T: StaTypes, K, E: oer_portable_crypto_engine::block::Aes128Engine>(
     handshake: &mut Handshake<T, K>,
     request: RsnStaGroupInstall,
     protection: EapolProtection,

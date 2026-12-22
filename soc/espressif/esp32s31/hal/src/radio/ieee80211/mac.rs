@@ -26,7 +26,7 @@ use crate::types::{
     MacTxCompletionObservation, MacTxEnds, MacTxQueueAborted, MacTxTimedOut,
 };
 
-use oer_portable_settle::SettleLimit;
+use oer_portable_ports_settle::SettleLimit;
 
 use crate::radio::ieee80211::registers::{
     Chip, MacPlacement, MacTxDetachStuck, MacTxProgram, WifiRadioRegisters, WifiRxDmaRegisters,
@@ -284,11 +284,11 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
     /// # Errors
     ///
     /// [`MacBusy`]: the MAC did not go idle, which the hardware must not do.
-    pub fn quiet<K: oer_portable_settle::SettleCounter + ?Sized>(
+    pub fn quiet<K: oer_portable_ports_settle::SettleCounter + ?Sized>(
         &mut self,
         counter: &K,
     ) -> Result<(), MacBusy> {
-        use oer_portable_settle::{Settle, hold, settle};
+        use oer_portable_ports_settle::{Settle, hold, settle};
         self.registers.request_mac_channel_stop_without_power_save();
         hold(Settle::new(MAC_STOP_HOLD, counter));
         let mut last = self.registers.mac_activity();
@@ -317,14 +317,17 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
     /// The MAC's stop request after the walker's edge, held for
     /// [`MAC_STOP_HOLD`] on `counter`. Nothing is read: no activity field
     /// decides the stop, whose end is the block's reset.
-    pub(crate) fn request_stop<K: oer_portable_settle::SettleCounter + ?Sized>(
+    pub(crate) fn request_stop<K: oer_portable_ports_settle::SettleCounter + ?Sized>(
         &mut self,
         edge: crate::radio::ieee80211::dma::receive::WalkerEdge,
         counter: &K,
     ) {
         let crate::radio::ieee80211::dma::receive::WalkerEdge { .. } = edge;
         self.registers.request_mac_channel_stop_without_power_save();
-        oer_portable_settle::hold(oer_portable_settle::Settle::new(MAC_STOP_HOLD, counter));
+        oer_portable_ports_settle::hold(oer_portable_ports_settle::Settle::new(
+            MAC_STOP_HOLD,
+            counter,
+        ));
     }
 
     /// Stop the station's TSF.
@@ -384,7 +387,7 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
     }
 
     /// [`WifiRadioRegisters::abort_mac_tx`](crate::radio::ieee80211::registers::WifiRadioRegisters::abort_mac_tx).
-    pub fn abort_tx_queue<K: oer_portable_settle::SettleCounter + ?Sized, R>(
+    pub fn abort_tx_queue<K: oer_portable_ports_settle::SettleCounter + ?Sized, R>(
         &mut self,
         timed_out: MacTxTimedOut,
         counter: &K,

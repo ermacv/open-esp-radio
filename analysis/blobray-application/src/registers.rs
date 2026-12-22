@@ -2,7 +2,7 @@
 use crate::*;
 use oer_analysis_blobray_analysis::navigation::Facts;
 use oer_analysis_riscv_decode::Width;
-use oer_portable_address_space::{Address, Image};
+use oer_portable_values_address_space::{Address, Image};
 mod arguments;
 mod callees;
 pub(crate) use arguments::{CallKey, CallLinks, Calls};
@@ -487,9 +487,11 @@ mod tests {
 
     /// The work `observe` spends over `records` with `ranges`.
     fn work(records: &[FunctionRecord], ranges: &[ImageRegion]) -> u64 {
-        let facts =
-            Facts::<oer_portable_address_space::Section>::new(records, &mut Work::new(u64::MAX))
-                .unwrap();
+        let facts = Facts::<oer_portable_values_address_space::Section>::new(
+            records,
+            &mut Work::new(u64::MAX),
+        )
+        .unwrap();
         let mut spent = Work::new(u64::MAX);
         observe(records, &facts, ranges, &mut spent, &mut |_, _| Ok(())).unwrap();
         spent.spent()
@@ -565,9 +567,11 @@ mod tests {
                 relocation: None,
             });
         }
-        let facts =
-            Facts::<oer_portable_address_space::Section>::new(&records, &mut Work::new(u64::MAX))
-                .unwrap();
+        let facts = Facts::<oer_portable_values_address_space::Section>::new(
+            &records,
+            &mut Work::new(u64::MAX),
+        )
+        .unwrap();
         let mut candidates = Vec::new();
         observe(
             &records,

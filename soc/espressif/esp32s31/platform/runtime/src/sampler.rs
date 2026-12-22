@@ -25,9 +25,9 @@
 //!   full queue means a busy hart, so an account with many missed gives no
 //!   shares.
 
-use oer_portable_bounded::bits::U32;
-use oer_portable_hand_over::{AffineSpscQueue, AffineSpscReceiver, AffineSpscSender};
-use oer_portable_time::Duration;
+use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscReceiver, AffineSpscSender};
+use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_time::Duration;
 
 /// The time between two ticks, within what a sampler runs at.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -455,7 +455,7 @@ pub use chip::{Opened, SamplerTimer, Storage, Timer, Timer0, Timer1};
 #[cfg(target_arch = "riscv32")]
 mod chip {
     use super::{Alarm, Handler, Idle, Interrupted, Queues, Sampler, TargetRefused};
-    use oer_portable_time::Duration;
+    use oer_portable_values_time::Duration;
     use oer_soc_espressif_esp32s31_hal::peripherals::timg1_alarm::{
         Timg1AlarmInterrupt, Timg1AlarmParts, Timg1AlarmProgram, Timg1Timer1Interrupt,
         Timg1Timer1Parts, Timg1Timer1Program,
@@ -596,7 +596,7 @@ mod chip {
         }
 
         fn masked<R>(body: impl FnOnce() -> R) -> R {
-            oer_portable_riscv::interrupt_free(body)
+            oer_portable_machine_riscv::interrupt_free(body)
         }
     }
 
@@ -667,14 +667,14 @@ mod chip {
             // restores `mepc` and `mcause` only on exit: with no level
             // above this one bound, nothing traps in between.
             let at = Interrupted {
-                pc: oer_portable_riscv::read_mepc() as u32,
+                pc: oer_portable_machine_riscv::read_mepc() as u32,
                 // The entry of this handler, at the hart's highest bound
                 // level, recorded the interrupted `ra` last.
                 #[cfg(oer_profile)]
                 caller: oer_soc_espressif_family_platform_runtime::stacks::interrupted_ra(),
                 #[cfg(not(oer_profile))]
                 caller: None,
-                level: (oer_portable_riscv::read_mcause() >> 16) as u8,
+                level: (oer_portable_machine_riscv::read_mcause() >> 16) as u8,
             };
             if T::acknowledge(part) {
                 match self.handler.with(|handler| handler.tick(at)) {

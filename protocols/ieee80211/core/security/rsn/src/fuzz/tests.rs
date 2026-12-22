@@ -30,7 +30,7 @@ use crate::{
     management_ccmp::ManagementCcmpReceiver,
     sae::whole::{SaeCommit, SaeCommitSecret, SaePasswordElement, WholeError},
 };
-use oer_portable_aes_software::SoftwareAes128;
+use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_protocols_ieee80211_wire::sae::{SaeCommitValues, anti_clogging_token};
 
 /// The captured Message 3's PTK and its decrypted key data.

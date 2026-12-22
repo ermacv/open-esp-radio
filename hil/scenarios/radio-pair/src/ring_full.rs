@@ -5,10 +5,10 @@
 //! under the sender's frames to the receiver: the ring goes on, and every
 //! frame the receiver acknowledged is given.
 
+use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
     self as service, Burst, Bursted, Rate, ReceiveCounters, Record, To, Window, Windowed,
 };
-use oer_tools_hil_harness::{Cx, Failure};
 
 use crate::first_frame::{fresh_receiver, fresh_sender, ring, stop_receiver, target};
 use crate::{RECEIVER, SENDER, STEP, keep, within};

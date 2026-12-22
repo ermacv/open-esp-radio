@@ -1,7 +1,7 @@
 #![no_std]
 use oer_protocols_ieee80211_core_arbiter::{Arbiter, ArbiterPolicy};
 use oer_protocols_ieee80211_contracts_port::{Ieee80211Capabilities, SupportedChannel};
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 
 pub fn construct<'id, K: Ieee80211Capabilities>(
     authority: ArbiterAuthority<'id>,

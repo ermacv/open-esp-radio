@@ -41,7 +41,7 @@ failure value.
 | --- | --- |
 | `serve` | Runs the HIL console over the platform runtime's USB console until the chip resets, calling the image's handlers. The console answers the base module (Hello with the image's keys and the stage-two payload CRC-32, the boot evidence and link health) and the image's observations in the step that decoded them, and runs its commands one at a time. A transport fault ends it with the image's `console_fault` value. |
 | `Writer`, `Mount` | The console's state, the image's place in ordinary memory since only the console's task touches it, and what observes and what commands, two values split once at the image's composition, handed to `serve` together (`Mount`). |
-| `After::Trap` | For a service set that serves the fault service: its command returns `(answer, After::Trap(Trap))`, after whose write `serve` traps on an illegal instruction (`oer_portable_riscv::illegal_instruction`). An answer that is not written whole gives no trap. |
+| `After::Trap` | For a service set that serves the fault service: its command returns `(answer, After::Trap(Trap))`, after whose write `serve` traps on an illegal instruction (`oer_portable_machine_riscv::illegal_instruction`). An answer that is not written whole gives no trap. |
 
 The boot identity and the records are the image's. An image on the
 `oer` entry hands the library's (`oer::boot_id`, `Boot::evidence`):

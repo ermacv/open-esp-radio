@@ -334,7 +334,7 @@ pub trait RadioPort<'id>: PortBase<'id> {
         &mut self,
         stopped: Stopped<'id>,
         channel: Self::Channel,
-        now: oer_portable_time::Instant,
+        now: oer_portable_values_time::Instant,
     ) -> Starting<'id>;
 
     /// Poll a start.
@@ -346,7 +346,7 @@ pub trait RadioPort<'id>: PortBase<'id> {
         &mut self,
         starting: Starting<'id>,
         cx: &mut core::task::Context<'_>,
-        now: oer_portable_time::Instant,
+        now: oer_portable_values_time::Instant,
     ) -> Result<StartPoll<'id>, StartFailed<'id>>;
 
     /// Begin a retune of the running radio to `channel`. The gate is shut
@@ -357,7 +357,7 @@ pub trait RadioPort<'id>: PortBase<'id> {
         running: Running<'id>,
         live: LiveRunning<'id>,
         channel: Self::Channel,
-        now: oer_portable_time::Instant,
+        now: oer_portable_values_time::Instant,
     ) -> Retuning<'id>;
 
     /// Poll a retune.
@@ -369,7 +369,7 @@ pub trait RadioPort<'id>: PortBase<'id> {
         &mut self,
         retuning: Retuning<'id>,
         cx: &mut core::task::Context<'_>,
-        now: oer_portable_time::Instant,
+        now: oer_portable_values_time::Instant,
     ) -> Result<RetunePoll<'id>, RetuneFailure<'id>>;
 
     /// Begin the radio's stop from a start in progress or an opened radio.
@@ -383,7 +383,7 @@ pub trait RadioPort<'id>: PortBase<'id> {
         &mut self,
         stopping: Stopping<'id>,
         cx: &mut core::task::Context<'_>,
-        now: oer_portable_time::Instant,
+        now: oer_portable_values_time::Instant,
     ) -> StopPoll<'id>;
 
     /// Whether every unit the network held is home.

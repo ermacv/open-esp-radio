@@ -2,7 +2,7 @@
 
 use chacha20::{ChaCha20, KeyIvInit};
 use cipher::StreamCipher;
-use oer_portable_crypto::random::{RandomRefused, RandomSource};
+use oer_portable_crypto_engine::random::{RandomRefused, RandomSource};
 use zeroize::Zeroizing;
 
 /// A ChaCha20 stream seeded once with 256 bits from the composition's sole

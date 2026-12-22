@@ -98,7 +98,7 @@ pub trait Wakes: 'static {
     /// The binding's one waker vtable.
     fn vtable() -> &'static RawWakerVTable;
     /// The proof that the running hart is hart 0, or the running hart.
-    fn level_hart() -> Result<oer_portable_riscv::OnHart<0>, usize>;
+    fn level_hart() -> Result<oer_portable_machine_riscv::OnHart<0>, usize>;
     /// A level waker woken on hart `current`, not its task's: the
     /// crossed-wake fault, as an executor's waker takes it.
     fn refuse_crossed_level_wake(current: usize);
@@ -122,8 +122,8 @@ pub trait Tasks: Sized + 'static {
     const COUNT: u8;
     /// Image-selected observer of this executor; the default keeps nothing.
     #[cfg(oer_trace)]
-    fn observer() -> impl oer_portable_trace::Observer {
-        oer_portable_trace::Noop
+    fn observer() -> impl oer_portable_records_trace::Observer {
+        oer_portable_records_trace::Noop
     }
     /// Poll the task at `index` once, if it has started and not finished.
     fn poll(index: u8, token: &PollToken<Self>, cx: &mut Context<'_>);
@@ -739,10 +739,10 @@ impl<B: crate::Binding> Wakes for B {
     fn vtable() -> &'static RawWakerVTable {
         B::waker_vtable()
     }
-    fn level_hart() -> Result<oer_portable_riscv::OnHart<0>, usize> {
+    fn level_hart() -> Result<oer_portable_machine_riscv::OnHart<0>, usize> {
         #[cfg(target_arch = "riscv32")]
         {
-            oer_portable_riscv::OnHart::<0>::check().map_err(|other| other.raw)
+            oer_portable_machine_riscv::OnHart::<0>::check().map_err(|other| other.raw)
         }
         // No chip binding runs on the host: the arm only lets host builds
         // type-check the binding, as the HAL's cycle counter does.

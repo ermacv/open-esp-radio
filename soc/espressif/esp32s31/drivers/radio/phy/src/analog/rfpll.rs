@@ -85,12 +85,12 @@ impl RfpllCapacitorCode {
 
     /// The low byte, for `RFPLL_CAPACITOR_LOW`.
     pub const fn low_byte(self) -> u8 {
-        oer_portable_bounded::bits::U8::<8>::field_u16::<0>(self.0).get()
+        oer_portable_values_bounded::bits::U8::<8>::field_u16::<0>(self.0).get()
     }
 
     /// Bit 8, for the one-bit `RFPLL_CAPACITOR_HIGH`.
     pub const fn high_bit(self) -> u8 {
-        oer_portable_bounded::bits::U8::<8>::field_u16::<8>(self.0).get()
+        oer_portable_values_bounded::bits::U8::<8>::field_u16::<8>(self.0).get()
     }
 
     /// Bit 8 in `RFPLL_CAPACITOR_HIGH`: one of the one-bit field's two
@@ -196,9 +196,10 @@ pub const fn calculate_rfpll_sdm(frequency: SynthesizerFrequency) -> RfpllSdmIma
         (scaled as u64).wrapping_shl(3) / 3
     };
     // The ROM's 32-bit register keeps the quotient's low word.
-    let encoded = oer_portable_bounded::bits::U32::<32>::field_u64::<0>(shifted / CRYSTAL_MHZ)
-        .get()
-        .wrapping_add(0xff00_0000);
+    let encoded =
+        oer_portable_values_bounded::bits::U32::<32>::field_u64::<0>(shifted / CRYSTAL_MHZ)
+            .get()
+            .wrapping_add(0xff00_0000);
 
     let parts = PhyRfpllSdmCode::split(encoded);
     RfpllSdmImage {

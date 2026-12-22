@@ -1,6 +1,6 @@
 //! The complete cold COEX/PTI transaction.
 
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 
 use super::super::{MacPlacement, MacPti, WifiRadioRegisters};
 

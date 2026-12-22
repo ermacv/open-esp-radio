@@ -3,7 +3,7 @@
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
-use oer_portable_bounded::Length;
+use oer_portable_values_bounded::Length;
 
 use crate::Key;
 

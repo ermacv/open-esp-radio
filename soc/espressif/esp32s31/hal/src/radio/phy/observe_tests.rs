@@ -15,7 +15,7 @@ use oer_soc_espressif_esp32s31_testing_models::regions;
 fn observed_with_ones_at(offset: usize) -> ((u32, (u8, u8), u32), bool) {
     let answers = move |read: &Read| {
         if read.region == regions::fe::REGION
-            && Some(read.offset) == oer_portable_address_space::Offset::of_usize(offset)
+            && Some(read.offset) == oer_portable_values_address_space::Offset::of_usize(offset)
         {
             u32::MAX
         } else {
@@ -75,7 +75,8 @@ struct OnesUntilWritten {
 impl Answers for OnesUntilWritten {
     fn written(&self, write: &Write) {
         if write.region == regions::fe::REGION
-            && Some(write.offset) == oer_portable_address_space::Offset::of_usize(self.offset)
+            && Some(write.offset)
+                == oer_portable_values_address_space::Offset::of_usize(self.offset)
         {
             self.written.set(true);
         }
@@ -83,7 +84,7 @@ impl Answers for OnesUntilWritten {
 
     fn answer(&self, read: &Read) -> u32 {
         if read.region == regions::fe::REGION
-            && Some(read.offset) == oer_portable_address_space::Offset::of_usize(self.offset)
+            && Some(read.offset) == oer_portable_values_address_space::Offset::of_usize(self.offset)
             && !self.written.get()
         {
             u32::MAX

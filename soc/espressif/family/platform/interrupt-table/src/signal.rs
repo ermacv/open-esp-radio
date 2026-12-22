@@ -46,11 +46,11 @@ use core::{
     task::{Context, Poll},
 };
 
+use oer_portable_machine_mmio::SourceNumber;
 use oer_portable_memory_placement::{
     Entered, ExecutionContext,
     signal::{SignalCore, SignalList},
 };
-use oer_portable_mmio::SourceNumber;
 
 /// The interrupt-mode executor a signal belongs to.
 ///
@@ -322,7 +322,7 @@ impl<E: SignalExecutor> PeerNotify<E> {
     }
 }
 
-impl<E: SignalExecutor> oer_portable_hand_over::QueueNotify for PeerNotify<E>
+impl<E: SignalExecutor> oer_portable_memory_hand_over::QueueNotify for PeerNotify<E>
 where
     IrqSignal<E>: Sync,
 {

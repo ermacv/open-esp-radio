@@ -4,7 +4,7 @@
 //! drew is in the state that holds it: a run that stops has no key but the
 //! place of the one in the port.
 
-use oer_portable_crypto::random::RandomRefused;
+use oer_portable_crypto_engine::random::RandomRefused;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_core_security_rsn::{
     Pmk,

@@ -1,5 +1,5 @@
 #![no_std]
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{ClosingGate, GatePort, OpenGate};
 // A closing gate offers no second closing: it ends in the port.
 pub fn close<'id, P: GatePort<'id>>(

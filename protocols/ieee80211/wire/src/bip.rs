@@ -22,25 +22,25 @@ const MANAGEMENT_MIC_BODY_LEN: usize = 2 + IPN_LEN + BIP_MIC_LEN;
 pub const MANAGEMENT_MIC_ELEMENT_LEN: usize = 2 + MANAGEMENT_MIC_BODY_LEN;
 
 /// The IPN six little-endian octets carry.
-pub const fn ipn_from_bytes(bytes: [u8; IPN_LEN]) -> oer_portable_bounded::bits::U64<48> {
+pub const fn ipn_from_bytes(bytes: [u8; IPN_LEN]) -> oer_portable_values_bounded::bits::U64<48> {
     IpnField::from_bytes(bytes).value()
 }
 
 /// The six little-endian octets of an IPN.
-pub const fn ipn_to_bytes(value: oer_portable_bounded::bits::U64<48>) -> [u8; IPN_LEN] {
+pub const fn ipn_to_bytes(value: oer_portable_values_bounded::bits::U64<48>) -> [u8; IPN_LEN] {
     IpnField::from_bytes([0; IPN_LEN])
         .with_value(value)
         .to_bytes()
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.54 (Management MIC element:
     /// a six-octet IPN).
     pub struct IpnField[6] (little) {
         pub value, with_value: (u64) = 0..48;
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.54 (Management MIC element:
     /// Key ID, two octets).
     pub struct KeyIdField[2] (little) {
@@ -131,7 +131,7 @@ pub struct BipFrame<'a> {
     body: &'a [u8],
     mme_before_mic: &'a [u8],
     key_id: KeyIdField,
-    packet_number: oer_portable_bounded::bits::U64<48>,
+    packet_number: oer_portable_values_bounded::bits::U64<48>,
     mic: &'a [u8; BIP_MIC_LEN],
 }
 
@@ -173,7 +173,7 @@ impl<'a> BipFrame<'a> {
     }
 
     /// The element's IPN.
-    pub const fn packet_number(&self) -> oer_portable_bounded::bits::U64<48> {
+    pub const fn packet_number(&self) -> oer_portable_values_bounded::bits::U64<48> {
         self.packet_number
     }
 
@@ -206,7 +206,7 @@ impl<'a> BipProtection<'a> {
         buffer: &'a mut [u8],
         length: usize,
         key_id: IgtkKeyId,
-        packet_number: oer_portable_bounded::bits::U64<48>,
+        packet_number: oer_portable_values_bounded::bits::U64<48>,
     ) -> Result<Self, BipFormatError> {
         let protected = length
             .checked_add(MANAGEMENT_MIC_ELEMENT_LEN)

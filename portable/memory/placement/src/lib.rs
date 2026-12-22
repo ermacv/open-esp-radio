@@ -34,7 +34,7 @@
 //! vacating gives the value and the empty place back.
 //!
 //! Memory the hardware reads or writes is `portable/memory/dma`'s, a hand-over
-//! between contexts `portable/hand-over`'s.
+//! between contexts `portable/memory/hand-over`'s.
 
 mod claim_cell;
 mod context_cell;

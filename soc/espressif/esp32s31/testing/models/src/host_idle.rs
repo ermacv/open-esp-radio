@@ -1,7 +1,7 @@
 //! When a device's status reads idle: a script of a host's busy time over
 //! the run's time, for the models of devices that answer a command.
 
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 use oer_tools_test_journal::RunInstant;
 
 /// When a device's status reads idle, by the run's time (made up for a

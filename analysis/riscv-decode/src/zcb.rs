@@ -11,7 +11,7 @@ use crate::integer::Integer;
 use crate::multiply::Multiply;
 use crate::zbb::BasicOp;
 use crate::{Instruction, Operand};
-use oer_portable_bounded::bits::U8;
+use oer_portable_values_bounded::bits::U8;
 
 /// How a 16-bit `word` falls into Zcb's spaces: none outside them.
 pub(crate) fn half(word: u32) -> Option<Classified> {

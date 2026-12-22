@@ -35,7 +35,7 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use oer_portable_clock::Clock;
+use oer_portable_ports_clock::Clock;
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
 use oer_soc_espressif_family_boot::wait::BootDeadline;
 use oer_soc_espressif_family_boot::wait::{BootWait, WaitFailure};
@@ -354,7 +354,7 @@ where
         |cores| P::release(cores, permit, preconditions, entry),
         |cores, released| P::retire_boot_word(cores, released),
         |released| hand_over(mailbox, P::interrupts(released), parts),
-        oer_portable_riscv::fence,
+        oer_portable_machine_riscv::fence,
     )?;
     Ok(Running { released, ready_sp })
 }
@@ -497,7 +497,7 @@ impl<P: oer_soc_espressif_family_platform_port::SecondaryStart, const H: u8>
         // secondary path leaves it unestablished, and interrupts stay masked
         // (`mstatus.MIE`) until `enable_interrupts`.
         #[cfg(target_arch = "riscv32")]
-        oer_portable_riscv::restore_interrupt_threshold(0);
+        oer_portable_machine_riscv::restore_interrupt_threshold(0);
         Ok(crate::Adopted {
             router,
             admission: self.admission,
@@ -528,7 +528,7 @@ pub fn __root<P, const H: u8, T, R>(
 where
     P: oer_soc_espressif_family_platform_port::SecondaryStart,
 {
-    let current = oer_portable_riscv::hart_id();
+    let current = oer_portable_machine_riscv::hart_id();
     if current != usize::from(H) {
         HANDSHAKE.report_fault(KIND_HANDOVER, 1, 0, current as u32);
         crate::halt()
@@ -564,7 +564,7 @@ where
         }
     }
     HANDSHAKE.ready_sp.store(
-        oer_portable_riscv::stack_pointer() as u32,
+        oer_portable_machine_riscv::stack_pointer() as u32,
         Ordering::Relaxed,
     );
     HANDSHAKE.ready.store(READY, Ordering::Release);

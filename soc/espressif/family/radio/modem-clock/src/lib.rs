@@ -56,7 +56,7 @@ extern crate std;
 pub mod execution;
 
 use core::fmt;
-use oer_portable_bounded::{Member, Set};
+use oer_portable_values_bounded::{Member, Set};
 
 /// One chip's modem clock table: its radio modules, its dependencies in
 /// the vendor device order (a member's place is its device's position,

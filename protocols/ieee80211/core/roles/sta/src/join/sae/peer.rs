@@ -3,10 +3,10 @@
 
 use std::vec::Vec;
 
-use oer_portable_crypto::block::EngineStopped;
-use oer_portable_crypto::curve::{Completion, Operation};
-use oer_portable_crypto::random::{RandomRefused, RandomSource};
-use oer_portable_time::{Duration, Instant};
+use oer_portable_crypto_engine::block::EngineStopped;
+use oer_portable_crypto_engine::curve::{Completion, Operation};
+use oer_portable_crypto_engine::random::{RandomRefused, RandomSource};
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_core_security_rsn::sae::SaePassword;
 use oer_protocols_ieee80211_core_security_rsn::sae::anti_clogging::{SaeTokenKey, SaeTokenPeriod};
@@ -34,7 +34,7 @@ impl Curve {
         let stops = self.stop == Some(self.asked);
         self.asked += 1;
         if !stops {
-            return oer_portable_curve_software::run(operation);
+            return oer_portable_crypto_software_curve::run(operation);
         }
         match operation {
             Operation::Multiply { asked, .. } => asked.stopped(EngineStopped),
@@ -62,7 +62,7 @@ pub(crate) fn credential(ssid: &[u8], password: &[u8]) -> SaeCredential {
     let password = SaePassword::new(password).unwrap();
     let mut derivation = SaeTokenDerivation::new(ssid, &password, None);
     loop {
-        let completion = oer_portable_curve_software::run(derivation.operation().unwrap());
+        let completion = oer_portable_crypto_software_curve::run(derivation.operation().unwrap());
         if let SaeTokenProgress::Derived(token) = derivation.completed(completion).unwrap() {
             return SaeCredential { password, token };
         }
@@ -89,7 +89,7 @@ impl Eager {
         let mut committing = SaeCommitting::new(credential, pwe, local, station);
         let committed = loop {
             let completion =
-                oer_portable_curve_software::run(committing.operation(credential).unwrap());
+                oer_portable_crypto_software_curve::run(committing.operation(credential).unwrap());
             match committing
                 .completed(completion, credential, &mut Draws(0x40))
                 .unwrap()
@@ -105,7 +105,7 @@ impl Eager {
             .unwrap();
         let mut keying = committed.keying(claim);
         let keys = loop {
-            let completion = oer_portable_curve_software::run(keying.operation().unwrap());
+            let completion = oer_portable_crypto_software_curve::run(keying.operation().unwrap());
             match keying.completed(completion).unwrap() {
                 Progress::Next(next) => keying = next,
                 Progress::Done(keys) => break keys,
@@ -159,7 +159,7 @@ impl AccessPoint {
         ));
         let mut random = Draws(0x40);
         while let Some(operation) = self.responder.operation(&self.credential) {
-            let completion = oer_portable_curve_software::run(operation);
+            let completion = oer_portable_crypto_software_curve::run(operation);
             self.responder.completed(
                 completion,
                 Instant::EPOCH,

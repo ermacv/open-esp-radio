@@ -71,8 +71,8 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::vec::Vec;
 
-use oer_portable_bounded::Length;
-use oer_portable_time::Instant;
+use oer_portable_values_bounded::Length;
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee80211_contracts_port::data::Sealed;
 use oer_protocols_ieee80211_contracts_port::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementSlot,

@@ -1,7 +1,7 @@
 # The S31's curve engine
 
 `oer-soc-espressif-esp32s31-drivers-ecc` runs the operations of
-`oer_portable_crypto::curve` on the ECC accelerator (`ip/espressif/ecc`).
+`oer_portable_crypto_engine::curve` on the ECC accelerator (`ip/espressif/ecc`).
 
 ```text
 EccCurve::new(accelerator, clock, memories, waits, counter)   on; its destructor: off
@@ -55,6 +55,6 @@ loads and conversions and the field's arithmetic on octets.
 
 The driver runs over a journal of register accesses, answered by the unit's
 model behind its clock's word and its memories' power: every answer beside
-the software engine's (`portable/curve-software`), from both sources; an
+the software engine's (`portable/crypto/software/curve`), from both sources; an
 operation let go at several places; a block that never ends; an interrupt that
 does not run; and the engine off and on again.

@@ -51,8 +51,8 @@ impl PhyWifiI2cTrackingBand {
 /// The longest the band waits: its two field writes, four observation
 /// settles each.
 #[cfg(test)]
-pub(crate) const WIFI_I2C_BAND_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const WIFI_I2C_BAND_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         2 * crate::analog::i2c::FIELD_WRITE_WAITS * crate::wait::poll::OBSERVATION_MICROS,
     );
 
@@ -68,7 +68,7 @@ pub(crate) const WIFI_I2C_BAND_BOUND: oer_portable_time::Duration =
 /// The bus's fault on a write that ran out, its site in the record; the
 /// band in the state stays the one before, as the vendor's, which writes
 /// its range byte after both writes.
-pub fn track<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
+pub fn track<K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
     state: &mut crate::state::PhyState,

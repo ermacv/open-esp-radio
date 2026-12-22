@@ -23,13 +23,13 @@ const HOMES: [&str; 2] = ["portable/memory/dma", "portable/memory/placement"];
 const EXCEPTIONS: &[(&str, usize)] = &[
     ("soc/espressif/family/platform/executor/src/task.rs", 1),
     // The waker cell's home: sharing it is the crate's whole purpose.
-    ("portable/waker/src/lib.rs", 1),
+    ("portable/memory/waker/src/lib.rs", 1),
     // The hand-over's queue, moved from the memory core with its one
     // implementation: its slots are shared by its two ends.
-    ("portable/hand-over/src/queue.rs", 1),
+    ("portable/memory/hand-over/src/queue.rs", 1),
     // The request slot, moved from the memory core: its one place is entered
     // by the side its state names.
-    ("portable/hand-over/src/request_slot.rs", 1),
+    ("portable/memory/hand-over/src/request_slot.rs", 1),
     // The level task's place, moved from the memory core to its one
     // reader: its line's entry and its owner enter it at disjoint times.
     (

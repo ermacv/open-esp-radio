@@ -3,7 +3,7 @@
 use super::*;
 use crate::pbus_clear::CASES;
 use oer_analysis_riscv_execute::{Attempt, Stop};
-use oer_portable_mmio::HostTooSmall;
+use oer_portable_machine_mmio::HostTooSmall;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::record::PhyRecord;
 use oer_tools_test_journal::{Access, Direction, Entry, Region, Width};
 use oer_tools_vendor_journal_run::planes::{Asked, Departure, Kinds, Mark, view};
@@ -11,7 +11,11 @@ use oer_tools_vendor_journal_run::planes::{Asked, Departure, Kinds, Mark, view};
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
 /// ends inside the 32-bit space.
 const fn region(name: &'static str, base: u32, bytes: usize) -> Region {
-    match Region::new(name, oer_portable_address_space::Address::new(base), bytes) {
+    match Region::new(
+        name,
+        oer_portable_values_address_space::Address::new(base),
+        bytes,
+    ) {
         Some(region) => region,
         None => panic!("a test's region ends inside the 32-bit space"),
     }
@@ -28,7 +32,7 @@ fn one_function(pc: Address<Image>) -> Option<&'static str> {
 fn write(value: u32) -> Entry<Mark> {
     Entry::Access(Access {
         region: STATUS,
-        offset: oer_portable_address_space::Offset::new(4),
+        offset: oer_portable_values_address_space::Offset::new(4),
         width: Width::Word,
         direction: Direction::Write,
         value,
@@ -527,7 +531,7 @@ fn the_procedures_are_printed_by_name_with_each_side_s_counts_and_holds() {
     let mut out = String::new();
     let write = |value| Access {
         region: region("fe", 0x2010_0000, 0x100),
-        offset: oer_portable_address_space::Offset::new(0x34),
+        offset: oer_portable_values_address_space::Offset::new(0x34),
         width: oer_tools_test_journal::Width::Word,
         direction: oer_tools_test_journal::Direction::Write,
         value,
@@ -599,7 +603,7 @@ fn spanned(ours: &[Entry<Mark>], vendor: &[Entry<Mark>]) -> registration::Compar
 fn write_at(offset: u32, value: u32) -> Entry<Mark> {
     Entry::Access(Access {
         region: STATUS,
-        offset: oer_portable_address_space::Offset::new(offset),
+        offset: oer_portable_values_address_space::Offset::new(offset),
         width: Width::Word,
         direction: Direction::Write,
         value,
@@ -681,7 +685,7 @@ fn a_word_parted_at_a_span_s_end_or_unpaired_spans_differ() {
 fn read(value: u32) -> Entry<Mark> {
     Entry::Access(Access {
         region: STATUS,
-        offset: oer_portable_address_space::Offset::new(8),
+        offset: oer_portable_values_address_space::Offset::new(8),
         width: Width::Word,
         direction: Direction::Read,
         value,

@@ -17,7 +17,7 @@
 //! [`Request`] and [`Engine`], and the host scenario, which sends them and
 //! checks the answers against its own reference.
 
-use oer_portable_crypto::{
+use oer_portable_crypto_engine::{
     Aes128Key,
     block::{Aes128Engine, EngineStopped},
     rfc3394::{KeyUnwrapError, unwrap},

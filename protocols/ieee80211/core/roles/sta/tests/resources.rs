@@ -70,9 +70,9 @@ fn construct<'p, 'id, const G: usize>(
     )
 }
 
-struct Callbacks(oer_portable_aes_software::SoftwareAes128);
+struct Callbacks(oer_portable_crypto_software_aes::SoftwareAes128);
 impl oer_protocols_ieee80211_core_roles_sta::machine::StaCallbacks for Callbacks {
-    type AesEngine = oer_portable_aes_software::SoftwareAes128;
+    type AesEngine = oer_portable_crypto_software_aes::SoftwareAes128;
     fn nonce(&mut self) -> [u8; 32] {
         [0; 32]
     }

@@ -44,7 +44,7 @@ impl Previous {
 /// The stage the previous boot left in the word.
 pub fn previous() -> Previous {
     match WORD.try_lock() {
-        Some(word) => BootStage::read(oer_portable_mmio::read_volatile(&*word))
+        Some(word) => BootStage::read(oer_portable_machine_mmio::read_volatile(&*word))
             .map_or(Previous::NoRecord, Previous::Reached),
         None => Previous::Unread,
     }
@@ -56,7 +56,7 @@ pub fn reached(stage: BootStage) {
     if let Some(mut word) = WORD.try_lock() {
         // Volatile: the word is read after a reset, never later in this
         // boot, so the optimizer may not drop or merge the stores.
-        oer_portable_mmio::write_volatile(&mut *word, stage.word());
+        oer_portable_machine_mmio::write_volatile(&mut *word, stage.word());
     }
 }
 

@@ -99,7 +99,7 @@ retained = { origin = 0x2e000000, length = 0x8000 }
 stacks = "psram"
 # The region each of the runtime's standard sections lies in: no section is
 # bound to a memory by its name. The runtime's linker script places them so
-# (a test of oer-tools-chip-facts holds it).
+# (a test of oer-build-chip-facts holds it).
 sections = { text = "psram", rodata = "psram", data = "psram", bss = "psram" }
 
 # What each region is. The internal SRAM is instruction and data RAM at one

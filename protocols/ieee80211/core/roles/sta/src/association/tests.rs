@@ -222,7 +222,7 @@ mod associated_peer {
 
 mod request {
     use super::super::{StaPhyRequest, StaPhyRequestError};
-    use oer_portable_bounded::Set;
+    use oer_portable_values_bounded::Set;
     use oer_protocols_ieee80211_contracts_port::{
         FormatWidths, HardwareService, Ieee80211Capabilities, LowerMacCapabilities, PhyFormat,
         RateSupport, ReceiveRule, Support, Width,

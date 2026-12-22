@@ -15,7 +15,7 @@
 //! The PSRAM's command port, `MEMSPI3` (the vendor's `PSRAM_MSPI1`): the
 //! device [`PsramCommandPort`] over the PAC's `Memspi3Psram` part, its
 //! bus clock and its user transactions, each a
-//! [`Transaction`](oer_portable_command_port::Transaction) the device
+//! [`Transaction`](oer_portable_ports_command_port::Transaction) the device
 //! behind it builds, to the chip select its composition gives beside it
 //! (the facts' `attach`: the block names no device's select).
 //!
@@ -59,11 +59,11 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_bounded::{Index, bits::U32};
-use oer_portable_command_port::{
+use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_ports_command_port::{
     AddressPhase, ChipSelectLine, Data, Dummy, INPUT_WORDS, OctalDdr, Transaction,
 };
-use oer_portable_mmio::{At, Placement};
+use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{DdrCommandEdge, MspiClockDivision},
     instances,

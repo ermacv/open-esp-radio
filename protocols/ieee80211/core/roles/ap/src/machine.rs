@@ -31,12 +31,12 @@
 
 use core::mem::MaybeUninit;
 
-use oer_portable_bounded::{Index, Length};
-use oer_portable_crypto::block::Aes128Engine;
-use oer_portable_crypto::curve::{Completion, Operation};
-use oer_portable_crypto::random::RandomSource;
+use oer_portable_crypto_engine::block::Aes128Engine;
+use oer_portable_crypto_engine::curve::{Completion, Operation};
+use oer_portable_crypto_engine::random::RandomSource;
 use oer_portable_memory_placement::Occupied;
-use oer_portable_time::Instant;
+use oer_portable_values_bounded::{Index, Length};
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_rsn::{
@@ -1855,7 +1855,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> Door<'_, CLIENTS, EXCHANGES> 
         let Some(opened) = opened.get_mut(..frame.len()) else {
             return unverified;
         };
-        oer_portable_bounded::copy(opened, frame);
+        oer_portable_values_bounded::copy(opened, frame);
         let Ok(body) = receiver.open(aes, opened) else {
             return unverified;
         };

@@ -13,7 +13,7 @@ pub struct EdcaAcParameters {
     /// Contention, admission-control and TXOP fields advertised on air.
     pub wmm: WmmAcParameters,
     /// Maximum retention from software admission.
-    pub msdu_lifetime: oer_portable_time::Duration,
+    pub msdu_lifetime: oer_portable_values_time::Duration,
 }
 
 /// A VIF's complete EDCA table. Lifetimes are local MIB attributes, not
@@ -21,14 +21,14 @@ pub struct EdcaAcParameters {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EdcaParameterSet {
     wmm: WmmParameterSet,
-    msdu_lifetimes: ByCategory<oer_portable_time::Duration>,
+    msdu_lifetimes: ByCategory<oer_portable_values_time::Duration>,
 }
 
 impl EdcaParameterSet {
     /// Default and largest standard MSDU retention time (500 TUs).
     // SOURCE: IEEE 802.11-2020 Annex C, dot11EDCATableMSDULifetime.
-    pub const DEFAULT_MSDU_LIFETIME: oer_portable_time::Duration =
-        oer_portable_time::Duration::from_micros(500 * 1024);
+    pub const DEFAULT_MSDU_LIFETIME: oer_portable_values_time::Duration =
+        oer_portable_values_time::Duration::from_micros(500 * 1024);
 
     /// Non-AP defaults before a BSS is known.
     // SOURCE: IEEE 802.11-2020 9.4.2.28, Table 9-155 (OFDM/ERP/HT/HE).
@@ -38,7 +38,7 @@ impl EdcaParameterSet {
     /// before it can be installed.
     pub const fn new(
         wmm: WmmParameterSet,
-        msdu_lifetimes: ByCategory<oer_portable_time::Duration>,
+        msdu_lifetimes: ByCategory<oer_portable_values_time::Duration>,
     ) -> Self {
         Self {
             wmm,
@@ -63,10 +63,10 @@ impl EdcaParameterSet {
         Self::new(
             wmm,
             ByCategory {
-                best_effort: best_effort.span::<oer_portable_time::Monotonic>(),
-                background: background.span::<oer_portable_time::Monotonic>(),
-                video: video.span::<oer_portable_time::Monotonic>(),
-                voice: voice.span::<oer_portable_time::Monotonic>(),
+                best_effort: best_effort.span::<oer_portable_values_time::Monotonic>(),
+                background: background.span::<oer_portable_values_time::Monotonic>(),
+                video: video.span::<oer_portable_values_time::Monotonic>(),
+                voice: voice.span::<oer_portable_values_time::Monotonic>(),
             },
         )
     }
@@ -90,7 +90,10 @@ impl EdcaParameterSet {
     }
 
     /// The lifetime of an MSDU of this access category.
-    pub const fn msdu_lifetime(&self, category: WmmAccessCategory) -> oer_portable_time::Duration {
+    pub const fn msdu_lifetime(
+        &self,
+        category: WmmAccessCategory,
+    ) -> oer_portable_values_time::Duration {
         *self.msdu_lifetimes.at(category)
     }
 

@@ -1,6 +1,6 @@
 //! What the data plane decided without delivering it: lost data and how
 //! each aggregate settled. The plane reports each as a [`DataEvent`] to the
-//! sink its caller lends a call ([`oer_portable_events`]), and keeps no
+//! sink its caller lends a call ([`oer_portable_records_events`]), and keeps no
 //! count of them.
 
 /// One decision of the data plane.

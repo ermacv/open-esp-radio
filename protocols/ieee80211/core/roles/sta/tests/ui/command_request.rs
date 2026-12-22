@@ -4,7 +4,7 @@ use oer_protocols_ieee80211_core_roles_sta::machine::{StaRequest, StaTypes, Stat
 
 pub fn submit<'id, T: StaTypes, K: Ieee80211Capabilities, C: oer_protocols_ieee80211_core_roles_sta::machine::StaCallbacks>(
     station: &mut Station<'id, T, K, C>,
-    now: oer_portable_time::Instant,
+    now: oer_portable_values_time::Instant,
     request: StaRequest<'id, T::ConfigurationPath>,
 ) {
     let result = station.command(now, request);

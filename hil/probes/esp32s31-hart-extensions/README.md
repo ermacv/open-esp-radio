@@ -3,7 +3,7 @@
 Which of the ISA extensions the chip facts name (`isa` in
 `soc/espressif/esp32s31/facts/chip.toml`) the S31's hart 1 executes. The image
 pipeline compiles the whole image with the facts' extensions
-(`tools/image/build/README.md`, "The harts' extensions"); the cases write
+(`build/image/build/README.md`, "The harts' extensions"); the cases write
 each instruction themselves in their own assembly (`.option arch`), so
 that each is checked whatever the compiler chooses to emit. No radio is
 started. The host program, its cases'
@@ -19,7 +19,7 @@ trapped with `mcause`, `mepc` and `mtval`) and the interrupts it took.
 
 Hart 1 runs every case. It adopts its own interrupt context, binds the
 software line `FROM_CPU1` (its line 40, level 1) and serves the boot hart's
-request slot (`oer_portable_hand_over::RequestSlot`) in a loop, without an
+request slot (`oer_portable_memory_hand_over::RequestSlot`) in a loop, without an
 executor and with `mstatus.MIE` clear. The boot hart's owner posts the
 case and waits for the record by its executor's timer, 1 ms at a time, up
 to 100 ms; a case hart 1 does not answer in that bound is refused as

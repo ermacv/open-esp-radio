@@ -9,13 +9,13 @@ from its own facts.
 | `../facts/type.toml` | the register model's type `ECC`: its registers, its six memories, its interrupt output, the curves and the work modes by name |
 | `../facts/unit.toml` | the gate and the reset it asks for, its two divisions and the word no division holds |
 | `../facts/sources.toml` | what they cite |
-| `build.rs` | renders `registers` from them by `oer-tools-registers-shape` |
+| `build.rs` | renders `registers` from them by `oer-build-registers-shape` |
 | `src/lib.rs` | `Accelerator`: the atoms of a calculation; `Raising` and `Polled`, the two ways to run one; `Done`, the interrupt handler's |
 | `../model/` | the block's host model over the journal of register accesses (`oer-ip-espressif-ecc-model`) |
 
 ## What a chip adds
 
-- **Its instance**, a type with a base (`oer_portable_mmio::Instance`); a
+- **Its instance**, a type with a base (`oer_portable_machine_mmio::Instance`); a
   division stands at `At<I>`, and `registers::Outputs` asks it for the source
   of the interrupt.
 - **The gate and the reset**, bound by role in the chip's register model. What

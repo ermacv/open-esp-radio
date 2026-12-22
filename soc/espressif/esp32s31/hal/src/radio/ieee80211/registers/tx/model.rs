@@ -25,8 +25,8 @@ use core::cell::Cell;
 
 use alloc::vec;
 
-use oer_portable_bounded::Index;
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     instances,
     wifi_mac::{

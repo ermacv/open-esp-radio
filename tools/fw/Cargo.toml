@@ -1,0 +1,41 @@
+[package]
+name = "oer-tools-fw"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+description = "`cargo fw`: build, flash and run staged firmware images on the stand's boards"
+
+[[bin]]
+name = "fw"
+path = "src/main.rs"
+
+[dependencies]
+oer-portable-records-diagnostics = { path = "../../portable/records/diagnostics", features = ["render"] }
+oer-portable-records-trace = { path = "../../portable/records/trace" }
+jiff = { workspace = true, features = ["std"] }
+oer-board-identity = { path = "../../board/identity" }
+oer-build-chip-profile = { path = "../../build/chip/profile" }
+oer-build-image-build = { path = "../../build/image/build" }
+oer-build-image-bundle = { path = "../../build/image/bundle" }
+oer-build-image-report = { path = "../../build/image/report" }
+oer-build-image-esp-idf = { path = "../../build/image/esp-idf" }
+oer-lab-client = { path = "../../lab/client" }
+oer-tools-os-clock = { path = "../os/clock" }
+oer-tools-os-durable = { path = "../os/durable" }
+oer-tools-os-process = { path = "../os/process" }
+oer-hil-host-link = { path = "../../hil/host/link" }
+oer-tools-repository-checkout = { path = "../repository/checkout" }
+oer-lab-model = { path = "../../lab/model" }
+oer-lab-records = { path = "../../lab/records" }
+serde_json = { workspace = true }
+oer-tools-repository-command-tree = { path = "../repository/command-tree" }
+clap = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+oer-tools-os-durable = { path = "../os/durable", features = ["test-support"] }
+
+[lints]
+workspace = true

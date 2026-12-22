@@ -5,8 +5,8 @@
 use std::vec::Vec;
 
 use oer_ip_espressif_timg_block::registers::{Watchdog, wdtconfig0, wdtwprotect};
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::Block;
+use oer_portable_machine_mmio::Block;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::{HpSysClkrstTimg0, HpSysClkrstTimg1},
     rtc_wdt::{LpWdt, LpWdtSwd, config0, config1, feed, swd_config, swd_wprotect, wprotect},
@@ -234,7 +234,7 @@ fn the_armed_rtc_watchdog_is_fed_every_period_while_its_task_is_polled() {
         task::{Context, Poll, Waker},
     };
     let (log, memories) = journal(0);
-    let clock = oer_portable_time_virtual::VirtualClock::<1>::new();
+    let clock = oer_tools_test_time_virtual::VirtualClock::<1>::new();
     let armed = RtcWatchdog::new(LpWdt::new(
         Block::hooked(&log, memories.lp_wdt).expect("the words"),
     ))

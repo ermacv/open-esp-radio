@@ -4,8 +4,8 @@ use oer_hil_services_ecc_facts::{
     Calculate, Calculated, Chain, Chained, Clocks, Encrypt, Encrypted, End, Found, MOST_MICROS,
     Number, Operands, Operate, Operated, Work,
 };
-use oer_portable_riscv::interrupt_free;
-use oer_portable_settle::SettleCounter as _;
+use oer_portable_machine_riscv::interrupt_free;
+use oer_portable_ports_settle::SettleCounter as _;
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{
     AesPolled, AesRegisters, KeyWords, Registers as _, State,
 };

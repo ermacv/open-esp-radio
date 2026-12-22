@@ -8,27 +8,27 @@ repository.workspace = true
 description = "Allocation-free Rust ESP32-S31 PHY state machines"
 
 [dependencies]
-oer-portable-clock = { path = "../../../../../../portable/clock" }
+oer-portable-ports-clock = { path = "../../../../../../portable/ports/clock" }
 oer-soc-espressif-family-radio-phy = { path = "../../../../family/radio/phy" }
-oer-portable-byte-registers = { path = "../../../../../../portable/byte-registers" }
-oer-portable-hot = { path = "../../../../../../portable/hot" }
-oer-portable-time = { path = "../../../../../../portable/time" }
-oer-portable-settle = { path = "../../../../../../portable/settle" }
+oer-portable-values-byte-registers = { path = "../../../../../../portable/values/byte-registers" }
+oer-portable-machine-hot = { path = "../../../../../../portable/machine/hot" }
+oer-portable-values-time = { path = "../../../../../../portable/values/time" }
+oer-portable-ports-settle = { path = "../../../../../../portable/ports/settle" }
 oer-portable-memory-placement = { path = "../../../../../../portable/memory/placement" }
 oer-soc-espressif-family-platform-interrupt-table = { path = "../../../../family/platform/interrupt-table" }
 pin-project-lite = "0.2.17"
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../../ip/i2c-ana-mst/block" }
-oer-portable-bounded = { path = "../../../../../../portable/bounded" }
+oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
 
 [dev-dependencies]
 oer-soc-espressif-family-platform-interrupt-table = { path = "../../../../family/platform/interrupt-table", features = ["test-support"] }
-oer-portable-time-virtual = { path = "../../../../../../portable/time-virtual" }
+oer-tools-test-time-virtual = { path = "../../../../../../tools/test/time-virtual" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-support"] }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
-oer-portable-mmio = { path = "../../../../../../portable/mmio" }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 oer-tools-test-journal = { path = "../../../../../../tools/test/journal" }
-oer-portable-address-space = { path = "../../../../../../portable/address-space" }
+oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
 oer-tools-test-ui-cases = { path = "../../../../../../tools/test/ui-cases" }
 tempfile = "=3.27.0"
 

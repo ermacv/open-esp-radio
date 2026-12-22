@@ -39,8 +39,8 @@ use oer_analysis_riscv_decode::{
     LoadWidth, LongerThan32Bits, Memory as Accesses, Register, Target, Trap as DecodedTrap,
     TrapReturn, Width, decode, length,
 };
-use oer_portable_address_space::{Address, Image};
-use oer_portable_bounded::bits::U8;
+use oer_portable_values_address_space::{Address, Image};
+use oer_portable_values_bounded::bits::U8;
 use std::collections::BTreeMap;
 
 /// Its value's bits: the low `bytes` of a word.

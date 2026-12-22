@@ -4,10 +4,10 @@
 //! These output sections are `NOLOAD`: no bytes of their inputs reach the
 //! image, and the boot clears the range. A static placed there by name must
 //! therefore start as all zero bytes, or its initializer is silently lost; the
-//! image linker (`tools/image/checks`) refuses a link in which an input there
+//! image linker (`build/image/checks`) refuses a link in which an input there
 //! carries one. [`RUNTIME_ZEROED_REGIONS`] is rendered into the build directory
 //! (`zeroed-regions.rs`, by this crate's recipe) from the family's
-//! `[[sections]]` (`oer_tools_chip_facts::sections`), which also gives the
+//! `[[sections]]` (`oer_build_chip_facts::sections`), which also gives the
 //! chip profiles' `[staged] zeroed-inputs`; a test here keeps it equal to
 //! the linker script.
 

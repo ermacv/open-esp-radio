@@ -49,9 +49,9 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_clock::Clock;
-use oer_portable_mmio::Placement;
-use oer_portable_time::Duration;
+use oer_portable_machine_mmio::Placement;
+use oer_portable_ports_clock::Clock;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_ip_cache_block::{Autoload, Caches, Command};
 pub use oer_soc_espressif_esp32s31_ip_cache_block::{
     CORE_0, CORE_1, InstructionCache, L1Cache, Lines, LinesRefused, Suspended,

@@ -5,7 +5,7 @@ use oer_soc_espressif_esp32s31_pac::modem_pwr::regdma_control::ActiveLink;
 
 use super::{MacCoexPrioritySnapshot, MacPlacement, WifiRadioRegisters};
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// A bit of the words `hal_deinit` takes back.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub enum MacTakenBackBit {
@@ -30,13 +30,13 @@ pub struct MacTakenBackWords {
     pub priorities: MacCoexPrioritySnapshot,
     /// The bits of the other two words and the default priority's enable that
     /// read set.
-    pub set: oer_portable_bounded::Set<MacTakenBackBit>,
+    pub set: oer_portable_values_bounded::Set<MacTakenBackBit>,
 }
 
 /// The MAC's activity as `CONTROL` reports it: zero once the MAC is idle.
 /// What its bits mean apart is not established.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacActivity(oer_portable_bounded::bits::U32<3>);
+pub struct MacActivity(oer_portable_values_bounded::bits::U32<3>);
 
 impl MacActivity {
     /// Whether the MAC is idle.
@@ -68,7 +68,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                         .into(),
                 );
         });
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 
     /// Block or unblock the TX queues for station power management.
@@ -80,7 +80,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac.wifi_mac_control.modify_control(|w| {
             w.set_power_save_tx_block(block);
         });
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 
     /// The MAC's activity field, which the vendor's stop polls to zero.
@@ -97,7 +97,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             .read_cold_handshake_control();
         MacTakenBackWords {
             priorities: self.mac_coex_priority_snapshot(),
-            set: oer_portable_bounded::Set::of_present([
+            set: oer_portable_values_bounded::Set::of_present([
                 (
                     self.mac
                         .wifi_mac_coex_init
@@ -127,7 +127,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                         .into(),
                 );
         });
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 
     /// Select the Wi-Fi no-power-save REGDMA link.
@@ -135,7 +135,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.mac.wifi_mac_regdma_control.modify_regdma_control(|w| {
             w.set_active_link(ActiveLink::WifiNoPowerSave);
         });
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 }
 

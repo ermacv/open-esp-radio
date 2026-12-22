@@ -3,8 +3,8 @@ use oer_soc_espressif_esp32s31_drivers_psram::{PsramDevices, PsramProfile, Psram
 use oer_soc_espressif_esp32s31_ip_cache_block::SyncEngine;
 use oer_soc_espressif_esp32s31_ip_memspi2_block::{EntryIndex, PsramMmu};
 use oer_soc_espressif_family_boot::wait::BootDeadline;
-use oer_portable_clock::Clock;
-use oer_portable_mmio::Placement;
+use oer_portable_ports_clock::Clock;
+use oer_portable_machine_mmio::Placement;
 
 pub fn loan<A, B, C, D, E, F, G, N, S, K>(
     devices: PsramDevices<'_, A, B, C, D, E, F, G, N>,

@@ -23,8 +23,8 @@
 
 use core::mem::MaybeUninit;
 use oer_ip_espressif_timg_block::{FrequencyCounter, MainWatchdog};
+use oer_portable_machine_mmio::At;
 use oer_portable_memory_placement::Occupied;
-use oer_portable_mmio::At;
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
@@ -620,7 +620,9 @@ impl RadioHardware {
         // and no test accesses one through it, so the claim need not be
         // unique.
         let claims = unsafe {
-            oer_portable_mmio::assume_owned::<oer_soc_espressif_esp32s31_pac::ownership::Claims>()
+            oer_portable_machine_mmio::assume_owned::<
+                oer_soc_espressif_esp32s31_pac::ownership::Claims,
+            >()
         };
         Self::of_partitions(oer_soc_espressif_esp32s31_pac::ownership::partition(claims))
     }

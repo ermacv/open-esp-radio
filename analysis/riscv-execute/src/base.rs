@@ -4,8 +4,8 @@
 use crate::memory::Fault;
 use crate::{Attempt, Bus, Called, Loaded, Machine, Repeat, Stop, Stored, Width, aligned};
 use oer_analysis_riscv_decode::Reg;
-use oer_portable_address_space::{Address, Image};
-use oer_portable_bounded::bits::{U8, U16};
+use oer_portable_values_address_space::{Address, Image};
+use oer_portable_values_bounded::bits::{U8, U16};
 
 /// The integer registers: `x0` is zero, every other is set by the entry or
 /// by the code before it is read.

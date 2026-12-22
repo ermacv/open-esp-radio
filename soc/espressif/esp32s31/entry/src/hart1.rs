@@ -68,7 +68,10 @@ static BOOTED: AtomicBool = AtomicBool::new(false);
 /// service in place. A bound, not a measurement: the boot's work is
 /// constructors without waits.
 const BOOTED_WAIT: BootWait = const {
-    match BootWait::new("hart1-booted", oer_portable_time::Duration::from_millis(50)) {
+    match BootWait::new(
+        "hart1-booted",
+        oer_portable_values_time::Duration::from_millis(50),
+    ) {
         Ok(wait) => wait,
         Err(_) => panic!("a boot wait has a nonzero bound"),
     }
@@ -77,7 +80,7 @@ const BOOTED_WAIT: BootWait = const {
 /// The deadline of the wait for hart 1's group, below the RTC
 /// watchdog the runtime armed.
 const BOOTED_BUDGET: BootBudget = match BootBudget::below(
-    oer_portable_time::Duration::from_millis(100),
+    oer_portable_values_time::Duration::from_millis(100),
     oer_soc_espressif_esp32s31_drivers_watchdog::RTC_WATCHDOG_BUDGET,
 ) {
     Some(budget) => budget,
@@ -124,7 +127,7 @@ pub(crate) fn launch(
         comparator,
     );
     let Ok(Some(mut cores)) = Cores::take() else {
-        fail(oer_portable_diagnostics::name!("hart1-cores"; 32));
+        fail(oer_portable_records_diagnostics::name!("hart1-cores"; 32));
     };
     let running = oer_soc_espressif_esp32s31_platform_runtime::secondary::launch_hart1(
         &mut cores,
@@ -145,7 +148,7 @@ pub(crate) fn launch(
         .poll(BOOTED_WAIT, || BOOTED.load(Ordering::Acquire).then_some(()))
         .is_err()
     {
-        fail(oer_portable_diagnostics::name!("hart1-boot"; 32));
+        fail(oer_portable_records_diagnostics::name!("hart1-boot"; 32));
     }
     running
 }

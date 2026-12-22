@@ -4,7 +4,7 @@
 length (2 or 4 bytes), and prints it as assembler text. It has no I/O and no
 ELF knowledge and builds for the host and `no_std`; it decodes every form
 itself (its dependencies are the workspace's bounded index and ISA
-constants, and `oer-portable-address-space` for the positions a value
+constants, and `oer-portable-values-address-space` for the positions a value
 reads: an instruction's `Length` is the `Offset` of the next one). Blobray's RV32 backend decodes through it.
 
 `decode(bytes, extensions)` returns a `Decoded`, the instruction and its
@@ -16,13 +16,13 @@ lie outside the selected set (`NotSelected`, with the set it `needs`).
 `Undecoded::length()` is the length wherever the encoding gives one, so a
 reader steps over what it does not decode. A register is `Reg` in the
 integer file and `FReg` in the float file, each an
-`oer_portable_bounded::Index<32>` made only from the encoding: a five-bit
+`oer_portable_values_bounded::Index<32>` made only from the encoding: a five-bit
 field is the residue of the shifted word by 32, a compressed form's
 three-bit field names `x8`..`x15` (or `f8`..`f15`), a Zcmp saved-register
 field `s0`..`s7`. `Reg::SP`, `Reg::RA`, `Reg::A0`, `Reg::A1` and
 `constant::<N>()` are checked by the build; `get()` indexes a table of 32.
 An extension is a member of `Extension`, made a set's member by
-`oer_portable_bounded::members!`; a set of them is `Extensions`
+`oer_portable_values_bounded::members!`; a set of them is `Extensions`
 (`Set<Extension>`), the base alone the empty set, and a reader names the
 members (`Extension::C`, `set.contains(Extension::Zcmt)`). The crate
 names no set of its own: a reader decodes by the set of the file it reads

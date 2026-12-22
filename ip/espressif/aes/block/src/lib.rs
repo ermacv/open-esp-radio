@@ -29,7 +29,7 @@
 //!
 //! ```compile_fail,E0599
 //! # use oer_ip_espressif_aes_block::registers::Interrupt;
-//! # use oer_portable_mmio::Host;
+//! # use oer_portable_machine_mmio::Host;
 //! fn start(mut interrupt: Interrupt<Host<'_>>) {
 //!     interrupt.trigger_trigger_trigger();
 //! }
@@ -37,7 +37,7 @@
 //!
 //! ```compile_fail,E0599
 //! # use oer_ip_espressif_aes_block::registers::Engine;
-//! # use oer_portable_mmio::Host;
+//! # use oer_portable_machine_mmio::Host;
 //! fn clear(mut engine: Engine<Host<'_>>) {
 //!     engine.trigger_int_clear_int_clear();
 //! }
@@ -46,8 +46,8 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_bounded::{Index, bits::U32};
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
+use oer_portable_values_bounded::{Index, bits::U32};
 
 pub use registers::state::State;
 use registers::{

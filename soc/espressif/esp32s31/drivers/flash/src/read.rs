@@ -9,10 +9,10 @@
 //! address, input length, start, completion, data).
 
 use oer_ip_jedec_spi_nor_block::commands;
-use oer_portable_bounded::Index;
-use oer_portable_clock::Clock;
-use oer_portable_command_port::{INPUT_WORDS, SpiMode, Transaction};
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
+use oer_portable_ports_clock::Clock;
+use oer_portable_ports_command_port::{INPUT_WORDS, SpiMode, Transaction};
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::{Ended, FlashCommandPort};
 use oer_soc_espressif_esp32s31_knowledge::devices::FLASH_CHIP_SELECT;
 use oer_soc_espressif_family_boot::{

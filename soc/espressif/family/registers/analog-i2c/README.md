@@ -7,7 +7,7 @@ of a reviewed read epoch. They perform no access.
 
 The fields of the space's byte registers, their dictionaries and placed
 values are the shape's vocabulary,
-`oer-portable-byte-registers`, which every space of 8-bit
+`oer-portable-values-byte-registers`, which every space of 8-bit
 registers by index shares.
 
 A chip's PAC writes its generated `analog_i2c` dictionary in these types

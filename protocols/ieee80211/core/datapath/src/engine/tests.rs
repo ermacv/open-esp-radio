@@ -9,7 +9,7 @@ use crate::plane::{AggregateRates, HtLimits};
 use crate::record::Frame;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::{
     AmpduRate, ChainLength, EdcaParameterSet, FrameSet, LiveRunning, Protection, RetryStage,

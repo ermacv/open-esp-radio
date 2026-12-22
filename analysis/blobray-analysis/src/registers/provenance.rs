@@ -606,7 +606,7 @@ impl<S> StoredProvenanceEvaluator<'_, '_, S> {
 mod tests {
     use super::*;
     fn store<'a>(
-        reads: &mut StoredProvenanceEvaluator<'_, 'a, oer_portable_address_space::Section>,
+        reads: &mut StoredProvenanceEvaluator<'_, 'a, oer_portable_values_address_space::Section>,
         cell: ReadCell<ProvenanceValue>,
         value: Option<&AbstractValue>,
     ) -> Vec<StoredBits> {
@@ -649,7 +649,7 @@ mod tests {
         reads.engine.prepared = true;
         reads
             .stored(
-                oer_portable_address_space::Address::new(0),
+                oer_portable_values_address_space::Address::new(0),
                 &AbstractValue::Constant { value: 0x20000 },
                 Width::Word,
                 value,
@@ -660,7 +660,7 @@ mod tests {
     #[test]
     fn a_limit_invalidates_only_the_forward_closure_and_literal_facts_survive() {
         let facts =
-            Facts::<oer_portable_address_space::Section>::new(&[], &mut Work::new(u64::MAX))
+            Facts::<oer_portable_values_address_space::Section>::new(&[], &mut Work::new(u64::MAX))
                 .expect("facts");
         let mut reads = StoredProvenanceEvaluator::new(&facts);
         let entry = ReadCell::constant(42);
@@ -691,7 +691,7 @@ mod tests {
         assert_eq!(
             reads
                 .stored(
-                    oer_portable_address_space::Address::new(0),
+                    oer_portable_values_address_space::Address::new(0),
                     &AbstractValue::Unknown,
                     Width::Word,
                     None,
@@ -704,7 +704,7 @@ mod tests {
         assert_eq!(
             reads
                 .stored(
-                    oer_portable_address_space::Address::new(4),
+                    oer_portable_values_address_space::Address::new(4),
                     &AbstractValue::Unknown,
                     Width::Word,
                     None,
@@ -717,7 +717,7 @@ mod tests {
         assert_eq!(
             reads
                 .stored(
-                    oer_portable_address_space::Address::new(4),
+                    oer_portable_values_address_space::Address::new(4),
                     &AbstractValue::Unknown,
                     Width::Word,
                     Some(&AbstractValue::Constant { value: 7 }),
@@ -733,7 +733,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<ProvenanceValue>(), 32 * 4);
         assert_eq!(std::mem::size_of::<<Provenance as Domain>::Byte>(), 8 * 4);
         let facts =
-            Facts::<oer_portable_address_space::Section>::new(&[], &mut Work::new(u64::MAX))
+            Facts::<oer_portable_values_address_space::Section>::new(&[], &mut Work::new(u64::MAX))
                 .expect("facts");
         let mut engine = FlowEngine::<Provenance>::new(facts.expressions());
         let a = Provenance::seed(
@@ -811,7 +811,7 @@ mod tests {
     #[test]
     fn call_composition_keeps_unknown_contributions_from_other_arguments() {
         let facts =
-            Facts::<oer_portable_address_space::Section>::new(&[], &mut Work::new(u64::MAX))
+            Facts::<oer_portable_values_address_space::Section>::new(&[], &mut Work::new(u64::MAX))
                 .expect("facts");
         let mut engine = FlowEngine::<Provenance>::new(facts.expressions());
         let mapping = ReturnedArgument {
@@ -855,7 +855,7 @@ mod tests {
     #[test]
     fn word_tags_normalize_numeric_addresses_and_keep_width_and_abstract_identity() {
         let facts =
-            Facts::<oer_portable_address_space::Section>::new(&[], &mut Work::new(u64::MAX))
+            Facts::<oer_portable_values_address_space::Section>::new(&[], &mut Work::new(u64::MAX))
                 .expect("facts");
         let mut engine = FlowEngine::<Provenance>::new(facts.expressions());
         let addresses = [
@@ -956,7 +956,7 @@ mod tests {
     #[test]
     fn a_stack_reload_keeps_forwarded_tags_including_unknown_and_constants() {
         let facts =
-            Facts::<oer_portable_address_space::Section>::new(&[], &mut Work::new(u64::MAX))
+            Facts::<oer_portable_values_address_space::Section>::new(&[], &mut Work::new(u64::MAX))
                 .expect("facts");
         let mut engine = FlowEngine::<Provenance>::new(facts.expressions());
         let word = Provenance::seed(
@@ -1027,7 +1027,7 @@ mod tests {
     #[test]
     fn a_known_loaded_value_retains_its_word_identity_when_value_knowledge_joins_away() {
         let facts =
-            Facts::<oer_portable_address_space::Section>::new(&[], &mut Work::new(u64::MAX))
+            Facts::<oer_portable_values_address_space::Section>::new(&[], &mut Work::new(u64::MAX))
                 .expect("facts");
         let address = AbstractValue::Constant { value: 0x20000 };
         let mut evaluator = StoredProvenanceEvaluator::new(&facts);
@@ -1081,7 +1081,7 @@ mod tests {
     #[test]
     fn a_known_neutral_word_operand_keeps_the_other_words_bits() {
         let facts =
-            Facts::<oer_portable_address_space::Section>::new(&[], &mut Work::new(u64::MAX))
+            Facts::<oer_portable_values_address_space::Section>::new(&[], &mut Work::new(u64::MAX))
                 .expect("facts");
         let mut engine = FlowEngine::<Provenance>::new(facts.expressions());
         let a = ReadCell {

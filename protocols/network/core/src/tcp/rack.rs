@@ -7,7 +7,7 @@
 //! The peer has selective acknowledgements (4, requirement 1). Its timer is
 //! the connection's one ([`super::sending`]).
 
-use oer_portable_time::{Duration, Instant};
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_network_wire::tcp::{SackBlock, SequenceNumber, Span, Way};
 
 use crate::tcp::flight::{Delivered, Fate, FlightView, Times};

@@ -59,8 +59,10 @@ pub const fn user_priority(protocol: u16, ipv4_tos: Option<u8>, ipv6_prefix: Opt
         },
         ETHER_TYPE_IPV6 => match ipv6_prefix {
             Some(prefix) => {
-                let first = oer_portable_bounded::bits::U8::<8>::field_u32::<24>(prefix).get();
-                let second = oer_portable_bounded::bits::U8::<8>::field_u32::<16>(prefix).get();
+                let first =
+                    oer_portable_values_bounded::bits::U8::<8>::field_u32::<24>(prefix).get();
+                let second =
+                    oer_portable_values_bounded::bits::U8::<8>::field_u32::<16>(prefix).get();
                 let header = Ipv6HeaderPrefix::from_bytes([first, second]);
                 DsField::from_bytes([header.traffic_class()]).class_selector() as u32
             }

@@ -3,10 +3,10 @@
 
 use std::vec::Vec;
 
-use oer_portable_bounded::Index;
-use oer_portable_command_port::{
+use oer_portable_ports_command_port::{
     AddressPhase, Data, Dummy, INPUT_WORDS, MappedWrite, OctalDdr, Opcode, Transaction,
 };
+use oer_portable_values_bounded::Index;
 
 use super::*;
 

@@ -9,7 +9,7 @@ publish = false
 description = "Static RV32 ELF images of the program model: load segments, constant memory, code symbols and executable sections"
 
 [dependencies]
-oer-portable-address-space = { path = "../../portable/address-space" }
+oer-portable-values-address-space = { path = "../../portable/values/address-space" }
 oer-analysis-elf = { path = "../elf" }
 oer-analysis-riscv-decode = { path = "../riscv-decode" }
 oer-analysis-riscv-model = { path = "../riscv-model" }

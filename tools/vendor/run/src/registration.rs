@@ -3,8 +3,8 @@
 //! `register_state`, each on a journal of its own over the same models.
 
 use oer_analysis_riscv_execute::{Contents, Reg, Segment};
-use oer_portable_address_space::{Address as ImageAddress, Image as Space};
-use oer_portable_mmio::HostTooSmall;
+use oer_portable_machine_mmio::HostTooSmall;
+use oer_portable_values_address_space::{Address as ImageAddress, Image as Space};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyConfig, PhyState, fault::PhyFault, register_state,
 };

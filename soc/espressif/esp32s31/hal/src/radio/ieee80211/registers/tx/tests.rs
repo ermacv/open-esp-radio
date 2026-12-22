@@ -6,8 +6,8 @@ use crate::radio::ieee80211::dma::transmit::{TxMic, TxPsdu};
 use crate::radio::ieee80211::registers::MacKeyEntryIndex;
 use crate::{radio::ieee80211::registers::HostWords, system::memory::dma_address::model_reference};
 use core::num::NonZeroU16;
-use oer_portable_bounded::Length;
-use oer_portable_bounded::bits::{U8, U16};
+use oer_portable_values_bounded::Length;
+use oer_portable_values_bounded::bits::{U8, U16};
 
 const HEAD: u32 = 0x2f01_2344;
 
@@ -258,13 +258,15 @@ struct TickingClock {
 }
 
 impl TickingClock {
-    fn elapsed(&self) -> oer_portable_time::Duration {
-        oer_portable_time::Duration::from_micros(u64::from(self.reads.get().saturating_sub(1)))
+    fn elapsed(&self) -> oer_portable_values_time::Duration {
+        oer_portable_values_time::Duration::from_micros(u64::from(
+            self.reads.get().saturating_sub(1),
+        ))
     }
 }
 
-impl oer_portable_settle::SettleCounter for TickingClock {
-    fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+impl oer_portable_ports_settle::SettleCounter for TickingClock {
+    fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
         limit.micros()
     }
     fn sample(&self) -> u32 {

@@ -15,7 +15,7 @@ use super::amsdu::{RoundStop, at};
 use super::transmit::tx_phase;
 use super::*;
 use crate::case_c::{CASES, Case, TEMPORAL_KEY, byte, order, protected_byte};
-use oer_portable_aes_software::SoftwareAes128;
+use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_cipher::ccmp_mpdu::CcmpAssociation;
 use oer_protocols_ieee80211_wire::security::Spp;
@@ -32,7 +32,7 @@ type Ends = [u32; 4];
 pub(super) async fn series(
     parts: AmsduParts<'_>,
     access: &mut RadioAccess,
-    timer: &(impl Timer + oer_portable_settle::SettleCounter),
+    timer: &(impl Timer + oer_portable_ports_settle::SettleCounter),
     cases: &mut heapless::Vec<service::CaseEnds, { service::CASES }>,
 ) -> Result<(), RoundStop> {
     let AmsduParts {

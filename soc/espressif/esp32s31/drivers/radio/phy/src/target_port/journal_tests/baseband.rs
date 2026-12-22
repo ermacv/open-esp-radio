@@ -415,7 +415,7 @@ fn the_core_s_take_down_follows_the_program_s() {
         .collect();
     let take_down = places_of(make, |hardware| {
         crate::target_port::owner::take_down_phy_registers::<_>(
-            &super::Stepping(&oer_portable_time_virtual::VirtualCounter::new(0, 1)),
+            &super::Stepping(&oer_tools_test_time_virtual::VirtualCounter::new(0, 1)),
             hardware,
         );
     });
@@ -726,7 +726,7 @@ fn bluetooth_s_gain_faults_are_recorded_at_bluetooth_s_sites() {
         devices.analog = AnalogMaster::new(
             HostScript::BusyAfter {
                 commands,
-                busy: oer_portable_time::Duration::from_micros(1_000),
+                busy: oer_portable_values_time::Duration::from_micros(1_000),
             },
             AnalogAsWritten::new(0),
         );

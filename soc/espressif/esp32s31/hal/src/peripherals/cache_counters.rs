@@ -32,14 +32,14 @@
 //! [`CacheCounters::start`] turns the trace on, clears the selected buses'
 //! counters and then enables them.
 
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_pac::{
     cache::{self, CacheAccessCounters, CacheGeometry},
     instances,
     ownership::CacheCounterPeripherals,
 };
 
-use oer_portable_bounded::Set;
+use oer_portable_values_bounded::Set;
 
 #[cfg(test)]
 mod tests;
@@ -47,7 +47,7 @@ mod tests;
 /// Where the cache block lies.
 pub type CachePlacement = At<instances::Cache>;
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// A bus the L1 cache counts.
     #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]    pub enum Bus {
         /// Instruction bus 0: core 0's fetches through L1-ICache0.
@@ -141,13 +141,13 @@ impl CacheCounters {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-impl<'a> CacheCounters<oer_portable_mmio::Host<'a>> {
+impl<'a> CacheCounters<oer_portable_machine_mmio::Host<'a>> {
     /// The counter and geometry words over two host memories, each from
     /// the instance's base.
     pub fn host(
         counters: &'a mut [u32],
         geometry: &'a mut [u32],
-    ) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         Ok(Self {
             counters: CacheAccessCounters::host(counters)?,
             geometry: CacheGeometry::host(geometry)?,

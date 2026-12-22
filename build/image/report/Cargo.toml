@@ -1,0 +1,19 @@
+[package]
+name = "oer-build-image-report"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "An image's record: one typed value of everything the image pipeline's checks and reports know about one image build, written as report.json"
+
+[dependencies]
+oer-build-chip-facts = { path = "../../chip/facts" }
+oer-build-image-bundle = { path = "../bundle" }
+oer-tools-os-durable = { path = "../../../tools/os/durable" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

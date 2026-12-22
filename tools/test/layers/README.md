@@ -24,8 +24,9 @@ listed role whose package does not exist yet waits in `AWAITED_ROLES`. Other
 packages follow their root: protocol leaves (`wire`, `cipher`, `port`,
 `model`, `runtime`, otherwise a core; `instrumentation` is an
 `ObservationContract`), `protocols/{radio,network}` shared vocabulary,
-`portable/{mmio,riscv}` hardware access, `portable/embassy/*` adapters,
-other `portable/` support, firmware images and tools.
+`portable/machine/*` hardware access but `hot`, `portable/embassy/*` adapters,
+the other groups of `portable/` support, firmware images, and the host's roots
+(`tools/`, `build/`, `analysis/`, `board/`, `lab/`, `hil/host/`) tools.
 
 | Role | Packages | Direct normal dependencies allowed |
 | --- | --- | --- |
@@ -42,10 +43,10 @@ other `portable/` support, firmware images and tools.
 | `ObservationContract` | `protocols/*/instrumentation` | observation contracts, facts, shared vocabulary, portable, wire, port |
 | `HilProtocol` | `protocols/hil/protocol` | portable |
 | `HilAgent` | `protocols/hil/agent` | HIL protocol, portable |
-| `HilBinding` | `hil/services/{aes,ecc-facts,profile,profile-shares,radio-pair,timer-facts}`: the AES service's dictionary and handler over the crypto engine contract, and the pair probes', the ECC probe's and the timer probe's dictionaries | HIL protocol and agent, observation contracts, shared vocabulary, wire, port, runtime, portable without `portable/clock` and `portable/time-virtual` (the values of `portable/time`, not its ports) |
+| `HilBinding` | `hil/services/{aes,ecc-facts,profile,profile-shares,radio-pair,timer-facts}`: the AES service's dictionary and handler over the crypto engine contract, and the pair probes', the ECC probe's and the timer probe's dictionaries | HIL protocol and agent, observation contracts, shared vocabulary, wire, port, runtime, portable without `portable/ports/clock` and `tools/test/time-virtual` (the values of `portable/values/time`, not its ports) |
 | `HilImage` | `hil/images/*` | the application entry (each depends on it), the HIL agent on the entry, HIL bindings, agent and protocol, portable, Embassy adapters |
 
-| `TestSupport` | `tools/test/journal` | portable, hardware access |
+| `TestSupport` | `tools/test/journal`, `tools/test/time-virtual` | portable, hardware access, the tests' time |
 
 Roles outside this table keep their own rules. The backend rule holds for
 facts, PAC, HAL, drivers, adapters, platform, platform contracts, observation
@@ -53,17 +54,17 @@ contracts and protocol models: no normal path, direct or transitive, reaches a
 protocol core, runtime or core-side policy. Only `Composition` assembles
 runtimes with backends.
 
-`portable/settle`, the one busy-wait a driver may make, is hardware code's: the
+`portable/ports/settle`, the one busy-wait a driver may make, is hardware code's: the
 chip's HAL, drivers and radio crates, the family's drivers and radio crates, the probes and
-`portable/time-virtual` may depend on it, and so may a host tool (role `Tool`),
+`tools/test/time-virtual` may depend on it, and so may a host tool (role `Tool`),
 which lends a settle counter to the hardware code it runs on the host
 (`tools/vendor/run`) and reaches no image; no other package does, a
 protocol package among them.
 
 `a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle`: no
 package for which `must_not_wait` holds (below) has a normal or build
-dependency on `oer-portable-clock`, the monotonic clock and timer ports, or
-on `oer-portable-settle`; it takes time as values from `oer-portable-time`.
+dependency on `oer-portable-ports-clock`, the monotonic clock and timer ports, or
+on `oer-portable-ports-settle`; it takes time as values from `oer-portable-values-time`.
 The strict codecs may take those values and nothing else beyond their lists,
 and the IEEE 802.11 wire reaches the ports of time by no path.
 
@@ -87,15 +88,15 @@ member's manifest:
   no normal or build dependency entry, inherited ones included, takes it,
   no other feature enables it, and no `default` contains `test-support`.
   Both kinds are built for the host alone; the tools that take a
-  dependency's `test-support` are `tools/registers/model-rendered` (a
-  build-dependency), `tools/vendor/journal-run` (`portable/mmio`'s, the
+  dependency's `test-support` are `build/registers/model-rendered` (a
+  build-dependency), `tools/vendor/journal-run` (`portable/machine/mmio`'s, the
   hook its bus calls) and `tools/vendor/run` (the HAL's and
-  `portable/mmio`'s), and `tools/test/journal` takes `portable/mmio`'s,
+  `portable/machine/mmio`'s), and `tools/test/journal` takes `portable/machine/mmio`'s,
   the hooked placement. `the_hals_host_constructors_are_reached_only_by_tests`
   passes over the host tools for the same reason.
 
 `no_product_package_reaches_a_host_tool`: a package whose role is not
-`Tool` has no normal dependency on one of role `Tool` (`tools/*`, `analysis/*` and
+`Tool` has no normal dependency on one of role `Tool` (the host's roots and
 `hil/scenarios/*`), so what a host tool takes reaches no product package;
 `the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools`
 holds the refused edges (from a chip package, a portable package, test
@@ -167,8 +168,8 @@ is gone both fail, so every list only shrinks:
 
 - A state is a sum (`CLAUDE.md`). Clippy's `struct_excessive_bools` and
   `fn_params_excessive_bools` are errors in the whole workspace, at the
-  root's `max-struct-bools = 1` and `max-fn-params-bools = 0`; the tools
-  (`tools/`) read `tools/clippy.toml`, whose thresholds never fire (255).
+  root's `max-struct-bools = 1` and `max-fn-params-bools = 0`; the host's
+  roots read `tools/clippy.toml`, whose thresholds never fire (255).
   The packages outside the Wi-Fi path not yet clean, by the list
   `DEFERRED_BOOL_LINTS`, each with its two counts (a record) and what
   cleans it, expect the lints at their crate root with that step as the
@@ -205,10 +206,10 @@ is gone both fail, so every list only shrinks:
 
 `ieee80211_protocol_packages_take_no_trace_serialization_or_hil` rejects a
 direct normal edge from any package under `protocols/ieee80211/` to
-`oer-portable-trace`, `serde`, `postcard`, `postcard-schema` or an `oer-hil-*`
+`oer-portable-records-trace`, `serde`, `postcard`, `postcard-schema` or an `oer-hil-*`
 package, resolving `package =` and including optional and target-specific
 entries. Development and build edges are outside the rule. Protocol owners
-report to a caller-lent `oer-portable-events` sink instead.
+report to a caller-lent `oer-portable-records-events` sink instead.
 
 ## External async crates
 
@@ -236,14 +237,14 @@ name resolution.
 `tests/rom_declarations.rs` reads the foreign C functions our code declares
 under `soc/espressif/esp32s31`, `soc/espressif/family`, `oer`, `examples` and `hil` (a
 `#[link_name]` counts as the name) and fails unless they are exactly the S31
-ROM exports of the committed chip facts (`oer-tools-chip-facts`). A
+ROM exports of the committed chip facts (`oer-build-chip-facts`). A
 declared symbol that one of our `global_asm!` blocks makes global, by a
 literal `.global <name>` or `.globl <name>` line, is our own and no ROM
 function: a symbol made global inside an assembler macro is not seen.
 
 ## Declared dependencies
 
-`tests/declared_dependencies.rs` reads each package under `tools/` and fails
+`tests/declared_dependencies.rs` reads each package of the host's roots and fails
 on a dependency its sources of that kind never name: a normal one by the
 production modules of the library and the binaries (items under `cfg(test)`
 and `cfg(all(test, ...))`, and the files they load, are test code), a

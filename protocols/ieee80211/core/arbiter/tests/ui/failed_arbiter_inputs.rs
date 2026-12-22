@@ -3,7 +3,7 @@ use oer_protocols_ieee80211_core_arbiter::{
     Arbiter, ArbiterEnd, ChannelRequest, FailedArbiter, LeaseId, LeasePlace, PendingRetune, UpstreamFact,
 };
 use oer_protocols_ieee80211_contracts_port::Ieee80211Capabilities;
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 
 pub fn start<'id, K: Ieee80211Capabilities>(mut arbiter: Arbiter<'id, K>) {
     let mut failed = arbiter.finish(ArbiterEnd::PortFailed);

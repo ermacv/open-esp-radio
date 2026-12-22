@@ -2,7 +2,7 @@
 //! bus's power against ours (`open_i2c_xpd_with_hal`), from the same models.
 
 use oer_analysis_riscv_execute::Reg;
-use oer_portable_address_space::Offset;
+use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     open_i2c_power, open_i2c_xpd,
     record::{PhyRecord, WaitSite},

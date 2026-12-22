@@ -13,8 +13,8 @@ readme = "README.md"
 test-support = []
 
 [dependencies]
-oer-portable-bounded = { path = "../../../../portable/bounded" }
-oer-portable-wire = { path = "../../../../portable/wire" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+oer-portable-values-wire = { path = "../../../../portable/values/wire" }
 heapless = "0.9.3"
 oer-protocols-ieee80211-wire = { path = "../../wire" }
 oer-protocols-ieee802-wire = { path = "../../../ieee802/wire" }
@@ -22,10 +22,10 @@ oer-protocols-ieee80211-contracts-security = { path = "../security" }
 oer-protocols-radio-coex = { path = "../../../radio/coex" }
 oer-protocols-radio-port = { path = "../../../radio/port" }
 oer-protocols-radio-regulatory = { path = "../../../radio/regulatory" }
-oer-portable-time = { path = "../../../../portable/time" }
+oer-portable-values-time = { path = "../../../../portable/values/time" }
 
 [dev-dependencies]
-oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }
+oer-tools-test-time-virtual = { path = "../../../../tools/test/time-virtual" }
 oer-protocols-radio-regulatory = { path = "../../../radio/regulatory", features = ["test-support"] }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
 

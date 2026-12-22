@@ -4,7 +4,6 @@
 //! and its bound, read from the models; the table's entries and groups as
 //! its memory holds them.
 
-use oer_portable_time_virtual::VirtualCounter;
 use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
 use oer_soc_espressif_esp32s31_hal::radio::phy::memory::PbusMemoryGroupBoundary;
 use oer_soc_espressif_esp32s31_hal::radio::phy::pbus::configure_force_txrx;
@@ -21,6 +20,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_soc_espressif_family_radio_phy::pbus::{PbusAccess, PbusContext};
 use oer_tools_test_journal::{AsWritten, JournalLog, compare_runs};
+use oer_tools_test_time_virtual::VirtualCounter;
 use std::vec::Vec;
 
 use super::{
@@ -34,18 +34,19 @@ use crate::{
 };
 
 /// The observation settle's bound, on a counter a microsecond a sample.
-const OBSERVATION_BOUND: oer_portable_time::Duration = oer_portable_time::Duration::from_micros(20);
+const OBSERVATION_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(20);
 
 /// The settle's last read after its command: a microsecond past its bound
 /// (the command's write and the first sample take no time, the first read
 /// follows the second sample, the read after the sample that sees the
 /// bound is the last).
-const LAST_READ: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(OBSERVATION_BOUND.as_micros() + 1);
+const LAST_READ: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(OBSERVATION_BOUND.as_micros() + 1);
 
 /// A host busy a microsecond past the last read: the wait runs out.
-const PAST_LAST_READ: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(LAST_READ.as_micros() + 1);
+const PAST_LAST_READ: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(LAST_READ.as_micros() + 1);
 
 /// Each settle's last sample, past its limit, on a counter a microsecond a
 /// sample.
@@ -237,7 +238,7 @@ fn the_clear_runs_the_rom_s_debug_mode_twelve_force_tests_and_work_mode() {
     for baseband in [WifiBaseband::Disabled, WifiBaseband::Enabled] {
         for idle in [
             HostIdle::AtFirstRead,
-            HostIdle::AfterEachCommand(oer_portable_time::Duration::from_micros(5)),
+            HostIdle::AfterEachCommand(oer_portable_values_time::Duration::from_micros(5)),
         ] {
             let difference = compare_runs(
                 || devices(PbusScript::Idle(idle), baseband),

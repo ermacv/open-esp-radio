@@ -1,0 +1,26 @@
+[package]
+name = "oer-portable-records-diagnostics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Typed boot diagnostics over the line console, without target formatting"
+
+[dependencies]
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics"] }
+oer-portable-records-trace = { path = "../trace" }
+
+[dev-dependencies]
+oer-tools-test-ui-cases = { path = "../../../tools/test/ui-cases" }
+
+[features]
+# The host's text for notes; firmware never enables it.
+render = []
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

@@ -10,7 +10,7 @@ use std::{vec, vec::Vec};
 /// The bank after `edges`, from a fill.
 fn bank(
     fill: u32,
-    edges: impl FnOnce(&mut PhyGrantProtectTimer<oer_portable_mmio::Host<'_>>),
+    edges: impl FnOnce(&mut PhyGrantProtectTimer<oer_portable_machine_mmio::Host<'_>>),
 ) -> Vec<u32> {
     let mut memory = vec![fill; instances::coex::SIZE.div_ceil(4)];
     let mut timer = PhyGrantProtectTimer::host(&mut memory).expect("host bank fits");
@@ -21,13 +21,15 @@ fn bank(
 
 /// The vendor's request (`coex_core_request(2, 48, 0, 0)`) by the PAC's
 /// accessors, each edge by a fresh read.
-fn requested<P: oer_portable_mmio::Placement>(timer: &mut PhyGrantProtectTimer<P>) {
+fn requested<P: oer_portable_machine_mmio::Placement>(timer: &mut PhyGrantProtectTimer<P>) {
     let pti = CoexPtiTable::VENDOR.pti(PHY_GRANT_PROTECT_EVENT).value();
     timer.modify_configuration5(|w| {
         w.set_parameter_1(Parameter1::PhyGrantProtect.into());
     });
     timer.modify_configuration5(|w| {
-        w.set_parameter_2(oer_portable_bounded::bits::U32::new(u32::from(pti)).expect("four bits"));
+        w.set_parameter_2(
+            oer_portable_values_bounded::bits::U32::new(u32::from(pti)).expect("four bits"),
+        );
     });
     timer.modify_configuration5(|w| {
         w.set_primary_tick_image_low_bits(0);
@@ -45,7 +47,7 @@ fn requested<P: oer_portable_mmio::Placement>(timer: &mut PhyGrantProtectTimer<P
 
 /// The vendor's release (`coex_core_release(2, 48)`): enable low, then
 /// disable high.
-fn withdrawn<P: oer_portable_mmio::Placement>(timer: &mut PhyGrantProtectTimer<P>) {
+fn withdrawn<P: oer_portable_machine_mmio::Placement>(timer: &mut PhyGrantProtectTimer<P>) {
     timer.modify_enable_control5(|w| {
         w.clear_enable();
     });
@@ -106,7 +108,7 @@ fn the_grant_protect_guard_s_life_is_the_request_then_the_release_in_the_journal
         0,
     );
     let mut timer = PhyGrantProtectTimer::new(
-        oer_portable_mmio::Block::hooked(&vendor, block).expect("the block holds timer 5"),
+        oer_portable_machine_mmio::Block::hooked(&vendor, block).expect("the block holds timer 5"),
     );
     requested(&mut timer);
     let request = writes(&vendor);

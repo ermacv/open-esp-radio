@@ -3,7 +3,7 @@
 use crate::{LocalId, PathIdentity};
 use core::marker::PhantomData;
 
-use oer_portable_hand_over::{Grant, generation};
+use oer_portable_memory_hand_over::{Grant, generation};
 
 use super::{Brand, Child, PoolPath, Root};
 
@@ -68,7 +68,7 @@ impl<'id, P: PoolSet, Id: PathIdentity> Mint<'id, P, Id> {
 }
 
 /// Run an installation with a fresh brand, one mint of its layout `P` and
-/// the brand's one grant (`oer-portable-hand-over`'s [`generation`]), which
+/// the brand's one grant (`oer-portable-memory-hand-over`'s [`generation`]), which
 /// the installation's circulation of memory consumes. Nothing branded by
 /// `'id` can leave the callback. A nested call has its own brand, so its
 /// pools cannot be substituted for this installation's. The callback's

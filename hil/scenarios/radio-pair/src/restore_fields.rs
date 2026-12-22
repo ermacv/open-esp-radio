@@ -8,11 +8,11 @@
 //! with the boot's reset cause. The values are a record; the verdict is
 //! that every point was read.
 
+use oer_hil_host_harness::{Cx, Failure, check};
 use oer_hil_services_radio_pair::{
     self as service, BringUp, BroughtUp, FieldsRead, RESTORE_POINTS, RestoreAt, RestoreFields,
     RestoreTable, TakeDown, TakeDownKind, TakenDown,
 };
-use oer_tools_hil_harness::{Cx, Failure, check};
 
 use crate::{BRING_UP, RECEIVER, STEP, Snapshot, keep, snapshot};
 

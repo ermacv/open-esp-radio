@@ -10,14 +10,14 @@ description = "ESP32-S31 IP block: the PSRAM's cache-side controller (MEMSPI2), 
 [dependencies]
 oer-soc-espressif-esp32s31-knowledge = { path = "../../../knowledge" }
 oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
-oer-portable-bounded = { path = "../../../../../../portable/bounded" }
-oer-portable-command-port = { path = "../../../../../../portable/command-port" }
-oer-portable-mmio = { path = "../../../../../../portable/mmio" }
+oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
+oer-portable-ports-command-port = { path = "../../../../../../portable/ports/command-port" }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 
 [dev-dependencies]
-oer-portable-mmio = { path = "../../../../../../portable/mmio", features = ["test-support"] }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
-oer-portable-address-space = { path = "../../../../../../portable/address-space" }
+oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
 oer-tools-test-journal = { path = "../../../../../../tools/test/journal" }
 
 [lints]

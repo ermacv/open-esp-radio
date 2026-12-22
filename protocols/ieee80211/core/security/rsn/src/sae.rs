@@ -38,7 +38,7 @@ pub mod token;
 #[cfg(test)]
 pub(crate) mod whole;
 
-use oer_portable_crypto::curve;
+use oer_portable_crypto_engine::curve;
 
 /// Octets of the KCK and of the PMK of group 19.
 pub const SAE_KEY_LEN: usize = 32;

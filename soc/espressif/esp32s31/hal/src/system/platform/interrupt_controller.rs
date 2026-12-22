@@ -35,7 +35,7 @@
 //! claimed observer and its CLIC is reachable only from hart 1, so a fatal
 //! path of hart 1 gets no view.
 
-use oer_portable_riscv::OnHart;
+use oer_portable_machine_riscv::OnHart;
 use oer_soc_espressif_esp32s31_pac::{
     clic::{self, Clic, ClicEnables, ClicObserver, ClicPending},
     instances,
@@ -92,13 +92,13 @@ const LINES: [Line; clic::ip::COUNT] = {
     }
     lines
 };
+use oer_portable_machine_riscv::clic::{Control, LevelBits};
 use oer_portable_memory_placement::{ClaimCell, zeroed::ZeroedOnce};
-use oer_portable_riscv::clic::{Control, LevelBits};
 
 use crate::system::cores::{StopTheWorld, key};
-use oer_portable_bounded::Index;
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{At, Placement, SourceNumber};
+use oer_portable_machine_mmio::{At, Placement, SourceNumber};
+use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::bits::U32;
 
 /// The 32-bit words that hold a bit per interrupt matrix source, from the
 /// register model's `interrupt-sources`.
@@ -353,8 +353,8 @@ pub trait RouteBank: sealed::Sealed {
 
 mod sealed {
     pub trait Sealed {}
-    impl<M: oer_portable_mmio::Placement> Sealed for super::Hart0Routes<M> {}
-    impl<M: oer_portable_mmio::Placement> Sealed for super::Hart1Routes<M> {}
+    impl<M: oer_portable_machine_mmio::Placement> Sealed for super::Hart0Routes<M> {}
+    impl<M: oer_portable_machine_mmio::Placement> Sealed for super::Hart1Routes<M> {}
 }
 
 macro_rules! route_bank {
@@ -469,8 +469,8 @@ impl<const H: u8> LineStores<H> for HartLines<H> {
 /// CLIC's observing parts and a host block, alone over its memory, cannot.
 #[cfg(test)]
 pub(crate) struct HostLines<'a, const H: u8> {
-    pub(crate) pending: ClicPending<H, oer_portable_mmio::Host<'a>>,
-    pub(crate) enables: ClicEnables<H, oer_portable_mmio::Host<'a>>,
+    pub(crate) pending: ClicPending<H, oer_portable_machine_mmio::Host<'a>>,
+    pub(crate) enables: ClicEnables<H, oer_portable_machine_mmio::Host<'a>>,
     pub(crate) enabled: core::cell::Cell<u64>,
 }
 
@@ -481,7 +481,7 @@ impl<'a, const H: u8> HostLines<'a, H> {
     pub(crate) fn host(
         pending: &'a mut [u32],
         enables: &'a mut [u32],
-    ) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         let first = clic::ie::OFFSET / 4;
         let enabled = (0..clic::ie::COUNT).fold(0_u64, |bits, line| {
             let byte = enables.get(first + line).map_or(0, |word| (word >> 8) & 1);
@@ -938,7 +938,8 @@ const TASK_TRIGGER: clic::attr::Trig = clic::attr::Trig::PositiveEdge;
 /// A line's four byte registers as they read, for a record
 /// ([`LineObservation::of_bytes`]).
 fn line_record<W: LineBytes>(clic: &W, index: Index<{ clic::ip::COUNT }>) -> LineObservation {
-    let byte = |record: u32| oer_portable_bounded::bits::U8::<8>::field_u32::<0>(record).get();
+    let byte =
+        |record: u32| oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(record).get();
     LineObservation::of_bytes([
         byte(clic.pending(index)),
         byte(clic.enable(index)),

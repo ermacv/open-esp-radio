@@ -6,11 +6,11 @@
 //! ring does not fill, and after it every frame comes again. Its longest pass
 //! and the ring's fewest free places are the figures of the case.
 
+use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
     Burst, Bursted, Counts, LastPass, PassTally, PassThreshold, Passes, PassesSet, Rate, Record,
     SetPasses, To, Window, Windowed,
 };
-use oer_tools_hil_harness::{Cx, Failure};
 
 use crate::first_frame::{fresh_sender, target};
 use crate::ring_full::{burst_bound, went_on};

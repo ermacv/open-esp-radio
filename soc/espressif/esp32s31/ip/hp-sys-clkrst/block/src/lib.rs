@@ -42,8 +42,8 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{At, CommandBusy, Placement};
+use oer_portable_machine_mmio::{At, CommandBusy, Placement};
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::{
         HpSysClkrstBootClock, ref_500m_ctrl0::RegRef500mSel, soc_clk_sel::RegSocClkSel,

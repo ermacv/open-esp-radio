@@ -1,0 +1,18 @@
+[package]
+name = "oer-portable-values-bounded"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "What is closed when it compiles: numbers below a bound, lengths of at most one, sets of named members"
+readme = "README.md"
+
+[dev-dependencies]
+oer-tools-test-ui-cases = { path = "../../../tools/test/ui-cases" }
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

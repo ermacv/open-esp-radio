@@ -141,12 +141,12 @@ enum Check {
 
 /// The chips with pinned vendor artifacts.
 fn verified_chips(ctx: &Checkout) -> Result<Vec<String>> {
-    oer_tools_pins_artifacts::artifacts::project::projects(&ctx.root)
+    oer_build_pins_artifacts::artifacts::project::projects(&ctx.root)
 }
 
 fn provenance(parent: oer_tools_os_process::Parent, ctx: &Checkout, chip: &str) -> Result<()> {
-    if !oer_tools_pins_artifacts::artifacts::unfetched(&ctx.root, chip)?.is_empty() {
-        oer_tools_pins_artifacts::artifacts::fetch_vendor_sources(parent, &ctx.root, chip)?;
+    if !oer_build_pins_artifacts::artifacts::unfetched(&ctx.root, chip)?.is_empty() {
+        oer_build_pins_artifacts::artifacts::fetch_vendor_sources(parent, &ctx.root, chip)?;
     }
     oer_tools_vendor_provenance::registry::check(parent, &ctx.root, chip)
 }

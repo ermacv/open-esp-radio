@@ -1,7 +1,7 @@
 //! Direct hardware observation: a named settle bounded in time, and the
 //! the time bounds of measured direct observations.
 
-use oer_portable_settle::{Settle, SettleCounter, SettleLimit, Unsettled};
+use oer_portable_ports_settle::{Settle, SettleCounter, SettleLimit, Unsettled};
 
 use super::{Polled, WaitTally};
 
@@ -17,7 +17,7 @@ use super::{Polled, WaitTally};
 /// makes and the longest stretch they make together.
 pub(crate) const OBSERVATION_MICROS: u64 = 20;
 const OBSERVATION_SETTLE_LIMIT: SettleLimit =
-    oer_portable_settle::SettleLimit::constant::<OBSERVATION_MICROS>();
+    oer_portable_ports_settle::SettleLimit::constant::<OBSERVATION_MICROS>();
 
 /// The observation settle on `counter`: a device's wait, each use counted
 /// from its own start. A command of the analog bus waits in two (before its
@@ -53,16 +53,19 @@ pub(crate) const fn observed<K: SettleCounter + WaitTally + ?Sized>(
     Observed { counter, kind }
 }
 
-impl<K: SettleCounter + WaitTally + ?Sized> oer_portable_settle::Wait for Observed<'_, K> {
+impl<K: SettleCounter + WaitTally + ?Sized> oer_portable_ports_settle::Wait for Observed<'_, K> {
     type Exhausted = Unsettled;
     fn until_idle(self, mut idle: impl FnMut() -> bool) -> Result<(), Unsettled> {
         if !K::COUNTS {
-            return oer_portable_settle::Wait::until_idle(observation_settle(self.counter), idle);
+            return oer_portable_ports_settle::Wait::until_idle(
+                observation_settle(self.counter),
+                idle,
+            );
         }
         let started = poll_started(self.counter);
         let mut reads = 0_u32;
         let result =
-            oer_portable_settle::Wait::until_idle(observation_settle(self.counter), || {
+            oer_portable_ports_settle::Wait::until_idle(observation_settle(self.counter), || {
                 reads = reads.saturating_add(1);
                 idle()
             });
@@ -120,7 +123,7 @@ pub(crate) fn settled<T, K: SettleCounter + ?Sized>(
     counter: &K,
     attempt: impl FnMut() -> Option<T>,
 ) -> Result<T, Unsettled> {
-    oer_portable_settle::settle(observation_settle(counter), attempt)
+    oer_portable_ports_settle::settle(observation_settle(counter), attempt)
 }
 
 /// Complete one measured direct edge within the named 20 µs settle on the
@@ -145,7 +148,7 @@ pub(crate) fn bounded<E, K: SettleCounter + ?Sized>(
 mod tests {
     use super::*;
 
-    use oer_portable_time_virtual::VirtualCounter;
+    use oer_tools_test_time_virtual::VirtualCounter;
 
     /// Advance the counter by `step` cycles (microseconds) at every read.
     fn read_step(clock: &VirtualCounter, step: u32) {
@@ -200,7 +203,7 @@ mod tests {
     struct Told(core::cell::RefCell<std::vec::Vec<&'static str>>);
 
     impl SettleCounter for Told {
-        fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+        fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
             limit.micros()
         }
         fn sample(&self) -> u32 {

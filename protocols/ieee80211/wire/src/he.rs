@@ -510,11 +510,11 @@ pub const HE20_MU_SIG_B_USER_PAIR_BITS: u16 = 52;
 /// complete HE-SIG-B bit stream, least significant bit first; `None` when
 /// the stream ends before the field does.
 pub fn read_sig_b_user_field(complete_bytes: &[u8], bit_offset: u16) -> Option<u32> {
-    oer_portable_wire::Reader::new(complete_bytes)
+    oer_portable_values_wire::Reader::new(complete_bytes)
         .bits::<21>(usize::from(bit_offset))
         .ok()
-        .and_then(|bits| oer_portable_bounded::bits::U64::<21>::new(bits).ok())
-        .map(oer_portable_bounded::bits::U64::to_u32)
+        .and_then(|bits| oer_portable_values_bounded::bits::U64::<21>::new(bits).ok())
+        .map(oer_portable_values_bounded::bits::U64::to_u32)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -541,11 +541,11 @@ impl HeMcsNssSupport {
     }
 
     /// The two-bit Max HE-MCS For n SS code of this support.
-    const fn encoding(self) -> oer_portable_bounded::bits::U8<2> {
+    const fn encoding(self) -> oer_portable_values_bounded::bits::U8<2> {
         match self {
-            Self::Mcs0To7 => oer_portable_bounded::bits::U8::constant::<0>(),
-            Self::Mcs0To9 => oer_portable_bounded::bits::U8::constant::<1>(),
-            Self::Mcs0To11 => oer_portable_bounded::bits::U8::constant::<2>(),
+            Self::Mcs0To7 => oer_portable_values_bounded::bits::U8::constant::<0>(),
+            Self::Mcs0To9 => oer_portable_values_bounded::bits::U8::constant::<1>(),
+            Self::Mcs0To11 => oer_portable_values_bounded::bits::U8::constant::<2>(),
             Self::NotSupported => HeMcsMap::NOT_SUPPORTED,
         }
     }
@@ -672,22 +672,22 @@ impl HeCapabilities {
 /// assert!(BssColor::new(63).is_some());
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BssColor(oer_portable_bounded::bits::U8<6>);
+pub struct BssColor(oer_portable_values_bounded::bits::U8<6>);
 
 impl BssColor {
     /// Color zero: no BSS color.
-    pub const ZERO: Self = Self(oer_portable_bounded::bits::U8::constant::<0>());
+    pub const ZERO: Self = Self(oer_portable_values_bounded::bits::U8::constant::<0>());
 
     /// `color`, when it is a BSS color, 0 to 63.
     pub const fn new(color: u8) -> Option<Self> {
-        match oer_portable_bounded::bits::U8::new(color) {
+        match oer_portable_values_bounded::bits::U8::new(color) {
             Ok(color) => Some(Self(color)),
             Err(_) => None,
         }
     }
 
     /// The color its field holds.
-    pub const fn from_field(field: oer_portable_bounded::bits::U8<6>) -> Self {
+    pub const fn from_field(field: oer_portable_values_bounded::bits::U8<6>) -> Self {
         Self(field)
     }
 
@@ -873,12 +873,14 @@ impl HeTxopDurationRtsThreshold {
     }
 
     /// The span of the domain `D` the threshold lasts: at most 1022 * 32 µs.
-    pub const fn span<D>(self) -> oer_portable_time::DomainDuration<D> {
-        oer_portable_time::DomainDuration::from_micros((self.0.get() as u64).wrapping_mul(32))
+    pub const fn span<D>(self) -> oer_portable_values_time::DomainDuration<D> {
+        oer_portable_values_time::DomainDuration::from_micros(
+            (self.0.get() as u64).wrapping_mul(32),
+        )
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The Supported Channel Width Set subfield's bits this element names,
     /// and the seven-bit subfield they lie in.
     struct ChannelWidthSetField[1] (little) {
@@ -906,7 +908,7 @@ impl HeChannelWidthSet {
     }
 
     /// The field's value.
-    pub const fn field(self) -> oer_portable_bounded::bits::U8<7> {
+    pub const fn field(self) -> oer_portable_values_bounded::bits::U8<7> {
         self.0.set()
     }
 }
@@ -991,7 +993,7 @@ pub enum HePacketPadding {
 impl HePacketPadding {
     /// The padding a Nominal Packet Padding code names; code 3 is reserved.
     pub const fn from_nominal_code(
-        code: oer_portable_bounded::bits::U8<2>,
+        code: oer_portable_values_bounded::bits::U8<2>,
     ) -> Result<Self, HeElementError> {
         match code.get() {
             0 => Ok(Self::None),
@@ -1011,7 +1013,7 @@ impl HePacketPadding {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The Default PE Duration subfield of the HE Operation Parameters, in
     /// units of 4 µs; codes 5 to 7 are reserved (IEEE Std 802.11ax-2021,
     /// 9.4.2.249).
@@ -1042,7 +1044,7 @@ fn validate_extension<const MINIMUM_LEN: usize>(
     if usize::from(declared_len).checked_add(2) != Some(element.len()) {
         return Err(HeElementError::LengthMismatch);
     }
-    let mut reader = oer_portable_wire::Reader::new(element);
+    let mut reader = oer_portable_values_wire::Reader::new(element);
     let prefix = reader
         .array::<MINIMUM_LEN>()
         .map_err(|_| HeElementError::TooShort)?;
@@ -1058,7 +1060,7 @@ pub fn parse_he_capabilities(element: &[u8]) -> Result<HeCapabilities, HeElement
         element,
         ElementIdExtension::HE_CAPABILITIES,
     )?;
-    let mut reader = oer_portable_wire::Reader::new(element);
+    let mut reader = oer_portable_values_wire::Reader::new(element);
     reader.take(9).map_err(|_| HeElementError::TooShort)?;
     let phy = HePhyCapabilities::from_bytes(reader.read().map_err(|_| HeElementError::TooShort)?);
     let receive_mcs_map =
@@ -1075,7 +1077,7 @@ pub fn parse_he_capabilities(element: &[u8]) -> Result<HeCapabilities, HeElement
 pub fn parse_he_operation(element: &[u8]) -> Result<HeOperation, HeElementError> {
     let (element, _) =
         validate_extension::<HE_OPERATION_IE_MIN_LEN>(element, ElementIdExtension::HE_OPERATION)?;
-    let mut reader = oer_portable_wire::Reader::new(element);
+    let mut reader = oer_portable_values_wire::Reader::new(element);
     reader.take(3).map_err(|_| HeElementError::TooShort)?;
     let fields =
         HeOperationFields::from_bytes(reader.read().map_err(|_| HeElementError::TooShort)?);
@@ -1101,10 +1103,10 @@ pub fn parse_he_peer_state(
     let (operation, optional) =
         validate_extension::<HE_OPERATION_IE_MIN_LEN>(operation, ElementIdExtension::HE_OPERATION)?;
 
-    let mut reader = oer_portable_wire::Reader::new(capability);
+    let mut reader = oer_portable_values_wire::Reader::new(capability);
     reader.take(9).map_err(|_| HeElementError::TooShort)?;
     let phy = HePhyCapabilities::from_bytes(reader.read().map_err(|_| HeElementError::TooShort)?);
-    let mut reader = oer_portable_wire::Reader::new(operation);
+    let mut reader = oer_portable_values_wire::Reader::new(operation);
     reader.take(3).map_err(|_| HeElementError::TooShort)?;
     let fields =
         HeOperationFields::from_bytes(reader.read().map_err(|_| HeElementError::TooShort)?);
@@ -1130,7 +1132,7 @@ pub fn parse_he_peer_state(
     // BSSID Indicator (one octet) of a co-hosted BSS (IEEE Std
     // 802.11ax-2021, 9.4.2.249, clause number as Linux cites it).
     let max_co_hosted_bssid_indicator = if fields.co_hosted_bss() {
-        let mut optional = oer_portable_wire::Reader::new(optional);
+        let mut optional = oer_portable_values_wire::Reader::new(optional);
         if fields.vht_operation_present() {
             optional.take(3).map_err(|_| HeElementError::TooShort)?;
         }
@@ -1149,7 +1151,7 @@ pub fn parse_he_peer_state(
     })
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.2 (HE MAC Capabilities
     /// Information field), bit positions as Linux
     /// `include/linux/ieee80211-he.h` `IEEE80211_HE_MAC_CAP0`..`CAP5` names
@@ -1196,11 +1198,11 @@ oer_portable_wire::bitfield! {
 
 impl HeMacCapabilities {
     /// Trigger Frame MAC Padding Duration code of 16 us.
-    pub const TRIGGER_FRAME_MAC_PADDING_16_US: oer_portable_bounded::bits::U8<2> =
-        oer_portable_bounded::bits::U8::constant::<2>();
+    pub const TRIGGER_FRAME_MAC_PADDING_16_US: oer_portable_values_bounded::bits::U8<2> =
+        oer_portable_values_bounded::bits::U8::constant::<2>();
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.3 (HE PHY Capabilities
     /// Information field), bit positions as Linux
     /// `include/linux/ieee80211-he.h` `IEEE80211_HE_PHY_CAP0`..`CAP10` names
@@ -1275,10 +1277,10 @@ oer_portable_wire::bitfield! {
 
 impl HePhyCapabilities {
     /// Nominal Packet Padding code of 16 us for every constellation.
-    pub const NOMINAL_PADDING_16_US: oer_portable_bounded::bits::U8<2> =
-        oer_portable_bounded::bits::U8::constant::<2>();
+    pub const NOMINAL_PADDING_16_US: oer_portable_values_bounded::bits::U8<2> =
+        oer_portable_values_bounded::bits::U8::constant::<2>();
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.249 (HE Operation element).
     pub struct HeOperationFields[6] (little) {
         pub default_pe, with_default_pe: (DefaultPeDuration) = 0..3;
@@ -1292,7 +1294,7 @@ oer_portable_wire::bitfield! {
         pub basic_mcs_nss, with_basic_mcs_nss: {u16} = 32..48;
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// Non-MU-MIMO HE-SIG-B User field.
     /// SOURCE: IEEE Std 802.11ax-2021, 27.3.11.8 (HE-SIG-B field).
     pub struct SigBNonMimoUserFields[4] (little) {
@@ -1304,7 +1306,7 @@ oer_portable_wire::bitfield! {
         pub coding, with_coding: (SigBCoding) = 20..21;
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// MU-MIMO HE-SIG-B User field; bit 19 is reserved.
     /// SOURCE: IEEE Std 802.11ax-2021, 27.3.11.8 (HE-SIG-B field).
     pub struct SigBMimoUserFields[4] (little) {
@@ -1314,13 +1316,13 @@ oer_portable_wire::bitfield! {
         pub coding, with_coding: (SigBCoding) = 20..21;
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The Coding subfield of an HE-SIG-B user field: BCC or LDPC.
     /// SOURCE: IEEE Std 802.11ax-2021, 27.3.11.8 (HE-SIG-B field, Table
     /// 27-28 and Table 27-29).
     pub enum SigBCoding: u8 [1] { Bcc = 0, Ldpc = 1 }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.4 (Supported HE-MCS And NSS Set field).
     pub struct HeMcsMap[2] (little) {
         pub nss1, with_nss1: (u8) = 0..2;
@@ -1336,10 +1338,10 @@ oer_portable_wire::bitfield! {
 
 impl HeMcsMap {
     /// The Max HE-MCS For n SS code of a stream that is not supported.
-    pub const NOT_SUPPORTED: oer_portable_bounded::bits::U8<2> =
-        oer_portable_bounded::bits::U8::constant::<3>();
+    pub const NOT_SUPPORTED: oer_portable_values_bounded::bits::U8<2> =
+        oer_portable_values_bounded::bits::U8::constant::<3>();
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.5 (PPE Thresholds field).
     pub struct PpeFields[2] (little) {
         pub ru0, with_ru0: bool = 3..4;
@@ -1348,14 +1350,14 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// RU Allocation encoding with one MU-MIMO group count.
     /// SOURCE: IEEE Std 802.11ax-2021, 27.3.11.8 (HE-SIG-B RU Allocation subfield).
     pub struct SingleGroupRuAllocationCode[1] (little) {
         pub low3, with_low3: u8 = 0..3;
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// RU Allocation encoding with two MU-MIMO group counts.
     /// SOURCE: IEEE Std 802.11ax-2021, 27.3.11.8 (HE-SIG-B RU Allocation subfield).
     pub struct TwoGroupRuAllocationCode[1] (little) {

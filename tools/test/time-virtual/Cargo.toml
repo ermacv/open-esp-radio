@@ -1,0 +1,24 @@
+[package]
+name = "oer-tools-test-time-virtual"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Deterministic per-instance virtual time for tests and simulations of the open ESP radio time contract"
+
+[dependencies]
+oer-portable-ports-clock = { path = "../../../portable/ports/clock" }
+oer-portable-values-time = { path = "../../../portable/values/time" }
+oer-portable-ports-settle = { path = "../../../portable/ports/settle" }
+
+[dev-dependencies]
+embassy-futures = "0.1.2"
+oer-tools-test-ui-cases = { path = "../ui-cases" }
+tempfile = "=3.27.0"
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

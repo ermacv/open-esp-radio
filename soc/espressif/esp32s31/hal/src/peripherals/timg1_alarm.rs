@@ -27,9 +27,9 @@ use super::timg0_alarm::{
 use oer_ip_espressif_timg_block::registers::{
     Timer0, Timer0Interrupt, Timer1, Timer1Interrupt, int_ena_timers::T0IntEna,
 };
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{At, InterruptSource, Placement};
-use oer_portable_time::Duration;
+use oer_portable_machine_mmio::{At, InterruptSource, Placement};
+use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_pac::{instances, ownership::TimerGroup1Peripherals};
 use oer_soc_espressif_family_platform_interrupt_table::EventAuthority;
 
@@ -80,7 +80,7 @@ pub struct Timg1Timer1Interrupt<P: Placement = TimerPlacement>(Timer1Interrupt<P
 impl InterruptSource for Timg1Timer1Interrupt {
     // SOURCE: generated TIMERGRP1_T1/source29 interrupt facts in the
     // register model.
-    const SOURCE: oer_portable_mmio::SourceNumber =
+    const SOURCE: oer_portable_machine_mmio::SourceNumber =
         <Timer1Interrupt<TimerPlacement> as InterruptSource>::SOURCE;
 }
 
@@ -135,7 +135,7 @@ impl<P: Placement> Timg1Timer1Program<P> {
         });
         self.0.trigger_t1load_t_load(1);
         self.0.arm(MICROSECOND);
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
         Ok(())
     }
 
@@ -146,7 +146,7 @@ impl<P: Placement> Timg1Timer1Program<P> {
         }
         self.set_alarm(micros);
         self.0.enable_alarm(MICROSECOND);
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
         Ok(())
     }
 
@@ -154,7 +154,7 @@ impl<P: Placement> Timg1Timer1Program<P> {
     /// that fired before the stop stays pending for the handler.
     pub fn disarm(&mut self) {
         self.0.stop(MICROSECOND);
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 
     /// The alarm words, the vendor's stores; the caller proved `micros`
@@ -178,7 +178,7 @@ impl<P: Placement> Timg1Timer1Interrupt<P> {
     /// stores the mask to INT_CLR_TIMERS).
     pub fn acknowledge(&mut self) {
         self.0.trigger_int_clr_timers_t1_int_clr();
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 }
 
@@ -195,7 +195,7 @@ pub struct Timg1AlarmInterrupt<P: Placement = TimerPlacement>(Timer0Interrupt<P>
 impl InterruptSource for Timg1AlarmInterrupt {
     // SOURCE: generated TIMERGRP1_T0/source28 and ESP-IDF 4d80c1b2
     // interrupt facts in the register model.
-    const SOURCE: oer_portable_mmio::SourceNumber =
+    const SOURCE: oer_portable_machine_mmio::SourceNumber =
         <Timer0Interrupt<TimerPlacement> as InterruptSource>::SOURCE;
 }
 
@@ -257,7 +257,7 @@ impl<P: Placement> Timg1AlarmProgram<P> {
         self.0.modify_int_ena_timers(|w| {
             w.set_t1_int_ena();
         });
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 
     /// Whether T1's delivery lane is open.
@@ -290,7 +290,7 @@ fn alarm_at<P: Placement>(
     }
     program.set_alarm(micros);
     program.0.enable_alarm(MICROSECOND);
-    oer_portable_riscv::fence();
+    oer_portable_machine_riscv::fence();
     Ok(())
 }
 
@@ -313,7 +313,7 @@ mod tests {
     use crate::peripherals::timg0_alarm::ProgramRegisters;
     use oer_ip_espressif_timg_block::registers::{t0config, t1config};
 
-    fn program(words: &mut [u32]) -> Timg1AlarmProgram<oer_portable_mmio::Host<'_>> {
+    fn program(words: &mut [u32]) -> Timg1AlarmProgram<oer_portable_machine_mmio::Host<'_>> {
         Timg1AlarmProgram(Timer0::host(words).expect("host memory holds the block"))
     }
 
@@ -341,7 +341,7 @@ mod tests {
         );
     }
 
-    fn timer1(words: &mut [u32]) -> Timg1Timer1Program<oer_portable_mmio::Host<'_>> {
+    fn timer1(words: &mut [u32]) -> Timg1Timer1Program<oer_portable_machine_mmio::Host<'_>> {
         Timg1Timer1Program(Timer1::host(words).expect("host memory holds the block"))
     }
 

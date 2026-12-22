@@ -12,7 +12,7 @@
 //! it back with the chain's end, so that the engine keeps nothing of what
 //! is on the air.
 
-use oer_portable_bounded::{Index, Length};
+use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
 use crate::{AggregateOutcome, ChainLength, InterfaceRole, SingleOutcome};

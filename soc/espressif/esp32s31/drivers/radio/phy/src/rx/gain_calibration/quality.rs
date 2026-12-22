@@ -1,6 +1,6 @@
 //! Convergence retained by a completed RX DC-calibration product.
 
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 
 // Every bit lies in the word: 19 baseband searches and the fine codes.
 const _: () = if 19 + super::FINE_CODES > 32 {

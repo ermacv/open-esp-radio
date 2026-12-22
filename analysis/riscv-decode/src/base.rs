@@ -12,7 +12,7 @@ use crate::flow::{Comparison, Flow, Link, Target, Trap};
 use crate::value::{Computation, Input, Value};
 use crate::{IntegerOp, Reg, register_name};
 use core::fmt;
-use oer_portable_bounded::bits::U8;
+use oer_portable_values_bounded::bits::U8;
 
 /// An immediate shift's amount: 0 to 31, as RV32 shifts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

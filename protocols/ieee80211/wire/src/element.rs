@@ -4,7 +4,7 @@
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
-use oer_portable_wire::octet_code;
+use oer_portable_values_wire::octet_code;
 
 octet_code! { "oer_protocols_ieee80211_wire::element";
     /// An Element ID: any octet, some of them named.

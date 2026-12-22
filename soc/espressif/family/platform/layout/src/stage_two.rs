@@ -1,7 +1,7 @@
 //! Stage-two image header and payload checksum.
 //!
 //! The runtime linker script emits the header at the start of the image
-//! (from the symbols the links define, `oer-tools-chip-render`'s `link`), the host packer stores the payload
+//! (from the symbols the links define, `oer-build-chip-render`'s `link`), the host packer stores the payload
 //! CRC and the bootstrap validates both before transferring control. The CRC
 //! covers the whole payload with the checksum field read as zero.
 

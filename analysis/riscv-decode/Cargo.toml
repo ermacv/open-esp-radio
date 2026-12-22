@@ -13,11 +13,11 @@ description = "RV32 instruction decoding: the base, M, A, C, F, Zicsr, Zifencei,
 test-support = []
 
 [dependencies]
-oer-portable-address-space = { path = "../../portable/address-space" }
+oer-portable-values-address-space = { path = "../../portable/values/address-space" }
 # The operations' names as the analysis's reports serialize them.
 serde = { version = "=1.0.230", default-features = false, features = ["derive"] }
-oer-portable-bounded = { path = "../../portable/bounded" }
-oer-portable-riscv-isa = { path = "../../portable/riscv-isa" }
+oer-portable-values-bounded = { path = "../../portable/values/bounded" }
+oer-portable-values-riscv-isa = { path = "../../portable/values/riscv-isa" }
 
 [lints]
 workspace = true

@@ -110,7 +110,7 @@ fn expected_name(path: &str) -> String {
 #[test]
 fn the_name_follows_the_path() {
     for (path, name) in [
-        ("portable/time", "oer-portable-time"),
+        ("portable/values/time", "oer-portable-values-time"),
         (
             "protocols/ieee80211/core/roles/sta",
             "oer-protocols-ieee80211-core-roles-sta",
@@ -127,12 +127,12 @@ fn the_name_follows_the_path() {
         ("hil/services/aes", "oer-hil-services-aes"),
         ("hil/scenarios/radio-pair", "oer-hil-scenarios-radio-pair"),
         ("hil/services/radio-pair", "oer-hil-services-radio-pair"),
-        ("tools/image/build", "oer-tools-image-build"),
-        ("tools/image/bundle", "oer-tools-image-bundle"),
-        ("tools/image/cli", "oer-tools-image-cli"),
+        ("build/image/build", "oer-build-image-build"),
+        ("build/image/bundle", "oer-build-image-bundle"),
+        ("tools/fw", "oer-tools-fw"),
         (
-            "tools/image/compiler-facts",
-            "oer-tools-image-compiler-facts",
+            "build/image/compiler-facts",
+            "oer-build-image-compiler-facts",
         ),
     ] {
         assert_eq!(expected_name(path), name);
@@ -141,20 +141,21 @@ fn the_name_follows_the_path() {
 
 #[test]
 fn compiler_imports_stay_in_the_reporter_and_its_private_bridge() {
-    let manifest: toml::Value =
-        toml::from_str(include_str!("../../../image/compiler-facts/Cargo.toml"))
-            .expect("the compiler reporter has a manifest");
+    let manifest: toml::Value = toml::from_str(include_str!(
+        "../../../../build/image/compiler-facts/Cargo.toml"
+    ))
+    .expect("the compiler reporter has a manifest");
     assert_eq!(
         manifest["package"]["name"].as_str(),
-        Some(expected_name("tools/image/compiler-facts").as_str())
+        Some(expected_name("build/image/compiler-facts").as_str())
     );
-    let main = include_str!("../../../image/compiler-facts/src/main.rs");
+    let main = include_str!("../../../../build/image/compiler-facts/src/main.rs");
     assert!(main.contains("#![forbid(unsafe_code)]"));
     assert!(main.contains("#![feature(rustc_private)]"));
     for source in [
         main,
-        include_str!("../../../image/compiler-facts/src/report.rs"),
-        include_str!("../../../image/compiler-facts/build.rs"),
+        include_str!("../../../../build/image/compiler-facts/src/report.rs"),
+        include_str!("../../../../build/image/compiler-facts/build.rs"),
     ] {
         assert!(!source.contains("rustc_internal::"));
         for line in source
@@ -164,7 +165,7 @@ fn compiler_imports_stay_in_the_reporter_and_its_private_bridge() {
             assert_eq!(line, "extern crate rustc_public;");
         }
     }
-    let bridge = include_str!("../../../image/compiler-facts/src/bridge.rs");
+    let bridge = include_str!("../../../../build/image/compiler-facts/src/bridge.rs");
     assert!(bridge.contains("extern crate rustc_driver;"));
     assert!(!bridge.contains(".layout()") && !bridge.contains("instance_mir"));
 }
@@ -183,12 +184,9 @@ const BELOW_THE_BOUNDARY: &[&str] = &[
     "soc/espressif/family/platform/layout",
     "soc/espressif/family/platform/runtime",
     "soc/espressif/family/platform/executor",
-    "portable/hand-over",
-    "portable/memory/dma",
-    "portable/memory/placement",
-    "portable/mmio",
-    "portable/riscv",
-    "portable/waker",
+    "portable/memory/",
+    "portable/machine/mmio",
+    "portable/machine/riscv",
     "soc/espressif/family/platform/interrupt-table",
     "tools/os/process",
     "tools/os/serial",
@@ -219,15 +217,15 @@ fn the_boundary_is_named_by_package_or_domain() {
     for package in [
         "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
         "soc/espressif/esp32s31/drivers/radio/phy",
-        "portable/trace",
+        "portable/records/trace",
         "portable/embassy/net",
         "portable/embassy/time",
         "portable/interrupt-table",
         "tools/os/durable",
-        "tools/hil/link",
+        "hil/host/link",
         "examples/example",
         "hil/images/aes",
-        "tools/lab/fixture-helpers",
+        "lab/fixture-helpers",
     ] {
         assert!(!below_the_boundary(package), "{package}");
     }
@@ -373,8 +371,8 @@ fn the_space_of_a_unit_s_type_decides_and_the_edges_to_a_chip_are_refused() {
         forbidden(&member(from), &member(to))
     };
     for to in [
-        "portable/mmio",
-        "portable/riscv",
+        "portable/machine/mmio",
+        "portable/machine/riscv",
         "soc/espressif/esp32s31/pac",
         "tools/test/journal",
         "ip/espressif/timg/block",
@@ -382,14 +380,14 @@ fn the_space_of_a_unit_s_type_decides_and_the_edges_to_a_chip_are_refused() {
         assert!(edge(part, to), "{to}");
         assert!(edge("ip/v/part/model", to), "{to}");
     }
-    assert!(!edge(part, "portable/command-port"));
+    assert!(!edge(part, "portable/ports/command-port"));
     assert!(!edge("ip/v/part/model", part));
     assert!(edge("soc/espressif/esp32s31/pac", part));
     assert!(!edge(
         "soc/espressif/esp32s31/pac",
         "ip/espressif/timg/block"
     ));
-    assert!(!edge("ip/espressif/timg/block", "portable/mmio"));
+    assert!(!edge("ip/espressif/timg/block", "portable/machine/mmio"));
 }
 
 fn root() -> PathBuf {
@@ -789,16 +787,16 @@ fn smoltcp_is_the_peer_of_the_networks_tests_alone() {
 
 /// A package a sans-IO crate never reaches: a terminal-fault or platform
 /// owner, by a part of its name, and the architecture's instructions
-/// (`oer-portable-riscv`) by its exact name. A package whose name merely
+/// (`oer-portable-machine-riscv`) by its exact name. A package whose name merely
 /// holds `riscv` is not one: the ISA string's reader
-/// (`oer-portable-riscv-isa`) is portable data, and the `riscv-*` crates of
+/// (`oer-portable-values-riscv-isa`) is portable data, and the `riscv-*` crates of
 /// `analysis` are host tools, which no product reaches
 /// (`no_product_package_reaches_a_host_tool`).
 fn forbidden_dependency(name: &str) -> bool {
     name.split('-')
         .any(|part| ["fatal", "reset", "hal", "pac", "mmio"].contains(&part))
         || name.contains("retained-record")
-        || name == "oer-portable-riscv"
+        || name == "oer-portable-machine-riscv"
 }
 
 fn forbidden_paths(
@@ -865,7 +863,7 @@ fn sans_io_has_no_normal_dependency_on_platform_or_terminal_fault_owners() {
 
 #[test]
 fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_riscv_tool() {
-    let facts = "tools/chip/facts";
+    let facts = "build/chip/facts";
     assert!(sans_io(&read_toml(&root().join(facts).join("Cargo.toml"))));
     let graph = |dependency: &str| {
         BTreeMap::from([
@@ -875,13 +873,17 @@ fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_r
     };
     // The architecture's instructions: refused by name.
     assert_eq!(
-        forbidden_paths(&graph("oer-portable-riscv"), "facts", forbidden_dependency),
-        ["facts -> oer-portable-riscv"]
+        forbidden_paths(
+            &graph("oer-portable-machine-riscv"),
+            "facts",
+            forbidden_dependency
+        ),
+        ["facts -> oer-portable-machine-riscv"]
     );
     // The ISA string's reader: taken.
     assert_eq!(
         forbidden_paths(
-            &graph("oer-portable-riscv-isa"),
+            &graph("oer-portable-values-riscv-isa"),
             "facts",
             forbidden_dependency
         ),
@@ -899,7 +901,7 @@ fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_r
         dependencies: dependencies.iter().map(|name| (*name).to_owned()).collect(),
         build_dependencies: BTreeSet::new(),
     };
-    let isa = "portable/riscv-isa";
+    let isa = "portable/values/riscv-isa";
     let members = [
         member(facts, &[isa, decode]),
         member(isa, &[]),
@@ -913,7 +915,7 @@ fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_r
     // The other parts still refuse.
     for name in [
         "oer-soc-espressif-esp32s31-hal",
-        "oer-portable-mmio",
+        "oer-portable-machine-mmio",
         "oer-soc-espressif-family-fatal",
     ] {
         assert!(forbidden_dependency(name), "{name}");
@@ -947,9 +949,9 @@ fn normal_dependency_graph_includes_aliases_inheritance_targets_and_optional_edg
 alias = { workspace = true }
 bridge = { version = "1", optional = true }
 [dev-dependencies]
-oer-portable-mmio = "1"
+oer-portable-machine-mmio = "1"
 [build-dependencies]
-oer-portable-riscv = "1"
+oer-portable-machine-riscv = "1"
 [target.'cfg(target_os = "none")'.dependencies]
 other = { package = "oer-chip-hal", version = "1" }
 "#,
@@ -1214,18 +1216,18 @@ fn a_lost_root_ban_fails_unless_the_first_line_names_it() {
 #[test]
 fn lint_catalogue_comparison_accepts_tables_and_strings_and_rejects_missing_paths() {
     let common: toml::Value = toml::from_str(
-        "disallowed-methods = [{ path = 'oer_portable_mmio::assume_owned', reason = 'ownership' }]",
+        "disallowed-methods = [{ path = 'oer_portable_machine_mmio::assume_owned', reason = 'ownership' }]",
     )
     .expect("common config");
     let complete: toml::Value = toml::from_str(
-        "disallowed-methods = ['oer_portable_mmio::assume_owned', 'slice::split_at']",
+        "disallowed-methods = ['oer_portable_machine_mmio::assume_owned', 'slice::split_at']",
     )
     .expect("complete config");
     assert!(missing_lints(&complete, &common, "disallowed-methods").is_empty());
     let empty: toml::Value = toml::from_str("").expect("empty config");
     assert_eq!(
         missing_lints(&empty, &common, "disallowed-methods"),
-        BTreeSet::from(["oer_portable_mmio::assume_owned".into()])
+        BTreeSet::from(["oer_portable_machine_mmio::assume_owned".into()])
     );
     // The common bans are the reasoned entries; the catalogue's strings
     // are not among them.
@@ -1236,7 +1238,7 @@ fn lint_catalogue_comparison_accepts_tables_and_strings_and_rejects_missing_path
     );
     assert_eq!(
         common_method_bans(&common),
-        BTreeSet::from(["oer_portable_mmio::assume_owned".into()])
+        BTreeSet::from(["oer_portable_machine_mmio::assume_owned".into()])
     );
 }
 
@@ -1354,7 +1356,7 @@ enum Role {
     Portable,
     /// `portable/embassy/*`, the adapters of protocol boundaries.
     EmbassyAdapter,
-    /// `portable/mmio` and `portable/riscv`: volatile register access and
+    /// `portable/machine/mmio` and `portable/machine/riscv`: volatile register access and
     /// architectural instructions.
     HardwareAccess,
     /// A host library that only tests build into a product package: what it
@@ -1386,6 +1388,10 @@ const ROLES: &[(&str, Role)] = &[
     ("soc/espressif/esp32s31/pac", Role::Pac),
     ("soc/espressif/esp32s31/hal", Role::Hal),
     ("soc/espressif/family/registers/analog-i2c", Role::Facts),
+    (
+        "soc/espressif/family/drivers/receive-keeper",
+        Role::HardwareDriver,
+    ),
     (
         "soc/espressif/family/drivers/receive-list",
         Role::HardwareDriver,
@@ -1496,17 +1502,25 @@ const ROLES: &[(&str, Role)] = &[
     // `test-support` names it for the device models it gives its own and
     // the radio crates' tests.
     ("tools/test/journal", Role::TestSupport),
+    ("tools/test/time-virtual", Role::TestSupport),
 ];
 
 /// Roles fixed before their package exists, with what creates it. When the
 /// package joins the workspace its entry moves to [`ROLES`].
 const AWAITED_ROLES: &[(&str, Role, &str)] = &[];
 
+/// The groups of `portable/`, a question each: what data is said in, what the
+/// surroundings give, what is told outside, who computes and by which contract,
+/// where memory lies and who may touch it, how the processor is spoken to.
+const PORTABLE_GROUPS: [&str; 6] = ["values", "ports", "records", "crypto", "memory", "machine"];
+
 /// Whether `path` is a package that [`ROLES`] must name.
 fn listed_role_required(path: &str) -> bool {
     path.starts_with("soc/")
         || path.starts_with("protocols/hil/")
-        || (path.starts_with("hil/") && !path.starts_with("hil/probes/"))
+        || (path.starts_with("hil/")
+            && !path.starts_with("hil/probes/")
+            && !path.starts_with("hil/host/"))
         || path.rsplit('/').next() == Some("hil")
 }
 
@@ -1546,11 +1560,14 @@ fn role(path: &str) -> Option<Role> {
         (Some("protocols"), Some("radio" | "network")) => Role::SharedVocabulary,
         (Some("protocols"), Some("bridges")) => Role::Bridge,
         (Some("protocols"), _) => Role::Protocol(protocol_role(path)?),
-        (Some("portable"), Some("mmio" | "riscv")) => Role::HardwareAccess,
+        // Each group of `portable/` answers one question, and a package lies
+        // in one; a function's place is a library's, not an instruction.
+        (Some("portable"), Some("machine")) if parts.next() != Some("hot") => Role::HardwareAccess,
         (Some("portable"), Some("embassy")) => Role::EmbassyAdapter,
-        (Some("portable"), _) => Role::Portable,
+        (Some("portable"), Some(group)) if PORTABLE_GROUPS.contains(&group) => Role::Portable,
         (Some("examples"), _) | (Some("hil"), Some("probes")) => Role::Image,
-        (Some("tools" | "analysis" | "board"), _) => Role::Tool,
+        (Some("tools" | "build" | "analysis" | "board" | "lab"), _)
+        | (Some("hil"), Some("host")) => Role::Tool,
         _ => return None,
     })
 }
@@ -1654,8 +1671,12 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                         | Role::ChipModels
                 )
         }
-        // Test support records what hooked placements load and store.
-        Role::TestSupport => matches!(to, Role::HardwareAccess | Role::Portable),
+        // Test support records what hooked placements load and store, and
+        // takes the tests' time.
+        Role::TestSupport => {
+            matches!(to, Role::HardwareAccess | Role::Portable)
+                || to_path == "tools/test/time-virtual"
+        }
         // A chip's models answer the journal over the PAC's words, and
         // read the commands of a unit beside the SoC as the unit builds them.
         // The chip's composition of its units' host models.
@@ -1714,7 +1735,7 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         // HIL console over the console and the records its image hands it;
         // the composition writes notes before the console opens and names
         // the records' types, the platform places the console and names the
-        // image, and `oer-portable-riscv` raises the fault a test requests.
+        // image, and `oer-portable-machine-riscv` raises the fault a test requests.
         // It serves one service, the profile, over the platform's sampler, whose type names
         // the image's entry of the interrupt table.
         Role::HilSdkAgent => {
@@ -1727,7 +1748,7 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                     | Role::Platform
                     | Role::Composition
                     | Role::Portable
-            ) || (to == Role::HardwareAccess && to_path == "portable/riscv")
+            ) || (to == Role::HardwareAccess && to_path == "portable/machine/riscv")
                 || to_path == "hil/services/profile"
         }
         // A bridge stands only on the codecs it joins.
@@ -1745,8 +1766,7 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                     | Role::ObservationContract
                     | Role::SharedVocabulary
                     | Role::Protocol(Wire | Port | Runtime)
-            ) || (to == Role::Portable
-                && !["portable/clock", "portable/time-virtual"].contains(&to_path))
+            ) || (to == Role::Portable && !to_path.starts_with("portable/ports/"))
         }
         // A HIL image is an application of the entry: besides it, only the
         // HIL agent on the entry, the HIL protocol and agent and its
@@ -1901,7 +1921,7 @@ fn protocol_roles_and_the_explicit_chip_roles_follow_the_layout() {
         "protocols/network/port",
         "protocols/network/wire",
         "protocols/bridges/ieee80211-ethernet",
-        "portable/wire",
+        "portable/values/wire",
         "soc/espressif/esp32s31/hal",
     ] {
         assert_eq!(protocol_role(path), None, "{path}");
@@ -1914,11 +1934,11 @@ fn protocol_roles_and_the_explicit_chip_roles_follow_the_layout() {
         ("protocols/hil/protocol", Some(Role::HilProtocol)),
         ("protocols/hil/agent", Some(Role::HilAgent)),
         ("protocols/hil/new", None),
-        ("portable/wire", Some(Role::Portable)),
+        ("portable/values/wire", Some(Role::Portable)),
         ("portable/memory/dma", Some(Role::Portable)),
         ("portable/memory/placement", Some(Role::Portable)),
-        ("portable/mmio", Some(Role::HardwareAccess)),
-        ("portable/riscv", Some(Role::HardwareAccess)),
+        ("portable/machine/mmio", Some(Role::HardwareAccess)),
+        ("portable/machine/riscv", Some(Role::HardwareAccess)),
         ("portable/embassy/net", Some(Role::EmbassyAdapter)),
         (
             "soc/espressif/family/radio/ieee80211/policy",
@@ -1934,7 +1954,7 @@ fn protocol_roles_and_the_explicit_chip_roles_follow_the_layout() {
         ("hil/images/aes", Some(Role::HilImage)),
         ("hil/new", None),
         ("hil/probes/esp32s31-boot-smoke", Some(Role::Image)),
-        ("tools/hil/cli", Some(Role::Tool)),
+        ("hil/host/cli", Some(Role::Tool)),
     ] {
         assert_eq!(role(path), expected, "{path}");
     }
@@ -2108,7 +2128,7 @@ model = { package = "oer-protocols-ieee80211-core-upper-mac", version = "1" }
 /// belong to the runtimes, and every IEEE 802.11 crate above the formats.
 /// The values of time are a codec's.
 fn above_ieee80211_wire(name: &str) -> bool {
-    name == "oer-portable-clock"
+    name == "oer-portable-ports-clock"
         || (name.starts_with("oer-protocols-ieee80211-") && name != "oer-protocols-ieee80211-wire")
 }
 
@@ -2141,7 +2161,7 @@ fn may_settle(path: &str) -> bool {
         || path.starts_with("soc/espressif/family/drivers/")
         || path.starts_with("soc/espressif/family/radio/")
         || path.starts_with("hil/probes/")
-        || path == "portable/time-virtual"
+        || path == "tools/test/time-virtual"
         // A host tool lends a settle counter to the hardware code it runs on
         // the host (`tools/vendor/run`), and a chip's models lend one to its
         // tests; neither reaches an image.
@@ -2156,21 +2176,22 @@ fn settling(packages: &BTreeMap<String, toml::Value>, workspace: &toml::Value) -
         .filter(|(path, _)| !may_settle(path))
         .filter(|(_, manifest)| {
             ["dependencies", "build-dependencies"].iter().any(|table| {
-                scoped_dependencies(manifest, workspace, table).contains("oer-portable-settle")
+                scoped_dependencies(manifest, workspace, table)
+                    .contains("oer-portable-ports-settle")
             })
         })
         .map(|(path, _)| path.clone())
         .collect()
 }
 
-/// No package but hardware code names `portable/settle`, no protocol package
+/// No package but hardware code names `portable/ports/settle`, no protocol package
 /// among them.
 #[test]
 fn only_hardware_code_settles() {
     let root = root();
     let workspace = read_toml(&root.join("Cargo.toml"));
     let packages = packages(&root);
-    assert!(packages.contains_key("portable/settle"));
+    assert!(packages.contains_key("portable/ports/settle"));
     let violations = settling(&packages, &workspace["workspace"]);
     assert!(violations.is_empty(), "not hardware code: {violations:?}");
 }
@@ -2180,7 +2201,7 @@ fn the_settle_rule_refuses_a_protocol_and_a_platform_and_takes_a_driver() {
     let manifest: toml::Value = toml::from_str(
         r#"
 [dependencies]
-pause = { package = "oer-portable-settle", version = "1", optional = true }
+pause = { package = "oer-portable-ports-settle", version = "1", optional = true }
 "#,
     )
     .expect("manifest");
@@ -2199,7 +2220,7 @@ pause = { package = "oer-portable-settle", version = "1", optional = true }
         "soc/espressif/esp32s31/drivers/watchdog",
         "soc/espressif/family/radio/power",
         "hil/probes/esp32s31-case-c-sender",
-        "portable/time-virtual",
+        "tools/test/time-virtual",
         "tools/vendor/run",
     ] {
         assert!(of(&[hardware]).is_empty(), "{hardware}");
@@ -2224,7 +2245,7 @@ pause = { package = "oer-portable-settle", version = "1", optional = true }
 /// and the settle. A core takes time as a value and never reads a clock,
 /// waits on a timer or holds the CPU.
 fn waits_by_its_dependencies(name: &str) -> bool {
-    matches!(name, "oer-portable-clock" | "oer-portable-settle")
+    name.starts_with("oer-portable-ports-")
 }
 
 /// The packages that must not wait whose normal or build dependencies name
@@ -2254,7 +2275,7 @@ fn a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle() {
     let root = root();
     let workspace = read_toml(&root.join("Cargo.toml"));
     let packages = packages(&root);
-    for path in ["portable/clock", "portable/settle"] {
+    for path in ["portable/ports/clock", "portable/ports/settle"] {
         assert!(packages.contains_key(path), "{path}");
     }
     let violations = waiting_dependencies(&packages, &workspace["workspace"]);
@@ -2266,18 +2287,18 @@ fn the_waiting_dependency_rule_refuses_optional_and_build_edges_and_spares_tests
     let manifest: toml::Value = toml::from_str(
         r#"
 [dependencies]
-values = { package = "oer-portable-time", version = "1" }
+values = { package = "oer-portable-values-time", version = "1" }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-clock = { package = "oer-portable-clock", version = "1", optional = true }
+clock = { package = "oer-portable-ports-clock", version = "1", optional = true }
 [build-dependencies]
-pause = { package = "oer-portable-settle", version = "1" }
+pause = { package = "oer-portable-ports-settle", version = "1" }
 [dev-dependencies]
-test-clock = { package = "oer-portable-clock", version = "1" }
+test-clock = { package = "oer-portable-ports-clock", version = "1" }
 "#,
     )
     .expect("manifest");
     let tests_only: toml::Value =
-        toml::from_str("[dev-dependencies]\noer-portable-clock = '1'").expect("dev manifest");
+        toml::from_str("[dev-dependencies]\noer-portable-ports-clock = '1'").expect("dev manifest");
     let workspace: toml::Value = toml::from_str("[dependencies]").expect("workspace");
     let packages = BTreeMap::from([
         (
@@ -2299,7 +2320,10 @@ test-clock = { package = "oer-portable-clock", version = "1" }
     };
     assert_eq!(
         waiting_dependencies(&packages, &workspace),
-        BTreeSet::from([core("oer-portable-clock"), core("oer-portable-settle")])
+        BTreeSet::from([
+            core("oer-portable-ports-clock"),
+            core("oer-portable-ports-settle")
+        ])
     );
 }
 
@@ -2312,7 +2336,7 @@ fn the_ieee80211_wire_reaches_neither_the_clock_nor_a_crate_above_it() {
     for name in [
         "oer-protocols-ieee80211-wire",
         "oer-protocols-ieee80211-contracts-port",
-        "oer-portable-clock",
+        "oer-portable-ports-clock",
     ] {
         assert!(graph.contains_key(name), "{name} is a workspace package");
     }
@@ -2328,9 +2352,9 @@ fn the_ieee80211_wire_rule_rejects_direct_and_transitive_clock_and_upper_paths()
     let manifest: toml::Value = toml::from_str(
         r#"
 [dependencies]
-format = { package = "oer-portable-wire", version = "1" }
+format = { package = "oer-portable-values-wire", version = "1" }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-clock = { package = "oer-portable-clock", version = "1", optional = true }
+clock = { package = "oer-portable-ports-clock", version = "1", optional = true }
 [dev-dependencies]
 model = { package = "oer-protocols-ieee80211-testing-model", version = "1" }
 "#,
@@ -2343,7 +2367,7 @@ model = { package = "oer-protocols-ieee80211-testing-model", version = "1" }
             normal_dependencies(&manifest, &workspace),
         ),
         (
-            "oer-portable-wire".into(),
+            "oer-portable-values-wire".into(),
             BTreeSet::from(["helper".into()]),
         ),
         (
@@ -2354,15 +2378,15 @@ model = { package = "oer-protocols-ieee80211-testing-model", version = "1" }
     assert_eq!(
         forbidden_paths(&graph, "oer-protocols-ieee80211-wire", above_ieee80211_wire),
         [
-            "oer-protocols-ieee80211-wire -> oer-portable-clock",
-            "oer-protocols-ieee80211-wire -> oer-portable-wire -> helper -> oer-protocols-ieee80211-contracts-port",
+            "oer-protocols-ieee80211-wire -> oer-portable-ports-clock",
+            "oer-protocols-ieee80211-wire -> oer-portable-values-wire -> helper -> oer-protocols-ieee80211-contracts-port",
         ]
     );
     let clean = BTreeMap::from([(
         "oer-protocols-ieee80211-wire".into(),
         BTreeSet::from([
-            "oer-portable-time".into(),
-            "oer-portable-wire".into(),
+            "oer-portable-values-time".into(),
+            "oer-portable-values-wire".into(),
             "oer-protocols-radio-regulatory".into(),
         ]),
     )]);
@@ -2494,7 +2518,10 @@ fn ieee80211_layer_table_rejects_cores_chips_and_a_cipher_on_the_port() {
             "oer-protocols-radio-port".into(),
             "protocols/radio/port".into(),
         ),
-        ("oer-portable-wire".into(), "portable/wire".into()),
+        (
+            "oer-portable-values-wire".into(),
+            "portable/values/wire".into(),
+        ),
         (
             "oer-soc-espressif-esp32s31-hal".into(),
             "soc/espressif/esp32s31/hal".into(),
@@ -2506,7 +2533,7 @@ fn ieee80211_layer_table_rejects_cores_chips_and_a_cipher_on_the_port() {
 format = { package = "oer-protocols-ieee80211-wire", version = "1" }
 addresses = { package = "oer-protocols-ieee802-wire", version = "1" }
 port = { package = "oer-protocols-ieee80211-contracts-port", version = "1" }
-support = { package = "oer-portable-wire", version = "1" }
+support = { package = "oer-portable-values-wire", version = "1" }
 aes = "0.8"
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 hal = { package = "oer-soc-espressif-esp32s31-hal", version = "1", optional = true }
@@ -2542,7 +2569,7 @@ station = { package = "oer-protocols-ieee80211-core-roles-sta", version = "1" }
 
 /// What the Wi-Fi runtime reaches by no normal path: chip crates (their
 /// HALs, drivers and executor binding among them), an executor and Embassy
-/// time. It binds no executor and takes time from `oer-portable-time`.
+/// time. It binds no executor and takes time from `oer-portable-values-time`.
 fn below_the_ieee80211_runtime(paths: &BTreeMap<String, String>, name: &str) -> bool {
     paths.get(name).is_some_and(|path| path.starts_with("soc/"))
         || ["embassy-time", "embassy-executor"].contains(&name)
@@ -2973,7 +3000,7 @@ fn every_protocol_package_but_runtimes_ports_models_and_tests_must_not_wait() {
         "protocols/ieee80211/testing/conformance",
         "protocols/network/testing/model",
         "protocols/radio/port",
-        "portable/time",
+        "portable/values/time",
         "soc/espressif/esp32s31/hal",
     ] {
         assert!(!must_not_wait(other), "{other}");
@@ -3153,13 +3180,13 @@ fn external_crate_allowed(path: &str, role: Role, dependency: &str) -> bool {
         "bt-hci" => false,
         // The RustCrypto cipher is a product dependency of the software AES
         // engine alone; a host tool may take it as its reference.
-        "aes" => path == "portable/aes-software" || role == Role::Tool,
+        "aes" => path.starts_with("portable/crypto/software/") || role == Role::Tool,
         // P-256 is the software curve engine's alone. The security core's
         // tests take it for a second computation, the accelerator's host
         // model computes by it, and the ECC facts probe measures it beside
         // the accelerator.
         "p256" => {
-            path == "portable/curve-software"
+            path.starts_with("portable/crypto/software/")
                 || path == "ip/espressif/ecc/model"
                 || path == "hil/probes/esp32s31-ecc-facts"
                 || role == Role::Tool
@@ -3266,13 +3293,13 @@ embassy-sync = "1"
 /// What an IEEE 802.11 protocol package never takes as a direct normal
 /// dependency: trace records, transport serialization, HIL and the network
 /// codec. Its owners report to the sink their caller lends a call
-/// (`oer-portable-events`); a composition or an image chooses what an event becomes and how
+/// (`oer-portable-records-events`); a composition or an image chooses what an event becomes and how
 /// it leaves the device. Network fields reach it only through the bridge
 /// (`protocols/bridges/ieee80211-ethernet`).
 fn ieee80211_foreign_dependency(dependency: &str) -> bool {
     matches!(
         dependency,
-        "oer-portable-trace"
+        "oer-portable-records-trace"
             | "serde"
             | "postcard"
             | "postcard-schema"
@@ -3295,29 +3322,29 @@ fn ieee80211_foreign_edges(members: &[Member]) -> BTreeSet<Edge> {
 }
 
 /// The strict codecs, each with its every normal and build dependency: the
-/// IEEE 802 wire stands on `oer-portable-wire`, the two wires that carry its
+/// IEEE 802 wire stands on `oer-portable-values-wire`, the two wires that carry its
 /// addresses on both; each may take the values of time, never its ports,
 /// and the two above it the bounded lengths of their owned prefixes.
 const STRICT_CODECS: [(&str, &[&str]); 3] = [
     (
         "protocols/ieee802/wire",
-        &["oer-portable-time", "oer-portable-wire"],
+        &["oer-portable-values-time", "oer-portable-values-wire"],
     ),
     (
         "protocols/ieee80211/wire",
         &[
-            "oer-portable-bounded",
-            "oer-portable-time",
-            "oer-portable-wire",
+            "oer-portable-values-bounded",
+            "oer-portable-values-time",
+            "oer-portable-values-wire",
             "oer-protocols-ieee802-wire",
         ],
     ),
     (
         "protocols/network/wire",
         &[
-            "oer-portable-bounded",
-            "oer-portable-time",
-            "oer-portable-wire",
+            "oer-portable-values-bounded",
+            "oer-portable-values-time",
+            "oer-portable-values-wire",
             "oer-protocols-ieee802-wire",
         ],
     ),
@@ -3359,10 +3386,10 @@ fn a_strict_codec_refuses_optional_target_and_build_dependencies() {
     let manifest: toml::Value = toml::from_str(
         r#"
 [dependencies]
-oer-portable-wire = { path = "../../../portable/wire" }
+oer-portable-values-wire = { path = "../../../portable/values/wire" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
-oer-portable-time = { path = "../../../portable/time" }
-clock = { package = "oer-portable-clock", path = "../../../portable/clock", optional = true }
+oer-portable-values-time = { path = "../../../portable/values/time" }
+clock = { package = "oer-portable-ports-clock", path = "../../../portable/ports/clock", optional = true }
 regulatory = { package = "oer-protocols-radio-regulatory", path = "../../radio/regulatory", optional = true }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 zeroize = "1"
@@ -3394,7 +3421,7 @@ tempfile = "3"
         strict_codec_edges(&[codec, other]),
         [
             "cc",
-            "oer-portable-clock",
+            "oer-portable-ports-clock",
             "oer-protocols-radio-regulatory",
             "zeroize",
         ]
@@ -3406,14 +3433,14 @@ tempfile = "3"
         "protocols/ieee802/wire",
         "oer-protocols-ieee802-wire",
         Built::Library,
-        &["oer-portable-wire", "oer-protocols-ieee80211-wire"],
+        &["oer-portable-values-wire", "oer-protocols-ieee80211-wire"],
     );
     let network = member(
         "protocols/network/wire",
         "oer-protocols-network-wire",
         Built::Library,
         &[
-            "oer-portable-wire",
+            "oer-portable-values-wire",
             "oer-protocols-ieee802-wire",
             "oer-protocols-ieee80211-wire",
         ],
@@ -3465,14 +3492,14 @@ fn a_contract_edge_to_a_wire_or_core_is_found_and_portable_support_is_not() {
         "oer-protocols-ieee80211-contracts-security",
         Built::Library,
         &[
-            "oer-portable-wire",
+            "oer-portable-values-wire",
             "oer-protocols-ieee80211-wire",
             "oer-protocols-ieee80211-core-roles-sta",
             "zeroize",
         ],
     );
     let roles = BTreeMap::from([
-        ("oer-portable-wire".to_owned(), Role::Portable),
+        ("oer-portable-values-wire".to_owned(), Role::Portable),
         (
             "oer-protocols-ieee80211-wire".to_owned(),
             Role::Protocol(ProtocolRole::Wire),
@@ -3507,8 +3534,8 @@ fn ieee80211_foreign_dependencies_include_aliases_and_spare_other_families() {
     let manifest: toml::Value = toml::from_str(
         r#"
 [dependencies]
-events = { package = "oer-portable-events", path = "../../../portable/events" }
-records = { package = "oer-portable-trace", path = "../../../portable/trace" }
+events = { package = "oer-portable-records-events", path = "../../../portable/records/events" }
+records = { package = "oer-portable-records-trace", path = "../../../portable/records/trace" }
 fields = { package = "oer-protocols-network-wire", path = "../../network/wire" }
 bridge = { package = "oer-protocols-bridges-ieee80211-ethernet", path = "../../bridges/ieee80211-ethernet" }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
@@ -3544,7 +3571,7 @@ serde = "1"
         [
             "oer-protocols-hil-agent",
             "oer-protocols-network-wire",
-            "oer-portable-trace",
+            "oer-portable-records-trace",
             "postcard-schema"
         ]
         .map(|dependency| (
@@ -3582,7 +3609,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
             "portable/embassy/other",
             "protocols/ieee80211/runtime",
             "soc/espressif/esp32s31/hal",
-            "tools/lab/fixture-helpers",
+            "lab/fixture-helpers",
         ] {
             assert!(
                 !external_crate_allowed(path, role(path).unwrap(), dependency),
@@ -3594,9 +3621,9 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
     // the cipher, the cores, the drivers and the HIL services that carried a
     // software block take the engine's crate instead.
     for path in [
-        "portable/aes-software",
+        "portable/crypto/software/aes",
         "hil/scenarios/aes",
-        "tools/lab/fixture-helpers",
+        "lab/fixture-helpers",
     ] {
         assert!(
             external_crate_allowed(path, role(path).unwrap(), "aes"),
@@ -3610,7 +3637,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         "soc/espressif/esp32s31/drivers/aes",
         "hil/services/aes",
         "hil/probes/esp32s31-case-c-sender",
-        "portable/crypto",
+        "portable/crypto/engine",
     ] {
         assert!(
             !external_crate_allowed(path, role(path).unwrap(), "aes"),
@@ -3621,10 +3648,10 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
     // tools; the security core, a role, a driver and the operations' contract
     // take none of it.
     for path in [
-        "portable/curve-software",
+        "portable/crypto/software/curve",
         "ip/espressif/ecc/model",
         "hil/probes/esp32s31-ecc-facts",
-        "tools/lab/fixture-helpers",
+        "lab/fixture-helpers",
     ] {
         assert!(
             external_crate_allowed(path, role(path).unwrap(), "p256"),
@@ -3639,7 +3666,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         "soc/espressif/esp32s31/drivers/ecc",
         "ip/espressif/ecc/block",
         "hil/probes/esp32s31-timer-facts",
-        "portable/crypto",
+        "portable/crypto/engine",
     ] {
         assert!(
             !external_crate_allowed(path, role(path).unwrap(), "p256"),
@@ -3659,7 +3686,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("protocols/network/testing/model", true),
         ("portable/embassy/net", true),
         ("hil/probes/esp32s31-peer-overdue", true),
-        ("tools/lab/fixture-helpers", true),
+        ("lab/fixture-helpers", true),
     ] {
         assert_eq!(
             external_crate_allowed(path, role(path).unwrap(), "embassy-futures"),
@@ -3786,32 +3813,27 @@ fn the_name_rule_tells_libraries_from_programs_by_their_binary_targets() {
             &[],
         ),
         member(
-            "tools/image/build",
-            "oer-tools-image-build",
+            "build/image/build",
+            "oer-build-image-build",
             Built::Library,
             &[],
         ),
+        member("tools/fw", "oer-tools-fw", Built::Executable, &[]),
         member(
-            "tools/image/cli",
-            "oer-tools-image-cli",
-            Built::Executable,
-            &[],
-        ),
-        member(
-            "tools/image/bundle",
+            "build/image/bundle",
             "oer-tool-image-bundle",
             Built::Library,
             &[],
         ),
-        member("tools/pins", "oer-pins", Built::Executable, &[]),
+        member("build/pins", "oer-pins", Built::Executable, &[]),
     ];
     assert_eq!(
         name_violations(&members),
         [
             "protocols/ieee80211/core/roles/sta: named oer-sta, expected oer-protocols-ieee80211-core-roles-sta",
             "examples/example: named oer-apps-example, expected oer-examples-example",
-            "tools/image/bundle: named oer-tool-image-bundle, expected oer-tools-image-bundle",
-            "tools/pins: named oer-pins, expected oer-tools-pins",
+            "build/image/bundle: named oer-tool-image-bundle, expected oer-build-image-bundle",
+            "build/pins: named oer-pins, expected oer-build-pins",
         ]
     );
 }
@@ -3959,7 +3981,7 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
         member("analysis/elf", &[]),
         member("hil/scenarios/aes", &["analysis/elf"]),
         member("soc/espressif/esp32s31/hal", &["tools/test/journal", tool]),
-        member("portable/time", &["analysis/elf"]),
+        member("portable/values/time", &["analysis/elf"]),
         member("tools/test/journal", &["analysis/elf"]),
         member("examples/example", &["hil/scenarios/aes"]),
     ];
@@ -3968,7 +3990,7 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
         BTreeSet::from(
             [
                 ("soc/espressif/esp32s31/hal", tool),
-                ("portable/time", "analysis/elf"),
+                ("portable/values/time", "analysis/elf"),
                 ("tools/test/journal", "analysis/elf"),
                 ("examples/example", "hil/scenarios/aes"),
             ]
@@ -3981,9 +4003,10 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
 /// chip or is part of an image's sources. `portable/` libraries are outside:
 /// a tool may build on them.
 fn compiled_for_a_product(path: &str) -> bool {
-    ["soc/", "protocols/", "hil/", "examples/"]
+    (["soc/", "protocols/", "hil/", "examples/"]
         .iter()
         .any(|root| path.starts_with(root))
+        && !on_the_developers_machine(path))
         || path == "oer"
         || path.starts_with("oer/")
 }
@@ -4043,14 +4066,14 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
         member(
             "soc/espressif/esp32s31/platform/layout",
             &["soc/espressif/family/platform/layout"],
-            &["tools/chip/render"],
+            &["build/chip/render"],
         ),
-        member("tools/chip/render", &["tools/chip/facts"], &[]),
-        member("tools/chip/facts", &["portable/riscv-isa"], &[]),
-        member("portable/riscv-isa", &[], &[]),
+        member("build/chip/render", &["build/chip/facts"], &[]),
+        member("build/chip/facts", &["portable/values/riscv-isa"], &[]),
+        member("portable/values/riscv-isa", &[], &[]),
         // A tool that reaches a product's code: every recipe on it does.
         member(
-            "tools/link/script",
+            "build/link/script",
             &["soc/espressif/family/platform/layout"],
             &[],
         ),
@@ -4060,7 +4083,7 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
             &[],
         ),
         member("portable/memory/placement", &[], &[]),
-        member("hil/probes/rx-ring", &[], &["tools/link/script"]),
+        member("hil/probes/rx-ring", &[], &["build/link/script"]),
         // A recipe on a product crate directly, and on the entry.
         member(
             "soc/espressif/esp32s31/hal",
@@ -4070,7 +4093,7 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
         member("examples/blink", &[], &["oer"]),
         member("oer", &["portable/memory/placement"], &[]),
         // A tool's own recipe is a recipe too.
-        member("tools/image/build", &[], &["hil/probes/rx-ring"]),
+        member("build/image/build", &[], &["hil/probes/rx-ring"]),
     ];
     assert_eq!(
         recipes_compiling_a_product(&members),
@@ -4086,18 +4109,26 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
                     "soc/espressif/family/platform/layout"
                 ),
                 ("examples/blink", "oer"),
-                ("tools/image/build", "hil/probes/rx-ring"),
+                ("build/image/build", "hil/probes/rx-ring"),
             ]
             .map(|(from, to)| (from.to_owned(), to.to_owned()))
         )
     );
 }
 
-/// Whether `path` lies in a root of the developer's machine alone.
+/// Whether `path` lies in a root of the developer's machine alone, or in the
+/// host's half of the checks on hardware.
 fn on_the_developers_machine(path: &str) -> bool {
-    ["tools/", "analysis/", "board/"]
-        .iter()
-        .any(|root| path.starts_with(root))
+    [
+        "tools/",
+        "build/",
+        "analysis/",
+        "board/",
+        "lab/",
+        "hil/host/",
+    ]
+    .iter()
+    .any(|root| path.starts_with(root))
 }
 
 /// Whether a package under `analysis/` may depend on the workspace package at
@@ -4156,7 +4187,7 @@ fn the_analyzer_takes_only_the_analyzer_and_portable() {
 fn the_analyzer_rule_refuses_every_edge_but_its_own() {
     let paths: BTreeMap<String, String> = [
         ("oer-analysis-elf", "analysis/elf"),
-        ("oer-portable-time", "portable/time"),
+        ("oer-portable-values-time", "portable/values/time"),
         ("oer-tools-os-durable", "tools/os/durable"),
         ("oer-tools-test-journal", "tools/test/journal"),
         ("oer-tools-test-layers", "tools/test/layers"),
@@ -4164,10 +4195,10 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
             "oer-soc-espressif-esp32s31-hal",
             "soc/espressif/esp32s31/hal",
         ),
-        ("oer-tools-chip-facts", "tools/chip/facts"),
-        ("oer-tools-pins-artifacts", "tools/pins/artifacts"),
+        ("oer-build-chip-facts", "build/chip/facts"),
+        ("oer-build-pins-artifacts", "build/pins/artifacts"),
         ("oer-tools-vendor-run", "tools/vendor/run"),
-        ("oer-tools-chip-profile", "tools/chip/profile"),
+        ("oer-build-chip-profile", "build/chip/profile"),
     ]
     .into_iter()
     .map(|(name, path)| (name.to_owned(), path.to_owned()))
@@ -4189,15 +4220,15 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
             &paths,
         )
     };
-    let own = ["oer-analysis-elf", "oer-portable-time", "clap"];
+    let own = ["oer-analysis-elf", "oer-portable-values-time", "clap"];
     for table in ["dependencies", "build-dependencies", "dev-dependencies"] {
         assert!(of("analysis/riscv-execute", manifest(table, &own)).is_empty());
         for refused in [
             "oer-soc-espressif-esp32s31-hal",
-            "oer-tools-chip-facts",
-            "oer-tools-pins-artifacts",
+            "oer-build-chip-facts",
+            "oer-build-pins-artifacts",
             "oer-tools-vendor-run",
-            "oer-tools-chip-profile",
+            "oer-build-chip-profile",
             "oer-tools-test-layers",
             "oer-tools-os-durable",
             "oer-tools-test-journal",
@@ -4212,7 +4243,7 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
         assert_eq!(
             of(
                 "analysis/cli",
-                manifest(table, &["oer-tools-pins-artifacts", "oer-tools-chip-facts"])
+                manifest(table, &["oer-build-pins-artifacts", "oer-build-chip-facts"])
             )
             .len(),
             2,
@@ -4233,10 +4264,12 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
 /// `path`: anything of the host's but the laboratory.
 fn board_may_take(path: &str) -> bool {
     path.starts_with("portable/")
-        || (on_the_developers_machine(path) && !path.starts_with("tools/lab/"))
+        || (on_the_developers_machine(path)
+            && !path.starts_with("lab/")
+            && !path.starts_with("hil/host/"))
 }
 
-/// Who has a board and no laboratory needs nothing of `tools/lab/`: no package
+/// Who has a board and no laboratory needs nothing of `lab/`: no package
 /// of `board/` takes it, by any edge.
 #[test]
 fn a_board_needs_no_laboratory() {
@@ -4250,10 +4283,198 @@ fn a_board_needs_no_laboratory() {
         &workspace_package_paths(),
     );
     assert!(found.is_empty(), "{found:?}");
-    assert!(board_may_take("tools/image/bundle") && board_may_take("board/identity"));
-    for refused in ["tools/lab/model", "soc/espressif/esp32s31/hal", "oer"] {
+    assert!(board_may_take("build/image/bundle") && board_may_take("board/identity"));
+    for refused in [
+        "lab/model",
+        "hil/host/link",
+        "soc/espressif/esp32s31/hal",
+        "oer",
+    ] {
         assert!(!board_may_take(refused), "{refused}");
     }
+}
+
+/// Whether a package under `build/` may depend on the workspace package at
+/// `path`: what an image is made with stands on the analyzer, `portable/` and
+/// the two domains under all host code. What only its tests take lies in
+/// `tools/test/`.
+fn build_may_take(path: &str) -> bool {
+    [
+        "build/",
+        "analysis/",
+        "portable/",
+        "tools/os/",
+        "tools/repository/",
+        "tools/test/",
+    ]
+    .iter()
+    .any(|root| path.starts_with(root))
+}
+
+/// The edges from `build/` into a chip's code. The staged format's checksum,
+/// which the image is packed with and the chip checks, goes when `tasks/709`
+/// changes the format; the other two are tests that hold what the tool renders
+/// against what the chip's code has.
+const BUILD_ON_A_CHIP: [&str; 3] = [
+    "build/chip/profile [dev-dependencies]: oer-soc-espressif-esp32s31-platform-layout (soc/espressif/esp32s31/platform/layout)",
+    "build/chip/profile [dev-dependencies]: oer-soc-espressif-family-platform-layout (soc/espressif/family/platform/layout)",
+    "build/image/build [dependencies]: oer-soc-espressif-family-platform-layout (soc/espressif/family/platform/layout)",
+];
+
+/// How an image comes of facts and code needs no board, no laboratory and no
+/// comparison with a vendor.
+#[test]
+fn what_an_image_is_made_with_stands_below_every_program() {
+    let root = root();
+    let workspace = read_toml(&root.join("Cargo.toml"));
+    let found = root_breaches(
+        "build/",
+        build_may_take,
+        &packages(&root),
+        &workspace["workspace"],
+        &workspace_package_paths(),
+    );
+    assert_eq!(found, BUILD_ON_A_CHIP.map(str::to_owned).into());
+    for refused in [
+        "board/device",
+        "lab/model",
+        "hil/host/link",
+        "tools/fw",
+        "tools/vendor/run",
+        "soc/espressif/esp32s31/hal",
+    ] {
+        assert!(!build_may_take(refused), "{refused}");
+    }
+}
+
+/// The group of `portable/` that holds the package at `path`.
+fn portable_group(path: &str) -> Option<&str> {
+    path.strip_prefix("portable/")?.split('/').next()
+}
+
+/// Whether a package of `portable/` at `from` may stand on the one at `to`:
+/// on what data is said in, and on its own group; the adapter on any.
+fn group_may_take(from: &str, to: &str) -> bool {
+    let group = portable_group(to);
+    group.is_none()
+        || group == Some("values")
+        || group == portable_group(from)
+        || portable_group(from) == Some("embassy")
+}
+
+/// Each group of `portable/` stands on `values/` and on itself.
+#[test]
+fn a_group_of_portable_stands_on_values_and_itself() {
+    let found = forbidden_edges(&with_build_edges(workspace_members()), |from, to| {
+        from.path.starts_with("portable/") && !group_may_take(&from.path, &to.path)
+    });
+    assert!(found.is_empty(), "{found:?}");
+    for (from, to, may) in [
+        ("portable/ports/clock", "portable/values/time", true),
+        ("portable/memory/hand-over", "portable/memory/waker", true),
+        ("portable/values/time", "portable/ports/clock", false),
+        ("portable/records/trace", "portable/machine/mmio", false),
+        ("portable/embassy/time", "portable/ports/clock", true),
+    ] {
+        assert_eq!(group_may_take(from, to), may, "{from} -> {to}");
+    }
+}
+
+/// `portable/` holds its groups and, until step 17, the one adapter.
+#[test]
+fn a_library_of_portable_lies_in_a_group() {
+    let outside = packages(&root())
+        .into_keys()
+        .filter(|path| portable_group(path).is_some_and(|group| !PORTABLE_GROUPS.contains(&group)))
+        .collect::<Vec<_>>();
+    assert_eq!(outside, ["portable/embassy/time"]);
+}
+
+/// What a recipe may not reach: what fetches from a network, reads a vendor's
+/// file or starts a program.
+fn no_recipe_reaches(path: &str) -> bool {
+    path.starts_with("build/pins/") || path == "build/image/esp-idf" || path == "tools/os/process"
+}
+
+/// The recipes of `members` against their rule: a recipe of a package that is
+/// no host code names packages of `build/` alone, and none reaches what
+/// [`no_recipe_reaches`] names.
+fn recipe_breaches(members: &[Member]) -> BTreeSet<Edge> {
+    let by_name = members
+        .iter()
+        .map(|member| (member.name.as_str(), member))
+        .collect::<BTreeMap<_, _>>();
+    let mut found = BTreeSet::new();
+    for recipe in members
+        .iter()
+        .filter(|member| !on_the_developers_machine(&member.path))
+    {
+        let mut next = recipe
+            .build_dependencies
+            .iter()
+            .filter_map(|name| by_name.get(name.as_str()))
+            .collect::<Vec<_>>();
+        for named in &next {
+            if !named.path.starts_with("build/") {
+                found.insert((recipe.path.clone(), named.path.clone()));
+            }
+        }
+        let mut seen = BTreeSet::new();
+        while let Some(member) = next.pop() {
+            if !seen.insert(member.path.as_str()) {
+                continue;
+            }
+            if no_recipe_reaches(&member.path) {
+                found.insert((recipe.path.clone(), member.path.clone()));
+            }
+            next.extend(
+                member
+                    .dependencies
+                    .iter()
+                    .filter_map(|name| by_name.get(name.as_str())),
+            );
+        }
+    }
+    found
+}
+
+#[test]
+fn a_recipe_names_what_an_image_is_made_with_and_opens_nothing_outside() {
+    let found = recipe_breaches(&workspace_members());
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn the_recipe_rule_refuses_another_root_and_a_pin_behind_a_render() {
+    let with = |path: &str, dependencies: &[&str], build: &[&str]| Member {
+        build_dependencies: build.iter().map(|name| (*name).to_owned()).collect(),
+        ..member(path, path, Built::Library, dependencies)
+    };
+    let members = [
+        with("soc/a", &[], &["build/chip/render"]),
+        with("soc/b", &[], &["tools/vendor/run", "cc"]),
+        with("ip/c", &[], &["build/registers/shape"]),
+        with("tools/fw", &[], &["tools/vendor/run"]),
+        with("build/chip/render", &["build/chip/facts"], &[]),
+        with("build/chip/facts", &["tools/os/durable"], &[]),
+        with("build/registers/shape", &["build/registers/model"], &[]),
+        with("build/registers/model", &["build/pins/artifacts"], &[]),
+        with("build/pins/artifacts", &["tools/os/process"], &[]),
+        with("tools/os/process", &[], &[]),
+        with("tools/os/durable", &[], &[]),
+        with("tools/vendor/run", &[], &[]),
+    ];
+    assert_eq!(
+        recipe_breaches(&members),
+        BTreeSet::from(
+            [
+                ("soc/b", "tools/vendor/run"),
+                ("ip/c", "build/pins/artifacts"),
+                ("ip/c", "tools/os/process"),
+            ]
+            .map(|(from, to)| (from.to_owned(), to.to_owned()))
+        )
+    );
 }
 
 #[test]
@@ -4324,22 +4545,22 @@ tool = { package = "oer-tool-pins", version = "1" }
             Built::Executable,
             &[],
         ),
-        member("tools/pins", "oer-tool-pins", Built::Executable, &[]),
+        member("build/pins", "oer-tool-pins", Built::Executable, &[]),
         member(
-            "tools/image/build",
-            "oer-tools-image-build",
+            "build/image/build",
+            "oer-build-image-build",
             Built::Library,
             &[],
         ),
         member(
-            "tools/image/checks",
-            "oer-tools-image-checks",
+            "build/image/checks",
+            "oer-build-image-checks",
             Built::Library,
-            &["oer-tool-pins", "oer-tools-image-build"],
+            &["oer-tool-pins", "oer-build-image-build"],
         ),
         member(
-            "portable/time",
-            "oer-portable-time",
+            "portable/values/time",
+            "oer-portable-values-time",
             Built::Library,
             &[
                 "oer-protocols-ieee80211-wire",
@@ -4361,7 +4582,7 @@ tool = { package = "oer-tool-pins", version = "1" }
                 "soc/espressif/family/platform/executor",
                 "hil/probes/esp32s31-peer-overdue"
             ),
-            edge("tools/image/checks", "tools/pins"),
+            edge("build/image/checks", "build/pins"),
         ])
     );
     assert_eq!(
@@ -4374,8 +4595,8 @@ tool = { package = "oer-tool-pins", version = "1" }
     assert_eq!(
         forbidden_edges(&members, portable_reaches_a_protocol_or_a_chip),
         BTreeSet::from([
-            edge("portable/time", "protocols/ieee80211/wire"),
-            edge("portable/time", "soc/espressif/esp32s31/hal"),
+            edge("portable/values/time", "protocols/ieee80211/wire"),
+            edge("portable/values/time", "soc/espressif/esp32s31/hal"),
         ])
     );
 }
@@ -4387,7 +4608,7 @@ fn the_family_rule_sees_build_dependencies_and_ignores_dev_dependencies() {
 [dependencies]
 port = { package = "oer-soc-espressif-family-platform-port", version = "1" }
 [build-dependencies]
-facts = { package = "oer-tools-chip-facts", version = "1" }
+facts = { package = "oer-build-chip-facts", version = "1" }
 [target.'cfg(unix)'.build-dependencies]
 layout = { package = "oer-soc-espressif-esp32s31-platform-layout", version = "1", optional = true }
 [dev-dependencies]
@@ -4414,8 +4635,8 @@ hal = { package = "oer-soc-espressif-esp32s31-hal", version = "1" }
             &[],
         ),
         member(
-            "tools/chip/facts",
-            "oer-tools-chip-facts",
+            "build/chip/facts",
+            "oer-build-chip-facts",
             Built::Library,
             &[],
         ),
@@ -4560,9 +4781,9 @@ fn feature_enables_test_support(entry: &str) -> bool {
 ///   `test-support` is enabled only by a dev-dependency or by the package's
 ///   own `test-support` feature, and `default` does not contain it, so no
 ///   image or library build of a product package reaches test support. A
-///   host tool (`tools/registers/model-rendered`'s build-dependency is the
+///   host tool (`build/registers/model-rendered`'s build-dependency is the
 ///   one today) and a test-support package (`tools/test/journal` takes
-///   `portable/mmio`'s) are built for the host alone.
+///   `portable/machine/mmio`'s) are built for the host alone.
 fn test_support_breaches(
     path: &str,
     manifest: &toml::Value,
@@ -4594,7 +4815,13 @@ fn test_support_breaches(
             Some(Role::TestSupport | Role::ChipModels | Role::BlockModel | Role::UnitModel)
         ) || matches!(
             role(path),
-            Some(Role::Tool | Role::ChipModels | Role::BlockModel | Role::UnitModel)
+            Some(
+                Role::Tool
+                    | Role::TestSupport
+                    | Role::ChipModels
+                    | Role::BlockModel
+                    | Role::UnitModel
+            )
         ) {
             continue;
         }
@@ -4713,7 +4940,7 @@ fn only_the_hal_takes_test_support() {
     assert!(role_allows(
         Role::TestSupport,
         Role::HardwareAccess,
-        "portable/mmio"
+        "portable/machine/mmio"
     ));
     assert!(!role_allows(
         Role::TestSupport,
@@ -4835,7 +5062,7 @@ below = { path = "b", features = ["test-support"] }
 "#;
     assert!(
         breaches(
-            "tools/image/x",
+            "build/image/x",
             r#"
 [build-dependencies]
 below = { path = "b", features = ["test-support"] }
@@ -4849,8 +5076,8 @@ below = { path = "b", features = ["test-support"] }
         ["soc/espressif/esp32s31/hal: below is taken with test-support"]
     );
     assert_eq!(
-        breaches("portable/mmio", takes),
-        ["portable/mmio: below is taken with test-support"]
+        breaches("portable/machine/mmio", takes),
+        ["portable/machine/mmio: below is taken with test-support"]
     );
 }
 
@@ -4893,7 +5120,7 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
     assert_role_cases(
         Role::Pac,
         &[
-            (Role::HardwareAccess, "portable/mmio", true),
+            (Role::HardwareAccess, "portable/machine/mmio", true),
             (Role::Facts, "soc/espressif/esp32s31/knowledge", true),
             (
                 Role::HardwareDriver,
@@ -4906,7 +5133,7 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
     assert_role_cases(
         Role::PlatformContract,
         &[
-            (Role::HardwareAccess, "portable/riscv", true),
+            (Role::HardwareAccess, "portable/machine/riscv", true),
             (
                 Role::PlatformContract,
                 "soc/espressif/family/platform/layout",
@@ -4984,7 +5211,7 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
             false,
         ),
         (Role::Pac, "soc/espressif/esp32s31/pac", false),
-        (Role::HardwareAccess, "portable/mmio", false),
+        (Role::HardwareAccess, "portable/machine/mmio", false),
         (
             Role::Platform,
             "soc/espressif/family/platform/runtime",
@@ -5112,7 +5339,7 @@ fn an_observation_contract_names_values_and_no_owner() {
     assert_role_cases(
         Role::ObservationContract,
         &[
-            (Role::Portable, "portable/trace", true),
+            (Role::Portable, "portable/records/trace", true),
             (PROTOCOL_WIRE, "protocols/ieee80211/wire", true),
             (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", false),
             (PROTOCOL_RUNTIME, "protocols/ieee80211/runtime", false),
@@ -5146,14 +5373,14 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
         Role::HilAgent,
         &[
             (Role::HilProtocol, "protocols/hil/protocol", true),
-            (Role::Portable, "portable/diagnostics", true),
+            (Role::Portable, "portable/records/diagnostics", true),
             (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
             (
                 Role::ChipAdapter,
                 "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
                 false,
             ),
-            (Role::HardwareAccess, "portable/mmio", false),
+            (Role::HardwareAccess, "portable/machine/mmio", false),
         ],
     );
     assert_role_cases(
@@ -5171,8 +5398,8 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
                 "soc/espressif/family/platform/runtime",
                 true,
             ),
-            (Role::HardwareAccess, "portable/riscv", true),
-            (Role::HardwareAccess, "portable/mmio", false),
+            (Role::HardwareAccess, "portable/machine/riscv", true),
+            (Role::HardwareAccess, "portable/machine/mmio", false),
             (Role::HilBinding, "hil/services/example", false),
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
         ],
@@ -5183,8 +5410,8 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
             (Role::HilAgent, "protocols/hil/agent", true),
             (PROTOCOL_RUNTIME, "protocols/ieee80211/runtime", true),
             (Role::Portable, "portable/memory/placement", true),
-            (Role::Portable, "portable/time", true),
-            (Role::Portable, "portable/clock", false),
+            (Role::Portable, "portable/values/time", true),
+            (Role::Portable, "portable/ports/clock", false),
             (Role::EmbassyAdapter, "portable/embassy/time", false),
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
             (
@@ -6392,7 +6619,7 @@ const TRAIT_OBJECTS: &[(&str, usize, &str)] = &[];
 #[test]
 fn the_trait_object_scan_takes_library_packages_and_skips_tests_and_tools() {
     for library in [
-        "portable/time",
+        "portable/values/time",
         "protocols/network/core",
         "soc/espressif/esp32s31/hal",
         "oer",
@@ -6403,7 +6630,7 @@ fn the_trait_object_scan_takes_library_packages_and_skips_tests_and_tools() {
         assert!(reaches_images(library), "{library}");
     }
     for other in [
-        "tools/image/build",
+        "build/image/build",
         "hil/scenarios/example",
         "hil/probes/esp32s31-rx-ring",
         "examples/example",
@@ -6803,15 +7030,15 @@ fn a_product_edge_to_a_testing_package_is_found_and_one_between_them_is_not() {
 }
 
 /// Every network package and the workspace packages it may take, normal or
-/// build: the codec stands on `oer-portable-wire` and the IEEE 802 wire alone
+/// build: the codec stands on `oer-portable-values-wire` and the IEEE 802 wire alone
 /// and the contract on the two.
 const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
     (
         "protocols/network/wire",
         &[
-            "oer-portable-bounded",
-            "oer-portable-time",
-            "oer-portable-wire",
+            "oer-portable-values-bounded",
+            "oer-portable-values-time",
+            "oer-portable-values-wire",
             "oer-protocols-ieee802-wire",
         ],
     ),
@@ -6822,10 +7049,10 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
     (
         "protocols/network/core",
         &[
-            "oer-portable-bounded",
-            "oer-portable-events",
-            "oer-portable-time",
-            "oer-portable-wire",
+            "oer-portable-values-bounded",
+            "oer-portable-records-events",
+            "oer-portable-values-time",
+            "oer-portable-values-wire",
             "oer-protocols-ieee802-wire",
             "oer-protocols-network-port",
             "oer-protocols-network-wire",
@@ -6834,11 +7061,11 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
     (
         "protocols/network/runtime",
         &[
-            "oer-portable-bounded",
-            "oer-portable-clock",
-            "oer-portable-events",
-            "oer-portable-hand-over",
-            "oer-portable-time",
+            "oer-portable-values-bounded",
+            "oer-portable-ports-clock",
+            "oer-portable-records-events",
+            "oer-portable-memory-hand-over",
+            "oer-portable-values-time",
             "oer-protocols-network-core",
             "oer-protocols-network-port",
             "oer-protocols-network-wire",
@@ -6847,8 +7074,8 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
     (
         "protocols/network/testing/model",
         &[
-            "oer-portable-clock",
-            "oer-portable-time",
+            "oer-portable-ports-clock",
+            "oer-portable-values-time",
             "oer-protocols-ieee80211-core-upper-mac",
             "oer-protocols-ieee80211-runtime",
             "oer-protocols-ieee802-wire",
@@ -6921,7 +7148,7 @@ fn an_unlisted_network_package_and_a_contract_on_another_protocol_are_found() {
         "protocols/network/wire",
         "oer-protocols-network-wire",
         Built::Library,
-        &["oer-portable-wire"],
+        &["oer-portable-values-wire"],
     );
     let stack = member(
         "protocols/network/stack",
@@ -6933,7 +7160,7 @@ fn an_unlisted_network_package_and_a_contract_on_another_protocol_are_found() {
         "oer-protocols-network-wire",
         "oer-protocols-network-port",
         "oer-protocols-ieee80211-wire",
-        "oer-portable-wire",
+        "oer-portable-values-wire",
     ]
     .map(str::to_owned)
     .into();
@@ -7313,7 +7540,7 @@ fn compatibility_attribute(attribute: &TokenStream) -> Option<String> {
 }
 
 /// S8b: the protocol packages, the wire crates among them: the one place a
-/// frame's bytes are reached by hand is `oer-portable-wire`, outside them.
+/// frame's bytes are reached by hand is `oer-portable-values-wire`, outside them.
 fn protocol_code(path: &str) -> bool {
     path.starts_with("protocols/")
         && !path.split('/').any(|part| part == "testing")
@@ -7390,7 +7617,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
         BY_CONTROLLER,
     ),
     ("protocols/network/core/src/owner.rs", BY_PUMP),
-    ("portable/hand-over/src/waking", CORRECT),
+    ("portable/memory/hand-over/src/waking", CORRECT),
     (
         "soc/espressif/esp32s31/hal/src/radio/ieee80211/dma/receive",
         BY_RECEIVE,
@@ -7468,12 +7695,12 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("protocols/ieee80211/testing", BY_CONFORMANCE),
     ("hil/probes/", BY_PROBE),
     ("portable/memory", BY_TRANSMIT),
-    ("portable/time", BY_PUMP),
-    ("portable/riscv", BY_UNOWNED_ROWS),
-    ("portable/diagnostics", BY_UNOWNED_ROWS),
-    ("portable/trace", BY_UNOWNED_ROWS),
-    ("portable/wire", BY_UNOWNED_ROWS),
-    ("portable/waker", BY_UNOWNED_ROWS),
+    ("portable/values/time", BY_PUMP),
+    ("portable/machine/riscv", BY_UNOWNED_ROWS),
+    ("portable/records/diagnostics", BY_UNOWNED_ROWS),
+    ("portable/records/trace", BY_UNOWNED_ROWS),
+    ("portable/values/wire", BY_UNOWNED_ROWS),
+    ("portable/memory/waker", BY_UNOWNED_ROWS),
     ("protocols/radio/regulatory", BY_UNOWNED_ROWS),
     ("protocols/ieee80211/wire/", BY_FINAL_CRATES),
     ("protocols/ieee80211/core/upper-mac/", BY_FINAL_CRATES),
@@ -7487,7 +7714,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
         "soc/espressif/family/radio/ieee80211/policy/",
         BY_FINAL_CRATES,
     ),
-    ("tools/chip/facts/", BY_FINAL_CRATES),
+    ("build/chip/facts/", BY_FINAL_CRATES),
 ];
 
 /// The step that removes a list's entry in `file`.
@@ -7744,7 +7971,7 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "correct: a guard held to the end of its scope: it clears the borrow flag",
     ),
     (
-        "portable/riscv/src/instructions.rs::_restore",
+        "portable/machine/riscv/src/instructions.rs::_restore",
         1,
         "correct: a guard held to the end of its scope: it restores the interrupt enable",
     ),
@@ -7888,7 +8115,7 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
 /// S8b: byte conversions and indexing of bytes by name in the protocol
 /// packages, the `wire` crates among them, by file with their count: an
 /// air format reaches its bytes by hand only through these, and only
-/// `oer-portable-wire` may. It misses an index
+/// `oer-portable-values-wire` may. It misses an index
 /// of a slice of bytes named otherwise. The list only shrinks.
 const RAW_BYTES: &[(&str, usize, &str)] = &[
     (
@@ -9932,13 +10159,13 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_EXCEPTION_PATH,
     ),
     (
-        "portable/bounded/src/copy.rs",
+        "portable/values/bounded/src/copy.rs",
         "clippy::disallowed_methods",
         1,
         "the one home of the block copy: both slices are cut to one length",
     ),
     (
-        "portable/bounded/src/lib.rs",
+        "portable/values/bounded/src/lib.rs",
         "clippy::indexing_slicing",
         2,
         "the one home of a table's read by its index: reduced below the table's length",
@@ -10106,7 +10333,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "kept binding: removed by step 17",
     ),
     (
-        "tools/chip/render/src/link.rs",
+        "build/chip/render/src/link.rs",
         "clippy::print_stdout",
         1,
         "the directives it prints are the build script's output to Cargo",
@@ -10478,67 +10705,67 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "a message: the image builds its answer once and publishes it",
     ),
     (
-        "portable/crypto/src/conformance.rs",
+        "portable/crypto/engine/src/conformance.rs",
         "clippy::disallowed_macros",
         1,
         "unknown, to read",
     ),
     (
-        "portable/crypto/src/conformance.rs",
+        "portable/crypto/engine/src/conformance.rs",
         "clippy::expect_used",
         1,
         "unknown, to read",
     ),
     (
-        "portable/crypto/src/conformance.rs",
+        "portable/crypto/engine/src/conformance.rs",
         "clippy::indexing_slicing",
         1,
         "unknown, to read",
     ),
     (
-        "portable/crypto/src/conformance.rs",
+        "portable/crypto/engine/src/conformance.rs",
         "clippy::panic",
         1,
         "unknown, to read",
     ),
     (
-        "portable/crypto/src/conformance.rs",
+        "portable/crypto/engine/src/conformance.rs",
         "clippy::unwrap_used",
         1,
         "unknown, to read",
     ),
     (
-        "portable/diagnostics/src/lib.rs",
+        "portable/records/diagnostics/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "portable/diagnostics/src/lib.rs",
+        "portable/records/diagnostics/src/lib.rs",
         "clippy::cast_possible_wrap",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "portable/diagnostics/src/lib.rs",
+        "portable/records/diagnostics/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "portable/diagnostics/src/lib.rs",
+        "portable/records/diagnostics/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "portable/hand-over/src/latch.rs",
+        "portable/memory/hand-over/src/latch.rs",
         "clippy::disallowed_methods",
         1,
         "the latch is the one home of a set's word outside its crate",
     ),
     (
-        "portable/hand-over/src/queue.rs",
+        "portable/memory/hand-over/src/queue.rs",
         "unsafe_code",
         6,
         "a cursor-visible slot holds one published affine value / bounded SPSC cursor ownership serializes every value slot / queue drop releases every still-published affine value / the producer's Release cursor published this slot's value / the single consumer owns this published SPSC slot / the sole producer's permit retains its proven vacant cell",
@@ -10622,7 +10849,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "Acquire observed the immutable initialized payload / READY ends every write of the cell / exclusive reset owns the initialized retained value / one immutable value follows Release publication / the winning writer owns the unpublished cell",
     ),
     (
-        "portable/hand-over/src/request_slot.rs",
+        "portable/memory/hand-over/src/request_slot.rs",
         "unsafe_code",
         8,
         "ANSWERED follows an initialized request / ANSWERED grants the unique client the completed exchange / POSTED follows an initialized request / WORKING grants the server exclusive in-place access / the IDLE slot's token holder owns the request place / the slot's state protocol gives each payload place one accessor at a time / the state protocol grants exclusive access to the request's place / the state protocol says the request is initialized",
@@ -10640,7 +10867,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "reading retained memory as a value needs the any-bits promise",
     ),
     (
-        "portable/mmio/src/volatile.rs",
+        "portable/machine/mmio/src/volatile.rs",
         "unsafe_code",
         2,
         "a volatile load of a shared borrow / a volatile store through an exclusive borrow",
@@ -10670,61 +10897,61 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "a ready cell owns its value / the cell hands its value to one claimant / the first claimant receives the only reference / the value is read only after its publication / the value is shared only once written / the winning exchange is the only writer",
     ),
     (
-        "portable/mmio/src/lib.rs",
+        "portable/machine/mmio/src/lib.rs",
         "clippy::type_complexity",
         1,
         "the refusal returns both parts unchanged",
     ),
     (
-        "portable/mmio/src/lib.rs",
+        "portable/machine/mmio/src/lib.rs",
         "non_snake_case",
         1,
         "one binding per part type",
     ),
     (
-        "portable/mmio/src/lib.rs",
+        "portable/machine/mmio/src/lib.rs",
         "unsafe_code",
         3,
         "the caller promises exclusive registers / the two volatile operations on checked register bytes / the two volatile operations on checked register words",
     ),
     (
-        "portable/riscv/src/hart.rs",
+        "portable/machine/riscv/src/hart.rs",
         "unsafe_code",
         1,
         "the promise of code that runs on its hart by construction",
     ),
     (
-        "portable/riscv/src/lib.rs",
+        "portable/machine/riscv/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "portable/riscv/src/lib.rs",
+        "portable/machine/riscv/src/lib.rs",
         "unsafe_code",
         4,
         "an ordering instruction / architectural CSR and wait instructions",
     ),
     (
-        "portable/settle/src/lib.rs",
+        "portable/ports/settle/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "portable/trace/src/lib.rs",
+        "portable/records/trace/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "portable/waker/src/lib.rs",
+        "portable/memory/waker/src/lib.rs",
         "unsafe_code",
         5,
         "the caller holds the cell / the waker is reached only under the state word / the winning exchange holds the waker / the winning fetch holds the waker",
     ),
     (
-        "portable/wire/src/lib.rs",
+        "portable/values/wire/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_UNOWNED_ROWS,
@@ -11480,715 +11707,715 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/cli/src/main.rs",
+        "hil/host/cli/src/main.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/cli/src/main.rs",
+        "hil/host/cli/src/main.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/harness/src/lib.rs",
+        "hil/host/harness/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/harness/src/lib.rs",
+        "hil/host/harness/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/hil/harness/src/lib.rs",
+        "hil/host/harness/src/lib.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/harness/src/lib.rs",
+        "hil/host/harness/src/lib.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/harness/src/lib.rs",
+        "hil/host/harness/src/lib.rs",
         "clippy::use_debug",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/harness/src/lib.rs",
+        "hil/host/harness/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/link/src/lib.rs",
+        "hil/host/link/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/link/src/lib.rs",
+        "hil/host/link/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/hil/link/src/lib.rs",
+        "hil/host/link/src/lib.rs",
         "clippy::use_debug",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/link/src/lib.rs",
+        "hil/host/link/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/link/src/test_support.rs",
+        "hil/host/link/src/test_support.rs",
         "clippy::expect_used",
         1,
         "test support: a test may panic",
     ),
     (
-        "tools/hil/link/src/test_support.rs",
+        "hil/host/link/src/test_support.rs",
         "clippy::indexing_slicing",
         1,
         "test support: a test may panic",
     ),
     (
-        "tools/image/build/src/lib.rs",
+        "build/image/build/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/build/src/lib.rs",
+        "build/image/build/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/image/build/src/lib.rs",
+        "build/image/build/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/image/build/src/lib.rs",
+        "build/image/build/src/lib.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/build/src/lib.rs",
+        "build/image/build/src/lib.rs",
         "clippy::use_debug",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/build/src/lib.rs",
+        "build/image/build/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/checks/src/interrupts/code.rs",
+        "build/image/checks/src/interrupts/code.rs",
         "clippy::too_many_arguments",
         1,
         "unknown, to read",
     ),
     (
-        "tools/image/checks/src/lib.rs",
+        "build/image/checks/src/lib.rs",
         "clippy::allow_attributes",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/checks/src/lib.rs",
+        "build/image/checks/src/lib.rs",
         "clippy::allow_attributes_without_reason",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/checks/src/lib.rs",
+        "build/image/checks/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/checks/src/lib.rs",
+        "build/image/checks/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/checks/src/lib.rs",
+        "build/image/checks/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/checks/src/lib.rs",
+        "build/image/checks/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/image/checks/src/lib.rs",
+        "build/image/checks/src/lib.rs",
         "clippy::expect_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/image/checks/src/lib.rs",
+        "build/image/checks/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/image/checks/src/lib.rs",
+        "build/image/checks/src/lib.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/checks/src/lib.rs",
+        "build/image/checks/src/lib.rs",
         "clippy::string_slice",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/cli/src/main.rs",
+        "tools/fw/src/main.rs",
         "clippy::cast_possible_wrap",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/cli/src/main.rs",
+        "tools/fw/src/main.rs",
         "clippy::cast_sign_loss",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/cli/src/main.rs",
+        "tools/fw/src/main.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/cli/src/main.rs",
+        "tools/fw/src/main.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/cli/src/main.rs",
+        "tools/fw/src/main.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/image/cli/src/main.rs",
+        "tools/fw/src/main.rs",
         "clippy::expect_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/image/cli/src/main.rs",
+        "tools/fw/src/main.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/cli/src/main.rs",
+        "tools/fw/src/main.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/cli/src/main.rs",
+        "tools/fw/src/main.rs",
         "clippy::string_slice",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/cli/src/main.rs",
+        "tools/fw/src/main.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/esp-idf/src/lib.rs",
+        "build/image/esp-idf/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/esp-idf/src/lib.rs",
+        "build/image/esp-idf/src/lib.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/compiler-facts/src/main.rs",
+        "build/image/compiler-facts/src/main.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/image/compiler-facts/src/main.rs",
+        "build/image/compiler-facts/src/main.rs",
         "clippy::expect_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/image/compiler-facts/src/main.rs",
+        "build/image/compiler-facts/src/main.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/stack/src/cha.rs",
+        "build/image/stack/src/cha.rs",
         "clippy::too_many_arguments",
         2,
         "unknown, to read",
     ),
     (
-        "tools/image/stack/src/cha/audit.rs",
+        "build/image/stack/src/cha/audit.rs",
         "clippy::too_many_arguments",
         1,
         "unknown, to read",
     ),
     (
-        "tools/image/stack/src/dwarf.rs",
+        "build/image/stack/src/dwarf.rs",
         "clippy::too_many_arguments",
         2,
         "unknown, to read",
     ),
     (
-        "tools/image/stack/src/dwarf/locations.rs",
+        "build/image/stack/src/dwarf/locations.rs",
         "clippy::too_many_arguments",
         2,
         "unknown, to read",
     ),
     (
-        "tools/image/stack/src/lib.rs",
+        "build/image/stack/src/lib.rs",
         "clippy::allow_attributes",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/stack/src/lib.rs",
+        "build/image/stack/src/lib.rs",
         "clippy::allow_attributes_without_reason",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/stack/src/lib.rs",
+        "build/image/stack/src/lib.rs",
         "clippy::cast_lossless",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/stack/src/lib.rs",
+        "build/image/stack/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/stack/src/lib.rs",
+        "build/image/stack/src/lib.rs",
         "clippy::cast_possible_wrap",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/stack/src/lib.rs",
+        "build/image/stack/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/stack/src/lib.rs",
+        "build/image/stack/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/stack/src/lib.rs",
+        "build/image/stack/src/lib.rs",
         "clippy::match_wildcard_for_single_variants",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/stack/src/lib.rs",
+        "build/image/stack/src/lib.rs",
         "clippy::too_many_arguments",
         2,
         "unknown, to read",
     ),
     (
-        "tools/image/stack/src/lib.rs",
+        "build/image/stack/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/image/stack/src/lib.rs",
+        "build/image/stack/src/lib.rs",
         "clippy::expect_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/image/stack/src/lib.rs",
+        "build/image/stack/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/image/stack/src/lib.rs",
+        "build/image/stack/src/lib.rs",
         "clippy::unwrap_in_result",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/stack/src/lib.rs",
+        "build/image/stack/src/lib.rs",
         "clippy::unwrap_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/image/stack/src/lib.rs",
+        "build/image/stack/src/lib.rs",
         "clippy::use_debug",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/image/stack/src/lib.rs",
+        "build/image/stack/src/lib.rs",
         "clippy::wildcard_imports",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/arbiter/src/lib.rs",
+        "lab/arbiter/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/arbiter/src/lib.rs",
+        "lab/arbiter/src/lib.rs",
         "clippy::cast_possible_wrap",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/arbiter/src/lib.rs",
+        "lab/arbiter/src/lib.rs",
         "clippy::cast_precision_loss",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/arbiter/src/lib.rs",
+        "lab/arbiter/src/lib.rs",
         "clippy::float_arithmetic",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/arbiter/src/lib.rs",
+        "lab/arbiter/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/arbiter/src/lib.rs",
+        "lab/arbiter/src/lib.rs",
         "clippy::trivially_copy_pass_by_ref",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/board/src/lib.rs",
+        "lab/board/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/board/src/lib.rs",
+        "lab/board/src/lib.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::unreachable",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::use_debug",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/client/src/lib.rs",
+        "lab/client/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/client/src/lib.rs",
+        "lab/client/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/client/src/lib.rs",
+        "lab/client/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "clippy::expect_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-net-client.rs",
+        "lab/fixture-helpers/src/bin/open-radio-net-client.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-net-client.rs",
+        "lab/fixture-helpers/src/bin/open-radio-net-client.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture/src/lib.rs",
+        "lab/fixture/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture/src/lib.rs",
+        "lab/fixture/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture/src/lib.rs",
+        "lab/fixture/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture/src/lib.rs",
+        "lab/fixture/src/lib.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/model/src/lib.rs",
+        "lab/model/src/lib.rs",
         "clippy::cast_precision_loss",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/model/src/lib.rs",
+        "lab/model/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/model/src/lib.rs",
+        "lab/model/src/lib.rs",
         "clippy::float_arithmetic",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/model/src/lib.rs",
+        "lab/model/src/lib.rs",
         "clippy::string_slice",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/router/src/lib.rs",
+        "lab/router/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/router/src/lib.rs",
+        "lab/router/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/router/src/lib.rs",
+        "lab/router/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/router/src/lib.rs",
+        "lab/router/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/router/src/lib.rs",
+        "lab/router/src/lib.rs",
         "clippy::string_slice",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/router/src/lib.rs",
+        "lab/router/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/service/src/lib.rs",
+        "lab/service/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/service/src/lib.rs",
+        "lab/service/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/service/src/lib.rs",
+        "lab/service/src/lib.rs",
         "clippy::exit",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/service/src/lib.rs",
+        "lab/service/src/lib.rs",
         "clippy::infinite_loop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/service/src/lib.rs",
+        "lab/service/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/service/src/lib.rs",
+        "lab/service/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/service/src/lib.rs",
+        "lab/service/src/lib.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/service/src/lib.rs",
+        "lab/service/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/stand/src/main.rs",
+        "lab/stand/src/main.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -12254,169 +12481,169 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "adopts the port descriptor serialport hands over",
     ),
     (
-        "tools/pins/artifacts/src/lib.rs",
+        "build/pins/artifacts/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/pins/artifacts/src/lib.rs",
+        "build/pins/artifacts/src/lib.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/pins/cli/src/main.rs",
+        "build/pins/cli/src/main.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/pins/cli/src/main.rs",
+        "build/pins/cli/src/main.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/registers/cli/src/main.rs",
+        "build/registers/cli/src/main.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/registers/cli/src/main.rs",
+        "build/registers/cli/src/main.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/registers/contracts/src/lib.rs",
+        "build/registers/contracts/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/registers/contracts/src/lib.rs",
+        "build/registers/contracts/src/lib.rs",
         "clippy::string_slice",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/registers/contracts/src/lib.rs",
+        "build/registers/contracts/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/registers/generate/src/lib.rs",
+        "build/registers/generate/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/registers/generate/src/lib.rs",
+        "build/registers/generate/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/registers/generate/src/lib.rs",
+        "build/registers/generate/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/registers/generate/src/lib.rs",
+        "build/registers/generate/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/registers/generate/src/lib.rs",
+        "build/registers/generate/src/lib.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/registers/generate/src/lib.rs",
+        "build/registers/generate/src/lib.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/registers/generate/src/lib.rs",
+        "build/registers/generate/src/lib.rs",
         "clippy::string_slice",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/registers/model/src/chip_model/facts.rs",
+        "build/registers/model/src/chip_model/facts.rs",
         "clippy::too_many_arguments",
         1,
         "one pointer fact and the facts it is checked against",
     ),
     (
-        "tools/registers/model/src/lib.rs",
+        "build/registers/model/src/lib.rs",
         "clippy::allow_attributes",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/registers/model/src/lib.rs",
+        "build/registers/model/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/registers/model/src/lib.rs",
+        "build/registers/model/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/registers/model/src/lib.rs",
+        "build/registers/model/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/registers/model/src/lib.rs",
+        "build/registers/model/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/registers/model/src/lib.rs",
+        "build/registers/model/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/registers/model/src/lib.rs",
+        "build/registers/model/src/lib.rs",
         "clippy::match_wildcard_for_single_variants",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/registers/model/src/lib.rs",
+        "build/registers/model/src/lib.rs",
         "clippy::use_debug",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/regulatory/generate/src/lib.rs",
+        "build/regulatory/generate/src/lib.rs",
         "clippy::float_arithmetic",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/regulatory/generate/src/main.rs",
+        "build/regulatory/generate/src/main.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/regulatory/generate/src/main.rs",
+        "build/regulatory/generate/src/main.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -12731,9 +12958,13 @@ fn a_unit_is_bound_to_no_chip_and_the_chip_stands_on_it() {
     assert!(role_allows(
         Role::Unit,
         Role::HardwareAccess,
-        "portable/mmio"
+        "portable/machine/mmio"
     ));
-    assert!(role_allows(Role::Unit, Role::Portable, "portable/bounded"));
+    assert!(role_allows(
+        Role::Unit,
+        Role::Portable,
+        "portable/values/bounded"
+    ));
     for (to, path) in [
         (Role::Pac, "soc/espressif/esp32s31/pac"),
         (Role::Hal, "soc/espressif/esp32s31/hal"),

@@ -5,9 +5,9 @@
 //! `modem/include/modem/modem_clock_impl.h` and S31 `soc_caps.h`.
 //! DATADUMP has no module dependency.
 
-use oer_portable_bounded::Set;
+use oer_portable_values_bounded::Set;
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// Exact low-bit-first dependency identities, in the vendor device order.
     ///
     /// A member's place is its position in the vendor device order: a set's
@@ -51,7 +51,7 @@ oer_portable_bounded::members! {
     }
 }
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// Radio modules that request modem clocks, with their vendor dependency sets.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub enum ModemClockModule {

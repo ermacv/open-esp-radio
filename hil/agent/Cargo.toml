@@ -18,8 +18,8 @@ oer-soc-espressif-esp32s31-platform-runtime = { path = "../../soc/espressif/esp3
 oer-soc-espressif-family-platform-runtime = { path = "../../soc/espressif/family/platform/runtime" }
 oer-soc-espressif-family-platform-interrupt-table = { path = "../../soc/espressif/family/platform/interrupt-table" }
 oer-hil-services-profile = { path = "../services/profile" }
-oer-portable-riscv = { path = "../../portable/riscv" }
-oer-portable-time = { path = "../../portable/time" }
+oer-portable-machine-riscv = { path = "../../portable/machine/riscv" }
+oer-portable-values-time = { path = "../../portable/values/time" }
 embedded-io-async = "0.7.0"
 
 [lints]

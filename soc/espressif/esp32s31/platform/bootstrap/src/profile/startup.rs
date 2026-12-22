@@ -53,8 +53,8 @@ impl BootProfile for S31 {
 
     const BUDGET: boot::BootBudget = boot::BOOT_BUDGET;
     const ENTROPY: oer_soc_espressif_family_boot::drivers::entropy::Profile<
-        oer_portable_bounded::bits::U32<5>,
-        oer_portable_bounded::bits::U32<9>,
+        oer_portable_values_bounded::bits::U32<5>,
+        oer_portable_values_bounded::bits::U32<9>,
     > = super::ENTROPY;
 
     fn claim() -> Option<Root> {

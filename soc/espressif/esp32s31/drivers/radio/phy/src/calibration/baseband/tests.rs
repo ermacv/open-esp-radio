@@ -47,7 +47,7 @@ fn rx_gain_memory_entry_uses_only_copied_owner_state() {
 
 #[test]
 fn the_table_is_ten_prefix_words_then_zero() {
-    use oer_portable_bounded::Index;
+    use oer_portable_values_bounded::Index;
     let words = Index::<TX_CFR_ENTRIES>::every().map(tx_cfr_data);
     assert_eq!(words.len(), 32);
     assert!(words[..10].iter().all(|&word| word == 0xe13));

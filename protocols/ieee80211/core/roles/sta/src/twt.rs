@@ -8,7 +8,7 @@
 //! 2^64 is refused ([`IndividualTwtWakePlanError::BeyondTsfRange`]). Chip code must separately prove that it can install the accepted
 //! agreement before any TWT Setup frame is published.
 
-use oer_portable_time::{Duration, Instant};
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::tsf::{TsfDuration, TsfInstant};
@@ -390,7 +390,7 @@ pub enum IndividualTwtFlowAccess<'owner> {
 /// ```compile_fail,E0382
 /// use oer_protocols_ieee80211_core_roles_sta::twt::{IndividualTwtIdleFlow, IndividualTwtProposal};
 /// fn twice(idle: IndividualTwtIdleFlow<'_>, proposal: IndividualTwtProposal,
-///          now: oer_portable_time::Instant) {
+///          now: oer_portable_values_time::Instant) {
 ///     let _ = idle.queue_setup(proposal, now);
 ///     let _ = idle.queue_setup(proposal, now);
 /// }
@@ -406,7 +406,7 @@ pub struct IndividualTwtTeardownReady<'owner> {
 ///
 /// ```compile_fail,E0599
 /// use oer_protocols_ieee80211_core_roles_sta::twt::IndividualTwtTransmittingFlow;
-/// fn teardown(transmitting: IndividualTwtTransmittingFlow<'_>, now: oer_portable_time::Instant) {
+/// fn teardown(transmitting: IndividualTwtTransmittingFlow<'_>, now: oer_portable_values_time::Instant) {
 ///     transmitting.queue_teardown(now);
 /// }
 /// ```

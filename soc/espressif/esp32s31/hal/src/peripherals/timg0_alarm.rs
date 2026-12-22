@@ -11,9 +11,9 @@ use oer_ip_espressif_timg_block::{
     Divider,
     registers::{Timer0, Timer0Interrupt, int_ena_timers::T0IntEna, t0alarmhi, t0alarmlo},
 };
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{At, InterruptSource, Placement};
-use oer_portable_time::Duration;
+use oer_portable_machine_mmio::{At, InterruptSource, Placement};
+use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_pac::{instances, ownership::TimerGroup0Peripherals};
 use oer_soc_espressif_family_platform_interrupt_table::EventAuthority;
 
@@ -110,7 +110,7 @@ pub struct Timg0AlarmInterrupt<P: Placement = TimerPlacement>(Timer0Interrupt<P>
 impl InterruptSource for Timg0AlarmInterrupt {
     // SOURCE: generated TIMERGRP0_T0/source25, ESP-IDF 4d80c1b2 interrupt
     // facts and HW7_S31_TIMG0_20261026 in the register model.
-    const SOURCE: oer_portable_mmio::SourceNumber =
+    const SOURCE: oer_portable_machine_mmio::SourceNumber =
         <Timer0Interrupt<TimerPlacement> as InterruptSource>::SOURCE;
 }
 
@@ -206,22 +206,22 @@ pub(super) fn arm(registers: &mut impl ProgramRegisters, delay: AlarmDelay) {
     registers.load_interval(delay.micros);
     // An expiry under the mask remains in RAW for ENA to deliver (HW7).
     registers.start();
-    oer_portable_riscv::fence();
+    oer_portable_machine_riscv::fence();
     registers.enable(T0IntEna::Enabled);
-    oer_portable_riscv::fence();
+    oer_portable_machine_riscv::fence();
 }
 
 pub(super) fn disarm(registers: &mut impl ProgramRegisters) {
     registers.stop();
     registers.enable(T0IntEna::Disabled);
-    oer_portable_riscv::fence();
+    oer_portable_machine_riscv::fence();
 }
 
 pub(super) fn acknowledge(registers: &mut impl InterruptRegisters) -> Observation {
     let observation = registers.observe();
     if observation.pending {
         registers.clear_timer0();
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
     observation
 }

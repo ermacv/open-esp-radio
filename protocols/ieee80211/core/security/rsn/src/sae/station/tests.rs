@@ -2,7 +2,7 @@
 
 use std::vec::Vec;
 
-use oer_portable_crypto::random::RandomRefused;
+use oer_portable_crypto_engine::random::RandomRefused;
 use oer_protocols_ieee80211_wire::sae::SAE_ELEMENT_LEN;
 
 use super::super::token::tests::{Curve, derive};

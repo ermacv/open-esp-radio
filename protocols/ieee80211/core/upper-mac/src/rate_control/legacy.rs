@@ -1,6 +1,6 @@
 //! The nonempty legacy-rate set carried from association into rate selection.
 
-use oer_portable_bounded::{Member, Set};
+use oer_portable_values_bounded::{Member, Set};
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::rates::{RateSelection, SupportedRate, of_rate_elements};
 

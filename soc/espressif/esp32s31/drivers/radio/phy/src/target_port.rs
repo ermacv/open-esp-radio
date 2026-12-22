@@ -5,7 +5,7 @@
 //! where it waits on the timer (the registration, the wake). Applications inject the timer and an optional observer.
 
 use crate::wait::{Kind, delay};
-use oer_portable_clock::Timer;
+use oer_portable_ports_clock::Timer;
 
 mod baseband;
 pub(crate) mod bluetooth;

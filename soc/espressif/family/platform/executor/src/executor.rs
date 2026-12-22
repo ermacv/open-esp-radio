@@ -113,7 +113,7 @@ fn as_running<B: Binding, T: Tasks<Binding = B>>(swi: u8, poll: impl FnOnce()) {
     #[cfg(oer_trace)]
     let observer = T::observer();
     #[cfg(oer_trace)]
-    oer_portable_trace::observe!(
+    oer_portable_records_trace::observe!(
         observer,
         crate::observation::Activity::new(
             crate::chip::now::<B>() as u32,
@@ -125,7 +125,7 @@ fn as_running<B: Binding, T: Tasks<Binding = B>>(swi: u8, poll: impl FnOnce()) {
     );
     hart.at(&RUNNING).enter(swi, interrupt_level(), poll);
     #[cfg(oer_trace)]
-    oer_portable_trace::observe!(
+    oer_portable_records_trace::observe!(
         observer,
         crate::observation::Activity::new(
             crate::chip::now::<B>() as u32,
@@ -605,7 +605,7 @@ pub(crate) fn pend_task<B: Binding>(swi: SoftwareInterrupt) {
 }
 
 fn wait_for_work<B: Binding, T: Tasks<Binding = B>, const SWI: u8>() {
-    oer_portable_riscv::interrupt_free(|| {
+    oer_portable_machine_riscv::interrupt_free(|| {
         // ORDERING: Acquire: pairs with a pend's `Release` store of 1, so the
         // ready mark the waker wrote before it is seen by `any` below.
         if WORK_PENDING.0[usize::from(SWI)].load(Ordering::Acquire) == 0

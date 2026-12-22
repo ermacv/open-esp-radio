@@ -1,6 +1,6 @@
 //! The bounded prefix of complete `hal_he_init`, through `hal_init_tb_tx`.
 
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters};
 

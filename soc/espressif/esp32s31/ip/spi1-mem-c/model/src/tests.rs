@@ -4,9 +4,9 @@
 
 use std::vec::Vec;
 
-use oer_portable_address_space::{Address, Image};
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::Block;
+use oer_portable_machine_mmio::Block;
+use oer_portable_values_address_space::{Address, Image};
+use oer_portable_values_bounded::bits::U32;
 use oer_tools_test_journal::{Answers, JournalBlock, JournalLog};
 
 use super::*;
@@ -61,7 +61,7 @@ fn journal(
 fn words(
     log: &JournalLog<Fixture>,
     memory: JournalBlock,
-) -> Spi1Flash<oer_portable_mmio::hook::Hooked<'_, JournalLog<Fixture>>> {
+) -> Spi1Flash<oer_portable_machine_mmio::hook::Hooked<'_, JournalLog<Fixture>>> {
     Spi1Flash::new(Block::hooked(log, memory).expect("the words"))
 }
 
