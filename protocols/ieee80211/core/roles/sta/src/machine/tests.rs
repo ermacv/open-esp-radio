@@ -3032,6 +3032,7 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
     installed(|mint| {
         use oer_protocols_ieee80211_contracts_port::{GateNow, PortPools, RadioPort, StartPoll};
         use oer_protocols_ieee80211_core_datapath::plane::{DataLink, DataPlane, Intake, Offered};
+        use oer_protocols_ieee80211_core_datapath::queues::QueueId;
         use oer_protocols_ieee80211_core_datapath::record::Frame;
         use oer_protocols_ieee80211_testing_model::{
             MODEL_PLACES, ModelCaps, ModelLink, ModelPort, StationModel,
@@ -3058,7 +3059,7 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
         let model = core::pin::pin!(branded(
             async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
                 let install = mint.into_pools();
-                let mut port = ModelPort::<'_, StationModel, MODEL_PLACES, Frame<1>>::new(
+                let mut port = ModelPort::<'_, StationModel, MODEL_PLACES, Frame, QueueId<1>>::new(
                     install.key,
                     channel::<ModelCaps>(1),
                 );

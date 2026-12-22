@@ -88,7 +88,7 @@ use oer_protocols_ieee80211_contracts_port::{
     SingleEnd, SingleOutcome, SinglePhy, SinglePpdu, SingleResponse, Staged, StagedPlaces,
     StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll,
     StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, TxFacts, TxOutcome, TxPort,
-    TxTypes, UnitsHome, ValueCommand, VifRole, Withdrawn,
+    TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId, GroupKeyId};
@@ -555,6 +555,41 @@ struct Laid<R> {
     under: Option<VifRole>,
 }
 
+/// The lists of the logical queues that ever had a frame.
+struct Lists<Q, R>(Vec<(Q, VecDeque<Laid<R>>)>);
+
+impl<Q: TxQueue, R> Lists<Q, R> {
+    /// The frames of `queue`, in their order.
+    fn of(&self, queue: Q) -> impl Iterator<Item = &Laid<R>> {
+        self.0
+            .iter()
+            .filter(move |(of, _)| *of == queue)
+            .flat_map(|(_, list)| list)
+    }
+
+    /// The frames of every queue of `category`, a queue after another.
+    fn of_category(&self, category: WmmAccessCategory) -> impl Iterator<Item = &Laid<R>> {
+        self.0
+            .iter()
+            .filter(move |(of, _)| of.category() == category)
+            .flat_map(|(_, list)| list)
+    }
+
+    /// The list of `queue`; none while it never had a frame.
+    fn list(&mut self, queue: Q) -> Option<&mut VecDeque<Laid<R>>> {
+        let found = self.0.iter_mut().find(|(of, _)| *of == queue);
+        found.map(|(_, list)| list)
+    }
+
+    /// `frame` at the end of `queue`'s list.
+    fn push(&mut self, queue: Q, frame: Laid<R>) {
+        match self.list(queue) {
+            Some(list) => list.push_back(frame),
+            None => self.0.push((queue, VecDeque::from([frame]))),
+        }
+    }
+}
+
 /// Where a chain is: on the air with its publication, or ended with what
 /// the hardware observed of it.
 #[derive(Clone, Copy)]
@@ -564,11 +599,11 @@ enum ChainIs<S, A> {
 }
 
 /// A chain on one of the model's hardware queues: the first `count`
-/// frames of its category's list.
+/// frames of its logical queue's list.
 #[derive(Clone, Copy)]
-struct Chain<S, A> {
-    /// The category whose list it went from.
-    from: WmmAccessCategory,
+struct Chain<Q, S, A> {
+    /// The queue whose list it went from.
+    from: Q,
     /// The hardware queue it went on.
     on: WmmAccessCategory,
     count: ChainLength,
@@ -652,8 +687,15 @@ impl Drop for ModelLent {
 
 /// The model port of one installation of the layout `L`, staging received
 /// units into `PLACES` places ([`MODEL_PLACES`] unless a search names
-/// fewer), carrying the engine's records `R`.
-pub struct ModelPort<'id, L: Layout, const PLACES: usize = MODEL_PLACES, R = ()> {
+/// fewer), carrying the records `R` of an engine whose logical queues are
+/// `Q`.
+pub struct ModelPort<
+    'id,
+    L: Layout,
+    const PLACES: usize = MODEL_PLACES,
+    R = (),
+    Q = WmmAccessCategory,
+> {
     key: PortKey<'id>,
     phase: Phase,
     channel: SupportedChannel<ModelCaps>,
@@ -666,11 +708,11 @@ pub struct ModelPort<'id, L: Layout, const PLACES: usize = MODEL_PLACES, R = ()>
     /// The values written since the start.
     values: Values,
     anomaly: Option<Anomaly>,
-    /// The frames laid, a list an access category: a chain is its list's
-    /// first frames.
-    lists: ByCategory<VecDeque<Laid<R>>>,
+    /// The frames laid, a list a logical queue: a chain is its list's first
+    /// frames.
+    lists: Lists<Q, R>,
     /// The chains on the hardware queues, in the order they went.
-    chains: Vec<Chain<ModelSingle<'id>, ModelAggregate<'id>>>,
+    chains: Vec<Chain<Q, ModelSingle<'id>, ModelAggregate<'id>>>,
     fault: Option<Fault>,
     /// The air of each queue.
     airs: ByCategory<Air>,
@@ -737,7 +779,7 @@ pub async fn with_port<R>(
     Some(answered.await)
 }
 
-impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACES, R, Q> {
     /// The model of one installation, from what its mint gave the port, on
     /// `channel` before its first start.
     pub fn new(key: PortKey<'id>, channel: SupportedChannel<ModelCaps>) -> Self {
@@ -751,7 +793,7 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
             access_point: InterfaceState::empty(L::ACCESS_POINT_PAIRWISE),
             values: Values::default(),
             anomaly: None,
-            lists: ByCategory::from_fn(|_| VecDeque::new()),
+            lists: Lists(Vec::new()),
             chains: Vec::new(),
             fault: None,
             airs: ByCategory::from_fn(|_| Air::Ack),
@@ -997,7 +1039,18 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
     pub fn state_key(&self) -> std::string::String
     where
         R: core::fmt::Debug,
+        Q: core::fmt::Debug,
     {
+        // A list with no frame is as one never made, and the order they were
+        // made in is history.
+        let mut lists: Vec<_> = self
+            .lists
+            .0
+            .iter()
+            .filter(|(_, list)| !list.is_empty())
+            .map(|list| std::format!("{list:?}"))
+            .collect();
+        lists.sort_unstable();
         std::format!(
             "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
             self.receive_key(),
@@ -1007,7 +1060,7 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
             self.access_point,
             self.values,
             self.anomaly,
-            self.lists,
+            lists,
             self.chains
                 .iter()
                 .map(|chain| (
@@ -1042,30 +1095,30 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
         std::format!("{ring:?}|{places:?}|{}", self.returns.get())
     }
 
-    /// The records of the frames laid on `category`'s list, in its order.
+    /// The records of the frames laid on `category`'s lists, each in its
+    /// order.
     pub fn queued(&self, category: WmmAccessCategory) -> Vec<R>
     where
         R: Copy,
     {
         self.lists
-            .at(category)
-            .iter()
+            .of_category(category)
             .map(|frame| frame.record)
             .collect()
     }
 
-    /// The MPDUs laid on `category`'s list, as they are now, in its order.
+    /// The MPDUs laid on `category`'s lists, as they are now, each in its
+    /// order.
     pub fn mpdus(&self, category: WmmAccessCategory) -> Vec<Vec<u8>> {
         self.lists
-            .at(category)
-            .iter()
+            .of_category(category)
             .map(|frame| frame.mpdu.clone())
             .collect()
     }
 
     /// The frames laid, on every list.
     fn laid(&self) -> usize {
-        self.lists.each().map(|(_, list)| list.len()).sum()
+        self.lists.0.iter().map(|(_, list)| list.len()).sum()
     }
 
     /// Whether a chain is on the air: published, its end not yet come.
@@ -1103,7 +1156,7 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
                     outcome: single_end(on_air, air),
                 },
                 Ppdu::Aggregate(plan) => {
-                    let frames = self.lists.at(chain.from).iter().take(chain.count.get());
+                    let frames = self.lists.of(chain.from).take(chain.count.get());
                     let report = block_ack(
                         frames.map(|frame| frame.mpdu.as_slice()),
                         self.acknowledge.take(),
@@ -1294,13 +1347,17 @@ fn aggregate_end(on_air: OnAirAir, air: Air, report: BlockAckReport) -> Aggregat
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R> PortBase<'id> for ModelPort<'id, L, PLACES, R> {
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortBase<'id>
+    for ModelPort<'id, L, PLACES, R, Q>
+{
     type Caps = ModelCaps;
 
     type Layout = L;
 }
 
-impl<'id, L: Served, const PLACES: usize, R> RadioPort<'id> for ModelPort<'id, L, PLACES, R> {
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
+    for ModelPort<'id, L, PLACES, R, Q>
+{
     type Channel = SupportedChannel<ModelCaps>;
 
     type Released<'a>
@@ -1449,7 +1506,9 @@ impl<'id, L: Served, const PLACES: usize, R> RadioPort<'id> for ModelPort<'id, L
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R> PortWake<'id> for ModelPort<'id, L, PLACES, R> {
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortWake<'id>
+    for ModelPort<'id, L, PLACES, R, Q>
+{
     fn poll_facts(&mut self, _cx: &mut Context<'_>) -> Facts {
         self.call();
         // A chain on the air raises once its queue's air, as it is set now,
@@ -1481,7 +1540,9 @@ impl<'id, L: Served, const PLACES: usize, R> PortWake<'id> for ModelPort<'id, L,
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R> GatePort<'id> for ModelPort<'id, L, PLACES, R> {
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> GatePort<'id>
+    for ModelPort<'id, L, PLACES, R, Q>
+{
     fn serve(
         &mut self,
         _facts: TxFacts,
@@ -1519,26 +1580,22 @@ impl<'id, L: Served, const PLACES: usize, R> GatePort<'id> for ModelPort<'id, L,
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R> TxTypes for ModelPort<'id, L, PLACES, R> {
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> TxTypes
+    for ModelPort<'id, L, PLACES, R, Q>
+{
     type Link<I: InterfaceRole> = ModelLink;
     type Ack = ();
     type BlockAck = ();
     type Denial = ();
 }
 
-impl<'id, L: Served, const PLACES: usize, R: Copy>
-    TxPort<
-        WmmAccessCategory,
-        R,
-        ModelSingle<'id>,
-        ModelAggregate<'id>,
-        MODEL_TX_BYTES,
-        MODEL_TX_BUFFERS,
-    > for ModelPort<'id, L, PLACES, R>
+impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
+    TxPort<Q, R, ModelSingle<'id>, ModelAggregate<'id>, MODEL_TX_BYTES, MODEL_TX_BUFFERS>
+    for ModelPort<'id, L, PLACES, R, Q>
 {
     fn lay<I: InterfaceRole>(
         &mut self,
-        queue: WmmAccessCategory,
+        queue: Q,
         link: &ModelLink,
         record: R,
         write: impl FnOnce(&mut [u8]) -> Length<MODEL_TX_BYTES>,
@@ -1551,26 +1608,34 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
         let mut buffer = std::vec![LEFT_OCTET; MODEL_TX_BYTES];
         let length = write(&mut buffer).get();
         buffer.truncate(length);
-        self.lists.at_mut(queue).push_back(Laid {
+        let frame = Laid {
             record,
             mpdu: buffer,
             under: link.protected.then_some(I::ROLE),
-        });
+        };
+        self.lists.push(queue, frame);
         Ok(())
     }
 
     fn publish<K: Ieee80211Capabilities>(
         &mut self,
-        queue: WmmAccessCategory,
+        queue: Q,
         publication: &mut impl Publish<R, ModelSingle<'id>, ModelAggregate<'id>, K>,
     ) -> Published {
         // A publication answers no chain: a chain ends at the next
         // settlement or service, after the time its air took.
         self.call();
-        if self.chains.iter().any(|chain| chain.from == queue) {
+        let category = queue.category();
+        if self
+            .chains
+            .iter()
+            .any(|chain| chain.from.category() == category)
+        {
             return Published::Busy;
         }
-        let list = self.lists.at(queue);
+        let Some(list) = self.lists.list(queue) else {
+            return Published::Nothing;
+        };
         let mut frames = list.iter();
         let Some(head) = frames.next() else {
             return Published::Nothing;
@@ -1625,7 +1690,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
         });
         self.chains.push(Chain {
             from: queue,
-            on: self.on(queue),
+            on: self.on(category),
             count,
             is: ChainIs::OnAir(ppdu),
         });
@@ -1634,7 +1699,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
 
     fn settle<T: Settlement<R>>(
         &mut self,
-        ended: impl FnOnce(WmmAccessCategory, SentOf<Self, ModelSingle<'id>, ModelAggregate<'id>>) -> T,
+        ended: impl FnOnce(Q, SentOf<Self, ModelSingle<'id>, ModelAggregate<'id>>) -> T,
     ) -> Option<T> {
         self.call();
         self.answer();
@@ -1655,7 +1720,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
         let chain = self.chains.remove(at);
         let mut settlement = ended(chain.from, sent);
         let fault = self.fault;
-        let list = self.lists.at_mut(chain.from);
+        let list = self.lists.list(chain.from)?;
         let mut kept = VecDeque::new();
         for mut frame in list
             .drain(..chain.count.get().min(list.len()))
@@ -1688,17 +1753,25 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
         Some(settlement)
     }
 
-    fn queue(&self, queue: WmmAccessCategory) -> QueueNow<MODEL_TX_BUFFERS> {
+    fn queue(&self, queue: Q) -> QueueNow<MODEL_TX_BUFFERS> {
         // A lay refuses past the buffers: the count is exact.
         let laid = self
             .lists
-            .at(queue)
-            .iter()
+            .of(queue)
             .fold(Length::ZERO, |laid, _| laid.increment());
         let chain = self.chains.iter().find(|chain| chain.from == queue);
-        // The model's chain out of a category is that category's own.
-        let out = chain.map_or(ChainLength::ZERO, |chain| chain.count);
-        let hardware = match chain {
+        QueueNow {
+            laid,
+            out: chain.map_or(ChainLength::ZERO, |chain| chain.count),
+        }
+    }
+
+    fn air(&self, category: WmmAccessCategory) -> HardwareIs {
+        let chain = self
+            .chains
+            .iter()
+            .find(|chain| chain.from.category() == category);
+        match chain {
             None => HardwareIs::Free,
             Some(Chain {
                 is: ChainIs::Ended(_),
@@ -1708,33 +1781,26 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
             // unless it holds it.
             Some(chain) if *self.airs.at(chain.on) == Air::Hold => HardwareIs::Sending,
             Some(_) => HardwareIs::Ended,
-        };
-        QueueNow {
-            laid,
-            out,
-            hardware,
         }
     }
 
-    fn withdraw(
-        &mut self,
-        queue: WmmAccessCategory,
-        mut chosen: impl FnMut(&R) -> bool,
-    ) -> Withdrawn<R> {
+    fn withdraw(&mut self, queue: Q) -> Option<R> {
         self.call();
-        if self.chains.iter().any(|chain| chain.from == queue) {
-            return Withdrawn::Busy;
-        }
-        let list = self.lists.at_mut(queue);
-        let Some(at) = list.iter().position(|frame| chosen(&frame.record)) else {
-            return Withdrawn::None;
-        };
-        list.remove(at)
-            .map_or(Withdrawn::None, |frame| Withdrawn::Taken(frame.record))
+        let out = self
+            .chains
+            .iter()
+            .find(|chain| chain.from == queue)
+            .map_or(0, |chain| chain.count.get());
+        self.lists
+            .list(queue)?
+            .remove(out)
+            .map(|frame| frame.record)
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R> LinkCommands<'id> for ModelPort<'id, L, PLACES, R> {
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
+    for ModelPort<'id, L, PLACES, R, Q>
+{
     fn install_pairwise<I: InterfaceRole>(
         &mut self,
         _token: Sealed,
@@ -1777,7 +1843,9 @@ impl<'id, L: Served, const PLACES: usize, R> LinkCommands<'id> for ModelPort<'id
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R> ControlCommands<'id> for ModelPort<'id, L, PLACES, R> {
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
+    for ModelPort<'id, L, PLACES, R, Q>
+{
     fn sample_clock(&mut self) -> Result<Ieee80211Instant, ClockError> {
         self.call();
         Ok(Ieee80211Instant::from_micros(0))
@@ -1849,7 +1917,7 @@ impl<'id, L: Served, const PLACES: usize, R> ControlCommands<'id> for ModelPort<
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACES, R, Q> {
     /// What the hardware holds of the interface `I`: each interface's
     /// state is its own, reached by its role.
     const fn of<I: InterfaceRole>(&mut self) -> &mut InterfaceState {
@@ -1910,8 +1978,7 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
         let under = self.chains.iter().any(|chain| {
             matches!(chain.is, ChainIs::OnAir(_))
                 && lists
-                    .at(chain.from)
-                    .iter()
+                    .of(chain.from)
                     .take(chain.count.get())
                     .any(|frame| frame.under == Some(I::ROLE))
         });
@@ -1921,7 +1988,9 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R> ReceivePort<'id> for ModelPort<'id, L, PLACES, R> {
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
+    for ModelPort<'id, L, PLACES, R, Q>
+{
     type Meta = RxMeta;
     type Lent = ModelLent;
     const STAGING: usize = PLACES;

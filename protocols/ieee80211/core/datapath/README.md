@@ -21,8 +21,8 @@ its own: every instant and every arena is its caller's. It holds today:
   the controller does under it (an opening, the closing's begin, a retune's
   request) and then makes the intake's pass itself. `RestedData::flows`
   starts the data; `FlowingData::stop` answers at once: every link ends,
-  what the port holds of it on a free hardware queue is withdrawn, what
-  waits goes up, what the reorder retains goes back, the data's key ends
+  what waits in the port of it is withdrawn, what waits in the queues goes
+  up, what the reorder retains goes back, the data's key ends
   (no end is told: the stop is the end of the run's keys, a write that
   waited is dropped, and the port's key stays installed until the rest),
   and a chain on the air stays the port's. Stopped data reads no receive
@@ -262,8 +262,9 @@ the radio's stop.
 
 The station's data transmission over the port's transmit book
 (`TxPort`, bound as `EngineTx`: the port's capabilities and its book of
-`FRAMES` buffers of `BYTES` octets, a logical queue an access category,
-the engine's `Frame` record beside each frame). The plane holds no frame
+`FRAMES` buffers of `BYTES` octets, a list for each queue of the engine (a
+peer and a TID, `QueueId`), the engine's `Frame` record beside each frame,
+which names neither: its list does). The plane holds no frame
 and no book of frames: the port carries each record and gives it back
 where it asks of it, at a publication, a settlement and a withdrawal.
 `DataPlane::link` takes one link's `DataLink` (header template,
@@ -271,8 +272,8 @@ the supported EDCA set its chains contend by, whose access categories
 close admission and name each MSDU's lifetime, the aggregate retry policy, HT
 limits, whether its management frames are protected and each TID's `TxWindow`) into its
 `Linkage::Linked` variant, a new generation of the link that every record
-laid under it carries; `DataPlane::stop` ends it and withdraws what the
-port holds of it on a free hardware queue (`DataLoss::LeftBehind`);
+laid under it carries; `DataPlane::stop` ends it and withdraws what waits
+of it in the port (`DataLoss::LeftBehind`);
 `DataPlane::withdraw_unpublished` withdraws every frame, keeping the link,
 before a pairwise key changes. `DataPlane::edca` takes another set the
 access point announced: the chains that start from then on contend by it,
@@ -292,29 +293,37 @@ frame, its priority and the instant): it copies the frame into the
 port's buffer behind the MPDU's front (the header from the template with
 the next sequence number of its TID, the CCMP header of the key's next
 packet number, LLC/SNAP), written by `StaDataHeaderTemplate::write_before`,
-which cannot fail; the network's memory goes home at once. An access
-category is laid while the frames that wait in its list, those not in the
-chain out, are fewer than its next publication takes (the port's subframes
-under an operational agreement on an HT link, one without): the frames a settlement kept count, and the hardware queue
+which cannot fail; the network's memory goes home at once. One publication
+of an access category is laid behind the chain it has out, and no more: a
+TID is laid while no other queue of its category whose data goes has a frame
+that waits, and its own that wait, those not in the chain out, are fewer than
+its next publication takes (the port's subframes
+under an operational agreement on an HT link, one without). The frames a
+settlement kept count, and the hardware queue
 may be sending, so that the next chain is laid during this one's air and
 published in the turn of its settlement. The port's one read of a queue
 answers both numbers, the list and the chain out (`TxPort::queue`,
 `QueueNow::waiting`); an MSDU that cannot be laid now waits in the
-network's queue (`Intake::Wait`). A publication that went lifts the
-engine's blocks of its queues, so that what waited for it is laid beside
-the air in the same turn.
+network's queue (`Intake::Wait`). A publication that went, one that
+dropped what waited and a link's end lift the
+engine's blocks of its queues, so that what waited is laid in the place
+in the same turn.
 
-`DataPlane::publish` asks the port to publish each access category's
-list as the caller's rate plan gives its PPDU (`Publishing::Went` or
-`Nothing`): the head's record names it, an A-MPDU under the TID's
+`DataPlane::publish` asks the port, for each access category whose air is
+free, to publish one of its lists that wait, the one its caller chooses: the
+engine's choice is that of its queues, the least air used
+(`TxQueues::least_air`). A list that sends nothing now (its head has no plan)
+gives its turn to the next. The PPDU is as the caller's rate plan gives it
+(`Publishing::Went`, or `Dropped` when none went and a frame that waited was
+dropped, or `Nothing`): the head's record names it, an A-MPDU under the TID's
 agreement when the rate policy gives it a rate and the record after the
 head joins within what that rate sends in the aggregate's time
 (`Ppdu::Aggregate`, with the access point's spacing and the protection the
 BSS asks), else a single MPDU (`Ppdu::Single`, one transmission at one
 stage: a rate and a protection), so the frames of a TID whose agreement ended drain one MPDU
-at a time; each next record joins while it is of the head's TID and link,
-inside the window and within the bound. A head of an ended link is
-withdrawn, left behind; a head whose MSDU outlived its access category's
+at a time; each next record joins while it is inside the window and within
+the bound: a list is of one TID, and a link's end took its frames out of it.
+A head whose MSDU outlived its access category's
 lifetime (`EdcaAcParameters::msdu_lifetime`) is withdrawn expired, and a
 head whose single plan is shorter now than its single transmissions is
 withdrawn at its retry limit. Only a head is read so: a frame behind it waits for its turn at the head or for
@@ -329,8 +338,8 @@ frame's single transmissions pick its stage of the plan as it is now, and
 no plan sends nothing and keeps the frame. A frame withdrawn at a
 publication under its TID's agreement moves the window past it, to the
 number after its own: every number of the TID before the head's left the
-port settled, since a TID's frames lie in one category in order and no
-chain of the category is on the air while it publishes.
+port settled, since a TID's frames lie in one list in order and no
+chain of its category is on the air while it publishes.
 
 An aggregate's time is the lower of its PPDU's own longest
 (`PhyRate::max_txtime`) and what the category's TXOP limit leaves of the
@@ -358,12 +367,38 @@ change (`DataPlane::rehead`) call; the station asks it
 end's `RateLesson` teaches the rate selection, a single MPDU's response
 through the caller's ACK evidence, and `Ended::cost` is what the attempt
 cost.
+**A frame waits behind its own peer's of its own TID alone.** So:
+
+- a held link's frames, laid before it was held, stay in their lists, and
+  every other's go past them. A client that sleeps holds nobody;
+- a link's end takes all its waiting frames at once, also while its chain is
+  on the air. The next link's frames may lie in the same list behind that
+  chain: its settlement takes the chain's frames alone;
+- a TID that is named waits for its own list alone: its number is told once
+  that list is empty, whatever its category has on the air.
+
+**When no buffer is free**, an access point takes one from the client that is
+held longest: the oldest frame of the lowest access category it has laid
+(`DataLoss::HeldTooLong`). A client that carries gets its buffer so, and never
+at the price of another that carries. An access point may drop what it
+buffers when it has no buffers (IEEE Std 802.11-2020, 11.2.3.6, k)). The
+Listen Interval bounds a drop for age (11.2.3.10), and nothing here is dropped
+for its age: the time of a hold only says whose turn it is. An MSDU's lifetime
+is another cause, as there: it is read when a frame is published, so not while
+its client is held.
+
+What the client sees of it is less data than it was told of, or none. Whether
+data waits for a client (`LinkedPeer::buffered`, for the TIM) is read from the
+lists and the queues at each asking and kept nowhere, so its bit goes out with
+its last frame; a client that still found the bit set and polls gets what is
+left.
+
 A chain of an ended link settles by releasing every frame, without moving
 any window or teaching rate selection. Each intake draws from the link's
 `TxNumbers`, which the link's holder keeps.
 
-The data's stop withdraws what the port holds on a free hardware queue,
-each frame left behind; a chain still on the air is the port's. The
+The data's stop, as a link's end, withdraws every frame that waits, each left
+behind; a chain still on the air is the port's. The
 radio's stop ends each such chain (its outcome `Indeterminate`,
 `Aborted`), and at the radio's stop the engine settles it, its frames
 lost with their fate unknown (`DataLoss::Indeterminate`), and withdraws

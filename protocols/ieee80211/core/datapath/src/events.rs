@@ -51,4 +51,7 @@ pub enum DataLoss {
     Overflow,
     /// Its link ended before it reached the air.
     LeftBehind,
+    /// Its link was held longest of those with a frame laid, and another's
+    /// data needed its buffer.
+    HeldTooLong,
 }

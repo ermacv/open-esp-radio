@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::AggregateRetry;
-use crate::model::{FixedDraws, Records, Running, running};
+use crate::model::{FixedDraws, Queues, Running, running};
 use crate::plane::{AggregateRates, HtLimits};
 use crate::record::Frame;
 use core::mem::MaybeUninit;
@@ -37,6 +37,7 @@ use oer_protocols_ieee80211_wire::station::StaDataHeaderTemplate;
 use std::collections::VecDeque;
 use std::vec::Vec;
 
+mod lists;
 mod receive;
 mod search;
 mod search_keys;
@@ -89,7 +90,7 @@ pub(super) type StationEngine<'id, const POOL: usize> =
 /// window `W`: the search's small port takes the model's numbers.
 pub(super) type StationEngineOn<'id, const POOL: usize, const P: usize, const W: usize> = Engine<
     'id,
-    ModelPort<'id, StationModel, P, Frame<1>>,
+    ModelPort<'id, StationModel, P, Frame, QueueId<1>>,
     Aggregating,
     Key,
     1,
@@ -105,7 +106,7 @@ pub(super) type StationEngineOn<'id, const POOL: usize, const P: usize, const W:
 /// An access point's engine of `PEERS` clients over the model port.
 pub(super) type ApEngine<'id, const PEERS: usize, const POOL: usize> = Engine<
     'id,
-    ModelPort<'id, AccessPointModel<PEERS>, MODEL_PLACES, Frame<PEERS>>,
+    ModelPort<'id, AccessPointModel<PEERS>, MODEL_PLACES, Frame, QueueId<PEERS>>,
     Singles,
     Key,
     PEERS,
@@ -252,7 +253,7 @@ fn named(mpdu: &[u8]) -> Option<u32> {
 }
 
 /// The MPDU the port holds for MSDU `id`, on any category's list.
-pub(super) fn mpdu_of<'id, L: Records, const P: usize>(
+pub(super) fn mpdu_of<'id, L: Queues, const P: usize>(
     around: &Around<'id, L, P>,
     id: u32,
 ) -> Option<Vec<u8>> {
@@ -263,7 +264,7 @@ pub(super) fn mpdu_of<'id, L: Records, const P: usize>(
 }
 
 /// The names of the MSDUs the port holds, every category's, in its order.
-pub(super) fn laid<'id, L: Records, const P: usize>(around: &Around<'id, L, P>) -> Vec<u32> {
+pub(super) fn laid<'id, L: Queues, const P: usize>(around: &Around<'id, L, P>) -> Vec<u32> {
     WmmAccessCategory::ALL
         .iter()
         .flat_map(|category| around.port.mpdus(*category))
@@ -272,7 +273,7 @@ pub(super) fn laid<'id, L: Records, const P: usize>(around: &Around<'id, L, P>) 
 }
 
 /// What the world shows now, for a failing case's message.
-pub(super) fn shown<'id, L: Records, const P: usize>(
+pub(super) fn shown<'id, L: Queues, const P: usize>(
     around: &Around<'id, L, P>,
 ) -> std::string::String {
     let published: Vec<(Went, Vec<Option<u32>>)> = around
@@ -497,8 +498,8 @@ pub(super) fn ht() -> PhyRate {
 }
 
 /// The rates the tests send at, from the port.
-pub(super) fn fixed<'id, L: Records, const P: usize, R>(
-    port: &ModelPort<'id, L, P, R>,
+pub(super) fn fixed<'id, L: Queues, const P: usize>(
+    port: &ModelPort<'id, L, P, Frame, L::Queue>,
 ) -> Fixed<'id> {
     let single = port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)).unwrap();
     let aggregate: AmpduRate<'id, ModelCaps> = port.ampdu_rate(port.rate(ht()).unwrap()).unwrap();
@@ -575,8 +576,8 @@ pub(super) fn client_link(client: [u8; 6]) -> ClientLink<ModelLink> {
 }
 
 /// What a section is lent, held apart from the engine.
-pub(super) struct Around<'id, L: Records, const P: usize = MODEL_PLACES> {
-    pub port: ModelPort<'id, L, P, L::Record>,
+pub(super) struct Around<'id, L: Queues, const P: usize = MODEL_PLACES> {
+    pub port: ModelPort<'id, L, P, Frame, L::Queue>,
     pub net: Net,
     pub rates: Fixed<'id>,
     pub seen: Seen,
@@ -587,9 +588,12 @@ pub(super) struct Around<'id, L: Records, const P: usize = MODEL_PLACES> {
     pub micros: u64,
 }
 
-impl<'id, L: Records, const P: usize> Around<'id, L, P> {
+/// A section's turn over the port `P` and the tests' ends.
+type TurnOver<'t, 'id, P> = Turn<'t, P, Net, Fixed<'id>, Seen, Controller, FixedDraws>;
+
+impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
     pub fn new(
-        mut port: ModelPort<'id, L, P, L::Record>,
+        mut port: ModelPort<'id, L, P, Frame, L::Queue>,
         live: LiveRunning<'id>,
         net: Net,
     ) -> Self {
@@ -629,10 +633,7 @@ impl<'id, L: Records, const P: usize> Around<'id, L, P> {
     }
 
     /// One section's turn, a microsecond after the last.
-    pub fn turn(
-        &mut self,
-    ) -> Turn<'_, ModelPort<'id, L, P, L::Record>, Net, Fixed<'id>, Seen, Controller, FixedDraws>
-    {
+    pub fn turn(&mut self) -> TurnOver<'_, 'id, ModelPort<'id, L, P, Frame, L::Queue>> {
         self.micros += 1;
         Turn {
             port: &mut self.port,
@@ -966,7 +967,7 @@ fn a_key_change_waits_for_the_air_and_the_intake_goes_on_under_the_new_key() {
 }
 
 /// The sequence number of the first frame of the `index`th publication.
-fn first_sequence<L: Records>(around: &Around<'_, L>, index: usize) -> u16 {
+fn first_sequence<L: Queues>(around: &Around<'_, L>, index: usize) -> u16 {
     let front = &around.port.published()[index].frames[0];
     SequenceNumber::from_sequence_control(
         oer_protocols_ieee80211_wire::sequence::SequenceControl::from_bytes([front[22], front[23]]),
@@ -1894,11 +1895,11 @@ fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() 
         around.port.set_air(BEST_EFFORT, Air::Hold);
         station_flowing(&mut *engine).stop(&mut around.turn());
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
-        // What waited in the queue went home at once, left behind; the
-        // frame on the air and the one laid beside it stay the port's until
-        // the radio's stop.
+        // What waited in the queue and beside the chain went at once, left
+        // behind; the frame on the air stays the port's until the radio's
+        // stop.
         assert_eq!(around.net.home(), [1, 2, 3]);
-        assert_eq!(around.seen.0, [Event::Lost(DataLoss::LeftBehind)]);
+        assert_eq!(around.seen.0, [Event::Lost(DataLoss::LeftBehind); 2]);
         let seen = &mut around.seen;
         let (_running, live) =
             crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
@@ -1909,13 +1910,9 @@ fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() 
             });
         around.live = Some(live);
         assert_eq!(
-            around.seen.0[1..],
-            [
-                Event::Lost(DataLoss::Indeterminate),
-                Event::Lost(DataLoss::LeftBehind)
-            ],
-            "the radio's stop ended the chain: its frame is lost unknown once, \
-             and the one laid beside it is left behind"
+            around.seen.0[2..],
+            [Event::Lost(DataLoss::Indeterminate)],
+            "the radio's stop ended the chain: its frame is lost unknown once"
         );
         assert!(laid(&around).is_empty(), "the book rests empty");
         assert_eq!(engine.places.gate.is(), GateIs::Shut);
@@ -2309,8 +2306,8 @@ fn an_access_points_named_tid_is_told_its_number_once_its_single_ended() {
             front[22], front[23],
         ]);
         assert_eq!(SequenceNumber::from_sequence_control(control).get(), 1);
-        // The other client's TID is told, under its own peer, once best
-        // effort's list is empty again.
+        // The other client's TID is told at once, under its own peer: 2, on
+        // the air, is not its frame.
         {
             let mut data = ap_flowing(&mut *engine);
             let PeerPlace::Linked(mut peer) = data.peer(Peer::new(0).unwrap()) else {
@@ -2321,9 +2318,7 @@ fn an_access_points_named_tid_is_told_its_number_once_its_single_ended() {
             };
             let _ = unnamed.name(WmmUserPriority::UP0, &mut around.turn());
         }
-        assert_eq!(around.told.named_peers, [1], "2 is on the air");
-        around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        assert_eq!(around.port.chains_on(BEST_EFFORT), 1);
         assert_eq!(around.told.named_peers, [1, 0]);
     });
 }
@@ -2491,11 +2486,10 @@ fn an_access_points_halt_reports_its_single_unknown_once_at_the_radio_s_stop() {
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
         assert_eq!(around.net.home(), [1, 2], "both were laid");
         assert!(mpdu_of(&around, 1).is_some(), "1 is on the air");
-        assert!(mpdu_of(&around, 2).is_some(), "2 was laid beside it");
         assert_eq!(
             around.seen.0,
-            [] as [Event; 0],
-            "the port holds 2 until the radio's stop"
+            [Event::Lost(DataLoss::LeftBehind)],
+            "2, laid beside it, is left behind"
         );
         let seen = &mut around.seen;
         let (_running, live) =
@@ -2507,12 +2501,9 @@ fn an_access_points_halt_reports_its_single_unknown_once_at_the_radio_s_stop() {
             });
         around.live = Some(live);
         assert_eq!(
-            around.seen.0,
-            [
-                Event::Lost(DataLoss::Indeterminate),
-                Event::Lost(DataLoss::LeftBehind)
-            ],
-            "the radio's stop ended 1: lost unknown once; 2 is left behind"
+            around.seen.0[1..],
+            [Event::Lost(DataLoss::Indeterminate)],
+            "the radio's stop ended 1: lost unknown once"
         );
         assert!(laid(&around).is_empty());
         assert_eq!(engine.places.gate.is(), GateIs::Shut);
@@ -2579,7 +2570,7 @@ fn the_sizes_of_the_values_built_into_a_variant() {
     type Station = super::Places<
         'static,
         Aggregating,
-        ModelPort<'static, StationModel, MODEL_PLACES, Frame<1>>,
+        ModelPort<'static, StationModel, MODEL_PLACES, Frame, QueueId<1>>,
         Key,
         1,
         MODEL_GROUPS,
@@ -2589,7 +2580,7 @@ fn the_sizes_of_the_values_built_into_a_variant() {
     type Ap = super::Places<
         'static,
         Singles,
-        ModelPort<'static, AccessPointModel<2>, MODEL_PLACES, Frame<2>>,
+        ModelPort<'static, AccessPointModel<2>, MODEL_PLACES, Frame, QueueId<2>>,
         Key,
         2,
         MODEL_GROUPS,
@@ -2641,7 +2632,7 @@ fn aggregating<'e, 'id>(
 }
 
 /// The BlockAck acknowledges the first frame only.
-fn first_only<L: Records>(around: &mut Around<'_, L>) {
+fn first_only<L: Queues>(around: &mut Around<'_, L>) {
     around.port.set_air(BEST_EFFORT, Air::Ack);
     around
         .port
@@ -2745,7 +2736,7 @@ fn a_single_that_ends_while_the_gate_closes_gives_its_queue_back() {
         assert_eq!(around.told.gates, 1, "the gate's closing ended");
         assert!(!opened(&around));
         assert_eq!(
-            around.port.queue(BEST_EFFORT).hardware,
+            around.port.air(BEST_EFFORT),
             HardwareIs::Free,
             "the single's queue is free"
         );

@@ -4,27 +4,28 @@
 //! The port carries a record beside each frame and never reads it
 //! ([`TxPort`]): the engine reads it back when the frame's chain is
 //! published, when it ends and when it is withdrawn. So the engine keeps
-//! no book of what it laid: what a frame needs at its end (its peer, its
-//! TID, its number, its link's generation, its length on the air, when it
-//! was admitted and how often it went) rides with it.
+//! no book of what it laid: what a frame needs at its end (its number, its
+//! link's generation, its length on the air, when it was admitted and how
+//! often it went) rides with it. Whose it is and of which TID its queue
+//! says, which is a peer's and a TID's ([`QueueId`]).
 
 use crate::AggregateRetry;
 use crate::engine::Peer;
 use crate::events::{AggregateSettled, DataEvent, DataLoss};
-use crate::plane::RateLesson;
-use oer_portable_bounded::Index;
+use crate::plane::{Publishing, RateLesson};
+use crate::queues::{QueueId, QueueSet};
 use oer_portable_events::{EventSink, report};
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
     AggregateEnd, AggregateOutcome, AggregatePpdu, ControlCommands, DataPlanePort, Delivery,
-    FrameSet, Ieee80211Capabilities, PhyRate, PortBase, Sent, SentOf, Settlement, SingleEnd,
-    SingleOutcome, SinglePpdu, SupportedEdca, TxEstimate, TxOutcome, TxPort, Withdrawn,
+    FrameSet, HardwareIs, Ieee80211Capabilities, PhyRate, PortBase, Sent, SentOf, Settlement,
+    SingleEnd, SingleOutcome, SinglePpdu, SupportedEdca, TxEstimate, TxOutcome, TxPort, TxQueue,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::acknowledges;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
 use oer_protocols_ieee80211_wire::ampdu::AmpduLength;
 use oer_protocols_ieee80211_wire::frame::set_retry_bit;
-use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
+use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use crate::cost::{PsduOctets, aggregate_cost, single_cost};
@@ -37,15 +38,15 @@ pub type SinglePlan<'id, K> = SinglePpdu<'id, K>;
 pub type AggregatePlan<'id, K> = AggregatePpdu<'id, K>;
 
 /// The transmit side of an engine's port: its capabilities and its book
-/// over buffers of `BYTES` octets, `FRAMES` of them, a logical queue an
-/// access category, the engine's record of `PEERS` beside each frame and
+/// over buffers of `BYTES` octets, `FRAMES` of them, a logical queue a TID of
+/// each of its `PEERS`, the engine's record beside each frame and
 /// the engine's plans in each chain. The data plane lays, publishes,
 /// settles and withdraws through it alone.
 pub trait EngineTx<'id, const PEERS: usize, const BYTES: usize, const FRAMES: usize>:
     PortBase<'id>
     + TxPort<
-        WmmAccessCategory,
-        Frame<PEERS>,
+        QueueId<PEERS>,
+        Frame,
         SinglePlan<'id, <Self as PortBase<'id>>::Caps>,
         AggregatePlan<'id, <Self as PortBase<'id>>::Caps>,
         BYTES,
@@ -59,8 +60,8 @@ impl<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>
 where
     P: PortBase<'id>
         + TxPort<
-            WmmAccessCategory,
-            Frame<PEERS>,
+            QueueId<PEERS>,
+            Frame,
             SinglePlan<'id, <P as PortBase<'id>>::Caps>,
             AggregatePlan<'id, <P as PortBase<'id>>::Caps>,
             BYTES,
@@ -105,11 +106,7 @@ impl LinkSerial {
 /// withdrawal need of it. A record is plain data; the port copies it and
 /// never reads it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Frame<const PEERS: usize> {
-    /// The peer it goes to.
-    pub(crate) peer: Peer<PEERS>,
-    /// Its TID.
-    pub(crate) tid: WmmUserPriority,
+pub struct Frame {
     /// Its Sequence Number.
     pub(crate) sequence: SequenceNumber,
     /// The generation of the link it was written for: a frame of an ended
@@ -130,7 +127,7 @@ pub struct Frame<const PEERS: usize> {
     pub(crate) singles: u8,
 }
 
-impl<const PEERS: usize> Frame<PEERS> {
+impl Frame {
     /// Whether a transmission of it may have reached a receiver, as a
     /// single or in an aggregate.
     pub(crate) const fn reached_air(&self) -> bool {
@@ -138,13 +135,11 @@ impl<const PEERS: usize> Frame<PEERS> {
     }
 }
 
-impl<const PEERS: usize> Default for Frame<PEERS> {
+impl Default for Frame {
     /// The record of a buffer that holds no frame, which the book keeps in
     /// its free slots and never hands out: a lay writes every field.
     fn default() -> Self {
         Self {
-            peer: Peer::of_index(Index::FIRST),
-            tid: WmmUserPriority::UP0,
             sequence: SequenceNumber::ZERO,
             link: LinkSerial::BEFORE_ANY,
             psdu: 0,
@@ -218,11 +213,7 @@ const fn aggregate_rate<B, D>(outcome: &AggregateOutcome<B, D>) -> Option<PhyRat
 /// Annex C), the time after the MSDU's initial transmission after which no
 /// further attempt is made. Its age counts from its admission, which its
 /// initial transmission follows.
-pub(crate) fn expired<const PEERS: usize>(
-    record: &Frame<PEERS>,
-    now: Instant,
-    lifetime: Duration,
-) -> bool {
+pub(crate) fn expired(record: &Frame, now: Instant, lifetime: Duration) -> bool {
     now.checked_duration_since(record.admitted)
         .is_some_and(|age| age >= lifetime)
 }
@@ -249,17 +240,17 @@ pub(crate) enum Settling<'s, Caps> {
 /// by frame by the port ([`Settlement`]), told to the events, and the
 /// tally the engine charges and teaches after.
 pub(crate) struct ChainEnd<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize> {
-    /// The access category whose hardware queue carried the chain.
-    category: WmmAccessCategory,
+    /// The queue the chain went from.
+    queue: QueueId<PEERS>,
     sent: SentPlans<'id, Caps, K, B, D>,
     settling: Settling<'a, Caps>,
-    /// Whether a record is of a link that still holds.
+    /// Whether a record is of its queue's link that still holds.
     current: C,
     /// The transmissions a single's retry plan makes now; `None` while
-    /// the policy gives the frame no plan.
+    /// the policy gives the queue no plan.
     budget: T,
     events: &'a mut E,
-    tally: Tally<PEERS>,
+    tally: Tally,
 }
 
 /// Whether a chain's frames were all of links that still hold.
@@ -284,12 +275,12 @@ enum Transmission {
 
 /// What a chain's frames came to.
 #[derive(Clone, Copy, Debug, Default)]
-struct Tally<const PEERS: usize> {
+struct Tally {
     /// The frames asked, each a position of the chain: at most a frame
     /// set's 64.
     went: u8,
-    /// Its frames' peer and TID and where its TID's window moves.
-    seen: Seen<PEERS>,
+    /// Where its TID's window moves.
+    moves: Moves,
     /// Whether a frame of an ended link went in it.
     chain_link: ChainLink,
     delivered: u8,
@@ -326,37 +317,24 @@ impl Psdu {
     }
 }
 
-/// What a chain's frames showed of it: the first frame's peer and TID (a
-/// chain is one peer's, of one TID when it aggregates), and the number its
-/// TID's window moves to.
+/// Where a chain's frames move their TID's window.
 #[derive(Clone, Copy, Debug, Default)]
-enum Seen<const PEERS: usize> {
-    /// No frame was counted.
-    #[default]
-    Nothing,
+enum Moves {
     /// No frame left or was kept: the window stays.
-    Stays(Peer<PEERS>, WmmUserPriority),
+    #[default]
+    Stays,
     /// Frames left and none was kept: the window moves past the last.
-    Left(Peer<PEERS>, WmmUserPriority, SequenceNumber),
+    Left(SequenceNumber),
     /// A frame was kept for a retry: the window moves to the oldest kept.
-    Kept(Peer<PEERS>, WmmUserPriority, SequenceNumber),
+    Kept(SequenceNumber),
 }
 
-impl<const PEERS: usize> Seen<PEERS> {
-    /// A frame of `of` was counted: the first names the chain.
-    const fn counted(self, of: (Peer<PEERS>, WmmUserPriority)) -> Self {
-        match self {
-            Self::Nothing => Self::Stays(of.0, of.1),
-            seen => seen,
-        }
-    }
-
+impl Moves {
     /// The chain's frame `sequence` left.
     const fn left(self, sequence: SequenceNumber) -> Self {
         match self {
-            Self::Nothing => Self::Nothing,
-            Self::Stays(peer, tid) | Self::Left(peer, tid, _) => Self::Left(peer, tid, sequence),
-            kept @ Self::Kept(..) => kept,
+            Self::Stays | Self::Left(_) => Self::Left(sequence),
+            kept @ Self::Kept(_) => kept,
         }
     }
 
@@ -364,28 +342,17 @@ impl<const PEERS: usize> Seen<PEERS> {
     /// is the oldest.
     const fn kept(self, sequence: SequenceNumber) -> Self {
         match self {
-            Self::Nothing => Self::Nothing,
-            Self::Stays(peer, tid) | Self::Left(peer, tid, _) => Self::Kept(peer, tid, sequence),
-            kept @ Self::Kept(..) => kept,
-        }
-    }
-
-    /// The chain's peer and TID; `None` when no frame was counted.
-    const fn of(self) -> Option<(Peer<PEERS>, WmmUserPriority)> {
-        match self {
-            Self::Nothing => None,
-            Self::Stays(peer, tid) | Self::Left(peer, tid, _) | Self::Kept(peer, tid, _) => {
-                Some((peer, tid))
-            }
+            Self::Stays | Self::Left(_) => Self::Kept(sequence),
+            kept @ Self::Kept(_) => kept,
         }
     }
 
     /// The number the window moves to; `None` when it stays.
     fn window_to(self) -> Option<SequenceNumber> {
         match self {
-            Self::Nothing | Self::Stays(..) => None,
-            Self::Left(.., last) => Some(last.wrapping_add(1)),
-            Self::Kept(.., oldest) => Some(oldest),
+            Self::Stays => None,
+            Self::Left(last) => Some(last.wrapping_add(1)),
+            Self::Kept(oldest) => Some(oldest),
         }
     }
 }
@@ -397,7 +364,7 @@ impl<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize>
     /// record of a link that still holds, `budget` the transmissions of a
     /// single's plan.
     pub(crate) fn new(
-        category: WmmAccessCategory,
+        queue: QueueId<PEERS>,
         sent: SentPlans<'id, Caps, K, B, D>,
         settling: Settling<'a, Caps>,
         current: C,
@@ -405,7 +372,7 @@ impl<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize>
         events: &'a mut E,
     ) -> Self {
         Self {
-            category,
+            queue,
             sent,
             settling,
             current,
@@ -416,19 +383,18 @@ impl<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize>
     }
 }
 
-impl<Caps, E, C, T, K, B, D, const PEERS: usize> Settlement<Frame<PEERS>>
+impl<Caps, E, C, T, K, B, D, const PEERS: usize> Settlement<Frame>
     for ChainEnd<'_, '_, Caps, E, C, T, K, B, D, PEERS>
 where
     Caps: Ieee80211Capabilities,
     E: EventSink<DataEvent>,
-    C: Fn(&Frame<PEERS>) -> bool,
-    T: FnMut(&Frame<PEERS>) -> Option<u16>,
+    C: Fn(QueueId<PEERS>, &Frame) -> bool,
+    T: FnMut(QueueId<PEERS>) -> Option<u16>,
 {
-    fn frame(&mut self, record: &mut Frame<PEERS>) -> Delivery {
+    fn frame(&mut self, record: &mut Frame) -> Delivery {
         let tally = &mut self.tally;
         let position = tally.went;
         tally.went = tally.went.saturating_add(1);
-        tally.seen = tally.seen.counted((record.peer, record.tid));
         tally.psdu = match (&self.sent, tally.psdu) {
             (Sent::Single { .. }, _) => Psdu::Single(record.psdu),
             // The chain's frames in its order, at the minimum it went with:
@@ -453,7 +419,7 @@ where
                 return Delivery::Leaves;
             }
         };
-        if !(self.current)(record) {
+        if !(self.current)(self.queue, record) {
             // An ended link's frame neither retries nor moves a window.
             tally.chain_link = ChainLink::Ended;
             return Delivery::Leaves;
@@ -486,7 +452,7 @@ where
         }
         if delivered {
             tally.delivered = tally.delivered.saturating_add(1);
-            tally.seen = tally.seen.left(record.sequence);
+            tally.moves = tally.moves.left(record.sequence);
             return Delivery::Leaves;
         }
         tally.missed = tally.missed.union(only(position));
@@ -507,18 +473,13 @@ where
                 outcome: TxOutcome::Expired { .. },
                 ..
             } => Some(DataLoss::Expired),
-            _ if expired(
-                record,
-                now,
-                edca.msdu_lifetime(record.tid.access_category()),
-            ) =>
-            {
+            _ if expired(record, now, edca.msdu_lifetime(self.queue.category())) => {
                 Some(DataLoss::Expired)
             }
             // A single's plan: its transmissions ran out. A frame the
             // policy gives no plan now stays; its lifetime or its link's
             // end takes it.
-            Sent::Single { .. } => (self.budget)(record)
+            Sent::Single { .. } => (self.budget)(self.queue)
                 .filter(|&transmissions| u16::from(record.singles) >= transmissions)
                 .map(|_| DataLoss::RetryLimit),
             Sent::Aggregate { .. } => retry
@@ -529,18 +490,18 @@ where
             Some(loss) => {
                 report(self.events, || DataEvent::DataLost(loss));
                 tally.dropped = tally.dropped.saturating_add(1);
-                tally.seen = tally.seen.left(record.sequence);
+                tally.moves = tally.moves.left(record.sequence);
                 Delivery::Leaves
             }
             None => {
                 tally.kept = tally.kept.saturating_add(1);
-                tally.seen = tally.seen.kept(record.sequence);
+                tally.moves = tally.moves.kept(record.sequence);
                 Delivery::Kept
             }
         }
     }
 
-    fn retry(&mut self, record: &Frame<PEERS>, mpdu: &mut [u8]) {
+    fn retry(&mut self, record: &Frame, mpdu: &mut [u8]) {
         // A transmission of the frame went without its ACK: its next send
         // is a retransmission (IEEE Std 802.11-2020, 9.2.4.1.6). A frame
         // whose MPDU never reached the air (a CTS timeout before it) goes
@@ -569,12 +530,10 @@ pub enum NextWindow {
 /// What a chain's end came to, read once its frames were asked.
 #[derive(Clone, Copy, Debug)]
 pub struct Ended<K, B, D, const PEERS: usize> {
-    /// The access category whose hardware queue carried the chain.
-    pub category: WmmAccessCategory,
+    /// The queue the chain went from.
+    pub queue: QueueId<PEERS>,
     /// Where its category's contention window moves.
     pub window: NextWindow,
-    /// The chain's peer and TID: its first frame's.
-    pub of: Option<(Peer<PEERS>, WmmUserPriority)>,
     /// What one attempt cost on the air.
     pub cost: TxEstimate,
     /// What the end teaches the rate selection; `None` for a chain of an
@@ -598,7 +557,7 @@ where
     /// aggregate's octets, its lesson and its window's head.
     pub(crate) fn ended(self) -> Ended<K, B, D, PEERS> {
         let Self {
-            category,
+            queue,
             sent,
             settling,
             events,
@@ -637,13 +596,12 @@ where
             }
         };
         Ended {
-            category,
+            queue,
             window,
-            of: tally.seen.of(),
             cost,
             lesson,
             dropped: tally.dropped,
-            window_to: tally.seen.window_to().filter(|_| current),
+            window_to: tally.moves.window_to().filter(|_| current),
         }
     }
 }
@@ -679,23 +637,22 @@ where
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
-    C: Fn(&Frame<PEERS>) -> bool,
-    T: FnMut(&Frame<PEERS>) -> Option<u16>,
+    C: Fn(QueueId<PEERS>, &Frame) -> bool,
+    T: FnMut(QueueId<PEERS>) -> Option<u16>,
     E: EventSink<DataEvent>,
 {
     port.settle(
-        |category, sent: SentOf<P, SinglePlan<'id, P::Caps>, AggregatePlan<'id, P::Caps>>| {
-            ChainEnd::new(category, sent, settling, current, budget, events)
+        |queue, sent: SentOf<P, SinglePlan<'id, P::Caps>, AggregatePlan<'id, P::Caps>>| {
+            ChainEnd::new(queue, sent, settling, current, budget, events)
         },
     )
     .map(ChainEnd::ended)
 }
 
-/// Withdraw the frames of `category` that `chosen` names, each lost as left
-/// behind, while its hardware queue has no chain out: at most `FRAMES`, the
-/// port's buffers. Per frame, the book asks the records from the oldest
-/// until one is named, so a chosen head is taken at once.
-pub(crate) fn withdraw_named<
+/// Withdraw every frame of `queue` that waits, each lost as left behind: at
+/// most `FRAMES`, the port's buffers. What is in a chain out leaves at its
+/// settlement.
+pub(crate) fn withdraw_waiting<
     'id,
     P,
     E,
@@ -704,21 +661,94 @@ pub(crate) fn withdraw_named<
     const FRAMES: usize,
 >(
     port: &mut P,
-    category: WmmAccessCategory,
-    chosen: impl Fn(&Frame<PEERS>) -> bool,
+    queue: QueueId<PEERS>,
     events: &mut E,
-    mut each: impl FnMut(Frame<PEERS>),
+    mut each: impl FnMut(Frame),
 ) where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     E: EventSink<DataEvent>,
 {
     for _ in 0..FRAMES {
-        match port.withdraw(category, &chosen) {
-            Withdrawn::Taken(record) => {
-                report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
-                each(record);
+        let Some(record) = port.withdraw(queue) else {
+            return;
+        };
+        report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
+        each(record);
+    }
+}
+
+/// The queues of `category` with a frame that waits in the port, of the peers
+/// whose data `goes`.
+pub(crate) fn waiting<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    port: &P,
+    category: WmmAccessCategory,
+    goes: impl Fn(Peer<PEERS>) -> bool,
+) -> QueueSet<PEERS>
+where
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+{
+    let mut waiting = QueueSet::EMPTY;
+    for peer in Peer::every().filter(|peer| goes(*peer)) {
+        for queue in QueueId::of_category(peer, category) {
+            if port.queue(queue).waiting().get() != 0 {
+                waiting.insert(queue);
             }
-            Withdrawn::None | Withdrawn::Busy => return,
         }
     }
+    waiting
+}
+
+/// What came of publishing one queue's head.
+pub(crate) enum Attempt {
+    /// A chain went.
+    Went,
+    /// Its hardware queue has a chain out.
+    Busy,
+    /// The head is not to go any more, and was withdrawn: the next is asked.
+    Dropped,
+    /// Nothing of the queue goes now.
+    Waits,
+}
+
+/// Publish, an access category after another, of the queues with a frame that
+/// waits the one `choose` names; one that cannot go now makes room for the
+/// next. `goes` tells the peers whose data goes.
+///
+/// Longest run of a category: a pass takes a frame from the port or a queue
+/// from the set, or is the last.
+pub(crate) fn publish_chosen<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    port: &mut P,
+    goes: impl Fn(Peer<PEERS>) -> bool,
+    choose: impl Fn(QueueSet<PEERS>) -> Option<QueueId<PEERS>>,
+    mut attempt: impl FnMut(&mut P, QueueId<PEERS>) -> Attempt,
+) -> Publishing
+where
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+{
+    let mut went = Publishing::Nothing;
+    for category in WmmAccessCategory::ALL {
+        if port.air(category) != HardwareIs::Free {
+            continue;
+        }
+        let mut among = waiting(port, category, &goes);
+        while let Some(queue) = choose(among) {
+            match attempt(port, queue) {
+                Attempt::Went => {
+                    went = Publishing::Went;
+                    break;
+                }
+                Attempt::Busy => break,
+                Attempt::Waits => among.remove(queue),
+                Attempt::Dropped => {
+                    if went == Publishing::Nothing {
+                        went = Publishing::Dropped;
+                    }
+                    if port.queue(queue).waiting().get() == 0 {
+                        among.remove(queue);
+                    }
+                }
+            }
+        }
+    }
+    went
 }

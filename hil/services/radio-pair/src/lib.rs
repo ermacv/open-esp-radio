@@ -1277,10 +1277,11 @@ pub enum Width {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Disturb {
     Nothing,
-    /// The third frame laid is withdrawn before it goes, and the first
-    /// answer that acknowledges a frame is told to the plane without its
-    /// oldest acknowledged frame: that one is kept and sent again with
-    /// Retry.
+    /// While the first chain is out, of three frames at most, the oldest
+    /// frame that waits behind it is withdrawn and the next laid, behind an
+    /// aggregate into the buffer it gave. The first answer that acknowledges
+    /// a frame is told to the plane without its oldest acknowledged frame:
+    /// that one is kept and sent again with Retry.
     WithdrawAndKeep,
 }
 

@@ -460,7 +460,7 @@ fn refusals_ap<const PEERS: usize, const POOL: usize>(
 }
 
 /// The tag of the unit the network holds last: its frame's last octet.
-fn lent_tag<L: Records>(around: &Around<'_, L>) -> u8 {
+fn lent_tag<L: Queues>(around: &Around<'_, L>) -> u8 {
     let (unit, span) = around.net.lent.last().expect("a unit is lent");
     let bytes = around.port.place_bytes(unit.place()).unwrap();
     let end = usize::from(span.offset) + usize::from(span.length);
@@ -740,7 +740,7 @@ fn bar(starting: u16) -> Vec<u8> {
 }
 
 /// The tags of the data the network got, in order.
-fn tags<L: Records>(around: &Around<'_, L>) -> Vec<u8> {
+fn tags<L: Queues>(around: &Around<'_, L>) -> Vec<u8> {
     around
         .net
         .received

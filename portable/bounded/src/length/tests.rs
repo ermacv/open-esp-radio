@@ -104,3 +104,10 @@ fn a_length_less_another_stops_at_zero() {
     assert_eq!(five.less(Length::<64>::constant::<5>()).get(), 0);
     assert_eq!(five.less(Length::<64>::constant::<9>()).get(), 0);
 }
+
+#[test]
+fn a_length_past_its_maximum_is_clamped_to_it() {
+    for (length, expected) in [(0, 0), (3, 3), (4, 4), (5, 4), (usize::MAX, 4)] {
+        assert_eq!(Length::<4>::clamped(length).get(), expected);
+    }
+}

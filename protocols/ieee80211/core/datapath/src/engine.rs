@@ -80,8 +80,7 @@ use oer_protocols_ieee80211_contracts_port::{
     KeyPlace as PortKeyPlace, LinkCommands, MpduLength, PLACES, PairwiseSlot, PortRate, PortSink,
     Ppdu, Publish, Published, RadioLayout, ReceiveOff, Received, RemainingLifetime, RetryPlan,
     RulePlace, RxHead, RxMetadata, Signal, Station as StationRole, Stopped, SupportedEdca,
-    TbttEvent, TransmitGate, TxFacts, TxResponse, TxTypes, UnitHandle, WindowExponent,
-    Withdrawn as PortWithdrawn,
+    TbttEvent, TransmitGate, TxFacts, TxQueue, TxResponse, TxTypes, UnitHandle, WindowExponent,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_installation::Rest;
@@ -109,17 +108,21 @@ use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::{LinkProtection, Spp};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 
 use crate::events::{DataEvent, DataLoss};
 use crate::numbers::{LinkSpace, TxKey, TxNumbers};
 use crate::plane::{
     AggregateRates, Contending, DataLink, DataPlane, Intake, IntakeRefusal, Offered, PlanRates,
-    PpduPlan, Publishing, RateLesson, TxWindow, Waits, rest_port,
+    PpduPlan, Publishing, RateLesson, Starting, TxWindow, Waits, rest_port,
 };
-use crate::queues::{QueueId, TxQueues};
+use crate::queues::{QueueId, TxQueues, rank};
 pub use crate::record::{AggregatePlan, EnginePort, EngineTx, Frame, SinglePlan};
-use crate::record::{LinkSerial, NextWindow, Settling, expired, settle_one, withdraw_named};
+use crate::record::{
+    Attempt, LinkSerial, NextWindow, Settling, expired, publish_chosen, settle_one, waiting,
+    withdraw_waiting,
+};
 
 /// The FCS every MPDU carries on the air (IEEE Std 802.11-2020, 9.2.4.8).
 const FCS_LEN: u16 = 4;
@@ -838,6 +841,37 @@ pub enum Carrying {
     Held,
 }
 
+/// A link's [`Carrying`], and since when it is held: of the links with a frame
+/// laid the one held longest gives a buffer that another's data needs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Carriage {
+    Carrying,
+    Held { since: Instant },
+}
+
+impl Carriage {
+    const fn new(carrying: Carrying, now: Instant) -> Self {
+        match carrying {
+            Carrying::Carrying => Self::Carrying,
+            Carrying::Held => Self::Held { since: now },
+        }
+    }
+
+    const fn is(self) -> Carrying {
+        match self {
+            Self::Carrying => Carrying::Carrying,
+            Self::Held { .. } => Carrying::Held,
+        }
+    }
+
+    /// Hold it from `now` on, or as long as it is held already.
+    const fn hold(&mut self, now: Instant) {
+        if let Self::Carrying = self {
+            *self = Self::Held { since: now };
+        }
+    }
+}
+
 /// Whether a TID's intake is held for a number the controller names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Hold {
@@ -863,7 +897,7 @@ impl Hold {
 /// A linked peer: its link and its state.
 struct Linked<E> {
     link: E,
-    carrying: Carrying,
+    carriage: Carriage,
     hold: Hold,
     /// The last frame accepted from the peer in each of its sequence
     /// spaces: a link's, so a new link remembers nothing of the last.
@@ -1433,6 +1467,8 @@ where
         // on the air charges them after this.
         self.unlink_form(Seal(()), peer, turn.port, turn.events);
         *peer.slot(&mut self.entries) = Entry::Free;
+        // What it had in the port gave its places.
+        self.queues.unblock();
     }
 
     /// Link the free `peer`: its entry holds `link`.
@@ -1452,7 +1488,7 @@ where
         self.link_form(Seal(()), peer);
         *peer.slot(&mut self.entries) = Entry::Linked(Linked {
             link,
-            carrying,
+            carriage: Carriage::new(carrying, turn.now),
             hold: Hold::Nothing,
             accepted: RxDuplicateFilter::new(),
         });
@@ -1606,15 +1642,16 @@ where
     /// within one budget. A round is owed when the budget ran out with more
     /// to take, or the turn took its `POOL` from the network.
     ///
-    /// A publication that went lifts the queues' blocks: what waited for it
-    /// is laid beside the chain on the air, the next publication's frames.
+    /// A publication that went, or dropped what waited, lifts the queues'
+    /// blocks: what waited for it is laid in its place.
     ///
-    /// Longest run: budget + `POOL` + 2 passes. A pass goes on only when it
-    /// moved something: a take from the network (at most `POOL` a turn,
-    /// `drain`), an MSDU into the form (at most the budget a turn, `fill`),
-    /// or a publication (at most one a hardware queue a turn: a chain is on
-    /// the air until its end, which no pass brings); one more pass finds
-    /// nothing.
+    /// Longest run: budget + `POOL` + `FRAMES` + 2 passes. A pass goes on
+    /// only when it moved something: a take from the network (at most `POOL`
+    /// a turn, `drain`), an MSDU into the form (at most the budget a turn,
+    /// `fill`), a publication (at most one a hardware queue a turn: a chain
+    /// is on the air until its end, which no pass brings) or a drop (of a
+    /// frame that waited since before the turn: at most the port's); one more
+    /// pass finds nothing.
     fn intake<
         N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -1632,7 +1669,7 @@ where
             let drained = self.drain(turn, &mut drawn);
             let filled = self.fill(Seal(()), turn, &mut taken);
             let published = self.publish(Seal(()), turn);
-            if published == Publishing::Went {
+            if published != Publishing::Nothing {
                 self.queues.unblock();
             }
             if !drained && filled == 0 && published == Publishing::Nothing {
@@ -1993,7 +2030,8 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        self.change(turn, |linked| linked.carrying = Carrying::Held)
+        let now = turn.now;
+        self.change(turn, |linked| linked.carriage.hold(now))
     }
 
     /// Let it go again.
@@ -2007,7 +2045,20 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        self.change(turn, |linked| linked.carrying = Carrying::Carrying)
+        self.change(turn, |linked| linked.carriage = Carriage::Carrying)
+    }
+
+    /// Whether data waits for the peer, in the engine's queues or in the
+    /// port, not on the air: what an access point's beacon says of a client
+    /// that sleeps. It is read from the lists and kept beside none.
+    pub fn buffered(&self, port: &P) -> BufferedTraffic {
+        let laid =
+            |tid: WmmUserPriority| port.queue(QueueId::new(self.peer, tid)).waiting().get() != 0;
+        if self.engine.queues.holds(self.peer) || WmmUserPriority::ALL.into_iter().any(laid) {
+            BufferedTraffic::Buffered
+        } else {
+            BufferedTraffic::Clear
+        }
     }
 
     /// Take the next number of the link's own space, for a frame of the
@@ -2053,7 +2104,7 @@ where
     pub(crate) fn is_held(&mut self) -> bool {
         self.engine
             .linked_mut(self.peer)
-            .is_some_and(|linked| linked.carrying == Carrying::Held)
+            .is_some_and(|linked| linked.carriage.is() == Carrying::Held)
     }
 }
 
@@ -2938,7 +2989,7 @@ where
                         own: link.header.source(),
                         protection: link.header.protection(),
                         management: link.management,
-                        carrying: linked.carrying,
+                        carrying: linked.carriage.is(),
                         agreements: admitted(link.header.peer_qos()),
                     },
                     pairwise: keys.received(),
@@ -3063,7 +3114,7 @@ impl<L, const PEERS: usize> Senders<PEERS> for Clients<'_, L, PEERS> {
             own,
             protection: LinkProtection::Open,
             management: FrameProtection::Unprotected,
-            carrying: linked.carrying,
+            carrying: linked.carriage.is(),
         })
     }
 
@@ -3109,7 +3160,7 @@ impl<L, const PEERS: usize> Senders<PEERS> for Clients<'_, L, PEERS> {
     }
 
     fn carrying(&self, transmitter: Eui48) -> Option<Carrying> {
-        self.at(transmitter).map(|(_, linked)| linked.carrying)
+        self.at(transmitter).map(|(_, linked)| linked.carriage.is())
     }
 
     /// A client's key is not the engine's yet: its protected frames are
@@ -3194,7 +3245,7 @@ where
                 [
                     Entry::Linked(Linked {
                         link,
-                        carrying: Carrying::Carrying,
+                        carriage: Carriage::Carrying,
                         hold,
                         ..
                     }),
@@ -3216,15 +3267,7 @@ where
         let KeyAir::Quiet(mut key) = keys.air() else {
             return 0;
         };
-        // While a TID drains for its name, its access category's list
-        // empties: every TID of the category waits.
-        if let Some(named) = hold.tid() {
-            for tid in WmmUserPriority::ALL {
-                if tid.access_category() == named.access_category() {
-                    queues.block(QueueId::of_tid(tid));
-                }
-            }
-        }
+        // A TID that is named waits: its list empties.
         let hold = hold.tid().map(QueueId::of_tid);
         let mut moved: u8 = 0;
         // Each pass takes an MSDU against the budget or blocks a queue.
@@ -3291,16 +3334,16 @@ where
                     ..
                 },
             entries,
+            queues,
             ..
         } = self
         else {
             return Publishing::Nothing;
         };
-        // A held link's data stays; without a link the publication only
-        // withdraws the heads of the ended one.
+        // A held link's data stays.
         if let [
             Entry::Linked(Linked {
-                carrying: Carrying::Held,
+                carriage: Carriage::Held { .. },
                 ..
             }),
         ] = entries
@@ -3317,13 +3360,16 @@ where
         plane.publish(
             turn.port,
             &gate,
-            turn.now,
-            &mut PeerRates {
-                rates: &mut *turn.rates,
-                peer: ACCESS_POINT,
+            |among| queues.least_air(among),
+            Starting {
+                now: turn.now,
+                rates: &mut PeerRates {
+                    rates: &mut *turn.rates,
+                    peer: ACCESS_POINT,
+                },
+                draws: turn.draws,
             },
             turn.events,
-            turn.draws,
         )
     }
 
@@ -3379,9 +3425,7 @@ where
             if let Some(lesson) = ended.lesson {
                 turn.rates.learn(ACCESS_POINT, lesson, turn.now);
             }
-            if let Some((_, tid)) = ended.of {
-                queues.charge(QueueId::of_tid(tid), ended.cost);
-            }
+            queues.charge(ended.queue, ended.cost);
         }
         // A hardware queue may be free again.
         queues.unblock();
@@ -3397,7 +3441,7 @@ where
         // chains written under the installed key ended and settled first.
         let quiet = WmmAccessCategory::ALL
             .iter()
-            .all(|category| port.queue(*category).hardware == HardwareIs::Free);
+            .all(|category| port.air(*category) == HardwareIs::Free);
         if !quiet {
             return None;
         }
@@ -3498,10 +3542,8 @@ where
         let Hold::Draining(tid) = linked.hold else {
             return;
         };
-        // The port holds nothing of its access category: none of its
-        // numbers waits or is on the air.
-        let queue = port.queue(tid.access_category());
-        if queue.laid.get() != 0 || queue.hardware != HardwareIs::Free {
+        // None of its numbers waits in the port or is on the air.
+        if port.queue(QueueId::of_tid(tid)).laid.get() != 0 {
             return;
         }
         let number = linked.link.numbers.next(tid);
@@ -3594,7 +3636,9 @@ where
         }
         let mut moved: u8 = 0;
         // Each pass takes an MSDU against the budget or blocks a queue.
-        for _ in 0..usize::from(*budget).saturating_add(QueueId::<PEERS>::COUNT) {
+        // The one after a held client's buffer was taken lays into it.
+        let passes = usize::from(*budget).saturating_add(QueueId::<PEERS>::COUNT);
+        for _ in 0..passes.saturating_mul(2) {
             if *taken >= *budget {
                 break;
             }
@@ -3602,28 +3646,30 @@ where
                 break;
             };
             let tid = queue.tid();
-            let category = tid.access_category();
-            let now = turn.port.queue(category);
-            // A publication takes a single: its category is laid while no
-            // frame waits in its list beside the chain out, which may be on
-            // the air.
-            let (0, Entry::Linked(linked)) = (now.waiting().get(), queue.peer().slot(entries))
-            else {
+            let Entry::Linked(linked) = queue.peer().entry(entries) else {
                 queues.block(queue);
                 continue;
             };
-            if linked.carrying != Carrying::Carrying || linked.hold.tid() == Some(tid) {
+            if linked.carriage != Carriage::Carrying || linked.hold.tid() == Some(tid) {
                 // Its link carries nothing of it now.
                 queues.block(queue);
                 continue;
             }
+            // A publication takes a single: one is laid while none of the
+            // category that may go waits beside the chain out, which may be
+            // on the air. A held client's frames hold nobody.
+            if !waiting(turn.port, queue.category(), |peer| goes(entries, peer)).is_empty() {
+                queues.block(queue);
+                continue;
+            }
+            let Entry::Linked(linked) = queue.peer().slot(entries) else {
+                break;
+            };
             let Some(msdu) = queues.oldest(queue) else {
                 break;
             };
             let frame = turn.network.frame(&msdu.memory, msdu.length);
             let record = Frame {
-                peer: queue.peer(),
-                tid,
                 sequence: linked.link.link.numbers.next(tid),
                 link: *queue.peer().entry(&form.generations),
                 psdu: 0,
@@ -3631,7 +3677,8 @@ where
                 attempts: 0,
                 singles: 0,
             };
-            let refusal = match Self::lay(turn.port, *own, &linked.link.link, record, frame) {
+            let refusal = match Self::lay(turn.port, *own, &linked.link.link, queue, record, frame)
+            {
                 Ok(()) => {
                     // The number the MPDU carries is drawn now that it is
                     // laid.
@@ -3639,7 +3686,13 @@ where
                     None
                 }
                 Err(Laying::Refused(reason)) => Some(reason),
-                Err(Laying::NoBuffer) => break,
+                Err(Laying::NoBuffer) => {
+                    // Its MSDU is laid in the next pass, or waits.
+                    if Self::give_up_held(turn.port, entries, turn.events) {
+                        continue;
+                    }
+                    break;
+                }
             };
             let Some(msdu) = queues.pop(queue) else {
                 break;
@@ -3663,6 +3716,7 @@ where
             data: Data::Flowing(_),
             places: Places { form, gate, .. },
             entries,
+            queues,
             ..
         } = self
         else {
@@ -3671,15 +3725,16 @@ where
         if gate.is() != GateIs::Open {
             return Publishing::Nothing;
         }
-        let mut went = Publishing::Nothing;
-        for category in WmmAccessCategory::ALL {
-            // Longest run: the port's `FRAMES` buffers, a head of an ended
-            // link or an expired one withdrawn each pass, and one pass that
-            // publishes.
-            for _ in 0..=FRAMES {
+        let entries = &*entries;
+        publish_chosen(
+            turn.port,
+            |peer| goes(entries, peer),
+            |among| queues.least_air(among),
+            |port, queue| {
+                let category = queue.category();
                 let mut publication = Singling {
-                    form,
-                    entries: &*entries,
+                    edca: &form.edca,
+                    queue,
                     rates: &mut *turn.rates,
                     now: turn.now,
                     head: Head::Asked,
@@ -3690,45 +3745,24 @@ where
                     },
                     draws: &mut *turn.draws,
                 };
-                match turn.port.publish(category, &mut publication) {
-                    Published::Sent => {
-                        went = Publishing::Went;
-                        break;
-                    }
-                    Published::Busy => break,
+                match port.publish(queue, &mut publication) {
+                    Published::Sent => return Attempt::Went,
+                    Published::Busy => return Attempt::Busy,
                     Published::Nothing => {}
                 }
-                let (loss, spent) = match publication.head {
-                    Head::EndedLink => (DataLoss::LeftBehind, None),
-                    Head::Expired => (DataLoss::Expired, None),
-                    Head::RetryLimit {
-                        peer,
-                        tid,
-                        sequence,
-                    } => (DataLoss::RetryLimit, Some((peer, tid, sequence))),
-                    Head::Asked => break,
+                let loss = match publication.head {
+                    Head::Expired => DataLoss::Expired,
+                    Head::RetryLimit => DataLoss::RetryLimit,
+                    Head::Asked => return Attempt::Waits,
                 };
-                // The head is the oldest frame the book asks: it is taken
-                // at once.
-                let now = turn.now;
-                let gone = |record: &Frame<PEERS>| {
-                    !form.holds(&*entries, record)
-                        || expired(
-                            record,
-                            now,
-                            form.edca.msdu_lifetime(record.tid.access_category()),
-                        )
-                        || spent == Some((record.peer, record.tid, record.sequence))
-                };
-                match turn.port.withdraw(category, gone) {
-                    PortWithdrawn::Taken(_) => {
-                        report(turn.events, || DataEvent::DataLost(loss));
-                    }
-                    PortWithdrawn::None | PortWithdrawn::Busy => break,
+                // No chain of the category is out: the head is the oldest
+                // that waits.
+                if port.withdraw(queue).is_some() {
+                    report(turn.events, || DataEvent::DataLost(loss));
                 }
-            }
-        }
-        went
+                Attempt::Dropped
+            },
+        )
     }
 
     fn next_queue(&self, _seal: Seal) -> Option<QueueId<PEERS>> {
@@ -3765,32 +3799,32 @@ where
         };
         // A chain a hardware queue at most.
         for _ in WmmAccessCategory::ALL {
-            let current = |record: &Frame<PEERS>| form.holds(&*entries, record);
+            let current =
+                |queue: QueueId<PEERS>, record: &Frame| form.holds(&*entries, queue, record);
             let settling = Settling::Running {
                 now: turn.now,
                 retry: None,
                 edca: &form.edca,
             };
             let rates = &mut *turn.rates;
-            let budget = |record: &Frame<PEERS>| {
+            let budget = |queue: QueueId<PEERS>| {
                 rates
-                    .single(record.peer, record.tid)
+                    .single(queue.peer(), queue.tid())
                     .map(|plan| plan.transmissions())
             };
             let Some(ended) = settle_one(turn.port, settling, &current, budget, turn.events) else {
                 break;
             };
             // The category's window moves at its chain's end.
-            let window = form.windows.at_mut(ended.category);
+            let category = ended.queue.category();
+            let window = form.windows.at_mut(category);
             *window = match ended.window {
-                NextWindow::Least => form.edca.least(ended.category),
-                NextWindow::Widened => form.edca.widened(ended.category, *window),
+                NextWindow::Least => form.edca.least(category),
+                NextWindow::Widened => form.edca.widened(category, *window),
             };
-            if let Some((peer, tid)) = ended.of {
-                queues.charge(QueueId::new(peer, tid), ended.cost);
-                if let Some(lesson) = ended.lesson {
-                    turn.rates.learn(peer, lesson, turn.now);
-                }
+            queues.charge(ended.queue, ended.cost);
+            if let Some(lesson) = ended.lesson {
+                turn.rates.learn(ended.queue.peer(), lesson, turn.now);
             }
         }
         // A hardware queue may be free again.
@@ -3820,11 +3854,10 @@ where
                 .receive
                 .forget_fragments(linked.link.link.client.get());
         }
-        // What the port holds of the client on a free hardware queue is
-        // withdrawn; a single on the air settles at its end without a
-        // lesson, its link ended.
-        for category in WmmAccessCategory::ALL {
-            withdraw_named(port, category, |record| record.peer == peer, events, |_| {});
+        // What waits in the port of the client is withdrawn; a single on the
+        // air settles at its end without a lesson, its link ended.
+        for tid in WmmUserPriority::ALL {
+            withdraw_waiting(port, QueueId::new(peer, tid), events, |_| {});
         }
     }
 
@@ -3900,10 +3933,8 @@ where
             let Hold::Draining(tid) = linked.hold else {
                 continue;
             };
-            // The port holds nothing of its access category: none of its
-            // numbers waits or is on the air.
-            let queue = port.queue(tid.access_category());
-            if queue.laid.get() != 0 || queue.hardware != HardwareIs::Free {
+            // None of its numbers waits in the port or is on the air.
+            if port.queue(QueueId::new(peer, tid)).laid.get() != 0 {
                 continue;
             }
             let number = linked.link.link.numbers.next(tid);
@@ -3979,10 +4010,11 @@ where
         port: &mut P,
         own: IndividualAddress,
         link: &ClientLink<P::Link<AccessPointRole>>,
-        mut record: Frame<PEERS>,
+        queue: QueueId<PEERS>,
+        mut record: Frame,
         frame: &[u8],
     ) -> Result<(), Laying> {
-        let tid = record.tid;
+        let tid = queue.tid();
         let Ok((msdu_header, payload)) = MsduHeader::parse(frame) else {
             return Err(Laying::Refused(IntakeRefusal::ShortFrame));
         };
@@ -4014,12 +4046,54 @@ where
         };
         record.psdu = psdu;
         let llc_snap = encapsulation.llc_snap;
-        let laid =
-            port.lay::<AccessPointRole>(tid.access_category(), &link.port, record, |buffer| {
-                crate::mpdu::lay(buffer, header.octets().chain(llc_snap), payload);
-                length
-            });
+        let laid = port.lay::<AccessPointRole>(queue, &link.port, record, |buffer| {
+            crate::mpdu::lay(buffer, header.octets().chain(llc_snap), payload);
+            length
+        });
         laid.map_err(|_| Laying::NoBuffer)
+    }
+
+    /// No buffer is free: of the clients that are held the one held longest
+    /// gives one, its oldest frame of the lowest access category it has laid.
+    /// The frame is lost, as told; whether one was taken.
+    ///
+    /// A held client's frames stay in the port, since their memory went home
+    /// as they were laid: without this, enough sleepers would leave no buffer
+    /// to anyone.
+    ///
+    /// SOURCE: IEEE Std 802.11-2020, 11.2.3.6, k) (an access point may
+    /// delete what it buffers when buffers are short). The bound of
+    /// 11.2.3.10, the station's Listen Interval, is of a deletion for age;
+    /// the time here only orders the clients.
+    fn give_up_held<L, E: EventSink<DataEvent>>(
+        port: &mut P,
+        entries: &[Entry<ClientEntry<L>>; PEERS],
+        events: &mut E,
+    ) -> bool {
+        let laid = |peer: Peer<PEERS>| {
+            WmmUserPriority::ALL
+                .into_iter()
+                .map(move |tid| QueueId::new(peer, tid))
+                .filter(|queue| port.queue(*queue).waiting().get() != 0)
+                .min_by_key(|queue| rank(queue.tid()))
+        };
+        let longest = Peer::<PEERS>::every()
+            .filter_map(|peer| match peer.entry(entries) {
+                Entry::Linked(Linked {
+                    carriage: Carriage::Held { since },
+                    ..
+                }) => Some((*since, laid(peer)?)),
+                Entry::Linked(_) | Entry::Free => None,
+            })
+            .min_by_key(|(since, _)| *since);
+        let Some((_, queue)) = longest else {
+            return false;
+        };
+        let taken = port.withdraw(queue).is_some();
+        if taken {
+            report(events, || DataEvent::DataLost(DataLoss::HeldTooLong));
+        }
+        taken
     }
 }
 
@@ -4032,49 +4106,58 @@ enum Laying {
 }
 
 impl<K, const PEERS: usize> ApPlaces<K, PEERS> {
-    /// `record` is of its client's current link.
-    fn holds<L>(&self, entries: &[Entry<ClientEntry<L>>; PEERS], record: &Frame<PEERS>) -> bool {
-        matches!(record.peer.entry(entries), Entry::Linked(_))
-            && *record.peer.entry(&self.generations) == record.link
+    /// `record`, of `queue`, is of its client's current link.
+    fn holds<L>(
+        &self,
+        entries: &[Entry<ClientEntry<L>>; PEERS],
+        queue: QueueId<PEERS>,
+        record: &Frame,
+    ) -> bool {
+        matches!(queue.peer().entry(entries), Entry::Linked(_))
+            && *queue.peer().entry(&self.generations) == record.link
     }
+}
+
+/// Whether `peer`'s data goes: it is linked, and not held.
+fn goes<L, const PEERS: usize>(entries: &[Entry<L>; PEERS], peer: Peer<PEERS>) -> bool {
+    matches!(
+        peer.entry(entries),
+        Entry::Linked(Linked {
+            carriage: Carriage::Carrying,
+            ..
+        })
+    )
 }
 
 /// What a publication's head turned out to be.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Head<const PEERS: usize> {
-    /// The port has not asked yet, or the head goes.
+enum Head {
+    /// The port has not asked yet, or the head goes or waits.
     Asked,
-    /// The head is of an ended link: nothing goes, and it is withdrawn.
-    EndedLink,
     /// The head's MSDU outlived its lifetime: nothing goes, and it is
     /// withdrawn.
     Expired,
     /// The head's single plan is shorter now than its single transmissions:
     /// nothing goes, and it is withdrawn.
-    RetryLimit {
-        peer: Peer<PEERS>,
-        tid: WmmUserPriority,
-        sequence: SequenceNumber,
-    },
+    RetryLimit,
 }
 
-/// One access category's publication of an access point: its head alone,
-/// at its client's single rate.
-struct Singling<'a, 'r, K, L, R, D, const PEERS: usize> {
-    form: &'a ApPlaces<K, PEERS>,
-    entries: &'a [Entry<ClientEntry<L>>; PEERS],
+/// The publication of one client's TID: its head alone, at its client's
+/// single rate.
+struct Singling<'a, 'r, K, R, D, const PEERS: usize> {
+    edca: &'a SupportedEdca<K>,
+    queue: QueueId<PEERS>,
     rates: &'r mut R,
     now: Instant,
-    head: Head<PEERS>,
+    head: Head,
     /// What a chain of the category contends by.
     contention: Contending<'a, K>,
     /// The source the start's backoff is drawn of.
     draws: &'r mut D,
 }
 
-impl<'id, K, L, R, D, const PEERS: usize>
-    Publish<Frame<PEERS>, SinglePlan<'id, K>, AggregatePlan<'id, K>, K>
-    for Singling<'_, '_, K, L, R, D, PEERS>
+impl<'id, K, R, D, const PEERS: usize> Publish<Frame, SinglePlan<'id, K>, AggregatePlan<'id, K>, K>
+    for Singling<'_, '_, K, R, D, PEERS>
 where
     K: Ieee80211Capabilities,
     D: BackoffSource,
@@ -4086,33 +4169,24 @@ where
 
     fn lifetime<'f>(
         &mut self,
-        head: &'f Frame<PEERS>,
-        rest: impl Iterator<Item = &'f Frame<PEERS>>,
+        head: &'f Frame,
+        rest: impl Iterator<Item = &'f Frame>,
     ) -> RemainingLifetime {
         self.contention.lifetime(self.now, head, rest)
     }
 
     fn first(
         &mut self,
-        head: &Frame<PEERS>,
-        _next: Option<&Frame<PEERS>>,
+        head: &Frame,
+        _next: Option<&Frame>,
     ) -> Option<Ppdu<SinglePlan<'id, K>, AggregatePlan<'id, K>>> {
-        if !self.form.holds(self.entries, head) {
-            self.head = Head::EndedLink;
-            return None;
-        }
         if expired(
             head,
             self.now,
-            self.form.edca.msdu_lifetime(head.tid.access_category()),
+            self.edca.msdu_lifetime(self.queue.category()),
         ) {
             self.head = Head::Expired;
             return None;
-        }
-        // A held link's single waits; one without a rate now waits too.
-        match head.peer.entry(self.entries) {
-            Entry::Linked(linked) if linked.carrying == Carrying::Carrying => {}
-            Entry::Linked(_) | Entry::Free => return None,
         }
         // The plan is asked at each publication: the head's singles pick
         // its stage of the plan as it is now. No plan sends nothing and the
@@ -4120,16 +4194,12 @@ where
         // transmissions has spent them, and the head is withdrawn.
         let Some(stage) = self
             .rates
-            .single(head.peer, head.tid)?
+            .single(self.queue.peer(), self.queue.tid())?
             // A queue is a linked peer's, an individual address: each of
             // its frames solicits an Ack.
             .stage_at(head.singles, TxResponse::Ack)
         else {
-            self.head = Head::RetryLimit {
-                peer: head.peer,
-                tid: head.tid,
-                sequence: head.sequence,
-            };
+            self.head = Head::RetryLimit;
             return None;
         };
         // The access point's BSS is no HE BSS: it has no color, and no
@@ -4137,7 +4207,7 @@ where
         Some(Ppdu::Single(stage.in_bss(BssColor::ZERO)))
     }
 
-    fn joins(&mut self, _record: &Frame<PEERS>) -> Joins {
+    fn joins(&mut self, _record: &Frame) -> Joins {
         // An access point's data goes as singles until its aggregation.
         Joins::No
     }
@@ -4265,7 +4335,8 @@ where
                     key,
                     "{}|{:?}|{:?}|{:?};",
                     linked.link.key(),
-                    linked.carrying,
+                    // Of one peer no other is held before it.
+                    (linked.carriage.is(), (PEERS > 1).then_some(linked.carriage)),
                     linked.hold,
                     // A filter that accepted nothing is as any other.
                     (linked.accepted != RxDuplicateFilter::new()).then_some(linked.accepted)
