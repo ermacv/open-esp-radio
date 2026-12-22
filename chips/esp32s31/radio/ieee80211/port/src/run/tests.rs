@@ -205,6 +205,22 @@ fn a_busy_mac_leaves_a_run_that_only_halts() {
     });
 }
 
+/// A run opens the power bank masked first, then without what an earlier one
+/// latched, then with its own event: an old cause is not taken for a new one.
+#[test]
+fn a_run_opens_the_power_bank_without_what_was_latched() {
+    over(READY, 0, |log, parts| {
+        let MacParts { mut power, .. } = parts;
+        let mut steps = writes_of(log, || power.mask_all_power_interrupts());
+        steps.extend(writes_of(log, || power.clear_all_power_interrupts()));
+        steps.extend(writes_of(log, || power.enable_station_tbtt_interrupt()));
+        let from = log.accesses().len();
+        let open = Masked::take(&mut power).publish(PowerEvents::StationTbtt);
+        assert_eq!(writes(log, from), steps);
+        drop(open);
+    });
+}
+
 /// A run let go masks the power bank: nothing of it is enabled.
 #[test]
 fn a_run_let_go_masks_the_power_bank() {
