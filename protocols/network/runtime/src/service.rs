@@ -11,9 +11,9 @@ use oer_portable_events::{EventSink, report};
 use oer_portable_memory::{WakingSpscQueue, WakingSpscReceiver};
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_network_core::{
-    Broken, CommandId, CommandState, Count, Ends, Eviction, Group, GroupsFull, Intake,
-    LentDatagram, LoansRefused, NetEvent, NetworkOwner, NoServer, OpenRefused, Outcome, Payload,
-    Pool, Retired, Serves, SocketId, Unsent,
+    Broken, CommandId, CommandState, Connects, Count, Ends, Eviction, Group, GroupsFull, Intake,
+    LentDatagram, LoansRefused, NetEvent, NetworkOwner, NoServer, NoTcp, OpenRefused, Outcome,
+    Payload, Pool, Retired, Serves, SocketId, Streams, Unsent,
 };
 use oer_protocols_network_port::{FramePort, FrameSource};
 use oer_protocols_network_wire::ip::Dscp;
@@ -25,6 +25,9 @@ use crate::returns::ReturnEnd;
 use crate::socket::{
     Answer, Inbound, LateSocket, LendingLanes, LendingSocket, LentEnd, Request, Sent, ServiceEnd,
     Socket, SocketLanes, drain_requests, lanes, lending_lanes,
+};
+use crate::streams::{
+    Kept, LateSeats, Listen, Listens, Plan, Seat, Seating, Seats, StreamLanes, Words,
 };
 use crate::watch::{ConfigurationWatch, WatchRefused, Watched};
 
@@ -163,11 +166,15 @@ pub struct Ended<
     R = (),
     T = (),
     S = NoServer,
+    X = NoTcp,
+    K = (),
 > {
     pub cause: EndCause,
-    pub retired: Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S>,
+    pub retired: Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S, X>,
     /// One per socket bound, for what a socket dropped later holds.
     pub sockets: [Option<LateSocket<'a, 'm, B, SIZE, DEPTH, LANE>>; SOCKETS],
+    /// What is left of its TCP seats: `()` for a service without them.
+    pub seats: K,
     /// Those of earlier services, adopted here, whose sockets have not gone.
     pub adopted: [Option<LateSocket<'a, 'm, B, SIZE, DEPTH, LANE>>; SOCKETS],
     /// The receiving end of the lane, for the next service. The lane closes
@@ -192,7 +199,9 @@ impl<
     R,
     T,
     S,
-> Ended<'a, 'm, B, SIZE, SOCKETS, CREDITS, BLOCKS, DEPTH, LANE, P, R, T, S>
+    X,
+    K: LateSeats<'m, B, SIZE>,
+> Ended<'a, 'm, B, SIZE, SOCKETS, CREDITS, BLOCKS, DEPTH, LANE, P, R, T, S, X, K>
 {
     /// With no service to come, close the way home for good: what it accepted
     /// comes to the pool, and a later `give` is refused.
@@ -223,6 +232,27 @@ impl<
                 *late = None;
             }
         }
+        self.seats.collect(pool);
+    }
+
+    /// With no service to come yet, bring home the blocks of the streams as
+    /// their applications drop them, until none is out: the next service with
+    /// streams needs them all ([`Kept`](crate::Kept)). A connection held for
+    /// ever keeps this waiting. A cancelled wait loses nothing.
+    pub async fn serve_streams(&mut self) {
+        let Self { retired, seats, .. } = self;
+        poll_fn(|cx| {
+            // It hears the next first, so none is missed.
+            if seats.poll(cx).is_ready() {
+                seats.collect(&mut retired.pool);
+            }
+            if retired.pool.held(Group::streams()) == 0 {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
     }
 }
 
@@ -351,8 +381,14 @@ pub struct Service<
     L: Producers<B, CREDITS> = (),
     D = (),
     S = NoServer,
+    X = NoTcp,
+    K = (),
 > {
-    owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, L::Tag, S>,
+    owner:
+        NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, L::Tag, S, X>,
+    /// Its TCP seats: `()` for none, at no cost, or [`Seats`]
+    /// ([`Service::with_streams`]).
+    seats: K,
     bound: [Option<Bound<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>>; SOCKETS],
     stop: WakingSpscReceiver<'a, (), 1>,
     /// Why [`Self::run`] ended; it serves no more once this is set.
@@ -416,7 +452,93 @@ impl<
         memory: MemoryPolicy,
         stop: WakingSpscReceiver<'a, (), 1>,
     ) -> Self {
-        Self::build(owner, memory, stop, ())
+        Self::build(owner, memory, stop, (), ())
+    }
+}
+
+impl<
+    'a,
+    'm,
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    const BLOCKS: usize,
+    const DEPTH: usize,
+    const LANE: usize,
+    P: FramePort + FrameSource,
+    S: Serves,
+    X: Connects<'m, B, SIZE>,
+    const SEATS: usize,
+    const UP: usize,
+    const DOWN: usize,
+    const READ: usize,
+>
+    Service<
+        'a,
+        'm,
+        B,
+        SIZE,
+        SOCKETS,
+        CREDITS,
+        RECEIVED,
+        NEIGHBORS,
+        BLOCKS,
+        DEPTH,
+        LANE,
+        P,
+        (),
+        (),
+        S,
+        X,
+        Seats<'a, 'm, B, SIZE, SEATS, UP, DOWN, READ>,
+    >
+{
+    /// As [`Self::new`], with a seat for each of `lanes`, whose connections
+    /// lie in `owner`'s table: the seats are the applications', and each has
+    /// the share plan `W` gives it, whose blocks `kept` proves the pool keeps.
+    /// That the plan is within the table and the lanes is known when this
+    /// compiles.
+    pub fn with_streams<W: Plan<SEATS>>(
+        owner: NetworkOwner<
+            'm,
+            B,
+            SIZE,
+            SOCKETS,
+            CREDITS,
+            RECEIVED,
+            NEIGHBORS,
+            BLOCKS,
+            P,
+            (),
+            S,
+            X,
+        >,
+        memory: MemoryPolicy,
+        stop: WakingSpscReceiver<'a, (), 1>,
+        kept: Kept<B, W, SEATS>,
+        lanes: [&'a mut StreamLanes<'a, 'm, B, SIZE, UP, DOWN, READ>; SEATS],
+    ) -> (Self, [Seat<'a, 'm, B, SIZE, UP, DOWN, READ>; SEATS]) {
+        // The proof is used up: the blocks it kept are these seats'.
+        let Kept { .. } = kept;
+        let (seats, given) = Seats::new::<W, X>(lanes);
+        (Self::build(owner, memory, stop, (), seats), given)
+    }
+
+    /// Listen on a port for `seats`: they are servers from here on, and the
+    /// port is listened on until the last of them is dropped. A connection
+    /// that comes while none of them asks waits in the core.
+    ///
+    /// # Errors
+    /// [`NotListening`], with the seats.
+    pub fn listen<const N: usize>(
+        &mut self,
+        listen: Listen,
+        seats: [Seat<'a, 'm, B, SIZE, UP, DOWN, READ>; N],
+    ) -> Listens<'a, 'm, B, SIZE, UP, DOWN, READ, N> {
+        self.seats.listen(&mut self.owner, listen, seats)
     }
 }
 
@@ -478,7 +600,7 @@ impl<
         producer: Q,
         end: &'a LocalEnd,
     ) -> Self {
-        Self::build(owner, memory, stop, Producer::new(producer, end))
+        Self::build(owner, memory, stop, Producer::new(producer, end), ())
     }
 }
 
@@ -498,6 +620,8 @@ impl<
     Q: Produce,
     D,
     S: Serves,
+    X: Streams<'m, B, SIZE>,
+    K: Seating<'m, B, SIZE, X>,
 >
     Service<
         'a,
@@ -515,6 +639,8 @@ impl<
         Producer<'a, B, Q, CREDITS>,
         D,
         S,
+        X,
+        K,
     >
 {
     /// Open the producer's socket on `port`, whose datagrams carry `dscp`. It
@@ -551,6 +677,8 @@ impl<
     P: FramePort + FrameSource,
     L: Producers<B, CREDITS>,
     S: Serves,
+    X: Streams<'m, B, SIZE>,
+    K: Seating<'m, B, SIZE, X>,
 >
     Service<
         'a,
@@ -568,6 +696,8 @@ impl<
         L,
         (),
         S,
+        X,
+        K,
     >
 {
     const fn build(
@@ -583,13 +713,16 @@ impl<
             P,
             L::Tag,
             S,
+            X,
         >,
         memory: MemoryPolicy,
         stop: WakingSpscReceiver<'a, (), 1>,
         local: L,
+        seats: K,
     ) -> Self {
         Self {
             owner,
+            seats,
             bound: [const { None }; SOCKETS],
             stop,
             ended: None,
@@ -627,9 +760,12 @@ impl<
         L,
         D,
         S,
+        X,
+        K,
     > {
         let Self {
             owner,
+            seats,
             bound,
             stop,
             ended,
@@ -644,6 +780,7 @@ impl<
         } = self;
         Service {
             owner,
+            seats,
             bound,
             stop,
             ended,
@@ -675,7 +812,28 @@ impl<
     L: Producers<B, CREDITS>,
     D: Diagnostics,
     S: Serves,
-> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, DEPTH, LANE, P, L, D, S>
+    X: Streams<'m, B, SIZE>,
+    K: Seating<'m, B, SIZE, X>,
+>
+    Service<
+        'a,
+        'm,
+        B,
+        SIZE,
+        SOCKETS,
+        CREDITS,
+        RECEIVED,
+        NEIGHBORS,
+        BLOCKS,
+        DEPTH,
+        LANE,
+        P,
+        L,
+        D,
+        S,
+        X,
+        K,
+    >
 {
     /// Take blocks home through `returns`, for as long as this service holds
     /// the pool.
@@ -786,6 +944,7 @@ impl<
             P,
             L::Tag,
             S,
+            X,
         >,
         bound: &mut [Option<Bound<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>>; SOCKETS],
         returns: Option<&ReturnEnd<'a, 'm, B, SIZE, BLOCKS>>,
@@ -1019,6 +1178,7 @@ impl<
             for index in 0..SOCKETS {
                 self.commands(now, index, events);
             }
+            self.seats.hears(now, &mut self.owner, events);
         }
         tally.stage(Stage::Intake, &mut self.diagnostics);
         // Lent memory coming back is the frames' own: every turn takes it.
@@ -1057,6 +1217,9 @@ impl<
             let _settled = notice;
             report(events, || ServiceEvent::Noticed);
         }
+        // What came for the seats goes to them, so that the window it opens is
+        // told by this turn's frames.
+        self.seats.tells(&mut self.owner);
         tally.stage(Stage::Notices, &mut self.diagnostics);
         // Notices the budget left are the next turn's.
         seen(events, || (!told_all).then_some(ServiceEvent::NoticesFull));
@@ -1114,6 +1277,7 @@ impl<
             .as_ref()
             .is_some_and(|watching| watching.seen != self.owner.configuration_changes());
         due || unpublished
+            || self.seats.said() == Words::Some
             || self.bound.iter().flatten().any(|bound| {
                 bound.waiting() || !bound.end.requests.is_empty() || !bound.end.abandon.is_empty()
             })
@@ -1179,7 +1343,7 @@ impl<
     /// Tell `events` what was free when the turn ended.
     fn turn_ended(&mut self, events: &mut impl EventSink<ServiceEvent>) {
         seen(events, || {
-            let blocks = if self.owner.pool().free() != 0 {
+            let blocks = if self.owner.pool().may_take(Group::shared()) {
                 Blocks::Free
             } else {
                 Blocks::Exhausted
@@ -1212,8 +1376,8 @@ impl<
         let Some(after) = self.memory.evict_after else {
             return false;
         };
-        let pool = self.owner.pool();
-        if pool.free() != 0 {
+        // What is free may still be the streams' own.
+        if self.owner.pool().may_take(Group::shared()) {
             return false;
         }
         self.relieve_full(now, after)
@@ -1234,7 +1398,7 @@ impl<
             socket.waiting()
                 && socket.group != source
                 && pool.held(socket.group) < most
-                && pool.may_take(socket.group)
+                && pool.below_limit(socket.group) != 0
         });
         if !waiter {
             return false;
@@ -1501,12 +1665,14 @@ impl<
             returns,
             local,
             diagnostics,
+            seats,
             ..
         } = self;
         let ready = poll_fn(|cx| {
             let mut ready = pin!(stop.ready()).poll(cx).is_ready();
             ready |= owner.register_port(cx);
             ready |= local.register(cx, events);
+            ready |= seats.poll(cx).is_ready();
             let mut returned = false;
             for bound in bound.iter_mut().flatten() {
                 ready |= bound.poll_lanes(cx);
@@ -1557,8 +1723,23 @@ impl<
     /// or was cancelled.
     pub fn retire(
         self,
-    ) -> Ended<'a, 'm, B, SIZE, SOCKETS, CREDITS, BLOCKS, DEPTH, LANE, P, L::Returned, L::Tag, S>
-    {
+    ) -> Ended<
+        'a,
+        'm,
+        B,
+        SIZE,
+        SOCKETS,
+        CREDITS,
+        BLOCKS,
+        DEPTH,
+        LANE,
+        P,
+        L::Returned,
+        L::Tag,
+        S,
+        X,
+        K::Late,
+    > {
         let cause = self.ended.unwrap_or(EndCause::Stopped);
         let mut this = self;
         // The lease leaves with the core: the watch ends here, as it would
@@ -1572,10 +1753,12 @@ impl<
             .bound
             .map(|bound| bound.map(|bound| bound.finish(&mut retired)));
         let producers = this.local.retire(&mut retired.results);
+        let seats = this.seats.retire(&mut retired);
         Ended {
             cause,
             retired,
             sockets,
+            seats,
             adopted,
             returns,
             producers,
@@ -1638,6 +1821,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         P: FramePort,
         T: Copy,
         S: Serves,
+        X: Streams<'m, B, SIZE>,
     >(
         &mut self,
         inbound: Inbound<'a, 'm, B, SIZE, DEPTH, LANE>,
@@ -1653,6 +1837,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             P,
             T,
             S,
+            X,
         >,
     ) {
         let this = &*self;
@@ -1675,6 +1860,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         P: FramePort,
         T: Copy,
         S: Serves,
+        X: Streams<'m, B, SIZE>,
     >(
         &mut self,
         owner: &mut NetworkOwner<
@@ -1689,6 +1875,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             P,
             T,
             S,
+            X,
         >,
         count: &impl Count,
     ) -> bool {
@@ -1765,9 +1952,9 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
 
     /// The core retired: write what it decided into the places, say so, and
     /// hand on the lanes the service stops reading.
-    fn finish<const SOCKETS: usize, const BLOCKS: usize, P, T: Copy, S>(
+    fn finish<const SOCKETS: usize, const BLOCKS: usize, P, T: Copy, S, X>(
         self,
-        retired: &mut Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S>,
+        retired: &mut Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S, X>,
     ) -> LateSocket<'a, 'm, B, SIZE, DEPTH, LANE> {
         let Self {
             end,

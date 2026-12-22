@@ -13,8 +13,8 @@ use oer_portable_bounded::Length;
 use oer_protocols_network_wire::checksum::Checksum;
 use oer_protocols_network_wire::tcp::{SequenceNumber, Span, Way};
 
-use crate::block::{Block, Pool};
-use crate::tcp::{earlier, later, span, store_span};
+use crate::block::{Block, Group, Pool};
+use crate::tcp::{WindowBlocks, earlier, later, span, store_span};
 
 /// How many islands a store keeps: as many as a header tells a peer of
 /// (RFC 2018, 3), so none is held that the peer cannot be told of.
@@ -38,6 +38,8 @@ pub struct ReceiveStore<'m, B, const SIZE: usize, const CELLS: usize> {
     next: SequenceNumber,
     /// RCV.NXT + RCV.WND as it was announced. It never moves left.
     edge: SequenceNumber,
+    /// The largest window: what the holder of the stream keeps for it.
+    most: Span,
     /// The cells, up to the one of the last octet held.
     cells: Deque<Block<'m, B, SIZE>, CELLS>,
     /// In their order, with a gap before each.
@@ -119,16 +121,23 @@ impl<'m, B, const SIZE: usize, const CELLS: usize> ReceiveStore<'m, B, SIZE, CEL
             unread: first,
             next: first,
             edge: first,
+            most: Self::CAPACITY,
             cells: Deque::new(),
             islands: Vec::new(),
         }
     }
 
-    /// Begin a stream whose first octet is `first`, its window closed. What
-    /// an earlier stream left goes to `pool`.
+    /// The octets of a window of `blocks`, or of every cell if that is less.
+    pub fn most(blocks: WindowBlocks) -> Span {
+        Span::up_to(blocks.get().saturating_mul(SIZE)).min(Self::CAPACITY)
+    }
+
+    /// Begin a stream whose first octet is `first`, its window closed and
+    /// never past `most`. What an earlier stream left goes to `pool`.
     pub fn begin<const N: usize>(
         &mut self,
         first: SequenceNumber,
+        most: Span,
         pool: &mut Pool<'m, B, SIZE, N>,
     ) {
         self.release(pool);
@@ -136,6 +145,18 @@ impl<'m, B, const SIZE: usize, const CELLS: usize> ReceiveStore<'m, B, SIZE, CEL
         self.unread = first;
         self.next = first;
         self.edge = first;
+        self.most = most;
+    }
+
+    /// The window may grow to `most` from now on. One that is less changes
+    /// nothing: what was announced stays.
+    pub fn grow(&mut self, most: Span) {
+        self.most = self.most.max(most);
+    }
+
+    /// The largest window.
+    pub const fn largest(&self) -> Span {
+        self.most
     }
 
     /// Give every cell to `pool`: what was not read is not read any more.
@@ -161,7 +182,6 @@ impl<'m, B, const SIZE: usize, const CELLS: usize> ReceiveStore<'m, B, SIZE, CEL
     }
 
     /// How many octets are received in order and not read.
-    #[cfg(test)]
     #[must_use]
     pub const fn unread(&self) -> Span {
         span(self.unread, self.next)
@@ -185,16 +205,16 @@ impl<'m, B, const SIZE: usize, const CELLS: usize> ReceiveStore<'m, B, SIZE, CEL
     #[must_use]
     pub fn room(&self, free: usize) -> Span {
         let cells = self.cells.len().saturating_add(free);
-        let octets = Span::up_to(cells.saturating_mul(SIZE)).min(Self::CAPACITY);
+        let octets = Span::up_to(cells.saturating_mul(SIZE)).min(self.most);
         span(self.next, self.base.plus(octets))
     }
 
-    /// Announce `window` octets from RCV.NXT, or as many as the cells hold,
+    /// Announce `window` octets from RCV.NXT, or as many as the largest has,
     /// and answer what is announced now. The edge never moves left (RFC
     /// 9293, 3.8.6, SHLD-14): a window that is less than what the peer was
     /// told changes nothing.
     pub fn open(&mut self, window: Span) -> Span {
-        let asked = earlier(self.next.plus(window), self.base.plus(Self::CAPACITY));
+        let asked = earlier(self.next.plus(window), self.base.plus(self.most));
         self.edge = later(self.edge, asked);
         self.window()
     }
@@ -270,7 +290,7 @@ impl<'m, B, const SIZE: usize, const CELLS: usize> ReceiveStore<'m, B, SIZE, CEL
         else {
             return Ok(None);
         };
-        let mut block = pool.take().ok_or(NoBlock)?;
+        let mut block = pool.take_as(Group::streams()).ok_or(NoBlock)?;
         if block.fill(text).is_err() {
             pool.give(block);
             return Err(NoBlock);
@@ -302,7 +322,9 @@ impl<'m, B, const SIZE: usize, const CELLS: usize> ReceiveStore<'m, B, SIZE, CEL
         }
         let end = self.place(new.to);
         while self.cells.len().saturating_mul(SIZE) < end {
-            let cell = pool.take().ok_or(Entered::Dropped(Dropped::Memory))?;
+            let cell = pool
+                .take_as(Group::streams())
+                .ok_or(Entered::Dropped(Dropped::Memory))?;
             if let Err(cell) = self.cells.push_back(cell) {
                 pool.give(cell);
                 return Err(Entered::Dropped(Dropped::Memory));

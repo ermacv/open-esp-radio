@@ -90,29 +90,32 @@ field of `WifiRxControlPrefix`.
 ## The ring's start and stop
 
 The walker's registers leave the Wi-Fi client at the partition's split
-(`WifiCold::from_partition`) and live in the ring's parts (`RxRingParts`),
+(`WifiOff::from_partition`) and live in the ring's parts (`RxRingParts`),
 which the cold preparation borrows for its two `RX_CONTROL` writes. The
 proofs chain one atom to the next, each made by one HAL operation:
 
 | Step | Takes | Gives |
 |---|---|---|
-| `WifiPowered::enable_clocks` | | `MacFirstReset`, one per clocking |
-| `RadioDomain::reset_wifi_mac_block` | `MacFirstReset` | `MacBlockReset` |
-| `initialize_wifi_mac` | `MacBlockReset` | `MacPrepared`, one per preparation |
-| `WifiMacHal::open_core` | `MacPrepared` | `MacCoreOpen`, the four queues' `TxIdle` (`TxQueues`) |
+| `WifiOff::on` | Wi-Fi off, the registered PHY | `UnresetMac`, one per clocking |
+| `WifiOn::first_reset` | `UnresetMac` | `ResetMac` |
+| `ResetMac::into_cold` | itself | `ColdMac`, `MacBlockReset` |
+| `initialize_wifi_mac` | `MacBlockReset`, `ColdMac::hal` with the walker's registers lent | `MacPrepared`, one per reset |
+| `ColdMac::prepared` | itself, `MacPrepared` | `PreparedMac` |
+| `PreparedMac::open_core` | itself | the MAC's registers (`RadioAccess`), `MacCoreOpen`, the four queues' `TxIdle` (`TxQueues`) |
 | `RxRing::publish_cold` | `RxRingParts`, `MacCoreOpen` | the ring, `WalkerStart` |
 | `RxRing::enable_walker` | `WalkerStart` | `WalkerEnabled` |
 | `WifiMacHal::start_receive` | `&WalkerEnabled` | |
 | `RxRing::stop_walker` | `WalkerEnabled` | `WalkerEdge` |
-| `HaltedMac::halt` | the MAC's registers and its clocks' proof, `WalkerEdge` | `HaltedMac` |
-| `RadioDomain::reset_halted_wifi_mac` | `HaltedMac` | `ResetMac`: what the halt took, `MacBlockReset`, `MacStopReset` (its `receive` and `transmit` parts) |
+| `HaltedMac::halt` | the MAC's registers, `WalkerEdge` | `HaltedMac` |
+| `WifiOn::reset_halted` | `HaltedMac` | `ResetMac`, `MacStopReset` (its `receive` and `transmit` parts) |
 | `RxRing::release` | the ring, `MacStopReset::receive` | `RxRingParts`, every buffer's handle |
 | `TxStopReset::split` | `MacStopReset::transmit` | one `TxReset` a queue, which takes the queue's right (`TxReset::retire`) |
 
 So a pulse of `RST_WIFIMAC` follows a clocking or a stop request, and a
 reset under a running MAC cannot be written. A stop ends in the block's
-reset; the next start is cold, from the preparation, with the stop's
-`MacBlockReset`.
+reset; the next start is cold, from the preparation, with the `ResetMac` the
+stop gave. The body of `WifiOff::on` gives the MAC back at rest (`MacAtRest`),
+which a MAC whose core is open becomes only through these steps.
 
 On the stand (`esp32s31-rx-ring`): 50 stops in this order each ended with
 every handle back and receive alive after the next cold start

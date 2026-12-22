@@ -49,10 +49,10 @@ pub const MAC_STATION_INTERRUPT_MASK: MacInterruptMask = MacInterruptMask::STATI
 
 /// The proof that the Wi-Fi MAC's block was reset, with the Wi-Fi module
 /// clocks on, and the foreign words inside it written back: what the cold
-/// preparation takes. Only [`RadioDomain::reset_wifi_mac_block`] makes one;
+/// preparation takes. Only [`WifiOn`]'s resets make one;
 /// it is used once.
 ///
-/// [`RadioDomain::reset_wifi_mac_block`]: crate::radio::domain::RadioDomain::reset_wifi_mac_block
+/// [`WifiOn`]: crate::radio::ieee80211::client::WifiOn
 ///
 /// ```compile_fail
 /// use oer_chips_esp32s31_hal::radio::ieee80211::init::MacBlockReset;
@@ -113,12 +113,12 @@ pub struct MacPrepared {
 
 /// The MAC block's reset after a stop, in its two parts: the walker's edge,
 /// then the MAC's stop request and its hold, preceded it. Only
-/// [`RadioDomain::reset_halted_wifi_mac`] makes it, beside the
+/// [`WifiOn::reset_halted`] makes it, beside the
 /// block's [`MacBlockReset`]. The receive ring's release takes the receive
 /// part, the transmit queues' rights the transmit part; the stop's
 /// procedure takes both.
 ///
-/// [`RadioDomain::reset_halted_wifi_mac`]: crate::radio::domain::RadioDomain::reset_halted_wifi_mac
+/// [`WifiOn::reset_halted`]: crate::radio::ieee80211::client::WifiOn::reset_halted
 #[must_use = "the receive ring's release and the transmit queues take its parts"]
 pub struct MacStopReset {
     pub receive: RxStopReset,
@@ -217,7 +217,7 @@ pub async fn initialize_wifi_mac<
     config: MacColdStartConfig,
 ) -> Result<(MacColdStartOutcome, MacPrepared), MacColdStartError> {
     // The vendor lifecycle's `wifi_reset_mac()` after `wifi_clock_enable()`
-    // is the radio system's (`RadioDomain::reset_wifi_mac_block`, which
+    // is Wi-Fi's level's (`WifiOn::first_reset` and `reset_halted`, which
     // `reset` proves): only it writes the shared reset word. A reset under a
     // gated MAC clock does not make a cold MAC, which is why it takes the
     // clocks' proof. The preparation consumes the proof: one reset, one

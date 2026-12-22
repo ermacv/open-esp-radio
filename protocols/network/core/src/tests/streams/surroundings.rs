@@ -13,7 +13,8 @@ use oer_protocols_network_wire::transport::Ports;
 use super::super::dhcp::{answered, asked};
 use super::super::{LOCAL, OUR_IP, Port, PortFault, at, best_effort, interface, unproduced};
 use super::bench::{
-    IRS, Neighbor, OPTIONS, POOL, SIZE, Table, bench, bench_on, frame, remote, terms, text,
+    Bench, IRS, Neighbor, OPTIONS, POOL, SIZE, Table, WHOLE, bench, bench_on, frame, remote, terms,
+    text,
 };
 use super::listening::{LISTEN, PORT};
 use crate::{
@@ -39,7 +40,7 @@ fn a_neighbor_that_never_answers_ends_an_opening_alone() {
             Port::default(),
             &mut table,
         );
-        let id = net.connect(at(0), remote(), OPTIONS).unwrap();
+        let id = net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
         for second in 0..4 {
             net.tick(at(second * 1000), &mut ());
             while let Some(demand) = net.poll_demand(at(second * 1000)) {
@@ -103,7 +104,7 @@ fn a_connection_keeps_its_neighbors_entry() {
         };
         let _id = b.open();
         // Two entries: this one takes the second, and nobody the first.
-        let _second = b.net.connect(at(b.now), to(10), OPTIONS).unwrap();
+        let _second = b.net.connect(at(b.now), to(10), OPTIONS, WHOLE).unwrap();
         let socket = b.net.open(5000, best_effort()).unwrap();
         let mut block = b.net.pool().take().unwrap();
         block.fill(b"hello").unwrap();
@@ -190,7 +191,7 @@ fn a_retired_core_ends_its_connections() {
             Port::default(),
             &mut table,
         );
-        let id = net.connect(at(0), remote(), OPTIONS).unwrap();
+        let id = net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
         let listener = net.listen(PORT, LISTEN).unwrap();
         // A handshake is under way too.
         let syn = Header {
@@ -214,15 +215,15 @@ fn a_retired_core_ends_its_connections() {
             retired.tcp,
         );
         assert!(net.idle() && net.poll_deadline().is_none());
-        let next = net.connect(at(0), remote(), OPTIONS).unwrap();
+        let next = net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
         assert_ne!(id, next);
         let end = net.take_end(id).unwrap();
         assert_eq!(end.ending, Ending::Retired);
         assert_eq!(net.progress(&next), Ok(Progress::Opening));
         // Nobody listens there any more.
-        assert_eq!(net.accept(&listener), Err(StaleListener));
+        assert_eq!(net.accept(&listener, WHOLE), Err(StaleListener));
         net.listen(PORT, LISTEN).unwrap();
-        assert_eq!(net.accept(&listener), Err(StaleListener));
+        assert_eq!(net.accept(&listener, WHOLE), Err(StaleListener));
         assert_eq!(net.unlisten(at(0), listener, &mut ()), Err(StaleListener));
     });
 }
@@ -235,7 +236,7 @@ fn a_connection_ends_with_its_address_and_not_with_an_outage() {
         let leased = Interface::dhcp(Eui48::new(LOCAL), 1500, 7).unwrap();
         bench_on(leased, |b| {
             assert_eq!(
-                b.net.connect(at(0), remote(), OPTIONS),
+                b.net.connect(at(0), remote(), OPTIONS, WHOLE),
                 Err(ConnectRefused::NoAddress)
             );
             b.leases(1, MessageType::Ack, OUR_IP);
@@ -283,8 +284,8 @@ fn a_handle_of_another_table_is_stale_everywhere() {
             Port::default(),
             &mut table,
         );
-        let first = net.connect(at(0), remote(), OPTIONS).unwrap();
-        let second = net.connect(at(0), remote(), OPTIONS).unwrap();
+        let first = net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
+        let second = net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
         let retired = net.retire();
         let mut other: Table<_> = Connections::new(terms(), Secret::new([3, 5]));
         let mut net: super::bench::Net<'_, _> = NetworkOwner::with_tcp(
@@ -294,7 +295,7 @@ fn a_handle_of_another_table_is_stale_everywhere() {
             Port::default(),
             &mut other,
         );
-        net.connect(at(0), remote(), OPTIONS).unwrap();
+        net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
         assert_eq!(net.progress(&first), Err(StaleConnection));
         assert!(matches!(net.read(&first), Err(ReadRefusal::Stale)));
         let mut block = net.pool().take().unwrap();
@@ -305,4 +306,43 @@ fn a_handle_of_another_table_is_stale_everywhere() {
         assert_eq!(net.take_end(first), Err(EndRefused::Stale));
         assert_eq!(net.abort(at(0), second, &mut ()), Err(StaleConnection));
     });
+}
+
+/// A peer's close is said by a retired core only if all before it was read:
+/// what was not read went home, and nobody hears that it has everything.
+#[test]
+fn a_retired_core_says_no_close_of_what_was_not_read() {
+    for (reads, ending) in [(true, Ending::Finished), (false, Ending::Retired)] {
+        with_local_network(|right| {
+            let storage = std::boxed::Box::leak(std::boxed::Box::new(
+                [const { BlockPlace::<SIZE>::new() }; POOL],
+            ));
+            let (pool, brand) = claim(right, storage);
+            let mut table: Table<_> = Connections::new(terms(), Secret::new([3, 5]));
+            let interface = interface(OUR_IP, 24, None);
+            let net = NetworkOwner::with_tcp(brand, interface, pool, Port::default(), &mut table);
+            let mut b = Bench::over(net);
+            b.meets();
+            let id = b.open();
+            b.gives(&id, b"counted");
+            b.one();
+            b.acknowledges(7);
+            b.net.finish(at(b.now), &id).unwrap();
+            b.one();
+            b.got = b.got.wrapping_add(1);
+            b.says(b"the last");
+            b.closes();
+            b.one();
+            assert_eq!(b.net.stored(&id).unwrap().unread.octets(), 8);
+            assert_eq!(b.ended(&id), Some(Ending::Finished));
+            if reads {
+                assert_eq!(b.reads(&id), b"the last");
+                assert_eq!(b.net.stored(&id).unwrap().unread.octets(), 0);
+            }
+            let mut retired = b.net.retire();
+            assert_eq!(retired.pool.free(), POOL);
+            let end = retired.take_end(id).unwrap();
+            assert_eq!((end.ending, end.acknowledged), (ending, 7));
+        });
+    }
 }

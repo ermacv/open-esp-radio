@@ -27,8 +27,7 @@ fn session(clock: &VirtualClock, timeout: u16) -> RxBlockAckSession<8, 8> {
         ),
         Tid::constant::<7>(),
         AmsduInAmpdu::Delivered,
-        8,
-        BankRoom::Free,
+        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
         clock.now(),
     )
     .unwrap();
@@ -53,8 +52,7 @@ fn acceptance_is_bounded_by_the_frame_pool_and_preserves_dialog_and_amsdu() {
         request(3, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0)),
         Tid::constant::<7>(),
         AmsduInAmpdu::Delivered,
-        8,
-        BankRoom::Free,
+        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
         clock.now(),
     )
     .unwrap();
@@ -106,8 +104,7 @@ fn amsdus_are_granted_only_when_requested_and_the_backend_delivers_them() {
             request,
             Tid::constant::<7>(),
             delivers,
-            8,
-            BankRoom::Free,
+            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
             clock.now(),
         )
         .unwrap();
@@ -129,7 +126,7 @@ fn amsdus_are_granted_only_when_requested_and_the_backend_delivers_them() {
 }
 
 #[test]
-fn a_zero_request_window_uses_the_ht_default_bounded_by_real_capacity() {
+fn a_zero_request_window_uses_the_ht_default_bounded_by_the_widest_granted() {
     let clock = VirtualClock::new();
     let mut request = request(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0));
     request.window = oer_protocols_ieee80211_wire::block_ack::frame::BufferSize::Unnamed;
@@ -137,8 +134,7 @@ fn a_zero_request_window_uses_the_ht_default_bounded_by_real_capacity() {
         request,
         Tid::constant::<7>(),
         AmsduInAmpdu::Delivered,
-        7,
-        BankRoom::Free,
+        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<7>(),
         clock.now(),
     )
     .unwrap();
@@ -151,34 +147,19 @@ fn a_zero_request_window_uses_the_ht_default_bounded_by_real_capacity() {
 }
 
 #[test]
-fn unavailable_bank_and_unsupported_parameters_have_explicit_responses() {
+fn unsupported_parameters_have_explicit_responses() {
     let clock = VirtualClock::new();
     let mut delayed = request(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0));
     delayed.policy = BlockAckPolicy::Delayed;
-    for (request, capacity, bank) in [
-        (
-            request(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0)),
-            8,
-            BankRoom::Exhausted,
-        ),
-        (
-            request(15, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0)),
-            8,
-            BankRoom::Free,
-        ),
-        (delayed, 8, BankRoom::Free),
-        (
-            request(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0)),
-            0,
-            BankRoom::Free,
-        ),
+    for request in [
+        request(15, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0)),
+        delayed,
     ] {
         let response = RxBlockAckNegotiation::request(
             request,
             Tid::constant::<7>(),
             AmsduInAmpdu::Delivered,
-            capacity,
-            bank,
+            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
             clock.now(),
         )
         .err()
@@ -190,7 +171,7 @@ fn unavailable_bank_and_unsupported_parameters_have_explicit_responses() {
 }
 
 #[test]
-fn reorder_wraparound_duplicate_and_delba_return_each_owner_once() {
+fn reorder_wraparound_duplicate_and_stop_return_each_owner_once() {
     let clock = VirtualClock::new();
     let mut receiver = session(&clock, 0);
     let gap = Duration::from_millis(100);
@@ -216,21 +197,6 @@ fn reorder_wraparound_duplicate_and_delba_return_each_owner_once() {
     ));
     let release = receiver.ingest(clock.now(), frame(4094, 3), gap).unwrap();
     assert_eq!(released(&release), [3, 1, 0]);
-    assert!(!receiver.peer_delba(BlockAckAction::Delba {
-        tid: Tid::constant::<0>(),
-        initiator: oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator::Recipient,
-        reason: oer_protocols_ieee80211_wire::status::ReasonCode::new(37),
-    }));
-    assert!(!receiver.peer_delba(BlockAckAction::Delba {
-        tid: Tid::constant::<1>(),
-        initiator: oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator::Originator,
-        reason: oer_protocols_ieee80211_wire::status::ReasonCode::new(37),
-    }));
-    assert!(receiver.peer_delba(BlockAckAction::Delba {
-        tid: Tid::constant::<0>(),
-        initiator: oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator::Originator,
-        reason: oer_protocols_ieee80211_wire::status::ReasonCode::new(37),
-    }));
     receiver.ingest(clock.now(), frame(3, 4), gap).unwrap();
     let release = receiver.stop();
     assert_eq!(released(&release), [4]);
@@ -287,8 +253,7 @@ fn overflowing_deadline_refuses_negotiation_without_creating_a_session() {
         request(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(1)),
         Tid::constant::<7>(),
         AmsduInAmpdu::Delivered,
-        8,
-        BankRoom::Free,
+        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
         clock.now(),
     )
     .err()
@@ -323,8 +288,7 @@ fn the_maximum_tid_is_accepted_and_the_one_above_refused() {
             request(tid, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0)),
             Tid::constant::<7>(),
             AmsduInAmpdu::Delivered,
-            8,
-            BankRoom::Free,
+            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
             clock.now(),
         )
     };

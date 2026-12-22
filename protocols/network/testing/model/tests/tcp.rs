@@ -28,8 +28,8 @@ use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_core::{
     BlockPlace, ClosedWindow, Coalesce, ConnectionOptions, Connections, End, Ending, Interface,
-    ListenOptions, NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms, claim,
-    with_local_network,
+    ListenOptions, NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms, WindowBlocks,
+    claim, with_local_network,
 };
 use oer_protocols_network_port::{FrameMeta, FramePort, Slot, Unpublished};
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -46,6 +46,7 @@ const THEIRS: [u8; 6] = [2, 0, 0, 0, 0, 2];
 const OUR_IP: [u8; 4] = [192, 0, 2, 1];
 const THEIR_IP: [u8; 4] = [192, 0, 2, 2];
 const HTTP: u16 = 80;
+const WINDOW: WindowBlocks = WindowBlocks::new(8).unwrap();
 
 /// How bad the air is, in frames of a hundred.
 #[derive(Clone, Copy, Debug)]
@@ -233,6 +234,7 @@ fn run(case: Case, seed: u64) -> (End, u64) {
         let listener = net.listen(
             HTTP,
             ListenOptions {
+                window: WINDOW,
                 waiting: 1,
                 connection: options,
             },
@@ -245,7 +247,7 @@ fn run(case: Case, seed: u64) -> (End, u64) {
                     address: Ipv4Address::new(THEIR_IP),
                     port: HTTP,
                 };
-                id = Some(net.connect(at(0), remote, options).unwrap());
+                id = Some(net.connect(at(0), remote, options, WINDOW).unwrap());
             }
             Opens::They => {
                 let socket = sockets.get_mut::<tcp::Socket<'_>>(handle);
@@ -276,7 +278,7 @@ fn run(case: Case, seed: u64) -> (End, u64) {
             }
             // Our application.
             if id.is_none()
-                && let Some(accepted) = net.accept(&listener).unwrap()
+                && let Some(accepted) = net.accept(&listener, WINDOW).unwrap()
             {
                 id = Some(accepted.connection);
             }

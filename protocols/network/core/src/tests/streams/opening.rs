@@ -7,7 +7,7 @@ use oer_protocols_network_wire::tcp::{
 };
 
 use super::super::{OUR_IP, at};
-use super::bench::{Brand, IRS, OPTIONS, PATIENCE, WINDOW, bench, remote, text};
+use super::bench::{Brand, IRS, OPTIONS, PATIENCE, WHOLE, WINDOW, bench, remote, text};
 use crate::{ConnectRefused, ConnectionOptions, Ending, Progress, Remote, WriteRefusal};
 use oer_protocols_network_wire::address::Ipv4Address;
 
@@ -311,12 +311,12 @@ fn a_connection_is_refused_before_anything_moves() {
             (to([192, 0, 2, 2], 0), ConnectRefused::NotAHost),
             (to([198, 51, 100, 1], 80), ConnectRefused::NoRoute),
         ] {
-            assert_eq!(b.net.connect(at(0), remote, OPTIONS), Err(refused));
+            assert_eq!(b.net.connect(at(0), remote, OPTIONS, WHOLE), Err(refused));
         }
         let first = b.connects();
         let _second = b.connects();
         assert_eq!(
-            b.net.connect(at(0), remote(), OPTIONS),
+            b.net.connect(at(0), remote(), OPTIONS, WHOLE),
             Err(ConnectRefused::NoPlace)
         );
         b.net.abort(at(0), first, &mut ()).unwrap();

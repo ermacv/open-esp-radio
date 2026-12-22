@@ -92,6 +92,7 @@ fn part(
                 ended,
                 acknowledged,
                 reclaimed,
+                ..
             } => {
                 part.ended = ended;
                 part.acknowledged = acknowledged;

@@ -44,7 +44,7 @@ use crate::tcp::table::{Carries, Hop, NoTcp, Reached, SegmentText, Streams, Told
 use crate::tcp::{
     Accepted, ConnectRefused, ConnectionId, ConnectionOptions, Connects, Dropped, End, EndRefused,
     ListenOptions, ListenRefused, ListenerId, Progress, Read, ReadRefusal, StaleConnection,
-    StaleListener, WriteRefused,
+    StaleListener, Stored, WindowBlocks, WriteRefused,
 };
 use oer_protocols_network_port::{Held, Slot};
 
@@ -3407,7 +3407,8 @@ impl<
 {
     /// Open a connection to `remote`: its SYN is owed, and
     /// [`Self::progress`] says when the handshake ended. It keeps its next
-    /// hop's neighbor entry for its life.
+    /// hop's neighbor entry for its life, and `window` is the most a peer may
+    /// have under way.
     ///
     /// # Errors
     /// [`ConnectRefused`]: nothing moved.
@@ -3416,6 +3417,7 @@ impl<
         now: Instant,
         remote: Remote,
         options: ConnectionOptions,
+        window: WindowBlocks,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
     ) -> Result<ConnectionId<B>, ConnectRefused> {
         let ipv4 = self.usable(now).ok_or(ConnectRefused::NoAddress)?;
@@ -3440,6 +3442,7 @@ impl<
             remote,
             hop,
             options,
+            window,
         };
         self.tcp.open(now, place, wanted, serial, pool)
     }
@@ -3461,12 +3464,20 @@ impl<
     }
 
     /// The oldest connection of `id`'s port that nobody was given yet: it is
-    /// the caller's from here on. One that ended before is not told.
+    /// the caller's from here on, and its window may grow to `window`; one
+    /// that is less than [`ListenOptions::window`] changes nothing. One that
+    /// ended before is not told.
     ///
     /// # Errors
     /// [`StaleListener`].
-    pub fn accept(&mut self, id: &ListenerId<B>) -> Result<Option<Accepted<B>>, StaleListener> {
-        self.tcp.accept(id)
+    pub fn accept<const BLOCKS: usize>(
+        &mut self,
+        id: &ListenerId<B>,
+        window: WindowBlocks,
+        pool: &Pool<'m, B, SIZE, BLOCKS>,
+    ) -> Result<Option<Accepted<B>>, StaleListener> {
+        let segment = self.segment_size();
+        self.tcp.accept(id, window, segment, pool)
     }
 
     /// Listen no more: the port's handshakes are forgotten, and the
@@ -3577,6 +3588,15 @@ impl<
     /// [`StaleConnection`].
     pub fn progress(&self, id: &ConnectionId<B>) -> Result<Progress, StaleConnection> {
         self.tcp.progress(id)
+    }
+
+    /// The blocks a connection holds of what it was given, and what it
+    /// received that nobody read yet.
+    ///
+    /// # Errors
+    /// [`StaleConnection`].
+    pub fn stored(&self, id: &ConnectionId<B>) -> Result<Stored, StaleConnection> {
+        self.tcp.stored(id)
     }
 
     /// The end of `id`, once it ended: its place is free. What it received and

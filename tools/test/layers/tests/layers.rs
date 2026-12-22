@@ -5319,6 +5319,11 @@ const HAL_MARKERS_IN_ATOMS: &[(&str, usize, &str)] = &[
         1,
         "the SDM deadline counter register, sampled",
     ),
+    (
+        "chips/esp32s31/hal/src/radio/ieee80211/client.rs",
+        2,
+        "the scope of Wi-Fi's level: it awaits its caller's body and waits for nothing itself",
+    ),
 ];
 
 /// The packages of a manifest's `table` whose entry turns on `feature` of
@@ -7419,16 +7424,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         BY_CONTROLLER,
     ),
     (
-        "protocols/ieee80211/core/upper-mac/src/block_ack/banks.rs::_queued",
-        1,
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/upper-mac/src/block_ack/banks.rs::_sent",
-        1,
-        BY_CONTROLLER,
-    ),
-    (
         "protocols/ieee80211/runtime/src/installation.rs::_released",
         1,
         BY_RADIO_LIFE,
@@ -9137,10 +9132,6 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
         BY_CONTROLLER,
     ),
     (
-        "protocols/ieee80211/core/upper-mac/src/block_ack/banks.rs::Header.association",
-        BY_CONTROLLER,
-    ),
-    (
         "protocols/ieee80211/wire/src/scan.rs::ScanRecord.ds_channel",
         "correct: a beacon's DS Parameter Set, absent when it carries none (tasks/402)",
     ),
@@ -9207,6 +9198,18 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     (
         "protocols/network/runtime/src/socket.rs::Socket.inbound",
         BY_PUMP,
+    ),
+    (
+        "protocols/network/runtime/src/streams/connection.rs::Room.block",
+        CORRECT,
+    ),
+    (
+        "protocols/network/runtime/src/streams/connection.rs::Text.text",
+        CORRECT,
+    ),
+    (
+        "protocols/network/runtime/src/streams/seat.rs::Seat.side",
+        CORRECT,
     ),
 ];
 
@@ -9466,12 +9469,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/esp32s31/hal/src/lib.rs",
         "clippy::struct_excessive_bools",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "chips/esp32s31/hal/src/lib.rs",
-        "clippy::unreachable",
         1,
         BY_UNOWNED_ROWS,
     ),
@@ -10046,12 +10043,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the hand-over's outcome is one answer by value or the end a restart asked; its place is sized for the answer",
     ),
     (
-        "hil/probes/esp32s31-case-c-sender/src/radio.rs",
-        "clippy::too_many_arguments",
-        1,
-        "each is one owner the preparation borrows",
-    ),
-    (
         "hil/probes/esp32s31-hart-extensions/src/main.rs",
         "unsafe_code",
         1,
@@ -10074,12 +10065,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::arithmetic_side_effects",
         1,
         BY_PROBE,
-    ),
-    (
-        "hil/probes/esp32s31-rx-ring/src/../../esp32s31-case-c-sender/src/radio.rs",
-        "clippy::too_many_arguments",
-        1,
-        "each is one owner the preparation borrows",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
@@ -10445,7 +10430,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "protocols/ieee80211/core/datapath/src/engine/receive.rs",
         "clippy::too_many_arguments",
         2,
-        "the round, the reorder, the network's room and end, the controller and the links / the round, the unit, the network's room and end, the controller, the links, the clock and its place",
+        "the round, the agreements, the network's room and end, the controller and the links / the round, the unit, the network's room and end, the controller, the links, the clock and its place",
     ),
     (
         "protocols/ieee80211/core/datapath/src/engine/receive/pressure.rs",
@@ -10506,12 +10491,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::too_many_arguments",
         1,
         "unknown, to read",
-    ),
-    (
-        "protocols/ieee80211/core/upper-mac/src/block_ack/banks.rs",
-        "clippy::too_many_arguments",
-        3,
-        "the frame's owner, view and metadata, the caller's room and event sink / the validated action's fields, the caller's event sink and where released frames go",
     ),
     (
         "protocols/ieee80211/testing/conformance/src/lib.rs",

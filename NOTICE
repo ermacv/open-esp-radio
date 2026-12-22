@@ -25,14 +25,9 @@ Source:    https://github.com/espressif/esp-idf at
 Copyright: Espressif Systems (Shanghai) Co Ltd
 License:   Apache-2.0 (LICENSE-APACHE)
 
-Ported and modified by Vladislav Ermachenkov; each file carries the
-modification notice:
-
-- chips/family/radio/modem-clock (Apache-2.0):
-  components/esp_hw_support/modem/modem_clock.c
-
 Facts only (register sequences, values, call order) in the ESP32-S31 HAL and
-PAC, cited by SOURCE lines and evidence identifiers.
+PAC and in chips/family/radio/modem-clock (which module needs which modem
+clock, and their order), cited by SOURCE lines and evidence identifiers.
 
 AES register/clock facts in chips/esp32s31/registers/{types,evidence}/aes.toml,
 the generated PAC, HAL peripherals/aes.rs and the crypto driver come from
