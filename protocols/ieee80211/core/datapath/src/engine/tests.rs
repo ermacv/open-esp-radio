@@ -2441,6 +2441,39 @@ fn a_second_link_of_a_peer_starts_without_the_first_links_account() {
     });
 }
 
+/// A client's link is made held, as a protected network's is before its keys:
+/// its data waits for the word, and goes with it.
+#[test]
+fn a_client_linked_held_keeps_its_data_until_released() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        let peer = Peer::new(0).unwrap();
+        {
+            let mut data = ap_flowing(&mut *engine);
+            let PeerPlace::Linked(linked) = data.peer(peer) else {
+                panic!("the client is linked");
+            };
+            let _ = linked.unlink(&mut around.turn());
+            let PeerPlace::Free(free) = data.peer(peer) else {
+                panic!("the client is free");
+            };
+            let _ = free.link(client_link(CLIENT_A), Carrying::Held, &mut around.turn());
+        }
+        around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
+        let _ = engine.offered(&mut around.turn());
+        assert!(around.port.published().is_empty());
+        {
+            let mut data = ap_flowing(&mut *engine);
+            let PeerPlace::Linked(mut linked) = data.peer(peer) else {
+                panic!("the client is linked");
+            };
+            let _ = linked.release(&mut around.turn());
+        }
+        assert_eq!(around.port.published().len(), 1);
+    });
+}
+
 /// An access point's halt with a single on the air: the stop answers at
 /// once, the queued MSDU goes up, the single is reported lost with its
 /// fate unknown once and its body comes up inside the radio's stop; the

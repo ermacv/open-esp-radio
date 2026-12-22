@@ -52,6 +52,28 @@ fn the_handed_over_link_s_header_is_qos_data_exactly_on_a_qos_bss() {
     });
 }
 
+/// The link brings the policy's retry of an aggregate's missing members, and
+/// none from a station that makes no agreements.
+#[test]
+fn the_handed_over_link_has_the_retry_of_the_stations_agreements() {
+    use oer_protocols_ieee80211_core_datapath::AggregateRetry;
+    for (agreements, retry) in [
+        (None, None),
+        (
+            Some(crate::machine::tx_block_ack::tests::unassociated()),
+            Some(AggregateRetry { attempts: 4 }),
+        ),
+    ] {
+        installed(|mint| {
+            let mut world = World::new(mint, 3);
+            world.station.config.tx_block_ack = agreements;
+            let world = connect_open_world(world);
+            let link = world.link.as_ref().expect("the holder keeps the link");
+            assert_eq!(link.data.retry, retry);
+        });
+    }
+}
+
 /// The link is there from the association on, before Message 1 and any key:
 /// protected, as its network is, and held until the keys are confirmed.
 #[test]
