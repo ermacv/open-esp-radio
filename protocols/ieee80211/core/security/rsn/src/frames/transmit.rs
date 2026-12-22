@@ -23,6 +23,22 @@ const _: () = {
     }
 };
 
+/// The Protocol Version of an access point's frames: the vendor's.
+///
+/// A departure from IEEE Std 802.1X-2020, 11.3.1, which has a sender write 3.
+/// A receiver of any version reads both (11.5).
+/// SOURCE: ESP-IDF v6.1, components/wpa_supplicant,
+/// src/common/eapol_common.h:28 (`EAPOL_VERSION`), written by
+/// src/ap/wpa_auth.c:1247 from esp_supplicant/src/esp_hostap.c:164.
+const ACCESS_POINT_VERSION: EapolProtocolVersion = EapolProtocolVersion::V2004;
+/// The Protocol Version of a station's frames: the vendor's, a departure as
+/// [`ACCESS_POINT_VERSION`] is.
+///
+/// SOURCE: ESP-IDF v6.1, components/wpa_supplicant,
+/// src/rsn_supp/wpa_i.h:15 (`DEFAULT_EAPOL_VERSION`), written by
+/// esp_supplicant/src/esp_wpas_glue.c:35.
+const STATION_VERSION: EapolProtocolVersion = EapolProtocolVersion::V2001;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RsnTxFrame<const N: usize = RSN_TX_EAPOL_CAPACITY> {
     interface: RsnInterface,
@@ -40,7 +56,7 @@ impl<const N: usize> RsnTxFrame<N> {
         Self::build(
             RsnInterface::AccessPoint,
             peer,
-            EapolProtocolVersion::V2004,
+            ACCESS_POINT_VERSION,
             KeyInformation::EMPTY
                 .with_descriptor_version(akm.key_descriptor_version())
                 .with_pairwise(true)
@@ -63,7 +79,7 @@ impl<const N: usize> RsnTxFrame<N> {
         authenticator_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
     ) -> Self {
         let fields = EapolKeyFixedFields {
-            protocol_version: EapolProtocolVersion::V2004,
+            protocol_version: ACCESS_POINT_VERSION,
             key_information: KeyInformation::EMPTY
                 .with_descriptor_version(suite.akm().key_descriptor_version())
                 .with_pairwise(true)
@@ -122,7 +138,7 @@ impl<const N: usize> RsnTxFrame<N> {
         Self::station(
             EapolKeyBuffer::encode_with_bounded_key_data(
                 &EapolKeyFixedFields {
-                    protocol_version: EapolProtocolVersion::V2001,
+                    protocol_version: STATION_VERSION,
                     key_information: KeyInformation::EMPTY
                         .with_descriptor_version(akm.key_descriptor_version())
                         .with_pairwise(true)
@@ -153,7 +169,7 @@ impl<const N: usize> RsnTxFrame<N> {
         Self::build(
             RsnInterface::AccessPoint,
             peer,
-            EapolProtocolVersion::V2004,
+            ACCESS_POINT_VERSION,
             KeyInformation::EMPTY
                 .with_descriptor_version(akm.key_descriptor_version())
                 .with_pairwise(true)
@@ -178,7 +194,7 @@ impl<const N: usize> RsnTxFrame<N> {
     ) -> Self {
         Self::station(
             EapolKeyBuffer::encode_without_key_data(&EapolKeyFixedFields {
-                protocol_version: EapolProtocolVersion::V2001,
+                protocol_version: STATION_VERSION,
                 key_information: KeyInformation::EMPTY
                     .with_descriptor_version(akm.key_descriptor_version())
                     .with_pairwise(true)
@@ -202,7 +218,7 @@ impl<const N: usize> RsnTxFrame<N> {
     ) -> Self {
         Self::station(
             EapolKeyBuffer::encode_without_key_data(&EapolKeyFixedFields {
-                protocol_version: EapolProtocolVersion::V2001,
+                protocol_version: STATION_VERSION,
                 key_information: KeyInformation::EMPTY
                     .with_descriptor_version(akm.key_descriptor_version())
                     .with_mic(true)
@@ -240,7 +256,7 @@ impl<const N: usize> RsnTxFrame<N> {
         Self::build(
             RsnInterface::AccessPoint,
             peer,
-            EapolProtocolVersion::V2004,
+            ACCESS_POINT_VERSION,
             KeyInformation::EMPTY
                 .with_descriptor_version(akm.key_descriptor_version())
                 .with_ack(true)

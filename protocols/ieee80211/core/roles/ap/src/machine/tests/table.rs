@@ -274,6 +274,14 @@ fn message2_is_taken_while_message1_is_awaited_alone() {
             bench.hear(&client.message2())
         },
     );
+    check(
+        "a message 2 with octets behind it",
+        ["=", "=", "=", taken, "=", "=", "=", "="],
+        |bench, client| {
+            known(client);
+            bench.hear(&padded(client.message2()))
+        },
+    );
     check("a forged message 2", ["="; 8], |bench, client| {
         known(client);
         bench.hear(&forged(client.message2()))
@@ -300,6 +308,13 @@ fn message2_is_taken_while_message1_is_awaited_alone() {
     );
 }
 
+/// `frame` with octets behind its packet, more than an EAPOL buffer has room
+/// for: they are ignored (IEEE Std 802.1X-2020, 11.4).
+fn padded(mut frame: Vec<u8>) -> Vec<u8> {
+    frame.extend([0xa5; 450]);
+    frame
+}
+
 /// `client`'s first Message 4 as a protected frame, decrypted by the port.
 fn protected_message4(client: &Client) -> Vec<u8> {
     let open = client.message4();
@@ -318,6 +333,14 @@ fn message4_opens_the_port_only_after_message3() {
         known(client);
         bench.hear(&client.message4())
     });
+    check(
+        "a message 4 with octets behind it",
+        expected,
+        |bench, client| {
+            known(client);
+            bench.hear(&padded(client.message4()))
+        },
+    );
     check("a protected message 4", expected, |bench, client| {
         known(client);
         bench.take(&protected_message4(client), Integrity::DecryptedAndVerified);

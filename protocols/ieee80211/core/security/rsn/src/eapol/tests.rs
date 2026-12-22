@@ -83,3 +83,19 @@ fn an_error_a_request_and_an_smk_message_are_no_handshake_message() {
         assert_eq!(EapolKeyMessage::of(information), EapolKeyMessage::Other);
     }
 }
+
+/// The octets behind the packet are not kept, so they need no room and are
+/// nobody's to read.
+#[test]
+fn an_owned_frame_is_the_packet_without_what_follows_it() {
+    let packet = key_packet(KEY_INFO_PAIRWISE | KEY_INFO_ACK | 2, 9);
+    let mut padded = packet.to_vec();
+    padded.extend([0xa5; 40]);
+    let owned = OwnedEapolFrame::<EAPOL_KEY_PACKET_LEN>::try_copy(
+        RsnInterface::Station,
+        Eui48::new([1; 6]),
+        &padded,
+    )
+    .unwrap();
+    assert_eq!(owned.as_bytes(), packet);
+}
