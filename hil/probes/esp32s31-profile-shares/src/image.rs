@@ -41,8 +41,8 @@ oer_soc_espressif_family_platform_interrupt_table::interrupt_table! {
 
 oer_soc_espressif_family_platform_executor::tasks! {
     AppTasks: Executor<Esp32s31, 0> {
-        watchdog(watchdog: ArmedRtcWatchdog) = feed_watchdog;
-        host(host: Host) = host_task;
+        watchdog: ArmedRtcWatchdog = feed_watchdog;
+        host: Host = host_task;
     }
 }
 /// The samples that wait for the host: 85 ms at one in 250 us.
@@ -177,7 +177,10 @@ pub(crate) fn fail<const B: usize>(reason: Name<B>) -> ! {
     })
 }
 
-async fn feed_watchdog(watchdog: ArmedRtcWatchdog) {
+async fn feed_watchdog(
+    start: oer_soc_espressif_family_platform_executor::Given<'_, ArmedRtcWatchdog>,
+) {
+    let watchdog = start.take();
     match feed_every(watchdog, &EmbassyClock, RTC_WATCHDOG_FEED_PERIOD).await {}
 }
 
@@ -228,24 +231,19 @@ enum Ended {
 }
 
 /// The application level's task: the HIL console, which runs each command.
-async fn host_task(host: Host) {
-    let Host {
-        console,
-        boot,
-        records,
-        writer,
-        spins,
-        sampler,
-    } = host;
-    let mut observing = (oer_hil_agent::profile::served(sampler), Observing);
-    let mut commanding = (NoCommand, spins);
+async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, Host>) {
+    // Taken apart into the places the console serves from: the two values the
+    // module's requests are answered by live as long as it does.
+    let host = start.take();
+    let mut observing = (oer_hil_agent::profile::served(host.sampler), Observing);
+    let mut commanding = (NoCommand, host.spins);
     match oer_hil_agent::serve::<_, Requests, _, _, _>(
-        console,
-        boot,
-        records,
+        host.console,
+        host.boot,
+        host.records,
         IMAGE,
         oer_hil_agent::Mount {
-            writer,
+            writer: host.writer,
             observer: &mut observing,
             commander: &mut commanding,
         },
