@@ -222,8 +222,7 @@ impl BootProfile for S31 {
         start: u32,
         bytes: u32,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
-    ) -> Result<oer_chips_family_boot::cache::PublishedCode, oer_chips_family_boot::BootFailure>
-    {
+    ) -> Result<(), oer_chips_family_boot::BootFailure> {
         let lines = cache::Lines::cover(start, bytes).map_err(super::lines_refused)?;
         Ok(cache::publish(caches, lines, cache::SYNC, deadline)?)
     }

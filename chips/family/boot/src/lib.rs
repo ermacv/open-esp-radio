@@ -20,8 +20,8 @@
 //!
 //! - [`drivers`]: core control, APM and TRNG;
 //! - [`clock`]: the CPU clock's failure, a chip driver's to report;
-//! - [`cache`]: the proof that code was published to instruction fetch, and
-//!   why a range was refused, a chip driver's to report;
+//! - [`cache`]: why a cache operation's range was refused, a chip driver's to
+//!   report;
 //! - [`mmu`]: a range mapped into free entries of an MMU table's window, each
 //!   entry read back;
 //! - [`flash`]: the flash's failure and what its take and its tuning found,

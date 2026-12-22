@@ -1,4 +1,7 @@
-use std::{cell::RefCell, vec::Vec};
+use std::{
+    cell::{Cell, RefCell},
+    vec::Vec,
+};
 
 use oer_chips_esp32s31_ip_cache_model::{
     self as model, Caches as Model, Completion, Core, Fetch, Flag,
@@ -17,12 +20,18 @@ use super::*;
 struct Stand {
     caches: Model,
     started: RefCell<Vec<model::Started>>,
+    /// The command, by its count from one, that does not end; none if zero.
+    endless: Cell<usize>,
 }
 
 impl Answers for Stand {
     fn written(&self, write: &Write) {
         if let Some(started) = self.caches.written(write) {
-            self.started.borrow_mut().push(started);
+            let mut all = self.started.borrow_mut();
+            all.push(started);
+            if all.len() == self.endless.get() {
+                self.caches.silence(Flag::SyncIdle);
+            }
         }
     }
 
@@ -36,6 +45,7 @@ fn journal(completion: Completion) -> (JournalLog<Stand>, JournalBlock) {
     let mut log = JournalLog::new(Stand {
         caches: Model::new(regions::cache::REGION, completion),
         started: RefCell::new(Vec::new()),
+        endless: Cell::new(0),
     });
     let block = log.block(regions::cache::REGION, 0);
     (log, block)
@@ -159,8 +169,7 @@ fn code_is_written_back_twice_then_dropped_from_the_instruction_caches() {
         let clock = Ticking(log.time());
         let deadline = BootDeadline::start(&clock, BUDGET);
         let lines = Lines::cover(0x4000_0010, 0x100).expect("a range of lines");
-        let published = publish(&mut cache, lines, SYNC, &deadline).expect("each command ends");
-        assert_eq!((published.start(), published.bytes()), (0x4000_0000, 0x140));
+        publish(&mut cache, lines, SYNC, &deadline).expect("each command ends");
         let started = log.answers().started.borrow();
         assert_eq!(
             started
@@ -183,16 +192,19 @@ fn code_is_written_back_twice_then_dropped_from_the_instruction_caches() {
 
 #[test]
 fn a_command_that_never_ends_is_a_named_timeout_and_nothing_follows() {
-    let (log, block) = journal(Completion::Never);
-    let mut cache = L1Cache::new(part(&log, block));
-    let clock = Ticking(log.time());
-    let deadline = BootDeadline::start(&clock, BUDGET);
-    let lines = Lines::cover(0x4000_0000, 64).expect("one line");
-    assert_eq!(
-        publish(&mut cache, lines, SYNC, &deadline),
-        Err(WaitFailure::TimedOut("cache-sync"))
-    );
-    assert_eq!(log.answers().started.borrow().len(), 1);
+    for endless in 1..=3 {
+        let (log, block) = journal(Completion::AfterBusyReads(0));
+        log.answers().endless.set(endless);
+        let mut cache = L1Cache::new(part(&log, block));
+        let clock = Ticking(log.time());
+        let deadline = BootDeadline::start(&clock, BUDGET);
+        let lines = Lines::cover(0x4000_0000, 64).expect("one line");
+        assert_eq!(
+            publish(&mut cache, lines, SYNC, &deadline),
+            Err(WaitFailure::TimedOut("cache-sync"))
+        );
+        assert_eq!(log.answers().started.borrow().len(), endless);
+    }
 }
 
 #[test]
