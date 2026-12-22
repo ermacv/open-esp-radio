@@ -199,6 +199,38 @@ fn a_received_window_past_the_backends_is_taken_as_the_largest() {
     assert_eq!(SupportedEdca::<Backend>::new(ours), None);
 }
 
+/// An AIFSN below two is air input, not a set to refuse: it is taken as two
+/// in the category that carries it, all else as received.
+#[test]
+fn a_received_aifsn_below_two_is_taken_as_two() {
+    let four_bits = |value| oer_portable_bounded::bits::U8::<4>::new(value).unwrap();
+    let standard = received(four_bits(4), four_bits(10));
+    let with = |category: WmmAccessCategory, aifsn| {
+        let mut records = [
+            standard.access_category(WmmAccessCategory::BestEffort),
+            standard.access_category(WmmAccessCategory::Background),
+            standard.access_category(WmmAccessCategory::Video),
+            standard.access_category(WmmAccessCategory::Voice),
+        ];
+        category.select_mut(&mut records).aifsn = four_bits(aifsn);
+        oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet::new(
+            standard.parameter_set_count,
+            standard.uapsd,
+            records,
+        )
+    };
+    for category in WmmAccessCategory::ALL {
+        for (aifsn, held) in [(0, 2), (1, 2), (2, 2), (3, 3)] {
+            let set = SupportedEdca::<Backend>::received(with(category, aifsn));
+            assert_eq!(
+                set.unwrap().get().wmm(),
+                with(category, held),
+                "{category:?}, AIFSN {aifsn}"
+            );
+        }
+    }
+}
+
 /// An ECWmin above its ECWmax is refused as received: the limit would make
 /// (15, 12) a set of equal exponents.
 #[test]

@@ -539,10 +539,10 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     }
 
     /// An access point's set `received` from the air, its ECWmin and ECWmax
-    /// taken as `K`'s largest exponent where they pass it, each MSDU's
-    /// lifetime the standard's default. `None` for a set that contradicts
-    /// itself (an ECWmin above its ECWmax, as received) and for an AIFSN or
-    /// a TXOP limit past `K`'s.
+    /// taken as `K`'s largest exponent where they pass it, its AIFSN as 2
+    /// where it is less, each MSDU's lifetime the standard's default. `None`
+    /// for a set that contradicts itself (an ECWmin above its ECWmax, as
+    /// received) and for an AIFSN or a TXOP limit past `K`'s.
     ///
     /// The element's field holds exponents up to 15 (IEEE Std 802.11-2020,
     /// 9.4.2.28) and the backoff's field of the hardware may hold no such
@@ -550,6 +550,13 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     /// station backs off less than the access point asked, and only after
     /// failures widened its window to the limit, or from the start where
     /// ECWmin itself passes it.
+    ///
+    /// An AIFSN of 0 or 1 would have the station contend a slot or two before
+    /// any other may. Two is the least there is for one.
+    ///
+    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.28 (EDCA Parameter Set element:
+    /// the least AIFSN) and 10.23.2.4 (of a non-AP STA); Wi-Fi Alliance WMM
+    /// Specification 1.2.0, 2.2.2.
     pub const fn received(received: WmmParameterSet) -> Option<Self> {
         const fn limited<K: Ieee80211Capabilities>(exponent: U8<4>) -> U8<4> {
             if exponent.get() > K::CAPS.edca_max_cw_exponent {
@@ -557,6 +564,14 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
                 U8::<4>::field::<0>(K::CAPS.edca_max_cw_exponent)
             } else {
                 exponent
+            }
+        }
+        const fn spaced(aifsn: U8<4>) -> U8<4> {
+            const LEAST: U8<4> = U8::constant::<2>();
+            if aifsn.get() < LEAST.get() {
+                LEAST
+            } else {
+                aifsn
             }
         }
         const fn record<K: Ieee80211Capabilities>(
@@ -568,6 +583,7 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
                 return None;
             }
             Some(WmmAcParameters {
+                aifsn: spaced(record.aifsn),
                 ecw_min: limited::<K>(record.ecw_min),
                 ecw_max: limited::<K>(record.ecw_max),
                 ..record

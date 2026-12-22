@@ -161,6 +161,32 @@ fn an_association_request_begins_the_association_anew_in_every_state() {
     }
 }
 
+/// The response tells WMM's parameters to a client that asked with WMM's
+/// element, whether it accepts or refuses, and to no other.
+#[test]
+fn the_response_has_wmms_parameters_when_the_request_had_its_element() {
+    const INFORMATION: [u8; 9] = [221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0];
+    const PARAMETERS: [u8; 7] = [221, 24, 0, 0x50, 0xf2, 2, 1];
+    for (rsn, did) in [
+        (&RSN[..], "0: link made Ccmp, 0: association 0"),
+        (&[], "reply: association 40"),
+    ] {
+        for (asked, told) in [(&[][..], 0), (&INFORMATION, 1)] {
+            let mut slot = MaybeUninit::uninit();
+            let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
+            let mut client = Client::new(1);
+            bring(&mut bench, &mut client, "authenticated");
+            let elements = Client::elements(&[rsn, asked].concat());
+            assert_eq!(bench.hear(&client.association_with(&elements)), did);
+            let parameters = bench
+                .frame
+                .windows(7)
+                .filter(|octets| *octets == PARAMETERS);
+            assert_eq!(parameters.count(), told, "{did}, {asked:?}");
+        }
+    }
+}
+
 /// A refused request's answer in each state.
 const fn refused(status: &'static str) -> [&'static str; 8] {
     [

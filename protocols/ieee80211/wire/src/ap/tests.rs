@@ -24,13 +24,21 @@ fn response(answer: ApAssociationAnswer) -> ApAssociationResponse<'static> {
         advertisement: &TEST_ADVERTISEMENT,
         access_point: Eui48::new([2, 0, 0, 0, 0, 1]),
         peer: Eui48::new([2, 0, 0, 0, 0, 2]),
-        kind: ApAssociationKind::Association,
+        asked: asked(ApAssociationKind::Association),
         answer,
         sequence: seq(8),
         channel: Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz20).unwrap(),
         peer_ht: None,
         security: LinkProtection::Ccmp,
         protection: ApBssProtection::default(),
+    }
+}
+
+/// A request of `kind` with WMM's element.
+fn asked(kind: ApAssociationKind) -> ApAssociationAsked {
+    ApAssociationAsked {
+        kind,
+        wmm: WmmInformation::Present,
     }
 }
 
@@ -82,12 +90,42 @@ fn the_elements_go_in_the_order_of_their_frames_table() {
             ApAssociationKind::Reassociation,
         ] {
             let body = body(&ApAssociationResponse {
-                kind,
+                asked: asked(kind),
                 channel,
                 ..response(answer)
             });
             let ids: std::vec::Vec<u8> = elements(&body).iter().map(|e| e[0]).collect();
             assert_eq!(ids, order);
+        }
+    }
+}
+
+/// The access point tells WMM's parameters to who asked with WMM's element,
+/// accepted or refused, and to nobody else; the rest is the same.
+#[test]
+fn wmms_parameters_answer_wmms_element_alone() {
+    for answer in [
+        ApAssociationAnswer::Accepted(AssociationId::new(1).unwrap()),
+        ApAssociationAnswer::Refused(ApAssociationRefusal::Status(StatusCode::DENIED_RATES)),
+    ] {
+        for kind in [
+            ApAssociationKind::Association,
+            ApAssociationKind::Reassociation,
+        ] {
+            let with = body(&ApAssociationResponse {
+                asked: asked(kind),
+                ..response(answer)
+            });
+            let without = body(&ApAssociationResponse {
+                asked: ApAssociationAsked {
+                    kind,
+                    wmm: WmmInformation::Absent,
+                },
+                ..response(answer)
+            });
+            let element = TEST_ADVERTISEMENT.wmm.element();
+            assert_eq!(with, [&without[..], &element].concat());
+            assert!(elements(&without).iter().all(|element| element[0] != 221));
         }
     }
 }
@@ -419,7 +457,10 @@ fn association_retains_the_highest_common_advertised_legacy_rate() {
         parse_ap_management_request(&TEST_ADVERTISEMENT, &association, Eui48::new(access_point)),
         Some(ApManagementRequest::Association {
             peer: individual(peer),
-            kind: ApAssociationKind::Association,
+            asked: ApAssociationAsked {
+                kind: ApAssociationKind::Association,
+                wmm: WmmInformation::Absent,
+            },
             security: ApAssociationSecurityObservation {
                 capability: crate::management::CapabilityInformation::from_bytes([
                     association[24],
@@ -789,8 +830,9 @@ fn an_action_is_robust_by_its_category() {
     assert!(ApManagementSubtype::Deauthentication.is_robust(&[]));
 }
 
-/// A WMM element is a vendor element of at least six octets whose first four
-/// are the Microsoft OUI and type 2; the legacy WPA element's are type 1.
+/// WMM's Information element is a vendor element of at least six octets whose
+/// first five are the Microsoft OUI, type 2 and subtype 0; its Parameter
+/// element has subtype 1, the legacy WPA element type 1.
 #[test]
 fn wmm_and_legacy_wpa_are_vendor_elements_of_their_type() {
     let wpa = |bytes: &[u8]| {
@@ -803,6 +845,7 @@ fn wmm_and_legacy_wpa_are_vendor_elements_of_their_type() {
     };
     for (bytes, is_wmm, is_wpa) in [
         (&[221, 6, 0, 0x50, 0xf2, 2, 0, 1][..], true, false),
+        (&[221, 6, 0, 0x50, 0xf2, 2, 1, 1], false, false),
         (&[221, 5, 0, 0x50, 0xf2, 2, 0], false, false),
         (&[220, 6, 0, 0x50, 0xf2, 2, 0, 1], false, false),
         (&[221, 6, 0, 0x50, 0xf3, 2, 0, 1], false, false),
@@ -810,7 +853,11 @@ fn wmm_and_legacy_wpa_are_vendor_elements_of_their_type() {
         (&[220, 4, 0, 0x50, 0xf2, 1], false, false),
         (&[221, 4, 0, 0x50, 0xf3, 1], false, false),
     ] {
-        assert_eq!(supports_wmm(bytes), is_wmm, "{bytes:?}");
+        assert_eq!(
+            wmm_information(bytes) == WmmInformation::Present,
+            is_wmm,
+            "{bytes:?}"
+        );
         assert_eq!(wpa(bytes), is_wpa, "{bytes:?}");
     }
 }
@@ -836,8 +883,8 @@ fn a_reassociation_request_is_an_association_after_its_current_access_point() {
         Eui48::new(access_point),
     ) {
         Some(ApManagementRequest::Association {
-            kind, legacy_rate, ..
-        }) => Some((kind, legacy_rate)),
+            asked, legacy_rate, ..
+        }) => Some((asked.kind, legacy_rate)),
         _ => None,
     };
     let cck = Some(LegacyRate::Cck11M(DsssPreamble::Short));
@@ -854,7 +901,7 @@ fn a_reassociation_request_is_an_association_after_its_current_access_point() {
         (ApAssociationKind::Reassociation, 0x30),
     ] {
         ApAssociationResponse {
-            kind,
+            asked: asked(kind),
             ..response(ApAssociationAnswer::Refused(ApAssociationRefusal::Status(
                 StatusCode::INVALID_PMKID,
             )))

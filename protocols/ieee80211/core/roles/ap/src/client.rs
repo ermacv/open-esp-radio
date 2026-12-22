@@ -25,7 +25,7 @@ use oer_protocols_ieee80211_core_security_rsn::authenticator::{
 };
 use oer_protocols_ieee80211_core_security_rsn::management_ccmp::ManagementCcmpReceiver;
 use oer_protocols_ieee80211_core_security_rsn::{OwnedEapolFrame, Pmk};
-use oer_protocols_ieee80211_wire::ap::{ApAssociationKind, ApPeerDisconnectKind};
+use oer_protocols_ieee80211_wire::ap::{ApAssociationAsked, ApPeerDisconnectKind};
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::ht::HtPeerCapabilities;
@@ -175,7 +175,7 @@ pub(crate) enum Accepting {
 /// has not been acknowledged.
 pub(crate) struct Associating {
     pub peer: Peer,
-    pub kind: ApAssociationKind,
+    pub asked: ApAssociationAsked,
     pub facts: ClientFacts,
     pub power: StaPowerManagement,
     pub start: Start,
@@ -504,7 +504,7 @@ impl MakeLink<'_> {
 
 /// The response that accepts an association.
 pub(crate) struct AssociationResponse<'p> {
-    pub kind: ApAssociationKind,
+    pub asked: ApAssociationAsked,
     pub format: ClientFormat,
     step: &'p mut Accepting,
     air: &'p mut Air,
@@ -761,7 +761,7 @@ impl Place {
     /// as they are.
     pub fn associate(
         &mut self,
-        kind: ApAssociationKind,
+        asked: ApAssociationAsked,
         facts: ClientFacts,
         start: Start,
         until: Instant,
@@ -791,7 +791,7 @@ impl Place {
         };
         self.client = Client::Associating(Associating {
             peer,
-            kind,
+            asked,
             facts,
             power,
             start,
@@ -876,7 +876,7 @@ impl Place {
             }) => (*answer == Answer::Owed && quiet)
                 .then_some(Owes::AuthenticationResponse(Response { answer, air })),
             Client::Associating(Associating {
-                kind,
+                asked,
                 facts,
                 ref start,
                 ref mut step,
@@ -896,7 +896,7 @@ impl Place {
                 })),
                 Accepting::Respond if quiet => {
                     Some(Owes::AssociationResponse(AssociationResponse {
-                        kind,
+                        asked,
                         format: facts.format,
                         step,
                         air,

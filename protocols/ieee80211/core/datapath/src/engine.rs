@@ -69,7 +69,7 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::num::{NonZeroU8, NonZeroUsize};
 use oer_portable_bounded::Index;
-use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 
 use oer_portable_events::{EventSink, report};
 use oer_portable_time::{Duration, Instant};
@@ -3384,6 +3384,11 @@ where
     ) -> Result<Peer<PEERS>, IntakeRefusal> {
         let frame = network.frame(memory, network.length(memory));
         let (msdu, _) = MsduHeader::parse(frame).map_err(|_| IntakeRefusal::ShortFrame)?;
+        // A frame of one client's for another, or a flood of the network
+        // behind: an access point forwards none.
+        if msdu.ether_type == EtherType::EAPOL {
+            return Err(IntakeRefusal::ForwardedEapol);
+        }
         let client = self.places.plane.at(msdu.destination);
         client.map(|(peer, _)| peer).ok_or(IntakeRefusal::NoLink)
     }

@@ -114,8 +114,8 @@ fn wmm_parameters_round_trip_each_access_category_and_admission_bit() {
 #[test]
 fn beacon_association_and_peer_rate_admission_use_the_supplied_profile() {
     use crate::ap::{
-        AP_ASSOCIATION_RESPONSE_LEN, ApAssociationAnswer, ApAssociationKind, ApAssociationResponse,
-        ApManagementRequest, parse_ap_management_request,
+        AP_ASSOCIATION_RESPONSE_LEN, ApAssociationAnswer, ApAssociationAsked, ApAssociationKind,
+        ApAssociationResponse, ApManagementRequest, WmmInformation, parse_ap_management_request,
     };
     use crate::beacon::tests::{bss, written};
     let profile = Advertisement::new(
@@ -148,7 +148,10 @@ fn beacon_association_and_peer_rate_admission_use_the_supplied_profile() {
         advertisement: &profile,
         access_point: Eui48::new(address),
         peer: Eui48::new(peer),
-        kind: ApAssociationKind::Association,
+        asked: ApAssociationAsked {
+            kind: ApAssociationKind::Association,
+            wmm: WmmInformation::Present,
+        },
         answer: ApAssociationAnswer::Accepted(crate::management::AssociationId::new(1).unwrap()),
         sequence: crate::sequence::seq(0),
         channel: bss.channel.get(),
