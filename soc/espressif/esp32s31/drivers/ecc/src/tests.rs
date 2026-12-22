@@ -437,6 +437,20 @@ fn every_operation_answers_as_the_software_does_from_either_source() {
 }
 
 #[test]
+fn the_future_of_an_operation_holds_its_state_once() {
+    on(From::Reference, Pace::REFERENCE_240, |_, curve| {
+        let map = Mapped {
+            value: [3; MAP_LEN],
+        };
+        let running = curve.start(map.ask((), &Asker).into_operation());
+        let state = size_of_val(&running);
+        assert!(state > size_of::<Mapping>());
+        let future = size_of_val(&running.ended());
+        assert!(future < state + size_of::<Mapping>() / 2);
+    });
+}
+
+#[test]
 fn a_procedure_gives_way_after_each_turn_and_a_calculation_never() {
     on(From::Reference, Pace::REFERENCE_240, |executor, curve| {
         answers(executor, curve);

@@ -338,50 +338,50 @@ pub struct Running<'e, 's, A, H: Places, W: Waits, K: SettleCounter> {
 
 impl<A, H: Places, W: Waits, K: SettleCounter> Running<'_, '_, A, H, W, K> {
     /// The operation's end. The task that owns the engine awaits it.
-    pub async fn ended(self) -> Completion<A> {
-        let Self {
-            work,
-            waits,
-            counter,
-            limit,
-            last_stop,
-        } = self;
-        match work {
-            Work::Product(product, asked) => {
-                match product
-                    .end(waits, limit)
-                    .await
-                    .and_then(|()| product.point())
-                {
-                    Ok((x, y)) => asked.product(x, y),
-                    Err(stop) => asked.stopped(recorded(last_stop, stop)),
-                }
+    ///
+    /// The calculations and the procedure stay where they are in this future,
+    /// which holds them once: an `async fn` would move its argument into a
+    /// second place of the future, and a binding by value into a third.
+    pub fn ended(mut self) -> impl Future<Output = Completion<A>> {
+        async move {
+            let (waits, counter, limit) = (self.waits, self.counter, self.limit);
+            match self.work {
+                Work::Product(ref product, asked) => match product.end(waits, limit).await {
+                    Ok(()) => match product.point() {
+                        Ok((x, y)) => asked.product(x, y),
+                        Err(stop) => asked.stopped(recorded(self.last_stop, stop)),
+                    },
+                    Err(stop) => asked.stopped(recorded(self.last_stop, stop)),
+                },
+                Work::Check(ref check, asked) => match check.end(waits, limit).await {
+                    Ok(()) => asked.verdict(match check.block.verdict() {
+                        VerificationResult::OnCurve => Verdict::OnCurve,
+                        VerificationResult::OffCurve => Verdict::Off,
+                    }),
+                    Err(stop) => asked.stopped(recorded(self.last_stop, stop)),
+                },
+                Work::Sum(ref sum, asked) => match sum.end(waits, limit).await {
+                    Ok(()) => match sum.point() {
+                        Ok((x, y)) => asked.sum(finite(x, y)),
+                        Err(stop) => asked.stopped(recorded(self.last_stop, stop)),
+                    },
+                    Err(stop) => asked.stopped(recorded(self.last_stop, stop)),
+                },
+                Work::Map(ref mut settled, ref mut mapping, asked) => loop {
+                    match mapping.turn(&mut settled.products(counter, self.last_stop)) {
+                        Ok(Turn::Going) => waits.give_way().await,
+                        Ok(Turn::Ended(point)) => break asked.mapped(&point),
+                        Err(stopped) => break asked.stopped(stopped),
+                    }
+                },
+                Work::Decompress(ref mut settled, ref mut search, asked) => loop {
+                    match search.turn(&mut settled.products(counter, self.last_stop)) {
+                        Ok(Turn::Going) => waits.give_way().await,
+                        Ok(Turn::Ended(candidate)) => break asked.decompressed(candidate),
+                        Err(stopped) => break asked.stopped(stopped),
+                    }
+                },
             }
-            Work::Check(check, asked) => match check.end(waits, limit).await {
-                Ok(()) => asked.verdict(match check.block.verdict() {
-                    VerificationResult::OnCurve => Verdict::OnCurve,
-                    VerificationResult::OffCurve => Verdict::Off,
-                }),
-                Err(stop) => asked.stopped(recorded(last_stop, stop)),
-            },
-            Work::Sum(sum, asked) => match sum.end(waits, limit).await.and_then(|()| sum.point()) {
-                Ok((x, y)) => asked.sum(finite(x, y)),
-                Err(stop) => asked.stopped(recorded(last_stop, stop)),
-            },
-            Work::Map(mut settled, mut mapping, asked) => loop {
-                match mapping.turn(&mut settled.products(counter, last_stop)) {
-                    Ok(Turn::Going) => waits.give_way().await,
-                    Ok(Turn::Ended(point)) => break asked.mapped(&point),
-                    Err(stopped) => break asked.stopped(stopped),
-                }
-            },
-            Work::Decompress(mut settled, mut search, asked) => loop {
-                match search.turn(&mut settled.products(counter, last_stop)) {
-                    Ok(Turn::Going) => waits.give_way().await,
-                    Ok(Turn::Ended(candidate)) => break asked.decompressed(candidate),
-                    Err(stopped) => break asked.stopped(stopped),
-                }
-            },
         }
     }
 }

@@ -216,8 +216,10 @@ impl service::Commander for Owner {
         self.0.calculate(&request)
     }
 
-    async fn operate(&mut self, request: service::Operate) -> service::Operated {
-        self.0.operate(&request).await
+    fn operate(&mut self, request: service::Operate) -> impl Future<Output = service::Operated> {
+        // The request lies in the future once: an `async fn` holds its
+        // argument twice.
+        async move { self.0.operate(&request).await }
     }
 
     async fn chain(&mut self, request: service::Chain) -> service::Chained {

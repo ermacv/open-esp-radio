@@ -78,16 +78,23 @@ async fn ask<'s, S: Step<Lent<'s> = ()>>(
     let_go: Option<u16>,
 ) -> Result<(u32, <S::Kind as Kind>::Answer), Operated> {
     let start = cycles.sample();
-    let ended = engine.start(step.ask((), &Asker).into_operation()).ended();
-    let completion = match let_go {
-        None => ended.await,
-        Some(micros) => {
-            let limit = EmbassyClock.wait_for(Duration::from_micros(u64::from(micros)));
-            match select(ended, limit).await {
-                Either::First(completion) => completion,
-                Either::Second(_) => return Err(Operated::LetGo),
+    let limit = async {
+        match let_go {
+            Some(micros) => {
+                let _passed = EmbassyClock
+                    .wait_for(Duration::from_micros(u64::from(micros)))
+                    .await;
             }
+            None => core::future::pending().await,
         }
+    };
+    let Either::First(completion) = select(
+        engine.start(step.ask((), &Asker).into_operation()).ended(),
+        limit,
+    )
+    .await
+    else {
+        return Err(Operated::LetGo);
     };
     let taken = cycles.sample().wrapping_sub(start);
     match completion.answer(step) {
@@ -150,17 +157,15 @@ async fn answered(
     let let_go = request.let_go;
     Ok(match &request.operation {
         Operation::Multiply { k, point: by } => {
+            let point = point(engine, cycles, by).await?;
             let scalar = Scalar::new(&octets(k)).ok_or(Operated::Refused)?;
-            let step = Times(scalar, point(engine, cycles, by).await?);
-            let (cycles, product) = ask(engine, cycles, &step, let_go).await?;
+            let (cycles, product) = ask(engine, cycles, &Times(scalar, point), let_go).await?;
             (cycles, Some(product))
         }
         Operation::Check(point) => ask(engine, cycles, &is_point(point)?, let_go).await?,
         Operation::Add { first, second } => {
-            let step = Plus(
-                point(engine, cycles, first).await?,
-                point(engine, cycles, second).await?,
-            );
+            let first = point(engine, cycles, first).await?;
+            let step = Plus(first, point(engine, cycles, second).await?);
             ask(engine, cycles, &step, let_go).await?
         }
         Operation::Map(value) => {
