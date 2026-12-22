@@ -198,6 +198,26 @@ fn an_answer_repeats_for_a_minute_and_is_forgotten() {
     });
 }
 
+/// A flood of one port takes that port's records alone, though another's is
+/// older: the peer of the other ends its handshake and is accepted.
+#[test]
+fn a_flood_of_one_port_leaves_the_handshakes_of_another() {
+    const FLOODED: u16 = PORT + 1;
+    bench(|b| {
+        let quiet = b.listens();
+        b.net.listen(FLOODED, LISTEN).unwrap();
+        b.knocks();
+        for from in 0..5 * PLACES as u16 {
+            let mut syn = b.knock(2000 + from);
+            syn.ports.destination = FLOODED;
+            b.hears(&syn, &[]);
+            assert_eq!(b.one().header.ports.source, FLOODED);
+        }
+        b.acknowledges(0);
+        b.takes(&quiet);
+    });
+}
+
 /// RFC 9293, 3.10.7.4 in SYN-RECEIVED, with RFC 5961, 3.2.
 #[test]
 fn a_handshake_ends_only_by_its_own_numbers() {
