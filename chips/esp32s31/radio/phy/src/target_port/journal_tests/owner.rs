@@ -601,3 +601,60 @@ fn a_channel_tuned_is_every_later_view_s() {
         assert_eq!(open(&mut phy).channel(), FOURTEEN);
     });
 }
+
+/// The wake tunes the synthesizer to the channel RF was closed on, not to the
+/// registration's.
+#[test]
+fn a_wake_tunes_the_channel_rf_was_closed_on() {
+    let frequency = |open: &mut Open<'_, '_, '_>| {
+        oer_chips_esp32s31_hal::radio::phy::frequency::observe(&mut open.hardware())
+    };
+    ready(|_log, place, sensor| {
+        let mut phy = registered(place, sensor);
+        let registration = frequency(&mut open(&mut phy));
+        let mut tuned = tuned(open(&mut phy), sensor, FOURTEEN).expect("the tuning ends");
+        let fourteen = frequency(&mut tuned);
+        assert_ne!(fourteen, registration);
+        let closed = tuned.close(sensor).expect("the close ends");
+        let mut woken = run(closed.wake()).expect("the wake ends");
+        assert_eq!(frequency(&mut woken), fourteen);
+    });
+}
+
+/// A tracking pass that ended is the state's last one: the next is due a
+/// period after it, not at once.
+#[test]
+fn a_pass_that_ended_is_the_last_one() {
+    ready(|_log, place, sensor| {
+        let mut phy = registered(place, sensor);
+        assert_eq!(phy.state().tracked_at(), None);
+        let mut open = open(&mut phy);
+        let measured = open
+            .measure_temperature(sensor, &mut NoopPhyObserver)
+            .expect("the sensor reads");
+        let (open, _outcome) = open
+            .track(sensor, NoopPhyObserver, measured.decide(EVERY))
+            .expect("the pass ends");
+        assert!(open.state().tracked_at().is_some());
+    });
+}
+
+/// A registration writes the state whole: nothing of the last guard's life is
+/// in it.
+#[test]
+fn a_second_registration_begins_from_a_new_state() {
+    let command = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0);
+    ready(|_log, place, sensor| {
+        let phy = registered(place, sensor);
+        let first = *phy.state().record();
+        phy.0.state.mark_tracked(Instant::from_micros(7));
+        phy.0
+            .state
+            .record_mut()
+            .exhausted(WaitSite::WakePbusClear, Transaction::Pbus(command));
+        drop(phy);
+        let phy = registered(place, sensor);
+        assert_eq!(phy.state().tracked_at(), None);
+        assert_eq!(*phy.state().record(), first);
+    });
+}
