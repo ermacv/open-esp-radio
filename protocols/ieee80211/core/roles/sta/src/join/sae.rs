@@ -117,9 +117,6 @@ pub enum StaSaeFailure {
     /// The nonces gave no number for the Commit: a fault of the station's
     /// own too.
     NoRandom,
-    /// A completion was not of the operation that was asked, which its type
-    /// excludes ([`SaeFailure::AnotherAnswer`]).
-    AnotherAnswer,
 }
 
 impl From<SaeFailure> for StaSaeFailure {
@@ -130,7 +127,6 @@ impl From<SaeFailure> for StaSaeFailure {
             SaeFailure::InfiniteSecret => Self::Protocol(SaeError::InfiniteSecret),
             SaeFailure::NoPasswordElement => Self::Protocol(SaeError::NoPasswordElement),
             SaeFailure::NoRandom => Self::NoRandom,
-            SaeFailure::AnotherAnswer => Self::AnotherAnswer,
         }
     }
 }

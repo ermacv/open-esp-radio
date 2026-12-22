@@ -15,7 +15,7 @@ use oer_protocols_ieee80211_wire::sae::SaeCommitValues;
 use oer_protocols_ieee80211_wire::security::SaePwe;
 
 use super::computation::{
-    Asking, Claimed, ElementPart, KeysPart, OwnCommit, OwnPart, PeerCommit, Progress,
+    Asking, Claimed, Commits, ElementPart, KeysPart, OwnCommit, OwnPart, PeerCommit, Progress,
     SaeCredential, SaeFailure,
 };
 use super::{SaeError, SaeKeys};
@@ -185,7 +185,13 @@ impl SaeKeying {
         self.asking.hand_out()?;
         Some(match &self.step {
             Step::Check(claimed) => claimed.operation(&self.asker),
-            Step::Keys(peer, part) => part.operation(&self.asker, &self.own, peer),
+            Step::Keys(peer, part) => part.operation(
+                &self.asker,
+                Commits {
+                    own: &self.own,
+                    peer,
+                },
+            ),
         })
     }
 
@@ -202,8 +208,14 @@ impl SaeKeying {
             own, step, asker, ..
         } = self;
         let step = match step {
-            Step::Check(claimed) => Step::Keys(claimed.completed(completion)?, KeysPart::Product),
-            Step::Keys(peer, part) => match part.completed(completion, &own, &peer)? {
+            Step::Check(claimed) => Step::Keys(claimed.completed(completion)?, KeysPart::new()),
+            Step::Keys(peer, part) => match part.completed(
+                completion,
+                Commits {
+                    own: &own,
+                    peer: &peer,
+                },
+            )? {
                 Progress::Next(part) => Step::Keys(peer, part),
                 Progress::Done(keys) => return Ok(Progress::Done(keys)),
             },

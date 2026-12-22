@@ -8,10 +8,12 @@
 //! a check, then the sum of the two points. The number and the kind are the
 //! same for every password.
 
-use oer_portable_crypto::curve::{self, Completion, Exponent, Operation, Point};
+use oer_portable_crypto::curve::{
+    self, Add, Completion, Exponent, Operation, Point, Power, Request, Step as Asks,
+};
 
-use super::arithmetic::{Candidates, operand, to_invert, token_values};
-use super::computation::{Asking, Progress, SaeFailure, checked, power, sum};
+use super::arithmetic::{Candidates, field, operand, to_invert, token_values};
+use super::computation::{Asking, Coordinates, SaeFailure};
 use super::{FieldElement, SaePassword};
 use zeroize::Zeroizing;
 
@@ -58,31 +60,71 @@ enum Which {
 
 enum Step {
     Map(Which, Zeroizing<FieldElement>, Map, Asking),
-    Add(Point, Point, Asking),
+    Add(Points, Asking),
     Ended,
+}
+
+/// The two points a token is the sum of.
+struct Points {
+    first: Point,
+    second: Point,
+}
+
+impl Asks for Points {
+    type Kind = Add;
+    type Lent<'a> = ();
+
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Add> {
+        Request::add(by, &self.first, &self.second)
+    }
 }
 
 /// The map of one value.
 enum Map {
-    Inverse(curve::FieldElement),
+    Inverse(Inverse),
     /// The root at the first candidate.
-    First(Candidates, curve::FieldElement),
+    First(Candidates, Root),
     /// The root at the second candidate; the first one's is there.
-    Second(Candidates, Zeroizing<FieldElement>, curve::FieldElement),
+    Second(Candidates, Zeroizing<FieldElement>, Root),
     /// The coordinates are a point's.
-    Check(curve::FieldElement, curve::FieldElement),
+    Check(Coordinates),
+}
+
+/// The inverse of this.
+struct Inverse(curve::FieldElement);
+
+impl Asks for Inverse {
+    type Kind = Power;
+    type Lent<'a> = ();
+
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Power> {
+        Request::power(by, &self.0, Exponent::Inverse)
+    }
+}
+
+/// The root of this.
+struct Root(curve::FieldElement);
+
+impl Asks for Root {
+    type Kind = Power;
+    type Lent<'a> = ();
+
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Power> {
+        Request::power(by, &self.0, Exponent::Root)
+    }
 }
 
 impl Map {
     fn new(u: &FieldElement) -> Self {
-        Self::Inverse(operand(&to_invert(u)))
+        Self::Inverse(Inverse(operand(&to_invert(u))))
     }
 }
 
 /// How the derivation goes on.
 #[derive(Debug)]
 pub enum SaeTokenProgress {
-    /// Another operation is owed.
+    /// It did not end: what is owed next, [`SaeTokenDerivation::operation`]
+    /// says.
     Going,
     Derived(SaeNetworkToken),
 }
@@ -106,22 +148,23 @@ impl SaeTokenDerivation {
             Step::Map(_, _, map, asking @ Asking::Owed) => {
                 *asking = Asking::Out;
                 Some(match map {
-                    Map::Inverse(base) => Operation::power(asker, base, Exponent::Inverse),
-                    Map::First(_, base) | Map::Second(_, _, base) => {
-                        Operation::power(asker, base, Exponent::Root)
+                    Map::Inverse(inverse) => inverse.ask((), asker).into_operation(),
+                    Map::First(_, root) | Map::Second(_, _, root) => {
+                        root.ask((), asker).into_operation()
                     }
-                    Map::Check(x, y) => Operation::check(asker, x, y),
+                    Map::Check(found) => found.ask((), asker).into_operation(),
                 })
             }
-            Step::Add(first, second, asking @ Asking::Owed) => {
+            Step::Add(points, asking @ Asking::Owed) => {
                 *asking = Asking::Out;
-                Some(Operation::add(asker, first, second))
+                Some(points.ask((), asker).into_operation())
             }
             Step::Map(..) | Step::Add(..) | Step::Ended => None,
         }
     }
 
-    /// The operation ended.
+    /// The operation ended. While none is on its way, after the end too, a
+    /// completion changes nothing.
     ///
     /// # Errors
     ///
@@ -131,15 +174,18 @@ impl SaeTokenDerivation {
         &mut self,
         completion: Completion<TokenAsker>,
     ) -> Result<SaeTokenProgress, SaeFailure> {
-        Ok(
-            match core::mem::replace(&mut self.step, Step::Ended).completed(completion)? {
-                Progress::Next(step) => {
-                    self.step = step;
-                    SaeTokenProgress::Going
-                }
-                Progress::Done(token) => SaeTokenProgress::Derived(SaeNetworkToken(token)),
-            },
-        )
+        let next = match core::mem::replace(&mut self.step, Step::Ended) {
+            Step::Map(which, u, map, Asking::Out) => map.completed(which, u, completion)?,
+            Step::Add(points, Asking::Out) => {
+                let token = completion
+                    .answer(&points)?
+                    .ok_or(SaeFailure::NoPasswordElement)?;
+                return Ok(SaeTokenProgress::Derived(SaeNetworkToken(token)));
+            }
+            unasked @ (Step::Map(..) | Step::Add(..) | Step::Ended) => unasked,
+        };
+        self.step = next;
+        Ok(SaeTokenProgress::Going)
     }
 }
 
@@ -149,44 +195,53 @@ impl Step {
         let map = Map::new(&u);
         Self::Map(which, u, map, Asking::Owed)
     }
+}
 
+impl Map {
+    /// Its operation ended: what is next for the value `u`, or after it.
     fn completed(
         self,
+        which: Which,
+        u: Zeroizing<FieldElement>,
         completion: Completion<TokenAsker>,
-    ) -> Result<Progress<Self, Point>, SaeFailure> {
-        Ok(match self {
-            Self::Map(which, u, map, _) => {
-                let next = match map {
-                    Map::Inverse(_) => {
-                        let candidates = Candidates::new(&u, &power(completion)?);
-                        let base = operand(&candidates.gx1);
-                        Map::First(candidates, base)
-                    }
-                    Map::First(candidates, _) => {
-                        let y1 = Zeroizing::new(power(completion)?);
-                        let base = operand(&candidates.gx2);
-                        Map::Second(candidates, y1, base)
-                    }
-                    Map::Second(candidates, y1, _) => {
-                        let (x, y) = candidates.select(&u, &y1, &power(completion)?);
-                        Map::Check(operand(&x), operand(&y))
-                    }
-                    Map::Check(..) => {
-                        let point = checked(completion)?.ok_or(SaeFailure::NoPasswordElement)?;
-                        return Ok(Progress::Next(match which {
-                            Which::First { second } => {
-                                Self::map(Which::Second { first: point }, second)
-                            }
-                            Which::Second { first } => Self::Add(first, point, Asking::Owed),
-                        }));
-                    }
-                };
-                Progress::Next(Self::Map(which, u, next, Asking::Owed))
+    ) -> Result<Step, SaeFailure> {
+        let next = match self {
+            Map::Inverse(inverse) => {
+                let inverse = field(&completion.answer(&inverse)?);
+                let candidates = Candidates::new(&u, &inverse);
+                let base = operand(&candidates.gx1);
+                Map::First(candidates, Root(base))
             }
-            Self::Add(..) => Progress::Done(sum(completion)?.ok_or(SaeFailure::NoPasswordElement)?),
-            // Nothing was asked after the end.
-            Self::Ended => return Err(SaeFailure::AnotherAnswer),
-        })
+            Map::First(candidates, root) => {
+                let y1 = Zeroizing::new(field(&completion.answer(&root)?));
+                let base = operand(&candidates.gx2);
+                Map::Second(candidates, y1, Root(base))
+            }
+            Map::Second(candidates, y1, root) => {
+                let y2 = field(&completion.answer(&root)?);
+                let (x, y) = candidates.select(&u, &y1, &y2);
+                Map::Check(Coordinates {
+                    x: operand(&x),
+                    y: operand(&y),
+                })
+            }
+            Map::Check(found) => {
+                let point = completion
+                    .answer(&found)?
+                    .ok_or(SaeFailure::NoPasswordElement)?;
+                return Ok(match which {
+                    Which::First { second } => Step::map(Which::Second { first: point }, second),
+                    Which::Second { first } => Step::Add(
+                        Points {
+                            first,
+                            second: point,
+                        },
+                        Asking::Owed,
+                    ),
+                });
+            }
+        };
+        Ok(Step::Map(which, u, next, Asking::Owed))
     }
 }
 

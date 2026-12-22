@@ -44,10 +44,13 @@ the multiplications of P-256, which take longer than a step may hold its
 task. An `Operation` lends its operands for the start and carries `Asked`, the
 one maker of its `Completion`: typed by the asker and by the kind of the
 operation, not copied, and spent by the answer or by the engine's stop. A
-completion has no other constructor. `Scalar` is 1 to n - 1 and a `Point` is
+completion has no other constructor, and says no kind. The state of a core in
+which an operation is out is a type, a `Step`: it asks for one `Kind` and its
+completion is read by it as that kind's answer, so a step that asks for one
+and reads another does not compile. `Scalar` is 1 to n - 1 and a `Point` is
 on the curve and not infinity, and only an engine's answer makes one. That one
 operation is out at a time is each asker's promise; an engine has several
-askers, and its owner orders them. The module has no engine and no trait: the
+askers, and its owner orders them. The module has no engine: the
 software one is `oer-portable-curve-software`.
 
 `random::RandomSource` is the source of random octets, lent to a step beside

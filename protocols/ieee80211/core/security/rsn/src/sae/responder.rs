@@ -61,7 +61,7 @@ use oer_protocols_ieee80211_wire::status::StatusCode;
 
 use super::anti_clogging::{SaeTokenKey, SaeTokenPeriod, SaeTokenRefused};
 use super::computation::{
-    Asking, Claimed, ElementPart, KeysPart, OwnCommit, OwnPart, PeerCommit, Progress,
+    Asking, Claimed, Commits, ElementPart, KeysPart, OwnCommit, OwnPart, PeerCommit, Progress,
     SaeCredential, SaeFailure,
 };
 use super::{Eui48, Pmk, Pmkid, SAE_CONFIRM_LEN, SAE_PRIME_LEN, SaeError, SaeKeys};
@@ -820,7 +820,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
                     Computing::Own { part, .. } => part.operation(asker, credential),
                     Computing::Keys {
                         part, own, commit, ..
-                    } => part.operation(asker, own, commit),
+                    } => part.operation(asker, Commits { own, peer: commit }),
                 })
             }
             Exchange::Free
@@ -914,7 +914,7 @@ impl SaeCounts {
                 self.bad_points = self.bad_points.saturating_add(1);
             }
             SaeFailure::NoRandom => self.no_random = self.no_random.saturating_add(1),
-            SaeFailure::NoPasswordElement | SaeFailure::AnotherAnswer => {}
+            SaeFailure::NoPasswordElement => {}
         }
     }
 }
@@ -942,7 +942,7 @@ impl Admitted {
                     method,
                     commit,
                     own,
-                    part: KeysPart::Product,
+                    part: KeysPart::new(),
                 },
                 None => Computing::Own {
                     peer,
@@ -990,7 +990,7 @@ impl Computing {
                         method,
                         commit,
                         own,
-                        part: KeysPart::Product,
+                        part: KeysPart::new(),
                     },
                 }
             }
@@ -1000,7 +1000,13 @@ impl Computing {
                 commit,
                 own,
                 part,
-            } => match part.completed(completion, &own, &commit)? {
+            } => match part.completed(
+                completion,
+                Commits {
+                    own: &own,
+                    peer: &commit,
+                },
+            )? {
                 Progress::Next(part) => Self::Keys {
                     peer,
                     method,

@@ -100,60 +100,114 @@ fn element(octet: u8) -> FieldElement {
     FieldElement::new(&[octet; LEN]).unwrap()
 }
 
-/// Every maker gives its own kind, and any of them may end in a stop.
+/// A step of each kind.
+struct Times(Scalar, Point);
+struct IsPoint(FieldElement, FieldElement);
+struct Twice(Point);
+struct Root(FieldElement);
+
+impl Step for Times {
+    type Kind = Multiply;
+    type Lent<'a> = ();
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Multiply> {
+        Request::multiply(by, &self.0, &self.1)
+    }
+}
+
+impl Step for IsPoint {
+    type Kind = Check;
+    type Lent<'a> = ();
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Check> {
+        Request::check(by, &self.0, &self.1)
+    }
+}
+
+impl Step for Twice {
+    type Kind = Add;
+    type Lent<'a> = ();
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Add> {
+        Request::add(by, &self.0, &self.0)
+    }
+}
+
+impl Step for Root {
+    type Kind = Power;
+    type Lent<'a> = ();
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Power> {
+        Request::power(by, &self.0, Exponent::Root)
+    }
+}
+
+/// An engine that answers what a test says, whatever the operands.
+fn engine(operation: Operation<'_, Asker>, verdict: Verdict) -> Completion<Asker> {
+    let (x, y) = (element(1), element(2));
+    match operation {
+        Operation::Multiply { asked, .. } => asked.product(x, y),
+        Operation::Check { asked, .. } => asked.verdict(verdict),
+        Operation::Add { asked, .. } => asked.sum(match verdict {
+            Verdict::OnCurve => Some((x, y)),
+            Verdict::Off => None,
+        }),
+        Operation::Power { asked, .. } => asked.power(x),
+    }
+}
+
+fn answered<'s, S>(step: &'s S, verdict: Verdict) -> <S::Kind as Kind>::Answer
+where
+    S: Step<Lent<'s> = ()>,
+{
+    match engine(step.ask((), &Asker).into_operation(), verdict).answer(step) {
+        Ok(answer) => answer,
+        Err(EngineStopped) => panic!("this engine does not stop"),
+    }
+}
+
+fn coordinates(point: &Point) -> ([u8; LEN], [u8; LEN]) {
+    (*point.x().octets(), *point.y().octets())
+}
+
+/// Each kind's answer is read from where its maker laid it, and a verdict
+/// against the coordinates or a sum of infinity is no point.
 #[test]
-fn a_completion_is_the_answer_of_the_operation_it_was_made_from() {
-    let scalar = Scalar::new(&[1; LEN]).unwrap();
-    let (x, y) = (element(3), element(4));
-    let generator = Point::GENERATOR;
-    let ask = || {
-        [
-            Operation::multiply(&Asker, &scalar, &generator),
-            Operation::check(&Asker, &x, &y),
-            Operation::add(&Asker, &generator, &generator),
-            Operation::power(&Asker, &x, Exponent::Root),
-        ]
-    };
-    let answers = ask().map(|operation| {
-        match operation {
-            Operation::Multiply { asked, .. } => asked.product(element(1), element(2)),
-            Operation::Check { asked, .. } => asked.verdict(Verdict::OnCurve),
-            Operation::Add { asked, .. } => asked.sum(None),
-            Operation::Power { asked, .. } => asked.power(element(5)),
-        }
-        .into_answer()
-    });
-    let [
-        Ok(Answer::Product(product)),
-        // The checked point has the coordinates that were asked about.
-        Ok(Answer::Checked(Some(checked))),
-        Ok(Answer::Sum(None)),
-        Ok(Answer::Power(power)),
-    ] = answers
-    else {
-        panic!("each answer is of its operation's kind");
-    };
-    assert_eq!(product.x().octets(), &[1; LEN]);
-    assert_eq!(product.y().octets(), &[2; LEN]);
-    assert_eq!(checked.x().octets(), x.octets());
-    assert_eq!(checked.y().octets(), y.octets());
-    assert_eq!(power.octets(), &[5; LEN]);
-    for operation in ask() {
-        let stopped = match operation {
+fn a_step_is_answered_by_its_own_kind() {
+    let times = Times(Scalar::new(&[1; LEN]).unwrap(), Point::GENERATOR);
+    let of_engine = ([1; LEN], [2; LEN]);
+    assert_eq!(coordinates(&answered(&times, Verdict::OnCurve)), of_engine);
+    let twice = Twice(Point::GENERATOR);
+    let sum = answered(&twice, Verdict::OnCurve).unwrap();
+    assert_eq!(coordinates(&sum), of_engine);
+    assert!(answered(&twice, Verdict::Off).is_none());
+    let root = Root(element(3));
+    assert_eq!(answered(&root, Verdict::OnCurve).octets(), &[1; LEN]);
+    // The checked point has the coordinates that were asked about.
+    let is_point = IsPoint(element(3), element(4));
+    let point = answered(&is_point, Verdict::OnCurve).unwrap();
+    assert_eq!(coordinates(&point), ([3; LEN], [4; LEN]));
+    assert!(answered(&is_point, Verdict::Off).is_none());
+}
+
+/// Any operation may end in the engine's stop, which its step reads.
+#[test]
+fn a_stop_is_no_answer_of_any_kind() {
+    fn stopped<'s, S>(step: &'s S) -> bool
+    where
+        S: Step<Lent<'s> = ()>,
+    {
+        let completion = match step.ask((), &Asker).into_operation() {
             Operation::Multiply { asked, .. } => asked.stopped(EngineStopped),
             Operation::Check { asked, .. } => asked.stopped(EngineStopped),
             Operation::Add { asked, .. } => asked.stopped(EngineStopped),
             Operation::Power { asked, .. } => asked.stopped(EngineStopped),
         };
-        assert!(matches!(stopped.into_answer(), Err(EngineStopped)));
+        matches!(completion.answer(step), Err(EngineStopped))
     }
-    let Operation::Check { asked, .. } = Operation::check(&Asker, &x, &y) else {
-        panic!("a check is one");
-    };
-    assert!(matches!(
-        asked.verdict(Verdict::Off).into_answer(),
-        Ok(Answer::Checked(None))
-    ));
+    assert!(stopped(&Times(
+        Scalar::new(&[1; LEN]).unwrap(),
+        Point::GENERATOR
+    )));
+    assert!(stopped(&IsPoint(element(3), element(4))));
+    assert!(stopped(&Twice(Point::GENERATOR)));
+    assert!(stopped(&Root(element(3))));
 }
 
 #[test]
@@ -162,6 +216,7 @@ fn operands_and_answers_erase_themselves() {
     wipes_on_drop::<Scalar>();
     wipes_on_drop::<FieldElement>();
     wipes_on_drop::<Point>();
+    wipes_on_drop::<Held>();
     let mut point = Point::GENERATOR;
     point.zeroize();
     assert_eq!(point.x().octets(), &[0; LEN]);
