@@ -70,12 +70,16 @@ fn a_request_reaches_a_board_that_says_nothing_while_its_read_waits() {
 }
 
 #[test]
-fn a_board_is_read_after_its_input_ended_and_until_the_stop() {
+fn a_board_is_read_after_its_input_ended_and_past_a_silence_until_the_stop() {
     let stop = AtomicBool::new(false);
-    let mut said = vec![&b"two"[..], b"one"];
+    // It says nothing for a while between the two.
+    let mut said = vec![Some(&b"two"[..]), None, Some(b"one")];
     let reader = Read(|buffer: &mut [u8]| {
         let Some(words) = said.pop() else {
             stop.store(true, Ordering::SeqCst);
+            return silence();
+        };
+        let Some(words) = words else {
             return silence();
         };
         buffer[..words.len()].copy_from_slice(words);
