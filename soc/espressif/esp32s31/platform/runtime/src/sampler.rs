@@ -450,7 +450,7 @@ impl<A: Alarm, const N: usize> Sampler<'_, A, N> {
 }
 
 #[cfg(target_arch = "riscv32")]
-pub use chip::{SamplerTimer, Storage, Timer, Timer0, Timer1};
+pub use chip::{Opened, SamplerTimer, Storage, Timer, Timer0, Timer1};
 
 #[cfg(target_arch = "riscv32")]
 mod chip {
@@ -600,6 +600,10 @@ mod chip {
         }
     }
 
+    /// What [`Storage::init`] gives: the sampler and the right to its first
+    /// session.
+    pub type Opened<I, T, const N: usize> = (Sampler<'static, Timer<I, T>, N>, Idle<Timer<I, T>>);
+
     type ChipHandler<I, T, const N: usize> = Handler<'static, Timer<I, T>, N>;
 
     /// The sampler's storage, for `N` samples of three words: place it once in
@@ -635,7 +639,7 @@ mod chip {
             parts: T::Parts,
             router: &mut Router<impl Controller, H, Tb>,
             token: I,
-        ) -> Option<(Sampler<'static, Timer<I, T>, N>, Idle<Timer<I, T>>)>
+        ) -> Option<Opened<I, T, N>>
         where
             I: Entry<Table = Tb>,
         {
@@ -650,7 +654,9 @@ mod chip {
             // The timer stands still: no tick comes before a session.
             let (sampler, idle, handler) = queues.split(Timer { program, bound });
             let state = self.state.try_init_with(|| handler)?;
-            self.handler.install(state).ok()?;
+            if self.handler.install(state).is_err() {
+                return None;
+            }
             Some((sampler, idle))
         }
 
