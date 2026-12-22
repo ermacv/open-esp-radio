@@ -38,7 +38,8 @@ and the runtime's `drive` carries its steps out on the port.
 | `core/upper-mac/src/ccmp.rs` | CCMP transmit packet numbers and the receive replay frontier of every CCMP user |
 | `contracts/security` | The CCMP-128 temporal-key owner that RSN, the port, the software cipher and a backend share |
 | `core/security/rsn/src/pmksa.rs` | The PMKSA cache of the station and of the access point |
-| `core/security/rsn/src/authenticator.rs` | The access point's four-way handshake, with its SAE responder in `authenticator/sae.rs` |
+| `core/security/rsn/src/authenticator.rs` | The access point's four-way handshake |
+| `core/security/rsn/src/sae/responder.rs` | The access point's SAE exchanges |
 | `core/upper-mac/src/duplicate.rs` | Peer-scoped receive retry history |
 | `wire/src/qos.rs` | User priorities and access categories |
 | `core/upper-mac/src/qos.rs` | Admission-control downgrade of an access category |

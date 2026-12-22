@@ -22,7 +22,10 @@ pub(crate) fn sha1(key: &[u8]) -> Hmac<Sha1> {
     mac
 }
 
-pub(crate) fn sha256(key: &[u8]) -> Hmac<Sha256> {
+/// `key` as the block HMAC-SHA-256 takes it: with zeros after it, or its
+/// digest when it is longer than a block (RFC 2104, 2). HMAC under the block
+/// is HMAC under the key.
+pub(crate) fn sha256_key(key: &[u8]) -> [u8; 64] {
     let mut block = [0; 64];
     if key.len() > block.len() {
         let mut digest = Sha256::digest(key);
@@ -35,6 +38,11 @@ pub(crate) fn sha256(key: &[u8]) -> Hmac<Sha256> {
             *target = *source;
         }
     }
+    block
+}
+
+pub(crate) fn sha256(key: &[u8]) -> Hmac<Sha256> {
+    let mut block = sha256_key(key);
     let mac = <Hmac<Sha256> as Mac>::new((&block).into());
     block.zeroize();
     mac

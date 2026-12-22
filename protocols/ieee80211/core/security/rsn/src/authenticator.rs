@@ -10,8 +10,7 @@
 //! Message 3 carries the group keys' packet numbers of that moment, a repeat
 //! as the first. The access point keeps its peer table, the response windows'
 //! timing, the group keys and the Message 3 key data it advertises, and
-//! transmission. The SAE side of an access point, `authenticator/sae.rs`, is
-//! outside the build until the access point's role serves SAE.
+//! transmission. The SAE side of an access point is [`crate::sae::responder`].
 //!
 //! Received EAPOL reaches this module; nothing here panics on it.
 

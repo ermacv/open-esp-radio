@@ -27,6 +27,9 @@
 //! ([`block::BlockEngine`]); a key unwrap answers its plaintext as a slice
 //! of the buffer, and a refusal clears what it must.
 //!
+//! [`curve`] is the other form: an operation on P-256 takes longer than a
+//! step may hold its task, so it is a request and its completion.
+//!
 //! [`random`] is the other capability a step is lent: a source of random
 //! octets whose draw may be refused.
 
@@ -39,6 +42,7 @@ pub mod cmac;
 mod compare;
 #[cfg(any(test, feature = "test-support"))]
 pub mod conformance;
+pub mod curve;
 pub mod random;
 pub mod rfc3394;
 #[cfg(test)]

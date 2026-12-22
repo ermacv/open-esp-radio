@@ -40,6 +40,12 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 use crate::Pmk;
 use crate::kdf::kdf_sha256;
 
+mod arithmetic;
+pub mod comeback;
+pub mod computation;
+pub mod responder;
+pub mod token;
+
 /// Octets of the KCK and of the PMK of group 19.
 pub const SAE_KEY_LEN: usize = 32;
 
@@ -465,6 +471,27 @@ impl SaeCommitSecret {
 #[derive(Zeroize, ZeroizeOnDrop)]
 struct SaeKck([u8; SAE_KEY_LEN]);
 
+/// The salt of the keyseed, as the block HMAC takes it: 32 zeros and a block
+/// of them are one key.
+struct KeyseedSalt([u8; 64]);
+
+impl KeyseedSalt {
+    /// The salt of hunting and pecking, and of H2E without rejected groups.
+    const ZEROS: Self = Self([0; 64]);
+
+    /// The salt of an H2E exchange in which one peer names the groups that
+    /// were rejected before this one, the octets of its Rejected Groups
+    /// element; none are zeros.
+    ///
+    /// SOURCE: IEEE Std 802.11-2020, 12.4.5.4 (the salt is the concatenation
+    /// of the rejected groups lists, or zeros without them); ESP-IDF
+    /// `4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d`
+    /// `components/wpa_supplicant/src/common/sae.c` (`sae_derive_keys`).
+    fn of_rejected(groups: &[u8]) -> Self {
+        Self(crate::mac::sha256_key(groups))
+    }
+}
+
 /// The keys an accepted commit exchange derives.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct SaeKeys {
@@ -536,9 +563,31 @@ impl SaeCommit {
             return Err(SaeError::InfiniteSecret);
         }
         let mut k: [u8; SAE_PRIME_LEN] = shared.to_affine().x().into();
-        let mut keyseed = hmac_sha256(&[0; 32], &[&k]);
+        let keys = SaeKeys::derive(
+            &KeyseedSalt::ZEROS,
+            &k,
+            self.own_scalar,
+            peer_scalar,
+            self.own,
+            peer,
+        );
         k.zeroize();
-        let own_scalar = self.own_scalar;
+        Ok(keys)
+    }
+}
+
+impl SaeKeys {
+    /// The keys of the shared secret `k`, an x coordinate. `salt` is the
+    /// keyseed's: zeros, or the groups a peer rejected under H2E.
+    fn derive(
+        salt: &KeyseedSalt,
+        k: &[u8; SAE_PRIME_LEN],
+        own_scalar: Scalar,
+        peer_scalar: Scalar,
+        own: SaeCommitValues,
+        peer: SaeCommitValues,
+    ) -> Self {
+        let mut keyseed = hmac_sha256(&salt.0, &[k]);
         let context: [u8; SAE_PRIME_LEN] = core::ops::Add::add(own_scalar, peer_scalar)
             .to_bytes()
             .into();
@@ -551,22 +600,20 @@ impl SaeCommit {
         kdf_sha256(&keyseed, b"SAE KCK and PMK", &context, &mut keys);
         keyseed.zeroize();
         let [kck, pmk] = &keys;
-        let mut derived = SaeKeys {
+        let mut derived = Self {
             kck: SaeKck(*kck),
             pmk: Pmk::copy_from(pmk),
             pmkid: [0; RSN_PMKID_LEN],
-            own: self.own,
+            own,
             peer,
         };
         for (target, source) in derived.pmkid.iter_mut().zip(&context) {
             *target = *source;
         }
         keys.zeroize();
-        Ok(derived)
+        derived
     }
-}
 
-impl SaeKeys {
     #[cfg(test)]
     pub(crate) const fn kck(&self) -> &[u8; SAE_KEY_LEN] {
         &self.kck.0
