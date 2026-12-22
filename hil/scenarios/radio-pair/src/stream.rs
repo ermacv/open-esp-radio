@@ -8,10 +8,10 @@
 use std::time::Duration;
 
 use oer_hil_services_radio_pair::{
-    Agreed, Agreement, AgreementEntry, AmpduAir, BlockAckSeen, Category, Disturb, EntryIs, Guard,
-    HeAir, HeGuard, HtAir, Rate, Record, RtsThreshold, SingleAir, Spacing, Stream, StreamBss,
-    StreamCipher, StreamEnded, StreamPpdu, StreamUnits, Streamed, UnitAir, UnitFormat, Width,
-    Window, Windowed,
+    Agreed, Agreement, AgreementEntry, AmpduAir, BlockAckSeen, Carried, Category, Disturb, EntryIs,
+    Guard, HeAir, HeGuard, HtAir, Rate, Record, RtsThreshold, SingleAir, Spacing, Stream,
+    StreamBss, StreamCipher, StreamEnded, StreamPpdu, StreamUnits, Streamed, UnitAir, UnitFormat,
+    Width, Window, Windowed,
 };
 use oer_tools_hil_harness::{Cx, Failure};
 
@@ -570,8 +570,8 @@ fn told(cx: &mut Cx<'_>, name: &str, row: &Row, sent: &Streamed, received: &Rece
     );
 }
 
-/// What the receive header says of a frame's aggregate, by the four ways the
-/// sender's frames go: an HT PPDU's HT-SIG, and an HE PPDU's sole MPDU.
+/// What the port says of a frame's aggregate by its receive header, for the four
+/// ways the sender's frames go.
 pub(crate) fn carried(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let sender = fresh_sender(cx, None)?;
     let station = fresh_receiver(cx, sender)?;
@@ -625,24 +625,24 @@ pub(crate) fn carried(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
 }
 
-/// The receive header's evidence against how the stream went: every frame of
-/// an HT aggregate told by its HT-SIG, every single of HE as a sole MPDU, and
-/// no other frame as either. `None` when it is so.
+/// The port's evidence against how the stream went: every frame of an
+/// aggregate told so, every single of HE as a sole MPDU, a legacy one as in no
+/// aggregate. `None` when it is so.
 fn evidence(stream: &Stream, units: &StreamUnits) -> Option<String> {
-    let (aggregated, sole) = match stream.ppdu {
-        StreamPpdu::Aggregates {
-            rate: AmpduAir::Ht(_),
-            ..
-        } => (units.frames, 0),
+    let mut expected = Carried::default();
+    *match stream.ppdu {
+        StreamPpdu::Aggregates { .. } => &mut expected.ampdu,
         StreamPpdu::Singles {
             rate: SingleAir::He(_),
-        } => (0, units.frames),
-        StreamPpdu::Singles { .. } | StreamPpdu::Aggregates { .. } => (0, 0),
-    };
-    ((units.aggregated, units.sole) != (aggregated, sole)).then(|| {
+        } => &mut expected.sole,
+        StreamPpdu::Singles {
+            rate: SingleAir::Legacy(_),
+        } => &mut expected.single,
+    } = units.frames;
+    (units.carried != expected).then(|| {
         format!(
-            "{} frames, {} by their HT-SIG in an aggregate and {} sole, not {aggregated} and {sole}",
-            units.frames, units.aggregated, units.sole
+            "{} frames told as {:?}, not {expected:?}",
+            units.frames, units.carried
         )
     })
 }

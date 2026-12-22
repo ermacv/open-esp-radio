@@ -79,7 +79,7 @@ oer_portable_wire::bitfield! {
 }
 
 oer_portable_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 19.3.9.4 (HT-SIG field).
+    /// SOURCE: IEEE Std 802.11-2020, 19.3.9.4.3 (HT-SIG definition).
     pub struct HtSig[4] (little) {
         pub mcs, with_mcs: u8 = 0..7;
         pub width40, with_width40: bool = 7..8;
