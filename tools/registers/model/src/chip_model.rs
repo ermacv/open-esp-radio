@@ -56,7 +56,7 @@ pub enum Location {
 
 /// A memory controller's command port and the devices the facts attach to
 /// it, each with its type read by the shape from its unit
-/// (`devices/<device>`).
+/// (`ip/<vendor>/<unit>`).
 #[derive(Clone, Debug)]
 pub struct CommandPort {
     pub name: String,

@@ -1,6 +1,6 @@
-# AP Memory octal PSRAM (ap-octal-psram)
+# AP Memory octal PSRAM (block)
 
-`oer-devices-ap-octal-psram-device` is the AP Memory octal PSRAM die a package,
+`oer-ip-ap-memory-octal-psram-block` is the AP Memory octal PSRAM die a package,
 a module or a board carries beside the SoC. It names no chip.
 
 | Part | Holds |
@@ -31,6 +31,6 @@ with one bounded wait for each transaction.
 
 The facts of a part that holds the die name this directory in its device
 list (`[[part.devices]]`, `role = "psram"`, `device =
-"devices/ap-octal-psram"`, with its size and its chip select); the
+"ip/ap-memory/octal-psram"`, with its size and its chip select); the
 chip's register model reads the type from it to check the command port's
 instance.

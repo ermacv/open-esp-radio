@@ -388,7 +388,7 @@ fn a_unit_lies_in_its_vendor_s_directory_and_its_type_is_one() {
     let wrong = try_render(&[(
         "chip.toml",
         "layouts = [",
-        "units = [\"devices/pulse\"]\nlayouts = [",
+        "units = [\"blocks/pulse\"]\nlayouts = [",
     )])
     .expect_err("a unit elsewhere is refused");
     assert!(wrong.contains("ip/<vendor>/<unit>"), "{wrong}");

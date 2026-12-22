@@ -3,7 +3,7 @@
 
 use std::{vec, vec::Vec};
 
-use oer_devices_spi_nor_flash_device::mapped;
+use oer_ip_jedec_spi_nor_block::mapped;
 use oer_soc_espressif_esp32s31_pac::spi_mem_c::{
     spi_mem_cache_fctrl, spi_mem_clock, spi_mem_ctrl, spi_mem_ctrl2, spi_mem_din_mode,
     spi_mem_din_num, spi_mem_mmu_power_ctrl, spi_mem_rd_status, spi_mem_timing_cali, spi_mem_user,

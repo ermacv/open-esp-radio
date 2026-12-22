@@ -125,29 +125,26 @@ pub fn print(
     host::publish(fs, &files)
 }
 
-/// Check the device at `directory` in `fs` by itself, as its crate's
-/// recipe reads it, and with `print`, write its render into that existing
-/// directory (`device.rs`) for a review to read; the device's name.
-pub fn device(fs: &dyn FileSystem, directory: &Path, print: Option<&Path>) -> Result<String> {
-    let device = oer_tools_registers_shape::device::Device::load(fs, directory)?;
-    let text = device.render()?;
-    if let Some(print) = print {
-        let path = host::destination(fs, &print.join("device.rs"))?;
-        host::publish(fs, &[(path, text)])?;
-    }
-    Ok(device.name().to_owned())
-}
-
-/// Check the unit at `directory` in `fs` by itself, as [`device`] checks a
-/// device, its render `registers.rs`; its type's name.
+/// Check the unit at `directory` in `fs` by itself, as its crate's recipe reads
+/// it, a block inside a SoC or a part beside it, as its type's space says; with
+/// `print`, write its render into that existing directory. Its type's name.
 pub fn unit(fs: &dyn FileSystem, directory: &Path, print: Option<&Path>) -> Result<String> {
-    let unit = oer_tools_registers_shape::unit::Unit::load(fs, directory)?;
-    let text = unit.render()?;
+    use oer_tools_registers_shape::{Space, device::Device, space, unit::Unit};
+    let (name, file, text) = match space(fs, directory)? {
+        Space::ByteRegisters => {
+            let device = Device::load(fs, directory)?;
+            (device.name().to_owned(), "device.rs", device.render()?)
+        }
+        Space::Mmio => {
+            let unit = Unit::load(fs, directory)?;
+            (unit.name().to_owned(), "registers.rs", unit.render()?)
+        }
+    };
     if let Some(print) = print {
-        let path = host::destination(fs, &print.join("registers.rs"))?;
+        let path = host::destination(fs, &print.join(file))?;
         host::publish(fs, &[(path, text)])?;
     }
-    Ok(unit.name().to_owned())
+    Ok(name)
 }
 
 #[cfg(test)]

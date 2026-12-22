@@ -1,6 +1,6 @@
-# Serial NOR flash (device)
+# Serial NOR flash (block)
 
-`oer-devices-spi-nor-flash-device`: a serial NOR flash as a package, a
+`oer-ip-jedec-spi-nor-block`: a serial NOR flash as a package, a
 module or a board carries it beside the SoC. It names no chip; the driver
 that joins it to a chip's blocks is the chip's.
 
@@ -21,4 +21,4 @@ that its parameter table agrees with these reads, is said in
 `../facts/type.toml`. No code reads the identifier or the table. A
 module's facts name this directory in their device list
 (`[[module.devices]]`, `role = "flash"`, `device =
-"devices/spi-nor-flash"`).
+"ip/jedec/spi-nor"`).

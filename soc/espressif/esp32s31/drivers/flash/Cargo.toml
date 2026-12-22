@@ -15,7 +15,7 @@ oer-soc-espressif-esp32s31-ip-spi-mem-c-block = { path = "../../ip/spi-mem-c/blo
 oer-soc-espressif-esp32s31-ip-spi1-mem-c-block = { path = "../../ip/spi1-mem-c/block" }
 oer-soc-espressif-esp32s31-knowledge = { path = "../../knowledge" }
 oer-soc-espressif-family-boot = { path = "../../../family/boot" }
-oer-devices-spi-nor-flash-device = { path = "../../../../../devices/spi-nor-flash/device" }
+oer-ip-jedec-spi-nor-block = { path = "../../../../../ip/jedec/spi-nor/block" }
 oer-portable-bounded = { path = "../../../../../portable/bounded" }
 oer-portable-clock = { path = "../../../../../portable/clock" }
 oer-portable-command-port = { path = "../../../../../portable/command-port" }

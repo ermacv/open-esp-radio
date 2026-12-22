@@ -1486,34 +1486,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-devices-ap-octal-psram-device"
-version = "0.1.0"
-dependencies = [
- "oer-portable-bounded",
- "oer-portable-byte-registers",
- "oer-portable-command-port",
- "oer-tools-registers-shape",
-]
-
-[[package]]
-name = "oer-devices-ap-octal-psram-model"
-version = "0.1.0"
-dependencies = [
- "oer-devices-ap-octal-psram-device",
- "oer-portable-command-port",
-]
-
-[[package]]
-name = "oer-devices-spi-nor-flash-device"
-version = "0.1.0"
-dependencies = [
- "oer-portable-bounded",
- "oer-portable-byte-registers",
- "oer-portable-command-port",
- "oer-tools-registers-shape",
-]
-
-[[package]]
 name = "oer-hil-agent"
 version = "0.1.0"
 dependencies = [
@@ -2003,6 +1975,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-ip-ap-memory-octal-psram-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-byte-registers",
+ "oer-portable-command-port",
+ "oer-tools-registers-shape",
+]
+
+[[package]]
+name = "oer-ip-ap-memory-octal-psram-model"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-ap-memory-octal-psram-block",
+ "oer-portable-command-port",
+]
+
+[[package]]
 name = "oer-ip-espressif-aes-block"
 version = "0.1.0"
 dependencies = [
@@ -2043,6 +2033,16 @@ dependencies = [
  "oer-portable-mmio",
  "oer-tools-registers-shape",
  "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-ip-jedec-spi-nor-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-byte-registers",
+ "oer-portable-command-port",
+ "oer-tools-registers-shape",
 ]
 
 [[package]]
@@ -2710,7 +2710,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-flash"
 version = "0.1.0"
 dependencies = [
- "oer-devices-spi-nor-flash-device",
+ "oer-ip-jedec-spi-nor-block",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-clock",
@@ -2755,8 +2755,8 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-psram"
 version = "0.1.0"
 dependencies = [
- "oer-devices-ap-octal-psram-device",
- "oer-devices-ap-octal-psram-model",
+ "oer-ip-ap-memory-octal-psram-block",
+ "oer-ip-ap-memory-octal-psram-model",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-clock",
@@ -3083,7 +3083,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-ip-memspi3-block"
 version = "0.1.0"
 dependencies = [
- "oer-devices-ap-octal-psram-model",
+ "oer-ip-ap-memory-octal-psram-model",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-command-port",
@@ -3118,7 +3118,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-ip-spi-mem-c-block"
 version = "0.1.0"
 dependencies = [
- "oer-devices-spi-nor-flash-device",
+ "oer-ip-jedec-spi-nor-block",
  "oer-portable-bounded",
  "oer-portable-command-port",
  "oer-portable-mmio",
@@ -3129,7 +3129,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-ip-spi1-mem-c-block"
 version = "0.1.0"
 dependencies = [
- "oer-devices-spi-nor-flash-device",
+ "oer-ip-jedec-spi-nor-block",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-command-port",
@@ -3251,7 +3251,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-testing-models"
 version = "0.1.0"
 dependencies = [
- "oer-devices-ap-octal-psram-model",
+ "oer-ip-ap-memory-octal-psram-model",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-mmio",

@@ -30,7 +30,7 @@ other `portable/` support, firmware images and tools.
 | Role | Packages | Direct normal dependencies allowed |
 | --- | --- | --- |
 | `Facts` | `espressif/{facts,efuse}`, `esp32s31/knowledge` | facts, portable, shared vocabulary, wire |
-| `Unit` | `ip/<vendor>/<unit>/block`, by its path | portable, hardware access |
+| `Unit` | `ip/<vendor>/<unit>/block`, by its path | portable, hardware access. A unit whose type says `space = "byte-registers"` lies beside the SoC: its packages take `portable/` above the unsafe boundary and themselves alone, and the PAC does not take them |
 | `Pac` | `esp32s31/pac` | units, facts, portable, hardware access |
 | `Hal` | `esp32s31/hal` | PAC, units, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
 | `HardwareDriver` | `espressif/{analog,boot,coex,modem-clock,usb-serial-jtag,watchdog}`, `esp32s31/{boot,crypto,phy}` | HAL, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher |

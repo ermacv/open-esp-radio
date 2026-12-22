@@ -15,7 +15,7 @@ oer-portable-mmio = { path = "../../../../../../portable/mmio" }
 
 [dev-dependencies]
 oer-soc-espressif-esp32s31-ip-memspi3-model = { path = "../model" }
-oer-devices-ap-octal-psram-model = { path = "../../../../../../devices/ap-octal-psram/model" }
+oer-ip-ap-memory-octal-psram-model = { path = "../../../../../../ip/ap-memory/octal-psram/model" }
 oer-portable-mmio = { path = "../../../../../../portable/mmio", features = ["test-support"] }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
 oer-portable-address-space = { path = "../../../../../../portable/address-space" }

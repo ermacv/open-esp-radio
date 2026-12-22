@@ -1,6 +1,6 @@
 //! The die answers its commands as its facts say.
 
-use oer_devices_ap_octal_psram_device::commands;
+use oer_ip_ap_memory_octal_psram_block::commands;
 use oer_portable_command_port::{Data, Dummy};
 
 use super::*;

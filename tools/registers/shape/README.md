@@ -7,10 +7,9 @@ and a device's commands; their reading and their render.
 | Reader | What it takes |
 | --- | --- |
 | `oer-tools-registers-model` | `mmio`: every block type of a chip's root, read, checked and rendered, and the rules of a name's review (`review`); the byte registers' render, for a chip's analog blocks; a device's type, read from the directory a chip's facts name, to check the command port's instance |
-| a device's crate recipe (`devices/<device>/build.rs`) | `device::render_into`: the device's type read from its directory and written into the crate's `OUT_DIR` |
+| the block crate recipe of a part beside the SoC (`ip/<vendor>/<unit>/block/build.rs`) | `device::render_into`: the device's type read from its directory and written into the crate's `OUT_DIR` |
 | a unit's block crate recipe (`ip/<vendor>/<unit>/block/build.rs`) | `unit::render_into`: the unit's registers and divisions read from its directory and written into the crate's `OUT_DIR` |
-| `cargo registers unit` | a unit checked by itself, its render printed for a review |
-| `cargo registers device` | the device's type checked by itself, its render printed for a review |
+| `cargo registers unit` | a unit of either kind checked by itself, its render printed for a review; `space` says the kind |
 
 A device's directory holds its facts, `facts/type.toml` and `facts/sources.toml`.
 The type has no format version: `[type]` (its name, description, space

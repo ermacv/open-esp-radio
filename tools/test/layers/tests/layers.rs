@@ -267,26 +267,129 @@ fn every_declared_layer_is_a_known_one() {
 }
 
 /// Whether the package at `path` must declare it is sans-IO: every package
-/// under `protocols/` and `devices/`, and every one under `portable/` above
-/// the unsafe boundary.
-fn must_be_sans_io(path: &str) -> bool {
+/// under `protocols/`, those of a unit beside the SoC ([`beside_the_soc`]),
+/// and every one under `portable/` above the unsafe boundary.
+fn must_be_sans_io(root: &Path, path: &str) -> bool {
     path.starts_with("protocols/")
-        || path.starts_with("devices/")
+        || beside_the_soc(root, path)
         || (path.starts_with("portable/") && !below_the_boundary(path))
 }
 
 #[test]
-fn every_protocol_device_and_portable_package_above_the_boundary_declares_it_is_sans_io() {
-    let undeclared = packages(&root())
+fn every_protocol_part_and_portable_package_above_the_boundary_declares_it_is_sans_io() {
+    let root = root();
+    let undeclared = packages(&root)
         .into_iter()
-        .filter(|(path, manifest)| must_be_sans_io(path) && !sans_io(manifest))
+        .filter(|(path, manifest)| must_be_sans_io(&root, path) && !sans_io(manifest))
         .map(|(path, _)| path)
         .collect::<Vec<_>>();
     assert!(
         undeclared.is_empty(),
-        "packages under protocols/, devices/ or portable/ above the unsafe boundary without \
+        "packages under protocols/ or portable/ above the unsafe boundary, or of a unit \
+         beside the SoC, without \
          `layer = \"sans-io\"`: {undeclared:?}"
     );
+}
+
+/// Whether the type file `facts` of a unit is of a part that lies beside
+/// the SoC: its registers are reached by commands, by index, and it says so.
+/// The registers of a block inside a SoC are MMIO, and its file says no space.
+fn is_beside_the_soc(facts: &toml::Value) -> bool {
+    let space = facts
+        .get("type")
+        .and_then(|header| header.get("space"))
+        .and_then(toml::Value::as_str);
+    assert!(
+        matches!(space, None | Some("byte-registers")),
+        "the space {space:?} has no rule"
+    );
+    space.is_some()
+}
+
+/// Whether the package at `path` is of a unit whose facts say that it lies
+/// beside the SoC.
+fn beside_the_soc(root: &Path, path: &str) -> bool {
+    let ["ip", vendor, unit, _] = path.split('/').collect::<Vec<_>>()[..] else {
+        return false;
+    };
+    is_beside_the_soc(&read_toml(
+        &root
+            .join("ip")
+            .join(vendor)
+            .join(unit)
+            .join("facts/type.toml"),
+    ))
+}
+
+/// The edges a unit beside the SoC may not have: its packages stand on
+/// `portable/` above the unsafe boundary and on themselves, so they access no
+/// register and execute no instruction of a chip; and the PAC, which holds
+/// what is reached by MMIO, does not stand on them.
+fn beside_the_soc_on_a_chip(beside: impl Fn(&str) -> bool) -> impl Fn(&Member, &Member) -> bool {
+    move |from, to| {
+        let of_unit = |path: &str| path.rsplit_once('/').map(|(unit, _)| unit.to_owned());
+        if beside(&from.path) {
+            role(&to.path) != Some(Role::Portable) && of_unit(&from.path) != of_unit(&to.path)
+        } else {
+            role(&from.path) == Some(Role::Pac) && beside(&to.path)
+        }
+    }
+}
+
+#[test]
+fn a_unit_beside_the_soc_reaches_no_chip() {
+    let root = root();
+    let members = workspace_members();
+    // The facts say it of two, and of no other.
+    let beside: Vec<_> = members
+        .iter()
+        .filter(|member| beside_the_soc(&root, &member.path))
+        .map(|member| member.path.as_str())
+        .collect();
+    assert_eq!(
+        beside,
+        [
+            "ip/ap-memory/octal-psram/block",
+            "ip/ap-memory/octal-psram/model",
+            "ip/jedec/spi-nor/block",
+        ]
+    );
+    let found = forbidden_edges(
+        &members,
+        beside_the_soc_on_a_chip(|path| beside_the_soc(&root, path)),
+    );
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn the_space_of_a_unit_s_type_decides_and_the_edges_to_a_chip_are_refused() {
+    let of = |text: &str| is_beside_the_soc(&toml::from_str(text).expect("a type file"));
+    assert!(of("[type]\nspace = \"byte-registers\""));
+    assert!(!of("[type]\nname = \"TIMG\""));
+    let part = "ip/v/part/block";
+    let forbidden = beside_the_soc_on_a_chip(|path| path.starts_with("ip/v/part/"));
+    let edge = |from: &str, to: &str| {
+        let member = |path: &str| member(path, path, Built::Library, &[]);
+        forbidden(&member(from), &member(to))
+    };
+    for to in [
+        "portable/mmio",
+        "portable/riscv",
+        "soc/espressif/esp32s31/pac",
+        "tools/test/journal",
+        "ip/espressif/timg/block",
+    ] {
+        assert!(edge(part, to), "{to}");
+        assert!(edge("ip/v/part/model", to), "{to}");
+    }
+    assert!(!edge(part, "portable/command-port"));
+    assert!(!edge("ip/v/part/model", part));
+    assert!(edge("soc/espressif/esp32s31/pac", part));
+    assert!(!edge(
+        "soc/espressif/esp32s31/pac",
+        "ip/espressif/timg/block"
+    ));
+    assert!(!edge("ip/espressif/timg/block", "portable/mmio"));
 }
 
 fn root() -> PathBuf {
@@ -1254,25 +1357,17 @@ enum Role {
     /// `portable/mmio` and `portable/riscv`: volatile register access and
     /// architectural instructions.
     HardwareAccess,
-    /// `devices/<device>/device`: a part a package, a module or a board carries
-    /// beside the SoC, its type of the register model and its sans-IO
-    /// operations over a transport's interface of `portable/`. It names no
-    /// chip: the chip's driver joins it to the chip's blocks.
-    Device,
     /// A host library that only tests build into a product package: what it
     /// gives is reached through that package's `test-support` feature
     /// ([`test_support_breaches`]).
     TestSupport,
-    /// `devices/<device>/model`: a device's host model, which answers
-    /// transactions as the device's facts say and names no chip. It stands
-    /// on its device and `portable/` alone; like test support, a product
-    /// package takes it only as a dev-dependency.
-    DeviceModel,
     /// `soc/<vendor>/<soc>/ip/<block>/model`: a block's host model, which answers
     /// the writes to that block's words over the PAC and the journal; like
     /// test support, a product package takes it only as a dev-dependency.
     BlockModel,
     /// The host model of a unit, which names no chip (`ip/<vendor>/<unit>/model`).
+    /// Like test support, a product package takes it only as a
+    /// dev-dependency.
     UnitModel,
     /// `soc/<vendor>/<soc>/testing/models`: a chip's device models over the
     /// register journal, read by the tests of more than one crate. Like
@@ -1430,7 +1525,6 @@ fn role(path: &str) -> Option<Role> {
     // A unit's directory holds its parts; its model is the component
     // `model`, by the path and never by the package's name.
     match path.split('/').collect::<Vec<_>>().as_slice() {
-        ["devices", _, "model"] => return Some(Role::DeviceModel),
         ["soc", _, _, "ip", _, "model"] => return Some(Role::BlockModel),
         ["ip", _, _, "block"] => return Some(Role::Unit),
         ["ip", _, _, "model"] => return Some(Role::UnitModel),
@@ -1455,9 +1549,6 @@ fn role(path: &str) -> Option<Role> {
         (Some("portable"), Some("mmio" | "riscv")) => Role::HardwareAccess,
         (Some("portable"), Some("embassy")) => Role::EmbassyAdapter,
         (Some("portable"), _) => Role::Portable,
-        // A unit's directory holds its parts; its code is the component
-        // `device`, by the path and never by the package's name.
-        (Some("devices"), Some(_)) if parts.next() == Some("device") => Role::Device,
         (Some("examples"), _) | (Some("hil"), Some("probes")) => Role::Image,
         (Some("tools" | "analysis" | "board"), _) => Role::Tool,
         _ => return None,
@@ -1532,18 +1623,13 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         ),
         // A driver on blocks: their devices and their placements, the family's
         // waits, and values.
-        // The devices beside the SoC it joins to them, too, wired where the
+        // The units beside the SoC it joins to them, too, wired where the
         // chip's facts say (the rendered facts' values).
         Role::IpDriver => {
             family_driver
                 || matches!(
                     to,
-                    Role::Ip
-                        | Role::Unit
-                        | Role::Device
-                        | Role::Facts
-                        | Role::Portable
-                        | Role::HardwareAccess
+                    Role::Ip | Role::Unit | Role::Facts | Role::Portable | Role::HardwareAccess
                 )
         }
         Role::PlatformContract => matches!(
@@ -1571,35 +1657,30 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         // Test support records what hooked placements load and store.
         Role::TestSupport => matches!(to, Role::HardwareAccess | Role::Portable),
         // A chip's models answer the journal over the PAC's words, and
-        // read a device's commands as the device builds them.
+        // read the commands of a unit beside the SoC as the unit builds them.
         // The chip's composition of its units' host models.
         Role::ChipModels => matches!(
             to,
             Role::Pac
-                | Role::Device
-                | Role::DeviceModel
+                | Role::Unit
                 | Role::BlockModel
                 | Role::UnitModel
                 | Role::Portable
                 | Role::HardwareAccess
                 | Role::TestSupport
         ),
-        // A device's model answers as its device builds the commands.
-        Role::DeviceModel => matches!(to, Role::Device | Role::Portable),
         // A block's model reads the block's words through the PAC's
         // accessors and answers the journal.
         Role::BlockModel => matches!(
             to,
             Role::Pac | Role::Ip | Role::Portable | Role::HardwareAccess | Role::TestSupport
         ),
-        // A unit's model has its unit's accessors, no chip and no PAC.
+        // A unit's model has its unit's accessors and commands, no chip and no
+        // PAC.
         Role::UnitModel => matches!(
             to,
             Role::Unit | Role::Portable | Role::HardwareAccess | Role::TestSupport
         ),
-        // A device stands on values and transports' interfaces alone: no
-        // chip, no register access.
-        Role::Device => to == Role::Portable,
         Role::HardwareDriver => below_a_driver,
         Role::ChipAdapter => below_a_driver || to == Role::ChipAdapter,
         Role::CoreSidePolicy => matches!(
@@ -4510,22 +4591,10 @@ fn test_support_breaches(
         // dependency (`tools/vendor/run` runs the HAL's models).
         if !matches!(
             role_of_package(package),
-            Some(
-                Role::TestSupport
-                    | Role::ChipModels
-                    | Role::DeviceModel
-                    | Role::BlockModel
-                    | Role::UnitModel
-            )
+            Some(Role::TestSupport | Role::ChipModels | Role::BlockModel | Role::UnitModel)
         ) || matches!(
             role(path),
-            Some(
-                Role::Tool
-                    | Role::ChipModels
-                    | Role::DeviceModel
-                    | Role::BlockModel
-                    | Role::UnitModel
-            )
+            Some(Role::Tool | Role::ChipModels | Role::BlockModel | Role::UnitModel)
         ) {
             continue;
         }
@@ -4550,12 +4619,7 @@ fn test_support_breaches(
     if matches!(
         role(path),
         Some(
-            Role::Tool
-                | Role::TestSupport
-                | Role::ChipModels
-                | Role::DeviceModel
-                | Role::BlockModel
-                | Role::UnitModel
+            Role::Tool | Role::TestSupport | Role::ChipModels | Role::BlockModel | Role::UnitModel
         )
     ) {
         return breaches;
@@ -12645,19 +12709,6 @@ mod pac_authority {
     }
 }
 
-/// A unit's directory holds its parts: the device's code is the component
-/// `device`, whatever its package is named; another part has no device role.
-#[test]
-fn a_device_is_the_device_component_of_its_unit_s_directory() {
-    assert_eq!(role("devices/ap-octal-psram/device"), Some(Role::Device));
-    assert_eq!(role("devices/another-die/device"), Some(Role::Device));
-    assert_eq!(
-        role("devices/ap-octal-psram/model"),
-        Some(Role::DeviceModel)
-    );
-    assert_eq!(role("devices/ap-octal-psram"), None);
-}
-
 /// A block that is a unit is the component `block` of its directory in
 /// `ip/<vendor>/`, whatever its package is named, and stands on `portable/`
 /// alone: the chip stands on it, never it on a chip.
@@ -12665,6 +12716,7 @@ fn a_device_is_the_device_component_of_its_unit_s_directory() {
 fn a_unit_is_bound_to_no_chip_and_the_chip_stands_on_it() {
     assert_eq!(role("ip/espressif/timg/block"), Some(Role::Unit));
     assert_eq!(role("ip/another/block/block"), Some(Role::Unit));
+    assert_eq!(role("ip/ap-memory/octal-psram/block"), Some(Role::Unit));
     for part in [
         "ip/espressif/timg",
         "ip/espressif/timg/facts",
@@ -12688,7 +12740,6 @@ fn a_unit_is_bound_to_no_chip_and_the_chip_stands_on_it() {
         (Role::Ip, "soc/espressif/esp32s31/ip/pmu/block"),
         (Role::Unit, unit),
         (Role::Facts, "soc/espressif/esp32s31/knowledge"),
-        (Role::Device, "devices/d/device"),
     ] {
         assert!(!role_allows(Role::Unit, to, path), "{path}");
     }
@@ -12696,11 +12747,10 @@ fn a_unit_is_bound_to_no_chip_and_the_chip_stands_on_it() {
     assert!(!role_allows(Role::Ip, Role::Unit, unit));
 }
 
-/// A unit's model is the component `model` of its directory, a device's
-/// or a block's, whatever its package is named.
+/// A model is the component `model` of its unit's or its block's directory,
+/// whatever its package is named.
 #[test]
 fn a_model_is_the_model_component_of_its_unit_s_directory() {
-    assert_eq!(role("devices/another-die/model"), Some(Role::DeviceModel));
     assert_eq!(
         role("soc/espressif/esp32s31/ip/memspi3/model"),
         Some(Role::BlockModel)
@@ -12715,33 +12765,14 @@ fn a_model_is_the_model_component_of_its_unit_s_directory() {
         role("soc/espressif/esp32s31/testing/models"),
         Some(Role::ChipModels)
     );
-    assert_eq!(role("devices/another-die/model/extra"), None);
+    assert_eq!(role("ip/another/unit/model/extra"), None);
 }
 
-/// A device's model stands on its device and values; a block's on the
-/// PAC, its block and the journal; the chip's composition joins them.
+/// A unit's model stands on its unit, values and the journal; a chip's
+/// block's on the PAC, its block and the journal; the chip's composition joins
+/// them.
 #[test]
-fn the_models_edges_keep_a_device_s_model_off_the_chip() {
-    assert!(role_allows(
-        Role::DeviceModel,
-        Role::Device,
-        "devices/d/device"
-    ));
-    assert!(!role_allows(
-        Role::DeviceModel,
-        Role::Pac,
-        "soc/espressif/esp32s31/pac"
-    ));
-    assert!(!role_allows(
-        Role::DeviceModel,
-        Role::BlockModel,
-        "soc/espressif/esp32s31/ip/b/model"
-    ));
-    assert!(!role_allows(
-        Role::DeviceModel,
-        Role::TestSupport,
-        "tools/test/journal"
-    ));
+fn the_models_edges_keep_a_unit_s_model_off_the_chip() {
     assert!(role_allows(
         Role::BlockModel,
         Role::Pac,
@@ -12752,15 +12783,11 @@ fn the_models_edges_keep_a_device_s_model_off_the_chip() {
         Role::TestSupport,
         "tools/test/journal"
     ));
+    assert!(!role_allows(Role::BlockModel, Role::Unit, "ip/v/u/block"));
     assert!(!role_allows(
         Role::BlockModel,
-        Role::Device,
-        "devices/d/device"
-    ));
-    assert!(!role_allows(
-        Role::BlockModel,
-        Role::DeviceModel,
-        "devices/d/model"
+        Role::UnitModel,
+        "ip/v/u/model"
     ));
     assert!(role_allows(Role::UnitModel, Role::Unit, "ip/v/u/block"));
     assert!(role_allows(
@@ -12776,8 +12803,8 @@ fn the_models_edges_keep_a_device_s_model_off_the_chip() {
     assert!(!role_allows(Role::Unit, Role::UnitModel, "ip/v/u/model"));
     assert!(role_allows(
         Role::ChipModels,
-        Role::DeviceModel,
-        "devices/d/model"
+        Role::UnitModel,
+        "ip/v/u/model"
     ));
     assert!(role_allows(
         Role::ChipModels,
@@ -12791,7 +12818,7 @@ fn the_models_edges_keep_a_device_s_model_off_the_chip() {
     ));
     assert!(!role_allows(
         Role::IpDriver,
-        Role::DeviceModel,
-        "devices/d/model"
+        Role::UnitModel,
+        "ip/v/u/model"
     ));
 }

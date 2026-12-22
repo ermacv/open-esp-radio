@@ -10,7 +10,7 @@
 //! - Any other command changes nothing and answers nothing.
 //!
 //! The command is told by its opcode, as the device builds it
-//! (`oer-devices-ap-octal-psram-device`'s `commands`).
+//! (`oer-ip-ap-memory-octal-psram-block`'s `commands`).
 //!
 //! SOURCE: ESP-IDF 4d80c1b2
 //! `components/esp_psram/device/esp_psram_impl_ap_oct.c:156-232`
@@ -28,7 +28,7 @@
 
 use core::cell::Cell;
 
-use oer_devices_ap_octal_psram_device::commands;
+use oer_ip_ap_memory_octal_psram_block::commands;
 use oer_portable_command_port::Dummy;
 
 #[cfg(test)]

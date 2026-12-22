@@ -34,20 +34,8 @@ enum Command {
         #[arg(long, value_name = "DIR")]
         print: PathBuf,
     },
-    /// Check a device's type by itself (`devices/<device>`, as its
-    /// crate's recipe reads it); with `--print <dir>`, write its render
-    /// into that existing directory for a review to read. A device's
-    /// crate renders its type by its recipe: this writes nothing in the
-    /// tree.
-    Device {
-        /// The device's directory below the checkout.
-        #[arg(long)]
-        path: PathBuf,
-        #[arg(long, value_name = "DIR")]
-        print: Option<PathBuf>,
-    },
     /// Check a unit by itself (`ip/<vendor>/<unit>`, as its block crate's
-    /// recipe reads it); with `--print <dir>`, write its render into that
+    /// recipe reads it), a block inside a SoC or a part beside it; with `--print <dir>`, write its render into that
     /// existing directory for a review to read. This writes nothing in the
     /// tree.
     Unit {
@@ -118,17 +106,6 @@ fn run(parent: oer_tools_os_process::Parent) -> oer_tools_registers_generate::Re
             )?;
             oer_tools_registers_generate::print(&oer_tools_os_durable::Host, outputs, &print)?;
             println!("build outputs of {chip} printed into {}", print.display());
-        }
-        Command::Device { path, print } => {
-            let name = oer_tools_registers_generate::device(
-                &oer_tools_os_durable::Host,
-                &ctx.root.join(&path),
-                print.as_deref(),
-            )?;
-            println!("device {name} at {} valid", path.display());
-            if let Some(print) = print {
-                println!("its render printed into {}", print.display());
-            }
         }
         Command::Unit { path, print } => {
             let name = oer_tools_registers_generate::unit(

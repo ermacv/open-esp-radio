@@ -1,5 +1,5 @@
 [package]
-name = "oer-devices-ap-octal-psram-model"
+name = "oer-ip-ap-memory-octal-psram-model"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,8 @@ publish = false
 description = "The AP Memory octal PSRAM die's host model: its mode registers, answering each command a port sends as its facts say"
 
 [dependencies]
-oer-devices-ap-octal-psram-device = { path = "../device" }
-oer-portable-command-port = { path = "../../../portable/command-port" }
+oer-ip-ap-memory-octal-psram-block = { path = "../block" }
+oer-portable-command-port = { path = "../../../../portable/command-port" }
 
 [lints]
 workspace = true

@@ -11,7 +11,7 @@ description = "ESP32-S31 device models for the register journal that more than o
 [dependencies]
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-ip-memspi3-model = { path = "../../ip/memspi3/model" }
-oer-devices-ap-octal-psram-model = { path = "../../../../../devices/ap-octal-psram/model" }
+oer-ip-ap-memory-octal-psram-model = { path = "../../../../../ip/ap-memory/octal-psram/model" }
 oer-portable-address-space = { path = "../../../../../portable/address-space" }
 oer-portable-bounded = { path = "../../../../../portable/bounded" }
 oer-portable-mmio = { path = "../../../../../portable/mmio" }
