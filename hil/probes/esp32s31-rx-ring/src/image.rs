@@ -35,6 +35,7 @@ use oer_portable_receive_keeper as keeper;
 use oer_portable_settle::SettleCounter as _;
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyObserver, PhyTemperatureOutcome, Rf};
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
@@ -64,7 +65,6 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_esp32s31_platform_board as board;
 use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
-use oer_soc_espressif_esp32s31_radio_phy::{PhyObserver, PhyTemperatureOutcome, Rf};
 use oer_soc_espressif_family_platform_executor::{Executor, LevelLine, LevelNotify};
 
 /// The ring: sixteen descriptors; the arena's other sixteen buffers
@@ -208,7 +208,7 @@ pub fn radio_alarm(
 /// port's `MacRaise` over the keeper's pend.
 pub type WifiPart = oer_soc_espressif_family_platform_interrupt_table::WithPend<
     MacInterruptEventRegisters,
-    oer_soc_espressif_esp32s31_radio_ieee80211_port::MacRaise<
+    oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::MacRaise<
         KeeperTask,
         WifiIrq,
         RadioTask,
@@ -216,7 +216,7 @@ pub type WifiPart = oer_soc_espressif_family_platform_interrupt_table::WithPend<
     >,
 >;
 /// What the MAC handler raised, as the window takes it.
-pub type MacSeen = oer_soc_espressif_esp32s31_radio_ieee80211_port::MacSeen;
+pub type MacSeen = oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::MacSeen;
 
 /// The latch of what the MAC handler saw, and its first fatal word: a
 /// queue of depth one, which keeps the first word sent until its reader
@@ -245,21 +245,22 @@ struct Causes<'a> {
     entered: u32,
 }
 
-impl oer_soc_espressif_esp32s31_radio_ieee80211_port::MacEvents for Causes<'_> {
+impl oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::MacEvents for Causes<'_> {
     type Raw =
-        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_radio_ieee80211_port::MacEvents>::Raw;
+        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::MacEvents>::Raw;
     type Status =
-        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_radio_ieee80211_port::MacEvents>::Status;
+        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::MacEvents>::Status;
 
     fn raw(&self) -> Self::Raw {
-        oer_soc_espressif_esp32s31_radio_ieee80211_port::MacEvents::raw(&*self.events)
+        oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::MacEvents::raw(&*self.events)
     }
 
     fn status(&self) -> Self::Status {
         use core::sync::atomic::Ordering::Relaxed;
-        let status =
-            oer_soc_espressif_esp32s31_radio_ieee80211_port::MacEvents::status(&*self.events);
-        let seen = <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_radio_ieee80211_port::MacEvents>::seen(&status);
+        let status = oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::MacEvents::status(
+            &*self.events,
+        );
+        let seen = <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::MacEvents>::seen(&status);
         // ORDERING: Relaxed: the probe's diagnostic counts, written by this
         // handler and taken by the radio task on its hart; nothing is
         // published with them.
@@ -280,24 +281,24 @@ impl oer_soc_espressif_esp32s31_radio_ieee80211_port::MacEvents for Causes<'_> {
     }
 
     fn fatal_word(raw: &Self::Raw) -> Option<u32> {
-        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_radio_ieee80211_port::MacEvents>::fatal_word(raw)
+        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::MacEvents>::fatal_word(raw)
     }
 
     fn seen(status: &Self::Status) -> MacInterruptSeenSet {
-        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_radio_ieee80211_port::MacEvents>::seen(
+        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::MacEvents>::seen(
             status,
         )
     }
 
     fn acknowledge_raw(&mut self, raw: Self::Raw) {
-        oer_soc_espressif_esp32s31_radio_ieee80211_port::MacEvents::acknowledge_raw(
+        oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::MacEvents::acknowledge_raw(
             self.events,
             raw,
         );
     }
 
     fn acknowledge_status(&mut self, status: Self::Status) {
-        oer_soc_espressif_esp32s31_radio_ieee80211_port::MacEvents::acknowledge_status(
+        oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::MacEvents::acknowledge_status(
             self.events,
             status,
         );
@@ -313,7 +314,7 @@ pub fn wifi_interrupt(
 ) {
     use core::sync::atomic::Ordering::Relaxed;
     let entered = oer_portable_riscv::cycle32();
-    oer_soc_espressif_esp32s31_radio_ieee80211_port::wifi_interrupt(
+    oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::wifi_interrupt(
         &mut Causes {
             events: &mut part.part,
             entered,
@@ -444,11 +445,12 @@ fn main(
             0,
             _,
         >(adopted.router(), interrupts.keeper);
-    let (mac_raise, mac_seen) = oer_soc_espressif_esp32s31_radio_ieee80211_port::mac_hand_over(
-        latch,
-        kept,
-        crate::receive::KeeperPend::of_task(&keeper_bound, pend_lines.line::<20>()),
-    );
+    let (mac_raise, mac_seen) =
+        oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::mac_hand_over(
+            latch,
+            kept,
+            crate::receive::KeeperPend::of_task(&keeper_bound, pend_lines.line::<20>()),
+        );
     let Ok(wifi_bound) = adopted.router().bind(
         interrupts.wifi,
         WifiPart {
@@ -1014,13 +1016,12 @@ async fn window(
     let hart = own.hart();
     let (arena, station, sender) = (*arena, *station, *sender);
     loop {
-        counts.indications = counts.indications.saturating_add(u32::from(
-            receive
-                .ends
-                .indication
-                .take()
-                .contains(oer_soc_espressif_esp32s31_radio_ieee80211_port::Indicated::Anomaly),
-        ));
+        counts.indications =
+            counts
+                .indications
+                .saturating_add(u32::from(receive.ends.indication.take().contains(
+                    oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::Indicated::Anomaly,
+                )));
         let mut back = false;
         while let Ok(down) = receive.ends.down.try_receive() {
             back = true;
@@ -1949,7 +1950,7 @@ fn moved(
     timer: &RadioTimer<'_>,
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
 ) -> Result<service::Moved, Failure> {
-    use oer_soc_espressif_esp32s31_radio_ieee80211_port::run::{NothingOut, Run};
+    use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::run::{NothingOut, Run};
     let away = Ghz2_4Channel::mhz20(AWAY).map_err(|_| (MOVE, 0))?;
     let dac = FirstDac::default();
     let Run::Up(up) = run.now() else {
@@ -1976,7 +1977,8 @@ fn moved(
 fn rf_closed<'g, 'a, 't>(
     phy: &'g mut Phy<'_, 'a, 't>,
     failure: Failure,
-) -> Result<oer_soc_espressif_esp32s31_radio_phy::RfClosed<'g, 'a, RadioTimer<'t>>, Failure> {
+) -> Result<oer_soc_espressif_esp32s31_drivers_radio_phy::RfClosed<'g, 'a, RadioTimer<'t>>, Failure>
+{
     match phy.rf() {
         Rf::Closed(closed) => Ok(closed),
         Rf::Open(_) | Rf::Out => Err(failure),
@@ -2002,11 +2004,11 @@ impl PhyObserver for &mut ConversionTally<'_> {
         &mut self,
         elapsed_micros: u64,
         observations: u16,
-        ready: oer_soc_espressif_esp32s31_radio_phy::wait::Seen,
+        ready: oer_soc_espressif_esp32s31_drivers_radio_phy::wait::Seen,
     ) {
         let conversions = &mut self.0;
         conversions.most_observations = conversions.most_observations.max(observations);
-        if ready == oer_soc_espressif_esp32s31_radio_phy::wait::Seen::NotReady {
+        if ready == oer_soc_espressif_esp32s31_drivers_radio_phy::wait::Seen::NotReady {
             conversions.not_ready = conversions.not_ready.saturating_add(1);
             return;
         }
@@ -2075,7 +2077,7 @@ async fn close_and_wake<'a>(
 /// The SAR's reset held for its named settle before its power: the
 /// sensor's power-on's wait, spun on the timer's counter.
 fn settle_sar_reset(timer: &RadioTimer<'_>) {
-    oer_soc_espressif_esp32s31_radio_phy::wait::short_settle(timer, SAR_I2C_RESET_SETTLE);
+    oer_soc_espressif_esp32s31_drivers_radio_phy::wait::short_settle(timer, SAR_I2C_RESET_SETTLE);
 }
 
 /// The permit of one command's result: the radio level's task names no
@@ -2852,15 +2854,17 @@ async fn failed(mut inbox: &mut RadioWork, kept: &mut Kept<'_, '_, '_>) {
 
 /// An interrupt bank between two runs: free, or masked by its guard since the
 /// run before.
-enum Bank<'e, E: oer_soc_espressif_esp32s31_radio_ieee80211_port::BankEnable> {
+enum Bank<'e, E: oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::BankEnable> {
     Free(&'e mut E),
-    Masked(oer_soc_espressif_esp32s31_radio_ieee80211_port::Masked<'e, E>),
+    Masked(oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::Masked<'e, E>),
 }
 
-impl<'e, E: oer_soc_espressif_esp32s31_radio_ieee80211_port::BankEnable> Bank<'e, E> {
-    fn masked(self) -> oer_soc_espressif_esp32s31_radio_ieee80211_port::Masked<'e, E> {
+impl<'e, E: oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::BankEnable> Bank<'e, E> {
+    fn masked(self) -> oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::Masked<'e, E> {
         match self {
-            Self::Free(bank) => oer_soc_espressif_esp32s31_radio_ieee80211_port::Masked::take(bank),
+            Self::Free(bank) => {
+                oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::Masked::take(bank)
+            }
             Self::Masked(bank) => bank,
         }
     }
@@ -2964,7 +2968,10 @@ fn start_ring<'e>(open: RingOpen<'e>, kept: &mut Kept<'_, '_, '_>) -> RingUp<'e>
     let running = kept.receive.start(
         at,
         crate::receive::Stamped::new(
-            oer_soc_espressif_esp32s31_radio_ieee80211_port::HalRing::new(ring, kept.cycles),
+            oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::HalRing::new(
+                ring,
+                kept.cycles,
+            ),
         ),
         enabled,
         bank.masked(),

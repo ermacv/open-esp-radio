@@ -52,7 +52,7 @@ application          credentials, the network core, sockets
   protocols          sans-IO state machines: frames, MAC, RSN, station, AP,
   radio port         lifecycle and capacity vocabulary shared by the ports
 image                boot (chosen peripherals and services), application tasks
-  application entry  `oer` over `soc/<vendor>/<soc>/app`: peripherals taken once,
+  application entry  `oer` over `soc/<vendor>/<soc>/entry`: peripherals taken once,
                      drivers and services with defaults, their interrupts,
                      executors and service tasks, record and reset on the
                      image's behalf
@@ -360,12 +360,12 @@ and unanswered request resets bind through that same platform.
 The application entry is three crates. `oer` is what an image uses: the
 chip's implementation selected by a feature (`esp32s31`) that the image
 pipeline sets from the board, its re-exports and `entry!`. A chip's
-`soc/<vendor>/<soc>/app` implements it above the chip's composition
+`soc/<vendor>/<soc>/entry` implements it above the chip's composition
 (boot sequence, interrupt table, executors, service tasks, peripherals and
-the Wi-Fi, AES and console API); `soc/espressif/family/app` holds what every chip's
+the Wi-Fi, AES and console API); `soc/espressif/family/entry` holds what every chip's
 entry shares (boot identity, the typed channel between task groups, the IP
 service's status and the observation counters). A second chip adds its
-`soc/<vendor>/<soc>/app` with the same API.
+`soc/<vendor>/<soc>/entry` with the same API.
 
 An image built on it writes `entry!(main)`: the synchronous `main` runs once
 before any executor, takes the peripherals it needs and builds drivers and
@@ -692,8 +692,8 @@ to their end at each entry.
 - No PHY procedure asks for CPU admission or gives its level up between
   steps: each runs to its next timer wait, and the stretch it makes is
   declared at its site (the registration's in
-  `soc/espressif/esp32s31/radio/phy/src/target_port/registration.rs`)
-  ([PHY execution](../soc/espressif/esp32s31/radio/phy/README.md#runtime-sequence-and-timing)).
+  `soc/espressif/esp32s31/drivers/radio/phy/src/target_port/registration.rs`)
+  ([PHY execution](../soc/espressif/esp32s31/drivers/radio/phy/README.md#runtime-sequence-and-timing)).
 - A lower-priority task wakes a higher-priority one only through
   `oer_portable_sync::PriorityWaker` ([notifications](execution-wakes.md)).
 - Each interrupt table entry binds one interrupt part, whose type names its
@@ -1366,7 +1366,7 @@ guard of its own.
 No built image owns the radio but probes. A probe holds the HAL's radio
 domain (`RadioDomain<B>`) and the PHY's one owner: the place of the PHY's
 and of RF's state, and the guard over it (the
-[PHY architecture](../soc/espressif/esp32s31/radio/phy/README.md), "The one owner").
+[PHY architecture](../soc/espressif/esp32s31/drivers/radio/phy/README.md), "The one owner").
 This section describes what the build holds.
 
 - **PHY.** Nothing calibrates before the owner's `register`, which fills the
@@ -1467,7 +1467,7 @@ its model and conformance case.
   task on P2.
 - The Wi-Fi port is one owner, the task that holds it, whose contract is
   cut by plane (on the S31 its receive side is the port crate,
-  `soc/espressif/esp32s31/radio/ieee80211/port`): its types (`PortBase`: the
+  `soc/espressif/esp32s31/drivers/radio/ieee80211/port`): its types (`PortBase`: the
   capabilities and the layout), the radio's life (`RadioPort`: start,
   retune, stop, retire, release, the channel and the rates), transmit
   (`TxPort`: the frames laid, published, settled and withdrawn over the
@@ -1526,7 +1526,7 @@ its model and conformance case.
 
 ## Protocols
 
-- **Wi-Fi** (`protocols/ieee80211`, backend `soc/espressif/esp32s31/radio/ieee80211`). The
+- **Wi-Fi** (`protocols/ieee80211`, backend `soc/espressif/esp32s31/drivers/radio/ieee80211`). The
   driver owns the four EDCA queues and executes caller-selected single
   attempts, or a fixed-rate `ManagementTxPlan`;
   EDCA parameters belong to a VIF. Rate selection is its own portable

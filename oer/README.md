@@ -124,7 +124,7 @@ polls it (`!Send`).
 
 ## A hart's counters (`oer::cpu`)
 
-The family's observation counters (`soc/espressif/family/app/src/observe`) are
+The family's observation counters (`soc/espressif/family/entry/src/observe`) are
 outside the build; their files stay as sources, and their one reader is at
 the tag `legacy-unbuilt-2026-12-08`. What a hart counts of its own work is in `oer::cpu`, in
 every build: it hooks no poll and no frame. The entry hands

@@ -38,8 +38,8 @@ oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" 
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../../soc/espressif/esp32s31/ip/i2c-ana-mst/block" }
 oer-soc-espressif-esp32s31-pac = { path = "../../../soc/espressif/esp32s31/pac" }
 oer-portable-mmio = { path = "../../../portable/mmio" }
-oer-soc-espressif-esp32s31-radio-phy = { path = "../../../soc/espressif/esp32s31/radio/phy" }
-oer-soc-espressif-esp32s31-radio-ieee80211-port = { path = "../../../soc/espressif/esp32s31/radio/ieee80211/port" }
+oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../../../soc/espressif/esp32s31/drivers/radio/phy" }
+oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port = { path = "../../../soc/espressif/esp32s31/drivers/radio/ieee80211/port" }
 oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../soc/espressif/family/radio/ieee80211/transmit-book" }
 oer-protocols-ieee80211-contracts-port = { path = "../../../protocols/ieee80211/contracts/port" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
