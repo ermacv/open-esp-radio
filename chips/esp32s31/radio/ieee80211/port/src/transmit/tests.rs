@@ -394,7 +394,7 @@ fn bench_over<'id, R>(
                 primary: 0,
                 alternate: 0,
             };
-                oer_chips_esp32s31_hal::radio::ieee80211::registers::MAC_TX_POWER_RATE_COUNT],
+                oer_chips_esp32s31_hal::radio::ieee80211::registers::MAC_TX_POWER_ENTRY_COUNT],
         );
         let counter = Ticking::default();
         let mut raised = Raised::default();

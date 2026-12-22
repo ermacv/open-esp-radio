@@ -457,6 +457,40 @@ fn a_first_run_begins_as_a_restarted_one() {
     });
 }
 
+/// What the arbiter owed and nobody took before the restart is told by the
+/// restarted one, first and once: the access point's stop of a run beside
+/// one, and the station's order to leave.
+#[test]
+fn notices_nobody_took_at_the_stop_are_told_after_the_restart() {
+    installed(|mint| {
+        let (mut arbiter, place, absence) = Arbiter::<Caps>::new(
+            ArbiterPolicy::DEFAULT.checked(Duration::ZERO).unwrap(),
+            channel(1),
+            mint.into_pools(),
+        );
+        first_cycle(&mut arbiter);
+        running(&mut arbiter);
+        // The station holds both places: no lease ends at the stop.
+        let RetiredArbiter::Stopped(bank) = arbiter.finish(ArbiterEnd::Stopped) else {
+            panic!("Stop is reusable")
+        };
+        let places = StationPlaceReturns::new(Some(place), Some(absence));
+        let Ok(restart) = bank.restart(channel(1), places) else {
+            panic!("the station's places are its own")
+        };
+        let (mut arbiter, _places) = restart.into_parts();
+        assert_eq!(
+            run(&mut arbiter, at(1)),
+            [
+                Seen::AccessPoint(AccessPointCommand::Stop),
+                Seen::Station(StationNotice::Leave(LeaveReason::Stopped)),
+                Seen::OpenGate,
+            ]
+        );
+        assert!(arbiter.poll_notice(at(1)).is_none(), "each is told once");
+    });
+}
+
 #[test]
 fn a_stop_while_the_gate_closes_restarts_with_the_places_alone_and_opens_it() {
     installed(|mint| {

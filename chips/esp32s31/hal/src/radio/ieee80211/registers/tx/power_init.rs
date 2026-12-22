@@ -1,12 +1,12 @@
 //! Generated-PAC ownership for the complete cold MAC TX-power publication.
 
 use oer_portable_bounded::Index;
-use oer_portable_bounded::bits::U32;
 
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters, element};
 
-/// Number of two-byte rate entries produced by complete `hal_init_tx_pwr`.
-pub const MAC_TX_POWER_RATE_COUNT: usize = 43;
+/// The entries of the power table: the sixteen non-HT rate codes and the ten
+/// MCSs ([`MacTxPowerEntry`]).
+pub const MAC_TX_POWER_ENTRY_COUNT: usize = 26;
 
 /// One six-bit PHY gain-table index stored by the MAC.
 ///
@@ -96,29 +96,39 @@ pub struct MacTxPowerPair {
     pub alternate: i8,
 }
 
-impl MacTxPowerPair {
-    pub const ZERO: Self = Self {
-        primary: 0,
-        alternate: 0,
-    };
-}
-
 /// A rate's entry in the power table: a non-HT rate's at its rate code, an
 /// HT and an HE rate's at 16 and its MCS. The rate's `PLCP1%s.RATE` code does
 /// not name it: the field keeps five bits of the vendor's code, so HT MCS 6
 /// and 7 with the short guard interval and HE MCS 6 to 9 have the codes of
 /// DSSS and CCK rates there.
 ///
+/// There are 26 and not the vendor's 43. The vendor fills 43, one for each
+/// value of a rate byte its PHY takes, but reads a byte above 25 ten lower,
+/// and nothing of ours reads past 25: every rate has its entry here, and the
+/// cold start's words take 0 to 25. So a table by this type holds no entry
+/// without a target.
+///
 /// SOURCE: complete `libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu`, which indexes
 /// `s_phy_get_max_pwr` by the whole rate byte of the frame's flags, a byte
-/// above 25 ten lower; `hal_get_tx_pwr` does the same.
+/// above 25 ten lower; `hal_get_tx_pwr` does the same, and complete
+/// `hal_init_tx_pwr` fills the 43.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacTxPowerEntry(Index<MAC_TX_POWER_RATE_COUNT>);
+pub struct MacTxPowerEntry(Index<MAC_TX_POWER_ENTRY_COUNT>);
 
 impl MacTxPowerEntry {
-    /// The entry of the non-HT rate of `code`, one of 0 to 15.
-    pub(super) fn of_legacy(code: U32<5>) -> Self {
-        Self(Index::<32>::of_number(code).widen())
+    /// Every entry, in the table's order.
+    pub fn every() -> [Self; MAC_TX_POWER_ENTRY_COUNT] {
+        Index::every().map(Self)
+    }
+
+    /// The entry's place in a table of them.
+    pub const fn index(self) -> Index<MAC_TX_POWER_ENTRY_COUNT> {
+        self.0
+    }
+
+    /// The entry of the non-HT rate of `code`.
+    pub(super) const fn of_legacy(code: Index<16>) -> Self {
+        Self(code.widen())
     }
 
     /// The entry of the HT or the HE rate of MCS `mcs`.
@@ -127,14 +137,16 @@ impl MacTxPowerEntry {
     }
 }
 
-/// Rust-owned replacement for vendor `s_phy_get_max_pwr[43][2]`.
+/// Rust-owned replacement for the entries of vendor `s_phy_get_max_pwr` that
+/// are read ([`MacTxPowerEntry`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacTxPowerTable {
-    entries: [MacTxPowerPair; MAC_TX_POWER_RATE_COUNT],
+    entries: [MacTxPowerPair; MAC_TX_POWER_ENTRY_COUNT],
 }
 
 impl MacTxPowerTable {
-    pub const fn new(entries: [MacTxPowerPair; MAC_TX_POWER_RATE_COUNT]) -> Self {
+    /// The table of `entries`, in the order of [`MacTxPowerEntry::every`].
+    pub const fn new(entries: [MacTxPowerPair; MAC_TX_POWER_ENTRY_COUNT]) -> Self {
         Self { entries }
     }
 
@@ -143,30 +155,13 @@ impl MacTxPowerTable {
         entry.0.read(&self.entries)
     }
 
-    /// The primary byte of the entry rate `RATE` looks up. The entry is
-    /// found at compile time, where the rate is written: a rate whose entry
-    /// the table does not hold does not build.
-    fn primary<const RATE: u8>(&self) -> u8 {
-        let entry = const {
-            match table_entry(RATE) {
-                Ok(entry) => entry,
-                Err(_) => panic!("the rate looks up an entry of the table"),
-            }
-        };
-        entry.read(&self.entries).primary as u8
+    /// The primary byte of entry `ENTRY`, which a word of the cold start
+    /// takes. An entry the table does not hold does not build.
+    fn primary<const ENTRY: usize>(&self) -> u8 {
+        Index::<MAC_TX_POWER_ENTRY_COUNT>::constant::<ENTRY>()
+            .read(&self.entries)
+            .primary as u8
     }
-}
-
-/// The table's entry for `rate`, by the complete `hal_get_tx_pwr` remap: a
-/// rate above 25 looks its entry up ten lower. Refused when the table holds
-/// no such entry. Every rate the three cold leaves use is in 0..=25; the
-/// remap is kept because the same table later formats HE rates above 25.
-const fn table_entry(
-    rate: u8,
-) -> Result<oer_portable_bounded::Index<MAC_TX_POWER_RATE_COUNT>, oer_portable_bounded::IndexError>
-{
-    let table_rate = if rate > 25 { rate - 10 } else { rate };
-    oer_portable_bounded::Index::new(table_rate as usize)
 }
 
 /// The RU delta of `base` above `floor`, clamped at zero, as the vendor's

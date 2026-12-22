@@ -19,7 +19,7 @@ use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::{
 use oer_chips_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
 use oer_chips_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
 use oer_chips_esp32s31_hal::radio::ieee80211::registers::{
-    MAC_TX_POWER_RATE_COUNT, MacTxPowerPair, MacTxPowerTable,
+    MAC_TX_POWER_ENTRY_COUNT, MacTxPowerPair, MacTxPowerTable,
 };
 use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::TxQueues;
 use oer_chips_esp32s31_hal::system::memory::dma_static::Placed;
@@ -341,7 +341,7 @@ fn link<'c, 'id>(
         [MacTxPowerPair {
             primary: 0,
             alternate: 0,
-        }; MAC_TX_POWER_RATE_COUNT],
+        }; MAC_TX_POWER_ENTRY_COUNT],
     );
     let mpdu = usize::from(psdu)
         .checked_sub(4)

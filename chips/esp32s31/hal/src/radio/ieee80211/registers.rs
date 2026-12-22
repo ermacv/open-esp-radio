@@ -532,7 +532,7 @@ pub use crypto::{MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, M
 pub use hal_init_tail::MacRtcCalibration;
 pub use he::{
     beamforming::{MacHeBeamformingReportProfile, MacHeBeamformingReportProfileError},
-    init_suffix::{MAC_MINIMUM_TX_POWER_DBM, MacHeTxMpduLengthLink},
+    init_suffix::MAC_MINIMUM_TX_POWER_DBM,
     ofdma::{
         MacHeMpduLength, MacHeTbLinkReservation, MacHeTbProgramError, MacHeTbTidLimit, MacHeTid,
         MacHeTriggerTxQueueSnapshot,
@@ -570,7 +570,7 @@ pub use tx::{
     MacTxQueueSettings, MacTxTimedOut, MacTxTimeout, RtsErrorDetail, TxCompletionStatus,
     TxErrorDetail,
     power_init::{
-        MAC_TX_POWER_RATE_COUNT, MacPartialRuPowerSelector, MacTxPowerEntry, MacTxPowerIndex,
+        MAC_TX_POWER_ENTRY_COUNT, MacPartialRuPowerSelector, MacTxPowerEntry, MacTxPowerIndex,
         MacTxPowerPair, MacTxPowerTable,
     },
     statistics::MacTxStatisticsSnapshot,

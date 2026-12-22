@@ -247,9 +247,20 @@ impl MacLegacyRate {
         self.plcp_rate().bits()
     }
 
-    /// The power table's entry of the rate: its code's.
+    /// The power table's entry of the rate: its code's, which is below 16.
     pub fn power_entry(self) -> MacTxPowerEntry {
-        MacTxPowerEntry::of_legacy(self.code())
+        const {
+            let mut code = 16;
+            while code < 32 {
+                if let Ok(code) = U32::new(code)
+                    && Self::from_code(code).is_some()
+                {
+                    panic!("a non-HT rate's code is below 16");
+                }
+                code += 1;
+            }
+        }
+        MacTxPowerEntry::of_legacy(Index::of_number(U32::<4>::field::<0>(self.code().get())))
     }
 
     /// The non-HT rate of a rate code; an unknown or HT code has none.

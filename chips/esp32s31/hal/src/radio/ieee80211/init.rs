@@ -26,10 +26,7 @@ pub use self::{
             MAC_COLD_HANDSHAKE_DEADLINE, MAC_COLD_HANDSHAKE_RESAMPLE, MacColdHandshakeHardware,
             MacColdStartError, MacColdStartOutcome, run_cold_handshake,
         },
-        he::{
-            MacColdHeHardware, MacTxPowerSource, query_tx_power_table,
-            run_tx_power_diagnostic_queries,
-        },
+        he::{MacColdHeHardware, MacTxPowerSource, query_tx_power_table},
         last_rx_buffer::MacColdLastRxBufferHardware,
         prepare::MacColdPrepareHardware,
         rx_policy::MacColdRxPolicyHardware,
@@ -40,7 +37,7 @@ pub use self::{
 
 use self::interface_address::program_cold_receive_addresses;
 
-pub use crate::types::{MacInterruptMask, MacTxPowerPair, MacTxPowerTable};
+pub use crate::types::{MacInterruptMask, MacTxPowerEntry, MacTxPowerPair, MacTxPowerTable};
 
 /// Station primary event mask, with TX queue collision disabled.
 ///
@@ -245,14 +242,16 @@ pub async fn initialize_wifi_mac<
     // before its one BASE (`RxRing::publish_cold`).
 
     mmio.initialize_he_prefix();
-    // Complete hal_init_tx_pwr queries all 43 calibrated PHY pairs before its
-    // first MAC table write. The fixed Rust value owns that snapshot; no MAC
-    // code retains a pointer into PHY or vendor global state.
+    // Complete hal_init_tx_pwr queries its calibrated PHY pairs before its
+    // first MAC table write. The fixed Rust value owns that snapshot, of the
+    // entries that are read (`MacTxPowerEntry`); no MAC code retains a pointer
+    // into PHY or vendor global state.
     let tx_power = query_tx_power_table(platform);
     mmio.initialize_tx_power(&tx_power);
-    // Complete dbg_read_tx_power is not semantically needed for logging, but
-    // its 25 discarded ROM queries have 50 hardware-visible PHY RMW edges.
-    run_tx_power_diagnostic_queries(platform);
+    // The vendor's dbg_read_tx_power follows here
+    // (`BLOB_LIBPP_DBG_READ_TX_POWER`): 25 more queries of the PHY, their
+    // answers dropped. Its ROM reasserts fields of the PHY's that our PHY's
+    // initialization owns; ours would compute and drop, so it is not made.
     mmio.initialize_he_suffix();
 
     // Complete `mac_last_rxbuf_init`, including its three separate enable RMWs.

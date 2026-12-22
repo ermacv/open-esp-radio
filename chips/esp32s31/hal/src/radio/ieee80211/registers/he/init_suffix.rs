@@ -5,9 +5,6 @@ use oer_portable_bounded::bits::U32;
 
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters, element};
 
-/// The entries of the hardware TX MPDU-length link table.
-const MPDU_LENGTH_LINK_COUNT: usize = oer_chips_esp32s31_pac::wifi_mac::he_scratch::COUNT;
-
 /// The MAC's minimum transmit power, in dBm, which the HE init programs and
 /// an HE station's Power Capability element advertises.
 ///
@@ -19,15 +16,6 @@ pub const MAC_MINIMUM_TX_POWER_DBM: i8 = -11;
 /// The signed six-bit field's low four bits and high two bits.
 pub(crate) const MINIMUM_POWER_LOW: u32 = (MAC_MINIMUM_TX_POWER_DBM as u8 & 0x0f) as u32;
 pub(crate) const MINIMUM_POWER_HIGH: u32 = ((MAC_MINIMUM_TX_POWER_DBM as u8 >> 4) & 0x03) as u32;
-
-/// One hardware TX MPDU-length link-table entry.
-///
-/// SOURCE: complete `libpp[hal_debug.o]::dbg_read_tx_mplen`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacHeTxMpduLengthLink {
-    pub mpdu_length: u16,
-    pub next_link: u8,
-}
 
 impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Clear software CTS requests during cold initialization, retaining RTS.
@@ -44,17 +32,6 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                     );
                 });
         }
-    }
-
-    /// Sample one of the 120 linked TX MPDU-length entries.
-    pub fn he_tx_mpdu_length_link(&self, index: u8) -> Option<MacHeTxMpduLengthLink> {
-        let index =
-            oer_portable_bounded::Index::<MPDU_LENGTH_LINK_COUNT>::new(usize::from(index)).ok()?;
-        let value = self.mac.wifi_mac_he_init_suffix.read_he_scratch(index);
-        Some(MacHeTxMpduLengthLink {
-            mpdu_length: value.mpdu_length().to_u16(),
-            next_link: value.next_link().to_u8(),
-        })
     }
 
     /// Apply the complete HE Buffer Status Report initialization leaf.
