@@ -687,7 +687,7 @@ fn every_dependency_a_tool_declares_is_named_by_its_code() {
         found.is_empty(),
         "declared and not named by code of their kind (remove the entry, or move it to the \
          table its code needs):\n{}",
-        found.iter().cloned().collect::<Vec<_>>().join("\n")
+        found.join("\n")
     );
 }
 
