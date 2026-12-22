@@ -19,7 +19,7 @@ its own: every instant and every arena is its caller's. It holds today:
   offer only the transitions their variant admits. The gate's view is the
   contract's (`GateNow`): `FlowingData::gate` lends it with the port to what
   the controller does under it (an opening, the closing's begin, a retune's
-  request) and then makes the intake's pass itself. `StoppedData::flows`
+  request) and then makes the intake's pass itself. `RestedData::flows`
   starts the data; `FlowingData::stop` answers at once: every link ends,
   what the port holds of it on a free hardware queue is withdrawn, what
   waits goes up, what the reorder retains goes back, the data's key ends
@@ -141,6 +141,15 @@ reorder keeps a recorded frame from moving an agreement's window. An
 unprotected EAPOL frame of a protected link can be anybody's: it goes from
 the ring to the controller beside the window and the filter. An A-MSDU with
 EAPOL in it is refused whole (`AggregatedEapol`).
+
+**A link's end takes its keys down** (`LinkedPeer::unlink`): the group's at
+once, the pairwise one once nothing written under it is on the air, its
+frames refused from the asking on. A link made anew finds the places empty or
+being written, never installed, and data flows again only once the places
+rest at the radio's stop (`DataPlace::Rested`): no key outlives what it was
+for. The crate's search of links and keys (`engine/tests/search_keys.rs`)
+holds it: the model port stamps each frame with the installation it was
+decrypted under, and nothing is delivered of another link's.
 
 A frame says nothing of the installation it was decrypted under, so a key's
 removal reads what the ring held as it was removed: such a frame finds no key

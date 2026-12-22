@@ -39,6 +39,7 @@ use std::vec::Vec;
 
 mod receive;
 mod search;
+mod search_keys;
 mod search_rx;
 
 /// The pressure episode's bound the tests' engines take: the deleted
@@ -619,7 +620,7 @@ pub(super) fn station_flowing<'e, 'id, const POOL: usize, const P: usize, const 
 ) -> FlowingData<'e, StationEngineOn<'id, POOL, P, W>> {
     match engine.data() {
         DataPlace::Flowing(flowing) => flowing,
-        DataPlace::Stopped(_) => panic!("the data flows"),
+        DataPlace::Stopped(_) | DataPlace::Rested(_) => panic!("the data flows"),
     }
 }
 
@@ -629,7 +630,7 @@ pub(super) fn ap_flowing<'e, 'id, const PEERS: usize, const POOL: usize>(
 ) -> FlowingData<'e, ApEngine<'id, PEERS, POOL>> {
     match engine.data() {
         DataPlace::Flowing(flowing) => flowing,
-        DataPlace::Stopped(_) => panic!("the data flows"),
+        DataPlace::Stopped(_) | DataPlace::Rested(_) => panic!("the data flows"),
     }
 }
 
@@ -702,7 +703,7 @@ fn station_with_radio<'e, 'id, const POOL: usize, const P: usize, const W: usize
     } = run;
     let mut around = Around::new(port, live, Net::new());
     let engine = StationEngineOn::place(slot, budget, POLICY, rights, gate);
-    let DataPlace::Stopped(data) = engine.data() else {
+    let DataPlace::Rested(data) = engine.data() else {
         panic!("a new engine's data is stopped");
     };
     let mut flowing = data.flows();
@@ -768,7 +769,7 @@ fn transmit_key<const POOL: usize>(engine: &StationEngine<'_, POOL>) -> bool {
             engine.places.keys.place.is() == KeyIs::Installed
                 && engine.places.keys.write_is() == KeyWriteIs::Quiet
         }
-        Data::Stopped => false,
+        Data::Stopped | Data::Rested => false,
     }
 }
 
@@ -1430,6 +1431,36 @@ fn an_msdu_offered_while_the_gate_closes_is_not_written() {
     });
 }
 
+/// A link that ends while its key waits to be installed takes the key with
+/// it: nothing is installed once the air is quiet, the controller is told
+/// the place is empty, and the next link finds it so.
+#[test]
+fn a_link_that_ends_drops_the_key_that_waited_for_it() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
+        around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        let _ = install_key(&mut *engine, &mut around, 1);
+        assert!(key_waits(&mut *engine), "the chain is on the air");
+        let mut flowing = station_flowing(&mut *engine);
+        let PeerPlace::Linked(linked) = flowing.peer(ACCESS_POINT) else {
+            panic!("the access point is linked");
+        };
+        let _ = linked.unlink(&mut around.turn());
+        let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
+            panic!("the access point is free");
+        };
+        let _ = free.link(station_link(2, HOUR), &mut around.turn());
+        around.port.set_air(BEST_EFFORT, Air::Ack);
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        assert_eq!(key_writes(&around), [] as [bool; 0]);
+        assert_eq!(around.told.keys, [KeyEnd::Removed]);
+        assert!(!transmit_key(engine));
+        assert!(!key_waits(&mut *engine));
+    });
+}
+
 /// A stop while a key's removal waits for the air writes nothing and tells
 /// no key's end (it is the end of the run's keys), and an end read after it
 /// writes nothing either.
@@ -1478,7 +1509,7 @@ fn a_stop_during_a_key_change_drops_it_and_the_rest_shuts_the_gate() {
         let seen = &mut around.seen;
         let (_running, _live) =
             crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
-                let DataPlace::Stopped(mut data) = engine.data() else {
+                let DataPlace::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
                 };
                 data.rest(stopped, port, seen);
@@ -1561,7 +1592,7 @@ fn a_station_without_a_link_refuses_what_the_network_offers_at_once() {
         let mut slot = MaybeUninit::uninit();
         let engine = StationEngine::<'_, 8>::place(&mut slot, 4, POLICY, rights, gate);
         let mut around = Around::new(port, live, Net::new());
-        let DataPlace::Stopped(data) = engine.data() else {
+        let DataPlace::Rested(data) = engine.data() else {
             panic!("stopped");
         };
         let _ = data.flows();
@@ -1798,7 +1829,7 @@ fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() 
         let seen = &mut around.seen;
         let (_running, live) =
             crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
-                let DataPlace::Stopped(mut data) = engine.data() else {
+                let DataPlace::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
                 };
                 data.rest(stopped, port, seen);
@@ -1815,7 +1846,7 @@ fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() 
         );
         assert!(laid(&around).is_empty(), "the book rests empty");
         assert_eq!(engine.places.gate.is(), GateIs::Shut);
-        let DataPlace::Stopped(data) = engine.data() else {
+        let DataPlace::Rested(data) = engine.data() else {
             panic!("the data is stopped");
         };
         // The second run is as the first: the same places, the gate opened
@@ -1848,7 +1879,7 @@ fn halt<'id>(
     let seen = &mut around.seen;
     let (_running, live) =
         crate::model::cycle(&mut around.port, running, right, |port, stopped| {
-            let DataPlace::Stopped(mut data) = engine.data() else {
+            let DataPlace::Stopped(data) = engine.data() else {
                 panic!("the data is stopped");
             };
             data.rest(stopped, port, seen);
@@ -1859,7 +1890,7 @@ fn halt<'id>(
 /// The second run begins as the first: the data flows, the gate opens by
 /// the new run's half, and the access point is linked again.
 fn flow_again<'id>(engine: &mut StationEngine<'id, 8>, around: &mut Around<'id, StationModel>) {
-    let DataPlace::Stopped(data) = engine.data() else {
+    let DataPlace::Rested(data) = engine.data() else {
         panic!("the data is stopped");
     };
     let mut flowing = data.flows();
@@ -1941,7 +1972,7 @@ fn access_point_with_radio<'e, 'id, const PEERS: usize, const POOL: usize>(
     } = run;
     let mut around = Around::new(port, live, Net::new());
     let engine = ApEngine::place(slot, budget, POLICY, lives(AP_LIFETIME), rights, gate);
-    let DataPlace::Stopped(data) = engine.data() else {
+    let DataPlace::Rested(data) = engine.data() else {
         panic!("a new engine's data is stopped");
     };
     let mut flowing = data.flows();
@@ -2343,7 +2374,7 @@ fn an_access_points_halt_reports_its_single_unknown_once_at_the_radio_s_stop() {
         let seen = &mut around.seen;
         let (_running, live) =
             crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
-                let DataPlace::Stopped(mut data) = engine.data() else {
+                let DataPlace::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
                 };
                 data.rest(stopped, port, seen);
@@ -2359,7 +2390,7 @@ fn an_access_points_halt_reports_its_single_unknown_once_at_the_radio_s_stop() {
         );
         assert!(laid(&around).is_empty());
         assert_eq!(engine.places.gate.is(), GateIs::Shut);
-        let DataPlace::Stopped(data) = engine.data() else {
+        let DataPlace::Rested(data) = engine.data() else {
             panic!("the data is stopped");
         };
         let _ = data.flows();

@@ -24,7 +24,7 @@
 //! acts on its variant: a transition is a method of the variant's handle,
 //! so it exists only where it may happen, and nothing outlives the step:
 //!
-//! - [`DataPlace`]: [`StoppedData::flows`]; [`FlowingData::peer`],
+//! - [`DataPlace`]: [`RestedData::flows`]; [`FlowingData::peer`],
 //!   [`FlowingData::gate`], [`FlowingData::stop`]; [`StoppedData::rest`];
 //! - [`PeerPlace`]: `FreePeer::link`; [`LinkedPeer::unlink`],
 //!   [`LinkedPeer::hold`], [`LinkedPeer::release`],
@@ -633,11 +633,26 @@ impl<'id, T> StationKey<'id, T> {
         }
     }
 
-    /// The installed key's receive frontiers; none without a key. A write
-    /// that waits changes nothing of them: the key is installed until it is
-    /// written.
+    /// The receive frontiers of the installed key; none without one, and
+    /// none from its removal's asking on: its frames are refused though the
+    /// port still decrypts them.
     fn received(&mut self) -> Option<&mut CcmpRxReplayState> {
-        self.place.live_mut().map(|key| &mut key.receive)
+        match self.write {
+            KeyWrite::Quiet | KeyWrite::Install(_) => {
+                self.place.live_mut().map(|key| &mut key.receive)
+            }
+            KeyWrite::Removal => None,
+        }
+    }
+
+    /// The link ends: an installed key is removed once the air is quiet, a
+    /// key that waited to be installed is not. An empty place with nothing
+    /// waiting is left as it is.
+    fn end(&mut self) {
+        match (&self.write, self.place.is()) {
+            (KeyWrite::Quiet, KeyIs::Empty) => {}
+            _ => self.write = KeyWrite::Removal,
+        }
     }
 }
 
@@ -762,8 +777,11 @@ impl<
 /// The data's state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Data {
-    /// The data is stopped: nothing is laid or published.
+    /// The data is stopped: nothing is laid or published, and what the run
+    /// wrote stays until the radio's stop.
     Stopped,
+    /// The places rest, as before the first run.
+    Rested,
     /// The data flows.
     Flowing,
 }
@@ -1043,6 +1061,10 @@ pub trait Sections<
         events: &mut E,
     );
 
+    /// `peer`'s link ended: its group keys are removed, its pairwise key's
+    /// removal is asked for.
+    fn end_keys(&mut self, _seal: Seal, peer: Peer<PEERS>, port: &mut P) -> GroupKeys;
+
     /// `peer` is linked: the frames laid before are of an ended link.
     fn link_form(&mut self, _seal: Seal, peer: Peer<PEERS>);
 
@@ -1141,7 +1163,7 @@ impl<
             ring,
             receiving: 0,
             places,
-            data: Data::Stopped,
+            data: Data::Rested,
             entries: [const { Entry::Free }; PEERS],
             queues: TxQueues::new(),
             _fits: Self::GEOMETRY,
@@ -1152,6 +1174,7 @@ impl<
     pub fn data(&mut self) -> DataPlace<'_, Self> {
         match self.data {
             Data::Stopped => DataPlace::Stopped(StoppedData(self)),
+            Data::Rested => DataPlace::Rested(RestedData(self)),
             Data::Flowing => DataPlace::Flowing(FlowingData(self)),
         }
     }
@@ -1182,7 +1205,7 @@ impl<
     ) -> Option<&mut Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, WINDOW>> {
         match self.data {
             Data::Flowing => Some(&mut self.places),
-            Data::Stopped => None,
+            Data::Stopped | Data::Rested => None,
         }
     }
 
@@ -1207,6 +1230,14 @@ impl<
     pub(crate) fn queued(&self) -> usize {
         self.queues.count()
     }
+}
+
+/// The group keys a link's end removed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GroupKeys {
+    /// None was installed.
+    None,
+    Removed,
 }
 
 /// How a key's write ended, as the controller is told.
@@ -1434,7 +1465,7 @@ where
     ) -> Rest {
         match self.data {
             Data::Flowing => self.receive_round(Seal(()), Flow::Flowing, turn).rest,
-            Data::Stopped => Rest::Wake(None),
+            Data::Stopped | Data::Rested => Rest::Wake(None),
         }
     }
 
@@ -1461,9 +1492,7 @@ where
     }
 
     /// The places' waits: the gate's closing polled, the key that waits
-    /// written once the air is quiet, what ended told. A key's removal is
-    /// told once nothing received under it is left, in the reorder or in the
-    /// ring ([`Self::read_out`]).
+    /// written ([`Self::write_waiting`]).
     fn advance_places<
         N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -1482,22 +1511,36 @@ where
         {
             turn.told.gate_closed();
         }
+        self.write_waiting(turn).unwrap_or(Rest::Wake(None))
+    }
+
+    /// The key's write that waits, once the air is quiet, and its end told;
+    /// `None` when nothing was written. A removal is told once nothing
+    /// received under the key is left, in the reorder or in the ring
+    /// ([`Self::read_out`]): what that leaves is answered.
+    fn write_waiting<
+        N: Network<M, P::Lent>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+    >(
+        &mut self,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Option<Rest> {
         if let Some(end) = self.write_key(Seal(()), turn.port) {
             // What the port holds unpublished was written under the old
             // key: it is withdrawn, its numbers back.
             self.keyed(Seal(()), turn.port, turn.events);
             let rest = match end {
-                KeyEnd::Removed => {
-                    self.receiving = self.receiving.wrapping_add(1);
-                    self.read_out(turn)
-                }
+                KeyEnd::Removed => self.read_out(turn),
                 KeyEnd::Installed => Rest::Wake(None),
             };
             turn.told.key_ended(end);
             self.queues.unblock();
-            return rest;
+            return Some(rest);
         }
-        Rest::Wake(None)
+        None
     }
 
     /// The intake: drain, fill, publish, again while it moved something,
@@ -1547,15 +1590,20 @@ where
 /// What the data is now: a view of the engine's own place, lent for the
 /// step.
 pub enum DataPlace<'a, E> {
-    /// The data is stopped: it flows when the port's opening is lent, and
-    /// its places rest at each radio's stop.
+    /// The data is stopped: its places rest at the radio's stop.
     Stopped(StoppedData<'a, E>),
+    /// The places rest: the data may flow. No key, agreement or link of an
+    /// earlier run is left.
+    Rested(RestedData<'a, E>),
     /// The data flows: its peers and its gate.
     Flowing(FlowingData<'a, E>),
 }
 
 /// The stopped data's handle.
 pub struct StoppedData<'a, E>(&'a mut E);
+
+/// The handle of data whose places rest.
+pub struct RestedData<'a, E>(&'a mut E);
 
 /// The flowing data's handle.
 pub struct FlowingData<'a, E>(&'a mut E);
@@ -1821,7 +1869,13 @@ where
     P::Ack: Copy,
     P::Denial: Copy,
 {
-    /// End the link: its queued data goes home.
+    /// End the link: its queued data goes home, and its keys end with it.
+    /// The group's are removed at once; the pairwise key is, once nothing
+    /// written under it is on the air ([`Told::key_ended`] with
+    /// [`KeyEnd::Removed`]), its frames refused from now on. What the ring
+    /// held of them is read, once after them all. A link made anew finds no
+    /// key of this one: whoever has the last network's group key, which is
+    /// each of its clients, is not heard on the next.
     pub fn unlink<
         N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -1834,9 +1888,15 @@ where
     ) -> Rest {
         let Self { engine, peer } = self;
         engine.unlink(peer, turn);
-        // The link's receive agreements end: what the reorder retains goes
-        // back, and their ends begin.
-        let received = engine.receive_flowing(turn);
+        let groups = engine.end_keys(Seal(()), peer, turn.port);
+        // Each of these opens a receive round, in which the link's receive
+        // agreements end: what the reorder retains goes back.
+        let received = match (engine.write_waiting(turn), groups) {
+            // The pairwise key is removed too, and the ring read after both.
+            (Some(rest), _) => rest,
+            (None, GroupKeys::Removed) => engine.read_out(turn),
+            (None, GroupKeys::None) => engine.receive_flowing(turn),
+        };
         let places = engine.advance_places(turn);
         earliest(earliest(received, places), engine.intake(turn))
     }
@@ -2156,7 +2216,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> StoppedData<'a, engine!()>
+> RestedData<'a, engine!()>
 where
     engine!(): Sections<
             'id,
@@ -2176,19 +2236,48 @@ where
         engine.data = Data::Flowing;
         FlowingData(engine)
     }
+}
 
+impl<
+    'a,
+    'id,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    F: Form,
+    T,
+    const PEERS: usize,
+    const POOL: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const WINDOW: usize,
+> StoppedData<'a, engine!()>
+where
+    engine!(): Sections<
+            'id,
+            P,
+            M,
+            PEERS,
+            Rights = F::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
+            Key = T,
+            Role = F::Role,
+        >,
+    P::Ack: Copy,
+    P::Denial: Copy,
+{
     /// The radio stopped: every place rests by the radio's `Stopped`,
     /// lent, in place. Each chain the stop ended is settled, its frames
     /// lost with their fate unknown, and every frame the port holds is
     /// withdrawn ([`DataLoss::LeftBehind`]); a key's, a receive agreement's
     /// and the gate's places rest, the gate shut. Nothing is refused.
     pub fn rest<E: EventSink<DataEvent>>(
-        &mut self,
+        self,
         stopped: &Stopped<'id>,
         port: &mut P,
         events: &mut E,
     ) {
-        let engine = &mut *self.0;
+        let engine = self.0;
         engine.rest_form(Seal(()), port, events);
         let places = &mut engine.places;
         places.keys.rest(stopped);
@@ -2198,6 +2287,7 @@ where
         places.agreements.rest(stopped);
         places.rule.rest(stopped);
         places.gate.rest(stopped);
+        engine.data = Data::Rested;
     }
 }
 
@@ -2425,7 +2515,8 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    /// Remove the link's key: the intake stands, and once nothing protected
+    /// Remove the link's key: the intake stands, its frames are refused from
+    /// now on, and once nothing protected
     /// is on the air the key is removed; then what the arenas hold
     /// unpublished goes home, the link's receive agreements end, what they
     /// retained goes back undelivered, and the slot is empty
@@ -2446,6 +2537,8 @@ where
         if let Some(running) = engine.running_mut() {
             running.keys.write = KeyWrite::Removal;
         }
+        // What the agreements retain was received under the key.
+        engine.receiving = engine.receiving.wrapping_add(1);
         let places = engine.advance_places(turn);
         earliest(places, engine.intake(turn))
     }
@@ -2488,8 +2581,7 @@ impl<
     const WINDOW: usize,
 > InstalledGroupKey<'a, station!()>
 where
-    P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>
-        + ControlCommands<'id>,
+    P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -3063,7 +3155,7 @@ where
         };
         match self.data {
             Data::Flowing => self.queues.select(hold),
-            Data::Stopped => None,
+            Data::Stopped | Data::Rested => None,
         }
     }
 
@@ -3168,6 +3260,19 @@ where
         // A chain on the air settles at its end, its frames leaving
         // without a lesson.
         self.places.form.plane.stop(port, events);
+    }
+
+    fn end_keys(&mut self, _seal: Seal, _peer: Peer<1>, port: &mut P) -> GroupKeys {
+        let Places { keys, groups, .. } = &mut self.places;
+        keys.end();
+        let mut ended = GroupKeys::None;
+        for group in groups {
+            if let GroupNow::Installed(live) = group.now() {
+                live.remove(port, |_key| {});
+                ended = GroupKeys::Removed;
+            }
+        }
+        ended
     }
 
     fn link_form(&mut self, _seal: Seal, _peer: Peer<1>) {
@@ -3535,6 +3640,12 @@ where
         for category in WmmAccessCategory::ALL {
             withdraw_named(port, category, |record| record.peer == peer, events, |_| {});
         }
+    }
+
+    /// A client's key is not the engine's yet, and the group's outlives a
+    /// client's link.
+    fn end_keys(&mut self, _seal: Seal, _peer: Peer<PEERS>, _port: &mut P) -> GroupKeys {
+        GroupKeys::None
     }
 
     fn link_form(&mut self, _seal: Seal, peer: Peer<PEERS>) {
@@ -3945,6 +4056,7 @@ where
             running(
                 match self.data {
                     Data::Stopped => "stopped",
+                    Data::Rested => "rested",
                     Data::Flowing => "flowing",
                 },
                 &self.places

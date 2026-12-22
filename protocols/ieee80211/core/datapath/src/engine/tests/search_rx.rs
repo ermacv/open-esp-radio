@@ -675,7 +675,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
     fn refusals(&mut self) -> RxRefusals {
         match self.engine.data() {
             DataPlace::Flowing(flowing) => flowing.refusals(),
-            DataPlace::Stopped(_) => RxRefusals::default(),
+            DataPlace::Stopped(_) | DataPlace::Rested(_) => RxRefusals::default(),
         }
     }
 

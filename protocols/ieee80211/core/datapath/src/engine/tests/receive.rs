@@ -93,11 +93,30 @@ pub(super) fn protect<'id, const POOL: usize, const P: usize, const W: usize>(
     engine: &mut StationEngineOn<'id, POOL, P, W>,
     around: &mut Around<'id, StationModel, P>,
 ) {
+    {
+        let mut data = station_flowing(&mut *engine);
+        let PeerPlace::Linked(peer) = data.peer(ACCESS_POINT) else {
+            panic!("the access point is linked");
+        };
+        let _ = peer.unlink(&mut around.turn());
+    }
+    link_protected(engine, around);
     let mut data = station_flowing(&mut *engine);
-    let PeerPlace::Linked(peer) = data.peer(ACCESS_POINT) else {
+    let PeerPlace::Linked(mut linked) = data.peer(ACCESS_POINT) else {
         panic!("the access point is linked");
     };
-    let _ = peer.unlink(&mut around.turn());
+    let KeyPlace::Empty(empty) = linked.key() else {
+        panic!("no key is installed");
+    };
+    let _ = empty.install(new_key(1), &mut around.turn());
+}
+
+/// Link the station's access point, free now, by a protected link.
+pub(super) fn link_protected<'id, const POOL: usize, const P: usize, const W: usize>(
+    engine: &mut StationEngineOn<'id, POOL, P, W>,
+    around: &mut Around<'id, StationModel, P>,
+) {
+    let mut data = station_flowing(&mut *engine);
     let mut link = station_link(2, HOUR);
     link.data.header = StaDataHeaderTemplate::new(
         OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
@@ -110,13 +129,6 @@ pub(super) fn protect<'id, const POOL: usize, const P: usize, const W: usize>(
         panic!("the access point is free");
     };
     let _ = free.link(link, &mut around.turn());
-    let PeerPlace::Linked(mut linked) = data.peer(ACCESS_POINT) else {
-        panic!("the access point is linked");
-    };
-    let KeyPlace::Empty(empty) = linked.key() else {
-        panic!("no key is installed");
-    };
-    let _ = empty.install(new_key(1), &mut around.turn());
 }
 
 /// A QoS data MPDU of number 0 carrying an A-MSDU of one subframe a tag.
@@ -979,14 +991,14 @@ fn a_stop_ends_the_agreements_and_their_places_rest_free() {
         let seen = &mut around.seen;
         let (_running, _live) =
             crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
-                let DataPlace::Stopped(mut data) = engine.data() else {
+                let DataPlace::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
                 };
                 data.rest(stopped, port, seen);
             });
         assert_eq!(engine.places.agreements.view().retained(), 0);
         assert!(engine.places.agreements.view().association().is_none());
-        let DataPlace::Stopped(data) = engine.data() else {
+        let DataPlace::Rested(data) = engine.data() else {
             panic!("the data is stopped");
         };
         let _ = data.flows();
@@ -1020,7 +1032,7 @@ fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds
         let seen = &mut around.seen;
         let (_running, _live) =
             crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
-                let DataPlace::Stopped(mut data) = engine.data() else {
+                let DataPlace::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
                 };
                 data.rest(stopped, port, seen);
@@ -1752,14 +1764,14 @@ fn what_a_removed_keys_round_leaves_is_answered() {
 
 /// `plain`, addressed to the whole BSS, protected with packet number
 /// `number` of the group key `key_id`.
-fn to_all(plain: &[u8], number: u8, key_id: u8) -> Vec<u8> {
+pub(super) fn to_all(plain: &[u8], number: u8, key_id: u8) -> Vec<u8> {
     let mut frame = under(plain, number, key_id);
     frame[4..10].fill(0xff);
     frame
 }
 
 /// The view of the station's group key `key_id`, handed to `act`.
-fn group_key<'id, const POOL: usize>(
+pub(super) fn group_key<'id, const POOL: usize>(
     engine: &mut StationEngine<'id, POOL>,
     around: &mut Around<'id, StationModel>,
     key_id: u8,
@@ -1785,7 +1797,7 @@ fn group_key<'id, const POOL: usize>(
 
 /// What a test asks of a group key's place.
 #[derive(Clone, Copy)]
-enum GroupAsk {
+pub(super) enum GroupAsk {
     /// Install it, its highest packet number used so far as given.
     Install(u64),
     Remove,
@@ -1982,6 +1994,70 @@ fn a_backlog_ends_in_as_many_rounds_as_the_ring_holds_units() {
     assert_eq!(rounds(3, Ring::Holds), 4);
     assert_eq!(rounds(64, Ring::Holds), 1);
     assert_eq!(rounds(0, Ring::Empty), 1);
+}
+
+/// The architect's case of the review of #2137 (tasks/725): a link's end
+/// takes its keys down. Whoever has the last network's group key, each of its
+/// clients, is not heard on the next link.
+#[test]
+fn a_link_made_anew_takes_nothing_under_the_last_links_keys() {
+    on_protected(|engine, mut around| {
+        group_key(engine, &mut around, 1, GroupAsk::Install(0));
+        {
+            let mut data = station_flowing(&mut *engine);
+            let PeerPlace::Linked(peer) = data.peer(ACCESS_POINT) else {
+                panic!("the access point is linked");
+            };
+            let _ = peer.unlink(&mut around.turn());
+        }
+        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        link_protected(engine, &mut around);
+        around
+            .port
+            .land(&to_all(&data(1, IPV4, 1), 9, 1), verified());
+        around
+            .port
+            .land(&ciphered(&data(2, IPV4, 2), 9), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), Vec::<u8>::new());
+        assert_eq!(refusals(&mut *engine).no_key, 2);
+    });
+}
+
+/// A link that ends while its frame is on the air asks for its key's
+/// removal: the port still decrypts under it, and a link made meanwhile
+/// takes nothing of that; it gets its own key once the air is quiet.
+#[test]
+fn a_key_that_waits_for_the_air_is_heard_no_more_on_the_next_link() {
+    on_protected(|engine, mut around| {
+        around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(around.port.published().len(), 1);
+        {
+            let mut data = station_flowing(&mut *engine);
+            let PeerPlace::Linked(peer) = data.peer(ACCESS_POINT) else {
+                panic!("the access point is linked");
+            };
+            let _ = peer.unlink(&mut around.turn());
+        }
+        link_protected(engine, &mut around);
+        assert!(key_waits(&mut *engine), "the chain is on the air");
+        around
+            .port
+            .land(&ciphered(&data(1, IPV4, 1), 200), verified());
+        let _ = engine.received(&mut around.turn());
+        assert!(around.net.received.is_empty());
+        assert_eq!(refusals(&mut *engine).no_key, 1);
+        around.port.set_air(BEST_EFFORT, Air::Ack);
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        let _ = install_key(&mut *engine, &mut around, 2);
+        around
+            .port
+            .land(&ciphered(&data(2, IPV4, 2), 1), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [2]);
+    });
 }
 
 /// The access point sends a station's group frame to the whole BSS, the

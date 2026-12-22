@@ -243,7 +243,7 @@ impl<'w, 'id> World<'w, 'id> {
             DataPlace::Flowing(mut flowing) => {
                 matches!(flowing.peer(ACCESS_POINT), PeerPlace::Linked(_))
             }
-            DataPlace::Stopped(_) => false,
+            DataPlace::Stopped(_) | DataPlace::Rested(_) => false,
         }
     }
 
@@ -253,7 +253,7 @@ impl<'w, 'id> World<'w, 'id> {
                 PeerPlace::Linked(mut linked) => linked.is_held(),
                 PeerPlace::Free(_) => false,
             },
-            DataPlace::Stopped(_) => false,
+            DataPlace::Stopped(_) | DataPlace::Rested(_) => false,
         }
     }
 
@@ -269,7 +269,7 @@ impl<'w, 'id> World<'w, 'id> {
                 }),
                 PeerPlace::Free(_) => None,
             },
-            DataPlace::Stopped(_) => None,
+            DataPlace::Stopped(_) | DataPlace::Rested(_) => None,
         }
     }
 
@@ -293,7 +293,7 @@ impl<'w, 'id> World<'w, 'id> {
                 },
                 PeerPlace::Free(_) => None,
             },
-            DataPlace::Stopped(_) => None,
+            DataPlace::Stopped(_) | DataPlace::Rested(_) => None,
         }
     }
 
@@ -667,7 +667,7 @@ impl<'w, 'id> World<'w, 'id> {
         let mut turn = self.around.turn();
         match ask {
             Ask::Flows => {
-                let DataPlace::Stopped(data) = self.engine.data() else {
+                let DataPlace::Rested(data) = self.engine.data() else {
                     self.problems.push(refused);
                     return None;
                 };
@@ -825,7 +825,7 @@ impl<'w, 'id> World<'w, 'id> {
             running,
             &mut self.right,
             |port, stopped| {
-                if let DataPlace::Stopped(mut data) = engine.data() {
+                if let DataPlace::Stopped(data) = engine.data() {
                     data.rest(stopped, port, seen);
                 }
             },

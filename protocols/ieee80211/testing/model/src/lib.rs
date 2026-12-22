@@ -64,6 +64,7 @@ use oer_protocols_ieee80211_contracts_port::PhyFormat;
 use oer_protocols_ieee80211_contracts_port::ReceiveRule;
 use oer_protocols_ieee80211_contracts_port::RemainingLifetime;
 use oer_protocols_ieee80211_contracts_port::Width;
+use oer_protocols_ieee80211_contracts_port::{RxCryptoStatus, RxEvidence};
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 use std::collections::VecDeque;
@@ -90,7 +91,8 @@ use oer_protocols_ieee80211_contracts_port::{
     TxTypes, UnitsHome, ValueCommand, VifRole, Withdrawn,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
+use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId, GroupKeyId};
+use oer_protocols_ieee80211_wire::frame::DecodedHeader;
 use oer_protocols_ieee80211_wire::frame::sequence_control;
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
@@ -678,6 +680,10 @@ pub struct ModelPort<'id, L: Layout, const PLACES: usize = MODEL_PLACES, R = ()>
     held: Rc<Cell<usize>>,
     /// The most units one service of the ring stages.
     frontier: usize,
+    /// The keys installed now, each by its installation.
+    installed: Vec<Installation>,
+    /// The last installation's stamp.
+    stamp: Stamp,
     /// The traffic behind the ring: the MPDU that lands as one is taken,
     /// and how many more do.
     traffic: (Vec<u8>, usize),
@@ -689,6 +695,29 @@ pub struct ModelPort<'id, L: Layout, const PLACES: usize = MODEL_PLACES, R = ()>
     record: Vec<Programmed>,
     counts: Counts,
     layout: core::marker::PhantomData<fn() -> L>,
+}
+
+/// The installation of a key, one of a run of them: what a received frame
+/// was decrypted under. No hardware says it.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Stamp(u32);
+
+/// A key the model holds installed.
+#[derive(Clone, Copy, Debug)]
+struct Installation {
+    role: VifRole,
+    place: u8,
+    of: KeyOf,
+    stamp: Stamp,
+}
+
+/// What a key's frames are.
+#[derive(Clone, Copy, Debug)]
+enum KeyOf {
+    /// The individually addressed ones of this peer.
+    Pairwise(IndividualAddress),
+    /// The group's of this key ID.
+    Group(GroupKeyId),
 }
 
 /// Run `body` over the port of a fresh installation, which is not started:
@@ -730,6 +759,8 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
             places: (0..PLACES).map(|_| None).collect(),
             held: Rc::new(Cell::new(0)),
             frontier: PLACES,
+            installed: Vec::new(),
+            stamp: Stamp(0),
             traffic: (Vec::new(), 0),
             returns: Rc::new(Cell::new(0)),
             acknowledge: None,
@@ -811,6 +842,68 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
         if self.ring.len() < MODEL_RING {
             self.ring.push_back((bytes.to_vec(), meta));
         }
+    }
+
+    /// The protected data MPDU of `bytes` lands as the hardware finds it:
+    /// decrypted, when a key of its address and key ID is installed now, and
+    /// then stamped with that key's installation; else without evidence. The
+    /// engine is told nothing of the stamp, as no hardware tells it.
+    pub fn land_protected(&mut self, bytes: &[u8], meta: RxMeta) -> Option<Stamp> {
+        let stamp = self.decrypts(bytes);
+        let crypto = match stamp {
+            Some(_) => RxEvidence::HardwareObserved(RxCryptoStatus::DecryptedAndIntegrityVerified),
+            None => RxEvidence::Unavailable,
+        };
+        self.land(bytes, RxMeta { crypto, ..meta });
+        stamp
+    }
+
+    /// The last installation of a key.
+    pub const fn last_installed(&self) -> Stamp {
+        self.stamp
+    }
+
+    /// The installation of the pairwise key installed now.
+    pub fn pairwise_installed(&self) -> Option<Stamp> {
+        self.installed
+            .iter()
+            .find(|key| matches!(key.of, KeyOf::Pairwise(_)))
+            .map(|key| key.stamp)
+    }
+
+    fn decrypts(&self, bytes: &[u8]) -> Option<Stamp> {
+        let header = DecodedHeader::decode(bytes)?;
+        if !header.control().protected() {
+            return None;
+        }
+        let ccmp = CcmpHeader::parse(*header.body().first_chunk()?).ok()?;
+        let individual = IndividualAddress::new(header.receiver()).is_some();
+        self.installed
+            .iter()
+            .find(|key| match key.of {
+                KeyOf::Pairwise(peer) => {
+                    individual
+                        && ccmp.key_id() == CcmpKeyId::PAIRWISE
+                        && header.transmitter() == peer.get()
+                }
+                KeyOf::Group(key_id) => !individual && ccmp.key_id() == key_id.key_id(),
+            })
+            .map(|key| key.stamp)
+    }
+
+    fn stamp_key(&mut self, role: VifRole, place: u8, of: KeyOf) {
+        self.stamp = Stamp(self.stamp.0.saturating_add(1));
+        self.installed.push(Installation {
+            role,
+            place,
+            of,
+            stamp: self.stamp,
+        });
+    }
+
+    fn unstamp_key(&mut self, role: VifRole, place: u8, kind: impl Fn(KeyOf) -> bool) {
+        self.installed
+            .retain(|key| key.role != role || key.place != place || !kind(key.of));
     }
 
     /// Set the air of a queue for its next frames; a chain goes on its
@@ -1056,6 +1149,7 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
         // contract's places write at rest.
         self.station = InterfaceState::empty(L::STATION_PAIRWISE);
         self.access_point = InterfaceState::empty(L::ACCESS_POINT_PAIRWISE);
+        self.installed.clear();
         self.parts.off(Part::Gate);
         // The reset takes the values back to what they were before the
         // start.
@@ -1653,6 +1747,7 @@ impl<'id, L: Served, const PLACES: usize, R> LinkCommands<'id> for ModelPort<'id
         self.call();
         self.key_written::<I>();
         self.set_pairwise::<I>(slot.index(), Some(peer));
+        self.stamp_key(I::ROLE, slot.index(), KeyOf::Pairwise(peer));
     }
 
     fn remove_pairwise<I: InterfaceRole>(
@@ -1663,6 +1758,7 @@ impl<'id, L: Served, const PLACES: usize, R> LinkCommands<'id> for ModelPort<'id
         self.call();
         self.key_written::<I>();
         self.set_pairwise::<I>(key.index(), None);
+        self.unstamp_key(I::ROLE, key.index(), |of| matches!(of, KeyOf::Pairwise(_)));
     }
 
     fn add_agreement<I: InterfaceRole>(
@@ -1691,22 +1787,27 @@ impl<'id, L: Served, const PLACES: usize, R> ControlCommands<'id> for ModelPort<
         &mut self,
         _token: Sealed,
         slot: &GroupSlot<'id, I>,
-        _key_id: GroupKeyId,
+        key_id: GroupKeyId,
         _key: &Ccmp128Key,
     ) {
         self.call();
         self.set_group::<I>(slot.index(), Slot::Held);
+        self.stamp_key(I::ROLE, slot.index(), KeyOf::Group(key_id));
     }
 
     fn replace_group<I: InterfaceRole>(
         &mut self,
         _token: Sealed,
         installed: &InstalledGroup<'id, I>,
-        _key_id: GroupKeyId,
+        key_id: GroupKeyId,
         _key: &Ccmp128Key,
     ) {
         self.call();
         self.set_group::<I>(installed.index(), Slot::Held);
+        self.unstamp_key(I::ROLE, installed.index(), |of| {
+            matches!(of, KeyOf::Group(_))
+        });
+        self.stamp_key(I::ROLE, installed.index(), KeyOf::Group(key_id));
     }
 
     fn select_group<I: InterfaceRole>(
@@ -1725,6 +1826,9 @@ impl<'id, L: Served, const PLACES: usize, R> ControlCommands<'id> for ModelPort<
     ) {
         self.call();
         self.set_group::<I>(installed.index(), Slot::Empty);
+        self.unstamp_key(I::ROLE, installed.index(), |of| {
+            matches!(of, KeyOf::Group(_))
+        });
     }
 
     fn set_receive<I: InterfaceRole>(
