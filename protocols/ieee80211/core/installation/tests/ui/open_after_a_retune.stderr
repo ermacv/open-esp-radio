@@ -1,0 +1,11 @@
+error[E0382]: borrow of moved value: `live`
+  --> tests/ui/open_after_a_retune.rs:14:33
+   |
+ 9 |     live: LiveRunning<'id>,
+   |     ---- move occurs because `live` has type `LiveRunning<'_>`, which does not implement the `Copy` trait
+10 | ) -> Request<'id, u8> {
+11 |     let request = Request::retune(live, 6, &shut, None);
+   |                                   ---- value moved here
+...
+14 |     let _open = shut.open(port, &live); // ui-error: E0382
+   |                                 ^^^^^ value borrowed here after move

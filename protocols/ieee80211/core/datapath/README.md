@@ -8,15 +8,18 @@ its own: every instant and every arena is its caller's. It holds today:
   (`Network`), the rate policy (`Rates`) and the controller's end
   (`Told`): its transmit half and its receive half (below). It is written
   once where it lives (each form's `Engine::place`, of its layout's
-  rights) and holds every place for the installation's life: a station's
+  rights and the installation's gate) and holds every place for the installation's life: a station's
   plane or an access point's lanes, the gate's place, the key places, the
   group places, the agreements' places and the rule's. The frames lie in
   the port's book (`EngineTx`), each with the engine's record (`Frame`).
   Its state is a sum: the data is `Stopped` or flowing, and a peer is free
   or linked with its link. A
   controller acts through views of these places (`DataPlace`, `PeerPlace`,
-  `GatePlace`, and on a station's linked peer `KeyPlace`), whose handles
-  offer only the transitions their variant admits. `StoppedData::flows`
+  and on a station's linked peer `KeyPlace`), whose handles
+  offer only the transitions their variant admits. The gate's view is the
+  contract's (`GateNow`): `FlowingData::gate` lends it with the port to what
+  the controller does under it (an opening, the closing's begin, a retune's
+  request) and then makes the intake's pass itself. `StoppedData::flows`
   starts the data; `FlowingData::stop` answers at once: every link ends,
   what the port holds of it on a free hardware queue is withdrawn, what
   waits goes up, what the reorder retains goes back, the data's key ends
@@ -27,8 +30,7 @@ its own: every instant and every arena is its caller's. It holds today:
   rests every place at the radio's stop, by its `Stopped`, lent: each
   chain the stop ended is settled, its frames lost with their fate
   unknown (`DataLoss::Indeterminate`), and every frame left is withdrawn
-  (`DataLoss::LeftBehind`); the gate, open or closing at the stop, comes
-  back closed to the controller. The gate is the contract's
+  (`DataLoss::LeftBehind`); the gate rests shut. The gate is the contract's
   place (`TransmitGate`: shut, open, closing), its closing the one
   operation that is polled; every write of a slot answers at once. The
   key places are the form's (`Form::Keys`, `KeyPlaces`): the station's key

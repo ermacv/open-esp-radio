@@ -23,5 +23,5 @@ error[E0308]: mismatched types
 note: associated function defined here
  --> src/lib.rs
   |
-  |     pub const fn halt(permit: Live<'id>, deadline: Option<Instant>) -> Self {
+  |     pub const fn halt(_permit: Live<'id>, deadline: Option<Instant>) -> Self {
   |                  ^^^^

@@ -34,9 +34,9 @@
 //!   [`NamedTid::release`], and on the station's form
 //!   `NamedTid::tx_agreement`: a TID's agreement begins only on its named
 //!   number;
-//! - [`GatePlace`]: [`ShutGate::open`]; [`OpenGate::close`]; the closing
-//!   ends in the port, and the closed gate goes to the controller
-//!   ([`Told::gate_closed`]);
+//! - the gate's, the contract's own ([`GateNow`]), lent with the port
+//!   inside [`FlowingData::gate`], which makes the intake's pass after it;
+//!   its closing ends in the port ([`Told::gate_closed`]);
 //! - [`KeyPlace`]: [`IdleKey::change`], [`IdleKey::remove`]. A key, a receive agreement and
 //!   the receive rule are written through the port at once, in the
 //!   engine's step; a key only while nothing protected is on the air,
@@ -72,13 +72,13 @@ use oer_portable_time::{Duration, Instant};
 #[cfg(test)]
 use oer_protocols_ieee80211_contracts_port::KeyIs;
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint as AccessPointRole, AgreementSlot, BackoffSource, ByCategory, Contention,
-    GateClosed, GateIs, GateNow, GroupPlace, GroupSlot, HardwareIs, Ieee80211Capabilities,
-    InterfaceLayout, InterfaceRights, InterfaceRole, Joins, KeyNow, KeyPlace as PortKeyPlace,
-    LinkCommands, MpduLength, PLACES, PairwiseSlot, PortRate, PortSink, Ppdu, Publish, Published,
-    RadioLayout, ReceiveOff, Received, RemainingLifetime, RetryPlan, RulePlace, RxHeader,
-    RxMetadata, Signal, Station as StationRole, Stopped, SupportedEdca, TbttEvent, TransmitGate,
-    TxFacts, TxResponse, TxTypes, UnitHandle, WindowExponent, Withdrawn as PortWithdrawn,
+    AccessPoint as AccessPointRole, AgreementSlot, BackoffSource, ByCategory, Contention, GateIs,
+    GateNow, GroupPlace, GroupSlot, HardwareIs, Ieee80211Capabilities, InterfaceLayout,
+    InterfaceRights, InterfaceRole, Joins, KeyNow, KeyPlace as PortKeyPlace, LinkCommands,
+    MpduLength, PLACES, PairwiseSlot, PortRate, PortSink, Ppdu, Publish, Published, RadioLayout,
+    ReceiveOff, Received, RemainingLifetime, RetryPlan, RulePlace, RxHeader, RxMetadata, Signal,
+    Station as StationRole, Stopped, SupportedEdca, TbttEvent, TransmitGate, TxFacts, TxResponse,
+    TxTypes, UnitHandle, WindowExponent, Withdrawn as PortWithdrawn,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_installation::Rest;
@@ -231,8 +231,8 @@ pub trait Told<'id> {
     /// The port served a TBTT of the station's schedule.
     fn tbtt(&mut self, event: TbttEvent);
 
-    /// The gate's closing ended: the closed gate is the controller's again.
-    fn gate_closed(&mut self, gate: GateClosed<'id>);
+    /// The gate's closing ended: the gate is shut.
+    fn gate_closed(&mut self);
 
     /// A key's write that waited for the air is written.
     fn key_ended(&mut self, end: KeyEnd);
@@ -659,7 +659,7 @@ struct Places<
     const WINDOW: usize,
 > {
     form: F::Places<P::Caps, PEERS>,
-    /// The gate the controller lends: shut, open or closing.
+    /// The installation's transmit gate, whose state lies here alone.
     gate: TransmitGate<'id>,
     /// The pairwise key places, with the write that waits for the air.
     keys: F::Keys<'id, T, PEERS>,
@@ -690,19 +690,20 @@ impl<
 > Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, WINDOW>
 {
     /// The places of the form's `form`, the pairwise key places `keys`,
-    /// the group slots, the receive agreements' slots and the receive
-    /// rule, the gate shut, the receive half under `policy`.
+    /// the group slots, the receive agreements' slots, the receive rule and
+    /// the gate, the receive half under `policy`.
     fn new(
         form: F::Places<P::Caps, PEERS>,
         keys: F::Keys<'id, T, PEERS>,
         groups: [GroupSlot<'id, F::Role>; GROUPS],
         agreements: [AgreementSlot<'id, F::Role>; AGREEMENTS],
         rule: ReceiveOff<'id, F::Role>,
+        gate: TransmitGate<'id>,
         policy: ReceivePolicy,
     ) -> Self {
         Self {
             form,
-            gate: TransmitGate::shut(),
+            gate,
             keys,
             groups: groups.map(GroupPlace::new),
             agreements: RxBlockAckStorage::new(agreements, policy.gap),
@@ -1104,33 +1105,6 @@ impl<
     pub(crate) fn queued(&self) -> usize {
         self.queues.count()
     }
-
-    /// Begin the gate's closing, when it is open: nothing new goes from
-    /// now.
-    fn close_gate<N, R, E, C, D: BackoffSource>(&mut self, turn: &mut Turn<'_, P, N, R, E, C, D>) {
-        let Some(running) = self.running_mut() else {
-            return;
-        };
-        if let GateNow::Open(open) = running.gate.now() {
-            open.begin_close(turn.port, turn.now);
-        }
-    }
-
-    /// The gate's closing polled through the port's sink: the closed gate,
-    /// once what was on the air ended.
-    fn poll_gate<N, R, E, C: Told<'id>, D: BackoffSource>(
-        &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Option<GateClosed<'id>> {
-        let running = self.running_mut()?;
-        let GateNow::Closing(closing) = running.gate.now() else {
-            return None;
-        };
-        closing
-            .poll(turn.port, turn.now, &mut Tbtt::of(&mut *turn.told))
-            .ok()
-            .map(|(_shut, closed)| closed)
-    }
 }
 
 /// How a key's write ended, as the controller is told.
@@ -1376,8 +1350,13 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
-        if let Some(closed) = self.poll_gate(turn) {
-            turn.told.gate_closed(closed);
+        if let Some(running) = self.running_mut()
+            && let GateNow::Closing(closing) = running.gate.now()
+            && closing
+                .poll(turn.port, turn.now, &mut Tbtt::of(&mut *turn.told))
+                .is_ok()
+        {
+            turn.told.gate_closed();
         }
         if let Some(end) = self.write_key(Seal(()), turn.port) {
             // What the port holds unpublished was written under the old
@@ -1537,25 +1516,6 @@ impl<
     }
 }
 
-/// What the gate's place is now.
-pub enum GatePlace<'a, E> {
-    /// The controller holds it, closed.
-    Shut(ShutGate<'a, E>),
-    /// The engine holds it open.
-    Open(OpenGate<'a, E>),
-    /// Its closing runs in the port; it ends in [`Told::gate_closed`].
-    Closing(ClosingGate<'a, E>),
-}
-
-/// A shut gate's handle.
-pub struct ShutGate<'a, E>(&'a mut E);
-
-/// An open gate's handle.
-pub struct OpenGate<'a, E>(&'a mut E);
-
-/// A closing gate's handle: it offers no transition.
-pub struct ClosingGate<'a, E>(PhantomData<&'a mut E>);
-
 /// What the station's key place is now.
 pub enum KeyPlace<'a, E> {
     /// No write waits: a key may be installed.
@@ -1614,17 +1574,27 @@ where
         }
     }
 
-    /// The gate's place.
-    pub fn gate(&mut self) -> GatePlace<'_, engine!()> {
+    /// Lend the gate's view and the port to `act`, then make the intake's
+    /// pass, in which what `act` let go goes: what `act` answered, and the
+    /// pass's rest. `act` opens the shut gate by the controller's half of
+    /// the run, begins an open gate's closing, which ends in
+    /// [`Told::gate_closed`], or makes a retune's request under the shut
+    /// gate.
+    pub fn gate<
+        N: Network<M, P::Lent>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+        O,
+    >(
+        &mut self,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        act: impl FnOnce(GateNow<'_, 'id>, &mut P) -> O,
+    ) -> (O, Rest) {
         let engine = &mut *self.0;
-        let is = engine
-            .running_mut()
-            .map_or(GateIs::Shut, |running| running.gate.is());
-        match is {
-            GateIs::Open => GatePlace::Open(OpenGate(engine)),
-            GateIs::Closing => GatePlace::Closing(ClosingGate(PhantomData)),
-            GateIs::Shut => GatePlace::Shut(ShutGate(engine)),
-        }
+        let answer = act(engine.places.gate.now(), turn.port);
+        (answer, engine.intake(turn))
     }
 
     /// Stop the data, as the installation machine asks, at once: every
@@ -2024,103 +1994,6 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> ShutGate<'a, engine!()>
-where
-    engine!(): Sections<
-            'id,
-            P,
-            M,
-            PEERS,
-            Rights = F::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
-            Key = T,
-            Role = F::Role,
-        >,
-    P::Ack: Copy,
-    P::Denial: Copy,
-{
-    /// Open the closed gate the controller lends: chains go.
-    pub fn open<
-        N: Network<M, P::Lent>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        self,
-        gate: GateClosed<'id>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
-        let engine = self.0;
-        if let Some(running) = engine.running_mut()
-            && let GateNow::Shut(shut) = running.gate.now()
-        {
-            shut.open(turn.port, gate);
-        }
-        engine.intake(turn)
-    }
-}
-
-impl<
-    'a,
-    'id,
-    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    F: Form,
-    T,
-    const PEERS: usize,
-    const POOL: usize,
-    const GROUPS: usize,
-    const AGREEMENTS: usize,
-    M,
-    const BYTES: usize,
-    const FRAMES: usize,
-    const WINDOW: usize,
-> OpenGate<'a, engine!()>
-where
-    engine!(): Sections<
-            'id,
-            P,
-            M,
-            PEERS,
-            Rights = F::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
-            Key = T,
-            Role = F::Role,
-        >,
-    P::Ack: Copy,
-    P::Denial: Copy,
-{
-    /// Close the gate: nothing new goes, and the port closes it once its
-    /// air is quiet; the closed gate then goes to the controller
-    /// ([`Told::gate_closed`]).
-    pub fn close<
-        N: Network<M, P::Lent>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-        D: BackoffSource,
-    >(
-        self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
-        let engine = self.0;
-        engine.close_gate(turn);
-        engine.intake(turn)
-    }
-}
-
-impl<
-    'a,
-    'id,
-    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    F: Form,
-    T,
-    const PEERS: usize,
-    const POOL: usize,
-    const GROUPS: usize,
-    const AGREEMENTS: usize,
-    M,
-    const BYTES: usize,
-    const FRAMES: usize,
-    const WINDOW: usize,
 > StoppedData<'a, engine!()>
 where
     engine!(): Sections<
@@ -2146,14 +2019,12 @@ where
     /// lent, in place. Each chain the stop ended is settled, its frames
     /// lost with their fate unknown, and every frame the port holds is
     /// withdrawn ([`DataLoss::LeftBehind`]); a key's, a receive agreement's
-    /// and the gate's places rest; the gate, open or closing at the stop,
-    /// comes back closed to the controller. Nothing is refused.
-    pub fn rest<E: EventSink<DataEvent>, C: Told<'id>>(
+    /// and the gate's places rest, the gate shut. Nothing is refused.
+    pub fn rest<E: EventSink<DataEvent>>(
         &mut self,
         stopped: &Stopped<'id>,
         port: &mut P,
         events: &mut E,
-        told: &mut C,
     ) {
         let engine = &mut *self.0;
         engine.rest_form(Seal(()), port, events);
@@ -2164,9 +2035,7 @@ where
         }
         places.agreements.rest(stopped);
         places.rule.rest(stopped);
-        if let Some(gate) = places.gate.rest(stopped) {
-            told.gate_closed(gate);
-        }
+        places.gate.rest(stopped);
     }
 }
 
@@ -2483,8 +2352,8 @@ where
     P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>,
 {
     /// The station's engine of stopped data, written into `slot` and built
-    /// once of its interface's `rights`, which it holds for the
-    /// installation's life: the plane, its pairwise key place, its group slots, its receive agreements and its
+    /// once of its interface's `rights` and the installation's `gate`, which
+    /// it holds for the installation's life: the plane, its pairwise key place, its group slots, its receive agreements and its
     /// rule. It takes at most `budget` MSDUs a section (at least one), its
     /// receive half under `policy`, the composition's.
     pub fn place<'s>(
@@ -2492,6 +2361,7 @@ where
         budget: u8,
         policy: ReceivePolicy,
         rights: <Aggregating as Form>::Rights<'id, 1, GROUPS, AGREEMENTS>,
+        gate: TransmitGate<'id>,
     ) -> &'s mut Self {
         let InterfaceRights {
             pairwise: [pairwise],
@@ -2507,6 +2377,7 @@ where
             groups,
             agreements,
             rule,
+            gate,
             policy,
         );
         Self::assemble(slot, budget, places)
@@ -2699,12 +2570,12 @@ where
         if keys.write_is() == KeyWriteIs::Waits {
             return Publishing::Nothing;
         }
-        let Some(gate) = gate.open_gate() else {
+        let GateNow::Open(gate) = gate.now() else {
             return Publishing::Nothing;
         };
         plane.publish(
             turn.port,
-            gate,
+            &gate,
             turn.now,
             &mut PeerRates {
                 rates: &mut *turn.rates,
@@ -3094,7 +2965,7 @@ where
         else {
             return Publishing::Nothing;
         };
-        if gate.open_gate().is_none() {
+        if gate.is() != GateIs::Open {
             return Publishing::Nothing;
         }
         let mut went = Publishing::Nothing;
@@ -3352,8 +3223,8 @@ where
     P: EnginePort<'id, PEERS, BYTES, FRAMES, Layout = AccessPointLayout<PEERS, GROUPS, AGREEMENTS>>,
 {
     /// The access point's engine of stopped data, written into `slot` and
-    /// built once of its interface's `rights`, which it holds for the
-    /// installation's life: its clients' pairwise key places, its group
+    /// built once of its interface's `rights` and the installation's `gate`,
+    /// which it holds for the installation's life: its clients' pairwise key places, its group
     /// slots, its receive agreements and its rule. It takes at most
     /// `budget` MSDUs a section (at least one), its receive half under
     /// `policy`, the composition's; its chains contend by `edca`, its BSS's
@@ -3365,6 +3236,7 @@ where
         policy: ReceivePolicy,
         edca: SupportedEdca<P::Caps>,
         rights: <Singles as Form>::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
+        gate: TransmitGate<'id>,
     ) -> &'s mut Self {
         let InterfaceRights {
             pairwise,
@@ -3386,6 +3258,7 @@ where
             groups,
             agreements,
             rule,
+            gate,
             policy,
         );
         Self::assemble(slot, budget, places)

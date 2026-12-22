@@ -1453,7 +1453,8 @@ its model and conformance case.
   returns the port to its state before the start. No call returns an
   error.
 - Every right of an installation (the radio's position, the stop's right,
-  a key or agreement slot, the receive rule, the gate) is a value branded by the installation and
+  the controller's half of a run, a key or agreement slot, the receive rule)
+  is a value branded by the installation and
   made only by the contract from the port's `PortKey`, which only the
   installation's mint hands out; a transition consumes the right it takes
   and returns the next, so a call with a stale or a foreign right cannot be
@@ -1465,8 +1466,9 @@ its model and conformance case.
   while the data is stopped, the engine while it flows
   ([the contract's interfaces](../protocols/ieee80211/contracts/port/README.md#interfaces)). The radio's life is called only by `drive`, from the steps of
   the installation machine, which alone holds the radio's rights and the
-  stop's right; the gate is closed at each start and opened only on a
-  running radio.
+  stop's right; the transmit gate's state lies in its one place, the
+  engine's, shut at each start and opened by the controller's half of the
+  run alone, which a retune takes.
 - The transmit buffers and their book are the port's
   ([the contract's transmit side](../protocols/ieee80211/contracts/port/README.md#the-transmit-side)):
   the engine lays a frame by copy into the buffer it is lent for the call,

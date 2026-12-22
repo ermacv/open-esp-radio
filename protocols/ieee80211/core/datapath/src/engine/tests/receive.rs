@@ -940,14 +940,13 @@ fn a_stop_ends_the_agreements_and_their_places_rest_free() {
         assert_eq!(around.port.places_held(), 0, "101 went back");
         assert!(around.net.received.is_empty());
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
-        let told = &mut around.told;
         let seen = &mut around.seen;
-        let _running =
+        let (_running, _live) =
             crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
                 let DataPlace::Stopped(mut data) = engine.data() else {
                     panic!("the data is stopped");
                 };
-                data.rest(stopped, port, seen, told);
+                data.rest(stopped, port, seen);
             });
         assert_eq!(engine.places.agreements.view().retained(), 0);
         assert!(engine.places.agreements.view().association().is_none());
@@ -982,14 +981,13 @@ fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds
             !engine.places.agreements.is_free(),
             "the place holds the agreement until the rest"
         );
-        let told = &mut around.told;
         let seen = &mut around.seen;
-        let _running =
+        let (_running, _live) =
             crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
                 let DataPlace::Stopped(mut data) = engine.data() else {
                     panic!("the data is stopped");
                 };
-                data.rest(stopped, port, seen, told);
+                data.rest(stopped, port, seen);
             });
         assert!(
             engine.places.agreements.is_free(),
@@ -1135,11 +1133,8 @@ fn architect_a_peers_delba_ends_its_agreement_at_once() {
             [(0, true), (0, false)],
             "the end is the port's"
         );
-        let mut data = station_flowing(&mut *engine);
-        assert!(
-            matches!(data.gate(), GatePlace::Open(_)),
-            "the gate offers its closing"
-        );
+        assert_eq!(engine.places.gate.is(), GateIs::Open);
+        let _ = close_gate!(station_flowing(&mut *engine), around);
     });
 }
 

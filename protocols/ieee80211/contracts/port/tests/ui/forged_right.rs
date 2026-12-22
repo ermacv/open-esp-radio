@@ -4,6 +4,6 @@ pub fn run<'id>(key: &PortKey<'id>, starting: Starting<'id>) -> Running<'id> {
     #[cfg(ui_reject)]
     let running = Running { brand: core::marker::PhantomData }; // ui-error: E0451
     #[cfg(not(ui_reject))]
-    let running = key.started(starting);
+    let (running, _live) = key.started(starting);
     running
 }

@@ -581,10 +581,10 @@ current link epoch. Leaving waits for every key before reporting.
 One receive configuration is set at a time (`StaAction::Configure`, then
 `StaInput::Configured`); the station records the connection attempt it
 belongs to, and an old attempt's end frees the configuration without
-completing the new transition. `StaTypes::GatePath` carries the channel
+completing the new transition. `StaTypes::ArbiterPath` carries the channel
 arbiter's component. Lease places, leases and
 arbiter responses keep that path and the invariant installation lifetime;
-neither another installation nor another gate in this one may answer them.
+neither another installation nor another arbiter in this one may answer them.
 Arbiter responses are proved by
 affine resources: Answer returns LeasePlace or Lease, AbsenceAnswer returns
 AbsencePlace or Lease, and Exchanged consumes the old Lease and returns its

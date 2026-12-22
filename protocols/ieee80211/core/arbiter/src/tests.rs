@@ -5,8 +5,7 @@ use oer_protocols_ieee80211_contracts_port::PhyFormat;
 use oer_protocols_ieee80211_contracts_port::ReceiveRule;
 use oer_protocols_ieee80211_contracts_port::Width;
 use oer_protocols_ieee80211_contracts_port::{
-    ArbiterPool, Channel, ChannelWidth, GateIssuer, HardwareService, LowerMacCapabilities,
-    RateSupport,
+    ArbiterPool, Channel, ChannelWidth, HardwareService, LowerMacCapabilities, RateSupport,
 };
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
@@ -84,7 +83,7 @@ fn at(millis: u32) -> Instant {
     Instant::from_micros(u64::from(millis) * 1000)
 }
 
-/// What the arbiter did, its tokens handed back as the port would.
+/// What the arbiter did, its asks answered as the port would.
 #[derive(Debug, Eq, PartialEq)]
 enum Seen<'id, Reserve> {
     Station(StationNotice<'id, Caps>),
@@ -94,16 +93,10 @@ enum Seen<'id, Reserve> {
     OpenGate,
 }
 
-/// The gate issuer of the port the test plays.
-struct Port<'id> {
-    issuer: GateIssuer<'id>,
-}
-
 /// Take every action at `now`, playing the port: a closed gate and a
 /// retune answer at once.
 fn run<'id, R: ReservationMode>(
     arbiter: &mut TestArbiter<'id, R>,
-    port: &mut Port<'id>,
     now: Instant,
 ) -> Vec<Seen<'id, R::Reserve>> {
     let mut seen = Vec::new();
@@ -111,16 +104,16 @@ fn run<'id, R: ReservationMode>(
         match action {
             ArbiterAction::Station(notice) => seen.push(Seen::Station(notice)),
             ArbiterAction::AccessPoint(command) => seen.push(Seen::AccessPoint(command)),
-            ArbiterAction::CloseGate { gate, reserve } => {
-                arbiter.gate_closed(port.issuer.close(gate));
+            ArbiterAction::CloseGate { reserve } => {
+                arbiter.gate_closed();
                 seen.push(Seen::CloseGate(reserve));
             }
             ArbiterAction::Retune(pending) => {
                 seen.push(Seen::Retune(pending.channel().channel().number()));
                 arbiter.retuned(pending);
             }
-            ArbiterAction::OpenGate(closed) => {
-                arbiter.gate_opened(port.issuer.open(closed));
+            ArbiterAction::OpenGate => {
+                arbiter.gate_opened();
                 seen.push(Seen::OpenGate);
             }
         }
@@ -131,7 +124,6 @@ fn run<'id, R: ReservationMode>(
 /// Refuse the next retune through the consuming API, retaining its successor.
 fn refuse_next<'id>(
     mut arbiter: TestArbiter<'id>,
-    port: &mut Port<'id>,
     now: Instant,
 ) -> (RetuneRefused<'id, Caps, NoReservation>, Vec<Seen<'id, ()>>) {
     let mut seen = Vec::new();
@@ -139,16 +131,16 @@ fn refuse_next<'id>(
         match arbiter.poll_action(now).expect("a retune is due") {
             ArbiterAction::Station(notice) => seen.push(Seen::Station(notice)),
             ArbiterAction::AccessPoint(command) => seen.push(Seen::AccessPoint(command)),
-            ArbiterAction::CloseGate { gate, reserve } => {
-                arbiter.gate_closed(port.issuer.close(gate));
+            ArbiterAction::CloseGate { reserve } => {
+                arbiter.gate_closed();
                 seen.push(Seen::CloseGate(reserve));
             }
             ArbiterAction::Retune(pending) => {
                 seen.push(Seen::Retune(pending.channel().channel().number()));
                 return (arbiter.retune_refused(pending), seen);
             }
-            ArbiterAction::OpenGate(closed) => {
-                arbiter.gate_opened(port.issuer.open(closed));
+            ArbiterAction::OpenGate => {
+                arbiter.gate_opened();
                 seen.push(Seen::OpenGate);
             }
         }
@@ -173,17 +165,14 @@ fn failed_notices<'id>(failed: &mut FailedArbiter<'id, Caps>) -> Vec<Seen<'id, (
 
 fn alone<'id, R: ReservationMode>(
     mint: Mint<'id, ArbiterPool>,
-) -> (TestArbiter<'id, R>, LeasePlace<'id>, Port<'id>) {
-    let (gate, issuer, authority) = mint.into_pools();
-    // The pool gives the gate closed; the arbiter is built with it open.
-    let gate = issuer.open(gate);
+) -> (TestArbiter<'id, R>, LeasePlace<'id>) {
+    let authority = mint.into_pools();
     let (arbiter, place, _) = Arbiter::new(
         ArbiterPolicy::DEFAULT.checked(Duration::ZERO).unwrap(),
         channel(1),
         authority,
-        gate,
     );
-    (arbiter, place, Port { issuer })
+    (arbiter, place)
 }
 
 fn running(arbiter: &mut TestArbiter<'_, impl ReservationMode>) {
@@ -200,10 +189,10 @@ fn running(arbiter: &mut TestArbiter<'_, impl ReservationMode>) {
 
 fn beside_access_point<'id, R: ReservationMode>(
     mint: Mint<'id, ArbiterPool>,
-) -> (TestArbiter<'id, R>, LeasePlace<'id>, Port<'id>) {
-    let (mut arbiter, place, port) = alone::<R>(mint);
+) -> (TestArbiter<'id, R>, LeasePlace<'id>) {
+    let (mut arbiter, place) = alone::<R>(mint);
     running(&mut arbiter);
-    (arbiter, place, port)
+    (arbiter, place)
 }
 
 fn scan(number: u8, dwell: u32) -> ChannelRequest<Caps> {
@@ -232,14 +221,14 @@ fn place<'id>() -> LeasePlace<'id> {
 #[test]
 fn a_station_alone_leases_a_scan_channel_at_once_and_ends_it_in_place() {
     installed(|mint| {
-        let (mut arbiter, place, mut port) = alone::<NoReservation>(mint);
+        let (mut arbiter, place) = alone::<NoReservation>(mint);
         let lease = lease(arbiter.request(at(0), scan(6, 100), place));
         // The move there and the dwell; alone, the port stays.
         assert_eq!((lease.from(), lease.until()), (at(0), Some(at(102))));
         assert_eq!(lease.listen_until(), Some(at(102)));
         let id = lease.id();
         assert_eq!(
-            run(&mut arbiter, &mut port, at(0)),
+            run(&mut arbiter, at(0)),
             [
                 Seen::CloseGate(()),
                 Seen::Retune(6),
@@ -251,7 +240,7 @@ fn a_station_alone_leases_a_scan_channel_at_once_and_ends_it_in_place() {
         // Its end closes the gate, so every terminal of the lease comes
         // before it; the place comes back.
         assert_eq!(
-            run(&mut arbiter, &mut port, at(102)),
+            run(&mut arbiter, at(102)),
             [
                 Seen::CloseGate(()),
                 Seen::OpenGate,
@@ -265,17 +254,17 @@ fn a_station_alone_leases_a_scan_channel_at_once_and_ends_it_in_place() {
 #[test]
 fn beside_an_access_point_a_scan_goes_in_an_absence_with_the_air_reserved() {
     installed(|mint| {
-        let (mut arbiter, place, mut port) = beside_access_point::<AirReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<AirReservation>(mint);
         let lease = lease(arbiter.request(at(0), scan(6, 100), place));
         // 2 ms after the TBTT at 50 ms, 20 ms with its two retunes; the
         // station listens until the return's retune.
         assert_eq!((lease.from(), lease.until()), (at(52), Some(at(72))));
         assert_eq!(lease.listen_until(), Some(at(70)));
-        assert_eq!(run(&mut arbiter, &mut port, at(0)), []);
+        assert_eq!(run(&mut arbiter, at(0)), []);
         assert_eq!(arbiter.poll_deadline(), Some(at(52)));
         let id = lease.id();
         assert_eq!(
-            run(&mut arbiter, &mut port, at(52)),
+            run(&mut arbiter, at(52)),
             [
                 Seen::CloseGate(Some(at(72))),
                 Seen::Retune(6),
@@ -285,7 +274,7 @@ fn beside_an_access_point_a_scan_goes_in_an_absence_with_the_air_reserved() {
         );
         assert_eq!(arbiter.poll_deadline(), Some(at(70)));
         assert_eq!(
-            run(&mut arbiter, &mut port, at(70)),
+            run(&mut arbiter, at(70)),
             [
                 Seen::CloseGate(None),
                 Seen::Retune(1),
@@ -300,9 +289,7 @@ fn beside_an_access_point_a_scan_goes_in_an_absence_with_the_air_reserved() {
 #[test]
 fn an_explicitly_nonreserving_arbiter_can_use_a_longer_absence() {
     installed(|mint| {
-        let (gate, issuer, authority) = mint.into_pools();
-        // The pool gives the gate closed; the arbiter is built with it open.
-        let gate = issuer.open(gate);
+        let authority = mint.into_pools();
         let policy = ArbiterPolicy {
             absence: Duration::from_millis(40),
             ..ArbiterPolicy::DEFAULT
@@ -311,14 +298,12 @@ fn an_explicitly_nonreserving_arbiter_can_use_a_longer_absence() {
             policy.checked(Duration::ZERO).unwrap(),
             channel(1),
             authority,
-            gate,
         );
-        let mut port = Port { issuer };
         running(&mut arbiter);
         let lease = lease(arbiter.request(at(0), scan(6, 100), place));
         assert_eq!(lease.until(), Some(at(92)));
         assert_eq!(
-            run(&mut arbiter, &mut port, at(52)).first(),
+            run(&mut arbiter, at(52)).first(),
             Some(&Seen::CloseGate(()))
         );
         let _ = lease;
@@ -329,11 +314,11 @@ fn an_explicitly_nonreserving_arbiter_can_use_a_longer_absence() {
 fn a_released_lease_always_ends_or_is_cancelled() {
     installed(|mint| {
         // Before its start: cancelled.
-        let (mut arbiter, place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         let waiting = lease(arbiter.request(at(0), scan(6, 10), place));
         arbiter.release(waiting);
         assert_eq!(
-            run(&mut arbiter, &mut port, at(0)),
+            run(&mut arbiter, at(0)),
             [Seen::Station(StationNotice::LeaseCancelled(
                 CancelReason::Released,
                 self::place()
@@ -342,12 +327,12 @@ fn a_released_lease_always_ends_or_is_cancelled() {
 
         // While its gate closes: cancel without moving off the home channel.
         let closing = lease(arbiter.request(at(0), scan(6, 10), self::place()));
-        let Some(ArbiterAction::CloseGate { gate, .. }) = arbiter.poll_action(at(52)) else {
+        let Some(ArbiterAction::CloseGate { .. }) = arbiter.poll_action(at(52)) else {
             panic!("the fixture expects a gate-closing action");
         };
         arbiter.release(closing);
-        arbiter.gate_closed(port.issuer.close(gate));
-        let seen = run(&mut arbiter, &mut port, at(52));
+        arbiter.gate_closed();
+        let seen = run(&mut arbiter, at(52));
         assert_eq!(
             seen,
             [
@@ -362,17 +347,17 @@ fn a_released_lease_always_ends_or_is_cancelled() {
 
         // While the port retunes onto its channel.
         let moving = lease(arbiter.request(at(100), scan(6, 10), self::place()));
-        let Some(ArbiterAction::CloseGate { gate, .. }) = arbiter.poll_action(at(152)) else {
+        let Some(ArbiterAction::CloseGate { .. }) = arbiter.poll_action(at(152)) else {
             panic!("the fixture expects a gate-closing action");
         };
-        arbiter.gate_closed(port.issuer.close(gate));
+        arbiter.gate_closed();
         let Some(ArbiterAction::Retune(pending)) = arbiter.poll_action(at(152)) else {
-            panic!("the closed gate yields its retune token");
+            panic!("a gate told closed yields the retune token");
         };
         assert_eq!(pending.channel(), channel(6));
         arbiter.release(moving);
         arbiter.retuned(pending);
-        let seen = run(&mut arbiter, &mut port, at(152));
+        let seen = run(&mut arbiter, at(152));
         assert_eq!(
             seen.last(),
             Some(&Seen::Station(StationNotice::LeaseEnded(self::place())))
@@ -388,10 +373,10 @@ fn a_released_lease_always_ends_or_is_cancelled() {
             },
             self::place(),
         ));
-        run(&mut arbiter, &mut port, at(200));
+        run(&mut arbiter, at(200));
         arbiter.release(home);
         assert_eq!(
-            run(&mut arbiter, &mut port, at(200)),
+            run(&mut arbiter, at(200)),
             [
                 Seen::CloseGate(()),
                 Seen::OpenGate,
@@ -404,12 +389,12 @@ fn a_released_lease_always_ends_or_is_cancelled() {
 #[test]
 fn an_access_point_that_stops_during_an_absence_cancels_it_and_the_port_returns() {
     installed(|mint| {
-        let (mut arbiter, place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         let lease = lease(arbiter.request(at(0), scan(6, 10), place));
-        run(&mut arbiter, &mut port, at(52));
+        run(&mut arbiter, at(52));
         arbiter.access_point(at(55), AccessPointFact::Stopped);
         assert_eq!(
-            run(&mut arbiter, &mut port, at(55)),
+            run(&mut arbiter, at(55)),
             [
                 Seen::CloseGate(()),
                 Seen::Retune(1),
@@ -427,9 +412,9 @@ fn an_access_point_that_stops_during_an_absence_cancels_it_and_the_port_returns(
 #[test]
 fn a_refused_move_cancels_the_lease_and_the_port_returns() {
     installed(|mint| {
-        let (mut arbiter, place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         let lease = lease(arbiter.request(at(0), scan(6, 10), place));
-        let (outcome, mut seen) = refuse_next(arbiter, &mut port, at(52));
+        let (outcome, mut seen) = refuse_next(arbiter, at(52));
         let RetuneRefused::Return {
             mut arbiter,
             pending,
@@ -445,7 +430,7 @@ fn a_refused_move_cancels_the_lease_and_the_port_returns() {
         }
         seen.push(Seen::Retune(pending.channel().channel().number()));
         arbiter.retuned(pending);
-        seen.extend(run(&mut arbiter, &mut port, at(52)));
+        seen.extend(run(&mut arbiter, at(52)));
         assert_eq!(
             seen,
             [
@@ -467,12 +452,12 @@ fn a_refused_move_cancels_the_lease_and_the_port_returns() {
 #[test]
 fn refusal_returns_the_home_retune_without_taking_another_gate_action() {
     installed(|mint| {
-        let (mut arbiter, place, port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         let _lease = lease(arbiter.request(at(0), scan(6, 10), place));
-        let Some(ArbiterAction::CloseGate { gate, .. }) = arbiter.poll_action(at(52)) else {
+        let Some(ArbiterAction::CloseGate { .. }) = arbiter.poll_action(at(52)) else {
             panic!("close the lease gate");
         };
-        arbiter.gate_closed(port.issuer.close(gate));
+        arbiter.gate_closed();
         let Some(ArbiterAction::Retune(outbound)) = arbiter.poll_action(at(52)) else {
             panic!("outbound retune");
         };
@@ -498,10 +483,10 @@ fn refusal_returns_the_home_retune_without_taking_another_gate_action() {
             "a pending return cannot issue another retune or open"
         );
         arbiter.retuned(returning);
-        let Some(ArbiterAction::OpenGate(closed)) = arbiter.poll_action(at(52)) else {
+        let Some(ArbiterAction::OpenGate) = arbiter.poll_action(at(52)) else {
             panic!("return the same gate place");
         };
-        arbiter.gate_opened(port.issuer.open(closed));
+        arbiter.gate_opened();
         assert_eq!(arbiter.channel(), Some(channel(1)));
         assert!(arbiter.poll_action(at(52)).is_none());
     });
@@ -510,7 +495,7 @@ fn refusal_returns_the_home_retune_without_taking_another_gate_action() {
 #[test]
 fn notices_without_a_phase_cannot_take_the_open_gate() {
     installed(|mint| {
-        let (mut arbiter, place, _port) = alone::<NoReservation>(mint);
+        let (mut arbiter, place) = alone::<NoReservation>(mint);
         let _lease = lease(arbiter.request(at(0), scan(6, 10), place));
         while arbiter.poll_notice(at(0)).is_some() {}
         assert!(matches!(
@@ -523,10 +508,10 @@ fn notices_without_a_phase_cannot_take_the_open_gate() {
 #[test]
 fn a_failed_return_or_a_poisoned_port_stops_the_station_and_the_access_point() {
     installed(|mint| {
-        let (mut arbiter, place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         let returning = lease(arbiter.request(at(0), scan(6, 10), place));
-        run(&mut arbiter, &mut port, at(52));
-        let (outcome, mut seen) = refuse_next(arbiter, &mut port, at(64));
+        run(&mut arbiter, at(52));
+        let (outcome, mut seen) = refuse_next(arbiter, at(64));
         let RetuneRefused::Failed(mut failed) = outcome else {
             panic!("return must fail")
         };
@@ -543,7 +528,7 @@ fn a_failed_return_or_a_poisoned_port_stops_the_station_and_the_access_point() {
         let _ = returning;
     });
     installed(|mint| {
-        let (mut arbiter, place, _port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         let poisoned = lease(arbiter.request(at(0), scan(6, 10), place));
         let mut failed = failed(arbiter);
         let seen = failed_notices(&mut failed);
@@ -559,15 +544,15 @@ fn a_failed_return_or_a_poisoned_port_stops_the_station_and_the_access_point() {
 #[test]
 fn a_gate_that_closes_too_late_for_two_retunes_and_the_shortest_listening_cancels_the_lease() {
     installed(|mint| {
-        let (mut arbiter, place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         let lease = lease(arbiter.request(at(0), scan(6, 10), place));
-        let Some(ArbiterAction::CloseGate { gate, .. }) = arbiter.poll_action(at(52)) else {
+        let Some(ArbiterAction::CloseGate { .. }) = arbiter.poll_action(at(52)) else {
             panic!("the fixture expects a gate-closing action");
         };
         // The attempts in flight end at 58 ms: 58 + 2 + 2 + 5 > 66.
-        arbiter.gate_closed(port.issuer.close(gate));
+        arbiter.gate_closed();
         assert_eq!(
-            run(&mut arbiter, &mut port, at(58)),
+            run(&mut arbiter, at(58)),
             [
                 Seen::Station(StationNotice::LeaseCancelled(
                     CancelReason::Late,
@@ -583,7 +568,7 @@ fn a_gate_that_closes_too_late_for_two_retunes_and_the_shortest_listening_cancel
 #[test]
 fn an_upstream_switch_moves_the_port_with_the_access_points_announcement() {
     installed(|mint| {
-        let (mut arbiter, _place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, _place) = beside_access_point::<NoReservation>(mint);
         arbiter.upstream(at(0), UpstreamFact::Connected(channel(1)));
         // The upstream moves to channel 6 at 260 ms: the access point
         // announces it in its beacons before, and the port moves then.
@@ -596,7 +581,7 @@ fn an_upstream_switch_moves_the_port_with_the_access_points_announcement() {
             },
         );
         assert_eq!(
-            run(&mut arbiter, &mut port, at(10)),
+            run(&mut arbiter, at(10)),
             [Seen::AccessPoint(AccessPointCommand::AnnounceSwitch {
                 target: channel(6),
                 mode: SwitchMode::Continue,
@@ -606,7 +591,7 @@ fn an_upstream_switch_moves_the_port_with_the_access_points_announcement() {
         // The access point's switch is due at its TBTT.
         arbiter.access_point(at(250), AccessPointFact::SwitchDue(channel(6)));
         assert_eq!(
-            run(&mut arbiter, &mut port, at(250)),
+            run(&mut arbiter, at(250)),
             [
                 Seen::CloseGate(()),
                 Seen::Retune(6),
@@ -620,7 +605,7 @@ fn an_upstream_switch_moves_the_port_with_the_access_points_announcement() {
 #[test]
 fn a_lost_upstream_is_searched_for_in_absences_and_its_loss_stops_the_access_point() {
     installed(|mint| {
-        let (mut arbiter, place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         arbiter.upstream(at(0), UpstreamFact::Connected(channel(1)));
         arbiter.upstream(at(10), UpstreamFact::Lost);
         let search = |number| ChannelRequest {
@@ -631,8 +616,8 @@ fn a_lost_upstream_is_searched_for_in_absences_and_its_loss_stops_the_access_poi
         };
         let first = lease(arbiter.request(at(10), search(6), place));
         assert_eq!(first.from(), at(52));
-        run(&mut arbiter, &mut port, at(52));
-        let seen = run(&mut arbiter, &mut port, at(64));
+        run(&mut arbiter, at(52));
+        let seen = run(&mut arbiter, at(64));
         let Some(Seen::Station(StationNotice::LeaseEnded(place))) = seen.into_iter().last() else {
             panic!("the absence ends");
         };
@@ -641,10 +626,10 @@ fn a_lost_upstream_is_searched_for_in_absences_and_its_loss_stops_the_access_poi
         let second = lease(arbiter.request(at(64), search(11), place));
         assert_eq!(second.from(), at(152));
         arbiter.release(second);
-        run(&mut arbiter, &mut port, at(64));
+        run(&mut arbiter, at(64));
         // Past the loss policy's 30 s the access point stops, and the
         // station scans alone.
-        let seen = run(&mut arbiter, &mut port, at(30_010));
+        let seen = run(&mut arbiter, at(30_010));
         assert!(seen.contains(&Seen::AccessPoint(AccessPointCommand::Stop)));
     });
 }
@@ -652,7 +637,7 @@ fn a_lost_upstream_is_searched_for_in_absences_and_its_loss_stops_the_access_poi
 #[test]
 fn a_failed_upstream_join_resumes_the_original_loss_deadline() {
     installed(|mint| {
-        let (mut arbiter, _place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, _place) = beside_access_point::<NoReservation>(mint);
         arbiter.upstream(at(0), UpstreamFact::Connected(channel(1)));
         arbiter.upstream(at(10), UpstreamFact::Lost);
         assert_eq!(arbiter.poll_deadline(), Some(at(30_010)));
@@ -664,18 +649,18 @@ fn a_failed_upstream_join_resumes_the_original_loss_deadline() {
         arbiter.upstream(at(40_000), UpstreamFact::JoinFailed);
         assert_eq!(arbiter.poll_deadline(), Some(at(30_010)));
         assert_eq!(
-            run(&mut arbiter, &mut port, at(40_000)),
+            run(&mut arbiter, at(40_000)),
             [Seen::AccessPoint(AccessPointCommand::Stop)]
         );
         assert_eq!(arbiter.poll_deadline(), None);
-        assert!(run(&mut arbiter, &mut port, at(40_000)).is_empty());
+        assert!(run(&mut arbiter, at(40_000)).is_empty());
     });
 }
 
 #[test]
 fn a_failed_upstream_join_does_not_restart_dense_search() {
     installed(|mint| {
-        let (mut arbiter, place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         arbiter.policy.search.dense_period = Duration::from_millis(200);
         arbiter.upstream(at(0), UpstreamFact::Connected(channel(1)));
         arbiter.upstream(at(10), UpstreamFact::Lost);
@@ -689,15 +674,15 @@ fn a_failed_upstream_join_does_not_restart_dense_search() {
         };
         let first = lease(arbiter.request(at(410), search(6), place));
         assert_eq!(first.from(), at(452));
-        run(&mut arbiter, &mut port, at(452));
-        let seen = run(&mut arbiter, &mut port, at(464));
+        run(&mut arbiter, at(452));
+        let seen = run(&mut arbiter, at(464));
         let Some(Seen::Station(StationNotice::LeaseEnded(place))) = seen.into_iter().last() else {
             panic!("the search absence returns its place");
         };
         let second = lease(arbiter.request(at(464), search(11), place));
         assert_eq!(second.from(), at(1452));
         arbiter.release(second);
-        run(&mut arbiter, &mut port, at(464));
+        run(&mut arbiter, at(464));
     });
 }
 
@@ -711,7 +696,7 @@ fn connect(number: u8) -> ChannelRequest<Caps> {
 #[test]
 fn a_join_away_from_the_access_point_starts_with_its_announced_move_and_it_stays_there() {
     installed(|mint| {
-        let (mut arbiter, place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         let lease = lease(arbiter.request(at(0), connect(6), place));
         // Five beacons announce the move; the switch is due at the TBTT after
         // the last of them.
@@ -719,7 +704,7 @@ fn a_join_away_from_the_access_point_starts_with_its_announced_move_and_it_stays
         assert_eq!(lease.until(), None);
         let id = lease.id();
         assert_eq!(
-            run(&mut arbiter, &mut port, at(0)),
+            run(&mut arbiter, at(0)),
             [Seen::AccessPoint(AccessPointCommand::AnnounceSwitch {
                 target: channel(6),
                 mode: SwitchMode::Continue,
@@ -727,11 +712,11 @@ fn a_join_away_from_the_access_point_starts_with_its_announced_move_and_it_stays
             })]
         );
         // Nothing moves before the access point's switch.
-        assert_eq!(run(&mut arbiter, &mut port, at(549)), []);
+        assert_eq!(run(&mut arbiter, at(549)), []);
         assert_eq!(arbiter.channel(), Some(channel(1)));
         arbiter.access_point(at(550), AccessPointFact::SwitchDue(channel(6)));
         assert_eq!(
-            run(&mut arbiter, &mut port, at(550)),
+            run(&mut arbiter, at(550)),
             [
                 Seen::CloseGate(()),
                 Seen::Retune(6),
@@ -743,7 +728,7 @@ fn a_join_away_from_the_access_point_starts_with_its_announced_move_and_it_stays
         // point stays on the channel it announced.
         arbiter.release(lease);
         assert_eq!(
-            run(&mut arbiter, &mut port, at(600)),
+            run(&mut arbiter, at(600)),
             [
                 Seen::CloseGate(()),
                 Seen::OpenGate,
@@ -757,13 +742,13 @@ fn a_join_away_from_the_access_point_starts_with_its_announced_move_and_it_stays
 #[test]
 fn a_second_join_elsewhere_within_the_follow_interval_is_refused_and_the_access_point_stays() {
     installed(|mint| {
-        let (mut arbiter, place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         let lease = lease(arbiter.request(at(0), connect(6), place));
-        run(&mut arbiter, &mut port, at(0));
+        run(&mut arbiter, at(0));
         arbiter.access_point(at(550), AccessPointFact::SwitchDue(channel(6)));
-        run(&mut arbiter, &mut port, at(550));
+        run(&mut arbiter, at(550));
         arbiter.release(lease);
-        let place = match run(&mut arbiter, &mut port, at(600)).pop() {
+        let place = match run(&mut arbiter, at(600)).pop() {
             Some(Seen::Station(StationNotice::LeaseEnded(place))) => place,
             seen => panic!("{seen:?}"),
         };
@@ -776,12 +761,12 @@ fn a_second_join_elsewhere_within_the_follow_interval_is_refused_and_the_access_
             }
             answer => panic!("{answer:?}"),
         };
-        assert_eq!(run(&mut arbiter, &mut port, at(1_000)), []);
+        assert_eq!(run(&mut arbiter, at(1_000)), []);
         assert_eq!(arbiter.channel(), Some(channel(6)));
         // After it, the access point follows again.
         let _ = lease_after(&mut arbiter, place);
         assert!(matches!(
-            run(&mut arbiter, &mut port, at(60_000)).as_slice(),
+            run(&mut arbiter, at(60_000)).as_slice(),
             [Seen::AccessPoint(AccessPointCommand::AnnounceSwitch {
                 count: 5,
                 ..
@@ -796,18 +781,14 @@ fn an_unrepresentable_follow_holdoff_refuses_without_a_move_or_lost_place() {
         let mut policy = ArbiterPolicy::DEFAULT;
         policy.follow.min_follow_interval = Duration::from_micros(u64::MAX);
         policy.follow.max_follow_interval = Duration::from_micros(u64::MAX);
-        let (gate, issuer, authority) = mint.into_pools();
-        // The pool gives the gate closed; the arbiter is built with it open.
-        let gate = issuer.open(gate);
+        let authority = mint.into_pools();
         let (mut arbiter, place, _) = Arbiter::<Caps, NoReservation>::new(
             policy.checked(Duration::ZERO).unwrap(),
             channel(1),
             authority,
-            gate,
         );
-        let mut port = Port { issuer };
         running(&mut arbiter);
-        let mut place = failed_follow(&mut arbiter, &mut port, place, 6, at(1), at(550));
+        let mut place = failed_follow(&mut arbiter, place, 6, at(1), at(550));
         let last_follow = arbiter.coordinator.last_follow_for_test();
         let next_id = arbiter.next_id;
         for now in [at(1_000), at(2_000)] {
@@ -815,7 +796,7 @@ fn an_unrepresentable_follow_holdoff_refuses_without_a_move_or_lost_place() {
                 Answer::Refused(Refusal::ScheduleExhausted, place) => place,
                 answer => panic!("holdoff overflow must not authorize a move: {answer:?}"),
             };
-            assert!(run(&mut arbiter, &mut port, now).is_empty());
+            assert!(run(&mut arbiter, now).is_empty());
             assert!(arbiter.primary.is_none());
             assert_eq!(arbiter.channel(), Some(channel(6)));
             assert_eq!(arbiter.coordinator.last_follow_for_test(), last_follow);
@@ -823,7 +804,7 @@ fn an_unrepresentable_follow_holdoff_refuses_without_a_move_or_lost_place() {
         }
         // The same returned admission place still permits a local join.
         let local = lease(arbiter.request(at(3_000), connect(6), place));
-        let started = run(&mut arbiter, &mut port, at(3_000));
+        let started = run(&mut arbiter, at(3_000));
         assert_eq!(
             started
                 .iter()
@@ -840,7 +821,7 @@ fn an_unrepresentable_follow_holdoff_refuses_without_a_move_or_lost_place() {
         );
         arbiter.release(local);
         assert!(matches!(
-            run(&mut arbiter, &mut port, at(3_000)).last(),
+            run(&mut arbiter, at(3_000)).last(),
             Some(Seen::Station(StationNotice::LeaseEnded(_)))
         ));
     });
@@ -851,18 +832,17 @@ fn an_unrepresentable_follow_holdoff_refuses_without_a_move_or_lost_place() {
 /// back.
 fn failed_follow<'id>(
     arbiter: &mut TestArbiter<'id>,
-    port: &mut Port<'id>,
     place: LeasePlace<'id>,
     number: u8,
     now: Instant,
     due: Instant,
 ) -> LeasePlace<'id> {
     let lease = lease(arbiter.request(now, connect(number), place));
-    run(arbiter, port, now);
+    run(arbiter, now);
     arbiter.access_point(due, AccessPointFact::SwitchDue(channel(number)));
-    run(arbiter, port, due);
+    run(arbiter, due);
     arbiter.release(lease);
-    match run(arbiter, port, due).pop() {
+    match run(arbiter, due).pop() {
         Some(Seen::Station(StationNotice::LeaseEnded(place))) => place,
         seen => panic!("{seen:?}"),
     }
@@ -878,12 +858,12 @@ fn retry_at<'id>(answer: Answer<'id, Caps>) -> (Instant, LeasePlace<'id>) {
 #[test]
 fn the_follow_interval_doubles_after_each_failed_join_and_resets_once_connected() {
     installed(|mint| {
-        let (mut arbiter, place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         // Announced at 0: the next within 30 s; failed, so 60 s from the next.
-        let place = failed_follow(&mut arbiter, &mut port, place, 6, at(0), at(550));
+        let place = failed_follow(&mut arbiter, place, 6, at(0), at(550));
         let (retry, place) = retry_at(arbiter.request(at(1_000), connect(11), place));
         assert_eq!(retry, at(60_000));
-        let place = failed_follow(&mut arbiter, &mut port, place, 11, at(60_000), at(60_600));
+        let place = failed_follow(&mut arbiter, place, 11, at(60_000), at(60_600));
         let (retry, place) = retry_at(arbiter.request(at(61_000), connect(1), place));
         assert_eq!(retry, at(180_000));
         // The doubling stops at 480 s.
@@ -891,14 +871,7 @@ fn the_follow_interval_doubles_after_each_failed_join_and_resets_once_connected(
         let mut place = place;
         let mut number = 1;
         for _ in 0..4 {
-            place = failed_follow(
-                &mut arbiter,
-                &mut port,
-                place,
-                number,
-                at(now),
-                at(now + 600),
-            );
+            place = failed_follow(&mut arbiter, place, number, at(now), at(now + 600));
             let (retry, back) =
                 retry_at(arbiter.request(at(now + 1_000), connect(number ^ 7), place));
             place = back;
@@ -908,12 +881,12 @@ fn the_follow_interval_doubles_after_each_failed_join_and_resets_once_connected(
         assert_eq!(now - 180_000 - 240_000 - 480_000 * 2, 480_000);
         // Connected: back to 30 s.
         let lease = lease(arbiter.request(at(now), connect(number), place));
-        run(&mut arbiter, &mut port, at(now));
+        run(&mut arbiter, at(now));
         arbiter.access_point(at(now + 600), AccessPointFact::SwitchDue(channel(number)));
-        run(&mut arbiter, &mut port, at(now + 600));
+        run(&mut arbiter, at(now + 600));
         arbiter.upstream(at(now + 700), UpstreamFact::Connected(channel(number)));
         arbiter.release(lease);
-        let place = match run(&mut arbiter, &mut port, at(now + 800)).pop() {
+        let place = match run(&mut arbiter, at(now + 800)).pop() {
             Some(Seen::Station(StationNotice::LeaseEnded(place))) => place,
             seen => panic!("{seen:?}"),
         };
@@ -925,12 +898,12 @@ fn the_follow_interval_doubles_after_each_failed_join_and_resets_once_connected(
 #[test]
 fn a_lease_names_the_running_access_points_channel() {
     installed(|mint| {
-        let (mut arbiter, place, _port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         let lease = lease(arbiter.request(at(0), scan(6, 10), place));
         assert_eq!(lease.access_point(), Some(channel(1)));
     });
     installed(|mint| {
-        let (mut alone, place, _port) = alone::<NoReservation>(mint);
+        let (mut alone, place) = alone::<NoReservation>(mint);
         assert_eq!(lease_of(&mut alone, place).access_point(), None);
     });
 }
@@ -946,7 +919,7 @@ fn lease_after<'id>(arbiter: &mut TestArbiter<'id>, place: LeasePlace<'id>) -> L
 #[test]
 fn a_join_where_the_access_point_may_not_follow_stops_it_by_the_default_policy() {
     installed(|mint| {
-        let (mut arbiter, place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         let five = SupportedChannel::new(
             oer_protocols_radio_regulatory::TEST_DOMAIN
                 .permit(
@@ -967,7 +940,7 @@ fn a_join_where_the_access_point_may_not_follow_stops_it_by_the_default_policy()
         ));
         // The access point stops; the station joins alone, at once.
         assert_eq!(
-            run(&mut arbiter, &mut port, at(0)),
+            run(&mut arbiter, at(0)),
             [
                 Seen::AccessPoint(AccessPointCommand::Stop),
                 Seen::CloseGate(()),
@@ -983,33 +956,19 @@ fn a_join_where_the_access_point_may_not_follow_stops_it_by_the_default_policy()
 /// primary lease running.
 fn connected<'id>(
     mint: Mint<'id, ArbiterPool>,
-) -> (
-    TestArbiter<'id>,
-    Lease<'id, Caps>,
-    AbsencePlace<'id>,
-    Port<'id>,
-) {
+) -> (TestArbiter<'id>, Lease<'id, Caps>, AbsencePlace<'id>) {
     connected_with_policy(mint, ArbiterPolicy::DEFAULT)
 }
 
 fn connected_with_policy<'id>(
     mint: Mint<'id, ArbiterPool>,
     policy: ArbiterPolicy,
-) -> (
-    TestArbiter<'id>,
-    Lease<'id, Caps>,
-    AbsencePlace<'id>,
-    Port<'id>,
-) {
-    let (gate, issuer, authority) = mint.into_pools();
-    // The pool gives the gate closed; the arbiter is built with it open.
-    let gate = issuer.open(gate);
-    let mut port = Port { issuer };
+) -> (TestArbiter<'id>, Lease<'id, Caps>, AbsencePlace<'id>) {
+    let authority = mint.into_pools();
     let (mut arbiter, place, absence) = Arbiter::new(
         policy.checked(Duration::ZERO).unwrap(),
         channel(1),
         authority,
-        gate,
     );
     running(&mut arbiter);
     let home = lease(arbiter.request(
@@ -1022,10 +981,10 @@ fn connected_with_policy<'id>(
     ));
     let id = home.id();
     assert_eq!(
-        run(&mut arbiter, &mut port, at(0)).last(),
+        run(&mut arbiter, at(0)).last(),
         Some(&Seen::Station(StationNotice::LeaseStarted(id)))
     );
-    (arbiter, home, absence, port)
+    (arbiter, home, absence)
 }
 
 fn absence<'id>(answer: AbsenceAnswer<'id, Caps>) -> Lease<'id, Caps> {
@@ -1044,14 +1003,14 @@ fn absence_place<'id>() -> AbsencePlace<'id> {
 #[test]
 fn a_connected_stations_absence_waits_for_its_readiness_and_returns_home() {
     installed(|mint| {
-        let (mut arbiter, home, place, mut port) = connected(mint);
+        let (mut arbiter, home, place) = connected(mint);
         // At 45 ms the preparation window ends at 55 ms, past the slot at
         // 52 ms: the absence follows the next TBTT.
         let late = absence(arbiter.request_absence(at(45), scan(6, 10), &home, place));
         assert_eq!(late.from(), at(152));
         // The station never said it was ready: cancelled at its start.
         assert_eq!(
-            run(&mut arbiter, &mut port, at(152)),
+            run(&mut arbiter, at(152)),
             [Seen::Station(StationNotice::AbsenceCancelled(
                 CancelReason::NotReady,
                 absence_place()
@@ -1062,7 +1021,7 @@ fn a_connected_stations_absence_waits_for_its_readiness_and_returns_home() {
         assert_eq!(ready.from(), at(252));
         arbiter.ready(ready.id());
         assert_eq!(
-            run(&mut arbiter, &mut port, at(252)),
+            run(&mut arbiter, at(252)),
             [
                 Seen::CloseGate(()),
                 Seen::Retune(6),
@@ -1071,7 +1030,7 @@ fn a_connected_stations_absence_waits_for_its_readiness_and_returns_home() {
             ]
         );
         assert_eq!(
-            run(&mut arbiter, &mut port, at(264)),
+            run(&mut arbiter, at(264)),
             [
                 Seen::CloseGate(()),
                 Seen::Retune(1),
@@ -1086,14 +1045,11 @@ fn a_connected_stations_absence_waits_for_its_readiness_and_returns_home() {
 #[test]
 fn an_absence_needs_the_running_primary_lease() {
     installed(|mint| {
-        let (gate, _issuer, authority) = mint.into_pools();
-        // The pool gives the gate closed; the arbiter is built with it open.
-        let gate = _issuer.open(gate);
+        let authority = mint.into_pools();
         let (mut arbiter, place, absence) = Arbiter::<Caps>::new(
             ArbiterPolicy::DEFAULT.checked(Duration::ZERO).unwrap(),
             channel(1),
             authority,
-            gate,
         );
         let waiting = lease(arbiter.request(
             at(0),
@@ -1115,12 +1071,12 @@ fn an_absence_needs_the_running_primary_lease() {
 #[test]
 fn a_release_of_the_primary_lease_during_an_absence_ends_the_absence_first() {
     installed(|mint| {
-        let (mut arbiter, home, place, mut port) = connected(mint);
+        let (mut arbiter, home, place) = connected(mint);
         let away = absence(arbiter.request_absence(at(0), scan(6, 10), &home, place));
         arbiter.ready(away.id());
-        run(&mut arbiter, &mut port, at(52));
+        run(&mut arbiter, at(52));
         arbiter.release(home);
-        let seen = run(&mut arbiter, &mut port, at(55));
+        let seen = run(&mut arbiter, at(55));
         let ends: Vec<_> = seen
             .into_iter()
             .filter(|seen| matches!(seen, Seen::Station(_)))
@@ -1142,11 +1098,11 @@ fn a_release_of_the_primary_lease_during_an_absence_ends_the_absence_first() {
 #[test]
 fn a_switch_during_an_absence_cancels_it_and_replaces_the_primary_lease() {
     installed(|mint| {
-        let (mut arbiter, home, place, mut port) = connected(mint);
+        let (mut arbiter, home, place) = connected(mint);
         arbiter.upstream(at(0), UpstreamFact::Connected(channel(1)));
         let away = absence(arbiter.request_absence(at(0), scan(6, 10), &home, place));
         arbiter.ready(away.id());
-        run(&mut arbiter, &mut port, at(52));
+        run(&mut arbiter, at(52));
         // The upstream moves to channel 11, during the absence.
         arbiter.upstream(
             at(53),
@@ -1158,7 +1114,7 @@ fn a_switch_during_an_absence_cancels_it_and_replaces_the_primary_lease() {
         );
         // The access point announces the switch; it is due at 55 ms.
         arbiter.access_point(at(55), AccessPointFact::SwitchDue(channel(11)));
-        let seen = run(&mut arbiter, &mut port, at(55));
+        let seen = run(&mut arbiter, at(55));
         let notices: Vec<_> = seen
             .into_iter()
             .filter(|seen| matches!(seen, Seen::Station(_)))
@@ -1180,7 +1136,7 @@ fn a_switch_during_an_absence_cancels_it_and_replaces_the_primary_lease() {
         // The old name is gone: a release of the new lease ends it.
         arbiter.release(home);
         assert!(
-            run(&mut arbiter, &mut port, at(56))
+            run(&mut arbiter, at(56))
                 .into_iter()
                 .any(|seen| matches!(seen, Seen::Station(StationNotice::LeaseEnded(..))))
         );
@@ -1191,7 +1147,7 @@ fn a_switch_during_an_absence_cancels_it_and_replaces_the_primary_lease() {
 #[test]
 fn an_exchange_without_a_move_gives_the_same_lease_back() {
     installed(|mint| {
-        let (mut arbiter, home, _, _) = connected(mint);
+        let (mut arbiter, home, _) = connected(mint);
         let id = home.id();
         let home = arbiter.exchange(home).unwrap_err();
         assert_eq!(home.id(), id);
@@ -1202,9 +1158,9 @@ fn an_exchange_without_a_move_gives_the_same_lease_back() {
 #[test]
 fn returning_the_unique_place_proves_the_lease_ended_and_admits_the_next_lease() {
     installed(|mint| {
-        let (mut arbiter, home, _, mut port) = connected(mint);
+        let (mut arbiter, home, _) = connected(mint);
         arbiter.release(home);
-        let place = run(&mut arbiter, &mut port, at(56))
+        let place = run(&mut arbiter, at(56))
             .into_iter()
             .find_map(|event| match event {
                 Seen::Station(StationNotice::LeaseEnded(place)) => Some(place),
@@ -1226,16 +1182,12 @@ fn returning_the_unique_place_proves_the_lease_ended_and_admits_the_next_lease()
 #[test]
 fn an_absence_reserves_one_publication_for_each_gate_and_the_return_starts_early() {
     installed(|mint| {
-        let (gate, issuer, authority) = mint.into_pools();
-        // The pool gives the gate closed; the arbiter is built with it open.
-        let gate = issuer.open(gate);
-        let mut port = Port { issuer };
+        let authority = mint.into_pools();
         let publication = Duration::from_millis(3);
         let (mut arbiter, place, absence_place) = Arbiter::<Caps>::new(
             ArbiterPolicy::DEFAULT.checked(publication).unwrap(),
             channel(1),
             authority,
-            gate,
         );
         running(&mut arbiter);
         let home = lease(arbiter.request(
@@ -1246,7 +1198,7 @@ fn an_absence_reserves_one_publication_for_each_gate_and_the_return_starts_early
             },
             place,
         ));
-        run(&mut arbiter, &mut port, at(0));
+        run(&mut arbiter, at(0));
         let away = absence(arbiter.request_absence(at(0), scan(6, 5), &home, absence_place));
         // 5 ms listening and two moves, each with 3 ms publication + 2 ms retune.
         assert_eq!(
@@ -1265,7 +1217,7 @@ fn an_absence_reserves_one_publication_for_each_gate_and_the_return_starts_early
 #[test]
 fn a_gate_wait_has_no_expired_deadline() {
     installed(|mint| {
-        let (mut arbiter, _, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, _) = beside_access_point::<NoReservation>(mint);
         arbiter.upstream(at(0), UpstreamFact::Connected(channel(1)));
         arbiter.upstream(
             at(10),
@@ -1275,9 +1227,9 @@ fn a_gate_wait_has_no_expired_deadline() {
                 at: at(260),
             },
         );
-        drop(run(&mut arbiter, &mut port, at(10)));
+        drop(run(&mut arbiter, at(10)));
         arbiter.access_point(at(250), AccessPointFact::SwitchDue(channel(6)));
-        let Some(ArbiterAction::CloseGate { gate, .. }) = arbiter.poll_action(at(250)) else {
+        let Some(ArbiterAction::CloseGate { .. }) = arbiter.poll_action(at(250)) else {
             panic!()
         };
         assert!(arbiter.poll_action(at(250)).is_none());
@@ -1287,7 +1239,6 @@ fn a_gate_wait_has_no_expired_deadline() {
                 .is_none_or(|deadline| deadline > at(250)),
             "expired timer would spin while gate is closing"
         );
-        let _ = gate;
     });
 }
 
@@ -1295,12 +1246,12 @@ fn a_gate_wait_has_no_expired_deadline() {
 fn a_move_keeps_the_next_coordinator_retune_until_its_gate_opens() {
     for after_retune in [false, true] {
         installed(|mint| {
-            let (mut arbiter, _, mut port) = beside_access_point::<NoReservation>(mint);
+            let (mut arbiter, _) = beside_access_point::<NoReservation>(mint);
             arbiter.access_point(at(50), AccessPointFact::SwitchDue(channel(6)));
-            let Some(ArbiterAction::CloseGate { gate, .. }) = arbiter.poll_action(at(50)) else {
+            let Some(ArbiterAction::CloseGate { .. }) = arbiter.poll_action(at(50)) else {
                 panic!("the first move closes its gate");
             };
-            arbiter.gate_closed(port.issuer.close(gate));
+            arbiter.gate_closed();
             let Some(ArbiterAction::Retune(pending)) = arbiter.poll_action(at(50)) else {
                 panic!("the first move is admitted");
             };
@@ -1311,7 +1262,7 @@ fn a_move_keeps_the_next_coordinator_retune_until_its_gate_opens() {
                 arbiter.access_point(at(51), AccessPointFact::SwitchDue(channel(11)));
                 arbiter.retuned(pending);
             }
-            let events = run(&mut arbiter, &mut port, at(52));
+            let events = run(&mut arbiter, at(52));
             assert!(events.contains(&Seen::Retune(11)), "{events:?}");
             assert!(events.contains(&Seen::Station(StationNotice::Moved(channel(6)))));
             assert!(events.contains(&Seen::Station(StationNotice::Moved(channel(11)))));
@@ -1325,9 +1276,9 @@ fn a_move_keeps_the_next_coordinator_retune_until_its_gate_opens() {
 #[test]
 fn an_old_channel_tbtt_during_a_move_does_not_change_the_return_channel() {
     installed(|mint| {
-        let (mut arbiter, home, place, mut port) = connected(mint);
+        let (mut arbiter, home, place) = connected(mint);
         arbiter.access_point(at(50), AccessPointFact::SwitchDue(channel(6)));
-        let Some(ArbiterAction::CloseGate { gate, .. }) = arbiter.poll_action(at(50)) else {
+        let Some(ArbiterAction::CloseGate { .. }) = arbiter.poll_action(at(50)) else {
             panic!("the move closes its gate");
         };
         arbiter.access_point(
@@ -1341,14 +1292,14 @@ fn an_old_channel_tbtt_during_a_move_does_not_change_the_return_channel() {
                 .unwrap(),
             },
         );
-        arbiter.gate_closed(port.issuer.close(gate));
-        run(&mut arbiter, &mut port, at(52));
+        arbiter.gate_closed();
+        run(&mut arbiter, at(52));
         assert_eq!(arbiter.home, channel(6));
         let home = arbiter.exchange(home).unwrap();
         let away = absence(arbiter.request_absence(at(53), scan(11, 5), &home, place));
         arbiter.ready(away.id());
-        run(&mut arbiter, &mut port, away.from());
-        run(&mut arbiter, &mut port, away.until().unwrap());
+        run(&mut arbiter, away.from());
+        run(&mut arbiter, away.until().unwrap());
         assert_eq!(arbiter.channel(), Some(channel(6)));
     });
 }
@@ -1356,7 +1307,7 @@ fn an_old_channel_tbtt_during_a_move_does_not_change_the_return_channel() {
 #[test]
 fn a_due_move_cancels_a_waiting_absence_before_closing_its_gate() {
     installed(|mint| {
-        let (mut arbiter, home, place, mut port) = connected(mint);
+        let (mut arbiter, home, place) = connected(mint);
         arbiter.upstream(at(0), UpstreamFact::Connected(channel(1)));
         arbiter.upstream(
             at(10),
@@ -1366,12 +1317,12 @@ fn a_due_move_cancels_a_waiting_absence_before_closing_its_gate() {
                 at: at(260),
             },
         );
-        run(&mut arbiter, &mut port, at(10));
+        run(&mut arbiter, at(10));
         let away = absence(arbiter.request_absence(at(240), scan(6, 5), &home, place));
         assert_eq!(away.from(), at(252));
         arbiter.ready(away.id());
         arbiter.access_point(at(250), AccessPointFact::SwitchDue(channel(11)));
-        let events = run(&mut arbiter, &mut port, at(250));
+        let events = run(&mut arbiter, at(250));
         assert_eq!(
             events,
             [
@@ -1386,17 +1337,17 @@ fn a_due_move_cancels_a_waiting_absence_before_closing_its_gate() {
             ]
         );
         assert_eq!(arbiter.poll_deadline(), None);
-        assert!(run(&mut arbiter, &mut port, away.from()).is_empty());
+        assert!(run(&mut arbiter, away.from()).is_empty());
     });
 }
 
 #[test]
 fn loss_deadline_waits_for_the_gate_terminal_then_expires_once() {
     installed(|mint| {
-        let (mut arbiter, place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         arbiter.upstream(at(0), UpstreamFact::Connected(channel(1)));
         let _lease = lease(arbiter.request(at(0), scan(6, 5), place));
-        let Some(ArbiterAction::CloseGate { gate, .. }) = arbiter.poll_action(at(52)) else {
+        let Some(ArbiterAction::CloseGate { .. }) = arbiter.poll_action(at(52)) else {
             panic!("the scan must close the gate");
         };
         arbiter.upstream(at(53), UpstreamFact::Lost);
@@ -1407,8 +1358,8 @@ fn loss_deadline_waits_for_the_gate_terminal_then_expires_once() {
             None,
             "only the gate terminal can progress"
         );
-        arbiter.gate_closed(port.issuer.close(gate));
-        let events = run(&mut arbiter, &mut port, due);
+        arbiter.gate_closed();
+        let events = run(&mut arbiter, due);
         assert_eq!(
             events
                 .iter()
@@ -1417,25 +1368,25 @@ fn loss_deadline_waits_for_the_gate_terminal_then_expires_once() {
             1
         );
         assert_eq!(arbiter.poll_deadline(), None);
-        assert!(run(&mut arbiter, &mut port, due).is_empty());
+        assert!(run(&mut arbiter, due).is_empty());
     });
 }
 
 #[test]
 fn a_retuned_absence_does_not_charge_its_outbound_move_twice() {
     installed(|mint| {
-        let (mut arbiter, place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         let lease = lease(arbiter.request(at(0), scan(6, 100), place));
         assert_eq!(lease.until(), Some(at(72)));
-        let Some(ArbiterAction::CloseGate { gate, .. }) = arbiter.poll_action(at(52)) else {
+        let Some(ArbiterAction::CloseGate { .. }) = arbiter.poll_action(at(52)) else {
             panic!("close");
         };
-        arbiter.gate_closed(port.issuer.close(gate));
+        arbiter.gate_closed();
         let Some(ArbiterAction::Retune(pending)) = arbiter.poll_action(at(52)) else {
             panic!("retune");
         };
         arbiter.retuned(pending);
-        let events = run(&mut arbiter, &mut port, at(69));
+        let events = run(&mut arbiter, at(69));
         assert_eq!(
             events,
             [
@@ -1444,7 +1395,7 @@ fn a_retuned_absence_does_not_charge_its_outbound_move_twice() {
             ]
         );
         assert_eq!(arbiter.poll_deadline(), Some(at(70)));
-        let events = run(&mut arbiter, &mut port, at(70));
+        let events = run(&mut arbiter, at(70));
         assert_eq!(
             events,
             [
@@ -1464,11 +1415,10 @@ fn a_cancelled_starting_absence_delivers_its_pending_leave_and_both_places() {
         installed(|mint| {
             let mut policy = ArbiterPolicy::DEFAULT;
             policy.follow.unservable = coordinator::ApUnservable::LeaveUpstream;
-            let (mut arbiter, home, place, mut port) = connected_with_policy(mint, policy);
+            let (mut arbiter, home, place) = connected_with_policy(mint, policy);
             let away = absence(arbiter.request_absence(at(0), scan(6, 10), &home, place));
             arbiter.ready(away.id());
-            let Some(ArbiterAction::CloseGate { gate, .. }) = arbiter.poll_action(away.from())
-            else {
+            let Some(ArbiterAction::CloseGate { .. }) = arbiter.poll_action(away.from()) else {
                 panic!("close");
             };
             arbiter.upstream(
@@ -1488,13 +1438,13 @@ fn a_cancelled_starting_absence_delivers_its_pending_leave_and_both_places() {
                     at: at(100),
                 },
             );
-            arbiter.gate_closed(port.issuer.close(gate));
+            arbiter.gate_closed();
             let now = if before_deadline {
                 at(53)
             } else {
                 away.until().unwrap()
             };
-            let events = run(&mut arbiter, &mut port, now);
+            let events = run(&mut arbiter, now);
             let reason = CancelReason::Switch;
             assert_eq!(
                 events
@@ -1520,10 +1470,10 @@ fn a_cancelled_starting_absence_delivers_its_pending_leave_and_both_places() {
             assert_eq!(arbiter.channel(), Some(channel(1)));
             arbiter.release(home);
             assert!(
-                run(&mut arbiter, &mut port, now)
+                run(&mut arbiter, now)
                     .contains(&Seen::Station(StationNotice::LeaseEnded(self::place())))
             );
-            assert!(run(&mut arbiter, &mut port, now).is_empty());
+            assert!(run(&mut arbiter, now).is_empty());
         });
     }
 }
@@ -1531,17 +1481,17 @@ fn a_cancelled_starting_absence_delivers_its_pending_leave_and_both_places() {
 #[test]
 fn an_absence_returns_before_its_finite_primary_lease_expires() {
     installed(|mint| {
-        let (mut arbiter, place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         let home = lease(arbiter.request(at(0), scan(1, 60), place));
-        run(&mut arbiter, &mut port, at(0));
+        run(&mut arbiter, at(0));
         let away = absence(arbiter.request_absence(at(0), scan(6, 100), &home, absence_place()));
         assert_eq!(away.until(), home.until());
         arbiter.ready(away.id());
-        run(&mut arbiter, &mut port, away.from());
+        run(&mut arbiter, away.from());
         assert_eq!(arbiter.poll_deadline(), away.listen_until());
-        let seen = run(&mut arbiter, &mut port, away.listen_until().unwrap());
+        let seen = run(&mut arbiter, away.listen_until().unwrap());
         assert!(seen.contains(&Seen::Station(StationNotice::AbsenceEnded(absence_place()))));
-        let seen = run(&mut arbiter, &mut port, home.until().unwrap());
+        let seen = run(&mut arbiter, home.until().unwrap());
         assert!(seen.contains(&Seen::Station(StationNotice::LeaseEnded(self::place()))));
         assert_eq!(arbiter.poll_deadline(), None);
     });
@@ -1550,9 +1500,9 @@ fn an_absence_returns_before_its_finite_primary_lease_expires() {
 #[test]
 fn an_absence_starting_after_primary_expiry_returns_its_place_and_deadline() {
     installed(|mint| {
-        let (mut arbiter, place, mut port) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         let home = lease(arbiter.request(at(0), scan(1, 40), place));
-        run(&mut arbiter, &mut port, at(0));
+        run(&mut arbiter, at(0));
         assert!(
             matches!(arbiter.request_absence(at(0), scan(6, 10), &home, absence_place()), AbsenceAnswer::Refused(AbsenceRefusal::PrimaryEnds { at: end }, _) if Some(end) == home.until())
         );
@@ -1611,7 +1561,7 @@ fn beacon_slots_match_the_tbtt_grid_and_guard_without_iteration() {
 #[test]
 fn an_unrepresentable_beacon_slot_returns_the_admission_place() {
     installed(|mint| {
-        let (mut arbiter, place, _) = beside_access_point::<NoReservation>(mint);
+        let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         arbiter.access_point(
             at(0),
             AccessPointFact::Running {

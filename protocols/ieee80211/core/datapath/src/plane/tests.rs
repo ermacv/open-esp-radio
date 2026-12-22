@@ -12,8 +12,8 @@ use oer_protocols_ieee80211_contracts_port::{
     SingleResponse, SupportedEdca, TxEstimate, TxResponse,
 };
 use oer_protocols_ieee80211_contracts_port::{
-    AmpduLengthTable, AmpduRate, PhyFormat, PhyRate, PortRate, Protection, RadioPort, RetryPlan,
-    RetryStage, RxMeta, TransmitGate,
+    AmpduLengthTable, AmpduRate, GateNow, PhyFormat, PhyRate, PortRate, Protection, RadioPort,
+    RetryPlan, RetryStage, RxMeta, TransmitGate,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{
     CcmpPacketNumberStep, InstalledCcmpTxKey, SoftwareCcmpKey,
@@ -189,6 +189,14 @@ impl EventSink<DataEvent> for Told {
     }
 }
 
+/// The view of an open gate.
+fn open_view<'g, 'id>(gate: &'g mut TransmitGate<'id>) -> OpenGate<'g, 'id> {
+    match gate.now() {
+        GateNow::Open(open) => open,
+        GateNow::Shut(_) | GateNow::Closing(_) => panic!("the gate is open"),
+    }
+}
+
 struct World<'id> {
     port: StationPort<'id>,
     gate: TransmitGate<'id>,
@@ -335,7 +343,7 @@ impl<'id> World<'id> {
         let mut told = Told::default();
         let went = self.plane.publish(
             &mut self.port,
-            self.gate.open_gate().unwrap(),
+            &open_view(&mut self.gate),
             now,
             &mut how,
             &mut told,

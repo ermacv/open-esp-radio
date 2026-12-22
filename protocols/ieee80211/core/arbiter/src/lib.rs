@@ -124,7 +124,7 @@ use core::{fmt::Debug, marker::PhantomData};
 
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
-    ArbiterAuthority, GateClosed, GateOpen, Ieee80211Capabilities, SupportedChannel,
+    ArbiterAuthority, Ieee80211Capabilities, SupportedChannel,
 };
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_radio_port::{PoolPath, Root};
@@ -596,7 +596,7 @@ impl<'id, K, Path: PoolPath> PendingRetune<'id, K, Path> {
 
 /// One action of the arbiter.
 #[derive(Debug)]
-#[must_use = "perform the action and retain any gate or retune token"]
+#[must_use = "perform the action and retain any retune token"]
 pub enum ArbiterAction<
     'id,
     K,
@@ -610,17 +610,14 @@ pub enum ArbiterAction<
     /// Close the port's transmit gate ([`Arbiter::gate_closed`] follows),
     /// with the reservation of an absence the mode carries.
     CloseGate {
-        /// The open gate.
-        gate: GateOpen<'id, Path>,
         /// The air reservation's end, of an arbiter that reserves it.
         reserve: R::Reserve,
     },
     /// Move the port to the channel: disable, set it, enable
     /// ([`Arbiter::retuned`] or [`Arbiter::retune_refused`] follows).
     Retune(PendingRetune<'id, K, Path>),
-    /// Open the port's transmit gate ([`Arbiter::gate_opened`] takes the
-    /// open gate back).
-    OpenGate(GateClosed<'id, Path>),
+    /// Open the port's transmit gate ([`Arbiter::gate_opened`] follows).
+    OpenGate,
 }
 
 /// The arbiter's policy.
@@ -717,15 +714,17 @@ const fn sum(a: Duration, b: Duration) -> Duration {
     Duration::from_micros(a.as_micros().saturating_add(b.as_micros()))
 }
 
-/// The port's transmit gate and who holds its token.
-enum Gate<'id, Path: PoolPath> {
-    /// Open: the arbiter holds the open gate.
-    Open(GateOpen<'id, Path>),
-    /// Closing: the port holds the gate.
+/// What the arbiter asked of the port's transmit gate and was told: the
+/// gate itself is the data engine's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Gate {
+    /// Told open.
+    Open,
+    /// Asked to close.
     Closing,
-    /// Closed: the arbiter holds the closed gate.
-    Closed(GateClosed<'id, Path>),
-    /// Opening: the port gives the open gate back.
+    /// Told closed.
+    Closed,
+    /// Asked to open.
     Opening,
 }
 
@@ -989,26 +988,16 @@ pub enum ArbiterEnd {
     PortFailed,
 }
 
-/// Resource returns shared by both terminal outcomes; no planning authority.
-struct ArbiterReturns<'id, K, Path: PoolPath> {
-    gate: Gate<'id, Path>,
-    outbox: Outbox<'id, K, Path>,
-}
-
 /// Terminal failure: only owed notices and late owners can drain.
 /// There is no coordinator, admission or restart authority.
 #[must_use = "drain terminal notices and retain returned resources"]
 pub struct FailedArbiter<'id, K, Path: PoolPath = Root<oer_protocols_radio_port::LocalId<'id>>> {
-    returns: ArbiterReturns<'id, K, Path>,
+    outbox: Outbox<'id, K, Path>,
 }
 
 impl<'id, K, Path: PoolPath> FailedArbiter<'id, K, Path> {
     pub fn poll_notice(&mut self) -> Option<ArbiterNotice<'id, K, Path>> {
-        self.returns.outbox.take()
-    }
-
-    pub fn return_closed_gate(&mut self, closed: GateClosed<'id, Path>) {
-        self.returns.gate = Gate::Closed(closed);
+        self.outbox.take()
     }
 
     pub fn retune_ended(&mut self, pending: PendingRetune<'id, K, Path>) {
@@ -1016,7 +1005,7 @@ impl<'id, K, Path: PoolPath> FailedArbiter<'id, K, Path> {
     }
 }
 
-/// A normal stop retains policy, its gate and the unspent identity sequence.
+/// A normal stop retains policy and the unspent identity sequence.
 /// It contains no old coordinator, lease schedule or protocol transition.
 #[must_use = "retain the stopped arbiter bank for restart or retirement"]
 pub struct StoppedArbiter<
@@ -1025,24 +1014,17 @@ pub struct StoppedArbiter<
     R: ReservationMode = NoReservation,
     Path: PoolPath = Root<oer_protocols_radio_port::LocalId<'id>>,
 > {
-    returns: ArbiterReturns<'id, K, Path>,
+    outbox: Outbox<'id, K, Path>,
     policy: CheckedArbiterPolicy<R>,
     next_id: Option<u64>,
 }
 
-/// A backend did not return the gate operation before declaring itself
-/// disabled. The bank stays owned here; no replacement authority is minted.
+/// A place of the station's did not come back. The bank stays owned here;
+/// no replacement is minted.
 #[must_use = "retain the incomplete stopped bank"]
 pub struct IncompleteArbiter<'id, K, R: ReservationMode, Path: PoolPath> {
     pub bank: StoppedArbiter<'id, K, R, Path>,
     pub places: StationPlaceReturns<'id, Path>,
-    pub missing: MissingArbiterReturn,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MissingArbiterReturn {
-    GateTerminal,
-    StationPlaces,
 }
 
 /// The restarted coordinator and the complete station admission bank.
@@ -1064,42 +1046,27 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath>
     StoppedArbiter<'id, K, R, Path>
 {
     /// Build a fresh coordinator on the channel selected by the disabled
-    /// backend. Preserve the gate, any undrained resource returns, policy and
+    /// backend. The radio's stop shut the gate, whatever ran in it, so the
+    /// first cycle opens it. Preserve any undrained resource returns, policy and
     /// monotonic lease identities from this installation.
     #[expect(
         clippy::result_large_err,
-        reason = "a missing gate terminal returns the complete affine bank without allocation"
+        reason = "a missing place returns the complete affine bank without allocation"
     )]
     pub fn restart(
         self,
         channel: SupportedChannel<K>,
         places: StationPlaceReturns<'id, Path>,
     ) -> Result<ArbiterRestart<'id, K, R, Path>, IncompleteArbiter<'id, K, R, Path>> {
-        if matches!(self.returns.gate, Gate::Closing | Gate::Opening) {
-            return Err(IncompleteArbiter {
-                bank: self,
-                places,
-                missing: MissingArbiterReturn::GateTerminal,
-            });
-        }
         let places = match places {
             StationPlaceReturns {
                 lease: Some(lease),
                 absence: Some(absence),
             } => StationPlaces { lease, absence },
             places => {
-                return Err(IncompleteArbiter {
-                    bank: self,
-                    places,
-                    missing: MissingArbiterReturn::StationPlaces,
-                });
+                return Err(IncompleteArbiter { bank: self, places });
             }
         };
-        let cycle = matches!(self.returns.gate, Gate::Closed(_)).then(|| Cycle {
-            to: channel,
-            reserve: R::none(),
-            purpose: CyclePurpose::Return { to: channel },
-        });
         let CheckedArbiterPolicy {
             policy,
             publication_bound,
@@ -1110,16 +1077,20 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath>
                 policy,
                 publication_bound,
                 coordinator: ChannelCoordinator::new(policy.follow),
-                gate: self.returns.gate,
+                gate: Gate::Closed,
                 port: Port::On(channel),
                 pair: Pair::Alone,
                 home: channel,
                 primary: None,
                 absence: None,
                 following: false,
-                cycle,
+                cycle: Some(Cycle {
+                    to: channel,
+                    reserve: R::none(),
+                    purpose: CyclePurpose::Return { to: channel },
+                }),
                 next_id: self.next_id,
-                outbox: self.returns.outbox,
+                outbox: self.outbox,
             },
             places,
         })
@@ -1139,19 +1110,11 @@ pub enum RetiredArbiter<
 }
 
 impl<'id, K, R: ReservationMode, Path: PoolPath> RetiredArbiter<'id, K, R, Path> {
-    fn returns(&mut self) -> &mut ArbiterReturns<'id, K, Path> {
-        match self {
-            Self::Stopped(stopped) => &mut stopped.returns,
-            Self::PortFailed(failed) => &mut failed.returns,
-        }
-    }
-
     pub fn poll_notice(&mut self) -> Option<ArbiterNotice<'id, K, Path>> {
-        self.returns().outbox.take()
-    }
-
-    pub fn return_closed_gate(&mut self, closed: GateClosed<'id, Path>) {
-        self.returns().gate = Gate::Closed(closed);
+        match self {
+            Self::Stopped(stopped) => stopped.outbox.take(),
+            Self::PortFailed(failed) => failed.poll_notice(),
+        }
     }
 
     pub fn retune_ended(&mut self, pending: PendingRetune<'id, K, Path>) {
@@ -1197,7 +1160,7 @@ pub struct Arbiter<
     policy: ArbiterPolicy,
     publication_bound: Duration,
     coordinator: ChannelCoordinator<K>,
-    gate: Gate<'id, Path>,
+    gate: Gate,
     port: Port<K>,
     pair: Pair<K>,
     /// The channel the port returns to: the access point's, the primary
@@ -1216,7 +1179,7 @@ pub struct Arbiter<
 }
 
 impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<'id, K, R, Path> {
-    /// The arbiter of a port on `channel`, holding its open gate, and the
+    /// The arbiter of a port on `channel`, its gate open, and the
     /// station's places for its primary lease and its absence.
     /// The checked policy uses the backend's `PUBLICATION_BOUND`, not its
     /// retry-plan length. Each move reserves this drain plus its retune.
@@ -1224,7 +1187,6 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
         policy: CheckedArbiterPolicy<R>,
         channel: SupportedChannel<K>,
         _authority: ArbiterAuthority<'id, Path>,
-        gate: GateOpen<'id, Path>,
     ) -> (Self, LeasePlace<'id, Path>, AbsencePlace<'id, Path>) {
         let CheckedArbiterPolicy {
             policy,
@@ -1236,7 +1198,7 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
                 policy,
                 publication_bound,
                 coordinator: ChannelCoordinator::new(policy.follow),
-                gate: Gate::Open(gate),
+                gate: Gate::Open,
                 port: Port::On(channel),
                 pair: Pair::Alone,
                 home: channel,
@@ -1840,14 +1802,13 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
     }
 
     /// The port's gate closed.
-    pub fn gate_closed(&mut self, closed: GateClosed<'id, Path>) {
-        self.gate = Gate::Closed(closed);
+    pub const fn gate_closed(&mut self) {
+        self.gate = Gate::Closed;
     }
 
-    /// The port's gate opened, which gives the open gate back and ends the
-    /// gate's cycle.
-    pub fn gate_opened(&mut self, open: GateOpen<'id, Path>) {
-        self.gate = Gate::Open(open);
+    /// The port's gate opened, which ends the gate's cycle.
+    pub fn gate_opened(&mut self) {
+        self.gate = Gate::Open;
         if let Some(cycle) = self.cycle.take() {
             self.finish_cycle(cycle);
         }
@@ -1959,13 +1920,10 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
     /// Stop and failure preserve distinct causes for every accepted lease.
     pub fn finish(mut self, end: ArbiterEnd) -> RetiredArbiter<'id, K, R, Path> {
         self.terminate(end);
-        let returns = ArbiterReturns {
-            gate: self.gate,
-            outbox: self.outbox,
-        };
+        let outbox = self.outbox;
         match end {
             ArbiterEnd::Stopped => RetiredArbiter::Stopped(StoppedArbiter {
-                returns,
+                outbox,
                 policy: CheckedArbiterPolicy {
                     policy: self.policy,
                     publication_bound: self.publication_bound,
@@ -1973,7 +1931,7 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
                 },
                 next_id: self.next_id,
             }),
-            ArbiterEnd::PortFailed => RetiredArbiter::PortFailed(FailedArbiter { returns }),
+            ArbiterEnd::PortFailed => RetiredArbiter::PortFailed(FailedArbiter { outbox }),
         }
     }
 
@@ -1991,10 +1949,7 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
     fn finish_failed(mut self) -> FailedArbiter<'id, K, Path> {
         self.terminate(ArbiterEnd::PortFailed);
         FailedArbiter {
-            returns: ArbiterReturns {
-                gate: self.gate,
-                outbox: self.outbox,
-            },
+            outbox: self.outbox,
         }
     }
 
@@ -2118,17 +2073,15 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
             });
         }
         let cycle = self.cycle?;
-        match core::mem::replace(&mut self.gate, Gate::Closing) {
-            Gate::Open(open) => Some(ArbiterAction::CloseGate {
-                gate: open,
-                reserve: cycle.reserve,
-            }),
-            Gate::Closing => None,
-            Gate::Opening => {
-                self.gate = Gate::Opening;
-                None
+        match self.gate {
+            Gate::Open => {
+                self.gate = Gate::Closing;
+                Some(ArbiterAction::CloseGate {
+                    reserve: cycle.reserve,
+                })
             }
-            Gate::Closed(closed) => {
+            Gate::Closing | Gate::Opening => None,
+            Gate::Closed => {
                 let cancellation = if let CyclePurpose::LeaseStart(which) = cycle.purpose {
                     match self
                         .granted(which)
@@ -2155,13 +2108,12 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
                         purpose: CyclePurpose::Return { to: self.home },
                         ..cycle
                     });
-                    self.gate = Gate::Closed(closed);
                     return self.poll_action(now);
                 }
                 match self.port {
                     Port::On(channel) if channel == cycle.to => {
                         self.gate = Gate::Opening;
-                        Some(ArbiterAction::OpenGate(closed))
+                        Some(ArbiterAction::OpenGate)
                     }
                     Port::On(_) => {
                         if let CyclePurpose::LeaseStart(which) = cycle.purpose
@@ -2169,7 +2121,6 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
                         {
                             granted.step = LeaseStep::Moving;
                         }
-                        self.gate = Gate::Closed(closed);
                         self.port = Port::Retuning;
                         Some(ArbiterAction::Retune(PendingRetune {
                             brand: PhantomData,
@@ -2177,10 +2128,7 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
                             purpose: cycle.purpose,
                         }))
                     }
-                    Port::Retuning => {
-                        self.gate = Gate::Closed(closed);
-                        None
-                    }
+                    Port::Retuning => None,
                 }
             }
         }

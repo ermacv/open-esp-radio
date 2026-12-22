@@ -65,7 +65,7 @@ use oer_portable_time::Instant;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_port::{
     AggregateOutcome, AggregatePpdu, AmpduCapabilities, AmpduRate, BackoffSource, ByCategory,
-    Contention, GateOpen, Ieee80211Capabilities, Joins, MpduLength, NoBuffer, PortRate, Ppdu,
+    Contention, Ieee80211Capabilities, Joins, MpduLength, NoBuffer, OpenGate, PortRate, Ppdu,
     Publish, Published, RemainingLifetime, RetryPlan, RxMetadata, SingleEnd, SingleOutcome,
     SingleResponse, Station, SupportedEdca, TxOutcome, TxResponse, WindowExponent,
 };
@@ -863,7 +863,7 @@ impl<K: Ieee80211Capabilities> DataPlane<K> {
     pub fn publish<'id, P, R, E, D, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
-        _gate: &GateOpen<'id>,
+        _gate: &OpenGate<'_, 'id>,
         now: Instant,
         rates: &mut R,
         events: &mut E,

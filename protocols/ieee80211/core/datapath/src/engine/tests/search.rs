@@ -20,7 +20,7 @@
 //! payloads carry.
 
 use super::*;
-use oer_protocols_ieee80211_contracts_port::{ChainLength, GateClosed};
+use oer_protocols_ieee80211_contracts_port::ChainLength;
 use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_testing_model::Went;
 use std::string::String;
@@ -148,15 +148,15 @@ struct World<'w, 'id> {
     /// The radio runs: a data's stop stops it and starts it again.
     running: Option<oer_protocols_ieee80211_contracts_port::Running<'id>>,
     right: oer_protocols_ieee80211_contracts_port::StopRight<'id>,
-    /// The controller's, while closed.
-    gate: Option<GateClosed<'id>>,
     left: Bounds,
     offered: u32,
     /// What the last move owed.
     owed: Rest,
     stop: Stop,
-    /// A close asked (or a stop with the gate lent), no `gate_closed` yet.
+    /// A close asked, no `gate_closed` yet.
     closing: Awaited,
+    /// The gate's closings told ended so far.
+    gates_told: u32,
     /// A key change or removal asked, no `key_ended` yet.
     keying: Awaited,
     key: KeyTold,
@@ -201,14 +201,14 @@ impl<'w, 'id> World<'w, 'id> {
             data: rights,
             gate,
             running,
+            live,
             right,
         } = run;
         Self {
-            engine: StationEngine::place(slot, BUDGET, POLICY, rights),
-            around: Around::new(port, Net::new()),
+            engine: StationEngine::place(slot, BUDGET, POLICY, rights, gate),
+            around: Around::new(port, live, Net::new()),
             running: Some(running),
             right,
-            gate: Some(gate),
             left: bounds,
             offered: 0,
             owed: Rest::Wake(None),
@@ -219,6 +219,7 @@ impl<'w, 'id> World<'w, 'id> {
             checked: 0,
             link_from: (0, 0),
             closing: Awaited::No,
+            gates_told: 0,
             keying: Awaited::No,
             key: KeyTold::Empty,
             keys_told: 0,
@@ -273,18 +274,12 @@ impl<'w, 'id> World<'w, 'id> {
     }
 
     fn gate_open(&mut self) -> bool {
-        match self.engine.data() {
-            DataPlace::Flowing(mut flowing) => matches!(flowing.gate(), GatePlace::Open(_)),
-            DataPlace::Stopped(_) => false,
-        }
+        self.flowing() && self.engine.places.gate.is() == GateIs::Open
     }
 
-    /// Whether the gate is open or its closing runs.
-    fn gate_not_closed(&mut self) -> bool {
-        match self.engine.data() {
-            DataPlace::Flowing(mut flowing) => !matches!(flowing.gate(), GatePlace::Shut(_)),
-            DataPlace::Stopped(_) => self.gate.is_none(),
-        }
+    /// Whether the gate is shut.
+    fn gate_shut(&self) -> bool {
+        self.engine.places.gate.is() == GateIs::Shut
     }
 
     /// Whether the key's place admits a change.
@@ -375,7 +370,7 @@ impl<'w, 'id> World<'w, 'id> {
         if flowing && self.gate_open() {
             asks.push(Ask::CloseGate);
         }
-        if flowing && self.gate.is_some() {
+        if flowing && self.gate_shut() {
             asks.push(Ask::OpenGate);
         }
         if !flowing && self.stop == Stop::Stopped {
@@ -430,8 +425,11 @@ impl<'w, 'id> World<'w, 'id> {
             Move::Turn => Some(self.engine.round(&mut self.around.turn())),
         };
         self.owed = rest.unwrap_or(Rest::Wake(None));
-        if let Some(gate) = self.around.told.gate.take() {
-            self.gate = Some(gate);
+        if self.around.told.gates != self.gates_told {
+            self.gates_told = self.around.told.gates;
+            if self.closing == Awaited::No || !self.gate_shut() {
+                self.problems.push("a closing's end told but at its end");
+            }
             self.closing = Awaited::No;
         }
         for end in &self.around.told.keys[self.keys_told..] {
@@ -652,8 +650,20 @@ impl<'w, 'id> World<'w, 'id> {
             self.stop_data();
             return None;
         }
-        let mut turn = self.around.turn();
         let refused = "a request the engine's state admits was refused";
+        if matches!(ask, Ask::CloseGate | Ask::OpenGate) {
+            let DataPlace::Flowing(mut flowing) = self.engine.data() else {
+                self.problems.push(refused);
+                return None;
+            };
+            return Some(if ask == Ask::CloseGate {
+                self.closing = Awaited::Yes;
+                close_gate!(flowing, self.around)
+            } else {
+                open_gate!(flowing, self.around)
+            });
+        }
+        let mut turn = self.around.turn();
         match ask {
             Ask::Flows => {
                 let DataPlace::Stopped(data) = self.engine.data() else {
@@ -663,23 +673,6 @@ impl<'w, 'id> World<'w, 'id> {
                 self.stop = Stop::NotAsked;
                 let _ = data.flows();
                 None
-            }
-            Ask::CloseGate | Ask::OpenGate => {
-                let DataPlace::Flowing(mut flowing) = self.engine.data() else {
-                    self.problems.push(refused);
-                    return None;
-                };
-                match (ask, flowing.gate()) {
-                    (Ask::CloseGate, GatePlace::Open(open)) => {
-                        self.closing = Awaited::Yes;
-                        Some(open.close(&mut turn))
-                    }
-                    (Ask::OpenGate, GatePlace::Shut(shut)) => {
-                        let gate = self.gate.take()?;
-                        Some(shut.open(gate, &mut turn))
-                    }
-                    _ => None,
-                }
             }
             Ask::Link => {
                 let DataPlace::Flowing(mut flowing) = self.engine.data() else {
@@ -825,19 +818,20 @@ impl<'w, 'id> World<'w, 'id> {
             return;
         };
         let engine = &mut *self.engine;
-        let told = &mut self.around.told;
         let seen = &mut self.around.seen;
-        let running = crate::model::cycle(
+        let (running, live) = crate::model::cycle(
             &mut self.around.port,
             running,
             &mut self.right,
             |port, stopped| {
                 if let DataPlace::Stopped(mut data) = engine.data() {
-                    data.rest(stopped, port, seen, told);
+                    data.rest(stopped, port, seen);
                 }
             },
         );
         self.running = Some(running);
+        self.around.live = Some(live);
+        self.closing = Awaited::No;
         self.stop = Stop::Stopped;
         // Each frame of the chain the stop ended was reported lost once,
         // its fate unknown, and nothing else was.
@@ -886,9 +880,9 @@ impl<'w, 'id> World<'w, 'id> {
             if queued != 0 || !laid.is_empty() {
                 self.problems.push("the data stopped with frames left");
             }
-            if self.gate_not_closed() {
+            if !self.gate_shut() {
                 self.problems
-                    .push("the data stopped with the gate not closed");
+                    .push("the data stopped with the gate not shut");
             }
             if self.linked() {
                 self.problems.push("the data stopped with a link left");
@@ -1006,14 +1000,13 @@ impl<'w, 'id> World<'w, 'id> {
         home.sort_unstable();
         let waiting: Vec<u32> = self.around.net.offered();
         std::format!(
-            "{:?}|{}|{:?}|{:?}|{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}",
+            "{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}",
             (self.left.offers, self.left.losses, self.left.requests),
             self.offered,
             self.owed,
             self.stop,
             self.agreed,
             self.hold,
-            self.gate.is_some(),
             self.tids,
             waiting,
             home,

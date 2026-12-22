@@ -8,9 +8,9 @@ use core::task::{Context, Poll};
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::owner::Station as Role;
 use oer_protocols_ieee80211_contracts_port::{
-    AmpduCapabilities, AmpduLengthTable, Band, Channel, FormatWidths, GateClosed, HardwareService,
-    Ieee80211Capabilities, InterfaceLayout, LowerMacCapabilities, PhyFormat, PortBase, PortKey,
-    PortPools, RadioLayout, RadioPort, RateSupport, ReceiveRule, Retired, RetuneFailure,
+    AmpduCapabilities, AmpduLengthTable, Band, Channel, FormatWidths, HardwareService,
+    Ieee80211Capabilities, InterfaceLayout, LiveRunning, LowerMacCapabilities, PhyFormat, PortBase,
+    PortKey, PortPools, RadioLayout, RadioPort, RateSupport, ReceiveRule, Retired, RetuneFailure,
     RetunePoll, Retuning, Running, StartFailed, StartPoll, Starting, StopFrom, StopPoll, StopRight,
     Stopped, Stopping, Support, UnitsHome, Width,
 };
@@ -106,14 +106,15 @@ impl<'id> RadioPort<'id> for Minting<'id> {
         _: &mut Context<'_>,
         _: Instant,
     ) -> Result<StartPoll<'id>, StartFailed<'id>> {
-        Ok(StartPoll::Running(self.0.started(starting)))
+        let (running, live) = self.0.started(starting);
+        Ok(StartPoll::Running(running, live))
     }
 
     fn retune(
         &mut self,
         _: Running<'id>,
+        _: LiveRunning<'id>,
         channel: Infallible,
-        _: &GateClosed<'id>,
         _: Instant,
     ) -> Retuning<'id> {
         match channel {}
@@ -125,7 +126,8 @@ impl<'id> RadioPort<'id> for Minting<'id> {
         _: &mut Context<'_>,
         _: Instant,
     ) -> Result<RetunePoll<'id>, RetuneFailure<'id>> {
-        Ok(RetunePoll::Running(self.0.retuned(retuning)))
+        let (running, live) = self.0.retuned(retuning);
+        Ok(RetunePoll::Running(running, live))
     }
 
     fn stop(&mut self, _: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id> {

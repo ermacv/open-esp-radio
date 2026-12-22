@@ -12,16 +12,17 @@ use core::num::NonZeroU8;
 use oer_portable_time::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::{
-    AmpduRate, ChainLength, EdcaParameterSet, FrameSet, Protection, RetryStage, SupportedEdca,
+    AmpduRate, ChainLength, EdcaParameterSet, FrameSet, LiveRunning, Protection, RetryStage,
+    SupportedEdca,
 };
 use oer_protocols_ieee80211_contracts_port::{HardwareIs, RadioPort, TxPort, VifRole};
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{
     CcmpPacketNumberStep, InstalledCcmpTxKey, SoftwareCcmpKey,
 };
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
-use oer_protocols_ieee80211_testing_model::AccessPointModel;
 use oer_protocols_ieee80211_testing_model::Programmed;
 use oer_protocols_ieee80211_testing_model::StationModel;
+use oer_protocols_ieee80211_testing_model::{AccessPointModel, Part};
 use oer_protocols_ieee80211_testing_model::{
     Air, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps,
     ModelLent, ModelLink, ModelPort, Went,
@@ -358,11 +359,46 @@ impl EventSink<DataEvent> for Seen {
     }
 }
 
-/// What the engine told the controller: TBTTs, the closed gate, the keys'
-/// ends and the named TIDs' numbers.
-pub(super) struct Controller<'id> {
+/// Open the gate of `$data`, a flowing data's handle, by the controller's
+/// half of the run: the pass's rest.
+macro_rules! open_gate {
+    ($data:expr, $around:expr) => {{
+        let live = $around.live.take().expect("the radio runs");
+        let ((), rest) = $data.gate(&mut $around.turn(), |gate, port| {
+            let GateNow::Shut(shut) = gate else {
+                panic!("the gate is shut");
+            };
+            let _open = shut.open(port, &live);
+        });
+        $around.live = Some(live);
+        rest
+    }};
+}
+pub(super) use open_gate;
+
+/// Begin the closing of the open gate of `$data`, a flowing data's handle:
+/// the pass's rest.
+macro_rules! close_gate {
+    ($data:expr, $around:expr) => {{
+        let mut turn = $around.turn();
+        let now = turn.now;
+        let ((), rest) = $data.gate(&mut turn, |gate, port| {
+            let GateNow::Open(open) = gate else {
+                panic!("the gate is open");
+            };
+            let _closing = open.begin_close(port, now);
+        });
+        rest
+    }};
+}
+pub(super) use close_gate;
+
+/// What the engine told the controller: TBTTs, the gate's closings ended,
+/// the keys' ends and the named TIDs' numbers.
+pub(super) struct Controller {
     pub tbtts: Vec<TbttEvent>,
-    pub gate: Option<GateClosed<'id>>,
+    /// The times the gate's closing was told ended.
+    pub gates: u32,
     pub keys: Vec<KeyEnd>,
     pub named: Vec<(WmmUserPriority, SequenceNumber)>,
     /// The peer of each number told.
@@ -373,13 +409,13 @@ pub(super) struct Controller<'id> {
     pub replies: u32,
 }
 
-impl<'id> Told<'id> for Controller<'id> {
+impl<'id> Told<'id> for Controller {
     fn tbtt(&mut self, event: TbttEvent) {
         self.tbtts.push(event);
     }
 
-    fn gate_closed(&mut self, gate: GateClosed<'id>) {
-        self.gate = Some(gate);
+    fn gate_closed(&mut self) {
+        self.gates += 1;
     }
 
     fn key_ended(&mut self, end: KeyEnd) {
@@ -506,13 +542,19 @@ pub(super) struct Around<'id, L: Records, const P: usize = MODEL_PLACES> {
     pub net: Net,
     pub rates: Fixed<'id>,
     pub seen: Seen,
-    pub told: Controller<'id>,
+    pub told: Controller,
+    /// The controller's half of the run.
+    pub live: Option<LiveRunning<'id>>,
     pub draws: FixedDraws,
     pub micros: u64,
 }
 
 impl<'id, L: Records, const P: usize> Around<'id, L, P> {
-    pub fn new(mut port: ModelPort<'id, L, P, L::Record>, net: Net) -> Self {
+    pub fn new(
+        mut port: ModelPort<'id, L, P, L::Record>,
+        live: LiveRunning<'id>,
+        net: Net,
+    ) -> Self {
         let rates = fixed(&port);
         // A chain stays on the air until the test answers it.
         for category in WmmAccessCategory::ALL {
@@ -524,9 +566,10 @@ impl<'id, L: Records, const P: usize> Around<'id, L, P> {
             rates,
             seen: Seen::default(),
             draws: FixedDraws,
+            live: Some(live),
             told: Controller {
                 tbtts: Vec::new(),
-                gate: None,
+                gates: 0,
                 keys: Vec::new(),
                 named: Vec::new(),
                 named_peers: Vec::new(),
@@ -545,7 +588,7 @@ impl<'id, L: Records, const P: usize> Around<'id, L, P> {
     /// One section's turn, a microsecond after the last.
     pub fn turn(
         &mut self,
-    ) -> Turn<'_, ModelPort<'id, L, P, L::Record>, Net, Fixed<'id>, Seen, Controller<'id>, FixedDraws>
+    ) -> Turn<'_, ModelPort<'id, L, P, L::Record>, Net, Fixed<'id>, Seen, Controller, FixedDraws>
     {
         self.micros += 1;
         Turn {
@@ -644,18 +687,16 @@ fn station_with_radio<'e, 'id, const POOL: usize, const P: usize, const W: usize
         data: rights,
         gate,
         running,
+        live,
         right,
     } = run;
-    let mut around = Around::new(port, Net::new());
-    let engine = StationEngineOn::place(slot, budget, POLICY, rights);
+    let mut around = Around::new(port, live, Net::new());
+    let engine = StationEngineOn::place(slot, budget, POLICY, rights, gate);
     let DataPlace::Stopped(data) = engine.data() else {
         panic!("a new engine's data is stopped");
     };
     let mut flowing = data.flows();
-    let GatePlace::Shut(shut) = flowing.gate() else {
-        panic!("the gate is shut");
-    };
-    let _ = shut.open(gate, &mut around.turn());
+    let _ = open_gate!(flowing, around);
     let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
         panic!("the peer is free");
     };
@@ -1384,13 +1425,7 @@ fn an_msdu_offered_while_the_gate_closes_is_not_written() {
         let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
-        {
-            let mut data = station_flowing(&mut *engine);
-            let GatePlace::Open(open) = data.gate() else {
-                panic!("the gate is open");
-            };
-            let _ = open.close(&mut around.turn());
-        }
+        let _ = close_gate!(station_flowing(&mut *engine), around);
         around.net.offer(2, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         assert!(!laid(&around).contains(&2), "the MSDU is not written");
@@ -1437,10 +1472,9 @@ fn a_stop_during_a_rekey_installs_no_new_key() {
 
 /// Mutant 17 of the model: a stop does not leave a key's write waiting.
 /// The change that waits for the air is the stopped link's: it is dropped
-/// and no end is told; the gate, open at the stop, comes back closed at the
-/// rest.
+/// and no end is told; the gate, open at the stop, is shut at the rest.
 #[test]
-fn a_stop_during_a_key_change_drops_it_and_the_rest_closes_the_gate() {
+fn a_stop_during_a_key_change_drops_it_and_the_rest_shuts_the_gate() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         let (engine, mut around, running, mut right) =
@@ -1452,21 +1486,23 @@ fn a_stop_during_a_key_change_drops_it_and_the_rest_closes_the_gate() {
         // The change was the stopped link's: it is not installed, and
         // nothing is told.
         assert_eq!(around.told.keys, [] as [KeyEnd; 0]);
-        assert!(
-            around.told.gate.is_none(),
+        assert_eq!(
+            engine.places.gate.is(),
+            GateIs::Open,
             "the gate rests at the radio's stop"
         );
-        let told = &mut around.told;
         let seen = &mut around.seen;
-        let _ = crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
-            let DataPlace::Stopped(mut data) = engine.data() else {
-                panic!("the data is stopped");
-            };
-            data.rest(stopped, port, seen, told);
-        });
+        let (_running, _live) =
+            crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
+                let DataPlace::Stopped(mut data) = engine.data() else {
+                    panic!("the data is stopped");
+                };
+                data.rest(stopped, port, seen);
+            });
         assert_eq!(around.told.keys, [] as [KeyEnd; 0]);
         assert_eq!(key_writes(&around), [] as [bool; 0]);
-        assert!(around.told.gate.is_some());
+        assert_eq!(engine.places.gate.is(), GateIs::Shut);
+        assert_eq!(around.told.gates, 0, "a rest is no closing's end");
     });
 }
 
@@ -1532,11 +1568,15 @@ fn a_station_under_an_agreement_aggregates_within_its_window() {
 fn a_station_without_a_link_refuses_what_the_network_offers_at_once() {
     running::<StationModel, _>(|run| {
         let Running {
-            port, data: rights, ..
+            port,
+            data: rights,
+            gate,
+            live,
+            ..
         } = run;
         let mut slot = MaybeUninit::uninit();
-        let engine = StationEngine::<'_, 8>::place(&mut slot, 4, POLICY, rights);
-        let mut around = Around::new(port, Net::new());
+        let engine = StationEngine::<'_, 8>::place(&mut slot, 4, POLICY, rights, gate);
+        let mut around = Around::new(port, live, Net::new());
         let DataPlace::Stopped(data) = engine.data() else {
             panic!("stopped");
         };
@@ -1771,15 +1811,15 @@ fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() 
         // the radio's stop.
         assert_eq!(around.net.home(), [1, 2, 3]);
         assert_eq!(around.seen.0, [Event::Lost(DataLoss::LeftBehind)]);
-        let told = &mut around.told;
         let seen = &mut around.seen;
-        let _running =
+        let (_running, live) =
             crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
                 let DataPlace::Stopped(mut data) = engine.data() else {
                     panic!("the data is stopped");
                 };
-                data.rest(stopped, port, seen, told);
+                data.rest(stopped, port, seen);
             });
+        around.live = Some(live);
         assert_eq!(
             around.seen.0[1..],
             [
@@ -1790,18 +1830,14 @@ fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() 
              and the one laid beside it is left behind"
         );
         assert!(laid(&around).is_empty(), "the book rests empty");
-        assert!(around.told.gate.is_some(), "the gate rests closed");
+        assert_eq!(engine.places.gate.is(), GateIs::Shut);
         let DataPlace::Stopped(data) = engine.data() else {
             panic!("the data is stopped");
         };
         // The second run is as the first: the same places, the gate opened
         // again, a new link, and a frame that goes and comes home.
         let mut flowing = data.flows();
-        let gate = around.told.gate.take().unwrap();
-        let GatePlace::Shut(shut) = flowing.gate() else {
-            panic!("the gate rests shut");
-        };
-        let _ = shut.open(gate, &mut around.turn());
+        let _ = open_gate!(flowing, around);
         let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
             panic!("the peer rests free");
         };
@@ -1825,32 +1861,25 @@ fn halt<'id>(
     right: &mut oer_protocols_ieee80211_contracts_port::StopRight<'id>,
 ) {
     station_flowing(&mut *engine).stop(&mut around.turn());
-    let told = &mut around.told;
     let seen = &mut around.seen;
-    let _running = crate::model::cycle(&mut around.port, running, right, |port, stopped| {
-        let DataPlace::Stopped(mut data) = engine.data() else {
-            panic!("the data is stopped");
-        };
-        data.rest(stopped, port, seen, told);
-    });
+    let (_running, live) =
+        crate::model::cycle(&mut around.port, running, right, |port, stopped| {
+            let DataPlace::Stopped(mut data) = engine.data() else {
+                panic!("the data is stopped");
+            };
+            data.rest(stopped, port, seen);
+        });
+    around.live = Some(live);
 }
 
-/// The second run begins as the first: the data flows, the gate the rest gave back opens, and the access point
-/// is linked again.
+/// The second run begins as the first: the data flows, the gate opens by
+/// the new run's half, and the access point is linked again.
 fn flow_again<'id>(engine: &mut StationEngine<'id, 8>, around: &mut Around<'id, StationModel>) {
     let DataPlace::Stopped(data) = engine.data() else {
         panic!("the data is stopped");
     };
     let mut flowing = data.flows();
-    let gate = around
-        .told
-        .gate
-        .take()
-        .expect("the rest gave the gate back");
-    let GatePlace::Shut(shut) = flowing.gate() else {
-        panic!("the gate rests shut");
-    };
-    let _ = shut.open(gate, &mut around.turn());
+    let _ = open_gate!(flowing, around);
     let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
         panic!("the peer rests free");
     };
@@ -1923,18 +1952,16 @@ fn access_point_with_radio<'e, 'id, const PEERS: usize, const POOL: usize>(
         data: rights,
         gate,
         running,
+        live,
         right,
     } = run;
-    let mut around = Around::new(port, Net::new());
-    let engine = ApEngine::place(slot, budget, POLICY, lives(AP_LIFETIME), rights);
+    let mut around = Around::new(port, live, Net::new());
+    let engine = ApEngine::place(slot, budget, POLICY, lives(AP_LIFETIME), rights, gate);
     let DataPlace::Stopped(data) = engine.data() else {
         panic!("a new engine's data is stopped");
     };
     let mut flowing = data.flows();
-    let GatePlace::Shut(shut) = flowing.gate() else {
-        panic!("the gate is shut");
-    };
-    let _ = shut.open(gate, &mut around.turn());
+    let _ = open_gate!(flowing, around);
     for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
         let PeerPlace::Free(free) = flowing.peer(Peer::new(peer).unwrap()) else {
             panic!("the peer is free");
@@ -2035,25 +2062,13 @@ fn an_access_points_head_whose_plan_shrank_is_withdrawn_at_its_retry_limit() {
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         assert_eq!(around.port.published().len(), 2);
         // The gate closes while the second is on the air; its miss is kept.
-        {
-            let mut data = ap_flowing(&mut *engine);
-            let GatePlace::Open(open) = data.gate() else {
-                panic!("the gate is open");
-            };
-            let _ = open.close(&mut around.turn());
-        }
+        let _ = close_gate!(ap_flowing(&mut *engine), around);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        let gate = around.told.gate.take().unwrap();
+        assert_eq!(around.told.gates, 1, "the gate's closing ended");
         assert_eq!(laid(&around).len(), 1, "kept after two");
         // The plan is one transmission now; the gate opens.
         around.rates.plan = once(rate);
-        {
-            let mut data = ap_flowing(&mut *engine);
-            let GatePlace::Shut(shut) = data.gate() else {
-                panic!("the gate is shut");
-            };
-            let _ = shut.open(gate, &mut around.turn());
-        }
+        let _ = open_gate!(ap_flowing(&mut *engine), around);
         assert_eq!(around.port.published().len(), 2, "nothing went again");
         assert!(laid(&around).is_empty());
         assert!(around.seen.0.contains(&Event::Lost(DataLoss::RetryLimit)));
@@ -2117,16 +2132,10 @@ fn an_access_points_expired_head_is_withdrawn_at_its_publication() {
         around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
         let _ = engine.offered(&mut around.turn());
         // The gate closes while it is on the air; its miss is kept.
-        {
-            let mut data = ap_flowing(&mut *engine);
-            let GatePlace::Open(open) = data.gate() else {
-                panic!("the gate is open");
-            };
-            let _ = open.close(&mut around.turn());
-        }
+        let _ = close_gate!(ap_flowing(&mut *engine), around);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        let gate = around.told.gate.take().unwrap();
+        assert_eq!(around.told.gates, 1, "the gate's closing ended");
         assert_eq!(laid(&around).len(), 1, "kept");
         assert!(
             !around
@@ -2137,13 +2146,7 @@ fn an_access_points_expired_head_is_withdrawn_at_its_publication() {
         );
         // Its lifetime runs out while the gate is shut; the gate opens.
         around.pass(AP_LIFETIME.as_micros());
-        {
-            let mut data = ap_flowing(&mut *engine);
-            let GatePlace::Shut(shut) = data.gate() else {
-                panic!("the gate is shut");
-            };
-            let _ = shut.open(gate, &mut around.turn());
-        }
+        let _ = open_gate!(ap_flowing(&mut *engine), around);
         assert_eq!(around.port.published().len(), 1, "nothing went again");
         assert!(laid(&around).is_empty());
         let lost: Vec<&Event> = around
@@ -2353,15 +2356,15 @@ fn an_access_points_halt_reports_its_single_unknown_once_at_the_radio_s_stop() {
             [] as [Event; 0],
             "the port holds 2 until the radio's stop"
         );
-        let told = &mut around.told;
         let seen = &mut around.seen;
-        let _running =
+        let (_running, live) =
             crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
                 let DataPlace::Stopped(mut data) = engine.data() else {
                     panic!("the data is stopped");
                 };
-                data.rest(stopped, port, seen, told);
+                data.rest(stopped, port, seen);
             });
+        around.live = Some(live);
         assert_eq!(
             around.seen.0,
             [
@@ -2371,7 +2374,7 @@ fn an_access_points_halt_reports_its_single_unknown_once_at_the_radio_s_stop() {
             "the radio's stop ended 1: lost unknown once; 2 is left behind"
         );
         assert!(laid(&around).is_empty());
-        assert!(around.told.gate.is_some(), "the gate rests closed");
+        assert_eq!(engine.places.gate.is(), GateIs::Shut);
         let DataPlace::Stopped(data) = engine.data() else {
             panic!("the data is stopped");
         };
@@ -2560,28 +2563,16 @@ fn a_kept_member_that_ages_while_the_gate_closes_is_withdrawn_expired_when_it_op
         let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         let (engine, mut around) = aggregating(run, &mut slot, |_| {});
         // The gate's closing is asked while the aggregate is on the air.
-        {
-            let mut data = station_flowing(&mut *engine);
-            let GatePlace::Open(open) = data.gate() else {
-                panic!("the gate is open");
-            };
-            let _ = open.close(&mut around.turn());
-        }
+        let _ = close_gate!(station_flowing(&mut *engine), around);
         first_only(&mut around);
         // Its end settles; the closing's poll ends with the air quiet.
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        let gate = around.told.gate.take().unwrap();
+        assert_eq!(around.told.gates, 1, "the gate's closing ended");
         assert_eq!(laid(&around), [2, 3], "{}", shown(&around));
         around.pass(5_000);
         let _ = engine.round(&mut around.turn());
         assert_eq!(laid(&around), [2, 3], "{}", shown(&around));
-        {
-            let mut data = station_flowing(&mut *engine);
-            let GatePlace::Shut(shut) = data.gate() else {
-                panic!("the gate is shut");
-            };
-            let _ = shut.open(gate, &mut around.turn());
-        }
+        let _ = open_gate!(station_flowing(&mut *engine), around);
         assert_eq!(around.port.published().len(), 1, "nothing went again");
         assert!(laid(&around).is_empty(), "{}", shown(&around));
         assert_eq!(expired(&around), 2);
@@ -2590,7 +2581,7 @@ fn a_kept_member_that_ages_while_the_gate_closes_is_withdrawn_expired_when_it_op
 
 /// A single that ends while the gate closes is pulled in the transmit
 /// section: its queue is back before the closing's barrier, which then
-/// ends, and the stop gives the proof back.
+/// ends. The port is told of the opening and of the closing's begin.
 #[test]
 fn a_single_that_ends_while_the_gate_closes_gives_its_queue_back() {
     running::<AccessPointModel<2>, _>(|run| {
@@ -2599,20 +2590,19 @@ fn a_single_that_ends_while_the_gate_closes_gives_its_queue_back() {
         around.port.set_air(BEST_EFFORT, Air::Hold);
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
-        {
-            let mut data = ap_flowing(&mut *engine);
-            let GatePlace::Open(open) = data.gate() else {
-                panic!("the gate is open");
-            };
-            let _ = open.close(&mut around.turn());
-        }
+        let opened =
+            |around: &Around<'_, AccessPointModel<2>>| around.port.state().parts.has(Part::Gate);
+        assert!(opened(&around), "the port was told of the opening");
+        let _ = close_gate!(ap_flowing(&mut *engine), around);
+        assert_eq!(around.port.counts().closings, 1, "and of the closing");
         // The single ends while the gate closes: its end is pulled in the
         // transmit section, before the barrier.
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         let _ = engine.round(&mut around.turn());
         assert_eq!(around.rates.lessons, 1);
-        assert!(around.told.gate.is_some());
+        assert_eq!(around.told.gates, 1, "the gate's closing ended");
+        assert!(!opened(&around));
         assert_eq!(
             around.port.queue(BEST_EFFORT).hardware,
             HardwareIs::Free,

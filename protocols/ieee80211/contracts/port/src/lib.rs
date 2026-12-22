@@ -128,7 +128,7 @@ pub use tx::{
     SingleResponse, SnrSample, TxBody, TxEstimate, TxOutcome, TxPower, TxResponse, TxStage,
     TxStatus, WithdrawCause,
 };
-pub use types::{ArbiterAuthority, ArbiterPool, GateClosed, GateIssuer, GateOpen, GatePool};
+pub use types::{ArbiterAuthority, ArbiterPool};
 
 #[cfg(test)]
 extern crate alloc;
@@ -180,7 +180,7 @@ pub use contention::{
     Backoff, BackoffDraw, BackoffSource, Contention, RemainingLifetime, WindowExponent,
 };
 pub use life::{
-    Install, MintSeal, PortBase, PortKey, PortPools, RadioPort, Retired, RetuneFailed,
+    Install, LiveRunning, MintSeal, PortBase, PortKey, PortPools, RadioPort, Retired, RetuneFailed,
     RetuneFailure, RetunePoll, Retuning, Running, StartFailed, StartFailure, StartPoll, Starting,
     StopFrom, StopPoll, StopRight, Stopped, Stopping, UnitsHome,
 };

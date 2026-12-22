@@ -48,7 +48,7 @@ Every right of an installation is a value branded by the installation
 comes only from an installation's mint (`PortPools`, through
 `oer-protocols-radio-port`'s `Mint`), with the radio stopped, the stop's
 right, the rights of the installation's layout (the radio's and each
-interface's, [Interfaces](#interfaces)) and the installation's closed gate
+interface's, [Interfaces](#interfaces)) and the gate's one place, shut
 (`Install`). A transition consumes the right it takes and returns the next,
 so a call with a spent, a stale or a foreign right cannot be written
 (`tests/ui/forged_right.rs`, E0451). The one door around the key is
@@ -62,10 +62,9 @@ or build dependency turns that on (`oer-tools-test-layers`,
 | `Starting`, `Retuning`, `Stopping` | `start`, `retune`, `stop` | the machine | their polls |
 | `RetuneFailed` | a failed retune (`RetuneFailure`, the retune poll's error) | the machine | `stop` |
 | `Running` | a confirmed start or retune | the machine | `retune`, `stop` |
+| `LiveRunning` | the same, beside `Running` | the radio's controller, with the request's end; the machine from a retune's request to its begin | `retune`; lent to `ShutGate::open` |
 | `StopRight` | the install | the machine, lent to a stop | `release` |
 | `Retired` | `retire`, with `Stopped` and `UnitsHome` | the machine | `release` |
-| `GateClosed` | the install; the gate's closing (`ClosingGate::poll`); the gate's rest (`TransmitGate::rest`) | the radio's controller; the machine from a retune's request to the retune's end or stop | `ShutGate::open`; a retune's request |
-| `GateOpen` | `ShutGate::open` | the gate's place (`TransmitGate`), open or closing; lent to a publication | the gate's closing |
 | `PairwiseSlot<'id, I>`, `GroupSlot<'id, I>`, `AgreementSlot<'id, I>`, `ReceiveOff<'id, I>` and their installed or set forms (an interface's) | the install (empty, off); the write that installs, adds, sets or removes them | their places (`KeyPlace`, `GroupPlace`, `AgreementPlace`, `RulePlace`) | the places' transitions |
 
 ## Interfaces
@@ -129,7 +128,7 @@ place at rest writes only its own state.
 ## The radio's life
 
 `RadioPort` (module `life`): `start(stopped, channel, now)` and
-`poll_start`, `retune(running, channel, &gate, now)` and
+`poll_start`, `retune(running, live, channel, now)` and
 `poll_retune`, `stop(&mut StopRight, from)` and `poll_stop`,
 `poll_units_home`, `retire(stopped, units)` and
 `release(retired, right)`. The two polls answer `Result`: a start that
@@ -140,9 +139,16 @@ leaves. A stop always ends in `Stopped`, with what the hardware held of
 every interface ended: its pairwise and group keys, its receive agreements
 and its receive rule cleared, the gate shut and what was on the air ended.
 The data's stop writes none of these ends: each place writes its rest by
-the radio's `Stopped`. A retune is begun under the
-installation's closed gate, which the machine holds from the request and
-lends by reference to the port's retune. There is no restart and no
+the radio's `Stopped`.
+
+A run has two halves, which a confirmed start or retune makes and nothing
+else does (`tests/ui/second_live_running.rs`, `copied_live_running.rs`):
+`Running`, the machine's, all a stop needs, and `LiveRunning`, the
+controller's, which opens the gate. A retune takes both
+(`tests/ui/retune_with_one_half.rs`), and its request is made under the shut
+gate: so it begins with the gate shut, and nothing opens the gate before it
+ends. The controller's half of an interrupted run opens nothing: the data is
+stopped with it. There is no restart and no
 reinstall: a port is installed once.
 
 ## The data path
@@ -220,14 +226,15 @@ as they were before the start, as it leaves every key place empty and
 every receive rule off: the radio's stop is the end of what a run wrote,
 and nothing of it is told or taken down by the run's controller.
 
-**The gate is a place** (`TransmitGate`): shut (the radio's controller
-holds the closed gate), open, or closing. `ShutGate::open` takes the
-closed gate the controller lends; `OpenGate::begin_close` begins its
-closing, and `ClosingGate::poll` gives the closed gate back to the
-controller once what is on the air ended: the data plane's one operation
-that is begun and polled. A closing gate is not closed again
-(the datapath's
-`tests/ui/close_of_a_closing_gate.rs`).
+**The gate is a place** (`TransmitGate`), one an installation, made by the
+mint: shut, open, or closing. What it is lies there alone, and who acts on
+it is lent a view (`TransmitGate::now`). `ShutGate::open` is lent the
+controller's half of the run (`tests/ui/open_by_a_foreign_run.rs`); a
+publication is lent the `OpenGate`; `OpenGate::begin_close` begins the
+closing, and `ClosingGate::poll` shuts the place once what is on the air
+ended: the data plane's one operation that is begun and polled. A closing
+gate is not closed again and an open one not opened
+(`tests/ui/close_of_a_closing_gate.rs`, `open_of_a_gate_not_shut.rs`).
 
 ## Receive as a round
 

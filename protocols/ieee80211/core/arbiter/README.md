@@ -18,18 +18,15 @@ Credentials, scan policy, DMA storage and executor resources belong to the
 service or composition. Monitor filters remain upper-MAC policy. ESP-NOW's
 exclusive station-address plan is at the tag `legacy-unbuilt-2026-12-08`.
 
-The arbiter carries the lower-MAC `GateOpen<'id>` and `GateClosed<'id>`
-directly. Both own the install's one `GatePlace`; only the backend's
-retained `GateIssuer` turns a completed hardware barrier into closed
-evidence. Arbiter actions transfer that place rather than abstract test
-tokens or independently minted slots.
+The transmit gate is the data engine's. The arbiter keeps what it asked of
+it and was told (open, closing, closed, opening): its actions `CloseGate` and
+`OpenGate` ask, and `gate_closed` and `gate_opened` tell.
 
 An arbiter-backed installation declares `ArbiterPool` in its complete pool
-set. It yields the open gate, backend issuer and one `ArbiterAuthority` at
-the same component path. `Arbiter::new` consumes that authority, so handing
-a gate out for a cycle cannot construct a second arbiter with new lease
-places. Primary/absence places, lease IDs, leases, replies, notices and
-pending retunes carry the invariant installation lifetime and gate path.
+set, which yields one `ArbiterAuthority` at its component path.
+`Arbiter::new` consumes it, so no second arbiter with new lease places can be
+constructed. Primary/absence places, lease IDs, leases, replies, notices and
+pending retunes carry the invariant installation lifetime and component path.
 Sibling components and separate installations cannot exchange those values.
 Station tokens retain this path independently of the connection epoch path.
 Lease identities never wrap: exhaustion returns `IdentityExhausted` and the
@@ -126,18 +123,19 @@ A refused lease move consumes the arbiter. `RetuneRefused::Return` gives
 back the working arbiter and the home `PendingRetune`, already in `Retuning`.
 A refused return or shared move yields `RetuneRefused::Failed`. Without a
 running port, consumers poll `ArbiterNotice` through `poll_notice`; that
-exhaustive type contains only station/AP notices and cannot take a gate or
+exhaustive type contains only station/AP notices and cannot take a
 retune token. `finish(self, ArbiterEnd)` consumes planning and coordinator
 authority. `PortFailed` returns `FailedArbiter`, which only drains its outbox
-and retains late gate/retune returns. `Stopped` cancels leases with `Stopped`
+and takes a late retune's end. `Stopped` cancels leases with `Stopped`
 and returns a distinct `StoppedArbiter` bank. Idle station places and cancelled
 lease places are retained in `StationPlaceReturns`; they have no restart
 authority. A successful restart returns the complete `StationPlaces` owner
 alongside the arbiter. Its fields are private, so partial return collections
 cannot be passed into a station restart. `StoppedArbiter::restart(channel, returns)`
-preserves the policy, gate and monotonic lease sequence without minting another place.
-An unreturned gate terminal or admission place yields `IncompleteArbiter`
-with both resource collections; a closed gate is reopened through the new coordinator's first cycle. It has no request, ready, retuned or coordinator input methods;
+preserves the policy and the monotonic lease sequence without minting another place.
+The radio's stop shut the gate, whatever ran in it, so the new
+coordinator's first cycle opens it. An unreturned admission place yields
+`IncompleteArbiter` with the bank and the places. It has no request, ready, retuned or coordinator input methods;
 draining requires no clock and cannot issue another AP Start. Failure cancels
 each still-held admission place once, withdraws a queued AP start/announcement
 and preserves already owed terminals. Failure recovery needs a new installation and its unique `ArbiterAuthority`;

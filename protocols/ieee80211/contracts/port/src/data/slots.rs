@@ -25,8 +25,8 @@ use super::{
     Agreement, AgreementSlot, ControlCommands, GatePort, GroupSlot, InstalledGroup,
     InstalledPairwise, LinkCommands, PairwiseSlot, PortSink, ReceiveOff, Receiving, Sealed,
 };
-use crate::life::Stopped;
-use crate::{GateClosed, GateOpen, InterfaceRole, SupportedBlockAck};
+use crate::life::{LiveRunning, Stopped};
+use crate::{InterfaceRole, SupportedBlockAck};
 
 /// What a pairwise key's place is, read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -643,10 +643,10 @@ impl<'p, 'id, I: InterfaceRole, S, A> LiveAgreement<'p, 'id, I, S, A> {
     }
 }
 
-/// What the transmit gate is, read.
+/// What the transmit gate is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GateIs {
-    /// Shut: the radio's controller holds the closed gate.
+    /// Shut: nothing goes, and nothing is on the air.
     Shut,
     /// Open: chains go.
     Open,
@@ -654,20 +654,17 @@ pub enum GateIs {
     Closing,
 }
 
-enum GateState<'id> {
-    Shut,
-    Open(GateOpen<'id>),
-    Closing(GateOpen<'id>),
-}
-
-/// The place of the transmit gate while the data holds it: shut (the
-/// radio's controller holds the closed gate), open, or closing. Its
-/// closing is the data plane's one operation that is begun and polled.
+/// The place of an installation's transmit gate: shut, open, or closing.
+/// The mint makes the one place ([`Install`](crate::Install)), and what the
+/// gate is lies here alone: who acts on it is lent a view
+/// ([`TransmitGate::now`]). Its closing is the data plane's one operation
+/// that is begun and polled.
 pub struct TransmitGate<'id> {
-    state: GateState<'id>,
+    is: GateIs,
+    brand: PhantomData<fn(&'id ()) -> &'id ()>,
 }
 
-/// The proof of the gate's place's state, borrowing the place.
+/// The gate's place now: a view of its state, borrowing the place.
 pub enum GateNow<'p, 'id> {
     /// Shut.
     Shut(ShutGate<'p, 'id>),
@@ -677,12 +674,12 @@ pub enum GateNow<'p, 'id> {
     Closing(ClosingGate<'p, 'id>),
 }
 
-/// The gate's place, shut.
+/// The gate's place, shut: what a retune's request is made under.
 pub struct ShutGate<'p, 'id> {
     place: &'p mut TransmitGate<'id>,
 }
 
-/// The gate's place, open.
+/// The gate's place, open: what a chain's publication is lent.
 pub struct OpenGate<'p, 'id> {
     place: &'p mut TransmitGate<'id>,
 }
@@ -693,60 +690,52 @@ pub struct ClosingGate<'p, 'id> {
 }
 
 impl<'id> TransmitGate<'id> {
-    /// The gate's place, shut.
-    pub const fn shut() -> Self {
+    /// The gate's place, shut, as the mint makes it.
+    pub(crate) const fn shut() -> Self {
         Self {
-            state: GateState::Shut,
+            is: GateIs::Shut,
+            brand: PhantomData,
         }
+    }
+
+    /// A shut gate made without an installation's mint: for the tests of a
+    /// core that asks under it, never a product build.
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn forge() -> Self {
+        Self::shut()
     }
 
     /// What the gate is.
     pub const fn is(&self) -> GateIs {
-        match self.state {
-            GateState::Shut => GateIs::Shut,
-            GateState::Open(_) => GateIs::Open,
-            GateState::Closing(_) => GateIs::Closing,
-        }
+        self.is
     }
 
-    /// The open gate, which a chain's publication is lent: none while it is
-    /// shut or closing.
-    pub const fn open_gate(&self) -> Option<&GateOpen<'id>> {
-        match &self.state {
-            GateState::Open(open) => Some(open),
-            GateState::Shut | GateState::Closing(_) => None,
-        }
-    }
-
-    /// The proof of the place's state.
+    /// The view of the place's state.
     pub const fn now(&mut self) -> GateNow<'_, 'id> {
-        match self.state {
-            GateState::Shut => GateNow::Shut(ShutGate { place: self }),
-            GateState::Open(_) => GateNow::Open(OpenGate { place: self }),
-            GateState::Closing(_) => GateNow::Closing(ClosingGate { place: self }),
+        match self.is {
+            GateIs::Shut => GateNow::Shut(ShutGate { place: self }),
+            GateIs::Open => GateNow::Open(OpenGate { place: self }),
+            GateIs::Closing => GateNow::Closing(ClosingGate { place: self }),
         }
     }
 
-    /// The radio stopped: the gate is shut, and an open or closing gate
-    /// comes back closed, for its controller. It cannot refuse.
-    pub fn rest(&mut self, _stopped: &Stopped<'id>) -> Option<GateClosed<'id>> {
-        // RIGHTS: the gate leaves the place closed, to its controller.
-        match core::mem::replace(&mut self.state, GateState::Shut) {
-            GateState::Shut => None,
-            GateState::Open(open) | GateState::Closing(open) => Some(crate::types::close(open)),
-        }
+    /// The radio stopped: the gate is shut. It cannot refuse.
+    pub const fn rest(&mut self, _stopped: &Stopped<'id>) {
+        self.is = GateIs::Shut;
     }
 }
 
 impl<'p, 'id> ShutGate<'p, 'id> {
-    /// Open the closed gate the radio's controller lends: from now chains
-    /// go.
-    pub fn open<P: GatePort<'id>>(self, port: &mut P, gate: GateClosed<'id>) -> OpenGate<'p, 'id> {
+    /// Open the gate of the running radio, as its controller's half of the
+    /// run proves: from now chains go.
+    pub fn open<P: GatePort<'id>>(
+        self,
+        port: &mut P,
+        _live: &LiveRunning<'id>,
+    ) -> OpenGate<'p, 'id> {
         let place = self.place;
-        // RIGHTS: the closed gate becomes the open one in the place.
-        let open = crate::types::open(gate);
-        port.gate_opened(Sealed::new(), &open);
-        place.state = GateState::Open(open);
+        port.gate_opened(Sealed::new());
+        place.is = GateIs::Open;
         OpenGate { place }
     }
 }
@@ -755,22 +744,15 @@ impl<'p, 'id> OpenGate<'p, 'id> {
     /// Begin the gate's closing: nothing new goes from now.
     pub fn begin_close<P: GatePort<'id>>(self, port: &mut P, now: Instant) -> ClosingGate<'p, 'id> {
         let place = self.place;
-        // RIGHTS: an open view is made of an open place only; the open gate
-        // moves from Open to Closing in the place.
-        if let GateState::Open(_) = place.state
-            && let GateState::Open(open) = core::mem::replace(&mut place.state, GateState::Shut)
-        {
-            port.begin_close(Sealed::new(), &open, now);
-            place.state = GateState::Closing(open);
-        }
+        port.begin_close(Sealed::new(), now);
+        place.is = GateIs::Closing;
         ClosingGate { place }
     }
 }
 
 impl<'p, 'id> ClosingGate<'p, 'id> {
     /// Poll the gate's closing through `sink`: once what is on the air
-    /// ended, the place is shut and the closed gate goes to the radio's
-    /// controller.
+    /// ended, the place is shut.
     ///
     /// # Errors
     ///
@@ -780,21 +762,13 @@ impl<'p, 'id> ClosingGate<'p, 'id> {
         port: &mut P,
         now: Instant,
         sink: &mut impl PortSink,
-    ) -> Result<(ShutGate<'p, 'id>, GateClosed<'id>), Self> {
+    ) -> Result<ShutGate<'p, 'id>, Self> {
         let place = self.place;
-        let GateState::Closing(open) = &place.state else {
-            return Err(Self { place });
-        };
-        if port.poll_close(Sealed::new(), open, now, sink).is_pending() {
+        if port.poll_close(Sealed::new(), now, sink).is_pending() {
             return Err(Self { place });
         }
-        // RIGHTS: the gate leaves the place closed, to its controller.
-        match core::mem::replace(&mut place.state, GateState::Shut) {
-            GateState::Closing(open) | GateState::Open(open) => {
-                Ok((ShutGate { place }, crate::types::close(open)))
-            }
-            GateState::Shut => Err(Self { place }),
-        }
+        place.is = GateIs::Shut;
+        Ok(ShutGate { place })
     }
 }
 

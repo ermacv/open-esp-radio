@@ -6,7 +6,7 @@ use core::task::{Context, Waker};
 
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    Channel, ChannelWidth, GateClosed, GateNow, PortPools, RadioPort, RegulatedChannel,
+    Channel, ChannelWidth, GateNow, LiveRunning, PortPools, RadioPort, RegulatedChannel,
     Running as RadioRunning, StartPoll, StopFrom, StopPoll, StopRight, Stopped, SupportedChannel,
     TransmitGate,
 };
@@ -61,14 +61,14 @@ pub(crate) fn installed<R>(body: impl for<'id> FnOnce(Installed<'id>) -> R) -> R
             let mut port = StationPort::new(install.key, channel(1));
             let mut cx = Context::from_waker(Waker::noop());
             let starting = port.start(install.stopped, channel(6), Instant::EPOCH);
-            let Ok(StartPoll::Running(_running)) =
+            let Ok(StartPoll::Running(_running, live)) =
                 port.poll_start(starting, &mut cx, Instant::EPOCH)
             else {
                 panic!("the model starts at once");
             };
-            let mut gate = TransmitGate::shut();
+            let mut gate = install.gate;
             if let GateNow::Shut(shut) = gate.now() {
-                let _open = shut.open(&mut port, install.gate);
+                let _open = shut.open(&mut port, &live);
             }
             body(Installed { port, gate })
         }
@@ -81,27 +81,28 @@ pub(crate) fn installed<R>(body: impl for<'id> FnOnce(Installed<'id>) -> R) -> R
 }
 
 /// A model installation of the layout `L`, its radio running and its gate
-/// closed, as the controller holds it, its port carrying the layout's
-/// records.
+/// shut, its port carrying the layout's records.
 pub(crate) struct Running<'id, L: Records, const P: usize = MODEL_PLACES> {
     pub port: ModelPort<'id, L, P, L::Record>,
     pub data: ModelRights<'id, L>,
-    pub gate: GateClosed<'id>,
-    /// The radio runs.
+    pub gate: TransmitGate<'id>,
+    /// The radio runs: the machine's half and the controller's.
     pub running: RadioRunning<'id>,
+    pub live: LiveRunning<'id>,
     /// The right to stop it.
     pub right: StopRight<'id>,
 }
 
 /// The radio stopped, its places resting by `rest` with the radio's
 /// `Stopped` lent, then started again: the running radio, as an
-/// installation's stop and its next run make it.
+/// installation's stop and its next run make it, and the controller's half
+/// of the new run.
 pub(crate) fn cycle<'id, L: Served, R, const P: usize>(
     port: &mut ModelPort<'id, L, P, R>,
     running: RadioRunning<'id>,
     right: &mut StopRight<'id>,
     rest: impl FnOnce(&mut ModelPort<'id, L, P, R>, &Stopped<'id>),
-) -> RadioRunning<'id> {
+) -> (RadioRunning<'id>, LiveRunning<'id>) {
     let mut cx = Context::from_waker(Waker::noop());
     let mut stopping = port.stop(right, StopFrom::Running(running));
     let stopped = loop {
@@ -112,14 +113,15 @@ pub(crate) fn cycle<'id, L: Served, R, const P: usize>(
     };
     rest(port, &stopped);
     let starting = port.start(stopped, channel(6), Instant::EPOCH);
-    let Ok(StartPoll::Running(running)) = port.poll_start(starting, &mut cx, Instant::EPOCH) else {
+    let Ok(StartPoll::Running(running, live)) = port.poll_start(starting, &mut cx, Instant::EPOCH)
+    else {
         panic!("the model starts at once");
     };
-    running
+    (running, live)
 }
 
 /// Run `body` over a fresh model installation of the layout `L`, running,
-/// its gate closed.
+/// its gate shut.
 pub(crate) fn running<L: Records, T>(body: impl for<'id> FnOnce(Running<'id, L>) -> T) -> T {
     running_on::<L, MODEL_PLACES, T>(body)
 }
@@ -133,7 +135,8 @@ pub(crate) fn running_on<L: Records, const P: usize, T>(
         let mut port = ModelPort::<'_, L, P, L::Record>::new(install.key, channel(1));
         let mut cx = Context::from_waker(Waker::noop());
         let starting = port.start(install.stopped, channel(6), Instant::EPOCH);
-        let Ok(StartPoll::Running(running)) = port.poll_start(starting, &mut cx, Instant::EPOCH)
+        let Ok(StartPoll::Running(running, live)) =
+            port.poll_start(starting, &mut cx, Instant::EPOCH)
         else {
             panic!("the model starts at once");
         };
@@ -142,6 +145,7 @@ pub(crate) fn running_on<L: Records, const P: usize, T>(
             data: install.data,
             gate: install.gate,
             running,
+            live,
             right: install.right,
         })
     }));

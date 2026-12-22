@@ -34,9 +34,9 @@ use std::vec::Vec;
 
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint, AgreementIs, AgreementNow, AgreementPlace, ControlCommands, GateClosed, GateIs,
-    GateNow, GatePort, GroupIs, GroupNow, GroupPlace, InterfaceLayout, InterfaceRights,
-    InterfaceRole, KeyIs, KeyNow, KeyPlace, Layout, LayoutRights, LinkCommands, PortBase, PortSink,
+    AccessPoint, AgreementIs, AgreementNow, AgreementPlace, ControlCommands, GateIs, GateNow,
+    GatePort, GroupIs, GroupNow, GroupPlace, InterfaceLayout, InterfaceRights, InterfaceRole,
+    KeyIs, KeyNow, KeyPlace, Layout, LayoutRights, LinkCommands, LiveRunning, PortBase, PortSink,
     PortWake, RadioLayout, RadioPort, RetunePoll, Round, RuleIs, RuleNow, RulePlace, StartPoll,
     Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight, Stopped, TbttEvent,
     TransmitGate, TxFacts, ValueCommand,
@@ -94,10 +94,10 @@ pub trait Harness<'id, L: Layout> {
     fn interface_record<I: InterfaceRole>(&self) -> Vec<Self::Programmed>;
     /// What the hardware holds of the interface `I`.
     fn interface_state<I: InterfaceRole>(&self) -> Self::InterfaceState;
-    /// How the closed gates the port was given were used: a retune begun
-    /// with one, or an opening, while the port's own gate was open, is a
-    /// closing that gave the gate before what was on the air ended.
-    fn closed_gate_use(&self) -> GateUse;
+    /// What the port's own gate was at each retune and opening: one while it
+    /// was open is a closing that shut the place before what was on the air
+    /// ended.
+    fn shut_gate_use(&self) -> GateUse;
 }
 
 /// Whether a single's frame was acknowledged.
@@ -111,7 +111,8 @@ pub enum Acknowledged {
     Unknown,
 }
 
-/// How the port's closed gates were used.
+/// What the port's gate was where a shut gate was used: at a retune and at
+/// an opening.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GateUse {
     /// Each while the port's gate was shut.
@@ -156,8 +157,8 @@ pub struct Rights<'id, L: Layout> {
     pub right: StopRight<'id>,
     /// The interfaces' rights, while the data is stopped.
     pub data: Option<LayoutRights<'id, L>>,
-    /// The gate, closed.
-    pub gate: Option<GateClosed<'id>>,
+    /// The gate's place.
+    pub gate: TransmitGate<'id>,
 }
 
 /// A sink of the TBTT, which the suite does not read.
@@ -183,11 +184,14 @@ pub fn data_mpdu(len: usize) -> Vec<u8> {
     bytes
 }
 
-/// Start the stopped radio and confirm it: the running radio.
+/// Start the stopped radio and confirm it: the run's two halves.
 fn run<'id, H, L: Layout>(
     harness: &mut H,
     rights: &mut Rights<'id, L>,
-) -> oer_protocols_ieee80211_contracts_port::Running<'id>
+) -> (
+    oer_protocols_ieee80211_contracts_port::Running<'id>,
+    LiveRunning<'id>,
+)
 where
     H: Harness<'id, L>,
 {
@@ -195,7 +199,7 @@ where
     let stopped = rights.stopped.take().expect("the radio is stopped");
     let starting = harness.port().start(stopped, channel, NOW);
     match harness.port().poll_start(starting, &mut cx(), NOW) {
-        Ok(StartPoll::Running(running)) => running,
+        Ok(StartPoll::Running(running, live)) => (running, live),
         Ok(StartPoll::Pending(_)) | Err(_) => panic!("the start runs the radio"),
     }
 }
@@ -220,23 +224,22 @@ fn stop<'id, H, L: Layout>(
     rights.stopped = Some(stopped);
 }
 
-/// Open the closed gate the suite holds in `gate`'s shut place.
+/// Open the shut `gate` of the run `live` is of.
 fn open_gate<'id, H, L: Layout>(
     harness: &mut H,
     gate: &mut TransmitGate<'id>,
-    closed: GateClosed<'id>,
+    live: &LiveRunning<'id>,
 ) where
     H: Harness<'id, L>,
 {
     let GateNow::Shut(shut) = gate.now() else {
         panic!("the gate's place is shut");
     };
-    let _ = shut.open(harness.port(), closed);
+    let _ = shut.open(harness.port(), live);
 }
 
-/// Close the open gate of `gate`'s place: its closing ends within its
-/// bound, the place is shut and the closed gate comes back.
-fn close_gate<'id, H, L: Layout>(harness: &mut H, gate: &mut TransmitGate<'id>) -> GateClosed<'id>
+/// Close the open `gate`: its closing ends within its bound, the place shut.
+fn close_gate<'id, H, L: Layout>(harness: &mut H, gate: &mut TransmitGate<'id>)
 where
     H: Harness<'id, L>,
 {
@@ -247,7 +250,7 @@ where
     let mut ends = Ends;
     for _ in 0..16 {
         match closing.poll(harness.port(), NOW, &mut ends) {
-            Ok((_, closed)) => return closed,
+            Ok(_shut) => return,
             Err(again) => closing = again,
         }
         harness.port().serve(
@@ -375,15 +378,11 @@ fn disagree<'id, P: LinkCommands<'id>, I: InterfaceRole>(
 fn data_run<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     rights: &mut Rights<'id, StationLayout<G, A>>,
+    live: &LiveRunning<'id>,
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let mut gate = TransmitGate::shut();
-    open_gate(
-        harness,
-        &mut gate,
-        rights.gate.take().expect("the gate is closed"),
-    );
+    open_gate(harness, &mut rights.gate, live);
     let StationRights {
         pairwise: [pairwise],
         groups,
@@ -435,7 +434,7 @@ fn data_run<'id, H, const G: usize, const A: usize>(
     harness
         .port()
         .set_values(ValueCommand::SetHe(StationHe::Off));
-    rights.gate = Some(close_gate(harness, &mut gate));
+    close_gate(harness, &mut rights.gate);
     rights.data = Some(StationRights {
         pairwise: [pairwise],
         groups,
@@ -453,8 +452,8 @@ pub fn every_right_is_in_exactly_one_place<'id, H, const G: usize, const A: usiz
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let running = run(harness, &mut rights);
-    data_run(harness, &mut rights);
+    let (running, live) = run(harness, &mut rights);
+    data_run(harness, &mut rights, &live);
     stop(harness, &mut rights, running);
     retire_whole(harness, rights);
 }
@@ -468,7 +467,7 @@ fn home<T, const N: usize>(rights: Vec<T>, what: &str) -> [T; N] {
 }
 
 /// Retire and release a stopped installation: every right is home, the
-/// gate closed, the units home.
+/// gate shut, the units home.
 fn retire_whole<'id, H, L: Layout>(harness: &mut H, rights: Rights<'id, L>)
 where
     H: Harness<'id, L>,
@@ -483,11 +482,15 @@ where
         data,
         gate,
     } = rights;
-    assert!(gate.is_some(), "the gate is closed at the stop's end");
     assert_eq!(
-        harness.closed_gate_use(),
+        gate.is(),
+        GateIs::Shut,
+        "the gate is shut at the stop's end"
+    );
+    assert_eq!(
+        harness.shut_gate_use(),
         GateUse::WhileShut,
-        "no closed gate is used while the port's gate is open"
+        "no retune and no opening while the port's gate is open"
     );
     assert!(data.is_some(), "every data right is home");
     let retired = harness
@@ -509,7 +512,7 @@ pub fn the_receive_rule_is_a_right<'id, H, const G: usize, const A: usize>(
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let running = run(harness, &mut rights);
+    let (running, _live) = run(harness, &mut rights);
     let station = rights.data.take().expect("the rights are home");
     let off_state = harness.state();
     let mut place = RulePlace::new(station.receive);
@@ -559,7 +562,7 @@ pub fn a_clients_key_goes_alone<'id, H, const P: usize, const G: usize, const A:
         }
     }
     let client = |last: u8| IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, last])).unwrap();
-    let running = run(harness, &mut rights);
+    let (running, _live) = run(harness, &mut rights);
     let access_point = rights.data.take().expect("the rights are home");
     let mut slots: Vec<_> = access_point.pairwise.into_iter().collect();
     let mut second = KeyPlace::new(slots.remove(1));
@@ -717,13 +720,8 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
             panic!("each interface needs a pairwise place, a group slot and an agreement's slot");
         }
     }
-    let running = run(harness, &mut rights);
-    let mut gate = TransmitGate::shut();
-    open_gate(
-        harness,
-        &mut gate,
-        rights.gate.take().expect("the gate is closed"),
-    );
+    let (running, live) = run(harness, &mut rights);
+    open_gate(harness, &mut rights.gate, &live);
     let (station, access_point) = rights.data.take().expect("the rights are home");
     let InterfaceRights {
         pairwise: [pairwise],
@@ -808,7 +806,7 @@ pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, co
     );
     let (agreement, ()) = places.agreement.into_slot(harness.port(), |()| ());
     agreements.insert(0, agreement);
-    rights.gate = Some(close_gate(harness, &mut gate));
+    close_gate(harness, &mut rights.gate);
     rights.data = Some((
         InterfaceRights {
             pairwise: [places
@@ -849,12 +847,12 @@ pub fn a_second_run_is_as_the_first<'id, H, const G: usize, const A: usize>(
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    // The gate is closed at each start and opened only on a running radio;
+    // The gate is shut at each start and opened only on a running radio;
     // the data path takes down the keys and closes the gate with their own
     // writes, so each run's data path is part of what is compared.
     let before = harness.state();
-    let running = run(harness, &mut rights);
-    data_run(harness, &mut rights);
+    let (running, live) = run(harness, &mut rights);
+    data_run(harness, &mut rights, &live);
     let first = harness.record();
     stop(harness, &mut rights, running);
     assert_eq!(
@@ -863,8 +861,8 @@ pub fn a_second_run_is_as_the_first<'id, H, const G: usize, const A: usize>(
         "a stop leaves the state before its start"
     );
     for anomaly in 0..harness.anomalies() {
-        let running = run(harness, &mut rights);
-        data_run(harness, &mut rights);
+        let (running, live) = run(harness, &mut rights);
+        data_run(harness, &mut rights, &live);
         assert_eq!(harness.record(), first, "each run programs as the first");
         harness.raise(anomaly);
         stop(harness, &mut rights, running);
@@ -874,8 +872,8 @@ pub fn a_second_run_is_as_the_first<'id, H, const G: usize, const A: usize>(
             "the indication is clear after the stop of anomaly {anomaly}"
         );
     }
-    let running = run(harness, &mut rights);
-    data_run(harness, &mut rights);
+    let (running, live) = run(harness, &mut rights);
+    data_run(harness, &mut rights, &live);
     harness.hold_busy();
     stop(harness, &mut rights, running);
     assert_eq!(
@@ -884,8 +882,8 @@ pub fn a_second_run_is_as_the_first<'id, H, const G: usize, const A: usize>(
         "the last resort leaves the state before the start"
     );
     for _ in 0..8 {
-        let running = run(harness, &mut rights);
-        data_run(harness, &mut rights);
+        let (running, live) = run(harness, &mut rights);
+        data_run(harness, &mut rights, &live);
         assert_eq!(
             harness.record(),
             first,
@@ -906,13 +904,8 @@ pub fn a_stop_ends_everything_on_the_air<'id, H, const G: usize, const A: usize>
     H: Harness<'id, StationLayout<G, A>>,
 {
     use WmmAccessCategory as Ac;
-    let running = run(harness, &mut rights);
-    let mut gate = TransmitGate::shut();
-    open_gate(
-        harness,
-        &mut gate,
-        rights.gate.take().expect("the gate is closed"),
-    );
+    let (running, live) = run(harness, &mut rights);
+    open_gate(harness, &mut rights.gate, &live);
     harness.hold_air();
     harness.send::<Station>(Ac::Voice);
     assert_eq!(harness.chains_on(Ac::Voice), 1, "the frame is on the air");
@@ -924,20 +917,16 @@ pub fn a_stop_ends_everything_on_the_air<'id, H, const G: usize, const A: usize>
         "the stop ended what was on the air, its end not known"
     );
     assert_eq!(harness.settle(), None, "nothing else is left to settle");
-    // The stop took the open gate: its place gives it back closed.
+    // The stop took the open gate: its place rests shut.
     let stopped = rights.stopped.as_ref().expect("the radio is stopped");
-    rights.gate = gate.rest(stopped);
-    assert!(
-        rights.gate.is_some(),
-        "the open gate comes back closed at rest"
-    );
+    rights.gate.rest(stopped);
+    assert_eq!(rights.gate.is(), GateIs::Shut, "the open gate rests shut");
     retire_whole(harness, rights);
 }
 
 /// **The gate's closing waits for the air**: while a chain is on the air,
-/// a poll of the closing gate leaves its place closing and gives no closed
-/// gate, however often it is asked; once the chain ended, the poll shuts
-/// the place and gives the closed gate to its controller.
+/// a poll of the closing gate leaves its place closing, however often it is
+/// asked; once the chain ended, the poll shuts the place.
 pub fn the_gates_closing_waits_for_the_air<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<G, A>>,
@@ -945,78 +934,61 @@ pub fn the_gates_closing_waits_for_the_air<'id, H, const G: usize, const A: usiz
     H: Harness<'id, StationLayout<G, A>>,
 {
     use WmmAccessCategory as Ac;
-    let running = run(harness, &mut rights);
-    let mut gate = TransmitGate::shut();
-    open_gate(
-        harness,
-        &mut gate,
-        rights.gate.take().expect("the gate is closed"),
-    );
+    let (running, live) = run(harness, &mut rights);
+    open_gate(harness, &mut rights.gate, &live);
     harness.hold_air();
     harness.send::<Station>(Ac::BestEffort);
-    let GateNow::Open(open) = gate.now() else {
+    let GateNow::Open(open) = rights.gate.now() else {
         panic!("the gate is open");
     };
     let mut closing = open.begin_close(harness.port(), NOW);
     let mut ends = Ends;
     for _ in 0..4 {
         closing = match closing.poll(harness.port(), NOW, &mut ends) {
-            Ok(_) => panic!("a poll while the chain is on the air gives no closed gate"),
+            Ok(_) => panic!("a poll while the chain is on the air shuts no gate"),
             Err(again) => again,
         };
     }
     assert_eq!(
-        gate.is(),
+        rights.gate.is(),
         GateIs::Closing,
         "a pending poll leaves the place closing"
     );
-    assert!(
-        gate.open_gate().is_none(),
-        "a closing gate lends no publication"
-    );
     harness.release_air();
-    let GateNow::Closing(closing) = gate.now() else {
+    let GateNow::Closing(closing) = rights.gate.now() else {
         panic!("the gate is closing");
     };
-    let Ok((_, closed)) = closing.poll(harness.port(), NOW, &mut ends) else {
+    let Ok(_shut) = closing.poll(harness.port(), NOW, &mut ends) else {
         panic!("the gate closes once the air is quiet");
     };
-    assert_eq!(
-        gate.is(),
-        GateIs::Shut,
-        "the closed gate leaves the place shut"
-    );
+    assert_eq!(rights.gate.is(), GateIs::Shut);
     assert_eq!(
         harness.settle(),
         Some((Ac::BestEffort, Acknowledged::Yes)),
         "the chain that ended settles"
     );
     stop(harness, &mut rights, running);
-    rights.gate = Some(closed);
     retire_whole(harness, rights);
 }
 
-/// **A retune begins with a closed gate the port shut**: the gate's
-/// closing is polled with a chain on the air until it gives the closed
-/// gate, and the retune begun with that gate finds the port's own gate
-/// shut ([`Harness::closed_gate_use`], read at the retirement).
-pub fn a_retune_takes_a_gate_the_port_shut<'id, H, const G: usize, const A: usize>(
+/// **A retune begins under a gate the port shut**: the gate's closing is
+/// polled with a chain on the air until the place is shut, and the retune
+/// begun then finds the port's own gate shut ([`Harness::shut_gate_use`],
+/// read at the retirement). The retune ends both halves of the run, and the
+/// run it confirms has two of its own, whose controller's half opens the
+/// gate again.
+pub fn a_retune_begins_under_a_gate_the_port_shut<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<G, A>>,
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
     use WmmAccessCategory as Ac;
-    let running = run(harness, &mut rights);
-    let mut gate = TransmitGate::shut();
-    open_gate(
-        harness,
-        &mut gate,
-        rights.gate.take().expect("the gate is closed"),
-    );
+    let (running, live) = run(harness, &mut rights);
+    open_gate(harness, &mut rights.gate, &live);
     harness.hold_air();
     harness.send::<Station>(Ac::BestEffort);
-    let GateNow::Open(open) = gate.now() else {
+    let GateNow::Open(open) = rights.gate.now() else {
         panic!("the gate is open");
     };
     let mut closing = open.begin_close(harness.port(), NOW);
@@ -1024,25 +996,26 @@ pub fn a_retune_takes_a_gate_the_port_shut<'id, H, const G: usize, const A: usiz
     // The closing is polled until it answers; the chain ends between two
     // polls. Which poll answers is the place's to say, not this case's.
     let mut released = false;
-    let closed = loop {
+    loop {
         match closing.poll(harness.port(), NOW, &mut ends) {
-            Ok((_, closed)) => break closed,
+            Ok(_shut) => break,
             Err(again) => closing = again,
         }
         assert!(!released, "the gate closes once the air is quiet");
         harness.release_air();
         released = true;
-    };
+    }
     let channel = harness.channel();
-    let retuning = harness.port().retune(running, channel, &closed, NOW);
-    let running = match harness.port().poll_retune(retuning, &mut cx(), NOW) {
-        Ok(RetunePoll::Running(running)) => running,
+    let retuning = harness.port().retune(running, live, channel, NOW);
+    let (running, live) = match harness.port().poll_retune(retuning, &mut cx(), NOW) {
+        Ok(RetunePoll::Running(running, live)) => (running, live),
         Ok(RetunePoll::Pending(_)) | Err(_) => panic!("the retune runs the radio"),
     };
     harness.release_air();
     let _ = harness.settle();
+    open_gate(harness, &mut rights.gate, &live);
+    close_gate(harness, &mut rights.gate);
     stop(harness, &mut rights, running);
-    rights.gate = Some(closed);
     retire_whole(harness, rights);
 }
 
@@ -1050,7 +1023,7 @@ pub fn a_retune_takes_a_gate_the_port_shut<'id, H, const G: usize, const A: usiz
 /// an agreement and the receive rule written, the gate open, an anomaly
 /// indicated after the writes (or none), and the data and the radio
 /// stopped without a write of their own: each place comes to rest from the
-/// stopped radio, the gate's closed, and the hardware holds what it held
+/// stopped radio, the gate's shut, and the hardware holds what it held
 /// before the start. `address` and `rule` are the station's own.
 pub fn a_stop_takes_every_place_in_any_state<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
@@ -1069,13 +1042,8 @@ pub fn a_stop_takes_every_place_in_any_state<'id, H, const G: usize, const A: us
     let before = harness.state();
     // Each anomaly in its turn, then none.
     for anomaly in (0..harness.anomalies()).map(Some).chain([None]) {
-        let running = run(harness, &mut rights);
-        let mut gate = TransmitGate::shut();
-        open_gate(
-            harness,
-            &mut gate,
-            rights.gate.take().expect("the gate is closed"),
-        );
+        let (running, live) = run(harness, &mut rights);
+        open_gate(harness, &mut rights.gate, &live);
         let StationRights {
             pairwise: [pairwise],
             groups,
@@ -1105,11 +1073,8 @@ pub fn a_stop_takes_every_place_in_any_state<'id, H, const G: usize, const A: us
         group.rest(stopped);
         agreement.rest(stopped, |()| ());
         receiving.rest(stopped);
-        rights.gate = gate.rest(stopped);
-        assert!(
-            rights.gate.is_some(),
-            "the open gate comes back closed at rest"
-        );
+        rights.gate.rest(stopped);
+        assert_eq!(rights.gate.is(), GateIs::Shut, "the open gate rests shut");
         assert_eq!(
             (key.is(), group.is(), agreement.is(), receiving.is()),
             (KeyIs::Empty, GroupIs::Empty, AgreementIs::Slot, RuleIs::Off),
@@ -1145,7 +1110,7 @@ pub fn the_indication_holds_until_the_stop<'id, H, const G: usize, const A: usiz
     H: Harness<'id, StationLayout<G, A>>,
 {
     for anomaly in 0..harness.anomalies() {
-        let running = run(harness, &mut rights);
+        let (running, _live) = run(harness, &mut rights);
         assert!(!harness.port().poll_facts(&mut cx()).needs_stop.is_raised());
         harness.raise(anomaly);
         assert!(harness.port().poll_facts(&mut cx()).needs_stop.is_raised());
@@ -1167,7 +1132,7 @@ pub fn a_unit_is_in_one_place<'id, H, const G: usize, const A: usize>(
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let running = run(harness, &mut rights);
+    let (running, _live) = run(harness, &mut rights);
     harness.land(&data_mpdu(40));
     harness.land(&data_mpdu(40));
     let mut round = Round::open(harness.port(), NOW);
@@ -1206,7 +1171,7 @@ pub fn a_round_services_the_ring_once<'id, H, const G: usize, const A: usize>(
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let running = run(harness, &mut rights);
+    let (running, _live) = run(harness, &mut rights);
     for _ in 0..places + 2 {
         harness.land(&data_mpdu(20));
     }
@@ -1236,7 +1201,7 @@ pub fn an_unclassifiable_frame_goes_back_at_its_staging<'id, H, const G: usize, 
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    let running = run(harness, &mut rights);
+    let (running, _live) = run(harness, &mut rights);
     // Protocol version 3: no frame of this standard.
     harness.land(&[0xff; 24]);
     harness.land(&data_mpdu(20));
