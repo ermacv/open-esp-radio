@@ -10,6 +10,7 @@ use oer_protocols_ieee80211_contracts_port::{RxCryptoStatus, RxEvidence, RxMeta}
 use oer_protocols_ieee80211_testing_model::AccessPointModel;
 use oer_protocols_ieee80211_testing_model::Programmed;
 use oer_protocols_ieee80211_testing_model::StationModel;
+use oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator;
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::Tid;
@@ -22,7 +23,7 @@ pub(super) fn meta() -> RxMeta {
     RxMeta::unavailable(Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap())
 }
 
-fn verified() -> RxMeta {
+pub(super) fn verified() -> RxMeta {
     RxMeta {
         crypto: RxEvidence::HardwareObserved(RxCryptoStatus::DecryptedAndIntegrityVerified),
         ..meta()
@@ -52,15 +53,69 @@ fn ethernet(ether_type: u16, tag: u8) -> Vec<u8> {
     frame
 }
 
-/// The same data MPDU, protected: a CCMP header the port keeps before the
-/// body.
+/// The same data MPDU, protected with packet number 1.
 fn protected(sequence: u16, tag: u8) -> Vec<u8> {
-    let plain = data(sequence, IPV4, tag);
-    let mut frame = plain[..24].to_vec();
+    ciphered(&data(sequence, IPV4, tag), 1)
+}
+
+/// `plain`, a data MPDU, as the port gives it once decrypted: the CCMP
+/// header of packet number `number` under the pairwise key before its body.
+pub(super) fn ciphered(plain: &[u8], number: u8) -> Vec<u8> {
+    under(plain, number, 0)
+}
+
+/// The same under the key of `key_id`.
+fn under(plain: &[u8], number: u8, key_id: u8) -> Vec<u8> {
+    let body = if plain[0] == 0x88 { 26 } else { 24 };
+    let mut frame = plain[..body].to_vec();
     frame[1] |= 0x40;
-    frame.extend_from_slice(&[1, 0, 0, 0x20, 0, 0, 0, 0]);
-    frame.extend_from_slice(&plain[24..]);
+    frame.extend_from_slice(&[number, 0, 0, 0x20 | (key_id << 6), 0, 0, 0, 0]);
+    frame.extend_from_slice(&plain[body..]);
     frame
+}
+
+/// `frame` with its Retry bit set.
+pub(super) fn retry(mut frame: Vec<u8>) -> Vec<u8> {
+    frame[1] |= 0x08;
+    frame
+}
+
+/// `frame`, a data MPDU without a CCMP header, as EAPOL.
+pub(super) fn as_eapol(mut frame: Vec<u8>) -> Vec<u8> {
+    let body = if frame[0] == 0x88 { 26 } else { 24 };
+    frame[body + 6..body + 8].copy_from_slice(&[0x88, 0x8e]);
+    frame
+}
+
+/// Link the station's access point anew, its link protected, with a key.
+pub(super) fn protect<'id, const POOL: usize, const P: usize, const W: usize>(
+    engine: &mut StationEngineOn<'id, POOL, P, W>,
+    around: &mut Around<'id, StationModel, P>,
+) {
+    let mut data = station_flowing(&mut *engine);
+    let PeerPlace::Linked(peer) = data.peer(ACCESS_POINT) else {
+        panic!("the access point is linked");
+    };
+    let _ = peer.unlink(&mut around.turn());
+    let mut link = station_link(2, HOUR);
+    link.data.header = StaDataHeaderTemplate::new(
+        OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
+        Bssid::new(IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap()).unwrap(),
+        PeerQos::Qos,
+        LinkProtection::Ccmp,
+    )
+    .unwrap();
+    let PeerPlace::Free(free) = data.peer(ACCESS_POINT) else {
+        panic!("the access point is free");
+    };
+    let _ = free.link(link, &mut around.turn());
+    let PeerPlace::Linked(mut linked) = data.peer(ACCESS_POINT) else {
+        panic!("the access point is linked");
+    };
+    let KeyPlace::Empty(empty) = linked.key() else {
+        panic!("no key is installed");
+    };
+    let _ = empty.install(new_key(1), &mut around.turn());
 }
 
 /// A QoS data MPDU of number 0 carrying an A-MSDU of one subframe a tag.
@@ -504,6 +559,7 @@ fn verified_protected_data_is_delivered_after_its_ccmp_header() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        let _ = install_key(&mut *engine, &mut around, 1);
         around.port.land(&protected(1, 5), verified());
         let _ = engine.received(&mut around.turn());
         assert_eq!(lent_frame(&around, 0), ethernet(IPV4, 5));
@@ -518,28 +574,7 @@ fn a_protected_link_takes_unprotected_eapol_alone() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
-        {
-            let mut data = station_flowing(&mut *engine);
-            let PeerPlace::Linked(peer) = data.peer(ACCESS_POINT) else {
-                panic!("the access point is linked");
-            };
-            let _ = peer.unlink(&mut around.turn());
-        }
-        let mut link = station_link(2, HOUR);
-        link.data.header = StaDataHeaderTemplate::new(
-            OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
-            Bssid::new(IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap()).unwrap(),
-            PeerQos::Qos,
-            LinkProtection::Ccmp,
-        )
-        .unwrap();
-        {
-            let mut data = station_flowing(&mut *engine);
-            let PeerPlace::Free(free) = data.peer(ACCESS_POINT) else {
-                panic!("the access point is free");
-            };
-            let _ = free.link(link, &mut around.turn());
-        }
+        protect(&mut *engine, &mut around);
         let eapol = oer_protocols_ieee802_wire::EtherType::EAPOL.value();
         around.port.land(&data(1, IPV4, 1), meta());
         around.port.land(&data(2, eapol, 2), meta());
@@ -1372,4 +1407,452 @@ fn an_action_of_a_transmit_agreement_is_the_controllers() {
             );
         });
     }
+}
+
+// The receive checks (tasks/725, point 1).
+
+/// The station's engine, its link protected and its key installed.
+fn on_protected(
+    test: impl for<'e, 'id> FnOnce(&'e mut StationEngine<'id, 8>, Around<'id, StationModel>),
+) {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 8, HOUR);
+        protect(&mut *engine, &mut around);
+        test(engine, around);
+    });
+}
+
+/// The station's engine on an open link.
+fn on_open(
+    test: impl for<'e, 'id> FnOnce(&'e mut StationEngine<'id, 8>, Around<'id, StationModel>),
+) {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, around) = station(run, &mut slot, 8, 8, HOUR);
+        test(engine, around);
+    });
+}
+
+/// `frame` of TID `tid`.
+fn of_tid(mut frame: Vec<u8>, tid: u8) -> Vec<u8> {
+    frame[24] = tid;
+    frame
+}
+
+/// Each packet number of the key reaches the network once and in rising
+/// order: one repeated, and one below the highest taken, are refused.
+#[test]
+fn a_packet_number_is_taken_once_and_in_rising_order() {
+    on_protected(|engine, mut around| {
+        for (sequence, number) in [(1, 1), (2, 5), (3, 5), (4, 4), (5, 6)] {
+            let frame = ciphered(&data(sequence, IPV4, sequence as u8), number);
+            around.port.land(&frame, verified());
+        }
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1, 2, 5]);
+        assert_eq!(
+            refusals(&mut *engine),
+            RxRefusals {
+                replayed: 2,
+                ..RxRefusals::default()
+            }
+        );
+    });
+}
+
+/// Each TID counts by itself, and the frames without one by themselves: a
+/// lower number of another lane is fresh.
+#[test]
+fn each_lane_has_its_own_highest_number() {
+    on_protected(|engine, mut around| {
+        around
+            .port
+            .land(&ciphered(&of_tid(qos_data(1, 1), 6), 9), verified());
+        around
+            .port
+            .land(&ciphered(&of_tid(qos_data(1, 2), 0), 2), verified());
+        around
+            .port
+            .land(&ciphered(&data(1, IPV4, 3), 1), verified());
+        around
+            .port
+            .land(&ciphered(&of_tid(qos_data(2, 4), 6), 8), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1, 2, 3]);
+        assert_eq!(refusals(&mut *engine).replayed, 1);
+    });
+}
+
+/// A protected EAPOL frame counts as data does: recorded and sent again it
+/// does not reach the controller twice.
+#[test]
+fn a_protected_eapol_frame_reaches_the_controller_once() {
+    on_protected(|engine, mut around| {
+        let eapol = ciphered(&as_eapol(data(1, IPV4, 1)), 1);
+        around.port.land(&eapol, verified());
+        around.port.land(&eapol, verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.told.frames.len(), 1);
+        assert_eq!(refusals(&mut *engine).replayed, 1);
+    });
+}
+
+/// Of a peer's retries the network gets one: a retry is the last frame of
+/// its sequence space again. Without the Retry bit, of another number or
+/// of another TID it is another frame.
+#[test]
+fn a_retry_is_delivered_once() {
+    on_open(|engine, mut around| {
+        around.port.land(&qos_data(7, 1), meta());
+        around.port.land(&retry(qos_data(7, 2)), meta());
+        around.port.land(&retry(of_tid(qos_data(7, 3), 5)), meta());
+        around.port.land(&retry(data(7, IPV4, 4)), meta());
+        around.port.land(&retry(data(7, IPV4, 5)), meta());
+        around.port.land(&retry(qos_data(8, 6)), meta());
+        around.port.land(&qos_data(8, 7), meta());
+        around.net.copy_room = 8;
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1, 3, 4, 6, 7]);
+        assert_eq!(
+            refusals(&mut *engine),
+            RxRefusals {
+                duplicate: 2,
+                ..RxRefusals::default()
+            }
+        );
+    });
+}
+
+/// A group frame has no retry and is not remembered: a retry of the frame
+/// before it, of the same sequence space, is a duplicate all the same.
+#[test]
+fn a_group_frame_between_a_frame_and_its_retry_hides_nothing() {
+    on_open(|engine, mut around| {
+        let mut group = data(8, IPV4, 2);
+        group[4..10].fill(0xff);
+        around.port.land(&data(7, IPV4, 1), meta());
+        around.port.land(&group, meta());
+        around.port.land(&retry(data(7, IPV4, 3)), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1, 2]);
+        assert_eq!(refusals(&mut *engine).duplicate, 1);
+    });
+}
+
+/// A frame refused was not taken: its retry is no duplicate.
+#[test]
+fn a_retry_of_a_frame_the_held_link_refused_is_delivered() {
+    on_open(|engine, mut around| {
+        linked(&mut *engine, |peer| {
+            let _ = peer.hold(&mut around.turn());
+        });
+        around.port.land(&data(1, IPV4, 1), meta());
+        let _ = engine.received(&mut around.turn());
+        linked(&mut *engine, |peer| {
+            let _ = peer.release(&mut around.turn());
+        });
+        around.port.land(&retry(data(1, IPV4, 1)), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1]);
+        assert_eq!(refusals(&mut *engine).duplicate, 0);
+    });
+}
+
+/// On an open link nothing but the filter knows a frame again: one
+/// delivered under an agreement and sent again after its end is delivered
+/// once.
+#[test]
+fn a_retry_after_its_agreements_end_is_a_duplicate() {
+    on_open(|engine, mut around| {
+        agreed(&mut *engine, &mut around, 100);
+        around.port.land(&qos_data(100, 1), meta());
+        let end = action_frame(
+            FrameProtection::Unprotected,
+            &delba(DelbaInitiator::Originator),
+        );
+        around.port.land(&end, meta());
+        around.port.land(&retry(qos_data(100, 1)), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1]);
+        assert_eq!(refusals(&mut *engine).duplicate, 1);
+    });
+}
+
+/// The filter is the link's: the first frame of a new link is no retry of
+/// the last link's.
+#[test]
+fn a_new_link_knows_no_retry_of_the_last() {
+    on_open(|engine, mut around| {
+        around.port.land(&data(1, IPV4, 1), meta());
+        let _ = engine.received(&mut around.turn());
+        let mut flowing = station_flowing(&mut *engine);
+        let PeerPlace::Linked(peer) = flowing.peer(ACCESS_POINT) else {
+            panic!("the peer is linked");
+        };
+        let _ = peer.unlink(&mut around.turn());
+        let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
+            panic!("the peer is free");
+        };
+        let _ = free.link(station_link(2, HOUR), &mut around.turn());
+        around.port.land(&retry(data(1, IPV4, 2)), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1, 2]);
+    });
+}
+
+/// A Sequence Number is not authenticated: a frame recorded from the air
+/// and sent again as a far later one is refused before the reorder, and the
+/// frames after it are delivered.
+#[test]
+fn a_recorded_frame_moves_no_window() {
+    on_protected(|engine, mut around| {
+        agreed(&mut *engine, &mut around, 100);
+        around
+            .port
+            .land(&ciphered(&qos_data(100, 1), 1), verified());
+        around
+            .port
+            .land(&ciphered(&qos_data(1000, 1), 1), verified());
+        around
+            .port
+            .land(&ciphered(&qos_data(101, 2), 2), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1, 2]);
+        assert_eq!(
+            refusals(&mut *engine),
+            RxRefusals {
+                replayed: 1,
+                ..RxRefusals::default()
+            }
+        );
+    });
+}
+
+/// Anybody can send unprotected EAPOL in the access point's name: on a
+/// protected link it reaches the controller, takes no number of the window
+/// and makes no later frame a duplicate.
+#[test]
+fn unprotected_eapol_moves_no_window_and_no_filter_of_a_protected_link() {
+    on_protected(|engine, mut around| {
+        agreed(&mut *engine, &mut around, 100);
+        around
+            .port
+            .land(&ciphered(&qos_data(100, 1), 1), verified());
+        around.port.land(&as_eapol(qos_data(1000, 9)), meta());
+        around
+            .port
+            .land(&ciphered(&qos_data(101, 2), 2), verified());
+        // Of a TID without an agreement: the genuine frame of the same
+        // number comes as a retry, its first copy lost.
+        around
+            .port
+            .land(&as_eapol(of_tid(qos_data(5, 9), 6)), meta());
+        around
+            .port
+            .land(&retry(ciphered(&of_tid(qos_data(5, 3), 6), 1)), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1, 2, 3]);
+        assert_eq!(around.told.frames.len(), 2);
+        assert_eq!(refusals(&mut *engine), RxRefusals::default());
+    });
+}
+
+/// The numbers live and end with their key: without one a protected frame
+/// is refused, and the next key counts from its beginning.
+#[test]
+fn a_keys_numbers_end_with_it() {
+    on_protected(|engine, mut around| {
+        around
+            .port
+            .land(&ciphered(&data(1, IPV4, 1), 200), verified());
+        let _ = engine.received(&mut around.turn());
+        let _ = remove_key(&mut *engine, &mut around);
+        around
+            .port
+            .land(&ciphered(&data(2, IPV4, 2), 201), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(refusals(&mut *engine).no_key, 1);
+        let _ = install_key(&mut *engine, &mut around, 2);
+        around
+            .port
+            .land(&ciphered(&data(3, IPV4, 3), 1), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1, 3]);
+    });
+}
+
+/// What the reorder retains was received under the installed key: it goes
+/// back with the key's removal, before the removal is told, and its
+/// agreement ends. Nothing of it is counted under the next key.
+#[test]
+fn a_keys_removal_gives_back_what_the_reorder_retains() {
+    on_protected(|engine, mut around| {
+        agreed(&mut *engine, &mut around, 100);
+        around
+            .port
+            .land(&ciphered(&qos_data(101, 2), 200), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(engine.rx_held(), (0, 1));
+        let _ = remove_key(&mut *engine, &mut around);
+        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        assert_eq!(engine.rx_held(), (0, 0));
+        assert_eq!(around.port.places_held(), 0);
+        assert_eq!(agreement_writes(&around), [(0, true), (0, false)]);
+        let _ = install_key(&mut *engine, &mut around, 2);
+        around
+            .port
+            .land(&ciphered(&qos_data(100, 1), 1), verified());
+        around
+            .port
+            .land(&ciphered(&qos_data(101, 3), 2), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1, 3]);
+    });
+}
+
+/// Every client of a BSS holds its group key: a frame addressed to one
+/// station is not taken under it, whatever its number. A group frame waits
+/// for the group's keys to be the engine's.
+#[test]
+fn a_group_key_protects_no_individually_addressed_frame() {
+    on_protected(|engine, mut around| {
+        around
+            .port
+            .land(&under(&data(1, IPV4, 1), 9, 1), verified());
+        let mut group = under(&data(2, IPV4, 2), 9, 1);
+        group[4..10].fill(0xff);
+        around.port.land(&group, verified());
+        let _ = engine.received(&mut around.turn());
+        assert!(around.net.received.is_empty());
+        assert_eq!(
+            refusals(&mut *engine),
+            RxRefusals {
+                no_key: 2,
+                ..RxRefusals::default()
+            }
+        );
+    });
+}
+
+/// The access point sends a station's group frame to the whole BSS, the
+/// station with it: its own comes back and is refused. Another's group
+/// frame is delivered, and so is a frame to the station alone.
+#[test]
+fn the_stations_own_group_frame_is_not_delivered_to_it() {
+    on_open(|engine, mut around| {
+        let from = |sequence: u16, to: [u8; 6], source: [u8; 6]| {
+            let mut frame = data(sequence, IPV4, sequence as u8);
+            frame[4..10].copy_from_slice(&to);
+            frame[16..22].copy_from_slice(&source);
+            frame
+        };
+        around.port.land(&from(1, [0xff; 6], STATION), meta());
+        around.port.land(&from(2, [0xff; 6], SOURCE), meta());
+        around.port.land(&from(3, STATION, SOURCE), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [2, 3]);
+        assert_eq!(
+            refusals(&mut *engine),
+            RxRefusals {
+                own: 1,
+                ..RxRefusals::default()
+            }
+        );
+    });
+}
+
+/// `amsdu(tags)` whose subframe `index` is EAPOL.
+fn amsdu_with_eapol(tags: &[u8], index: usize) -> Vec<u8> {
+    let mut frame = amsdu(tags);
+    // Each subframe: its header of 14 octets, LLC/SNAP, a payload of 8, and
+    // two octets of padding before the next.
+    let ether_type = 26 + index * 32 + 14 + 6;
+    assert_eq!(frame[ether_type..ether_type + 2], IPV4.to_be_bytes());
+    frame[ether_type..ether_type + 2].copy_from_slice(&[0x88, 0x8e]);
+    frame
+}
+
+/// EAPOL inside an A-MSDU, wherever it lies, is refused with its unit: the
+/// network gets no EAPOL, and no MSDU beside it vanishes uncounted.
+#[test]
+fn eapol_inside_an_a_msdu_is_refused_with_the_unit() {
+    on_open(|engine, mut around| {
+        around.net.copy_room = 8;
+        for index in 0..2 {
+            around.port.land(&amsdu_with_eapol(&[1, 2], index), meta());
+        }
+        let _ = engine.received(&mut around.turn());
+        assert!(around.net.received.is_empty());
+        assert!(around.told.frames.is_empty());
+        assert_eq!(
+            refusals(&mut *engine),
+            RxRefusals {
+                aggregated_eapol: 2,
+                ..RxRefusals::default()
+            }
+        );
+    });
+}
+
+/// CVE-2020-26144 and CVE-2020-24588: a frame whose A-MSDU flag was turned
+/// on, so that its LLC/SNAP header stands for the first subframe's. Plain,
+/// it is no EAPOL and is refused as plain data; protected, it does not
+/// decapsulate and nothing of it is delivered.
+#[test]
+fn an_a_msdu_flag_turned_on_delivers_nothing() {
+    on_protected(|engine, mut around| {
+        around.net.copy_room = 8;
+        let mut plain = as_eapol(qos_data(1, 1));
+        plain[24] |= 0x80;
+        around.port.land(&plain, meta());
+        let mut turned = ciphered(&qos_data(2, 2), 1);
+        turned[24] |= 0x80;
+        around.port.land(&turned, verified());
+        let _ = engine.received(&mut around.turn());
+        assert!(around.net.received.is_empty());
+        assert!(around.told.frames.is_empty());
+        assert_eq!(
+            refusals(&mut *engine),
+            RxRefusals {
+                unverified: 1,
+                undecapsulable: 1,
+                ..RxRefusals::default()
+            }
+        );
+    });
+}
+
+/// An access point's clients have a filter each, and no key of the
+/// engine's yet: a client's protected frame is refused.
+#[test]
+fn an_access_points_clients_are_checked_each_by_itself() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        let from = |client: [u8; 6], tag: u8| {
+            let mut frame = data(7, IPV4, tag);
+            frame[1] = 0x01;
+            frame[4..10].copy_from_slice(&ACCESS_POINT_ADDRESS);
+            frame[10..16].copy_from_slice(&client);
+            frame
+        };
+        around.net.copy_room = 8;
+        around.port.land(&from(CLIENT_A, 1), meta());
+        around.port.land(&retry(from(CLIENT_B, 2)), meta());
+        around.port.land(&retry(from(CLIENT_A, 3)), meta());
+        around
+            .port
+            .land(&ciphered(&from(CLIENT_A, 4), 1), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.net.received.len(), 2);
+        assert_eq!(
+            refusals_ap(&mut *engine),
+            RxRefusals {
+                duplicate: 1,
+                no_key: 1,
+                ..RxRefusals::default()
+            }
+        );
+    });
 }

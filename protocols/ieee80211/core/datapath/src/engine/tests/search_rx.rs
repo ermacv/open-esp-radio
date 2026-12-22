@@ -53,6 +53,21 @@ pub(super) enum Agreement {
     None,
     /// From sequence number 0, a window of eight.
     Tid0,
+    /// The same on a protected link, its key installed: beside the access
+    /// point's frames, what a stranger sends in its name.
+    Protected,
+    /// None, on an open link whose access point sends its frames again.
+    Retried,
+}
+
+impl Agreement {
+    /// Whether the link's data is reordered.
+    fn agreed(self) -> bool {
+        match self {
+            Self::Tid0 | Self::Protected => true,
+            Self::None | Self::Retried => false,
+        }
+    }
 }
 
 /// The frames that may arrive without an agreement, the first `units` of
@@ -86,8 +101,40 @@ const AGREED: [(Kind, u16); 8] = [
     (Kind::Management, 0),
 ];
 
+/// The frames that may arrive on a protected link under an agreement: the
+/// access point's, each protected with a packet number of its own, and a
+/// stranger's, which must change nothing: the frame of number 0 recorded
+/// from the air (sent once the network got it) and an unprotected EAPOL
+/// frame, each as a Sequence Number far ahead of the window.
+const PROTECTED: [(Kind, u16); 5] = [
+    (Kind::Data, 1),
+    (Kind::Data, 0),
+    (Kind::Recorded, 0),
+    (Kind::Stranger, 0),
+    (Kind::Data, 2),
+];
+
+/// The Sequence Number of a stranger's frame, far ahead of every window.
+const AHEAD: u16 = 900;
+
+/// The frames of an access point that hears no acknowledgement: a retry is
+/// the last data frame that arrived, its Retry bit set.
+const RETRIED: [(Kind, u16); 5] = [
+    (Kind::Data, 0),
+    (Kind::Retry, 0),
+    (Kind::Data, 0),
+    (Kind::Retry, 0),
+    (Kind::Retry, 0),
+];
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 enum Kind {
+    /// The last data frame that arrived, sent again.
+    Retry,
+    /// A protected frame the network got, sent again as another number.
+    Recorded,
+    /// An unprotected EAPOL frame of a protected link.
+    Stranger,
     Data,
     /// A data frame carrying an A-MSDU of two MSDUs: copied, never lent.
     Amsdu,
@@ -153,6 +200,8 @@ struct World<'w, 'id, const P: usize, const W: usize> {
     /// Numbers the reorder took and passed undelivered (a frame refused for
     /// no place to wait), by the world's arithmetic.
     skipped: Vec<u16>,
+    /// Each retry that arrived with the data frame it repeats, by id.
+    retries: Vec<(u8, u8)>,
     /// The stop asked.
     stopped: bool,
     /// Whether the controller holds the link.
@@ -176,7 +225,10 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         around.net.copy_room = 0;
         // Two units a service, as the model's frontier.
         around.port.set_frontier(2);
-        if agreement == Agreement::Tid0 {
+        if agreement == Agreement::Protected {
+            receive::protect(&mut *engine, &mut around);
+        }
+        if agreement.agreed() {
             around.port.land(&receive::addba(0), receive::meta());
             let _ = engine.received(&mut around.turn());
             let _ = engine.round(&mut around.turn());
@@ -199,6 +251,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
             returned: 0,
             delivered_seen: 0,
             skipped: Vec::new(),
+            retries: Vec::new(),
             stopped: false,
             link: Link::Carrying,
             waits: Vec::new(),
@@ -225,9 +278,22 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                             .any(|seen| kinds[*seen] == (Kind::Data, 0))
                 })
                 .collect(),
-            Agreement::None => {
+            // What was recorded was heard on the air and went to the network.
+            Agreement::Protected => left
+                .filter(|index| {
+                    kinds[*index].0 != Kind::Recorded
+                        || self
+                            .delivered
+                            .iter()
+                            .any(|id| self.arrived[usize::from(*id) - 1] == 1)
+                })
+                .collect(),
+            Agreement::None | Agreement::Retried => {
                 let mut sends = Vec::new();
                 for index in left {
+                    if kinds[index].0 == Kind::Retry && self.last_data().is_none() {
+                        continue;
+                    }
                     if !sends
                         .iter()
                         .any(|seen: &usize| kinds[*seen].0 == kinds[index].0)
@@ -240,11 +306,22 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         }
     }
 
+    /// The id of the last data frame that arrived.
+    fn last_data(&self) -> Option<u8> {
+        let index = self
+            .arrived
+            .iter()
+            .rposition(|index| self.kinds()[*index].0 == Kind::Data)?;
+        u8::try_from(index + 1).ok()
+    }
+
     /// The mode's list of frames.
-    const fn kinds(&self) -> &'static [(Kind, u16); 8] {
+    const fn kinds(&self) -> &'static [(Kind, u16)] {
         match self.agreement {
             Agreement::None => &PLAIN,
             Agreement::Tid0 => &AGREED,
+            Agreement::Protected => &PROTECTED,
+            Agreement::Retried => &RETRIED,
         }
     }
 
@@ -282,9 +359,9 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
     /// among them.
     fn waiting_run(&self) -> Vec<u8> {
         let places = self.waiting_places();
-        match self.agreement {
-            Agreement::None => places,
-            Agreement::Tid0 => {
+        match self.agreement.agreed() {
+            false => places,
+            true => {
                 let run = self.span();
                 places
                     .into_iter()
@@ -306,9 +383,9 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
     /// run of numbers from the next the reorder lets go (released in order,
     /// not yet taken by the network).
     fn waiting(&self) -> usize {
-        match self.agreement {
-            Agreement::None => self.waiting_places().len(),
-            Agreement::Tid0 => {
+        match self.agreement.agreed() {
+            false => self.waiting_places().len(),
+            true => {
                 let span = self.span();
                 self.held_units()
                     .into_iter()
@@ -389,17 +466,38 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 self.arrived.push(index);
                 let id = self.arrived.len() as u8;
                 let (kind, sequence) = self.kinds()[index];
+                if kind == Kind::Retry
+                    && let Some(original) = self.arrived[..self.arrived.len() - 1]
+                        .iter()
+                        .rposition(|index| self.kinds()[*index].0 == Kind::Data)
+                {
+                    self.retries.push((id, original as u8 + 1));
+                }
+                let mut meta = receive::meta();
                 let eapol = oer_protocols_ieee802_wire::EtherType::EAPOL.value();
                 let frame = match (kind, self.agreement) {
                     (Kind::Data, Agreement::Tid0) => receive::qos_data(sequence, id),
-                    (Kind::Data, Agreement::None) => {
+                    (Kind::Data, Agreement::Protected) => {
+                        meta = receive::verified();
+                        receive::ciphered(&receive::qos_data(sequence, id), sequence as u8 + 1)
+                    }
+                    (Kind::Data, Agreement::None | Agreement::Retried) => {
                         receive::data(u16::from(id), receive::IPV4, id)
                     }
+                    (Kind::Retry, _) => {
+                        let original = self.retries.last().map_or(0, |(_, of)| *of);
+                        receive::retry(receive::data(u16::from(original), receive::IPV4, id))
+                    }
+                    (Kind::Recorded, _) => {
+                        meta = receive::verified();
+                        receive::ciphered(&receive::qos_data(AHEAD, id), sequence as u8 + 1)
+                    }
+                    (Kind::Stranger, _) => receive::as_eapol(receive::qos_data(AHEAD + 1, id)),
                     (Kind::Eapol, _) => receive::data(u16::from(id), eapol, id),
                     (Kind::Amsdu, _) => receive::amsdu_numbered(sequence, &[id, id]),
                     (Kind::Management, _) => receive::beacon(u16::from(id)),
                 };
-                self.around.port.land(&frame, receive::meta());
+                self.around.port.land(&frame, meta);
                 Some(self.engine.received(&mut self.around.turn()))
             }
             Move::Returns(index) => {
@@ -481,20 +579,21 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         };
         self.owed = rest.unwrap_or(Rest::Wake(None));
         self.read(action);
-        // With nothing held and nothing lent, a frame after a hole has its
-        // place in the reorder, however many units went and came back.
+        // With nothing held and nothing lent, a frame the world still
+        // expects has its place in the reorder, however many units went and
+        // came back, and whatever a stranger sent.
         if let Move::Arrives(index) = action
-            && self.agreement == Agreement::Tid0
+            && self.agreement.agreed()
             && empty_before
             && !self.stopped
-            && AGREED[index].0 != Kind::Management
-            && AGREED[index].1 > self.start
+            && matches!(self.kinds()[index].0, Kind::Data | Kind::Amsdu)
+            && self.kinds()[index].1 >= self.start
             && self.refusals().reorder != reorder_before
         {
             self.problems
-                .push("a frame after a hole was refused with nothing held or lent");
+                .push("a frame of the window was refused with nothing held or lent");
         }
-        if self.agreement == Agreement::Tid0 {
+        if self.agreement.agreed() {
             // A frame in order refused as it came for no place to wait: the
             // reorder took its number, which passes undelivered (a held
             // link's data is refused before the reorder and takes none).
@@ -503,7 +602,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 && self.refusals().no_place_to_wait > refused_before.no_place_to_wait
             {
                 let id = u8::try_from(self.arrived.len()).unwrap_or(u8::MAX);
-                let (kind, number) = AGREED[index];
+                let (kind, number) = self.kinds()[index];
                 let placed = self.around.port.held_places().into_iter().any(|place| {
                     self.around
                         .port
@@ -587,7 +686,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         let numbers: Vec<u16> = self.delivered[delivered_before..]
             .iter()
             .filter_map(|id| self.arrived.get(usize::from(*id).checked_sub(1)?))
-            .map(|index| AGREED[*index].1)
+            .map(|index| self.kinds()[*index].1)
             .collect();
         let held_now = self.held_units();
         let start = self.start;
@@ -658,20 +757,47 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         }
         // Data leaves in order: under an agreement its sequence numbers,
         // else its arrival.
-        let order: Vec<u16> = match self.agreement {
-            Agreement::Tid0 => self
+        let order: Vec<u16> = match self.agreement.agreed() {
+            true => self
                 .delivered
                 .iter()
                 .filter_map(|id| self.arrived.get(usize::from(*id).checked_sub(1)?))
-                .map(|index| AGREED[*index].1)
+                .map(|index| self.kinds()[*index].1)
                 .collect(),
-            Agreement::None => self.delivered.iter().map(|id| u16::from(*id)).collect(),
+            false => self.delivered.iter().map(|id| u16::from(*id)).collect(),
         };
         // An A-MSDU's MSDUs go one after another under one unit's id.
         let mut order = order;
         order.dedup();
         if order.windows(2).any(|pair| pair[0] >= pair[1]) {
             self.problems.push("P3 data left out of its order");
+        }
+        // P15: of a frame and its retries the network gets one, and nothing
+        // a stranger sent.
+        if self.retries.iter().enumerate().any(|(at, (retry, of))| {
+            self.delivered.contains(retry)
+                && (self.delivered.contains(of)
+                    || self.retries[..at]
+                        .iter()
+                        .any(|(other, same)| same == of && self.delivered.contains(other)))
+        }) {
+            self.problems
+                .push("P15 a frame and its retry were both delivered");
+        }
+        if self.delivered.iter().any(|id| {
+            matches!(
+                self.kinds()[self.arrived[usize::from(*id) - 1]].0,
+                Kind::Recorded | Kind::Stranger
+            )
+        }) {
+            self.problems
+                .push("P15 the network got what a stranger sent");
+        }
+        // Kept in the window it would move it past the frames of the access
+        // point still on their way.
+        if self.held_units().iter().any(|number| *number >= AHEAD) {
+            self.problems
+                .push("P15 the reorder keeps what a stranger sent");
         }
         let places = P;
         // P6 (and P10's place): while the data flows a place is free when a
@@ -701,7 +827,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 .filter(|index| {
                     matches!(
                         (self.kinds()[**index].0, self.agreement),
-                        (Kind::Management, _) | (Kind::Eapol, Agreement::None)
+                        (Kind::Management | Kind::Stranger, _) | (Kind::Eapol, Agreement::None)
                     )
                 })
                 .count();
@@ -763,7 +889,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         // P12: a retained unit that follows in order is released at once:
         // with nothing waiting for the network and nothing refused, no unit
         // the engine holds carries the next number.
-        if self.agreement == Agreement::Tid0
+        if self.agreement.agreed()
             && !self.stopped
             && waiting == 0
             && refused.no_place_to_wait == 0
@@ -784,7 +910,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
         }
         // A retry of a frame the reorder holds goes back: no two units the
         // engine holds carry one number.
-        if self.agreement == Agreement::Tid0 {
+        if self.agreement.agreed() {
             let mut numbers: Vec<u16> = self
                 .waiting_places()
                 .iter()
@@ -835,8 +961,8 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                     let number =
                         (bytes.len() > 24).then(|| u16::from_le_bytes([bytes[22], bytes[23]]) >> 4);
                     let id = bytes.last().copied()?;
-                    match agreement {
-                        Agreement::Tid0 if number != Some(start) => None,
+                    match agreement.agreed() {
+                        true if number != Some(start) => None,
                         _ => Some(id),
                     }
                 })
@@ -861,6 +987,11 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 + usize::from(r.no_place_to_wait)
                 + usize::from(r.late)
                 + usize::from(r.unverified)
+                + usize::from(r.no_key)
+                + usize::from(r.replayed)
+                + usize::from(r.duplicate)
+                + usize::from(r.own)
+                + usize::from(r.aggregated_eapol)
                 + usize::from(r.undecapsulable)
                 + usize::from(r.amsdu_too_long)
                 + usize::from(r.reorder)
@@ -1115,6 +1246,45 @@ fn every_order_under_a_receive_agreement_keeps_its_properties() {
         },
         Agreement::Tid0,
         SMALL_AGREED_CEILING,
+    );
+}
+
+/// The same on a protected link, where a stranger sends a recorded frame
+/// and an unprotected EAPOL frame, each far ahead of the window: neither
+/// reaches the network, and no frame of the access point is lost by them.
+#[test]
+fn every_order_with_a_strangers_frames_keeps_its_properties() {
+    run::<SMALL_PLACES, SMALL_WINDOW>(
+        Bounds {
+            units: 5,
+            returns: 2,
+            stops: 1,
+            frees: 1,
+            gaps: 0,
+            holds: 0,
+            loans: 1,
+        },
+        Agreement::Protected,
+        SMALL_CEILING,
+    );
+}
+
+/// The same on an open link without an agreement, whose access point sends
+/// its frames again: of a frame and its retries the network gets one.
+#[test]
+fn every_order_with_retries_keeps_its_properties() {
+    run::<SMALL_PLACES, SMALL_WINDOW>(
+        Bounds {
+            units: 5,
+            returns: 2,
+            stops: 1,
+            frees: 1,
+            gaps: 0,
+            holds: 1,
+            loans: 1,
+        },
+        Agreement::Retried,
+        SMALL_CEILING,
     );
 }
 

@@ -33,14 +33,11 @@ impl RxDuplicateFilter {
         }
     }
 
-    /// Query whether an MPDU is already present without accepting it.
-    ///
-    /// Fragment reassembly uses this read-only edge for fragment zero: an
-    /// ordinary MPDU already accepted with the same Sequence Control must
-    /// fence a Retry that toggles More Fragments, while fragmented MPDUs keep
-    /// their acceptance and retry history entirely inside the reassembler.
+    /// Whether an MPDU is a retransmission of the last one accepted in its
+    /// sequence space. Nothing changes: an MPDU refused by a later check was
+    /// never accepted, and its retry is no duplicate.
     #[inline(always)]
-    pub fn is_known_duplicate(
+    pub fn is_duplicate(
         &self,
         retry: RetrySubfield,
         sequence_control: SequenceControl,
@@ -50,20 +47,13 @@ impl RxDuplicateFilter {
         retry == RetrySubfield::Set && self.valid & bit != 0 && *last == sequence_control
     }
 
+    /// An MPDU of `sequence_control` passed every check: it is the last one
+    /// accepted in its sequence space.
     #[inline(always)]
-    pub fn is_duplicate(
-        &mut self,
-        retry: RetrySubfield,
-        sequence_control: SequenceControl,
-        tid: Option<Tid>,
-    ) -> bool {
-        if self.is_known_duplicate(retry, sequence_control, tid) {
-            return true;
-        }
+    pub fn accept(&mut self, sequence_control: SequenceControl, tid: Option<Tid>) {
         let (bit, last) = space_mut(&mut self.last_sequence_control, tid);
         *last = sequence_control;
         self.valid |= bit;
-        false
     }
 }
 
