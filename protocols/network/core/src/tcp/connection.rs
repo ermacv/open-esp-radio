@@ -520,7 +520,21 @@ impl Opening {
         Self::new(now, number, Heard::Syn(syn))
     }
 
-    /// Whether `other` is another SYN than the one this answers.
+    /// Whether a segment with `fields` is this handshake's to read: its peer's
+    /// SYN again, a RST, or an acknowledgement of our SYN.
+    pub(crate) fn concerns(&self, fields: &Header) -> bool {
+        let Heard::Syn(syn) = self.heard else {
+            return true;
+        };
+        match (fields.control, fields.acknowledgement) {
+            // It ends what has its exact number, and the rest hears none.
+            (Control::Reset, _) => true,
+            (Control::Synchronize(_), None) => fields.sequence == syn.number,
+            (_, acknowledgement) => acknowledgement == Some(self.first()),
+        }
+    }
+
+    /// Whether `other` is the SYN this answers.
     pub(crate) fn answers(&self, other: SequenceNumber) -> bool {
         matches!(self.heard, Heard::Syn(syn) if syn.number == other)
     }
