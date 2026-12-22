@@ -463,7 +463,7 @@ fn no_address_ever_has_two_holders() {
         (Link::WeAloneServe, wait),
     ] {
         let (mut passed, mut held) = (0, 0);
-        for seed in 0..2 {
+        for seed in 0..3 {
             let wild: Vec<Box<dyn Client>> = (1..=6)
                 .map(|number| {
                     Box::new(Wild::new(
