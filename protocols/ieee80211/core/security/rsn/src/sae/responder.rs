@@ -50,8 +50,8 @@ use oer_protocols_ieee80211_wire::status::StatusCode;
 
 use super::anti_clogging::{SaeTokenKey, SaeTokenPeriod, SaeTokenRefused};
 use super::computation::{
-    Claimed, ElementPart, KeysPart, OwnCommit, OwnPart, PeerCommit, Progress, SaeCredential,
-    SaeFailure,
+    Asking, Claimed, ElementPart, KeysPart, OwnCommit, OwnPart, PeerCommit, Progress,
+    SaeCredential, SaeFailure,
 };
 use super::{Eui48, Pmk, Pmkid, SAE_CONFIRM_LEN, SAE_PRIME_LEN, SaeError, SaeKeys};
 
@@ -89,13 +89,6 @@ pub struct ResponderAsker(());
 enum Turn {
     /// The Commit came at this moment and waits for its turn.
     Since(Instant),
-    Out,
-}
-
-/// Whether an operation was handed out.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Asking {
-    Owed,
     Out,
 }
 
@@ -461,7 +454,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
             }
             Err(SaeCommitRefusal::Unspecified) => return self.refusal.owe(unspecified),
         };
-        let Some(commit) = Claimed::new(received.values, received.rejected_groups) else {
+        let Ok(commit) = Claimed::new(received.values, received.rejected_groups) else {
             return self.refusal.owe(unspecified);
         };
         let present = self.place_of(peer);

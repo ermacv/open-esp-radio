@@ -19,14 +19,12 @@ use oer_portable_crypto::curve::{self, Answer, Completion, Exponent, Operation, 
 use oer_portable_crypto::random::{RandomSource, draw};
 use oer_protocols_ieee80211_wire::security::SaePwe;
 
-use super::arithmetic::{
-    Round, above_one, commit_scalar, field, operand, scalar, token_multiplier,
-};
+use super::arithmetic::{Round, above_one, commit_scalar, field, operand, token_multiplier};
 use super::token::SaeNetworkToken;
 use super::{
     Choice, ConditionallySelectable, Eui48, FieldElement, KeyseedSalt, MAXIMUM_PWE_ITERATIONS,
-    MINIMUM_PWE_ITERATIONS, SAE_ELEMENT_LEN, SaeCommitValues, SaeKeys, SaePassword, Zeroize,
-    ZeroizeOnDrop, max_min,
+    MINIMUM_PWE_ITERATIONS, SAE_ELEMENT_LEN, SaeCommitValues, SaeError, SaeKeys, SaePassword,
+    Zeroize, ZeroizeOnDrop, max_min,
 };
 
 /// How often the two random numbers of a Commit are drawn before the source
@@ -81,8 +79,28 @@ impl From<EngineStopped> for SaeFailure {
     }
 }
 
-/// How a part goes on.
-pub(super) enum Progress<P, T> {
+/// Whether an operation was handed out.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Asking {
+    Owed,
+    Out,
+}
+
+impl Asking {
+    /// Hand the owed operation out; `None` while it is out already.
+    pub fn hand_out(&mut self) -> Option<()> {
+        match self {
+            Self::Owed => {
+                *self = Self::Out;
+                Some(())
+            }
+            Self::Out => None,
+        }
+    }
+}
+
+/// How a computation goes on.
+pub enum Progress<P, T> {
     /// Another operation is next.
     Next(P),
     Done(T),
@@ -129,7 +147,6 @@ pub(super) fn power<A>(completion: Completion<A>) -> Result<FieldElement, SaeFai
 /// A peer's Commit whose numbers are in their ranges and whose element is
 /// still to be checked.
 pub(super) struct Claimed {
-    pub values: SaeCommitValues,
     salt: KeyseedSalt,
     scalar: curve::Scalar,
     x: curve::FieldElement,
@@ -137,15 +154,19 @@ pub(super) struct Claimed {
 }
 
 impl Claimed {
-    /// The Commit of `values`, which names the groups `rejected` before; `None` for a scalar outside 1 < scalar < r or
-    /// a coordinate from p on.
-    pub fn new(values: SaeCommitValues, rejected: &[u8]) -> Option<Self> {
-        let (x, y) = oer_protocols_ieee80211_wire::sae::element_coordinates(&values.element)?;
-        Some(Self {
-            scalar: above_one(&values.scalar)?,
-            x: curve::FieldElement::new(x)?,
-            y: curve::FieldElement::new(y)?,
-            values,
+    /// The Commit of `values`, which names the groups `rejected` before.
+    ///
+    /// # Errors
+    ///
+    /// The scalar is outside 1 < scalar < r, or a coordinate is from p on.
+    pub fn new(values: SaeCommitValues, rejected: &[u8]) -> Result<Self, SaeError> {
+        let (x, y) = oer_protocols_ieee80211_wire::sae::element_coordinates(&values.element)
+            .and_then(|(x, y)| Some((curve::FieldElement::new(x)?, curve::FieldElement::new(y)?)))
+            .ok_or(SaeError::InvalidElement)?;
+        Ok(Self {
+            scalar: above_one(&values.scalar).ok_or(SaeError::InvalidScalar)?,
+            x,
+            y,
             salt: KeyseedSalt::of_rejected(rejected),
         })
     }
@@ -158,7 +179,6 @@ impl Claimed {
     pub fn completed<A>(self, completion: Completion<A>) -> Result<PeerCommit, SaeFailure> {
         Ok(PeerCommit {
             point: checked(completion)?.ok_or(SaeFailure::PointOffCurve)?,
-            values: self.values,
             salt: self.salt,
             scalar: self.scalar,
         })
@@ -167,10 +187,25 @@ impl Claimed {
 
 /// A peer's Commit that can be computed with.
 pub(super) struct PeerCommit {
-    values: SaeCommitValues,
     salt: KeyseedSalt,
     scalar: curve::Scalar,
     point: Point,
+}
+
+/// What a Commit of `scalar` and `element` says.
+fn commit_values(scalar: &curve::Scalar, element: &Point) -> SaeCommitValues {
+    let mut values = SaeCommitValues {
+        scalar: *scalar.octets(),
+        element: [0; SAE_ELEMENT_LEN],
+    };
+    for (target, source) in values
+        .element
+        .iter_mut()
+        .zip(element.x().octets().iter().chain(element.y().octets()))
+    {
+        *target = *source;
+    }
+    values
 }
 
 /// The password element of one pair of addresses, being derived.
@@ -346,17 +381,7 @@ impl OwnPart {
                 pwe, rand, scalar, ..
             } => {
                 let element = product(completion)?.negated();
-                let mut values = SaeCommitValues {
-                    scalar: *scalar.octets(),
-                    element: [0; SAE_ELEMENT_LEN],
-                };
-                for (target, source) in values
-                    .element
-                    .iter_mut()
-                    .zip(element.x().octets().iter().chain(element.y().octets()))
-                {
-                    *target = *source;
-                }
+                let values = commit_values(&scalar, &element);
                 Ok(Progress::Done(OwnCommit {
                     pwe,
                     rand,
@@ -429,10 +454,10 @@ impl KeysPart {
             Self::Secret(_) => Progress::Done(SaeKeys::derive(
                 &peer.salt,
                 product(completion)?.x().octets(),
-                scalar(&own.scalar),
-                scalar(&peer.scalar),
+                &own.scalar,
+                &peer.scalar,
                 own.values,
-                peer.values,
+                commit_values(&peer.scalar, &peer.point),
             )),
         })
     }

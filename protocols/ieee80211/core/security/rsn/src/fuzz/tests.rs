@@ -28,7 +28,7 @@ use crate::{
         parse_group_gtk_key_data, parse_gtk_key_data,
     },
     management_ccmp::ManagementCcmpReceiver,
-    sae::{SaeCommit, SaeCommitSecret, SaePasswordElement},
+    sae::whole::{SaeCommit, SaeCommitSecret, SaePasswordElement, WholeError},
 };
 use oer_portable_aes_software::SoftwareAes128;
 use oer_protocols_ieee80211_wire::sae::{SaeCommitValues, anti_clogging_token};
@@ -364,11 +364,7 @@ fn the_seeds_are_real_frames() {
 /// also call each view on every input a constructor accepted.
 #[test]
 fn constructors_refuse_what_the_views_rely_on() {
-    use crate::{
-        EapolCopyError,
-        frames::RsnFrameError,
-        sae::{SaeError, SaePasswordElement},
-    };
+    use crate::{EapolCopyError, frames::RsnFrameError};
     let station = [2, 0, 0, 0, 0, 1];
     assert!(matches!(
         OwnedEapolFrame::<256>::try_copy(
@@ -417,7 +413,7 @@ fn constructors_refuse_what_the_views_rely_on() {
                 &SaeCommitSecret::new(rand),
                 &SaeCommitSecret::new([0x22; 32])
             ),
-            Err(SaeError::UnsuitableRandom)
+            Err(WholeError::UnsuitableRandom)
         ));
     }
 }

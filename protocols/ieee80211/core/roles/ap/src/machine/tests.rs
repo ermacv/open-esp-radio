@@ -16,10 +16,11 @@ use oer_protocols_ieee80211_core_security_rsn::{
     frames::{OwnedAssociationSecurityIes, OwnedRsnIe},
     sa_query::SaQueryNumbers,
     sae::{
-        SaeCommit, SaeCommitSecret, SaeKeys, SaePassword, SaePasswordElement, SaePasswordToken,
+        SaeKeys, SaePassword,
         anti_clogging::SaeTokenPeriod,
-        computation::SaeCredential,
+        computation::{Progress, SaeCredential},
         responder::SaePolicy,
+        station::{SaeCommitted, SaeCommitting},
         token::{SaeTokenDerivation, SaeTokenProgress},
     },
 };
@@ -210,19 +211,23 @@ fn profile(security: ApSecurity, limit: usize) -> ApProfile<CLIENTS> {
     }
 }
 
-/// A WPA3 network: its password and the token of its name.
-fn wpa3() -> ApSecurity {
+/// The password and the token of the network's name.
+fn credential() -> SaeCredential {
     let password = SaePassword::new(PASSWORD).unwrap();
     let mut derivation = SaeTokenDerivation::new(SSID, &password, None);
-    let token = loop {
+    loop {
         let operation = derivation.operation().unwrap();
         let completion = oer_portable_curve_software::run(operation);
         if let SaeTokenProgress::Derived(token) = derivation.completed(completion).unwrap() {
-            break token;
+            return SaeCredential { password, token };
         }
-    };
+    }
+}
+
+/// A WPA3 network.
+fn wpa3() -> ApSecurity {
     ApSecurity::Wpa3Personal {
-        credential: SaeCredential { password, token },
+        credential: credential(),
     }
 }
 
@@ -556,20 +561,23 @@ impl Client {
     }
 
     /// Its Commit frame, of random numbers it has not used.
-    fn commit(&mut self) -> (SaeCommit, Vec<u8>) {
+    fn commit(&mut self) -> (SaeCommitted, Vec<u8>) {
         self.exchanges += 1;
         let (local, peer) = (Eui48::new(self.address), Eui48::new(AP));
-        let element = match self.method {
-            SaePwe::HashToElement => SaePasswordToken::derive(SSID, PASSWORD, None)
+        let credential = credential();
+        let mut random = Random::Next(self.address[5] ^ self.exchanges << 5);
+        let mut committing = SaeCommitting::new(&credential, self.method, local, peer).unwrap();
+        let commit = loop {
+            let completion =
+                oer_portable_curve_software::run(committing.operation(&credential).unwrap());
+            match committing
+                .completed(completion, &credential, &mut random)
                 .unwrap()
-                .password_element(local, peer),
-            SaePwe::HuntingAndPecking => {
-                SaePasswordElement::hunting_and_pecking(PASSWORD, local, peer).unwrap()
+            {
+                Progress::Next(next) => committing = next,
+                Progress::Done(commit) => break commit,
             }
         };
-        let secret =
-            |octet: u8| SaeCommitSecret::new([octet ^ self.address[5] ^ self.exchanges << 3; 32]);
-        let commit = SaeCommit::new(&element, &secret(0x40), &secret(0x60)).unwrap();
         let mut body = [0; 98];
         let length = commit
             .values()
@@ -584,10 +592,17 @@ impl Client {
     }
 
     /// The keys of `commit` and the access point's Commit `frame`.
-    fn keys(&self, commit: &SaeCommit, frame: &[u8]) -> SaeKeys {
-        commit
-            .process(SaeCommitValues::parse(&frame[30..], self.method).unwrap())
-            .unwrap()
+    fn keys(&self, commit: SaeCommitted, frame: &[u8]) -> SaeKeys {
+        let theirs = SaeCommitValues::parse(&frame[30..], self.method).unwrap();
+        let claim = commit.offered(theirs).unwrap();
+        let mut keying = commit.keying(claim);
+        loop {
+            let completion = oer_portable_curve_software::run(keying.operation().unwrap());
+            match keying.completed(completion).unwrap() {
+                Progress::Next(next) => keying = next,
+                Progress::Done(keys) => return keys,
+            }
+        }
     }
 
     /// Prove itself by SAE: what the machine did, the access point's Confirm
@@ -595,7 +610,7 @@ impl Client {
     fn prove(&mut self, bench: &mut Bench<'_>) -> String {
         let (commit, frame) = self.commit();
         let mut did = bench.hear(&frame);
-        let keys = self.keys(&commit, &bench.frame);
+        let keys = self.keys(commit, &bench.frame);
         bench.sae_ended();
         let confirm = self.sae(2, 0, &keys.own_confirm(1));
         did = format!("{did}, {}", bench.hear(&confirm));

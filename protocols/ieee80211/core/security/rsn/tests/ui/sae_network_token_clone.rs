@@ -1,6 +1,6 @@
 #![no_std]
-use oer_protocols_ieee80211_core_security_rsn::sae::SaePasswordToken;
-pub fn transfer(key: SaePasswordToken) -> SaePasswordToken {
+use oer_protocols_ieee80211_core_security_rsn::sae::token::SaeNetworkToken;
+pub fn transfer(key: SaeNetworkToken) -> SaeNetworkToken {
     #[cfg(ui_reject)]
     let installed = key.clone(); // ui-error: E0599
     #[cfg(not(ui_reject))]

@@ -12,8 +12,8 @@ composition runs it where its task may be held that long.
 
 The points of the `p256` crate are used here, so that a protocol that asks for
 an operation links none of them. `oer-protocols-ieee80211-core-security-rsn`
-takes `p256` too, for its arithmetic modulo p and n, and for the station's
-SAE, which still computes inside its step (the layers' external-crate rule).
+takes `p256` too, for its arithmetic modulo p and n (the layers'
+external-crate rule).
 
 ```console
 cargo test -p oer-portable-curve-software

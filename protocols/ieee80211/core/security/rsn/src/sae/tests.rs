@@ -1,5 +1,10 @@
+use super::whole::{
+    SaeCommit, SaeCommitSecret, SaePasswordElement, SaePasswordToken, WholeError, element_bytes,
+    peer_element, point, sswu,
+};
 use super::*;
 use oer_protocols_ieee80211_wire::sae::SAE_COMMIT_LEN;
+use p256::{ProjectivePoint, elliptic_curve::group::Group};
 
 // IEEE Std 802.11-2020 Annex J.10, as hostap's `sae_tests` carries it.
 pub(super) const ADDR1: [u8; 6] = [0x4d, 0x3f, 0x2f, 0xff, 0xe3, 0x87];
@@ -183,14 +188,14 @@ fn invalid_commits_are_refused() {
     .unwrap();
     assert_eq!(
         commit.process(commit.values()).err(),
-        Some(SaeError::Reflection)
+        Some(WholeError::Reflection)
     );
     let mut off_curve = commit.values();
     off_curve.element[63] ^= 1;
     off_curve.scalar[31] ^= 1;
     assert_eq!(
         commit.process(off_curve).err(),
-        Some(SaeError::InvalidElement)
+        Some(WholeError::InvalidElement)
     );
     // A body the wire format refuses keeps its kind as an SAE error.
     assert_eq!(
@@ -248,7 +253,7 @@ fn a_wiped_password_element_cannot_panic_when_reused_for_a_commit() {
             &SaeCommitSecret::new([0x11; 32]),
             &SaeCommitSecret::new([0x22; 32])
         ),
-        Err(SaeError::InfiniteSecret)
+        Err(WholeError::InfiniteSecret)
     ));
 }
 
@@ -276,7 +281,7 @@ fn failed_h2e_maps_return_crypto_errors_after_evaluating_both_elements() {
                 Choice::from(u8::from(calls != failed_call)),
             )
         });
-        assert!(matches!(result, Err(SaeError::Crypto)));
+        assert!(matches!(result, Err(WholeError::Crypto)));
         assert_eq!(calls, 2);
     }
 }

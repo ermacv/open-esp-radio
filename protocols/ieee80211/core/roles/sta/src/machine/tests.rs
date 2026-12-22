@@ -413,6 +413,7 @@ struct World<'id, const G: usize = 2> {
     link_actions: Vec<LinkSeen>,
     /// The packet numbers the link drew for the station's protected frames.
     packet_numbers: Vec<u64>,
+    curve: CurveEngine,
 }
 
 /// The station's link as the test world holds it.
@@ -445,6 +446,25 @@ fn build_station<'id, const G: usize>(
     let (station, credits) =
         Station::build(&mut place, config, resources, GroupCapacity::<G>::new());
     (station.vacate().0, credits)
+}
+
+/// A personal profile's security: the password and its token, and an
+/// unrelated PMK.
+fn personal() -> StaSecurity {
+    StaSecurity::Personal {
+        credential: crate::join::sae::peer::credential(SSID, b"password"),
+        // Deliberately unrelated to the SAE password: a SAE handshake must
+        // prove the negotiated PMK, never this provisioned PSK.
+        pmk: Pmk::from_bytes(PMK),
+    }
+}
+
+/// The curve engine beside the station.
+enum CurveEngine {
+    /// Each operation ends at once.
+    Runs(crate::join::sae::peer::Curve),
+    /// Each ends when the test hands its completion in.
+    Holds(Vec<Completion<StationAsker>>),
 }
 
 /// The test network, protected by `security`.
@@ -550,6 +570,7 @@ impl<'id> World<'id> {
             pairwise_spp: None,
             link_actions: Vec::new(),
             packet_numbers: Vec::new(),
+            curve: CurveEngine::Runs(crate::join::sae::peer::Curve::default()),
         }
     }
 }
@@ -800,9 +821,26 @@ impl<'id, const G: usize> World<'id, G> {
             let mut acted = false;
             while let Some(action) = self.station.poll_action(now, &mut self.losses) {
                 acted = true;
+                if let StaAction::Compute(operation) = action {
+                    match &mut self.curve {
+                        CurveEngine::Runs(curve) => {
+                            let completion = curve.run(operation);
+                            self.station.input(
+                                now,
+                                StaInput::Computed(completion),
+                                &mut self.losses,
+                            );
+                        }
+                        CurveEngine::Holds(held) => {
+                            held.push(oer_portable_curve_software::run(operation));
+                        }
+                    }
+                    continue;
+                }
                 actions += 1;
                 assert!(actions <= ACTIONS, "the station settles");
                 match action {
+                    StaAction::Compute(_) => unreachable!("computed above"),
                     StaAction::Link(action) => {
                         let seen = match &action {
                             crate::link::LinkAction::HandOver(_) => LinkSeen::HandOver,
@@ -2512,15 +2550,7 @@ fn a_const_group_capacity_builds_a_station_that_takes_a_personal_profile() {
         let world = World::with_builder::<2>(mint, 3, |config, resources| {
             let mut place = MaybeUninit::uninit();
             let (mut station, credits) = Station::build(&mut place, config, resources, CAPACITY);
-            station
-                .set_profile(test_profile(StaSecurity::Personal {
-                    password: oer_protocols_ieee80211_core_security_rsn::sae::SaePassword::new(
-                        b"password",
-                    )
-                    .unwrap(),
-                    pmk: Pmk::from_bytes(PMK),
-                }))
-                .unwrap();
+            station.set_profile(test_profile(personal())).unwrap();
             (station.vacate().0, credits)
         });
         assert_eq!(
@@ -2545,13 +2575,7 @@ fn a_station_joins_a_wpa2_network_through_the_four_way_handshake() {
                         pmk: Pmk::from_bytes(PMK),
                     }
                 } else {
-                    StaSecurity::Personal {
-                        password: oer_protocols_ieee80211_core_security_rsn::sae::SaePassword::new(
-                            b"password",
-                        )
-                        .unwrap(),
-                        pmk: Pmk::from_bytes(PMK),
-                    }
+                    personal()
                 },
             );
             world.command(at(0), 1, StaCommand::Connect).unwrap();
@@ -2679,15 +2703,7 @@ fn wpa2_associated_by<'id, const G: usize>(
     use oer_protocols_ieee80211_core_security_rsn::{PtkContext, frames::RsnTxFrame};
     use oer_protocols_ieee80211_wire::security::rsn::Akm;
 
-    let mut world = World::with_groups::<G>(
-        mint,
-        3,
-        StaSecurity::Personal {
-            password: oer_protocols_ieee80211_core_security_rsn::sae::SaePassword::new(b"password")
-                .unwrap(),
-            pmk: Pmk::from_bytes(PMK),
-        },
-    );
+    let mut world = World::with_groups::<G>(mint, 3, personal());
     world.command(at(0), 1, StaCommand::Connect).unwrap();
     world.run(at(0));
     world.advance();
@@ -2767,17 +2783,7 @@ fn a_bss_closing_every_access_category_ends_the_handshake_with_its_own_reason() 
         use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
         use oer_protocols_ieee80211_wire::security::rsn::Akm;
 
-        let mut world = World::with_groups::<1>(
-            mint,
-            3,
-            StaSecurity::Personal {
-                password: oer_protocols_ieee80211_core_security_rsn::sae::SaePassword::new(
-                    b"password",
-                )
-                .unwrap(),
-                pmk: Pmk::from_bytes(PMK),
-            },
-        );
+        let mut world = World::with_groups::<1>(mint, 3, personal());
         world.command(at(0), 1, StaCommand::Connect).unwrap();
         world.run(at(0));
         world.advance();
@@ -3737,13 +3743,7 @@ fn associated_is_the_first_action_after_the_association_response() {
     for protected in [false, true] {
         installed(|mint| {
             let security = if protected {
-                StaSecurity::Personal {
-                    password: oer_protocols_ieee80211_core_security_rsn::sae::SaePassword::new(
-                        b"password",
-                    )
-                    .unwrap(),
-                    pmk: Pmk::from_bytes(PMK),
-                }
+                personal()
             } else {
                 StaSecurity::Open
             };
@@ -3943,17 +3943,7 @@ fn handshake_deadline_covers_every_message_key_and_tx_wait() {
     use oer_protocols_ieee80211_wire::security::rsn::Akm;
     for point in 0..9 {
         installed(|mint| {
-            let mut world = World::with_security(
-                mint,
-                3,
-                StaSecurity::Personal {
-                    password: oer_protocols_ieee80211_core_security_rsn::sae::SaePassword::new(
-                        b"password",
-                    )
-                    .unwrap(),
-                    pmk: Pmk::from_bytes(PMK),
-                },
-            );
+            let mut world = World::with_security(mint, 3, personal());
             world.command(at(0), 1, StaCommand::Connect).unwrap();
             world.run(at(0));
             world.advance();
@@ -4984,17 +4974,7 @@ fn delivered_m4_retains_all_installed_groups_until_leave() {
         use oer_protocols_ieee80211_core_security_rsn::{PtkContext, frames::RsnTxFrame};
         use oer_protocols_ieee80211_wire::security::rsn::Akm;
         installed(|mint| {
-            let mut world = World::with_groups::<G>(
-                mint,
-                3,
-                StaSecurity::Personal {
-                    password: oer_protocols_ieee80211_core_security_rsn::sae::SaePassword::new(
-                        b"password",
-                    )
-                    .unwrap(),
-                    pmk: Pmk::from_bytes(PMK),
-                },
-            );
+            let mut world = World::with_groups::<G>(mint, 3, personal());
             world.command(at(0), 1, StaCommand::Connect).unwrap();
             world.run(at(0));
             world.advance();
