@@ -15,7 +15,9 @@
 //! about 2^-40 the method itself has, more rounds follow.
 
 use oer_portable_crypto::block::EngineStopped;
-use oer_portable_crypto::curve::{self, Answer, Completion, Exponent, Operation, Point};
+use oer_portable_crypto::curve::{
+    self, Add, Check, Completion, Exponent, Multiply, Operation, Point, Power, Request, Step,
+};
 use oer_portable_crypto::random::{RandomSource, draw};
 use oer_protocols_ieee80211_wire::security::SaePwe;
 
@@ -67,10 +69,6 @@ pub enum SaeFailure {
     NoPasswordElement,
     /// The random source gave no suitable number.
     NoRandom,
-    /// The answer is not of the operation that was asked. It cannot be: a
-    /// completion is made only from the [`curve::Asked`] of its operation, and
-    /// the one asker has one operation out.
-    AnotherAnswer,
 }
 
 impl From<EngineStopped> for SaeFailure {
@@ -106,41 +104,18 @@ pub enum Progress<P, T> {
     Done(T),
 }
 
-/// The product a completion brings.
-fn product<A>(completion: Completion<A>) -> Result<Point, SaeFailure> {
-    match completion.into_answer()? {
-        Answer::Product(product) => Ok(product),
-        // [`SaeFailure::AnotherAnswer`] says why this cannot be.
-        Answer::Checked(_) | Answer::Sum(_) | Answer::Power(_) => Err(SaeFailure::AnotherAnswer),
-    }
+/// Two coordinates that a check says are a point's or not.
+pub(super) struct Coordinates {
+    pub x: curve::FieldElement,
+    pub y: curve::FieldElement,
 }
 
-/// The checked point, or none.
-pub(super) fn checked<A>(completion: Completion<A>) -> Result<Option<Point>, SaeFailure> {
-    match completion.into_answer()? {
-        Answer::Checked(point) => Ok(point),
-        // As in `product`.
-        Answer::Product(_) | Answer::Sum(_) | Answer::Power(_) => Err(SaeFailure::AnotherAnswer),
-    }
-}
+impl Step for Coordinates {
+    type Kind = Check;
+    type Lent<'a> = ();
 
-/// The sum, or none for infinity.
-pub(super) fn sum<A>(completion: Completion<A>) -> Result<Option<Point>, SaeFailure> {
-    match completion.into_answer()? {
-        Answer::Sum(sum) => Ok(sum),
-        // As in `product`.
-        Answer::Product(_) | Answer::Checked(_) | Answer::Power(_) => {
-            Err(SaeFailure::AnotherAnswer)
-        }
-    }
-}
-
-/// The power a completion brings.
-pub(super) fn power<A>(completion: Completion<A>) -> Result<FieldElement, SaeFailure> {
-    match completion.into_answer()? {
-        Answer::Power(power) => Ok(field(&power)),
-        // As in `product`.
-        Answer::Product(_) | Answer::Checked(_) | Answer::Sum(_) => Err(SaeFailure::AnotherAnswer),
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Check> {
+        Request::check(by, &self.x, &self.y)
     }
 }
 
@@ -149,8 +124,7 @@ pub(super) fn power<A>(completion: Completion<A>) -> Result<FieldElement, SaeFai
 pub(super) struct Claimed {
     salt: KeyseedSalt,
     scalar: curve::Scalar,
-    x: curve::FieldElement,
-    y: curve::FieldElement,
+    element: Coordinates,
 }
 
 impl Claimed {
@@ -165,20 +139,21 @@ impl Claimed {
             .ok_or(SaeError::InvalidElement)?;
         Ok(Self {
             scalar: above_one(&values.scalar).ok_or(SaeError::InvalidScalar)?,
-            x,
-            y,
+            element: Coordinates { x, y },
             salt: KeyseedSalt::of_rejected(rejected),
         })
     }
 
     pub fn operation<A>(&self, by: &A) -> Operation<'_, A> {
-        Operation::check(by, &self.x, &self.y)
+        self.element.ask((), by).into_operation()
     }
 
     /// The check ended: the peer's Commit, its element a point.
     pub fn completed<A>(self, completion: Completion<A>) -> Result<PeerCommit, SaeFailure> {
         Ok(PeerCommit {
-            point: checked(completion)?.ok_or(SaeFailure::PointOffCurve)?,
+            point: completion
+                .answer(&self.element)?
+                .ok_or(SaeFailure::PointOffCurve)?,
             salt: self.salt,
             scalar: self.scalar,
         })
@@ -210,12 +185,24 @@ fn commit_values(scalar: &curve::Scalar, element: &Point) -> SaeCommitValues {
 
 /// The password element of one pair of addresses, being derived.
 pub(super) enum ElementPart {
-    /// Hash to element: the network's token times this.
-    Token(curve::Scalar),
+    /// Hash to element.
+    Token(TokenTimes),
     /// Hunting and pecking: the root of the round's right side.
     Hunting(Hunt),
     /// It found coordinates: they are a point's.
-    Hunted(curve::FieldElement, curve::FieldElement),
+    Hunted(Coordinates),
+}
+
+/// The network's token times this.
+pub(super) struct TokenTimes(curve::Scalar);
+
+impl Step for TokenTimes {
+    type Kind = Multiply;
+    type Lent<'a> = &'a SaeNetworkToken;
+
+    fn ask<'a, A>(&'a self, token: &'a SaeNetworkToken, by: &A) -> Request<'a, A, Multiply> {
+        Request::multiply(by, &self.0, token.point())
+    }
 }
 
 /// Hunting and pecking in its round `counter`.
@@ -234,6 +221,15 @@ struct Found {
     any: u8,
     x: FieldElement,
     y: FieldElement,
+}
+
+impl Step for Hunt {
+    type Kind = Power;
+    type Lent<'a> = ();
+
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Power> {
+        Request::power(by, &self.base, Exponent::Root)
+    }
 }
 
 impl Hunt {
@@ -268,7 +264,10 @@ impl Hunt {
         found.any |= here.unwrap_u8();
         // Read from the last of the rounds that always run on.
         if counter >= MINIMUM_PWE_ITERATIONS && found.any == 1 {
-            return Ok(ElementPart::Hunted(operand(&found.x), operand(&found.y)));
+            return Ok(ElementPart::Hunted(Coordinates {
+                x: operand(&found.x),
+                y: operand(&found.y),
+            }));
         }
         match counter.checked_add(1) {
             Some(next) if next <= MAXIMUM_PWE_ITERATIONS => Ok(ElementPart::Hunting(Self::round(
@@ -288,7 +287,7 @@ impl ElementPart {
     ) -> Result<Self, SaeFailure> {
         match method {
             SaePwe::HashToElement => token_multiplier(local, peer)
-                .map(Self::Token)
+                .map(|by| Self::Token(TokenTimes(by)))
                 .ok_or(SaeFailure::NoPasswordElement),
             SaePwe::HuntingAndPecking => Ok(Self::Hunting(Hunt::round(
                 &max_min(local, peer),
@@ -305,9 +304,9 @@ impl ElementPart {
 
     fn operation<'a, A>(&'a self, by: &A, credential: &'a SaeCredential) -> Operation<'a, A> {
         match self {
-            Self::Token(value) => Operation::multiply(by, value, credential.token.point()),
-            Self::Hunting(hunt) => Operation::power(by, &hunt.base, Exponent::Root),
-            Self::Hunted(x, y) => Operation::check(by, x, y),
+            Self::Token(times) => times.ask(&credential.token, by).into_operation(),
+            Self::Hunting(hunt) => hunt.ask((), by).into_operation(),
+            Self::Hunted(found) => found.ask((), by).into_operation(),
         }
     }
 
@@ -319,15 +318,20 @@ impl ElementPart {
         peer: Eui48,
     ) -> Result<Progress<Self, Point>, SaeFailure> {
         Ok(match self {
-            Self::Token(_) => Progress::Done(product(completion)?),
-            Self::Hunting(hunt) => Progress::Next(hunt.completed(
-                &power(completion)?,
-                &max_min(local, peer),
-                &credential.password,
-            )?),
-            Self::Hunted(..) => {
-                Progress::Done(checked(completion)?.ok_or(SaeFailure::NoPasswordElement)?)
+            Self::Token(times) => Progress::Done(completion.answer(&times)?),
+            Self::Hunting(hunt) => {
+                let root = field(&completion.answer(&hunt)?);
+                Progress::Next(hunt.completed(
+                    &root,
+                    &max_min(local, peer),
+                    &credential.password,
+                )?)
             }
+            Self::Hunted(found) => Progress::Done(
+                completion
+                    .answer(&found)?
+                    .ok_or(SaeFailure::NoPasswordElement)?,
+            ),
         })
     }
 }
@@ -335,13 +339,24 @@ impl ElementPart {
 /// The own Commit, being computed.
 pub(super) enum OwnPart {
     Element(ElementPart),
-    /// The element: the password element times the mask.
-    Mask {
-        pwe: Point,
-        rand: curve::Scalar,
-        mask: curve::Scalar,
-        scalar: curve::Scalar,
-    },
+    Mask(Masking),
+}
+
+/// The element: the password element times the mask.
+pub(super) struct Masking {
+    pwe: Point,
+    rand: curve::Scalar,
+    mask: curve::Scalar,
+    scalar: curve::Scalar,
+}
+
+impl Step for Masking {
+    type Kind = Multiply;
+    type Lent<'a> = ();
+
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Multiply> {
+        Request::multiply(by, &self.mask, &self.pwe)
+    }
 }
 
 /// The own Commit and what the keys are computed with.
@@ -356,7 +371,7 @@ impl OwnPart {
     pub fn operation<'a, A>(&'a self, by: &A, credential: &'a SaeCredential) -> Operation<'a, A> {
         match self {
             Self::Element(element) => element.operation(by, credential),
-            Self::Mask { pwe, mask, .. } => Operation::multiply(by, mask, pwe),
+            Self::Mask(masking) => masking.ask((), by).into_operation(),
         }
     }
 
@@ -377,10 +392,11 @@ impl OwnPart {
                     Progress::Done(pwe) => Self::masked(pwe, random)?,
                 },
             )),
-            Self::Mask {
-                pwe, rand, scalar, ..
-            } => {
-                let element = product(completion)?.negated();
+            Self::Mask(masking) => {
+                let element = completion.answer(&masking)?.negated();
+                let Masking {
+                    pwe, rand, scalar, ..
+                } = masking;
                 let values = commit_values(&scalar, &element);
                 Ok(Progress::Done(OwnCommit {
                     pwe,
@@ -404,12 +420,12 @@ impl OwnPart {
             if let (Some(rand), Some(mask)) = (number()?, number()?)
                 && let Some(scalar) = commit_scalar(&rand, &mask)
             {
-                return Ok(Self::Mask {
+                return Ok(Self::Mask(Masking {
                     pwe,
                     rand,
                     mask,
                     scalar,
-                });
+                }));
             }
         }
         Err(SaeFailure::NoRandom)
@@ -418,42 +434,85 @@ impl OwnPart {
 
 /// The keys of two Commits, being computed.
 pub(super) enum KeysPart {
-    /// The password element times the peer's scalar.
-    Product,
-    /// And the peer's element.
-    Sum(Point),
-    /// Times the own random number: the shared secret.
-    Secret(Point),
+    Product(PeerScalarTimes),
+    Sum(PlusPeerElement),
+    Secret(TimesOwnNumber),
+}
+
+/// The two Commits a step of the keys reads.
+#[derive(Clone, Copy)]
+pub(super) struct Commits<'a> {
+    pub own: &'a OwnCommit,
+    pub peer: &'a PeerCommit,
+}
+
+/// The password element times the peer's scalar.
+pub(super) struct PeerScalarTimes;
+
+impl Step for PeerScalarTimes {
+    type Kind = Multiply;
+    type Lent<'a> = Commits<'a>;
+
+    fn ask<'a, A>(&'a self, commits: Commits<'a>, by: &A) -> Request<'a, A, Multiply> {
+        Request::multiply(by, &commits.peer.scalar, &commits.own.pwe)
+    }
+}
+
+/// And the peer's element.
+pub(super) struct PlusPeerElement(Point);
+
+impl Step for PlusPeerElement {
+    type Kind = Add;
+    type Lent<'a> = Commits<'a>;
+
+    fn ask<'a, A>(&'a self, commits: Commits<'a>, by: &A) -> Request<'a, A, Add> {
+        Request::add(by, &self.0, &commits.peer.point)
+    }
+}
+
+/// Times the own random number: the shared secret.
+pub(super) struct TimesOwnNumber(Point);
+
+impl Step for TimesOwnNumber {
+    type Kind = Multiply;
+    type Lent<'a> = Commits<'a>;
+
+    fn ask<'a, A>(&'a self, commits: Commits<'a>, by: &A) -> Request<'a, A, Multiply> {
+        Request::multiply(by, &commits.own.rand, &self.0)
+    }
 }
 
 impl KeysPart {
-    pub const fn operation<'a, A>(
-        &'a self,
-        by: &A,
-        own: &'a OwnCommit,
-        peer: &'a PeerCommit,
-    ) -> Operation<'a, A> {
+    /// The keys from their first operation.
+    pub const fn new() -> Self {
+        Self::Product(PeerScalarTimes)
+    }
+
+    pub fn operation<'a, A>(&'a self, by: &A, commits: Commits<'a>) -> Operation<'a, A> {
         match self {
-            Self::Product => Operation::multiply(by, &peer.scalar, &own.pwe),
-            Self::Sum(product) => Operation::add(by, product, &peer.point),
-            Self::Secret(sum) => Operation::multiply(by, &own.rand, sum),
+            Self::Product(step) => step.ask(commits, by).into_operation(),
+            Self::Sum(step) => step.ask(commits, by).into_operation(),
+            Self::Secret(step) => step.ask(commits, by).into_operation(),
         }
     }
 
     pub fn completed<A>(
         self,
         completion: Completion<A>,
-        own: &OwnCommit,
-        peer: &PeerCommit,
+        Commits { own, peer }: Commits<'_>,
     ) -> Result<Progress<Self, SaeKeys>, SaeFailure> {
         Ok(match self {
-            Self::Product => Progress::Next(Self::Sum(product(completion)?)),
-            Self::Sum(_) => Progress::Next(Self::Secret(
-                sum(completion)?.ok_or(SaeFailure::InfiniteSecret)?,
-            )),
-            Self::Secret(_) => Progress::Done(SaeKeys::derive(
+            Self::Product(step) => {
+                Progress::Next(Self::Sum(PlusPeerElement(completion.answer(&step)?)))
+            }
+            Self::Sum(step) => Progress::Next(Self::Secret(TimesOwnNumber(
+                completion
+                    .answer(&step)?
+                    .ok_or(SaeFailure::InfiniteSecret)?,
+            ))),
+            Self::Secret(step) => Progress::Done(SaeKeys::derive(
                 &peer.salt,
-                product(completion)?.x().octets(),
+                completion.answer(&step)?.x().octets(),
                 &own.scalar,
                 &peer.scalar,
                 own.values,

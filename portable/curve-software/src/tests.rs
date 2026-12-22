@@ -1,13 +1,63 @@
-use oer_portable_crypto::curve::{Answer, ORDER, PRIME};
+use oer_portable_crypto::curve::{self, Kind, ORDER, PRIME, Request, Step};
 
 use super::*;
 
 struct Asker;
 
-fn answer(operation: Operation<'_, Asker>) -> Answer {
-    match run(operation).into_answer() {
+/// The answer to what `step` asks.
+fn answer<'s, S>(step: &'s S) -> <S::Kind as Kind>::Answer
+where
+    S: Step<Lent<'s> = ()>,
+{
+    match run(step.ask((), &Asker).into_operation()).answer(step) {
         Ok(answer) => answer,
         Err(EngineStopped) => panic!("software does not stop"),
+    }
+}
+
+struct Times<'s>(&'s Scalar, &'s Point);
+struct Plus<'s>(&'s Point, &'s Point);
+struct Raised(FieldElement, Exponent);
+struct IsPoint<'s>(&'s FieldElement, &'s FieldElement);
+
+impl Step for Times<'_> {
+    type Kind = curve::Multiply;
+    type Lent<'a>
+        = ()
+    where
+        Self: 'a;
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Self::Kind> {
+        Request::multiply(by, self.0, self.1)
+    }
+}
+
+impl Step for Plus<'_> {
+    type Kind = curve::Add;
+    type Lent<'a>
+        = ()
+    where
+        Self: 'a;
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Self::Kind> {
+        Request::add(by, self.0, self.1)
+    }
+}
+
+impl Step for Raised {
+    type Kind = curve::Power;
+    type Lent<'a> = ();
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Self::Kind> {
+        Request::power(by, &self.0, self.1)
+    }
+}
+
+impl Step for IsPoint<'_> {
+    type Kind = curve::Check;
+    type Lent<'a>
+        = ()
+    where
+        Self: 'a;
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Self::Kind> {
+        Request::check(by, self.0, self.1)
     }
 }
 
@@ -22,25 +72,15 @@ fn small(value: u8) -> [u8; LEN] {
 }
 
 fn multiply(by: &Scalar, point: &Point) -> Point {
-    match answer(Operation::multiply(&Asker, by, point)) {
-        Answer::Product(product) => product,
-        _ => panic!("a product answers a multiplication"),
-    }
+    answer(&Times(by, point))
 }
 
 fn add(first: &Point, second: &Point) -> Option<Point> {
-    match answer(Operation::add(&Asker, first, second)) {
-        Answer::Sum(sum) => sum,
-        _ => panic!("a sum answers an addition"),
-    }
+    answer(&Plus(first, second))
 }
 
 fn power(base: &[u8; LEN], exponent: Exponent) -> [u8; LEN] {
-    let base = FieldElement::new(base).unwrap();
-    match answer(Operation::power(&Asker, &base, exponent)) {
-        Answer::Power(power) => *power.octets(),
-        _ => panic!("a power answers a power"),
-    }
+    *answer(&Raised(FieldElement::new(base).unwrap(), exponent)).octets()
 }
 
 fn hex(text: &str) -> [u8; LEN] {
@@ -94,10 +134,7 @@ fn a_sum_is_a_point_but_of_opposite_ones() {
 #[test]
 fn a_check_tells_a_point_from_other_coordinates() {
     let g = Point::GENERATOR;
-    let check = |x: &FieldElement, y: &FieldElement| match answer(Operation::check(&Asker, x, y)) {
-        Answer::Checked(point) => point.is_some(),
-        _ => panic!("a verdict answers a check"),
-    };
+    let check = |x: &FieldElement, y: &FieldElement| answer(&IsPoint(x, y)).is_some();
     assert!(check(g.x(), g.y()));
     assert!(check(g.x(), g.negated().y()));
     assert!(!check(g.y(), g.x()));

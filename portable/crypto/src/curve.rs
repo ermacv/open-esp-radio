@@ -14,16 +14,44 @@
 //! the one maker of its completion ([`Asked`]): typed by the asker and by the
 //! kind of the operation, not copied, and spent by the answer or by the
 //! engine's stop. A completion has no other constructor. So neither an engine
-//! nor what carries a completion can bring one of another kind, one of another
-//! asker's type, or one that nobody asked for.
+//! nor what carries a completion can bring one of another asker's type, or one
+//! that nobody asked for.
 //!
-//! The type names the asker's kind, not one value of it: two computations of
-//! one type at a time, two networks' password tokens for one, could be given
-//! each other's completions, and a wrong answer of the right kind passes. What
-//! holds is **one computation of an asker's type at a time**, and the
-//! composition keeps it: it has one value of an access point's exchanges, and
-//! it begins a second derivation of a token once the first one ended and
-//! nothing of it is out.
+//! # What an answer is
+//!
+//! A completion says no kind. It holds what an engine's memories hold after
+//! any operation, two numbers and a verdict, and nobody reads them there. The
+//! state of a core in which an operation is out is a type of its own, a
+//! [`Step`]: it asks for operations of one [`Kind`], and its completion is
+//! read by it, as that kind's answer ([`Completion::answer`]). A step that
+//! asks for one kind and reads another does not compile, and there is no
+//! answer "of another kind" to handle:
+//!
+//! ```compile_fail,E0308
+//! use oer_portable_crypto::block::EngineStopped;
+//! use oer_portable_crypto::curve::{Completion, Exponent, FieldElement, Point};
+//! use oer_portable_crypto::curve::{Power, Request, Step};
+//! struct Root(FieldElement);
+//! impl Step for Root {
+//!     type Kind = Power;
+//!     type Lent<'a> = ();
+//!     fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Power> {
+//!         Request::power(by, &self.0, Exponent::Root)
+//!     }
+//! }
+//! fn read<A>(root: &Root, completion: Completion<A>) -> Result<Point, EngineStopped> {
+//!     completion.answer(root)
+//! }
+//! ```
+//!
+//! What stays an argument and is no type: that the completion is of *this*
+//! step. The type names the asker's kind, not one value of it: two
+//! computations of one type at a time, two networks' password tokens for one,
+//! could be given each other's completions, and a wrong answer passes, read
+//! as a number of the step's own kind. What holds is **one computation of an
+//! asker's type at a time**, with one operation out, and the composition keeps
+//! it: it has one value of an access point's exchanges, and it begins a second
+//! derivation of a token once the first one ended and nothing of it is out.
 //!
 //! # One operation at a time is an asker's promise, not the engine's
 //!
@@ -111,6 +139,9 @@ impl Scalar {
 pub struct FieldElement([u8; LEN]);
 
 impl FieldElement {
+    /// Zero: what an engine's memory holds where it answers nothing.
+    const ZERO: Self = Self([0; LEN]);
+
     /// The element of `octets`, most significant first; `None` from p on.
     pub fn new(octets: &[u8; LEN]) -> Option<Self> {
         below(octets, &PRIME).then_some(Self(*octets))
@@ -255,7 +286,11 @@ impl<A, O> Asked<A, O> {
 impl<A> Asked<A, Multiply> {
     /// The product is the point `x`, `y`.
     pub fn product(self, x: FieldElement, y: FieldElement) -> Completion<A> {
-        Completion::of(Ok(Answer::Product(Point { x, y })))
+        Completion::of(Ok(Held {
+            x,
+            y,
+            verdict: Verdict::OnCurve,
+        }))
     }
 }
 
@@ -271,10 +306,7 @@ impl<A> Asked<A, Check> {
     /// The coordinates are a point's, or not.
     pub fn verdict(self, verdict: Verdict) -> Completion<A> {
         let Check { x, y } = self.of;
-        Completion::of(Ok(Answer::Checked(match verdict {
-            Verdict::OnCurve => Some(Point { x, y }),
-            Verdict::Off => None,
-        })))
+        Completion::of(Ok(Held { x, y, verdict }))
     }
 }
 
@@ -282,14 +314,29 @@ impl<A> Asked<A, Add> {
     /// The sum's coordinates; `None` when the two are opposite and their sum
     /// is infinity.
     pub fn sum(self, sum: Option<(FieldElement, FieldElement)>) -> Completion<A> {
-        Completion::of(Ok(Answer::Sum(sum.map(|(x, y)| Point { x, y }))))
+        Completion::of(Ok(match sum {
+            Some((x, y)) => Held {
+                x,
+                y,
+                verdict: Verdict::OnCurve,
+            },
+            None => Held {
+                x: FieldElement::ZERO,
+                y: FieldElement::ZERO,
+                verdict: Verdict::Off,
+            },
+        }))
     }
 }
 
 impl<A> Asked<A, Power> {
     /// The power.
     pub fn power(self, power: FieldElement) -> Completion<A> {
-        Completion::of(Ok(Answer::Power(power)))
+        Completion::of(Ok(Held {
+            x: power,
+            y: FieldElement::ZERO,
+            verdict: Verdict::OnCurve,
+        }))
     }
 }
 
@@ -352,76 +399,194 @@ pub enum Operation<'a, A> {
     },
 }
 
-/// Each takes a value of the asker's type, which only the asker has.
-impl<'a, A> Operation<'a, A> {
-    pub const fn multiply(_: &A, scalar: &'a Scalar, point: &'a Point) -> Self {
-        Self::Multiply {
-            scalar,
-            point,
-            asked: Asked::of(Multiply(())),
+/// A kind of operation: what its answer is. There are the four of
+/// [`Operation`].
+pub trait Kind: sealed::Sealed {
+    /// What an operation of the kind answers.
+    type Answer;
+
+    /// The answer among what the engine's memories hold.
+    #[doc(hidden)]
+    fn read(held: Held) -> Self::Answer;
+}
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+impl sealed::Sealed for Multiply {}
+impl sealed::Sealed for Check {}
+impl sealed::Sealed for Add {}
+impl sealed::Sealed for Power {}
+
+impl Kind for Multiply {
+    /// The product.
+    type Answer = Point;
+
+    fn read(held: Held) -> Point {
+        held.point()
+    }
+}
+
+impl Kind for Check {
+    /// The point of the checked coordinates, or none: they are off the curve.
+    type Answer = Option<Point>;
+
+    fn read(held: Held) -> Option<Point> {
+        held.checked()
+    }
+}
+
+impl Kind for Add {
+    /// None: the sum is infinity.
+    type Answer = Option<Point>;
+
+    fn read(held: Held) -> Option<Point> {
+        held.checked()
+    }
+}
+
+impl Kind for Power {
+    /// The power.
+    type Answer = FieldElement;
+
+    fn read(held: Held) -> FieldElement {
+        held.x.duplicate()
+    }
+}
+
+/// What an engine's memories hold after an operation, of whatever kind: two
+/// numbers and a verdict. Nobody but a [`Kind`] reads it. Erased on drop.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct Held {
+    x: FieldElement,
+    y: FieldElement,
+    #[zeroize(skip)]
+    verdict: Verdict,
+}
+
+impl Held {
+    const fn point(&self) -> Point {
+        Point {
+            x: self.x.duplicate(),
+            y: self.y.duplicate(),
         }
     }
 
+    const fn checked(&self) -> Option<Point> {
+        match self.verdict {
+            Verdict::OnCurve => Some(self.point()),
+            Verdict::Off => None,
+        }
+    }
+}
+
+/// An operation of the asker `A` whose kind `K` is still its type: what a
+/// [`Step`] asks for. An engine takes the [`Operation`] of it.
+#[must_use = "start the operation"]
+pub struct Request<'a, A, K> {
+    operation: Operation<'a, A>,
+    kind: PhantomData<fn() -> K>,
+}
+
+impl<'a, A, K> Request<'a, A, K> {
+    const fn of(operation: Operation<'a, A>) -> Self {
+        Self {
+            operation,
+            kind: PhantomData,
+        }
+    }
+
+    /// The operation, for the engine.
+    pub fn into_operation(self) -> Operation<'a, A> {
+        self.operation
+    }
+}
+
+/// Each takes a value of the asker's type, which only the asker has.
+impl<'a, A> Request<'a, A, Multiply> {
+    /// The product of `scalar` and `point`.
+    pub const fn multiply(_: &A, scalar: &'a Scalar, point: &'a Point) -> Self {
+        Self::of(Operation::Multiply {
+            scalar,
+            point,
+            asked: Asked::of(Multiply(())),
+        })
+    }
+}
+
+impl<'a, A> Request<'a, A, Check> {
+    /// Whether `x` and `y` are a point's.
     pub const fn check(_: &A, x: &'a FieldElement, y: &'a FieldElement) -> Self {
-        Self::Check {
+        Self::of(Operation::Check {
             x,
             y,
             asked: Asked::of(Check {
                 x: x.duplicate(),
                 y: y.duplicate(),
             }),
-        }
-    }
-
-    pub const fn add(_: &A, first: &'a Point, second: &'a Point) -> Self {
-        Self::Add {
-            first,
-            second,
-            asked: Asked::of(Add(())),
-        }
-    }
-
-    pub const fn power(_: &A, base: &'a FieldElement, exponent: Exponent) -> Self {
-        Self::Power {
-            base,
-            exponent,
-            asked: Asked::of(Power(())),
-        }
+        })
     }
 }
 
-/// What an engine answers.
-pub enum Answer {
-    Product(Point),
-    /// The point of the checked coordinates, or none: they are off the curve.
-    Checked(Option<Point>),
-    /// None: the sum is infinity.
-    Sum(Option<Point>),
-    Power(FieldElement),
+impl<'a, A> Request<'a, A, Add> {
+    /// The sum of `first` and `second`.
+    pub const fn add(_: &A, first: &'a Point, second: &'a Point) -> Self {
+        Self::of(Operation::Add {
+            first,
+            second,
+            asked: Asked::of(Add(())),
+        })
+    }
+}
+
+impl<'a, A> Request<'a, A, Power> {
+    /// `base` to the power of `exponent`.
+    pub const fn power(_: &A, base: &'a FieldElement, exponent: Exponent) -> Self {
+        Self::of(Operation::Power {
+            base,
+            exponent,
+            asked: Asked::of(Power(())),
+        })
+    }
+}
+
+/// A state of a core in which one operation is out: what it asks, and by its
+/// kind what it is answered.
+pub trait Step {
+    /// The kind of its operation.
+    type Kind: Kind;
+    /// The operands its owner keeps for it, beside its own.
+    type Lent<'a>
+    where
+        Self: 'a;
+
+    /// Its operation, asked by `by`.
+    fn ask<'a, A>(&'a self, lent: Self::Lent<'a>, by: &A) -> Request<'a, A, Self::Kind>;
 }
 
 /// The end of an operation of the asker `A`: made from its [`Asked`] alone.
 #[must_use = "hand it to its asker"]
 pub struct Completion<A> {
-    end: Result<Answer, EngineStopped>,
+    end: Result<Held, EngineStopped>,
     asker: PhantomData<fn() -> A>,
 }
 
 impl<A> Completion<A> {
-    const fn of(end: Result<Answer, EngineStopped>) -> Self {
+    const fn of(end: Result<Held, EngineStopped>) -> Self {
         Self {
             end,
             asker: PhantomData,
         }
     }
 
-    /// The answer, or the engine's stop.
+    /// The answer to what `step` asked.
     ///
     /// # Errors
     ///
     /// The engine stopped.
-    pub fn into_answer(self) -> Result<Answer, EngineStopped> {
-        self.end
+    pub fn answer<S: Step>(self, _step: &S) -> Result<<S::Kind as Kind>::Answer, EngineStopped> {
+        self.end.map(<S::Kind as Kind>::read)
     }
 }
 

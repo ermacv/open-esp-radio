@@ -147,10 +147,18 @@ fn the_map_of_any_value_is_the_one_of_whole_points() {
         let engine = |base: FieldElement, exponent| {
             let base = operand(&base);
             let asker = TokenAsker(());
-            power(oer_portable_curve_software::run(Operation::power(
-                &asker, &base, exponent,
-            )))
-            .unwrap()
+            let run = |operation| oer_portable_curve_software::run(operation);
+            let power = match exponent {
+                Exponent::Inverse => {
+                    let step = Inverse(base);
+                    run(step.ask((), &asker).into_operation()).answer(&step)
+                }
+                Exponent::Root => {
+                    let step = Root(base);
+                    run(step.ask((), &asker).into_operation()).answer(&step)
+                }
+            };
+            field(&power.unwrap())
         };
         let candidates = Candidates::new(&u, &engine(to_invert(&u), Exponent::Inverse));
         let y1 = engine(candidates.gx1, Exponent::Root);
@@ -164,4 +172,41 @@ fn the_map_of_any_value_is_the_one_of_whole_points() {
         let expected = element_bytes(&expected.unwrap().to_affine()).unwrap();
         assert_eq!([x.to_bytes(), y.to_bytes()].concat(), expected, "{value}");
     }
+}
+
+/// A completion that comes while no operation is out changes nothing: before
+/// one is asked, and after the end.
+#[test]
+fn a_completion_that_nobody_waits_for_changes_nothing() {
+    let password = SaePassword::new(b"password").unwrap();
+    let foreign = || {
+        let mut other = SaeTokenDerivation::new(b"other", &password, None);
+        oer_portable_curve_software::run(other.operation().unwrap())
+    };
+    let mut derivation = SaeTokenDerivation::new(b"network", &password, None);
+    let token = loop {
+        // Nothing is asked yet: this answer is of nothing here.
+        assert!(matches!(
+            derivation.completed(foreign()),
+            Ok(SaeTokenProgress::Going)
+        ));
+        let completion = oer_portable_curve_software::run(derivation.operation().unwrap());
+        match derivation.completed(completion).unwrap() {
+            SaeTokenProgress::Going => {}
+            SaeTokenProgress::Derived(token) => break token,
+        }
+    };
+    assert!(matches!(
+        derivation.completed(foreign()),
+        Ok(SaeTokenProgress::Going)
+    ));
+    assert!(derivation.operation().is_none());
+    let mut alone = SaeTokenDerivation::new(b"network", &password, None);
+    let expected = loop {
+        let completion = oer_portable_curve_software::run(alone.operation().unwrap());
+        if let SaeTokenProgress::Derived(token) = alone.completed(completion).unwrap() {
+            break token;
+        }
+    };
+    assert_eq!(token.point().x().octets(), expected.point().x().octets());
 }

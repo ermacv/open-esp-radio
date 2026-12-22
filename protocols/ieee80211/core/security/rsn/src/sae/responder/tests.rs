@@ -360,10 +360,14 @@ fn the_annex_s_exchange_gives_its_commit_and_its_keys() {
     let claimed = Claimed::new(SaeCommitValues::parse(&commit, method).unwrap(), &[]).unwrap();
     let completion = curve.run(claimed.operation(&asker));
     let commit = claimed.completed(completion).unwrap();
-    let mut part = KeysPart::Product;
+    let mut part = KeysPart::new();
+    let commits = Commits {
+        own: &own,
+        peer: &commit,
+    };
     let keys = loop {
-        let completion = curve.run(part.operation(&asker, &own, &commit));
-        match part.completed(completion, &own, &commit).unwrap() {
+        let completion = curve.run(part.operation(&asker, commits));
+        match part.completed(completion, commits).unwrap() {
             Progress::Next(next) => part = next,
             Progress::Done(keys) => break keys,
         }
@@ -664,7 +668,18 @@ fn a_bad_commit_costs_a_comparison_or_one_check_and_is_told_why() {
 /// product: the shared secret would be infinity.
 #[test]
 fn an_element_that_makes_the_secret_infinity_is_a_bad_point() {
-    use oer_portable_crypto::curve::{Answer, FieldElement, Scalar};
+    use oer_portable_crypto::curve::{FieldElement, Multiply, Point, Request, Scalar, Step};
+    struct Times<'s>(&'s Scalar, &'s Point);
+    impl Step for Times<'_> {
+        type Kind = Multiply;
+        type Lent<'a>
+            = ()
+        where
+            Self: 'a;
+        fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Multiply> {
+            Request::multiply(by, self.0, self.1)
+        }
+    }
     let mut bench = Bench::new(PASSWORD);
     let station = Station::new(1, SaePwe::HashToElement, PASSWORD);
     // The element -(scalar * PWE), by the engine itself.
@@ -672,13 +687,11 @@ fn an_element_that_makes_the_secret_infinity_is_a_bad_point() {
     let multiplier =
         super::super::arithmetic::token_multiplier(Eui48::new(AP), Eui48::new(station.address))
             .unwrap();
-    let product = |scalar: &Scalar, point: &oer_portable_crypto::curve::Point| {
-        match oer_portable_curve_software::run(Operation::multiply(&asker, scalar, point))
-            .into_answer()
-        {
-            Ok(Answer::Product(product)) => product,
-            _ => panic!("a product"),
-        }
+    let product = |scalar: &Scalar, point: &Point| {
+        let times = Times(scalar, point);
+        oer_portable_curve_software::run(times.ask((), &asker).into_operation())
+            .answer(&times)
+            .unwrap()
     };
     let pwe = product(&multiplier, bench.credential.token.point());
     let mut values = station.commit.values();
