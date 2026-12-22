@@ -31,6 +31,7 @@ use oer_portable_time::{Duration, Instant};
 use super::{CopyPermits, Flow, LendPermit, Room, RxRefusal};
 use oer_protocols_ieee80211_contracts_port::PLACES;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::RetainRoom;
+use oer_protocols_ieee80211_core_upper_mac::fragmentation::CONTEXTS;
 
 /// What a unit needs of the network, read by the round from its bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -64,6 +65,29 @@ pub(super) enum Taken {
     /// outside the core (the reorder's retained, `outside`) before it
     /// joined.
     Newcomer { outside: usize },
+    /// It holds none: an MSDU put together from fragments lies in its
+    /// context, its units long back.
+    Aside,
+}
+
+/// The most that waits: a unit of each of the port's places, and an MSDU of
+/// each context of the fragments.
+const WAITING: usize = PLACES + CONTEXTS;
+
+/// One that waits for the network.
+#[derive(Clone, Debug)]
+struct Waiting<H> {
+    handle: H,
+    since: Instant,
+    /// Whether it holds a staging place.
+    holds: Holds,
+}
+
+/// Whether what waits holds a staging place.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Holds {
+    Place,
+    Nothing,
 }
 
 /// What the core decided of a unit, the handle with it; or that it keeps
@@ -88,7 +112,7 @@ pub(super) enum Decision<H, L> {
 /// oldest first; how long one may wait; the units the network holds.
 #[derive(Clone, Debug)]
 pub(super) struct Pressure<H> {
-    waiting: Deque<(H, Instant), PLACES>,
+    waiting: Deque<Waiting<H>, WAITING>,
     late: Duration,
     lent: u8,
 }
@@ -123,8 +147,10 @@ impl<H> Pressure<H> {
 
     /// The waiting units, oldest first, each with its moment.
     #[cfg(test)]
-    pub(super) fn queue(&self) -> impl Iterator<Item = &(H, Instant)> {
-        self.waiting.iter()
+    pub(super) fn queue(&self) -> impl Iterator<Item = (&H, Instant)> {
+        self.waiting
+            .iter()
+            .map(|waiting| (&waiting.handle, waiting.since))
     }
 
     /// The core's state for a search that merges equal states: each waiting
@@ -136,7 +162,7 @@ impl<H> Pressure<H> {
         let deadlines = || {
             self.waiting
                 .iter()
-                .map(|(_, since)| since.checked_add(self.late))
+                .map(|waiting| waiting.since.checked_add(self.late))
         };
         let mut order: std::vec::Vec<Option<Instant>> = deadlines().chain([gap]).collect();
         if gap.is_none() {
@@ -149,7 +175,7 @@ impl<H> Pressure<H> {
             .waiting
             .iter()
             .zip(deadlines())
-            .map(|((unit, _), at)| (name(unit), rank(at)))
+            .map(|(waiting, at)| (name(&waiting.handle), rank(at)))
             .collect();
         let gap = gap.and_then(|gap| rank(Some(gap)));
         std::format!("{waiting:?}|gap {gap:?}|lent {}", self.lent)
@@ -159,7 +185,7 @@ impl<H> Pressure<H> {
     pub(super) fn bound(&self) -> Option<Instant> {
         self.waiting
             .front()
-            .and_then(|(_, since)| since.checked_add(self.late))
+            .and_then(|waiting| waiting.since.checked_add(self.late))
     }
 
     /// Whether the reorder may retain one more frame: a place stays free
@@ -175,7 +201,7 @@ impl<H> Pressure<H> {
 
     /// The head of what waits, for the round to read its need and link.
     pub(super) fn head(&self) -> Option<&H> {
-        self.waiting.front().map(|(handle, _)| handle)
+        self.waiting.front().map(|waiting| &waiting.handle)
     }
 
     /// The head, decided with what the round read of it: a stopping data's
@@ -189,7 +215,7 @@ impl<H> Pressure<H> {
         now: Instant,
         room: &mut Room,
     ) -> Decision<H, L> {
-        let Some((_, since)) = self.waiting.front() else {
+        let Some(Waiting { since, .. }) = self.waiting.front() else {
             return Decision::Kept;
         };
         // Decided before the head is taken: a head that still waits is
@@ -207,7 +233,7 @@ impl<H> Pressure<H> {
             },
         };
         match self.waiting.pop_front() {
-            Some((handle, _)) => self.decided(handle, answer),
+            Some(Waiting { handle, .. }) => self.decided(handle, answer),
             // `front` found it: nothing is taken, nothing changes.
             None => Decision::Kept,
         }
@@ -246,7 +272,7 @@ impl<H> Pressure<H> {
             Taken::Newcomer { outside } if self.kept(outside).saturating_add(1) >= staging => {
                 Place::Last
             }
-            Taken::InPlace | Taken::Newcomer { .. } => Place::Held,
+            Taken::InPlace | Taken::Newcomer { .. } | Taken::Aside => Place::Held,
         };
         if self.waiting.is_empty()
             && let Some(answer) = room_for(need, place, room)
@@ -256,11 +282,20 @@ impl<H> Pressure<H> {
         if place == Place::Last {
             return Decision::Refused(handle, RxRefusal::NoPlaceToWait);
         }
-        match self.waiting.push_back((handle, now)) {
+        let waiting = Waiting {
+            handle,
+            since: now,
+            holds: match taken {
+                Taken::InPlace | Taken::Newcomer { .. } => Holds::Place,
+                Taken::Aside => Holds::Nothing,
+            },
+        };
+        match self.waiting.push_back(waiting) {
             Ok(()) => Decision::Kept,
-            // A place a unit: the queue has a place for each of the port's
-            // (`PLACES`), and the composition's staging is at most it.
-            Err((handle, _)) => Decision::Refused(handle, RxRefusal::Place),
+            // The queue has a place for each of the port's (`PLACES`), the
+            // composition's staging being at most it, and for each context
+            // (`WAITING`): this does not happen.
+            Err(Waiting { handle, .. }) => Decision::Refused(handle, RxRefusal::Place),
         }
     }
 
@@ -281,7 +316,12 @@ impl<H> Pressure<H> {
     fn kept(&self, outside: usize) -> usize {
         outside
             .saturating_add(usize::from(self.lent))
-            .saturating_add(self.waiting.len())
+            .saturating_add(
+                self.waiting
+                    .iter()
+                    .filter(|waiting| waiting.holds == Holds::Place)
+                    .count(),
+            )
     }
 }
 

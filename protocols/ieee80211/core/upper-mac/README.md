@@ -87,9 +87,9 @@ data, and the access point's and the RSN receiver's protected management
 frames; key material, headers and PN values are wire vocabulary.
 `sequence` owns the transmit sequence spaces (`SequenceCounter`) of the station and the access point. `duplicate` owns
 receive duplicate history, asked before a frame's checks and told once they
-passed, `fragmentation` bounded MSDU reassembly and its
-reassembly refusals (`OpenDataReassemblyError`, over the wire's frame
-refusals), and `receive` the replay commit boundary. `ccmp`'s
+passed, `fragmentation` the MSDUs that come in fragments, a context each of its owner's
+memory (which fragments make one MSDU, and what a new one does when every
+context is taken), and `receive` the replay commit boundary. `ccmp`'s
 `CcmpPacketNumberStep` is how far a key's transmit PN advances per MPDU.
 `qos` classifies outgoing Ethernet frames into user priorities and access
 categories and downgrades an access category under admission control.
@@ -147,9 +147,7 @@ selection stays here and passes its exact control-frame rate to the port.
 
 ## Known defects
 
-- **Low:** `fragmentation/reassembly.rs::preflight_in_epoch` checks
-  `CONTEXTS == 0` at run time (`NoReassemblyContexts`) instead of a const
-  assert; `ccmp.rs` has `impl Default for CcmpRxReplayState`.
+- **Low:** `ccmp.rs` has `impl Default for CcmpRxReplayState`.
 
 The receive BA view's `receive`, `offer`, `tick` and `clear` take the
 caller's `&mut impl EventSink<RxBlockAckEvent>` and report containment

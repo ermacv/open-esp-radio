@@ -159,6 +159,22 @@ removal ends after as many units or rounds, however busy the air. Then an
 empty place is the proof that no frame of an earlier key is left, and a key
 installed in it counts from its beginning.
 
+**An MSDU in fragments is delivered whole or not at all.** The hardware gives
+each fragment as an MPDU of its own, decrypted by itself. It passes the checks
+above, takes its packet number and is copied into its MSDU's context, so its
+unit goes back at the round's close. The contexts are the composition's memory
+(`FragmentContext`, given to each form's `place`; none, and no MSDU in
+fragments is taken) and their rules `upper-mac`'s `fragmentation`: one
+transmitter and TID, one Sequence Number, parts in order, all protected or
+none, each packet number the last one's next. The engine adds that they are of
+one key and one link: what a peer began goes on with nothing after its link's
+end and its key's removal. The whole MSDU is offered to the network as one
+frame to copy; it waits in its context, in the order of the pressure rule, and
+holds no place of the port. A fragment is refused (`RxRefusal::Fragment`) when
+it is a group's or an A-MSDU's, when an agreement orders its TID, since its
+packet number would bar the frames the reorder holds, and when its MSDU is
+EAPOL, which the controller reads from the ring.
+
 What these checks leave open, each of which loses frames and delivers none
 twice:
 

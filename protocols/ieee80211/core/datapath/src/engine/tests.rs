@@ -50,12 +50,16 @@ pub(super) const LATE: Duration = Duration::from_millis(10);
 /// no test reaches it but those of the lifetime.
 pub(super) const AP_LIFETIME: Duration = Duration::from_millis(200);
 
+/// How long an MSDU in fragments may take.
+pub(super) const REASSEMBLY: Duration = Duration::from_millis(1);
+
 /// The receive policy the tests' engines take: the episode's bound, and a
 /// reorder gap of 100 ms.
 pub(super) const POLICY: ReceivePolicy = ReceivePolicy {
     late: LATE,
     gap: Duration::from_millis(100),
     ring: RingUnits::constant::<{ oer_protocols_ieee80211_testing_model::MODEL_RING as u8 }>(),
+    reassembly: REASSEMBLY,
 };
 pub(super) const STATION: [u8; 6] = [2, 0, 0, 0, 0, 1];
 pub(super) const ACCESS_POINT_ADDRESS: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -693,6 +697,35 @@ fn station_with_radio<'e, 'id, const POOL: usize, const P: usize, const W: usize
     oer_protocols_ieee80211_contracts_port::Running<'id>,
     oer_protocols_ieee80211_contracts_port::StopRight<'id>,
 ) {
+    station_over(run, slot, budget, attempts, lifetime, &mut [])
+}
+
+/// Memory for `N` MSDUs in fragments, which outlives an installation.
+pub(super) fn contexts<'id, const N: usize>() -> &'id mut [FragmentContext; N] {
+    std::boxed::Box::leak(std::boxed::Box::new([const { FragmentContext::new() }; N]))
+}
+
+/// The same with the memory of `fragments` for the MSDUs in fragments.
+pub(super) fn station_over<
+    'e,
+    'id,
+    const POOL: usize,
+    const P: usize,
+    const W: usize,
+    const N: usize,
+>(
+    run: Running<'id, StationModel, P>,
+    slot: &'e mut MaybeUninit<StationEngineOn<'id, POOL, P, W>>,
+    budget: u8,
+    attempts: u8,
+    lifetime: Duration,
+    fragments: &'id mut [FragmentContext; N],
+) -> (
+    &'e mut StationEngineOn<'id, POOL, P, W>,
+    Around<'id, StationModel, P>,
+    oer_protocols_ieee80211_contracts_port::Running<'id>,
+    oer_protocols_ieee80211_contracts_port::StopRight<'id>,
+) {
     let Running {
         port,
         data: rights,
@@ -702,7 +735,7 @@ fn station_with_radio<'e, 'id, const POOL: usize, const P: usize, const W: usize
         right,
     } = run;
     let mut around = Around::new(port, live, Net::new());
-    let engine = StationEngineOn::place(slot, budget, POLICY, rights, gate);
+    let engine = StationEngineOn::place(slot, budget, POLICY, rights, gate, fragments);
     let DataPlace::Rested(data) = engine.data() else {
         panic!("a new engine's data is stopped");
     };
@@ -1590,7 +1623,7 @@ fn a_station_without_a_link_refuses_what_the_network_offers_at_once() {
             ..
         } = run;
         let mut slot = MaybeUninit::uninit();
-        let engine = StationEngine::<'_, 8>::place(&mut slot, 4, POLICY, rights, gate);
+        let engine = StationEngine::<'_, 8>::place(&mut slot, 4, POLICY, rights, gate, &mut []);
         let mut around = Around::new(port, live, Net::new());
         let DataPlace::Rested(data) = engine.data() else {
             panic!("stopped");
@@ -1971,7 +2004,15 @@ fn access_point_with_radio<'e, 'id, const PEERS: usize, const POOL: usize>(
         right,
     } = run;
     let mut around = Around::new(port, live, Net::new());
-    let engine = ApEngine::place(slot, budget, POLICY, lives(AP_LIFETIME), rights, gate);
+    let engine = ApEngine::place(
+        slot,
+        budget,
+        POLICY,
+        lives(AP_LIFETIME),
+        rights,
+        gate,
+        contexts::<2>(),
+    );
     let DataPlace::Rested(data) = engine.data() else {
         panic!("a new engine's data is stopped");
     };

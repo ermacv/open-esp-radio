@@ -67,7 +67,6 @@ mod encoding;
 pub mod extensions;
 pub mod qos;
 
-pub mod fragmentation;
 pub mod ftm;
 pub mod he;
 pub mod ht;

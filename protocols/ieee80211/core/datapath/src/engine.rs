@@ -74,8 +74,8 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_portable_events::{EventSink, report};
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint as AccessPointRole, AgreementSlot, BackoffSource, ByCategory, Contention,
-    ControlCommands, EmptyGroup, GateIs, GateNow, GroupNow, GroupPlace, GroupSlot, HardwareIs,
+    AccessPoint as AccessPointRole, BackoffSource, ByCategory, Contention, ControlCommands,
+    EmptyGroup, GateIs, GateNow, GroupNow, GroupPlace, GroupSlot, HardwareIs,
     Ieee80211Capabilities, InterfaceLayout, InterfaceRights, InterfaceRole, Joins, KeyIs, KeyNow,
     KeyPlace as PortKeyPlace, LinkCommands, MpduLength, PLACES, PairwiseSlot, PortRate, PortSink,
     Ppdu, Publish, Published, RadioLayout, ReceiveOff, Received, RemainingLifetime, RetryPlan,
@@ -92,6 +92,8 @@ use oer_protocols_ieee80211_core_upper_mac::block_ack::{
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayLane;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
 use oer_protocols_ieee80211_core_upper_mac::duplicate::RxDuplicateFilter;
+pub use oer_protocols_ieee80211_core_upper_mac::fragmentation::FragmentContext;
+use oer_protocols_ieee80211_core_upper_mac::fragmentation::Fragments;
 use oer_protocols_ieee80211_wire::address::Bssid;
 use oer_protocols_ieee80211_wire::block_ack::frame::{ADDBA_ACTION_BODY_LEN, BlockAckAction};
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
@@ -750,25 +752,25 @@ impl<
     const WINDOW: usize,
 > Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, WINDOW>
 {
-    /// The places of the form's `form`, the pairwise key places `keys`,
-    /// the group slots, the receive agreements' slots, the receive rule and
-    /// the gate, the receive half under `policy`.
+    /// The places of the form's `form`, the pairwise key places `keys`, the
+    /// group slots, the receive agreements, the receive rule, the gate and
+    /// the receive half.
     fn new(
         form: F::Places<P::Caps, PEERS>,
         keys: F::Keys<'id, T, PEERS>,
         groups: [GroupSlot<'id, F::Role>; GROUPS],
-        agreements: [AgreementSlot<'id, F::Role>; AGREEMENTS],
+        agreements: Agreements<'id, F::Role, P::Caps, AGREEMENTS, WINDOW>,
         rule: ReceiveOff<'id, F::Role>,
         gate: TransmitGate<'id>,
-        policy: ReceivePolicy,
+        receive: Receive<'id>,
     ) -> Self {
         Self {
             form,
             gate,
             keys,
             groups: groups.map(GroupPlace::new),
-            agreements: RxBlockAckStorage::new(agreements, policy.gap),
-            receive: Receive::new(policy.late),
+            agreements,
+            receive,
             rule: RulePlace::new(rule),
         }
     }
@@ -874,6 +876,9 @@ pub struct ReceivePolicy {
     /// The most units the port's ring holds, which the composition builds
     /// it of: what a key's removal reads at most.
     pub ring: RingUnits,
+    /// How long an MSDU in fragments may take from its first to its last
+    /// (dot11MaxReceiveLifetime, IEEE Std 802.11-2020, 10.5).
+    pub reassembly: Duration,
 }
 
 /// How many received units a port's ring holds at most, one at least.
@@ -2537,8 +2542,10 @@ where
         if let Some(running) = engine.running_mut() {
             running.keys.write = KeyWrite::Removal;
         }
-        // What the agreements retain was received under the key.
+        // What the agreements retain was received under the key, and what
+        // the fragments' contexts hold.
         engine.receiving = engine.receiving.wrapping_add(1);
+        engine.forget_fragments();
         let places = engine.advance_places(turn);
         earliest(places, engine.intake(turn))
     }
@@ -2748,12 +2755,13 @@ where
     /// it holds for the installation's life: the plane, its pairwise key place, its group slots, its receive agreements and its
     /// rule. It takes at most `budget` MSDUs a section (at least one), its
     /// receive half under `policy`, the composition's.
-    pub fn place<'s>(
+    pub fn place<'s, const CONTEXTS: usize>(
         slot: &'s mut MaybeUninit<Self>,
         budget: u8,
         policy: ReceivePolicy,
         rights: <Aggregating as Form>::Rights<'id, 1, GROUPS, AGREEMENTS>,
         gate: TransmitGate<'id>,
+        fragments: &'id mut [FragmentContext; CONTEXTS],
     ) -> &'s mut Self {
         let InterfaceRights {
             pairwise: [pairwise],
@@ -2767,10 +2775,10 @@ where
             },
             StationKey::new(pairwise),
             groups,
-            agreements,
+            RxBlockAckStorage::new(agreements, policy.gap),
             rule,
             gate,
-            policy,
+            Receive::new(policy.late, Fragments::new(fragments, policy.reassembly)),
         );
         Self::assemble(slot, budget, policy.ring, places)
     }
@@ -2794,6 +2802,17 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
+    /// What the access point began in fragments goes on with nothing: its
+    /// link ends, or its key is removed. An installation needs no such call:
+    /// what began while no key was installed has unprotected parts alone,
+    /// with which no protected one goes on.
+    fn forget_fragments(&mut self) {
+        let Places { form, receive, .. } = &mut self.places;
+        if let Some(link) = form.plane.current() {
+            receive.forget_fragments(link.header.bssid());
+        }
+    }
+
     /// One receive round of the station's, a Block Ack Action the controller
     /// `verified` offered to the agreements first.
     fn station_round<N: Network<M, P::Lent>, R, E, C: Told<'id>, D: BackoffSource>(
@@ -2889,6 +2908,11 @@ impl<const GROUPS: usize> Senders<1> for Option<FromAccessPoint<'_, '_, GROUPS>>
         (header.transmitter == from.bssid && to_us).then_some(from.peer)
     }
 
+    fn carrying(&self, transmitter: Eui48) -> Option<Carrying> {
+        let from = self.as_ref()?;
+        (transmitter == from.bssid).then_some(from.peer.carrying)
+    }
+
     fn checks(&mut self, _peer: Peer<1>, under: Option<KeyName>) -> Option<Checks<'_>> {
         let FromAccessPoint {
             pairwise,
@@ -2928,6 +2952,15 @@ impl<L, const PEERS: usize> Senders<PEERS> for Clients<'_, L, PEERS> {
                 })
             }
             _ => None,
+        })
+    }
+
+    fn carrying(&self, transmitter: Eui48) -> Option<Carrying> {
+        self.0.iter().find_map(|entry| match entry {
+            Entry::Linked(linked) if transmitter == Eui48::new(linked.link.client) => {
+                Some(linked.carrying)
+            }
+            Entry::Linked(_) | Entry::Free => None,
         })
     }
 
@@ -3257,6 +3290,7 @@ where
         port: &mut P,
         events: &mut E,
     ) {
+        self.forget_fragments();
         // A chain on the air settles at its end, its frames leaving
         // without a lesson.
         self.places.form.plane.stop(port, events);
@@ -3634,6 +3668,11 @@ where
         port: &mut P,
         events: &mut E,
     ) {
+        if let Entry::Linked(linked) = peer.entry(&self.entries) {
+            self.places
+                .receive
+                .forget_fragments(Eui48::new(linked.link.client));
+        }
         // What the port holds of the client on a free hardware queue is
         // withdrawn; a single on the air settles at its end without a
         // lesson, its link ended.
@@ -3744,13 +3783,14 @@ where
     /// `policy`, the composition's; its chains contend by `edca`, its BSS's
     /// EDCA set, and its MSDUs live by it. Each access category's window
     /// starts at its ECWmin.
-    pub fn place<'s>(
+    pub fn place<'s, const CONTEXTS: usize>(
         slot: &'s mut MaybeUninit<Self>,
         budget: u8,
         policy: ReceivePolicy,
         edca: SupportedEdca<P::Caps>,
         rights: <Singles as Form>::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
         gate: TransmitGate<'id>,
+        fragments: &'id mut [FragmentContext; CONTEXTS],
     ) -> &'s mut Self {
         let InterfaceRights {
             pairwise,
@@ -3770,10 +3810,10 @@ where
             // through it.
             ApKeys(pairwise),
             groups,
-            agreements,
+            RxBlockAckStorage::new(agreements, policy.gap),
             rule,
             gate,
-            policy,
+            Receive::new(policy.late, Fragments::new(fragments, policy.reassembly)),
         );
         Self::assemble(slot, budget, policy.ring, places)
     }

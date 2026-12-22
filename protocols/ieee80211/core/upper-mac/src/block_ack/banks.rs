@@ -526,6 +526,13 @@ impl<'id, I: InterfaceRole, T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usiz
         self.header.failed = false;
     }
 
+    /// Whether a running agreement orders the frames of `tid`.
+    pub fn orders(&self, tid: Tid) -> bool {
+        self.banks
+            .iter()
+            .any(|bank| active(bank).is_some_and(|active| active.session.tid() == tid))
+    }
+
     /// The association the agreements belong to.
     pub fn association(&self) -> Option<E> {
         self.header.association.map(|(association, _)| association)

@@ -78,6 +78,9 @@ struct World {
     now: Instant,
     /// The units that wait, oldest first, each with its moment.
     waits: Vec<(u8, Instant)>,
+    /// Those of the arrived that hold no place: MSDUs put together from
+    /// fragments.
+    aside: BTreeSet<u8>,
     /// The reorder's, in their order.
     retained: Vec<u8>,
     /// The units the network holds.
@@ -134,6 +137,9 @@ enum Then {
     /// The next unit from the ring, offered as a newcomer, then every
     /// retained one let go in its place: the frame that closes the hole.
     Closes,
+    /// The next one, which is copied, whole from its fragments: it holds no
+    /// place.
+    Msdu,
 }
 
 /// What the world found wrong.
@@ -147,6 +153,7 @@ impl World {
             loans,
             now: Instant::from_micros(1_000),
             waits: Vec::new(),
+            aside: BTreeSet::new(),
             retained: Vec::new(),
             lent: BTreeSet::new(),
             returned: 0,
@@ -170,7 +177,10 @@ impl World {
     }
 
     fn places_taken(&self) -> usize {
-        self.retained.len() + self.lent.len() + self.waits.len()
+        let waits = self.waits.iter();
+        self.retained.len()
+            + self.lent.len()
+            + waits.filter(|(unit, _)| !self.aside.contains(unit)).count()
     }
 
     fn steps(&self) -> Vec<Step> {
@@ -181,6 +191,10 @@ impl World {
         steps.push(Step::Round(Then::Nothing));
         if self.arrived < self.left.units {
             steps.push(Step::Round(Then::Newcomer));
+            let next = u8::try_from(self.arrived).unwrap_or(u8::MAX);
+            if matches!(Self::need(next), Need::Copies(_)) {
+                steps.push(Step::Round(Then::Msdu));
+            }
             if self.left.retains > 0 && self.link == Link::Carrying {
                 steps.push(Step::Round(Then::Retained));
             }
@@ -288,6 +302,20 @@ impl World {
             Then::Closes => {
                 let unit = self.arrive();
                 self.closes(unit, &mut room, problems);
+            }
+            Then::Msdu => {
+                let unit = self.arrive();
+                self.aside.insert(unit);
+                let decision = self.core.offer(
+                    unit,
+                    Self::need(unit),
+                    self.link,
+                    Taken::Aside,
+                    self.staging,
+                    self.now,
+                    &mut room,
+                );
+                self.carried(unit, decision, Origin::InPlace, problems);
             }
         }
         self.copy = room.copy;
@@ -440,6 +468,7 @@ impl World {
                     RxRefusal::Place
                     | RxRefusal::Unverified
                     | RxRefusal::AmsduTooLong
+                    | RxRefusal::Fragment
                     | RxRefusal::Reorder => {
                         problems.push("P7 a refusal without its reason");
                     }
@@ -512,7 +541,7 @@ impl World {
         if !self
             .core
             .queue()
-            .map(|(unit, since)| (*unit, *since))
+            .map(|(unit, since)| (*unit, since))
             .eq(self.waits.iter().copied())
         {
             problems.push("P1 the core's waiting units are not the world's");
@@ -550,7 +579,8 @@ impl World {
         let mut gone: Vec<String> = self.gone.iter().map(|gone| format!("{gone:?}")).collect();
         gone.sort_unstable();
         format!(
-            "{ages:?}|{}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{:?}",
+            "{ages:?}|{:?}|{}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{:?}",
+            self.aside,
             self.core.lent(),
             self.retained,
             self.lent,
