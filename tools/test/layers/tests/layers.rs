@@ -1336,7 +1336,7 @@ fn role(path: &str) -> Option<Role> {
     // `model`, by the path and never by the package's name.
     match path.split('/').collect::<Vec<_>>().as_slice() {
         ["devices", _, "model"] => return Some(Role::DeviceModel),
-        ["chips", _, "ip", _, "model"] => return Some(Role::BlockModel),
+        ["soc", _, _, "ip", _, "model"] => return Some(Role::BlockModel),
         ["ip", _, _, "block"] => return Some(Role::Unit),
         _ => {}
     }
@@ -2334,8 +2334,8 @@ station = { package = "oer-protocols-ieee80211-core-roles-sta", version = "1" }
             ieee80211_layer_allows("oer-protocols-ieee80211-core-security-cipher", name, path)
         }),
         [
-            "oer-soc-espressif-esp32s31-hal (soc/espressif/esp32s31/hal)",
             "oer-protocols-ieee80211-contracts-port (protocols/ieee80211/contracts/port)",
+            "oer-soc-espressif-esp32s31-hal (soc/espressif/esp32s31/hal)",
         ]
     );
     let model = BTreeSet::from([
@@ -5315,7 +5315,7 @@ const FIRMWARE_SOURCES_INCLUDED: &[Deviation] = &[];
 fn no_package_outside_firmware_includes_an_image_source() {
     let root = root();
     let mut found = BTreeSet::new();
-    for directory in ["protocols", "portable", "chips", "tools", "oer"] {
+    for directory in ["protocols", "portable", "soc", "tools", "oer"] {
         firmware_inclusions(&Host, &root, &root.join(directory), &mut found)
             .expect("the sources are readable");
     }

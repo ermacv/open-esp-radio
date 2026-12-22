@@ -1,7 +1,7 @@
 error[E0080]: evaluation panicked: a Hardware entry shares the level of its hart's Executor
   --> tests/ui/table_hardware_on_executor_level.rs:7:9
    |
- 7 | /         oer_soc_espressif_family_platform_interrupt_table::interrupt_table! { // ui-error: E0080: evaluation panicked: a Hardware entry sh...
+ 7 | /         oer_soc_espressif_family_platform_interrupt_table::interrupt_table! { // ui-error: E0080: evaluation panicked: a Hardware ...
  8 | |             lines: FAKE_LINES,
  9 | |             handler_attributes: [];
 10 | |             contexts { executor: 2; radio: 3; }

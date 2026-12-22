@@ -189,7 +189,7 @@ checks, over their bounds' `reached` inventories. A site belongs to the
 layer of the crate its function's demangled name starts with (the self type
 of `<T as Trait>`): workspace crates by directory (`soc/*/*/pac` is `pac`;
 `soc/*/*/hal` is `hal`; the rest
-of `soc/` is `chips`; `portable`, `protocols`, `firmware`), then `core`
+of `soc/` is `soc`; `portable`, `protocols`, `firmware`), then `core`
 (core, alloc, compiler_builtins), `embassy` (`embassy_*`), `third-party` (every other crate) and `unnamed` (names
 without a crate: `#[no_mangle]` and assembly symbols). An inlined call counts in the function it is inlined into.
 
@@ -203,7 +203,7 @@ budget by layer, sites counted once over all its roots:
 
 ```toml
 [package.metadata.open-radio.panic-budget]
-runtime = { chips = 40, core = 12, hardware = 6 }
+runtime = { soc = 40, core = 12, hardware = 6 }
 bootstrap = { core = 3 }
 ```
 

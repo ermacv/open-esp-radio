@@ -788,7 +788,7 @@ to their end at each entry.
   The image check counts, for each root
   (the bootstrap, each used hart's task entry, each task, each interrupt
   context), the panic sites it reaches, by the crate layer of the function
-  holding them: PAC, HAL, chips, portable, protocols, firmware, core,
+  holding them: PAC, HAL, soc, portable, protocols, firmware, core,
   embassy, third-party, unnamed (`#[no_mangle]` and assembly
   symbols). Each image declares a budget of its runtime and bootstrap in
   `[package.metadata.open-radio.panic-budget]`, per layer and for the sites
