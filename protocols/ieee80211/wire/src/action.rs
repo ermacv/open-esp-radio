@@ -51,7 +51,7 @@ octet_code! { "oer_protocols_ieee80211_wire::action";
 octet_code! { "oer_protocols_ieee80211_wire::action";
     /// An action of the Block Ack category.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.6.5 (Block Ack Action frame details).
+    /// SOURCE: IEEE Std 802.11-2020, 9.6.4.1 (Block Ack Action field values).
     BlockAckActionCode {
         /// ADDBA Request.
         ADDBA_REQUEST = 0,
@@ -79,7 +79,8 @@ octet_code! { "oer_protocols_ieee80211_wire::action";
 octet_code! { "oer_protocols_ieee80211_wire::action";
     /// An action of the SA Query category.
     ///
-    /// SOURCE: IEEE Std 802.11-2016, 9.6.10 (SA Query).
+    /// SOURCE: IEEE Std 802.11-2020, 9.6.9.1 (SA Query Action field
+    /// values).
     SaQueryAction {
         /// SA Query Request.
         REQUEST = 0,

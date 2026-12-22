@@ -103,7 +103,7 @@ impl ProbeRequest<'_> {
 
 /// The MAC header of a management frame without HT Control.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.3.3.2, Figure 9-49 (Management frame
+/// SOURCE: IEEE Std 802.11-2020, 9.3.3.1, Figure 9-74 (Management frame
 /// format: Frame Control, Duration, Address 1, Address 2, Address 3 and
 /// Sequence Control).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -312,8 +312,8 @@ oer_portable_wire::bitfield! {
 
 oer_portable_wire::bitfield! {
     /// The fixed fields of an Authentication frame's body.
-    /// SOURCE: IEEE Std 802.11-2020, 9.3.3.12 (Authentication frame format,
-    /// Table 9-36): Authentication algorithm number (9.4.1.1),
+    /// SOURCE: IEEE Std 802.11-2020, 9.3.3.11 (Authentication frame format,
+    /// Table 9-40): Authentication algorithm number (9.4.1.1),
     /// Authentication transaction sequence number (9.4.1.2), Status code
     /// (9.4.1.9).
     pub struct AuthenticationFields[6] (little) {
@@ -518,7 +518,7 @@ impl ListenInterval {
 
 oer_portable_wire::bitfield! {
     /// A Timeout Interval element's Timeout Interval Value.
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.49 (Timeout Interval element).
+    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.48 (Timeout Interval element).
     pub struct TimeoutIntervalValue[4] (little) {
         pub value, with_value: {u32} = 0..32;
     }

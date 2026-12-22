@@ -399,7 +399,7 @@ impl IndividualTwtSetup {
         let [r0, r1] = self.parameters.request.to_bytes();
         let [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11] =
             self.parameters.fields().to_bytes();
-        // SOURCE: IEEE Std 802.11-2020, 9.6.24.2 (TWT Setup frame format):
+        // SOURCE: IEEE Std 802.11-2020, 9.6.24.8 (TWT Setup frame format):
         // Category, S1G Action, Dialog Token, then the TWT element (9.4.2.199)
         // with Control, Request Type, Target Wake Time, Nominal Minimum TWT
         // Wake Duration, TWT Wake Interval Mantissa and TWT Channel.

@@ -317,7 +317,7 @@ impl ApBss<'_> {
             if ghz2_4 { &dsss } else { &[] },
             tim,
             bitmap,
-            // It follows the TIM (IEEE Std 802.11-2020, 9.3.3.2, Table 9-34).
+            // It follows the TIM (IEEE Std 802.11-2020, 9.3.3.2, Table 9-32).
             match &switch {
                 Some((elements, length)) => length.prefix(elements),
                 None => &[],

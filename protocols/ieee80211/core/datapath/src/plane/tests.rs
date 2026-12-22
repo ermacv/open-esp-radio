@@ -2017,7 +2017,7 @@ fn without_a_threshold_or_at_an_ht_rate_nothing_is_protected() {
 
 /// The originator sends within its window's head and size, and a number a
 /// half space or more ahead lies behind the head (IEEE Std 802.11-2020,
-/// 10.25.6, 10.24.7).
+/// 10.25.6.7; the border is the recipient's, 10.25.6.6.2, b) and c)).
 #[test]
 fn a_window_admits_its_size_and_reads_a_half_space_ahead_as_behind() {
     let number = |value| SequenceNumber::new(value).unwrap();
