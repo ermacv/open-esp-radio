@@ -2820,6 +2820,30 @@ fn a_client_was_last_heard_with_its_last_frame() {
     });
 }
 
+/// A link made anew was heard as it was made: a client that says nothing yet
+/// is not one that has been silent since the last link, or for ever.
+#[test]
+fn a_new_link_is_heard_as_it_is_made() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        around.pass(5_000_000);
+        let mut flowing = ap_flowing(&mut *engine);
+        let PeerPlace::Linked(peer) = flowing.peer(Peer::new(0).unwrap()) else {
+            panic!("client A is linked");
+        };
+        let _ = peer.unlink(&mut around.turn());
+        let PeerPlace::Free(free) = flowing.peer(Peer::new(0).unwrap()) else {
+            panic!("client A is free");
+        };
+        let _ = free.link(client_link(CLIENT_A), &mut around.turn());
+        let PeerPlace::Linked(peer) = flowing.peer(Peer::new(0).unwrap()) else {
+            panic!("client A is linked again");
+        };
+        assert_eq!(peer.last_heard(), Some(Instant::from_micros(around.micros)));
+    });
+}
+
 /// A station has no clients: nothing is told of any.
 #[test]
 fn a_station_is_told_of_no_client() {
