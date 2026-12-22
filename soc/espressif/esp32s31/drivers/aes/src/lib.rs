@@ -27,7 +27,7 @@ use oer_portable_crypto::{
 };
 use oer_portable_settle::{Settle, SettleCounter, SettleLimit, settle};
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{
-    AesState, AesStateField, BlockWords, KeyWords, Registers,
+    AesStateField, BlockWords, KeyWords, Registers, State,
 };
 use zeroize::Zeroize;
 
@@ -126,13 +126,17 @@ impl<R: Registers, K: SettleCounter> AesBlocks<R, K> {
 
     fn initialize(&mut self, key: &Aes128Key) -> Result<(), EngineStopped> {
         self.active = true;
+        // The accelerator is reset at each key, though its owner alone has
+        // it: the reset erases the output words, which no store can (they are
+        // read-only, TRM_S31_V01_AES), and it is the way out of a block that
+        // did not end.
         self.registers.run_from_reset();
         self.registers.disable_interrupt();
         self.registers.disable_dma();
         self.registers.disable_pseudo_rounds();
         self.registers.hold();
         let observation = self.registers.state();
-        if state(observation) != Some(AesState::Idle) {
+        if state(observation) != Some(State::Idle) {
             return Err(self.stop(AesStop::InvalidState {
                 observation: observation.get(),
             }));
@@ -222,13 +226,13 @@ impl<R: Registers, K: SettleCounter> AesBlocks<R, K> {
         words.zeroize();
         engine.registers.start();
         let registers = &engine.registers;
-        let mut observation = AesState::Work.bits();
+        let mut observation = State::Work.bits();
         let settled = settle(Settle::new(BLOCK_SETTLE, &engine.counter), || {
             observation = registers.state();
-            (state(observation) != Some(AesState::Work)).then_some(())
+            (state(observation) != Some(State::Work)).then_some(())
         });
         let observed = match settled {
-            Ok(()) if state(observation) == Some(AesState::Idle) => {
+            Ok(()) if state(observation) == Some(State::Idle) => {
                 let mut words = engine.registers.read_block();
                 from_words(&words, block);
                 words.zeroize();
@@ -267,8 +271,8 @@ impl<R: Registers, K: SettleCounter> Drop for Keyed<'_, R, K> {
 }
 
 /// The name of an observed `STATE` code, if it has one.
-const fn state(observation: AesStateField) -> Option<AesState> {
-    AesState::from_bits(observation)
+const fn state(observation: AesStateField) -> Option<State> {
+    State::from_bits(observation)
 }
 
 fn to_words(bytes: &[u8; 16]) -> BlockWords {

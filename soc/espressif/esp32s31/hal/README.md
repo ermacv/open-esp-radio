@@ -437,12 +437,12 @@ Its gate and its reset are operations of `Hardware::crypto_clocks`. No driver is
 
 ## Typical AES
 
-`Hardware::aes`, transferred through the root's adoption resources, owns
-the AES program and IRQ parts. Its gate and its reset are operations of the
-crypto clocks (`Hardware::crypto_clocks`, a device of `ip/hp-sys-clkrst`):
-`into_polled` consumes AES's part of them (`AesClock`), set up once from their
-source, and the router's `Silent<AesInterrupt>` proof: the interrupt tells the end of a transfer by DMA
-alone, and nothing transfers by DMA. The owner exposes the Typical register
-atoms;
+`Hardware::aes`, transferred through the root's adoption resources, owns the
+unit's `Accelerator` (`ip/espressif/aes`) and its interrupt's part. Its gate
+and its reset are operations of the crypto clocks (`Hardware::crypto_clocks`,
+a device of `ip/hp-sys-clkrst`): `into_polled` takes AES's part of them
+(`AesClock`), set up once from their source, and the router's
+`Silent<AesInterrupt>` proof: the interrupt tells the end of a transfer by DMA
+alone, and nothing transfers by DMA.
 `oer-soc-espressif-esp32s31-drivers-aes` owns the sequence and waits.
-SOURCE: ESP_IDF_4D80C1B2_S31_AES and TRM_S31_V01_AES in the register model.
+The atoms' sources are in `ip/espressif/aes/facts/sources.toml`.

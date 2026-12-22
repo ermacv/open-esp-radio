@@ -1,0 +1,14 @@
+# The AES accelerator's own facts: the vendor's headers, its driver interface
+# and the reference manual.
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_AES_REG_H"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml: components/soc/esp32s31/register/soc/aes_reg.h (sha256 452ee339e0899ec27ee959b40cca68c19debf09e6bb1cf20a0b4cf55b01853fa) and aes_struct.h (sha256 f1d97b1ceb13b0e3159678aaf4a164519be63620f88aa6028a74c0bf66652d95); components/esp_hal_security/esp32s31/include/hal/aes_ll.h:68-144 (sha256 c5ea201882e7975997897fe5b8b868c5ae132b3df3656505b3f464b1aac8ef59) and components/esp_hal_security/aes_hal.c:24-39 (sha256 bc04f3a892325db6bdfa11a403bcc72440e1f3c0564027d162654db3ad785b85). Register offsets, fields, reset values, word order and the Typical mode's trigger and state sequence. No bounded block latency is specified. The AES-192 codes of the header are excluded according to the S31 TRM."
+
+[[sources]]
+id = "TRM_S31_V01_AES"
+description = "SOURCE: ESP32-S31 TRM pre-release v0.1 (2026-09-21), https://documentation.espressif.com/esp32-s31_technical_reference_manual_en.html, chapter 10 pp.409-431, sections 10.3-10.5, 10.8-10.12: Typical AES-128/256 only; little-endian key/text word order; FREE=0 prevents RSA_DS preemption; STATE 0=IDLE,1=WORK, DMA-only2=DONE; TEXT_OUT, H and T0 are RO; memory IV/H/J0/T0 has no stated reset value; pseudo-round enable defaults off. No maximum block latency is specified."
+
+[[sources]]
+id = "TRM_S31_V02_AES"
+description = "SOURCE: ESP32-S31 TRM pre-release v0.2, https://documentation.espressif.com/esp32-s31_technical_reference_manual_en.pdf (sha256 87cc211d102691e054ceb091b06d437e4d09b913b83761402992deafcaf016a9), chapter 13: DMA_ENABLE 0=Typical AES, 1=DMA-AES (table 13.4-1); FREE, 1 by default, lets the RSA_DS module reset a current operation and take AES, 0 prevents it (13.4, note); INT_ENA 1 enables the interrupt at the end of a DMA-AES computation, by default disabled (13.6); PSEUDO_EN 0/1 (the pseudo-round function)."

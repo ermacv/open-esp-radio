@@ -1,26 +1,23 @@
 //! CPU Typical AES atoms. Sequencing, completion waits and error policy are
 //! the chip crypto driver's responsibility. The owner polls: it enables no
 //! AES IRQ and no transfer by DMA.
-//! SOURCE: ESP_IDF_4D80C1B2_S31_AES and TRM_S31_V01_AES in registers/evidence.
+//! The atoms are the unit's (`ip/espressif/aes`), with its sources; its gate
+//! and its reset are the crypto clocks'.
 
 use super::crypto_clocks::AesClock;
-use oer_portable_mmio::InterruptSource;
-use oer_soc_espressif_esp32s31_pac::{aes, ownership::AesPeripherals};
+use oer_ip_espressif_aes_block::{Accelerator, registers::Interrupt};
+use oer_portable_mmio::{At, InterruptSource};
+use oer_soc_espressif_esp32s31_pac::{instances, ownership::AesPeripherals};
 use oer_soc_espressif_family_platform_interrupt_table::Silent;
 
-mod ops;
-#[cfg(test)]
-mod ops_tests;
-
-/// The generated Typical/DMA status names; a code without one is no state
-/// the driver accepts.
-pub use oer_soc_espressif_esp32s31_pac::aes::state::State as AesState;
-/// The `STATE` field as read: a code of [`AesState`] or an unnamed one.
+/// The accelerator's named states and its words; a state without a name is
+/// none the driver accepts.
+pub use oer_ip_espressif_aes_block::{BlockWords, KeyWords, State};
+/// The `STATE` field as read: a code of [`State`] or an unnamed one.
 pub type AesStateField = oer_portable_bounded::bits::U32<2>;
 
-/// One CPU block, with geometry checked against the generated register model.
-pub type BlockWords = [u32; aes::text_in::COUNT];
-pub type KeyWords = [u32; aes::key::COUNT];
+/// Where the accelerator lies.
+type AesPlacement = At<instances::Aes>;
 
 /// Hardware atoms used by the S31 driver and its fake register port.
 pub trait Registers {
@@ -49,14 +46,14 @@ pub trait Registers {
 /// its `Silent` proof. Its gate and its reset are the crypto clocks'
 /// (`Hardware::crypto_clocks`), which go with it.
 pub struct AesParts {
-    program: aes::AesProgram,
+    accelerator: Accelerator<AesPlacement>,
     interrupt: AesInterrupt,
 }
 
 impl AesParts {
     pub(crate) fn new(aes: AesPeripherals) -> Self {
         Self {
-            program: aes.aes_program,
+            accelerator: Accelerator::new(aes.aes_engine),
             interrupt: AesInterrupt {
                 _part: aes.aes_interrupt,
             },
@@ -67,7 +64,7 @@ impl AesParts {
     /// with AES's part of the crypto clocks.
     pub fn into_polled(self, clock: AesClock, silent: Silent<AesInterrupt>) -> AesRegisters {
         AesRegisters {
-            program: self.program,
+            accelerator: self.accelerator,
             clock,
             interrupt: self.interrupt,
             silent,
@@ -79,16 +76,17 @@ impl AesParts {
 /// polling owner keeps it unbound, and a composition proves by it that the
 /// source is silent.
 pub struct AesInterrupt {
-    _part: aes::AesInterrupt,
+    _part: Interrupt<AesPlacement>,
 }
 
 impl InterruptSource for AesInterrupt {
-    const SOURCE: oer_portable_mmio::SourceNumber = <aes::AesInterrupt as InterruptSource>::SOURCE;
+    const SOURCE: oer_portable_mmio::SourceNumber =
+        <Interrupt<AesPlacement> as InterruptSource>::SOURCE;
 }
 
-/// The sole program owner, retaining proof that no CPU line receives AES IRQ.
+/// The sole owner of the accelerator, retaining proof that no CPU line receives AES IRQ.
 pub struct AesRegisters {
-    program: aes::AesProgram,
+    accelerator: Accelerator<AesPlacement>,
     clock: AesClock,
     interrupt: AesInterrupt,
     silent: Silent<AesInterrupt>,
@@ -100,7 +98,7 @@ impl AesRegisters {
     pub fn into_parts(self) -> (AesParts, AesClock, Silent<AesInterrupt>) {
         (
             AesParts {
-                program: self.program,
+                accelerator: self.accelerator,
                 interrupt: self.interrupt,
             },
             self.clock,
@@ -120,37 +118,37 @@ impl Registers for AesRegisters {
         self.clock.close();
     }
     fn disable_interrupt(&mut self) {
-        ops::disable_interrupt(&mut self.program);
+        self.accelerator.disable_interrupt();
     }
     fn disable_dma(&mut self) {
-        ops::disable_dma(&mut self.program);
+        self.accelerator.disable_dma();
     }
     fn decrypt128(&mut self) {
-        ops::decrypt128(&mut self.program);
+        self.accelerator.decrypt128();
     }
     fn encrypt128(&mut self) {
-        ops::encrypt128(&mut self.program);
+        self.accelerator.encrypt128();
     }
     fn disable_pseudo_rounds(&mut self) {
-        ops::disable_pseudo_rounds(&mut self.program);
+        self.accelerator.disable_pseudo_rounds();
     }
     fn hold(&mut self) {
-        ops::hold(&mut self.program);
+        self.accelerator.hold();
     }
     fn write_key(&mut self, words: &KeyWords) {
-        ops::write_key(&mut self.program, words);
+        self.accelerator.write_key(words);
     }
     fn write_block(&mut self, words: &BlockWords) {
-        ops::write_block(&mut self.program, words);
+        self.accelerator.write_block(words);
     }
     fn start(&mut self) {
-        ops::start(&mut self.program);
+        self.accelerator.start();
     }
     fn state(&self) -> AesStateField {
-        ops::state(&self.program)
+        self.accelerator.state()
     }
     fn read_block(&self) -> BlockWords {
-        ops::read_block(&self.program)
+        self.accelerator.read_block()
     }
 }
 

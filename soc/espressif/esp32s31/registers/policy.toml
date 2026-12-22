@@ -3198,25 +3198,15 @@ sources = ["TRM_S31_V02_CRYPTO_CLOCKS"]
 [[partitions]]
 name = "AesPeripherals"
 member = "aes"
-description = "The single owner of Typical AES and its interrupt capability."
+description = "The AES accelerator in its Typical mode: the driver's words and its interrupt's (ip/espressif/aes). The owner polls, keeps the interrupt unbound and INT_ENA disabled."
 [[partitions.parts]]
-name = "AesProgram"
+name = "AesEngine"
 instance = "AES"
-registers = ["KEY%s", "TEXT_IN%s", "TEXT_OUT%s", "MODE", "TRIGGER", "STATE", "DMA_ENABLE", "INT_ENA", "PSEUDO", "FREE"]
-sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"]
+division = "Engine"
 [[partitions.parts]]
 name = "AesInterrupt"
 instance = "AES"
-registers = ["INT_CLEAR"]
-interrupt = "AES"
-isr-side = true
-description = "The end of a transfer by DMA only: the owner of Typical AES keeps it unbound and INT_ENA disabled."
-sources = ["TRM_S31_V01_AES"]
-
-[[unclaimed]]
-instance = "AES"
-registers = ["ENDIAN", "CONTINUE", "H%s", "J0%s", "T0%s", "AAD_BLOCK_NUM", "REMAINDER_BIT_NUM", "DATE", "RX_RESET", "TX_RESET", "IV%s", "BLOCK_MODE", "BLOCK_NUM", "INC_SEL", "DMA_EXIT"]
-reason = "No owner: transfers by DMA with their block modes, GCM, internal debugging and the version are outside Typical AES."
+division = "Interrupt"
 
 [[unclaimed]]
 instance = "AXI_DMA"

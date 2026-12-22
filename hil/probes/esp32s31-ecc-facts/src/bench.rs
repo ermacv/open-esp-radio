@@ -13,7 +13,7 @@ use oer_ip_espressif_ecc_block::{
 use oer_portable_riscv::interrupt_free;
 use oer_portable_settle::SettleCounter as _;
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{
-    AesInterrupt, AesParts, AesRegisters, AesState, KeyWords, Registers as _,
+    AesInterrupt, AesParts, AesRegisters, KeyWords, Registers as _, State,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, Reference240};
 use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{EccParts, EccPlacement};
@@ -406,7 +406,7 @@ fn one_block(aes: &mut AesRegisters, cycles: CycleCounter, per_micro: u32) -> Op
     let start = cycles.sample();
     aes.start();
     loop {
-        let idle = aes.state() == AesState::Idle.bits();
+        let idle = aes.state() == State::Idle.bits();
         let now = cycles.sample().wrapping_sub(start);
         if idle {
             return Some(now);

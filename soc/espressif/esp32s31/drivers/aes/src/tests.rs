@@ -5,12 +5,12 @@ use oer_portable_crypto::{
     conformance::{self, RFC3394_4_1_CIPHERTEXT, RFC3394_4_1_KEK, RFC3394_4_1_KEY_DATA},
     rfc3394::{KeyUnwrapError, unwrap},
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesState, AesStateField};
+use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesStateField, State};
 use std::{cell::RefCell, rc::Rc};
 
 /// The `STATE` codes the fake answers, by their generated names.
-const IDLE: AesStateField = AesState::Idle.bits();
-const WORK: AesStateField = AesState::Work.bits();
+const IDLE: AesStateField = State::Idle.bits();
+const WORK: AesStateField = State::Work.bits();
 
 /// The fake's clock gate.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

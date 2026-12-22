@@ -192,7 +192,7 @@ impl<P: Placement> AesClock<P> {
     /// SOURCE: the model's `ESP_IDF_4D80C1B2_S31_AES`
     /// (`aes_ll_enable_bus_clock`, `aes_ll_reset_register`).
     pub fn run_from_reset(&mut self) {
-        self.clocks.word.set_aes_bus_clock(ClockGate::Enabled);
+        self.clocks.word.set_aes_block_clock(ClockGate::Enabled);
         self.reset();
         self.clocks.word.modify_crypto_ctrl0(|w| {
             w.clear_reg_crypto_rst_en();
@@ -202,13 +202,13 @@ impl<P: Placement> AesClock<P> {
 
     /// AES's reset set and released, its gate open.
     pub fn reset(&mut self) {
-        self.clocks.word.set_aes_module_reset(Reset::Asserted);
-        self.clocks.word.set_aes_module_reset(Reset::Released);
+        self.clocks.word.set_aes_block_reset(Reset::Asserted);
+        self.clocks.word.set_aes_block_reset(Reset::Released);
     }
 
     /// Close AES's gate.
     pub fn close(&mut self) {
-        self.clocks.word.set_aes_bus_clock(ClockGate::Disabled);
+        self.clocks.word.set_aes_block_clock(ClockGate::Disabled);
     }
 
     /// The clocks whole again.

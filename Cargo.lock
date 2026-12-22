@@ -1737,6 +1737,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-ip-espressif-aes-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-tools-registers-shape",
+]
+
+[[package]]
 name = "oer-ip-espressif-ecc-block"
 version = "0.1.0"
 dependencies = [
@@ -2526,6 +2535,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "critical-section",
+ "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-timg-block",
  "oer-portable-address-space",
@@ -2783,6 +2793,7 @@ name = "oer-soc-espressif-esp32s31-pac"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-timg-block",
  "oer-portable-bounded",

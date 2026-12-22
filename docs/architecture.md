@@ -199,12 +199,14 @@ synchronous block engine that finishes each block on return or answers its
 stop, which carries nothing (`EngineStopped`; a software engine cannot stop,
 its stop is `Infallible`). A protocol's synchronous software primitive
 lives in its `cipher`. The chip composition chooses the engine as a static type.
-The S31 Typical AES engine lives in `soc/espressif/esp32s31/drivers/aes`, over the HAL's
-`peripherals::aes` atoms and exclusive crypto clock/reset word. The shared
-chip composition's `crypto` (`oer-soc-espressif-esp32s31-platform-runtime`) selects
+The S31 Typical AES engine lives in `soc/espressif/esp32s31/drivers/aes`, over the
+unit's atoms (`ip/espressif/aes`). Its gate, its reset and the source of its
+clock are the crypto clocks', a device of `ip/hp-sys-clkrst` that alone writes
+their word: it is set up once from the crystal or the 240 MHz reference, and
+the application entry takes the reference. The shared chip composition's `crypto` (`oer-soc-espressif-esp32s31-platform-runtime`) selects
 it and gives it to the application entry (`aes_engine`). The image's composition places the AES owner on a hart: the
 boot hart takes it from `Hardware` (Wi-Fi images), or an image that
-launches hart 1 moves `AesParts` into hart 1's launch parts and builds the
+launches hart 1 moves `AesParts` and the crypto clocks into hart 1's launch parts and builds the
 engine there over hart 1's router (boot-smoke). Its `Silent` proof holds on
 either hart: the proof checks the table's entries of every hart and that
 router's own bank, and every hart's router silences its own bank at install,
