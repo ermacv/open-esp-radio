@@ -15,8 +15,27 @@ use oer_portable_time::Instant;
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use crate::block::{Block, Pool};
-use crate::machine::{Outcome, Remote};
+use crate::machine::{Outcome, Remote, TagState};
 use crate::serial::Serial;
+
+/// What a command's end did to the protection of its neighbor's entry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Protection {
+    /// It ended with the command: the entry may serve another.
+    Ended,
+    /// The command held none.
+    NoneHeld,
+}
+
+impl Protection {
+    /// What a command through `hop` held.
+    fn by(hop: Option<Ipv4Address>) -> Self {
+        match hop {
+            Some(_) => Self::Ended,
+            None => Self::NoneHeld,
+        }
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct Sending<'m, B, const SIZE: usize> {
@@ -500,16 +519,16 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
     }
 
     /// End the command in `number` as `outcome`, if it runs, its block to
-    /// `pool`; whether it held a neighbor's protection, which ends with it.
+    /// `pool`.
     pub(crate) fn end<const BLOCKS: usize>(
         &mut self,
         number: PlaceNumber,
         outcome: Outcome,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) -> bool {
-        let protected = self.get(number).is_some_and(|place| place.hop().is_some());
+    ) -> Protection {
+        let protection = Protection::by(self.get(number).and_then(Place::hop));
         self.end_running(number, outcome, pool);
-        protected
+        protection
     }
 
     /// As [`Self::end`], for who does not ask of the protection.
@@ -530,19 +549,18 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
     }
 
     /// End declared work in `number` as `outcome`: it holds no block.
-    /// Whether it held a neighbor's protection.
-    pub(crate) fn end_declared(&mut self, number: PlaceNumber, outcome: Outcome) -> bool {
+    pub(crate) fn end_declared(&mut self, number: PlaceNumber, outcome: Outcome) -> Protection {
         let Some(Run::Declared(declared)) = self.get(number).and_then(Place::run) else {
-            return false;
+            return Protection::NoneHeld;
         };
-        let protected = declared.hop.is_some();
+        let protection = Protection::by(declared.hop);
         self.finish_unsent(number, outcome);
-        protected
+        protection
     }
 
     /// End declared `number`, which its port took, as `outcome` given to its
     /// producer at once: the place frees now, with no end to tell, and its
-    /// tag comes back with whether it held a neighbor's protection. Any
+    /// tag comes back. Any
     /// other running command ends as [`Self::end`] ends it, and no tag
     /// comes back.
     pub(crate) fn end_given<const BLOCKS: usize>(
@@ -550,7 +568,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
         number: PlaceNumber,
         outcome: Outcome,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) -> (bool, Option<T>) {
+    ) -> (Protection, Option<T>) {
         // A declared work is observed from its declaration to its end: it has
         // no command whose observer could leave.
         let given = self.get(number).and_then(|place| match place.run() {
@@ -560,15 +578,18 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
         let Some(tag) = given else {
             return (self.end(number, outcome, pool), None);
         };
-        let protected = self.get(number).is_some_and(|place| place.hop().is_some());
+        let protection = Protection::by(self.get(number).and_then(Place::hop));
         self.free_unsent(number);
-        (protected, Some(tag))
+        (protection, Some(tag))
     }
 
-    /// End `Declined` every declared command whose tag `keep` no longer
-    /// keeps: how many ended, and whether one held a neighbor's protection.
-    pub(crate) fn withdraw_declared(&mut self, mut keep: impl FnMut(&T) -> bool) -> (usize, bool) {
-        let (mut ended, mut released) = (0_usize, false);
+    /// End `Declined` every declared command whose tag `state` says is stale:
+    /// how many ended.
+    pub(crate) fn withdraw_declared(
+        &mut self,
+        mut state: impl FnMut(&T) -> TagState,
+    ) -> (usize, Protection) {
+        let (mut ended, mut protection) = (0_usize, Protection::NoneHeld);
         let mut at = self.running.head();
         for _ in 0..=CREDITS {
             let Some(number) = at else {
@@ -579,15 +600,17 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
             };
             at = place.next();
             let stale = match place.run() {
-                Some(Run::Declared(declared)) => !keep(&declared.tag),
+                Some(Run::Declared(declared)) => state(&declared.tag) == TagState::Stale,
                 _ => false,
             };
             if stale {
                 ended = ended.saturating_add(1);
-                released |= self.end_declared(number, Outcome::Declined);
+                if self.end_declared(number, Outcome::Declined) == Protection::Ended {
+                    protection = Protection::Ended;
+                }
             }
         }
-        (ended, released)
+        (ended, protection)
     }
 
     /// End the command. A place nobody observes frees here; otherwise the
@@ -826,7 +849,10 @@ mod tests {
         places.start(vacant, serial, declared(7));
         assert_eq!(places.get(number).and_then(Place::serial), Some(serial));
         assert!(places.get(number).is_some_and(Place::running));
-        assert!(!places.end_declared(number, Outcome::Accepted));
+        assert_eq!(
+            places.end_declared(number, Outcome::Accepted),
+            Protection::NoneHeld
+        );
         // The result waits with its number; its end is told once.
         assert_eq!(places.tell(), Some((number, serial)));
         assert_eq!(places.tell(), None);
@@ -897,7 +923,10 @@ mod tests {
             let number = vacant.number();
             places.start(vacant, serial, declared(3));
             places.end_declared(number, Outcome::Accepted);
-            assert!(!places.end(number, Outcome::Unreachable, &mut pool));
+            assert_eq!(
+                places.end(number, Outcome::Unreachable, &mut pool),
+                Protection::NoneHeld
+            );
             assert_eq!(
                 places.take(number, serial),
                 Some(Taken::Ended(Outcome::Accepted))

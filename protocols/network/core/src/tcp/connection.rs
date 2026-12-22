@@ -164,6 +164,13 @@ impl Owed {
     }
 }
 
+/// Whether the answer to a stranger's segment goes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Challenge {
+    Goes,
+    Withheld,
+}
+
 /// Whether a stranger's segment was answered lately.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Challenged {
@@ -172,17 +179,16 @@ enum Challenged {
 }
 
 impl Challenged {
-    /// Whether a stranger is answered at `now`, at most one each
-    /// [`CHALLENGE`]: then it was.
-    fn again(&mut self, now: Instant) -> bool {
-        let quiet = match *self {
-            Self::Never => true,
-            Self::At(at) => now >= at.saturating_add(CHALLENGE),
-        };
-        if quiet {
-            *self = Self::At(now);
+    /// A stranger asks for an answer at `now`: at most one is given each
+    /// [`CHALLENGE`].
+    fn ask(&mut self, now: Instant) -> Challenge {
+        match *self {
+            Self::At(at) if now < at.saturating_add(CHALLENGE) => Challenge::Withheld,
+            Self::Never | Self::At(_) => {
+                *self = Self::At(now);
+                Challenge::Goes
+            }
         }
-        quiet
     }
 }
 
@@ -752,11 +758,14 @@ impl Opening {
                     syn.number.plus(Span::ONE),
                     fields.sequence,
                     syn_window(self.room.most).span(),
-                ) && self.challenged.again(arrival.now) =>
+                ) =>
             {
-                Err(Reaction::Tells {
-                    sequence: ours,
-                    acknowledgement: syn.number.plus(Span::ONE),
+                Err(match self.challenged.ask(arrival.now) {
+                    Challenge::Goes => Reaction::Tells {
+                        sequence: ours,
+                        acknowledgement: syn.number.plus(Span::ONE),
+                    },
+                    Challenge::Withheld => Reaction::Stays,
                 })
             }
             (Control::Reset, _) => Err(Reaction::Stays),
@@ -1103,7 +1112,7 @@ impl Open {
                 return Ok(Reaction::Stays);
             }
             Verdict::Challenge => {
-                if self.challenged.again(now) {
+                if self.challenged.ask(now) == Challenge::Goes {
                     self.owed = Owed::ONCE;
                 }
                 return Ok(Reaction::Stays);

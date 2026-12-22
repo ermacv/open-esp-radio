@@ -2559,11 +2559,7 @@ fn must_not_wait(path: &str) -> bool {
 /// with their exact marker counts and the change that removes each. The
 /// list only shrinks: a lower count lowers its entry, and a file without
 /// markers leaves it. No new file belongs here.
-const WAITING_DEVIATIONS: &[(&str, usize, &str)] = &[(
-    "protocols/network/core/src/owner.rs",
-    2,
-    "the pump, the entry and the images, the network owner in the network runtime: `register_port` takes a `Context`",
-)];
+const WAITING_DEVIATIONS: &[(&str, usize, &str)] = &[];
 
 /// The identifiers of waiting: an `async` item and the task vocabulary.
 const WAITING: [&str; 5] = ["async", "Future", "Poll", "Waker", "Context"];
@@ -6460,7 +6456,6 @@ fn bool_methods(name: &str, body: TokenStream, found: &mut BTreeSet<String>) {
 /// a decision with the package that removes it. The list only shrinks.
 /// A register or hardware port's sampled bit: a predicate of one fact.
 const SAMPLED_BIT: &str = "predicate: a sampled bit of the hardware";
-const PHASE_C: &str = "decision: the pump, the entry and the images";
 
 const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("Count::on", "predicate: the switchable diagnostics are on"),
@@ -6473,16 +6468,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("EndpointRegisters::has_data", SAMPLED_BIT),
     ("EndpointRegisters::has_room", SAMPLED_BIT),
     ("ExecutorPlatform::debugger_connected", SAMPLED_BIT),
-    ("FramePort::is_fault", PHASE_C),
-    (
-        "FramePort::is_final",
-        "predicate: whether the port ended the frame",
-    ),
-    ("FrameSource::register", PHASE_C),
-    ("Local::again", PHASE_C),
-    ("Local::deliver", PHASE_C),
-    ("Local::offers", PHASE_C),
-    ("Local::register", PHASE_C),
     (
         "MacColdHandshakeHardware::sample_cold_handshake_ready",
         SAMPLED_BIT,
@@ -6491,10 +6476,7 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
         "Mask::take_interrupts",
         "predicate: interrupts were enabled before the mask",
     ),
-    ("OwnedTransmit::notice_waiting", PHASE_C),
     ("PbusContext::wifi_baseband_enabled", SAMPLED_BIT),
-    ("Produce::current", PHASE_C),
-    ("Produce::register", PHASE_C),
     ("Registers::rtc_wake_pending", SAMPLED_BIT),
     ("RuntimeRegisters::held", SAMPLED_BIT),
     ("RuntimeRegisters::is_stalled", SAMPLED_BIT),
@@ -7699,16 +7681,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     ),
     ("protocols/network/runtime/src/device.rs::_room", 1, BY_PUMP),
     (
-        "protocols/network/runtime/src/returns.rs::_any",
-        1,
-        "correct: whether anything came home: bringing it is the effect",
-    ),
-    (
-        "protocols/network/runtime/src/service.rs::_any",
-        2,
-        "correct: whether anything came home: bringing it is the effect",
-    ),
-    (
         "protocols/network/runtime/src/service.rs::_first",
         1,
         "correct: which of the two waits ended first: what waits is read after it",
@@ -7735,8 +7707,8 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     ),
     (
         "protocols/network/runtime/src/socket.rs::_any",
-        3,
-        "correct: which of the waits ended first, twice, and whether a loan came back: each is read after it",
+        2,
+        "correct: which of the waits ended first: what waits is read after it",
     ),
     (
         "protocols/network/runtime/src/socket.rs::_either",

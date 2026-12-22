@@ -17,11 +17,13 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroU32;
 use std::rc::Rc;
-use std::task::{Context, Waker};
+use std::task::{Context, Poll, Waker};
 
 use oer_portable_time::Instant;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
-use oer_protocols_network_port::{EthernetFrameView, FramePort, FrameSource, Unpublished};
+use oer_protocols_network_port::{
+    EthernetFrameView, FramePort, FrameSource, PortWakes, Unpublished,
+};
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
 use oer_protocols_network_wire::ethernet::EthernetHeader;
@@ -459,6 +461,10 @@ impl FramePort for Medium {
     type Refusal = NoRoom;
     type Ticket = Ticket;
 
+    fn leaves(NoRoom: &NoRoom) -> oer_protocols_network_port::WorkLeft {
+        oer_protocols_network_port::WorkLeft::Waits
+    }
+
     fn publish<E>(
         &mut self,
         meta: oer_protocols_network_port::FrameMeta,
@@ -479,6 +485,19 @@ impl FramePort for Medium {
         fill(&mut oer_protocols_network_port::Slot::new(&mut frame, None))
             .map_err(Unpublished::Fill)?;
         Ok(state.fly(place, &frame))
+    }
+}
+
+impl PortWakes for Medium {
+    fn register(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        let mut state = self.0.borrow_mut();
+        state.waker = Some(cx.waker().clone());
+        let changed = core::mem::take(&mut state.changed);
+        if changed || !state.received.is_empty() || !state.notices.is_empty() {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
     }
 }
 
@@ -531,13 +550,6 @@ impl FrameSource for Medium {
             state: oer_protocols_network_port::LinkState::Up,
             epoch: 1,
         }
-    }
-
-    fn register(&mut self, cx: &mut Context<'_>) -> bool {
-        let mut state = self.0.borrow_mut();
-        state.waker = Some(cx.waker().clone());
-        let changed = core::mem::take(&mut state.changed);
-        changed || !state.received.is_empty() || !state.notices.is_empty()
     }
 }
 
