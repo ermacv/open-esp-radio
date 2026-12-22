@@ -1244,10 +1244,8 @@ where
                 tid,
                 kind: PpduKind::Aggregate,
             })
-            && let phy = rate.rate().get()
-            // The port aggregates at the rate, as its type says.
-            && let Ok(longest) = self.ampdu.max_length.at(phy)
         {
+            let phy = rate.rate().get();
             let protection = policy.every_he_txop_protection(phy);
             let minimum = rate.minimum_subframe(ht.spacing);
             let txop = link
@@ -1262,7 +1260,7 @@ where
                 window,
                 limit: PpduLimit::new(
                     usize::from(self.ampdu.max_subframes),
-                    longest.get().min(ht.max_length),
+                    rate.longest().get().min(ht.max_length),
                     phy,
                     aggregate_air(phy, protection, txop),
                 ),

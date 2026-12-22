@@ -106,14 +106,14 @@ pub use capabilities::{
 };
 pub use control::{ReceiveFilter, ReceiveRule, VifRole};
 pub use extensions::{
-    AmpduCapabilities, AmpduLengthTable, AmpduRateRefused, BeaconTimingCapabilities, TSF_DRIFT_PPM,
-    TSF_RELATION, TbttEvent, TsfArithmeticError, TsfGeneration, TsfProjectionError, TsfSample,
-    TsfVifMismatch, VifTsf,
+    AmpduCapabilities, AmpduLengthTable, BeaconTimingCapabilities, TSF_DRIFT_PPM, TSF_RELATION,
+    TbttEvent, TsfArithmeticError, TsfGeneration, TsfProjectionError, TsfSample, TsfVifMismatch,
+    VifTsf,
 };
 pub use oer_protocols_radio_port::ClockInfo;
 pub use operation::{ConnectionFrame, Operation, TxOperation};
 pub use owner::{
-    AccessPoint, AckHeader, AmpduRate, FrameHeader, HeaderSpec, Ieee80211Capabilities,
+    AccessPoint, AckHeader, AmpduPhy, AmpduRate, FrameHeader, HeaderSpec, Ieee80211Capabilities,
     InterfaceRole, LegacyPortRate, MinimumSubframe, MpduLength, NoAckHeader, PortRate, QosBody,
     QosControl, ReceiverAddress, ResponseHeader, ServicePeriod, SizedFrame, Station,
     StationReceive, StorageTooShort, SupportedBlockAck, SupportedChannel, SupportedEdca,

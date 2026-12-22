@@ -166,9 +166,13 @@ fn an_aggregate_has_what_its_txop_leaves_of_the_exchange_around_it() {
         );
         assert_eq!(air(rated, Protection::None, 1), Some(0));
     }
-    assert_eq!(air(ht, Protection::None, 0), Some(5_484));
-    assert_eq!(air(ht, Protection::None, u16::MAX), Some(5_484));
-    assert_eq!(air(he, Protection::None, 0), None);
+    // Without a limit, or under one longer than any PPDU, the rate's own
+    // longest PPDU is the bound.
+    for rated in [ht, he] {
+        assert_eq!(air(rated, Protection::None, 0), Some(5_484));
+        assert_eq!(air(rated, Protection::None, u16::MAX), Some(5_484));
+    }
+    assert_eq!(air(legacy(LegacyRate::Ofdm54M), Protection::None, 0), None);
 }
 
 /// An attempt whose end is not known may have reached the air: its cost is

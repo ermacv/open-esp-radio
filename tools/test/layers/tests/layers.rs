@@ -9432,12 +9432,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/hal/src/lib.rs",
-        "clippy::expect_used",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "chips/esp32s31/hal/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         BY_UNOWNED_ROWS,

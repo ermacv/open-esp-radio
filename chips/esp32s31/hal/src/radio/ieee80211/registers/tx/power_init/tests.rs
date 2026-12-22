@@ -5,6 +5,13 @@ fn selector(raw: u8) -> MacPartialRuPowerSelector {
     MacPartialRuPowerSelector::from_trigger_encoding(raw).expect("an admitted selector")
 }
 
+fn packed<const WORD: usize, const LANE: usize>() -> PartialRuPowerSlot {
+    PartialRuPowerSlot::Packed {
+        word: oer_portable_bounded::Index::constant::<WORD>(),
+        lane: oer_portable_bounded::Index::constant::<LANE>(),
+    }
+}
+
 #[test]
 fn table_retains_both_bytes_and_vendor_rate_remap() {
     let entries = core::array::from_fn(|rate| MacTxPowerPair {
@@ -50,21 +57,27 @@ fn partial_ru_power_selector_matches_complete_hal_jump_tables() {
     }
     assert_eq!(count, expected.len());
     assert_eq!(admitted, expected);
+    let slots = [
+        packed::<0, 0>(),
+        packed::<0, 1>(),
+        packed::<0, 2>(),
+        packed::<0, 3>(),
+        packed::<0, 4>(),
+        packed::<1, 0>(),
+        packed::<1, 1>(),
+        packed::<1, 2>(),
+        packed::<1, 3>(),
+        packed::<1, 4>(),
+        packed::<2, 0>(),
+        packed::<2, 1>(),
+        packed::<2, 2>(),
+        packed::<2, 3>(),
+        packed::<2, 4>(),
+        PartialRuPowerSlot::Tail,
+    ];
     assert_eq!(
-        partial_ru_power_slot(selector(0)),
-        PartialRuPowerSlot::Packed { word: 0, lane: 0 }
-    );
-    assert_eq!(
-        partial_ru_power_slot(selector(37)),
-        PartialRuPowerSlot::Packed { word: 1, lane: 4 }
-    );
-    assert_eq!(
-        partial_ru_power_slot(selector(53)),
-        PartialRuPowerSlot::Packed { word: 2, lane: 3 }
-    );
-    assert_eq!(
-        partial_ru_power_slot(selector(61)),
-        PartialRuPowerSlot::Tail
+        expected.map(|raw| partial_ru_power_slot(selector(raw))),
+        slots
     );
     assert!(MacPartialRuPowerSelector::from_trigger_encoding(62).is_none());
 }
@@ -186,14 +199,13 @@ fn partial_ru_max_tx_power<M: MacPlacement>(
     let init = &registers.mac.wifi_mac_tx_power_init;
     let value = match partial_ru_power_slot(selector) {
         PartialRuPowerSlot::Packed { word, lane } => {
-            let register = init.read_tb_ru_power(element::<3>(word));
-            match lane {
+            let register = init.read_tb_ru_power(word);
+            match lane.get() {
                 0 => register.power_0(),
                 1 => register.power_1(),
                 2 => register.power_2(),
                 3 => register.power_3(),
-                4 => register.power_4(),
-                _ => unreachable!("a packed RU power lane is below five"),
+                _ => register.power_4(),
             }
         }
         PartialRuPowerSlot::Tail => init.read_tb_ru_power_tail().power_index(),

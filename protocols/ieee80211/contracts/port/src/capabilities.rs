@@ -452,10 +452,6 @@ mod tests {
         }
     }
 
-    /// A rate is sent at a bandwidth its format is offered at: on a 40 MHz
-    /// channel, with HT at 20 and 40 MHz and HE at 20 MHz, an HT rate at
-    /// 40 MHz is sent and an HE rate at 40 MHz is not; with HT at 20 MHz
-    /// only, neither is.
     /// One stream at 20 MHz: HT's MCS 7 asks 145 octets at 16 us and HE's
     /// MCS 9 230, of whichever format the backend offers; at 40 MHz HT's
     /// asks 300.
@@ -475,6 +471,10 @@ mod tests {
         assert_eq!(no_he.largest_minimum_subframe(), 145);
     }
 
+    /// A rate is sent at a bandwidth its format is offered at: on a 40 MHz
+    /// channel, with HT at 20 and 40 MHz and HE at 20 MHz, an HT rate at
+    /// 40 MHz is sent and an HE rate at 40 MHz is not; with HT at 20 MHz
+    /// only, neither is.
     #[test]
     fn a_rate_is_sent_at_the_widths_of_its_format() {
         let channel = Channel::from(Ghz2_4Channel::new(6, ChannelWidth::Mhz40Above).unwrap());

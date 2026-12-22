@@ -38,14 +38,20 @@ impl MacTxPowerIndex {
     }
 }
 
-/// A Trigger RU allocation for which the S31 exposes runtime TX-power state.
-///
-/// The encoding is the seven-bit RU allocation carried in Trigger User Info.
-/// It is deliberately a validated newtype rather than an enum with invented
-/// register-oriented names: callers retain the over-air value while invalid
-/// gaps cannot reach MMIO.
+/// A Trigger RU allocation for which the S31 exposes runtime TX-power state:
+/// the RUs of a 20 MHz PPDU, by the RU Allocation subfield of the Trigger
+/// frame's User Info (IEEE Std 802.11ax-2021, 9.3.1.22.1).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacPartialRuPowerSelector(u8);
+pub enum MacPartialRuPowerSelector {
+    /// A 26-tone RU, encodings 0 to 8.
+    Tones26(oer_portable_bounded::Index<9>),
+    /// A 52-tone RU, encodings 37 to 40.
+    Tones52(oer_portable_bounded::Index<4>),
+    /// A 106-tone RU, encodings 53 and 54.
+    Tones106(oer_portable_bounded::Index<2>),
+    /// The 242-tone RU, encoding 61.
+    Tones242,
+}
 
 impl MacPartialRuPowerSelector {
     /// Admit exactly the selector set accepted by the complete vendor HAL.
@@ -57,14 +63,23 @@ impl MacPartialRuPowerSelector {
     /// hal_mac_{get,set}_tb_max_pwr`. Both relocation-complete jump tables
     /// accept 0..=8, 37..=40, 53, 54 and 61 and reject every other value.
     pub const fn from_trigger_encoding(value: u8) -> Option<Self> {
+        use oer_portable_bounded::Index;
         match value {
-            0..=8 | 37..=40 | 53 | 54 | 61 => Some(Self(value)),
+            0..=8 => Some(Self::Tones26(Index::clamped(value as usize))),
+            37..=40 => Some(Self::Tones52(Index::clamped(value as usize - 37))),
+            53 | 54 => Some(Self::Tones106(Index::clamped(value as usize - 53))),
+            61 => Some(Self::Tones242),
             _ => None,
         }
     }
 
     pub const fn trigger_encoding(self) -> u8 {
-        self.0
+        match self {
+            Self::Tones26(at) => at.to_u8(),
+            Self::Tones52(at) => 37 + at.to_u8(),
+            Self::Tones106(at) => 53 + at.to_u8(),
+            Self::Tones242 => 61,
+        }
     }
 }
 
@@ -147,28 +162,29 @@ fn relative_index(base: u8, floor: u8) -> u8 {
     base.max(floor).wrapping_sub(floor)
 }
 
+/// The field that holds an RU's power: a lane of one of the three packed
+/// words, or the word after them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PartialRuPowerSlot {
-    Packed { word: usize, lane: u8 },
+    Packed {
+        word: oer_portable_bounded::Index<3>,
+        lane: oer_portable_bounded::Index<5>,
+    },
     Tail,
 }
 
-const fn partial_ru_power_slot(selector: MacPartialRuPowerSelector) -> PartialRuPowerSlot {
-    match selector.trigger_encoding() {
-        raw @ 0..=4 => PartialRuPowerSlot::Packed { word: 0, lane: raw },
-        raw @ 5..=8 => PartialRuPowerSlot::Packed {
-            word: 1,
-            lane: raw - 5,
-        },
-        37 => PartialRuPowerSlot::Packed { word: 1, lane: 4 },
-        raw @ 38..=40 => PartialRuPowerSlot::Packed {
-            word: 2,
-            lane: raw - 38,
-        },
-        53 => PartialRuPowerSlot::Packed { word: 2, lane: 3 },
-        54 => PartialRuPowerSlot::Packed { word: 2, lane: 4 },
-        61 => PartialRuPowerSlot::Tail,
-        _ => panic!("the selector constructor admits no other encoding"),
+/// The packed words hold the 26-, the 52- and the 106-tone RUs in the order
+/// of their encodings, five to a word.
+fn partial_ru_power_slot(selector: MacPartialRuPowerSelector) -> PartialRuPowerSlot {
+    let place = match selector {
+        MacPartialRuPowerSelector::Tones26(at) => at.widen::<15>(),
+        MacPartialRuPowerSelector::Tones52(at) => at.widen().advance(9),
+        MacPartialRuPowerSelector::Tones106(at) => at.widen().advance(13),
+        MacPartialRuPowerSelector::Tones242 => return PartialRuPowerSlot::Tail,
+    };
+    PartialRuPowerSlot::Packed {
+        word: place.coarse(),
+        lane: oer_portable_bounded::Index::residue(place.get()),
     }
 }
 
@@ -187,14 +203,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let value = power.field();
         match partial_ru_power_slot(selector) {
             PartialRuPowerSlot::Packed { word, lane } => {
-                init.modify_tb_ru_power(element::<3>(word), |w| {
-                    match lane {
+                init.modify_tb_ru_power(word, |w| {
+                    match lane.get() {
                         0 => w.set_power_0(value),
                         1 => w.set_power_1(value),
                         2 => w.set_power_2(value),
                         3 => w.set_power_3(value),
-                        4 => w.set_power_4(value),
-                        _ => unreachable!("a packed RU power lane is below five"),
+                        _ => w.set_power_4(value),
                     };
                 });
             }
