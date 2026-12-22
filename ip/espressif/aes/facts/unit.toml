@@ -1,0 +1,27 @@
+# How the AES accelerator divides between its driver and its interrupt's
+# handler, and what it asks of the SoC around it. A chip binds the roles and
+# the output for its instance. A chip may have further gates before the
+# block's own, or resets that hold it: those are the chip's to name.
+
+[inputs]
+clocks = ["block"]
+resets = ["block"]
+sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"]
+
+[[divisions]]
+name = "Engine"
+description = "The Typical mode: the key, the block in and out, the mode, the start, the state, and what must be off or held for it: the DMA mode, the interrupt, the pseudo-rounds and the hold against the RSA_DS block."
+registers = ["KEY%s", "TEXT_IN%s", "TEXT_OUT%s", "MODE", "STATE", "DMA_ENABLE", "INT_ENA", "PSEUDO", "FREE"]
+triggers = [{ register = "TRIGGER", fields = ["TRIGGER"] }]
+sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"]
+
+[[divisions]]
+name = "Interrupt"
+description = "The clear of the interrupt: the owner is the interrupt's handler, and enables nothing."
+triggers = [{ register = "INT_CLEAR", fields = ["INT_CLEAR"] }]
+interrupt = "DONE"
+sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"]
+
+[undivided]
+registers = ["ENDIAN", "CONTINUE", "H%s", "J0%s", "T0%s", "AAD_BLOCK_NUM", "REMAINDER_BIT_NUM", "DATE", "RX_RESET", "TX_RESET", "IV%s", "BLOCK_MODE", "BLOCK_NUM", "INC_SEL", "DMA_EXIT"]
+reason = "No owner: transfers by DMA with their block modes, GCM, internal debugging and the version are outside the Typical mode."

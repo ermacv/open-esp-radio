@@ -13,14 +13,14 @@ use oer_ip_espressif_ecc_block::{
 use oer_portable_riscv::interrupt_free;
 use oer_portable_settle::SettleCounter as _;
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{
-    AesRegisters, AesState, KeyWords, Registers as _,
+    AesInterrupt, AesParts, AesRegisters, KeyWords, Registers as _, State,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{
-    EccMemories, EccParts, EccPlacement, EccSurroundings,
-};
+use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, Reference240};
+use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{EccParts, EccPlacement};
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
+use oer_soc_espressif_family_platform_interrupt_table::Silent;
 
-use crate::clocks;
+use crate::clocks::{self, Group};
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
     /// The runs of the accelerator's handler since the task last took them.
@@ -38,23 +38,38 @@ const DRAIN_MICROS: u32 = 100;
 /// The micros an AES block is polled for.
 const BLOCK_MICROS: u32 = 100;
 
-/// Both accelerators, the words around them and the time.
+/// Both accelerators, their clocks and the time.
 pub(crate) struct Bench {
     ecc: Accelerator<EccPlacement>,
-    memories: EccMemories,
-    around: EccSurroundings,
-    aes: AesRegisters,
+    fuses: Fuses,
+    group: Group,
     cycles: CycleCounter,
     per_micro: u32,
     before: Clocks,
 }
 
+/// What the eFuse says of the accelerator, read once.
+#[derive(Clone, Copy)]
+struct Fuses {
+    constant_time: bool,
+    level: u8,
+}
+
+/// What of the crypto group the root gives.
+pub(crate) struct Crypto {
+    pub(crate) ecc: EccParts,
+    pub(crate) aes: AesParts,
+    pub(crate) silent: Silent<AesInterrupt>,
+    pub(crate) clocks: CryptoClocks,
+    pub(crate) reference: Reference240,
+}
+
 impl Bench {
     /// Read the words before anything of the image wrote them, then switch
-    /// the accelerator on.
+    /// the accelerator on: the clocks, its memories' power, its gate and its
+    /// reset.
     pub(crate) fn new(
-        parts: EccParts,
-        mut aes: AesRegisters,
+        crypto: Crypto,
         cycles: CycleCounter,
         per_micro: u32,
     ) -> (Self, Interrupt<EccPlacement>) {
@@ -62,16 +77,21 @@ impl Bench {
             accelerator,
             interrupt,
             mut memories,
-            surroundings: mut around,
-        } = parts;
-        let before = clocks::read(aes.crypto_clock(), &around, &memories);
-        clocks::switch_on(aes.crypto_clock(), &mut around, &mut memories);
+            surroundings,
+        } = crypto.ecc;
+        let before = clocks::read(&crypto.clocks, &crypto.reference, &surroundings, &memories);
+        let fuses = surroundings.fuses.read_rd_repeat_data2();
+        let mut group = Group::new(crypto.clocks, crypto.reference, crypto.aes, crypto.silent);
+        memories.power_up();
+        group.run_ecc_from_reset();
         (
             Self {
                 ecc: accelerator,
-                memories,
-                around,
-                aes,
+                fuses: Fuses {
+                    constant_time: fuses.ecc_force_const_time(),
+                    level: fuses.sec_dpa_level().get().to_le_bytes()[0],
+                },
+                group,
                 cycles,
                 per_micro,
                 before,
@@ -80,13 +100,11 @@ impl Bench {
         )
     }
 
-    pub(crate) fn found(&mut self) -> Found {
-        let fuses = self.around.fuses.read_rd_repeat_data2();
+    pub(crate) const fn found(&self) -> Found {
         Found {
             before: self.before,
-            now: clocks::read(self.aes.crypto_clock(), &self.around, &self.memories),
-            fused_constant_time: fuses.ecc_force_const_time(),
-            fused_level: fuses.sec_dpa_level().get().to_le_bytes()[0],
+            fused_constant_time: self.fuses.constant_time,
+            fused_level: self.fuses.level,
             cycles_a_micro: self.per_micro,
         }
     }
@@ -103,7 +121,7 @@ impl Bench {
 
     /// Everything of `request` in its place but the start.
     fn set_up(&mut self, request: &Calculate) {
-        clocks::select(self.aes.crypto_clock(), request.source);
+        self.group.select(request.source);
         self.ecc.hold();
         self.ecc.erase();
         self.load(&request.operands);
@@ -146,7 +164,7 @@ impl Bench {
                 return Some(now);
             }
             if self.gone(start, MOST_MICROS) {
-                clocks::reset(self.aes.crypto_clock());
+                self.group.run_ecc_from_reset();
                 return None;
             }
         }
@@ -198,7 +216,7 @@ impl Bench {
             let at_the_cut = self.started();
             match request.by {
                 By::ClearedStart => self.ecc.configure(work),
-                By::ClockReset => clocks::reset(self.aes.crypto_clock()),
+                By::ClockReset => self.group.run_ecc_from_reset(),
             }
             let after = self.started();
             match request.then {
@@ -248,7 +266,7 @@ impl Bench {
                 return Next::Cleared(now);
             }
             if self.gone(start, MOST_MICROS) {
-                clocks::reset(self.aes.crypto_clock());
+                self.group.run_ecc_from_reset();
                 return Next::Late;
             }
         }
@@ -332,50 +350,34 @@ impl Bench {
     }
 
     pub(crate) fn encrypt(&mut self, request: &Encrypt) -> Encrypted {
-        clocks::select(self.aes.crypto_clock(), request.source);
-        // The AES driver's order (`AesBlocks::initialize`).
-        self.aes.enable_clock();
-        self.aes.assert_reset();
-        self.aes.release_reset();
-        self.aes.release_parent_resets();
-        self.aes.disable_interrupt();
-        self.aes.disable_dma();
-        self.aes.disable_pseudo_rounds();
-        self.aes.hold();
-        let mut key = KeyWords::default();
-        for (word, given) in key.iter_mut().zip(request.key) {
-            *word = given;
-        }
-        self.aes.write_key(&key);
-        self.aes.encrypt128();
-        let mut block = request.block;
-        let (mut least, mut most) = (u32::MAX, 0);
-        for _ in 0..request.blocks {
-            self.aes.write_block(&block);
-            let Some(cycles) = interrupt_free(|| self.block()) else {
-                return Encrypted::Late;
-            };
-            least = least.min(cycles);
-            most = most.max(cycles);
-            block = self.aes.read_block();
-        }
-        Encrypted::Ended { least, most, block }
-    }
-
-    /// One AES block from its start to the read that saw its end.
-    fn block(&mut self) -> Option<u32> {
-        let start = self.cycles.sample();
-        self.aes.start();
-        loop {
-            let idle = self.aes.state() == AesState::Idle.bits();
-            let now = self.cycles.sample().wrapping_sub(start);
-            if idle {
-                return Some(now);
+        self.group.select(request.source);
+        let (cycles, per_micro) = (self.cycles, self.per_micro);
+        self.group.with_aes(|aes| {
+            // The AES driver's order (`AesBlocks::initialize`).
+            aes.run_from_reset();
+            aes.disable_interrupt();
+            aes.disable_dma();
+            aes.disable_pseudo_rounds();
+            aes.hold();
+            let mut key = KeyWords::default();
+            for (word, given) in key.iter_mut().zip(request.key) {
+                *word = given;
             }
-            if self.gone(start, BLOCK_MICROS) {
-                return None;
+            aes.write_key(&key);
+            aes.encrypt128();
+            let mut block = request.block;
+            let (mut least, mut most) = (u32::MAX, 0);
+            for _ in 0..request.blocks {
+                aes.write_block(&block);
+                let Some(cycles) = interrupt_free(|| one_block(aes, cycles, per_micro)) else {
+                    return Encrypted::Late;
+                };
+                least = least.min(cycles);
+                most = most.max(cycles);
+                block = aes.read_block();
             }
-        }
+            Encrypted::Ended { least, most, block }
+        })
     }
 
     pub(crate) fn sample(&self) -> u32 {
@@ -396,5 +398,21 @@ const fn calculation(work: Work) -> Calculation {
         work,
         base: ModBase::Prime,
         security,
+    }
+}
+
+/// One AES block from its start to the read that saw its end.
+fn one_block(aes: &mut AesRegisters, cycles: CycleCounter, per_micro: u32) -> Option<u32> {
+    let start = cycles.sample();
+    aes.start();
+    loop {
+        let idle = aes.state() == State::Idle.bits();
+        let now = cycles.sample().wrapping_sub(start);
+        if idle {
+            return Some(now);
+        }
+        if now >= per_micro.saturating_mul(BLOCK_MICROS) {
+            return None;
+        }
     }
 }

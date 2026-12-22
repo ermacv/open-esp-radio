@@ -118,9 +118,6 @@ impl PlacementProjection {
     }
 
     fn checked(&self, cpu: usize, bytes: usize, alignment: usize) -> Result<u32, ProjectionError> {
-        if bytes == 0 {
-            return Err(ProjectionError::Empty);
-        }
         let offset = cpu
             .checked_sub(self.root)
             .ok_or(ProjectionError::OutsideAllocation)?;
@@ -140,34 +137,6 @@ impl PlacementProjection {
             return Err(ProjectionError::Misaligned);
         }
         Ok(address)
-    }
-
-    pub(crate) fn address<T: ?Sized>(
-        &self,
-        field: &T,
-    ) -> Result<DmaWindowAddress, ProjectionError> {
-        self.checked_region(
-            core::ptr::from_ref(field).addr(),
-            size_of_val(field),
-            align_of_val(field),
-        )
-        .map(|region| region.start())
-    }
-
-    #[expect(unsafe_code, reason = "the checked subrange of the consumed Placed")]
-    fn checked_region(
-        &self,
-        cpu: usize,
-        bytes: usize,
-        alignment: usize,
-    ) -> Result<PlacedRegion, ProjectionError> {
-        let address = self.checked(cpu, bytes, alignment)?;
-        // SAFETY: only consuming constructors over sealed address spaces mint
-        // this geometry. The complete subrange lies in that placed allocation;
-        // the owner retains or quarantines it for every hardware epoch.
-        let start = unsafe { placed(address) };
-        let len = u32::try_from(bytes).map_err(|_| ProjectionError::AddressWidth)?;
-        PlacedRegion::new(start, len).ok_or(ProjectionError::AddressWidth)
     }
 
     pub(crate) fn link<L: DmaLayout>(&self, field: &L) -> Result<DmaRef<L>, ProjectionError> {
@@ -213,11 +182,6 @@ impl PlacementProjection {
             len = len.checked_add(1).ok_or(ProjectionError::AddressWidth)?;
         }
         PlacedTable::new(first, len).ok_or(ProjectionError::AddressWidth)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn region(&self, bytes: &[u8]) -> Result<PlacedRegion, ProjectionError> {
-        self.checked_region(bytes.as_ptr().addr(), bytes.len(), 1)
     }
 }
 
@@ -351,50 +315,6 @@ impl<L: DmaLayout> PlacedTable<L> {
         } else {
             None
         }
-    }
-}
-
-/// A placed byte region retained for the hardware: `len` bytes from
-/// `start`, typed once where its placement is proved.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PlacedRegion {
-    start: DmaWindowAddress,
-    len: u32,
-}
-
-impl PlacedRegion {
-    /// Geometry of bytes whose starting address is already proved.
-    const fn new(start: DmaWindowAddress, len: u32) -> Option<Self> {
-        if start.get().checked_add(len).is_none() {
-            return None;
-        }
-        Some(Self { start, len })
-    }
-
-    /// The region's first byte.
-    pub const fn start(self) -> DmaWindowAddress {
-        self.start
-    }
-
-    /// The region's bytes.
-    pub const fn len(self) -> u32 {
-        self.len
-    }
-
-    /// Whether the region has no byte.
-    pub const fn is_empty(self) -> bool {
-        self.len == 0
-    }
-
-    /// The address `offset` bytes in, or `None` at or past the end.
-    #[expect(unsafe_code, reason = "a byte of a placed region")]
-    pub const fn at(self, offset: u32) -> Option<DmaWindowAddress> {
-        if offset >= self.len {
-            return None;
-        }
-        // SAFETY: the projection checked the complete placed byte extent;
-        // the sum fits, as `new` checked the end.
-        Some(unsafe { placed(self.start.get() + offset) })
     }
 }
 

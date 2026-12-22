@@ -1,0 +1,23 @@
+[package]
+name = "oer-ip-espressif-aes-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Espressif's AES accelerator in its Typical mode: one block at a time by the CPU, over the registers its facts give, bound to no chip"
+readme = "README.md"
+
+[dependencies]
+oer-portable-bounded = { path = "../../../../portable/bounded" }
+oer-portable-mmio = { path = "../../../../portable/mmio" }
+
+[build-dependencies]
+oer-tools-registers-shape = { path = "../../../../tools/registers/shape" }
+
+[dev-dependencies]
+oer-portable-mmio = { path = "../../../../portable/mmio", features = ["test-support"] }
+
+[lints]
+workspace = true

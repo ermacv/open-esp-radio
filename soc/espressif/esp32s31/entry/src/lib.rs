@@ -72,6 +72,7 @@ const fn executor_observer<const SLOT: usize>() -> oer_portable_trace::Noop {
 
 mod aes;
 pub use aes::{AesEngine, AesStop};
+use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, Reference240};
 
 #[cfg(feature = "console")]
 mod console;
@@ -122,8 +123,12 @@ pub struct Peripherals {
     pub cpu: cpu::Cpu0,
 }
 
-/// The AES accelerator's owner.
-pub struct AesPeripheral(pub(crate) AesParts);
+/// The AES accelerator's owner, with the clocks it runs on.
+pub struct AesPeripheral {
+    pub(crate) parts: AesParts,
+    pub(crate) clocks: CryptoClocks,
+    pub(crate) reference_240: Reference240,
+}
 
 /// What the application's boot builds drivers and services with: the
 /// interrupt router before interrupts are enabled, and the library's
@@ -571,7 +576,11 @@ pub fn start<S: Started, H: GroupStarted>(
                     reset_cause: causes
                         .of(oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART),
                     entropy: hardware.entropy,
-                    aes: hardware.aes,
+                    aes: AesPeripheral {
+                        parts: hardware.aes,
+                        clocks: hardware.crypto_clocks,
+                        reference_240: hardware.reference_240,
+                    },
                     system_timer: hardware.system_timer,
                     software: hardware.software_interrupts,
                     watchdog: hardware.watchdogs.rtc,
@@ -608,7 +617,7 @@ pub fn start<S: Started, H: GroupStarted>(
         timers: None,
     };
     let peripherals = Peripherals {
-        aes: AesPeripheral(hardware.aes),
+        aes: hardware.aes,
         #[cfg(feature = "console")]
         console: ConsolePeripheral(interrupts.console_usb),
         cpu: cpu::Cpu0::new(hardware.cache_counters),
@@ -748,7 +757,7 @@ impl Starts {
 struct Owned {
     reset_cause: ResetCause,
     entropy: EntropyRegisters,
-    aes: AesParts,
+    aes: AesPeripheral,
     system_timer: SystemTimer,
     software: SoftwareInterrupts,
     watchdog: ArmedRtcWatchdog,
