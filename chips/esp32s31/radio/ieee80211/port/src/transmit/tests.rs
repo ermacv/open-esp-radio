@@ -786,9 +786,11 @@ fn a_detach_that_leaves_the_queue_enabled_raises_one_indication_and_holds_the_ch
             })
         );
         assert_eq!(bench.air_is(QUEUE), AirIs::Sending(6));
+        assert!(bench.air.nothing_out().is_err(), "until the reset");
         bench
             .air
             .ended_by_reset(&MacStopReset::for_host_model().transmit);
+        assert!(bench.air.nothing_out().is_ok(), "the reset ended it");
         assert_eq!(bench.air_is(QUEUE), AirIs::Ended(6));
         let Ending::Settled(6, outcome) = bench.end() else {
             panic!("the reset lets it go")
