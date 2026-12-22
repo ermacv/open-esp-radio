@@ -3,7 +3,9 @@
 //!
 //! SOURCE: RFC 9293; what else each module follows, it names.
 
+use core::num::NonZeroU16;
 use oer_portable_bounded::Length;
+
 use oer_portable_time::Duration;
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::Dscp;
@@ -28,7 +30,7 @@ pub use send::{GiveRefusal, SendStore};
 pub use table::{
     Accepted, ConnectRefused, ConnectionId, Connections, Connects, End, EndRefused, ListenOptions,
     ListenRefused, ListenerId, NoTcp, Progress, Read, ReadRefusal, StaleConnection, StaleListener,
-    Streams, WriteRefusal, WriteRefused,
+    Stored, Streams, WriteRefusal, WriteRefused,
 };
 
 /// The two ends of a connection: what names it.
@@ -103,6 +105,33 @@ pub enum Ending {
     AddressLost,
     /// The core retired.
     Retired,
+}
+
+/// How many blocks a connection's window may take: its holder keeps so many
+/// for it. A table's own number is the most: one past it is that number.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct WindowBlocks(NonZeroU16);
+
+impl WindowBlocks {
+    pub const ONE: Self = Self(NonZeroU16::MIN);
+
+    /// `blocks`, or `None` if that is none, or more than any window has.
+    #[must_use]
+    pub const fn new(blocks: usize) -> Option<Self> {
+        match Length::<{ u16::MAX as usize }>::new(blocks) {
+            Ok(blocks) => match NonZeroU16::new(blocks.to_u16()) {
+                Some(blocks) => Some(Self(blocks)),
+                None => None,
+            },
+            Err(_) => None,
+        }
+    }
+
+    /// The blocks.
+    #[must_use]
+    pub const fn get(self) -> usize {
+        self.0.get() as usize
+    }
 }
 
 /// What a composition chooses for all connections of one interface.

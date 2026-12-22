@@ -289,7 +289,8 @@ are pairs of them:
 TIME-WAIT is no state of a connection: the pair rests in the table, in a record
 without a place and without a block. A place is free once its holder took the
 end, so nothing late meets a later connection. What came in order before a
-peer's close stays to be read until then.
+peer's close stays to be read until then. A core that retires over such a text
+says `Retired` and not `Finished`: its holder does not have everything.
 
 An open here never takes a pair that a connection, a handshake or TIME-WAIT has,
 nor a port that is listened on: it tries another. Ports are drawn by RFC 6056's Algorithm 3 and first numbers by RFC
@@ -320,6 +321,24 @@ may bring its first text.
   ends, as the SYN may be an old one or a stranger's, and answers what is not of the
   handshake: a true peer's FIN that goes again is acknowledged, never reset.
 - A SYN with no route back, or whose neighbor could have no entry, is dropped.
+
+### How much memory a connection has
+
+A connection's window has a number of blocks of its own, `WindowBlocks`, up to the
+table's `CELLS`: its holder says it with `connect` and `accept`, and
+`ListenOptions::window` says it for a connection nobody has accepted yet. `accept`
+may make it larger, which the peer hears at once. It is never made smaller, as what
+was announced is not taken back (3.8.6, SHLD-14). So a fast download does not make
+every other connection as large as itself.
+
+What the connections receive counts toward the streams' group, `Group::streams`,
+the one group that may have blocks of its own: `Pool::keep` names how many, and no
+other group takes one of them, taken or not. A window is a promise to a peer, so the
+memory for it must be there whatever the datagrams do. Every other group has a limit
+alone, which pins nothing: a datagram without a block is dropped, and nobody was
+promised more. The composition keeps as many as its connections' numbers add up to
+(the runtime's README, "Streams"); a table on a pool that keeps none shares with the
+rest, and a text without a block is then dropped and comes again.
 
 ### What goes, and when
 
@@ -368,6 +387,7 @@ says of it.
 | `ConnectionOptions::closed_window` | for ever (MUST-37) |
 | `ConnectionOptions::coalesce` | on (SHLD-7), and off by choice (MUST-17) |
 | `PLACES`, `WAITS`, `ANSWERS`, `LISTENERS` | connections, pairs at rest, answers to strangers and ports listened on at once |
+| `WindowBlocks`: `connect`, `accept`, `ListenOptions::window` | the blocks of this connection's window, up to `CELLS` |
 | `ListenOptions::waiting` | a listener's handshakes and connections nobody accepted yet: nobody says |
 | `BLOCKS`, `CELLS` | blocks given and not acknowledged, and blocks of the window. At 125 Mbit/s a round trip of 10 ms takes 156 KB of each |
 
