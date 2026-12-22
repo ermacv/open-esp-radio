@@ -1,6 +1,7 @@
 extern crate std;
 
 use super::*;
+use core::sync::atomic::Ordering;
 use std::sync::{Arc, atomic::AtomicUsize};
 
 type Queue = AffineSpscQueue<u8, 3>;

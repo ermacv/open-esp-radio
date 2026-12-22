@@ -58,7 +58,7 @@ fn lending<'n, B: Brand + 'n>(
     TestSocket<'n, B>,
     Lending<'n, B>,
     WirePort,
-    oer_portable_memory::WakingSpscSender<'n, (), 1>,
+    crate::boundary::Sender<'n, (), 1>,
 ) {
     lending_diagnosed(right, buffers, reserve, ())
 }
@@ -93,7 +93,7 @@ fn lending_diagnosed<'n, B: Brand + 'n, D: crate::Diagnostics>(
     TestSocket<'n, B>,
     Lending<'n, B>,
     WirePort,
-    oer_portable_memory::WakingSpscSender<'n, (), 1>,
+    crate::boundary::Sender<'n, (), 1>,
 ) {
     let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; BLOCKS]));
     let (mut pool, brand) = claim(right, memory);
@@ -107,7 +107,7 @@ fn lending_diagnosed<'n, B: Brand + 'n, D: crate::Diagnostics>(
         state.holding = Some(Holding::Lendable);
     }
     let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
-    let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+    let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let mut service =
         Service::new(owner, MemoryPolicy::KEEP, stopping).with_diagnostics(diagnostics);
     let copying = service
@@ -306,7 +306,7 @@ fn a_late_return_reaches_the_next_service_that_adopted_the_socket() {
         let interface =
             Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
-        let (next_stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (next_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut next: TestPair<'_, _, BLOCKS> = Service::new(owner, MemoryPolicy::KEEP, stopping);
         for late in late.into_iter().flatten() {
             next.adopt(late).ok().unwrap();
@@ -343,7 +343,7 @@ fn a_credit_the_account_cannot_hold_refuses_the_bind_and_returns_the_storage() {
         let interface =
             Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
         let owner = NetworkOwner::new(brand, interface, pool, WirePort::default());
-        let (_stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service: TestPair<'_, _, BLOCKS> =
             Service::new(owner, MemoryPolicy::KEEP, stopping);
         let refused = service

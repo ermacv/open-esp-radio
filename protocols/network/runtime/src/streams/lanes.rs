@@ -15,7 +15,7 @@
 
 use core::cell::Cell;
 
-use oer_portable_memory::{WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
+use crate::boundary::{Queue, Receiver, Sender};
 use oer_protocols_network_core::{Block, ConnectionOptions, Delivery, End, ReceivedText, Remote};
 
 use super::seat::{NotOpened, Seat};
@@ -105,7 +105,7 @@ pub(super) enum Answer {
 }
 
 /// Put `value` in the slot it has: see the module.
-pub(super) fn put<T, const DEPTH: usize>(lane: &WakingSpscSender<'_, T, DEPTH>, value: T) {
+pub(super) fn put<T, const DEPTH: usize>(lane: &Sender<'_, T, DEPTH>, value: T) {
     // Not refused: the depths are checked, and each value counted.
     if let Err(refused) = lane.try_send(value) {
         drop(refused);
@@ -114,7 +114,7 @@ pub(super) fn put<T, const DEPTH: usize>(lane: &WakingSpscSender<'_, T, DEPTH>, 
 
 /// What the writer and its rooms say.
 pub(super) struct Voice<'a, 'm, B, const SIZE: usize, const UP: usize> {
-    pub(super) up: WakingSpscSender<'a, Up<'m, B, SIZE>, UP>,
+    pub(super) up: Sender<'a, Up<'m, B, SIZE>, UP>,
     pub(super) speaks: Cell<Speaks>,
 }
 
@@ -177,12 +177,12 @@ pub(super) struct Side<
     const DOWN: usize,
     const READ: usize,
 > {
-    pub(super) call: WakingSpscSender<'a, Call, 1>,
+    pub(super) call: Sender<'a, Call, 1>,
     pub(super) voice: Voice<'a, 'm, B, SIZE, UP>,
-    pub(super) grants: WakingSpscReceiver<'a, Grant<'m, B, SIZE>, UP>,
-    pub(super) down: WakingSpscReceiver<'a, Down<'m, B, SIZE>, DOWN>,
-    pub(super) read: WakingSpscSender<'a, Block<'m, B, SIZE>, READ>,
-    pub(super) answers: WakingSpscReceiver<'a, Answer, ANSWERS>,
+    pub(super) grants: Receiver<'a, Grant<'m, B, SIZE>, UP>,
+    pub(super) down: Receiver<'a, Down<'m, B, SIZE>, DOWN>,
+    pub(super) read: Sender<'a, Block<'m, B, SIZE>, READ>,
+    pub(super) answers: Receiver<'a, Answer, ANSWERS>,
     pub(super) life: Life,
     pub(super) heard: Heard,
     pub(super) asked: Asked,
@@ -284,14 +284,14 @@ pub struct StreamLanes<
     const DOWN: usize,
     const READ: usize,
 > {
-    call: WakingSpscQueue<Call, 1>,
-    up: WakingSpscQueue<Up<'m, B, SIZE>, UP>,
-    grants: WakingSpscQueue<Grant<'m, B, SIZE>, UP>,
-    down: WakingSpscQueue<Down<'m, B, SIZE>, DOWN>,
-    read: WakingSpscQueue<Block<'m, B, SIZE>, READ>,
-    answers: WakingSpscQueue<Answer, ANSWERS>,
+    call: Queue<Call, 1>,
+    up: Queue<Up<'m, B, SIZE>, UP>,
+    grants: Queue<Grant<'m, B, SIZE>, UP>,
+    down: Queue<Down<'m, B, SIZE>, DOWN>,
+    read: Queue<Block<'m, B, SIZE>, READ>,
+    answers: Queue<Answer, ANSWERS>,
     /// A dropped seat's last message, used once.
-    last: WakingSpscQueue<SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>, 1>,
+    last: Queue<SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>, 1>,
     /// Made when the lanes are split.
     application: Option<Side<'a, 'm, B, SIZE, UP, DOWN, READ>>,
 }
@@ -302,13 +302,13 @@ impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            call: WakingSpscQueue::new(),
-            up: WakingSpscQueue::new(),
-            grants: WakingSpscQueue::new(),
-            down: WakingSpscQueue::new(),
-            read: WakingSpscQueue::new(),
-            answers: WakingSpscQueue::new(),
-            last: WakingSpscQueue::new(),
+            call: Queue::empty(),
+            up: Queue::empty(),
+            grants: Queue::empty(),
+            down: Queue::empty(),
+            read: Queue::empty(),
+            answers: Queue::empty(),
+            last: Queue::empty(),
             application: None,
         }
     }
@@ -332,18 +332,18 @@ pub(super) struct Ears<
     const DOWN: usize,
     const READ: usize,
 > {
-    pub(super) call: WakingSpscReceiver<'a, Call, 1>,
-    pub(super) up: WakingSpscReceiver<'a, Up<'m, B, SIZE>, UP>,
-    pub(super) read: WakingSpscReceiver<'a, Block<'m, B, SIZE>, READ>,
-    pub(super) last: WakingSpscReceiver<'a, SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>, 1>,
+    pub(super) call: Receiver<'a, Call, 1>,
+    pub(super) up: Receiver<'a, Up<'m, B, SIZE>, UP>,
+    pub(super) read: Receiver<'a, Block<'m, B, SIZE>, READ>,
+    pub(super) last: Receiver<'a, SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>, 1>,
 }
 
 /// The service's ends that speak. Whatever ends the service, a retirement or
 /// a drop, each lane has its last word from this.
 pub(super) struct Mouth<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize> {
-    pub(super) grants: WakingSpscSender<'a, Grant<'m, B, SIZE>, UP>,
-    pub(super) down: WakingSpscSender<'a, Down<'m, B, SIZE>, DOWN>,
-    pub(super) answers: WakingSpscSender<'a, Answer, ANSWERS>,
+    pub(super) grants: Sender<'a, Grant<'m, B, SIZE>, UP>,
+    pub(super) down: Sender<'a, Down<'m, B, SIZE>, DOWN>,
+    pub(super) answers: Sender<'a, Answer, ANSWERS>,
 }
 
 impl<B, const SIZE: usize, const UP: usize, const DOWN: usize> Drop

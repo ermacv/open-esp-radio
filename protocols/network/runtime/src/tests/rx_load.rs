@@ -72,7 +72,7 @@ fn a_receive_load_lends_every_frame_and_counts_its_turns() {
             state.holding = Some(Holding::Lendable);
         }
         let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
-        let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service: Service<
             '_,
             '_,

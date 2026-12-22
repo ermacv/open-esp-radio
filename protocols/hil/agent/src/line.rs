@@ -7,7 +7,8 @@
 use core::future::poll_fn;
 use core::task::Poll;
 
-use oer_portable_memory::{Asked, Asking, AtomicWaker, QueueNotify};
+use oer_portable_hand_over::exchange::{Asked, Asking};
+use oer_portable_hand_over::{AtomicWaker, QueueNotify};
 
 /// The asking end, in the state it is in.
 enum End<'a, Q, A, N, M> {

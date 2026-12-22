@@ -14,7 +14,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::{Context, Poll};
 
 use oer_portable_events::{EventSink, report};
-use oer_portable_memory::AtomicWaker;
+use oer_portable_hand_over::AtomicWaker;
 use oer_portable_time::Instant;
 use oer_protocols_network_core::{
     Count, Declined, Ends, NetworkOwner, OpenRefused, Outcome, Payload, Remote, RetiredResults,

@@ -9,9 +9,8 @@
 
 use core::marker::PhantomData;
 
-use oer_portable_memory::{
-    ClaimCell, QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
-};
+use oer_portable_hand_over::{QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
+use oer_portable_memory::ClaimCell;
 use oer_portable_waker::AtomicWaker;
 use static_cell::ConstStaticCell;
 

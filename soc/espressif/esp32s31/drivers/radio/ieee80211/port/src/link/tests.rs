@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::{Link, SessionAsks};
 use core::task::Context;
-use oer_portable_memory::QueueNotify;
+use oer_portable_hand_over::QueueNotify;
 
 /// Counts what it was notified of.
 struct Pends(Arc<AtomicUsize>);

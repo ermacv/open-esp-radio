@@ -5,11 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "The hand-over between two contexts: a place in a static split once into two ends, no lock and no waker inside; the queue, the latch, the question and the circulation"
+description = "The hand-over between two contexts: a place in a static split once into two ends, no lock inside; the queue, the latch, the question, the circulation, and over the queue the ends that wait and the exchange"
 readme = "README.md"
 
 [dependencies]
 oer-portable-bounded = { path = "../bounded" }
+oer-portable-sync = { path = "../sync" }
+oer-portable-waker = { path = "../waker" }
 
 [lints]
 workspace = true

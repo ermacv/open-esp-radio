@@ -25,6 +25,7 @@ oer-soc-espressif-family-drivers-system-timer = { path = "../../drivers/system-t
 static_cell = "2.1.1"
 oer-portable-time = { path = "../../../../../portable/time" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "zeroable_atomics"] }
+oer-portable-hand-over = { path = "../../../../../portable/hand-over" }
 oer-portable-memory = { path = "../../../../../portable/memory" }
 oer-soc-espressif-family-platform-port = { path = "../port" }
 oer-soc-espressif-family-platform-layout.workspace = true

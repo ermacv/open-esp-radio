@@ -1,6 +1,6 @@
 # oer-portable-hand-over
 
-The hand-over between two contexts that preempt each other.
+The hand-over between two contexts: a place both sides see, and what is in flight in it.
 
 ## The contract
 
@@ -8,14 +8,28 @@ The hand-over between two contexts that preempt each other.
   static, split once into its two ends (`split(&'static mut self)` or
   `split(&mut self)` on a place the composition holds for the image's
   life). Each end is held by its one context; neither is `Clone`.
-- **No lock and no waker inside.** Each word of the place is written by
-  the side its state names, through atomics; no context waits for the
-  other, and a higher context never spins on a lower one.
-- **The wake is apart.** A form never wakes its other end. The side that
-  must be entered again is pended by the one that changed the place, with
-  a pend whose raisers its type names (a level task's `Pend`, a handler's
-  witness). A form that wakes through wakers is built over these
-  (`oer-portable-memory`'s `WakingSpscQueue`), outside this crate.
+- **No lock inside.** Each word of the place is written by the side its state
+  names; no context waits for the other, and a higher context never spins on a
+  lower one.
+- **The wake is apart.** A form of the table below never wakes its other end. The
+  side that must be entered again is pended by the one that changed the place,
+  with a pend whose raisers its type names (a level task's `Pend`, a handler's
+  witness), or told by a notify the composition names, in the two forms over the
+  queue.
+
+## Two kinds of boundary
+
+What the queue's cursors lie in is its one parameter `W` (`Word`). The algorithm
+is written once.
+
+| `W` | The ends | `Sync` | `Send` |
+|---|---|---|---|
+| `AtomicUsize`, the default | may preempt each other, or stand on two harts | the queue, for `T: Send` | the queue and its ends, for `T: Send` |
+| `Cell<usize>` | two tasks of one executor | never | the queue before its split, for `T: Send`; an end never |
+
+`one_executor` names the second kind, with its waker in a cell too. An end that would
+leave its executor does not build, and nothing there is atomic. The place lies in a
+static as any other: a claim of it needs `Send` alone.
 
 ## The four forms
 
@@ -25,6 +39,14 @@ The hand-over between two contexts that preempt each other.
 | `Latch<S>` | a set of facts (`LatchSet`), ORed in by one raiser, taken whole by one reader | never full: a raise after a take is the next take's |
 | `Circulation<T, DEPTH>` | `DEPTH` tickets, the buffers' handles of a memory: down by a queue, each with a value of `T`, in order; up by a latch, by their index alone. A split takes a `Grant` of a fresh brand (`generation`) and mints the brand's `DEPTH` tickets; the reunion takes the down queue's two ends, the latch's reader and every ticket and gives `Whole`; the latch's raiser stays with the port it was given to and ends with it | never full: the queue has a cell and the latch a bit for every ticket of the brand, so `send` and `raise` answer nothing. **One circulation a brand**: a second circulation takes a scope of its own (two types cannot be proven different at compile time; a scope's fresh lifetime can). At most 32 tickets, the latch's word, checked when the place is built |
 | `Question<W>` | one question, and its answer of `W` words | the permit to ask (`Ask`) is taken by the question and comes back only with the answer's take, so a second question before the answer cannot be written |
+
+## The forms that wait
+
+- `WakingSpscQueue`: the queue with a notify for each end (`QueueNotify`): a waker's
+  cell, the default; a waker's cell for a wake from below (`PriorityWaker`); a level's
+  pend or an executor's signal. A freed cell tells the sender only while it waits.
+- `exchange::Exchange`: a question and its answer, two queues of depth one. Each end is
+  spent while a question is in work, so nothing waits for room and nothing is refused.
 
 ## One layout of the cursors
 

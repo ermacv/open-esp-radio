@@ -564,7 +564,7 @@ to their end at each entry.
   entry, or an interrupt-mode executor's task) talks to its owner alone.
   The owner runs on the application's level (in the pair's probes, an
   object whose methods the HIL console calls): it commands the level's
-  task through its private hand-over (`portable/memory`'s `Exchange`, one
+  task through its private hand-over (`portable/hand-over`'s `Exchange`, one
   command in work and its one result) and answers. The
   level's task wakes its owner below it; the owner starts a command by the
   level's wake on the same hart. The hand-over's ends are split once at the

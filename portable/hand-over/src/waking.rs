@@ -4,15 +4,16 @@
 //! producer that knows where its burst ends notifies the consumer once for
 //! it ([`WakingSpscSender::try_send_held`], [`WakingSpscSender::flush`]).
 
-use core::cell::Cell;
-use core::future::{Future, poll_fn};
-use core::pin::Pin;
-use core::sync::atomic::{AtomicBool, Ordering, fence};
-use core::task::{Context, Poll};
-use oer_portable_hand_over::{
+use crate::queue::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
     AffineSpscTrySendError,
 };
+use crate::word::Word;
+use core::cell::Cell;
+use core::future::{Future, poll_fn};
+use core::pin::Pin;
+use core::sync::atomic::AtomicUsize;
+use core::task::{Context, Poll};
 use oer_portable_waker::AtomicWaker;
 
 /// How one end of a queue waits for its peer and how the peer tells it.
@@ -22,12 +23,22 @@ use oer_portable_waker::AtomicWaker;
 /// waker (no waker crosses harts): the composition gives the queue a notify
 /// that raises the waiting end's executor signal instead. A queue names its
 /// notifies' types, so every call is direct.
-pub trait QueueNotify: Sync {
+pub trait QueueNotify {
     /// Make the polling task the one [`Self::notify`] wakes. The caller then
     /// checks the queue, so a notify before this registration is found.
     fn register(&self, cx: &mut Context<'_>);
     /// Tell the registered end that the queue changed, after publishing.
     fn notify(&self);
+}
+
+/// A notify that is a cell of its own, with nobody registered at first.
+pub trait NotifyCell: QueueNotify {
+    /// Nobody waits.
+    const EMPTY: Self;
+}
+
+impl NotifyCell for AtomicWaker {
+    const EMPTY: Self = Self::new();
 }
 
 /// A notify borrowed from where several queues share it.
@@ -61,17 +72,26 @@ impl QueueNotify for oer_portable_sync::PriorityWaker {
 /// Queue storage and its two notifies: `C` tells the consumer that a value
 /// was published, `P` the producer that a cell was freed. The composition
 /// splits it once and moves the two non-cloneable endpoints to their tasks.
-pub struct WakingSpscQueue<T, const DEPTH: usize, C = AtomicWaker, P = AtomicWaker> {
-    queue: AffineSpscQueue<T, DEPTH>,
+///
+/// `W` is what the cursors lie in ([`Word`]). [`one_executor`](crate::one_executor)
+/// names the one whose ends never preempt each other.
+pub struct WakingSpscQueue<
+    T,
+    const DEPTH: usize,
+    C = AtomicWaker,
+    P = AtomicWaker,
+    W: Word = AtomicUsize,
+> {
+    queue: AffineSpscQueue<T, DEPTH, W>,
     consumer: C,
     producer: P,
     /// The producer found no free cell after its registration.
-    producer_waits: AtomicBool,
+    producer_waits: W,
 }
 
-type Endpoints<'a, T, const DEPTH: usize, C, P> = (
-    WakingSpscSender<'a, T, DEPTH, C, P>,
-    WakingSpscReceiver<'a, T, DEPTH, C, P>,
+type Endpoints<'a, T, const DEPTH: usize, C, P, W> = (
+    WakingSpscSender<'a, T, DEPTH, C, P, W>,
+    WakingSpscReceiver<'a, T, DEPTH, C, P, W>,
 );
 
 impl<T, const DEPTH: usize> WakingSpscQueue<T, DEPTH> {
@@ -85,17 +105,35 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> WakingSpscQueue<T, D
     /// published and through `producer` when a cell is freed: for ends on
     /// different harts, each the waiting end's executor signal.
     pub const fn across_harts(consumer: C, producer: P) -> Self {
+        Self::of(consumer, producer)
+    }
+}
+
+impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
+    WakingSpscQueue<T, DEPTH, C, P, W>
+{
+    const fn of(consumer: C, producer: P) -> Self {
         Self {
-            queue: const { AffineSpscQueue::new() },
+            queue: const { AffineSpscQueue::of_words() },
             consumer,
             producer,
-            producer_waits: AtomicBool::new(false),
+            producer_waits: W::ZERO,
         }
+    }
+
+    /// An empty queue of the kind its type names.
+    #[must_use]
+    pub const fn empty() -> Self
+    where
+        C: NotifyCell,
+        P: NotifyCell,
+    {
+        Self::of(C::EMPTY, P::EMPTY)
     }
 
     /// Exclusively borrow the storage to grant its sole endpoint pair.
     /// A later pair receives any values left in the queue by its predecessor.
-    pub fn split(&mut self) -> Endpoints<'_, T, DEPTH, C, P> {
+    pub fn split(&mut self) -> Endpoints<'_, T, DEPTH, C, P, W> {
         let (sender, receiver) = self.queue.split();
         let (consumer, producer) = (&self.consumer, &self.producer);
         let producer_waits = &self.producer_waits;
@@ -123,16 +161,25 @@ impl<T, const DEPTH: usize> Default for WakingSpscQueue<T, DEPTH> {
     }
 }
 
-pub struct WakingSpscSender<'a, T, const DEPTH: usize, C = AtomicWaker, P = AtomicWaker> {
-    sender: AffineSpscSender<'a, T, DEPTH>,
+pub struct WakingSpscSender<
+    'a,
+    T,
+    const DEPTH: usize,
+    C = AtomicWaker,
+    P = AtomicWaker,
+    W: Word = AtomicUsize,
+> {
+    sender: AffineSpscSender<'a, T, DEPTH, W>,
     consumer: &'a C,
     producer: &'a P,
-    producer_waits: &'a AtomicBool,
+    producer_waits: &'a W,
     /// A value waits for [`Self::flush`] to notify the consumer.
     held: Cell<bool>,
 }
 
-impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> WakingSpscSender<'_, T, DEPTH, C, P> {
+impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
+    WakingSpscSender<'_, T, DEPTH, C, P, W>
+{
     /// Cells free now, observed without reserving one; a concurrent receive
     /// may free another before the next send.
     pub fn free_capacity(&self) -> usize {
@@ -165,7 +212,7 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> WakingSpscSender<'_,
     /// Reserve one vacant cell now, without waiting or registering a wake;
     /// `None` while the queue is full. The caller keeps its value until it
     /// sends through the permit.
-    pub fn try_reserve(&mut self) -> Option<WakingSpscSendPermit<'_, T, DEPTH, C>> {
+    pub fn try_reserve(&mut self) -> Option<WakingSpscSendPermit<'_, T, DEPTH, C, W>> {
         let permit = self.sender.try_reserve().ok()?;
         Some(WakingSpscSendPermit {
             permit,
@@ -185,8 +232,7 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> WakingSpscSender<'_,
         // check below; one after it sees the flag and wakes this
         // registration.
         self.producer.register(cx);
-        self.producer_waits.store(true, Ordering::SeqCst);
-        fence(Ordering::SeqCst);
+        self.producer_waits.raise();
         if self.sender.free_capacity() == 0 {
             Poll::Pending
         } else {
@@ -200,7 +246,7 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> WakingSpscSender<'_,
     /// cancelling the wait or dropping a permit consumes no credit.
     ///
     /// ```compile_fail,E0499
-    /// use oer_portable_memory::WakingSpscQueue;
+    /// use oer_portable_hand_over::WakingSpscQueue;
     /// let mut queue = WakingSpscQueue::<u8, 1>::new();
     /// let (mut sender, receiver) = queue.split();
     /// let first = sender.ready();
@@ -209,7 +255,7 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> WakingSpscSender<'_,
     /// ```
     ///
     /// ```
-    /// use oer_portable_memory::WakingSpscQueue;
+    /// use oer_portable_hand_over::WakingSpscQueue;
     /// async fn sequential() {
     ///     let mut queue = WakingSpscQueue::<u8, 1>::new();
     ///     let (mut sender, receiver) = queue.split();
@@ -218,7 +264,7 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> WakingSpscSender<'_,
     ///     drop(sender.ready().await);
     /// }
     /// ```
-    pub async fn ready(&mut self) -> WakingSpscSendPermit<'_, T, DEPTH, C> {
+    pub async fn ready(&mut self) -> WakingSpscSendPermit<'_, T, DEPTH, C, W> {
         SendReady {
             sender: Some(&mut self.sender),
             consumer: self.consumer,
@@ -232,7 +278,7 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> WakingSpscSender<'_,
 /// Exclusive capacity obtained by [`WakingSpscSender::ready`].
 ///
 /// ```compile_fail,E0502
-/// use oer_portable_memory::WakingSpscQueue;
+/// use oer_portable_hand_over::WakingSpscQueue;
 /// async fn cannot_publish_twice() {
 ///     let mut queue = WakingSpscQueue::<u8, 1>::new();
 ///     let (mut sender, receiver) = queue.split();
@@ -242,12 +288,18 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> WakingSpscSender<'_,
 /// }
 /// ```
 #[must_use = "send a value or drop the permit to release the sender borrow"]
-pub struct WakingSpscSendPermit<'sender, T, const DEPTH: usize, C = AtomicWaker> {
-    permit: AffineSpscSendPermit<'sender, T, DEPTH>,
+pub struct WakingSpscSendPermit<
+    'sender,
+    T,
+    const DEPTH: usize,
+    C = AtomicWaker,
+    W: Word = AtomicUsize,
+> {
+    permit: AffineSpscSendPermit<'sender, T, DEPTH, W>,
     consumer: &'sender C,
 }
 
-impl<T, const DEPTH: usize, C: QueueNotify> WakingSpscSendPermit<'_, T, DEPTH, C> {
+impl<T, const DEPTH: usize, C: QueueNotify, W: Word> WakingSpscSendPermit<'_, T, DEPTH, C, W> {
     /// Publish once and wake the consumer. The reserved cell cannot be full.
     pub fn send(self, value: T) {
         self.permit.send(value);
@@ -255,18 +307,18 @@ impl<T, const DEPTH: usize, C: QueueNotify> WakingSpscSendPermit<'_, T, DEPTH, C
     }
 }
 
-struct SendReady<'sender, 'queue, T, const DEPTH: usize, C, P> {
+struct SendReady<'sender, 'queue, T, const DEPTH: usize, C, P, W: Word> {
     // None only after returning the permit; repolling a completed wait parks.
-    sender: Option<&'sender mut AffineSpscSender<'queue, T, DEPTH>>,
+    sender: Option<&'sender mut AffineSpscSender<'queue, T, DEPTH, W>>,
     consumer: &'sender C,
     producer: &'sender P,
-    producer_waits: &'sender AtomicBool,
+    producer_waits: &'sender W,
 }
 
-impl<'sender, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> Future
-    for SendReady<'sender, '_, T, DEPTH, C, P>
+impl<'sender, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word> Future
+    for SendReady<'sender, '_, T, DEPTH, C, P, W>
 {
-    type Output = WakingSpscSendPermit<'sender, T, DEPTH, C>;
+    type Output = WakingSpscSendPermit<'sender, T, DEPTH, C, W>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
@@ -278,8 +330,7 @@ impl<'sender, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> Future
         // sole registration. A ready poll keeps the flag: its caller may
         // wait for more than this cell, and the next reclamation clears it.
         this.producer.register(cx);
-        this.producer_waits.store(true, Ordering::SeqCst);
-        fence(Ordering::SeqCst);
+        this.producer_waits.raise();
         match sender.try_reserve() {
             Ok(permit) => Poll::Ready(WakingSpscSendPermit {
                 permit,
@@ -293,14 +344,23 @@ impl<'sender, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> Future
     }
 }
 
-pub struct WakingSpscReceiver<'a, T, const DEPTH: usize, C = AtomicWaker, P = AtomicWaker> {
-    receiver: AffineSpscReceiver<'a, T, DEPTH>,
+pub struct WakingSpscReceiver<
+    'a,
+    T,
+    const DEPTH: usize,
+    C = AtomicWaker,
+    P = AtomicWaker,
+    W: Word = AtomicUsize,
+> {
+    receiver: AffineSpscReceiver<'a, T, DEPTH, W>,
     consumer: &'a C,
     producer: &'a P,
-    producer_waits: &'a AtomicBool,
+    producer_waits: &'a W,
 }
 
-impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> WakingSpscReceiver<'_, T, DEPTH, C, P> {
+impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
+    WakingSpscReceiver<'_, T, DEPTH, C, P, W>
+{
     /// Current queued owners, observed without consuming one or changing wakes.
     pub fn len(&self) -> usize {
         self.receiver.len()
@@ -315,8 +375,7 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> WakingSpscReceiver<'
         let value = self.receiver.try_receive().ok()?;
         // Only a producer waiting for a cell hears of it: across harts a
         // notify is an interrupt.
-        fence(Ordering::SeqCst);
-        if self.producer_waits.swap(false, Ordering::SeqCst) {
+        if self.producer_waits.was_raised() {
             self.producer.notify();
         }
         Some(value)
@@ -327,7 +386,7 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> WakingSpscReceiver<'
     /// by another outstanding wait. Cancellation leaves the value in the queue.
     ///
     /// ```compile_fail,E0499
-    /// use oer_portable_memory::WakingSpscQueue;
+    /// use oer_portable_hand_over::WakingSpscQueue;
     /// let mut queue = WakingSpscQueue::<u8, 1>::new();
     /// let (sender, mut receiver) = queue.split();
     /// let first = receiver.ready();
@@ -336,7 +395,7 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify> WakingSpscReceiver<'
     /// ```
     ///
     /// ```
-    /// use oer_portable_memory::WakingSpscQueue;
+    /// use oer_portable_hand_over::WakingSpscQueue;
     /// async fn sequential() {
     ///     let mut queue = WakingSpscQueue::<u8, 1>::new();
     ///     let (sender, mut receiver) = queue.split();

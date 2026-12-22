@@ -318,7 +318,7 @@ fn main(
     let notify = || RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let (Some(link), Some(release)) = (
         LINK.try_init(Link::new(notify)),
-        RELEASE.try_init(oer_portable_memory::Exchange::new()),
+        RELEASE.try_init(oer_portable_hand_over::exchange::Exchange::new()),
     ) else {
         fail(name!("radio-link"; 32));
     };
@@ -699,14 +699,14 @@ mod transmit;
 /// The link of the port and the session, for the image's life.
 static LINK: static_cell::StaticCell<Link<RadioNotify>> = static_cell::StaticCell::new();
 /// The application's question for the radio back.
-static RELEASE: static_cell::StaticCell<oer_portable_memory::Exchange<Release, ()>> =
+static RELEASE: static_cell::StaticCell<oer_portable_hand_over::exchange::Exchange<Release, ()>> =
     static_cell::StaticCell::new();
 
 /// What the session's task is started with.
 pub(crate) struct Session {
     parts: SessionParts,
     link: SessionLink<RadioNotify>,
-    released: oer_portable_memory::Answering<'static, Release, ()>,
+    released: oer_portable_hand_over::exchange::Answering<'static, Release, ()>,
 }
 
 /// The radio's session, the product's whole: a task of its own that never ends.

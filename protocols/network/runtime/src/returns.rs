@@ -13,7 +13,8 @@
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering, fence};
 use core::task::Context;
 
-use oer_portable_memory::{AtomicWaker, ClaimCell};
+use oer_portable_hand_over::AtomicWaker;
+use oer_portable_memory::ClaimCell;
 use oer_protocols_network_core::{Block, Pool};
 
 /// One block given home, and the `give` that left it there.

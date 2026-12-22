@@ -25,10 +25,10 @@
 use core::future::poll_fn;
 use core::task::{Context, Poll};
 
-use oer_portable_hand_over::{AffineSpscQueue, AffineSpscReceiver, AffineSpscSender};
+use crate::queue::{AffineSpscQueue, AffineSpscReceiver, AffineSpscSender};
 use oer_portable_waker::AtomicWaker;
 
-use crate::QueueNotify;
+use crate::waking::QueueNotify;
 
 /// The two places, for questions `Q` and answers `A`. The composition places
 /// it once and splits it once.
@@ -135,7 +135,7 @@ impl<'a, Q, A, N: QueueNotify, M: QueueNotify> Asking<'a, Q, A, N, M> {
     /// Asks `question`. The end is spent until the answer comes.
     ///
     /// ```compile_fail,E0382
-    /// use oer_portable_memory::Exchange;
+    /// use oer_portable_hand_over::exchange::Exchange;
     /// let mut exchange = Exchange::<u8, u8>::new();
     /// let (asking, _answering) = exchange.split();
     /// let first = asking.ask(1);
@@ -210,7 +210,7 @@ impl<'q, Q, A, N: QueueNotify, M: QueueNotify> Answering<'q, Q, A, N, M> {
     /// go before a question came has taken nothing.
     ///
     /// ```compile_fail,E0499
-    /// use oer_portable_memory::Exchange;
+    /// use oer_portable_hand_over::exchange::Exchange;
     /// async fn two_in_work() {
     ///     let mut exchange = Exchange::<u8, u8>::new();
     ///     let (_asking, mut answering) = exchange.split();
@@ -224,7 +224,7 @@ impl<'q, Q, A, N: QueueNotify, M: QueueNotify> Answering<'q, Q, A, N, M> {
     /// compile.
     ///
     /// ```compile_fail,E0451
-    /// use oer_portable_memory::Reply;
+    /// use oer_portable_hand_over::exchange::Reply;
     /// fn forged() -> Reply<'static, 'static, u8, u8> {
     ///     Reply { end: todo!() }
     /// }

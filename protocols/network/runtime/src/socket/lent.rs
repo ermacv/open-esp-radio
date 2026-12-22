@@ -13,8 +13,9 @@ use core::ops::Range;
 use core::sync::atomic::{AtomicU32, Ordering};
 use core::task::Context;
 
+use crate::boundary::{Queue, Receiver, Sender};
 use embassy_futures::select::select4;
-use oer_portable_memory::{AtomicWaker, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
+use oer_portable_hand_over::AtomicWaker;
 use oer_protocols_network_core::{Datagram, GROUPS, LentDatagram, Loan, Loans, Remote};
 use oer_protocols_network_port::{EthernetFrame, FrameLengthError};
 
@@ -127,7 +128,7 @@ pub struct LendingLanes<
     H,
 > {
     pub(crate) lanes: SocketLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
-    pub(crate) lent: WakingSpscQueue<Lent<'a, H>, RECEIVED>,
+    pub(crate) lent: Queue<Lent<'a, H>, RECEIVED>,
     pub(crate) returns: Returns,
 }
 
@@ -138,7 +139,7 @@ impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CRED
     pub const fn new() -> Self {
         Self {
             lanes: SocketLanes::new(),
-            lent: WakingSpscQueue::new(),
+            lent: Queue::empty(),
             returns: Returns::new(),
         }
     }
@@ -155,7 +156,7 @@ impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CRED
 /// The service's end of a lending socket's loans: the lane, and the loans of
 /// what it lent, at most its credit, which the lane holds.
 pub(crate) struct LentEnd<'a, B, H, const RECEIVED: usize> {
-    lent: WakingSpscSender<'a, Lent<'a, H>, RECEIVED>,
+    lent: Sender<'a, Lent<'a, H>, RECEIVED>,
     returns: &'a Returns,
     loans: [Option<Loan<B>>; RECEIVED],
 }
@@ -320,7 +321,7 @@ pub struct LendingSocket<
     H,
 > {
     socket: Socket<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
-    lent: WakingSpscReceiver<'a, Lent<'a, H>, RECEIVED>,
+    lent: Receiver<'a, Lent<'a, H>, RECEIVED>,
     /// The copies' lane goes first at the next receive: the last one took a
     /// loan.
     copy_next: bool,
