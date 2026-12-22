@@ -8,7 +8,7 @@
 //! `components/esp_hal_mspi/spi_flash_hal_common.inc:239-252` (one read:
 //! address, input length, start, completion, data).
 
-use oer_devices_spi_nor_flash_device::commands;
+use oer_ip_jedec_spi_nor_block::commands;
 use oer_portable_bounded::Index;
 use oer_portable_clock::Clock;
 use oer_portable_command_port::{INPUT_WORDS, SpiMode, Transaction};

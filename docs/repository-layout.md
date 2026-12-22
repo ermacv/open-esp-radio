@@ -63,8 +63,8 @@ protocols/ieee80211/testing/{conformance, model}/
 protocols/network/{core, port, runtime, wire}/
 protocols/network/testing/model/
 protocols/radio/{coex, port, regulatory}/
-devices/ap-octal-psram/{facts, device, model}/
-devices/spi-nor-flash/{facts, device}/
+ip/ap-memory/octal-psram/{facts, device, model}/
+ip/jedec/spi-nor/{facts, device}/
 ip/espressif/{aes, ecc, timg}/{facts, block}/
 ip/espressif/ecc/model/
 soc/espressif/esp32s31/{entry, hal, knowledge, pac}/

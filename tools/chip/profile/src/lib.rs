@@ -383,7 +383,7 @@ mod tests {
             .unwrap();
         // The device the part names: its type, not its code.
         for file in ["facts/type.toml", "facts/sources.toml", "device/src/lib.rs"] {
-            fs.put(&root.join("devices/ap-octal-psram").join(file), b"")
+            fs.put(&root.join("ip/ap-memory/octal-psram").join(file), b"")
                 .unwrap();
         }
         // A unit's facts, and not its block's code.
@@ -396,9 +396,11 @@ mod tests {
         assert!(inputs.contains(&PathBuf::from("ip/espressif/timg/facts/unit.toml")));
         assert!(!inputs.contains(&PathBuf::from("ip/espressif/timg/block/src/lib.rs")));
         assert!(inputs.contains(&PathBuf::from("soc/espressif/esp32s31/registers/chip.toml")));
-        assert!(inputs.contains(&PathBuf::from("devices/ap-octal-psram/facts/type.toml")));
-        assert!(inputs.contains(&PathBuf::from("devices/ap-octal-psram/facts/sources.toml")));
-        assert!(!inputs.contains(&PathBuf::from("devices/ap-octal-psram/device/src/lib.rs")));
+        assert!(inputs.contains(&PathBuf::from("ip/ap-memory/octal-psram/facts/type.toml")));
+        assert!(inputs.contains(&PathBuf::from(
+            "ip/ap-memory/octal-psram/facts/sources.toml"
+        )));
+        assert!(!inputs.contains(&PathBuf::from("ip/ap-memory/octal-psram/block/src/lib.rs")));
         assert!(
             !inputs
                 .iter()

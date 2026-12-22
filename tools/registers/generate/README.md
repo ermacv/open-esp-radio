@@ -49,7 +49,7 @@ crate's recipe (`oer_tools_registers_shape::device::render_into`), and
 nothing of it is committed. For a review:
 
 ```console
-cargo registers device --path devices/ap-octal-psram [--print <dir>]
+cargo registers device --path ip/ap-memory/octal-psram [--print <dir>]
 ```
 
 checks the device's type by itself, as the recipe reads it, and with

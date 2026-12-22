@@ -10,7 +10,7 @@
 use alloc::vec::Vec;
 use core::cell::Cell;
 
-use oer_devices_ap_octal_psram_model::{Command, Die, REGISTERS};
+use oer_ip_ap_memory_octal_psram_model::{Command, Die, REGISTERS};
 use oer_soc_espressif_esp32s31_ip_memspi3_model::{CommandPort, Completion};
 use oer_tools_test_journal::{Answers, Read, Write};
 

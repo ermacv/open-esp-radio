@@ -12667,13 +12667,13 @@ mod pac_authority {
 /// `device`, whatever its package is named; another part has no device role.
 #[test]
 fn a_device_is_the_device_component_of_its_unit_s_directory() {
-    assert_eq!(role("devices/ap-octal-psram/device"), Some(Role::Device));
+    assert_eq!(role("ip/ap-memory/octal-psram/block"), Some(Role::Device));
     assert_eq!(role("devices/another-die/device"), Some(Role::Device));
     assert_eq!(
-        role("devices/ap-octal-psram/model"),
+        role("ip/ap-memory/octal-psram/model"),
         Some(Role::DeviceModel)
     );
-    assert_eq!(role("devices/ap-octal-psram"), None);
+    assert_eq!(role("ip/ap-memory/octal-psram"), None);
 }
 
 /// A block that is a unit is the component `block` of its directory in

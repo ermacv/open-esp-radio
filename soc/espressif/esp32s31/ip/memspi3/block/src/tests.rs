@@ -6,7 +6,7 @@
 use core::cell::Cell;
 use std::vec::Vec;
 
-use oer_devices_ap_octal_psram_model::Command;
+use oer_ip_ap_memory_octal_psram_model::Command;
 use oer_portable_command_port::Opcode;
 use oer_portable_mmio::Block;
 use oer_soc_espressif_esp32s31_ip_memspi3_model::Completion;
