@@ -85,7 +85,7 @@ pub fn unit(tool: &Path, path: &str) -> String {
 /// which starts a binary built from a clone: while it runs, this tree
 /// cannot ask it to end.
 fn earlier_unit(installed: &str) -> bool {
-    installed.contains("oer-lab-service' --root")
+    installed.contains("oer-tools-lab-service' --root")
 }
 
 /// Run `systemctl --user` with `arguments`.
@@ -157,7 +157,7 @@ pub fn run(parent: process::Parent, _ctx: &Checkout) -> Result<()> {
             Err(_) => {}
         }
     }
-    let wrapper = home()?.join(".local/bin/oer-lab-cli");
+    let wrapper = home()?.join(".local/bin/oer-tools-lab-cli");
     if wrapper.exists() {
         fs::remove_file(&wrapper)?;
     }
@@ -188,7 +188,7 @@ mod tests {
     #[test]
     fn a_unit_of_the_earlier_install_is_told_apart() {
         assert!(earlier_unit(
-            "ExecStart='/tool/bin/oer-lab-service' --root '/tool/src'\n"
+            "ExecStart='/tool/bin/oer-tools-lab-service' --root '/tool/src'\n"
         ));
     }
 
