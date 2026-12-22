@@ -323,10 +323,10 @@ ASSERT(((ADDR(.retained.unsupported) + SIZEOF(.retained.unsupported)) <= 0x2e007
 ASSERT(((ADDR(.retained.records) + SIZEOF(.retained.records)) <= 0x2e007fe4), ".retained.records reaches the boot's stage word");
 /* `[staged.stage-two] words`, a word each (chips/family/facts/layers/family.toml) */
 ASSERT((SIZEOF(.runtime.header) == 0x30), "the stage-two header has its size");
-/* the register model: WIFI_MAC.CONTROL%s.DESCRIPTOR_ADDRESS_LOW keeps the low 20 address bits (chips/esp32s31/registers/chip.toml) */
-ASSERT(((SIZEOF(.dma.data) == 0) || (((ADDR(.dma.data) & 0xfffff) != 0) && ((ADDR(.dma.data) >> 0x14) == (((ADDR(.dma.data) + SIZEOF(.dma.data)) - 1) >> 0x14)))), ".dma.data holds an address with zero low DMA address bits");
-/* the register model: WIFI_MAC.CONTROL%s.DESCRIPTOR_ADDRESS_LOW keeps the low 20 address bits (chips/esp32s31/registers/chip.toml) */
-ASSERT(((SIZEOF(.dma.bss) == 0) || (((ADDR(.dma.bss) & 0xfffff) != 0) && ((ADDR(.dma.bss) >> 0x14) == (((ADDR(.dma.bss) + SIZEOF(.dma.bss)) - 1) >> 0x14)))), ".dma.bss holds an address with zero low DMA address bits");
+/* [[link.requirements]] `dma`: `off-origin` (chips/family/facts/layers/family.toml) */
+ASSERT(((SIZEOF(.dma.data) == 0) || (ADDR(.dma.data) > ORIGIN(SRAM))), ".dma.data begins at its region's origin");
+/* [[link.requirements]] `dma`: `off-origin` (chips/family/facts/layers/family.toml) */
+ASSERT(((SIZEOF(.dma.bss) == 0) || (ADDR(.dma.bss) > ORIGIN(SRAM))), ".dma.bss begins at its region's origin");
 /* `[placement] entry` (chips/family/facts/layers/family.toml) */
 ASSERT(((_runtime_start >= __runtime_text_start) && (_runtime_start < __runtime_text_end)), "the runtime's entry lies in its text");
 /* `[interrupts] harts`: a stack is its size (chips/esp32s31/facts/chip.toml) */

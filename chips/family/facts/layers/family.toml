@@ -356,10 +356,16 @@ access = "rx"
 absent = ["cached"]
 consumer = "hot code runs from it without a cache miss"
 
+# A pointer the radio's DMA reads keeps the low bits of an address, and zero
+# there says "none" (the S31 model's `WIFI_MAC.CONTROL%s.DESCRIPTOR_ADDRESS_LOW`).
+# The register model refuses a pointer whose memory crosses the bits it does not
+# keep (its test `pointers_require_placed_aligned_targets_and_one_address_prefix`),
+# so one address of that memory at most has zero low bits: its first.
 [[link.requirements]]
 name = "dma"
 access = "rw"
 present = ["dma"]
+off-origin = true
 consumer = "the radio's DMA reads and writes it"
 
 [[link.requirements]]

@@ -129,19 +129,11 @@ pub fn render(
         .map_err(|error| format!("{chip}: {error}"))?;
     let (layout, _) =
         oer_tools_chip_render::StagedLayout::tracked(chip).map_err(|error| error.to_string())?;
-    let dma = loaded
-        .model
-        .dma_low_bits()
-        .map(|low| oer_tools_chip_render::script::DmaLowBits {
-            bits: low.bits,
-            field: low.field,
-        });
     let scripts = oer_tools_chip_render::script::scripts(&oer_tools_chip_render::script::Chip {
         facts: &facts,
         layout: &layout,
         rows: &layout_rows,
         vectors: &vectors,
-        dma: dma.as_ref(),
         module_file,
     })
     .map_err(|error| error.to_string())?;

@@ -118,7 +118,6 @@ pub fn runtime_link(
         layout: &layout,
         rows: &rows,
         vectors: &vectors,
-        dma: None,
         module_file,
     })
     .unwrap();

@@ -31,7 +31,7 @@ use oer_tools_chip_facts::{
     RuntimeRegion, Vectors, Widths,
 };
 use oer_tools_link_script::{
-    Access, Assert, Contents, Directive, Entry, Expr, Item, Kind, Op, Place, Range, Region,
+    Access, Assert, Contents, Directive, Entry, Expr, Item, Kind, Place, Range, Region,
     Requirement, Script, Sections, Source, Statement, Symbol, check, render,
 };
 
@@ -41,24 +41,12 @@ use crate::stacks::Names;
 /// The family layer, which holds the link rows.
 const FAMILY: &str = "chips/family/facts/layers/family.toml";
 
-/// The low address bits a pointer field the DMA reads keeps: the register
-/// model's narrowest such field (`ChipModel::dma_low_bits`).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DmaLowBits {
-    pub bits: u32,
-    /// The field, as the model names it.
-    pub field: String,
-}
-
 /// What a chip's scripts are built from.
 pub struct Chip<'a> {
     pub facts: &'a Facts,
     pub layout: &'a StagedLayout,
     pub rows: &'a Layout,
     pub vectors: &'a Vectors,
-    /// The register model's DMA pointer bits, for a chip whose model names
-    /// a DMA window.
-    pub dma: Option<&'a DmaLowBits>,
     /// The module's layer, relative to the root
     /// (`chips/<id>/facts/modules/<module>.toml`).
     pub module_file: &'a str,
@@ -823,36 +811,21 @@ fn derived_asserts(chip: &Chip<'_>, image: SectionImage) -> Result<Vec<Item>> {
             ));
         }
     }
-    if let Some(dma) = chip.dma {
-        let mask = 1_u64
-            .checked_shl(dma.bits)
-            .and_then(|bit| bit.checked_sub(1))
-            .ok_or("the DMA low bits fit an address")?;
-        for row in &rows {
-            let need = chip.rows.link.requirement(&row.requires);
-            if need.is_some_and(|need| need.present.contains(&Property::Dma)) {
-                let start = Expr::addr(&row.name);
-                let last = Expr::end(&row.name).minus(number(1));
-                let bits = number(dma.bits);
-                items.push(assert(
-                    Expr::size(&row.name).eq(number(0)).or(start
-                        .clone()
-                        .op(Op::BitAnd, Expr::Number(mask))
-                        .op(Op::Ne, number(0))
-                        .and(start.op(Op::Shr, bits.clone()).eq(last.op(Op::Shr, bits)))),
-                    format!(
-                        "{} holds an address with zero low DMA address bits",
-                        row.name
-                    ),
-                    Source::new(
-                        format!(
-                            "the register model: {} keeps the low {} address bits",
-                            dma.field, dma.bits
-                        ),
-                        format!("chips/{}/registers/chip.toml", chip.facts.id),
-                    ),
-                ));
-            }
+    for row in &rows {
+        if let Some(need) = chip.rows.link.requirement(&row.requires)
+            && need.off_origin
+        {
+            let region = chip.region_name(image, row.region)?;
+            items.push(assert(
+                Expr::size(&row.name)
+                    .eq(number(0))
+                    .or(Expr::addr(&row.name).gt(Expr::origin(region))),
+                format!("{} begins at its region's origin", row.name),
+                family(format!(
+                    "[[link.requirements]] `{}`: `off-origin`",
+                    need.name
+                )),
+            ));
         }
     }
     Ok(items)
@@ -1184,7 +1157,6 @@ mod tests {
         layout: StagedLayout,
         rows: Layout,
         vectors: Vectors,
-        dma: Option<DmaLowBits>,
     }
 
     fn inputs() -> Inputs {
@@ -1196,10 +1168,6 @@ mod tests {
             layout,
             rows: oer_tools_chip_facts::sections::family().unwrap(),
             vectors,
-            dma: Some(DmaLowBits {
-                bits: 20,
-                field: "BLOCK.FIELD".into(),
-            }),
         }
     }
 
@@ -1209,7 +1177,6 @@ mod tests {
             layout: &inputs.layout,
             rows: &inputs.rows,
             vectors: &inputs.vectors,
-            dma: inputs.dma.as_ref(),
             module_file: MODULE,
         })
     }
@@ -1418,17 +1385,32 @@ mod tests {
         );
     }
 
+    /// The runtime's lines that hold a section off its region's origin.
+    fn off_origin(rows: &Layout) -> Vec<String> {
+        let mut inputs = inputs();
+        inputs.rows = rows.clone();
+        let runtime = scripts_of(&inputs).unwrap().runtime;
+        lines(&runtime)
+            .into_iter()
+            .filter(|line| line.contains("begins at its region's origin"))
+            .map(str::to_owned)
+            .collect()
+    }
+
     #[test]
-    fn the_dma_storage_keeps_the_model_s_low_bits() {
-        let runtime = scripts_of(&inputs()).unwrap().runtime;
-        for section in [".dma.data", ".dma.bss"] {
-            assert!(runtime.contains(&format!(
-                "(((ADDR({section}) & 0xfffff) != 0) && ((ADDR({section}) >> 0x14)"
-            )));
+    fn a_section_whose_consumer_reads_the_origin_as_none_begins_past_it() {
+        let mut rows = inputs().rows;
+        assert_eq!(
+            off_origin(&rows),
+            [".dma.data", ".dma.bss"].map(|section| format!(
+                "ASSERT(((SIZEOF({section}) == 0) || (ADDR({section}) > ORIGIN(SRAM))), \
+                 \"{section} begins at its region's origin\");"
+            ))
+        );
+        for need in &mut rows.link.requirements {
+            need.off_origin = false;
         }
-        let mut without = self::inputs();
-        without.dma = None;
-        assert!(!scripts_of(&without).unwrap().runtime.contains("0xfffff"));
+        assert_eq!(off_origin(&rows), Vec::<String>::new());
     }
 
     #[test]

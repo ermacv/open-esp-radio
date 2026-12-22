@@ -669,12 +669,11 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
     ] {
         assert!(rendered.contains(item), "{item}");
     }
-    // The DMA window and the low bits the links keep DMA storage off.
+    // The DMA window.
     let window = model
         .ram_regions()
         .iter()
         .find(|region| region.name == "dma-window")
         .expect("the S31 names its DMA window");
     assert_eq!((window.base, window.size), (0x2f00_0000, 0x8_0000));
-    assert_eq!(model.dma_low_bits().map(|low| low.bits), Some(20));
 }
