@@ -13,7 +13,6 @@ oer-portable-clock = { path = "../../../portable/clock" }
 embassy-futures = "0.1.2"
 oer-portable-events = { path = "../../../portable/events" }
 oer-portable-hand-over = { path = "../../../portable/hand-over" }
-oer-portable-memory = { path = "../../../portable/memory" }
 oer-portable-time = { path = "../../../portable/time" }
 oer-protocols-network-core = { path = "../core" }
 oer-protocols-network-port = { path = "../port" }
@@ -21,6 +20,7 @@ oer-protocols-network-wire = { path = "../wire" }
 
 [dev-dependencies]
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
+oer-portable-memory = { path = "../../../portable/memory" }
 oer-portable-wire = { path = "../../../portable/wire" }
 oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
 

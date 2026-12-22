@@ -16,10 +16,11 @@ use oer_protocols_network_core::{
 use oer_protocols_network_port::FramePort;
 
 use super::lanes::{
-    Answer, Asked, Call, Down, Ears, Grant, Mouth, StreamLanes, Up, down_lane, put, split, up_lane,
+    Answer, Asked, Call, Down, Ears, Grant, Mouth, StreamLanes, Up, down_lane, split, up_lane,
 };
 use super::plan::{Plan, Share, Waiting, largest};
 use super::seat::{NotOpened, Seat, Server};
+use crate::boundary::put;
 
 /// A port to listen on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -842,9 +843,10 @@ pub(crate) mod sealed {
     use oer_protocols_network_core::{Connects, NetEvent, NetworkOwner, Retired, Serves, Streams};
     use oer_protocols_network_port::FramePort;
 
-    use super::super::lanes::{Down, put};
+    use super::super::lanes::Down;
     use super::super::seat::NotOpened;
     use super::{LateSeats, SeatEnd, SeatPlace, Seated, Seats, SeatsLeft, Stands, Words, either};
+    use crate::boundary::put;
 
     /// What a turn of the service asks of its seats.
     pub trait Seating<'m, B, const SIZE: usize, X> {

@@ -84,8 +84,7 @@ fn a_station_leases_from_an_access_point_in_the_same_task() {
             let (mut access, access_wire, stop_access) = network(first, access);
             let station = Interface::dhcp(Eui48::new(STATION), 1500, 5).unwrap();
             let (mut station, station_wire, stop_station) = network(second, station);
-            let watch: &'static ConfigurationWatch = Box::leak(Box::new(ConfigurationWatch::new()));
-            station.watch(watch).unwrap();
+            let watch = station.watch(Box::leak(Box::new(ConfigurationWatch::new())));
             let clock = VirtualClock::new();
             let networks =
                 async { join(access.run(&clock, &mut ()), station.run(&clock, &mut ())).await };
@@ -94,10 +93,7 @@ fn a_station_leases_from_an_access_point_in_the_same_task() {
                 loop {
                     carry(&access_wire, &mut from_access, &station_wire);
                     carry(&station_wire, &mut from_station, &access_wire);
-                    let lease = watch
-                        .read()
-                        .ok()
-                        .and_then(|seen| seen.configuration?.lease());
+                    let lease = watch.read().and_then(|seen| seen.lease());
                     if let Some(lease) = lease {
                         stop_access.try_send(()).ok().unwrap();
                         stop_station.try_send(()).ok().unwrap();

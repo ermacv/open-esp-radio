@@ -10,11 +10,9 @@
 //! then; the core holds a place and no block.
 
 use core::future::poll_fn;
-use core::sync::atomic::{AtomicBool, Ordering};
-use core::task::{Context, Poll};
+use core::task::Context;
 
 use oer_portable_events::{EventSink, report};
-use oer_portable_hand_over::AtomicWaker;
 use oer_portable_time::Instant;
 use oer_protocols_network_core::{
     Count, Declined, Ends, NetworkOwner, OpenRefused, Outcome, Payload, Remote, RetiredResults,
@@ -22,6 +20,7 @@ use oer_protocols_network_core::{
 };
 use oer_protocols_network_port::FramePort;
 
+use crate::boundary::Bell;
 use crate::observation::{LocalEvent, ServiceEvent};
 use crate::service::TURN_FRAMES;
 
@@ -148,38 +147,26 @@ pub struct Work<T> {
 /// The end flag of a producer's service, in storage the image lends: set
 /// once the service will call its producer no more, by its retirement or its
 /// drop.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct LocalEnd {
-    ended: AtomicBool,
-    waker: AtomicWaker,
+    ended: Bell,
 }
 
 impl LocalEnd {
     #[must_use]
     pub const fn new() -> Self {
-        Self {
-            ended: AtomicBool::new(false),
-            waker: AtomicWaker::new(),
-        }
+        Self { ended: Bell::new() }
     }
 
     /// Whether the service ended: every outcome it knew came first.
     pub fn is_ended(&self) -> bool {
-        self.ended.load(Ordering::Acquire)
+        self.ended.count() != 0
     }
 
     /// Wait until the service ended. The flag has one waiter's cell: one
     /// task waits here at a time.
     pub async fn ended(&self) {
-        poll_fn(|cx| {
-            self.waker.register(cx.waker());
-            if self.is_ended() {
-                Poll::Ready(())
-            } else {
-                Poll::Pending
-            }
-        })
-        .await;
+        poll_fn(|cx| self.ended.poll(cx)).await;
     }
 }
 
@@ -189,8 +176,7 @@ struct Ending<'a>(&'a LocalEnd);
 
 impl Drop for Ending<'_> {
     fn drop(&mut self) {
-        self.0.ended.store(true, Ordering::Release);
-        self.0.waker.wake();
+        self.0.ended.ring();
     }
 }
 

@@ -405,17 +405,21 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
     /// }
     /// ```
     pub async fn ready(&mut self) {
+        poll_fn(|cx| self.poll_ready(cx)).await;
+    }
+
+    /// Whether a value is there; if none is, `cx` hears the next. For an end that
+    /// several parts of one context share: the last to ask is the one that is
+    /// told. [`Self::ready`] keeps that to one by its borrow.
+    pub fn poll_ready(&self, cx: &mut Context<'_>) -> Poll<()> {
         // Register before testing the queue: a publication before registration
         // is found by the load; a later one wakes this registration.
-        poll_fn(|cx| {
-            self.consumer.register(cx);
-            if self.receiver.is_empty() {
-                Poll::Pending
-            } else {
-                Poll::Ready(())
-            }
-        })
-        .await;
+        self.consumer.register(cx);
+        if self.receiver.is_empty() {
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
     }
 }
 

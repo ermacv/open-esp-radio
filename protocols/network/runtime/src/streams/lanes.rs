@@ -15,7 +15,7 @@
 
 use core::cell::Cell;
 
-use crate::boundary::{Queue, Receiver, Sender};
+use crate::boundary::{Queue, Receiver, Sender, put};
 use oer_protocols_network_core::{Block, ConnectionOptions, Delivery, End, ReceivedText, Remote};
 
 use super::seat::{NotOpened, Seat};
@@ -102,14 +102,6 @@ pub(super) enum Answer {
         delivery: Delivery,
     },
     Over,
-}
-
-/// Put `value` in the slot it has: see the module.
-pub(super) fn put<T, const DEPTH: usize>(lane: &Sender<'_, T, DEPTH>, value: T) {
-    // Not refused: the depths are checked, and each value counted.
-    if let Err(refused) = lane.try_send(value) {
-        drop(refused);
-    }
 }
 
 /// What the writer and its rooms say.

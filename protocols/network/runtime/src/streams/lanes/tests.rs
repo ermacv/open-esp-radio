@@ -10,7 +10,8 @@ use oer_protocols_network_core::{
 };
 
 use super::super::seat::Seat;
-use super::{Ears, Grant, Life, Mouth, StreamLanes, Unread, Up, down_lane, put, split, up_lane};
+use super::{Ears, Grant, Life, Mouth, StreamLanes, Unread, Up, down_lane, split, up_lane};
+use crate::boundary::put;
 
 const SIZE: usize = 16;
 const UP: usize = up_lane(2);

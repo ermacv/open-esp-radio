@@ -2,15 +2,14 @@
 
 mod lent;
 
+use core::cell::Cell;
 use core::future::poll_fn;
 use core::mem::MaybeUninit;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use core::task::Poll;
 
-use crate::boundary::{Queue, Receiver, Sender};
+use crate::boundary::{Bell, Queue, Receiver, Sender, put};
 use embassy_futures::select::{select, select3};
-use oer_portable_hand_over::AtomicWaker;
-use oer_protocols_network_core::{Block, Datagram, Eviction, Outcome, Pool, Remote, SendRefusal};
+use oer_protocols_network_core::{Block, Datagram, Outcome, Pool, Remote, SendRefusal};
 
 pub(crate) use lent::{LateLoans, LentEnd, lending_lanes};
 pub use lent::{LendingLanes, LendingSocket, Lent, Received};
@@ -121,134 +120,112 @@ pub enum Sent {
     Ended(Outcome),
 }
 
-/// Every [`Sent`], at the word [`word_of`] gives it, less [`FIRST_RESULT`].
-const RESULTS: [Sent; 16] = [
-    Sent::Refused(SendRefusal::Stale),
-    Sent::Refused(SendRefusal::NoPlace),
-    Sent::Refused(SendRefusal::TooLong),
-    Sent::Refused(SendRefusal::NoRoute),
-    Sent::Refused(SendRefusal::NeighborsFull),
-    Sent::Ended(Outcome::Accepted),
-    Sent::Ended(Outcome::Unreachable),
-    Sent::Ended(Outcome::Closed),
-    Sent::Ended(Outcome::SocketClosed),
-    Sent::Ended(Outcome::Unknown),
-    Sent::Ended(Outcome::Retired),
-    Sent::Ended(Outcome::Evicted(Eviction::MemoryPressure)),
-    Sent::Ended(Outcome::Rejected),
-    Sent::Ended(Outcome::Declined),
-    Sent::Refused(SendRefusal::NoAddress),
-    Sent::Ended(Outcome::Readdressed),
-];
-
-/// A place's command runs, and its observer may wait.
-const WAITING: u32 = 0;
-/// A place's observer has gone.
-const GONE: u32 = 1;
-/// The first word holding a result.
-const FIRST_RESULT: u32 = 2;
-
-/// The word of `sent`: exhaustive, so a new outcome does not compile unnamed.
-const fn word_of(sent: Sent) -> u32 {
-    match sent {
-        Sent::Refused(SendRefusal::Stale) => 2,
-        Sent::Refused(SendRefusal::NoPlace) => 3,
-        Sent::Refused(SendRefusal::TooLong) => 4,
-        Sent::Refused(SendRefusal::NoRoute) => 5,
-        Sent::Refused(SendRefusal::NeighborsFull) => 6,
-        Sent::Ended(Outcome::Accepted) => 7,
-        Sent::Ended(Outcome::Unreachable) => 8,
-        Sent::Ended(Outcome::Closed) => 9,
-        Sent::Ended(Outcome::SocketClosed) => 10,
-        Sent::Ended(Outcome::Unknown) => 11,
-        Sent::Ended(Outcome::Retired) => 12,
-        Sent::Ended(Outcome::Evicted(Eviction::MemoryPressure)) => 13,
-        Sent::Ended(Outcome::Rejected) => 14,
-        // A channel's command never ends so: only a producer's work does.
-        Sent::Ended(Outcome::Declined) => 15,
-        Sent::Refused(SendRefusal::NoAddress) => 16,
-        Sent::Ended(Outcome::Readdressed) => 17,
-    }
+/// Whose a credit is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Held {
+    /// The next command's.
+    Free,
+    /// A command's, whose result an observer has the right to.
+    Observed,
+    /// A command's that still runs, and nobody hears of its result.
+    GivenUp,
 }
 
-/// A credit's own place for its one result.
-pub(crate) struct Place {
-    word: AtomicU32,
-    waker: AtomicWaker,
+/// One credit: its command's result on its way, from the service to the
+/// observer.
+pub(crate) struct Credit<'a> {
+    tells: Sender<'a, Sent, 1>,
+    hears: Receiver<'a, Sent, 1>,
+    held: Cell<Held>,
 }
 
-impl Place {
-    const fn new() -> Self {
+/// A socket's credits, each a tag for a command: the one place that knows whose
+/// they are. The socket, its observers and the service ask it, all tasks of one
+/// executor.
+pub(crate) struct Credits<'a, const CREDITS: usize> {
+    credits: [Credit<'a>; CREDITS],
+    bells: Bells,
+}
+
+/// What a socket and its observers are told of beside results.
+struct Bells {
+    /// A credit is free.
+    freed: Bell,
+    /// The service ended, after every result and answer it had.
+    ended: Bell,
+}
+
+impl<'a, const CREDITS: usize> Credits<'a, CREDITS> {
+    fn new(results: &'a mut [Queue<Sent, 1>; CREDITS]) -> Self {
         Self {
-            word: AtomicU32::new(WAITING),
-            waker: AtomicWaker::new(),
+            credits: results.each_mut().map(|result| {
+                let (tells, hears) = result.split();
+                Credit {
+                    tells,
+                    hears,
+                    held: Cell::new(Held::Free),
+                }
+            }),
+            bells: Bells {
+                freed: Bell::new(),
+                ended: Bell::new(),
+            },
         }
     }
 
-    /// The command ended: its observer hears, or, gone, its credit frees.
-    pub(crate) fn end(&self, sent: Sent, credits: &Credits, tag: u8) {
-        if self.word.swap(word_of(sent), Ordering::AcqRel) == GONE {
-            credits.give(tag);
-        } else {
-            self.waker.wake();
-        }
-    }
-
-    pub(crate) fn wake(&self) {
-        self.waker.wake();
-    }
-}
-
-/// What a socket and its observers share with the service.
-pub(crate) struct Credits {
-    /// Tags free for a command.
-    free: AtomicU32,
-    /// The waiter for a free tag.
-    waker: AtomicWaker,
-    /// The service stopped, after writing every result it knows.
-    stopped: AtomicBool,
-}
-
-impl Credits {
     /// Whether a tag is free for a command.
     pub(crate) fn any_free(&self) -> bool {
-        self.free.load(Ordering::Acquire) != 0
+        self.free().is_some()
     }
 
-    /// Free `tag`, and tell who waits for one.
-    fn give(&self, tag: u8) {
-        self.free.fetch_or(tag_bit(tag), Ordering::AcqRel);
-        self.waker.wake();
+    /// The first free tag, and its credit.
+    fn free(&self) -> Option<(u8, &Credit<'a>)> {
+        (0..)
+            .zip(&self.credits)
+            .find(|(_, credit)| credit.held.get() == Held::Free)
     }
 
-    /// Wait until the service has ended.
-    async fn stopped(&self) {
-        poll_fn(|cx| {
-            self.waker.register(cx.waker());
-            if self.stopped.load(Ordering::Acquire) {
-                Poll::Ready(())
-            } else {
-                Poll::Pending
+    /// The command of `tag` ended with `sent`: its observer hears, or, gone, its
+    /// credit is free.
+    pub(crate) fn tell(&self, tag: u8, sent: Sent) {
+        let Some(credit) = self.credits.get(usize::from(tag)) else {
+            return;
+        };
+        match credit.held.get() {
+            Held::GivenUp => {
+                credit.held.set(Held::Free);
+                self.bells.freed.ring();
             }
-        })
-        .await;
+            // Its place is free: the credit is one command's until this is read.
+            Held::Observed | Held::Free => put(&credit.tells, sent),
+        }
+    }
+
+    /// Whether the service ended.
+    fn is_ended(&self) -> bool {
+        self.bells.ended.count() != 0
+    }
+
+    /// Wait until it has.
+    async fn ended(&self) {
+        poll_fn(|cx| self.bells.ended.poll(cx)).await;
     }
 }
 
 /// Says the service ended, however it does: at its end, dropped before it
-/// ran, or with its task cancelled. Everything the service wrote comes first.
-pub(crate) struct Ending<'a, const CREDITS: usize> {
-    credits: &'a Credits,
-    places: &'a [Place; CREDITS],
-}
+/// ran, or with its task cancelled. Everything the service told comes first,
+/// and a command it never saw ends by this.
+pub(crate) struct Ending<'a, const CREDITS: usize>(&'a Credits<'a, CREDITS>);
 
 impl<const CREDITS: usize> Drop for Ending<'_, CREDITS> {
     fn drop(&mut self) {
-        self.credits.stopped.store(true, Ordering::Release);
-        self.credits.waker.wake();
-        for place in self.places {
-            place.wake();
+        for credit in &self.0.credits {
+            // One that has its result keeps it.
+            if credit.hears.is_empty() {
+                put(&credit.tells, Sent::Ended(Outcome::Retired));
+            }
         }
+        self.0.bells.ended.ring();
     }
 }
 
@@ -287,8 +264,9 @@ pub struct SocketLanes<
     datagrams: Queue<Datagram<'m, B, SIZE>, RECEIVED>,
     /// A dropped socket's last message, used once.
     abandon: Queue<Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>, 1>,
-    credits: Credits,
-    places: [Place; CREDITS],
+    results: [Queue<Sent, 1>; CREDITS],
+    /// Made when the lanes are split.
+    credits: Option<Credits<'a, CREDITS>>,
 }
 
 impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize>
@@ -305,12 +283,8 @@ impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CRED
             answers: Queue::empty(),
             datagrams: Queue::empty(),
             abandon: Queue::empty(),
-            credits: Credits {
-                free: AtomicU32::new(tag_mask(const { CREDITS as u8 })),
-                waker: AtomicWaker::new(),
-                stopped: AtomicBool::new(false),
-            },
-            places: [const { Place::new() }; CREDITS],
+            results: [const { Queue::empty() }; CREDITS],
+            credits: None,
         }
     }
 }
@@ -343,8 +317,8 @@ pub(crate) fn lanes<
     storage: &'a mut SocketLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
 ) -> Lanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS> {
     const {
-        if CREDITS == 0 || CREDITS > 32 {
-            panic!("a socket's tags are the bits of one word");
+        if CREDITS == 0 || CREDITS > 256 {
+            panic!("a socket has a credit, and its tag is one octet");
         }
     };
     let SocketLanes {
@@ -352,14 +326,14 @@ pub(crate) fn lanes<
         answers,
         datagrams,
         abandon,
+        results,
         credits,
-        places,
     } = storage;
     let (request_sender, request_receiver) = requests.split();
     let (answer_sender, answer_receiver) = answers.split();
     let (datagram_sender, datagram_receiver) = datagrams.split();
     let (abandon_sender, abandon_receiver) = abandon.split();
-    let (credits, places) = (&*credits, &*places);
+    let credits = &*credits.insert(Credits::new(results));
     (
         Socket {
             requests: request_sender,
@@ -371,7 +345,6 @@ pub(crate) fn lanes<
             }),
             abandon: abandon_sender,
             credits,
-            places,
             reserving: 0,
             ahead: Batch::clamped(1),
             life: Life::Open,
@@ -382,25 +355,9 @@ pub(crate) fn lanes<
             datagrams: datagram_sender,
             abandon: abandon_receiver,
             credits,
-            places,
-            ending: Ending { credits, places },
+            ending: Ending(credits),
         },
     )
-}
-
-/// The first `count` tags, of at most 32.
-const fn tag_mask(count: u8) -> u32 {
-    match 1_u32.checked_shl(count as u32) {
-        Some(bit) => bit.wrapping_sub(1),
-        None => u32::MAX,
-    }
-}
-
-const fn tag_bit(tag: u8) -> u32 {
-    match 1_u32.checked_shl(tag as u32) {
-        Some(bit) => bit,
-        None => 0,
-    }
 }
 
 /// The service's end of one socket's lanes.
@@ -417,8 +374,7 @@ pub(crate) struct ServiceEnd<
     pub(crate) answers: Sender<'a, Answer<'a, 'm, B, SIZE, DEPTH>, ANSWERS>,
     pub(crate) datagrams: Sender<'a, Datagram<'m, B, SIZE>, RECEIVED>,
     pub(crate) abandon: Receiver<'a, Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>, 1>,
-    pub(crate) credits: &'a Credits,
-    pub(crate) places: &'a [Place; CREDITS],
+    pub(crate) credits: &'a Credits<'a, CREDITS>,
     pub(crate) ending: Ending<'a, CREDITS>,
 }
 
@@ -428,37 +384,15 @@ pub(crate) struct ServiceEnd<
 /// and its credit frees then.
 #[must_use = "dropping an observer gives up the datagram's result"]
 pub struct Observer<'a> {
-    place: &'a Place,
-    credits: &'a Credits,
-    tag: u8,
+    credit: &'a Credit<'a>,
+    bells: &'a Bells,
 }
 
 impl Observer<'_> {
-    fn read(&self) -> Option<Sent> {
-        // In this order: the service writes every result before it stops.
-        let stopped = self.credits.stopped.load(Ordering::Acquire);
-        match self.place.word.load(Ordering::Acquire) {
-            // The service stopped without seeing this command.
-            WAITING => stopped.then_some(Sent::Ended(Outcome::Retired)),
-            word => RESULTS
-                .get(word.wrapping_sub(FIRST_RESULT) as usize)
-                .copied()
-                .or(Some(Sent::Ended(Outcome::Unknown))),
-        }
-    }
-
     /// Wait until [`Self::take`] has the result. A wait may be cancelled and
     /// begun again.
     pub async fn finished(&mut self) {
-        poll_fn(|cx| {
-            self.place.waker.register(cx.waker());
-            if self.read().is_some() {
-                Poll::Ready(())
-            } else {
-                Poll::Pending
-            }
-        })
-        .await;
+        poll_fn(|cx| self.credit.hears.poll_ready(cx)).await;
     }
 
     /// The result.
@@ -466,20 +400,35 @@ impl Observer<'_> {
     /// # Errors
     /// The command still runs: the observer comes back.
     pub fn take(self) -> Result<Sent, Self> {
-        self.read().ok_or(self)
+        match self.credit.hears.try_receive() {
+            Some(sent) => {
+                self.frees();
+                Ok(sent)
+            }
+            None => Err(self),
+        }
+    }
+
+    fn frees(&self) {
+        self.credit.held.set(Held::Free);
+        self.bells.freed.ring();
     }
 }
 
 impl core::fmt::Debug for Observer<'_> {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        formatter.debug_tuple("Observer").field(&self.tag).finish()
+        formatter.write_str("Observer")
     }
 }
 
 impl Drop for Observer<'_> {
     fn drop(&mut self) {
-        if self.place.word.swap(GONE, Ordering::AcqRel) != WAITING {
-            self.credits.give(self.tag);
+        // One whose result was taken has nothing left to give.
+        if self.credit.held.get() == Held::Observed {
+            match self.credit.hears.try_receive() {
+                Some(_) => self.frees(),
+                None => self.credit.held.set(Held::GivenUp),
+            }
         }
     }
 }
@@ -605,8 +554,7 @@ pub struct Socket<
     /// `None` only inside `drop`.
     inbound: Option<Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>>,
     abandon: Sender<'a, Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>, 1>,
-    credits: &'a Credits,
-    places: &'a [Place; CREDITS],
+    credits: &'a Credits<'a, CREDITS>,
     /// Reservations asked and not answered.
     reserving: usize,
     /// The blocks to hold or have asked for ([`Socket::reserve_ahead`]).
@@ -651,7 +599,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
             }
         }
         // After the lane: a service's last answer comes before this word.
-        if self.credits.stopped.load(Ordering::Acquire) {
+        if self.credits.is_ended() {
             self.life = Life::Closed;
         }
     }
@@ -659,7 +607,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
     /// Wait for the service's next word, or its end.
     async fn answered(&mut self) {
         if let Some(inbound) = &mut self.inbound {
-            let _either = select(inbound.answers.ready(), self.credits.stopped()).await;
+            let _either = select(inbound.answers.ready(), self.credits.ended()).await;
         }
     }
 
@@ -705,10 +653,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
     /// for the next request. A look-ahead of one block asks when it finds
     /// none, as before. A closed socket asks for nothing.
     fn refill(&mut self) {
-        if self.ahead.blocks() == 1
-            || self.life != Life::Open
-            || self.credits.stopped.load(Ordering::Acquire)
-        {
+        if self.ahead.blocks() == 1 || self.life != Life::Open || self.credits.is_ended() {
             return;
         }
         self.ask(self.ready(), self.ahead.half());
@@ -757,7 +702,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
             let Some(inbound) = &mut self.inbound else {
                 return Err(SocketClosed);
             };
-            if self.credits.stopped.load(Ordering::Acquire) {
+            if self.credits.is_ended() {
                 return Err(SocketClosed);
             }
             if self.requests.free_capacity() != 0 {
@@ -766,7 +711,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
             let _any = select3(
                 self.requests.ready(),
                 inbound.answers.ready(),
-                self.credits.stopped(),
+                self.credits.ended(),
             )
             .await;
         }
@@ -784,17 +729,20 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
             return Err(SocketClosed);
         }
         let credits = self.credits;
-        poll_fn(|cx| {
-            credits.waker.register(cx.waker());
-            let open = credits.free.load(Ordering::Acquire) != 0;
-            if open || credits.stopped.load(Ordering::Acquire) {
-                Poll::Ready(())
-            } else {
-                Poll::Pending
-            }
-        })
-        .await;
-        if credits.stopped.load(Ordering::Acquire) {
+        while !credits.any_free() && !credits.is_ended() {
+            // What rang before is seen above.
+            credits.bells.freed.take();
+            poll_fn(|cx| {
+                let freed = credits.bells.freed.poll(cx).is_ready();
+                if freed | credits.bells.ended.poll(cx).is_ready() {
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                }
+            })
+            .await;
+        }
+        if credits.is_ended() {
             return Err(SocketClosed);
         }
         self.room().await
@@ -833,7 +781,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
         if held.is_some() {
             return Ok(held);
         }
-        if self.life != Life::Open || self.credits.stopped.load(Ordering::Acquire) {
+        if self.life != Life::Open || self.credits.is_ended() {
             return Err(SocketClosed);
         }
         self.ask_ahead();
@@ -854,29 +802,25 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
         block: Block<'m, B, SIZE>,
     ) -> Result<Observer<'a>, Refused<'m, B, SIZE>> {
         self.take_answers();
-        if self.life != Life::Open || self.credits.stopped.load(Ordering::Acquire) {
+        if self.life != Life::Open || self.credits.is_ended() {
             return Err(Refused {
                 reason: Refusal::Closed,
                 block,
             });
         }
-        let free = self.credits.free.load(Ordering::Acquire);
-        let tag = u8::try_from(free.trailing_zeros()).unwrap_or(u8::MAX);
-        let place = self.places.get(usize::from(tag));
-        let permit = self.requests.try_reserve();
-        let (Some(place), Some(permit)) = (place, permit) else {
+        let credits = self.credits;
+        let (Some((tag, credit)), Some(permit)) = (credits.free(), self.requests.try_reserve())
+        else {
             return Err(Refused {
                 reason: Refusal::Busy,
                 block,
             });
         };
-        place.word.store(WAITING, Ordering::Release);
-        self.credits.free.fetch_and(!tag_bit(tag), Ordering::AcqRel);
+        credit.held.set(Held::Observed);
         permit.send(Request::Send { tag, remote, block });
         Ok(Observer {
-            place,
-            credits: self.credits,
-            tag,
+            credit,
+            bells: &credits.bells,
         })
     }
 
@@ -900,7 +844,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
             let _any = select3(
                 inbound.datagrams.ready(),
                 inbound.answers.ready(),
-                self.credits.stopped(),
+                self.credits.ended(),
             )
             .await;
         }
@@ -918,7 +862,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
     /// [`Refused`].
     pub fn release(&mut self, block: Block<'m, B, SIZE>) -> Result<(), Refused<'m, B, SIZE>> {
         self.take_answers();
-        if self.credits.stopped.load(Ordering::Acquire) {
+        if self.credits.is_ended() {
             return Err(Refused {
                 reason: Refusal::Closed,
                 block,
@@ -985,7 +929,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
 
 #[cfg(test)]
 mod tests {
-    use super::{Batch, FIRST_RESULT, RESERVE_AHEAD, RESULTS, word_of};
+    use super::{Batch, RESERVE_AHEAD};
 
     #[test]
     fn a_batch_asks_for_one_to_the_look_ahead() {
@@ -1000,12 +944,5 @@ mod tests {
         assert_eq!(ahead.half(), RESERVE_AHEAD / 2);
         assert_eq!(Batch::clamped(1).half(), 1);
         assert_eq!(Batch::clamped(5).half(), 3);
-    }
-
-    #[test]
-    fn every_result_has_its_own_word() {
-        for (word, sent) in (FIRST_RESULT..).zip(RESULTS) {
-            assert_eq!(word_of(sent), word);
-        }
     }
 }

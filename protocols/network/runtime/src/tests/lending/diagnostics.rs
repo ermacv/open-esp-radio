@@ -2,6 +2,8 @@
 //! counts the loans out, and return servicing counts its batches and the
 //! credits it restored, in a turn or in a pass of the wait.
 
+use std::cell::RefCell;
+
 use super::super::probe::Probe;
 use super::*;
 use crate::{Stage, Ticks};
@@ -67,6 +69,43 @@ fn a_refusal_for_credit_counts_the_loans_then_out() {
             total.no_credit_unreturned, 0,
             "the held buffer had not come back"
         );
+    });
+}
+
+/// Lets go of the datagram it keeps when the core tells it of a drop.
+struct Keeper<'a, T>(&'a RefCell<Option<T>>);
+
+impl<T> EventSink<NetEvent> for Keeper<'_, T> {
+    fn event(&mut self, _: NetEvent) {
+        drop(self.0.borrow_mut().take());
+    }
+}
+
+impl<T> EventSink<ServiceEvent> for Keeper<'_, T> {
+    fn event(&mut self, _: ServiceEvent) {}
+}
+
+/// The service and the application run on one executor, so a buffer comes
+/// back in the midst of a turn only from what the turn calls: here its sink.
+#[test]
+fn a_buffer_back_within_the_turn_is_counted_with_the_refusal() {
+    with_local_network(|right| {
+        let probe = Probe::on();
+        let kept = RefCell::new(None);
+        let (mut service, _copying, mut lending, wire, stop) =
+            lending_diagnosed::<_, _>(right, 4, 1, probe.clone());
+        let clock = Box::leak(Box::new(VirtualClock::new()));
+        let drive = async {
+            arrive(&wire, LENDING, b"first");
+            let first = lending.receive().await.unwrap();
+            kept.replace(Some(first));
+            arrive(&wire, LENDING, b"no credit");
+            settle().await;
+            stop.try_send(()).ok().unwrap();
+        };
+        run_tasks(clock, service.run(clock, &mut Keeper(&kept)), drive);
+        let total = probe.total();
+        assert_eq!((total.no_credit, total.no_credit_unreturned), (1, 1));
     });
 }
 

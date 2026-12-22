@@ -74,11 +74,6 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         ("portable/sync/src/lib.rs", 5),
         ("portable/waker/src/lib.rs", 7),
         ("portable/waker/src/model.rs", 3),
-        ("protocols/network/runtime/src/local.rs", 3),
-        ("protocols/network/runtime/src/returns.rs", 3),
-        ("protocols/network/runtime/src/socket.rs", 5),
-        ("protocols/network/runtime/src/socket/lent.rs", 3),
-        ("protocols/network/runtime/src/watch.rs", 3),
     ]
     .into_iter()
     .map(|(path, count)| (String::from(path), count))

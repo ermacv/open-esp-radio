@@ -28,8 +28,13 @@ is written once.
 | `Cell<usize>` | two tasks of one executor | never | the queue before its split, for `T: Send`; an end never |
 
 `one_executor` names the second kind, with its waker in a cell too. An end that would
-leave its executor does not build, and nothing there is atomic. The place lies in a
-static as any other: a claim of it needs `Send` alone.
+leave its executor does not build, and nothing there is atomic. A queue of plain values
+is `Send` before its split and lies in a static as any other. A place that holds ends of
+other queues is not: it is made where it stays, in a `ZeroedStatic<MaybeUninit<_>>` or in
+the frame of the task that has it.
+
+Beside the queue it has two forms of cells. `Bell` counts how often something happened,
+for one task that waits. `Latest` is the last value one side said, for one that reads it.
 
 ## The four forms
 
