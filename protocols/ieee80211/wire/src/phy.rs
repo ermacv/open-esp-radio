@@ -612,14 +612,16 @@ pub const HT_MIXED_MAX_TXTIME: Duration = const {
     Duration::from_micros(20 + 4 * symbols)
 };
 
-/// The longest TXTIME of an HE SU PPDU less its signal extension: the
-/// L-SIG's 12-bit LENGTH at 6 Mb/s, which is 3 octets for each 4 us after
-/// the first 20, less 3 and less the 2 that tell the format apart (IEEE Std
-/// 802.11ax-2021, 27.3.11.5, Equation (27-11)). See [`PhyRate::max_txtime`].
-pub const HE_SU_MAX_TXTIME: Duration = const {
-    let most = 4_095_u64 + 3 + 2;
-    Duration::from_micros(20 + 4 * (most / 3))
-};
+/// The longest PPDU of the HE PHY, aPPDUMaxTime: 5.484 ms (IEEE Std
+/// 802.11ax-2021, Table 27-53, as the page "Packet Size and Duration
+/// Dependencies" of MathWorks' WLAN Toolbox R2023b quotes it: a secondary
+/// source).
+/// See [`PhyRate::max_txtime`].
+///
+/// It is what the L-SIG's 12-bit LENGTH carries of an HE SU PPDU: 3 octets
+/// for each 4 us after the first 20, less 3 and less the 2 that tell the
+/// format apart, by the equation as patents quote it.
+pub const HE_SU_MAX_TXTIME: Duration = Duration::from_micros(5_484);
 
 /// A span of a PPDU's time on air counted in nanoseconds, finer than the
 /// microseconds of [`Duration`]: a guard interval, or how far into a PPDU an
@@ -676,9 +678,7 @@ impl PhyRate {
     /// [`Self::max_ppdu_duration`], which includes the 6 us signal
     /// extension, the limit errs short by that extension.
     ///
-    /// An HE SU PPDU's L-SIG LENGTH bounds it alike, at
-    /// 20 + 4 * floor((4095 + 3 + 2) / 3) = 5484 us (IEEE Std
-    /// 802.11ax-2021, 27.3.11.5, Equation (27-11)).
+    /// An HE SU PPDU lasts at most as long, [`HE_SU_MAX_TXTIME`].
     pub const fn max_txtime(self) -> Option<Duration> {
         match self {
             Self::Ht(_) => Some(HT_MIXED_MAX_TXTIME),
