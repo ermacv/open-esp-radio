@@ -2,7 +2,7 @@
 
 use crate::AkmKeys;
 use hmac::{Hmac, Mac};
-use oer_portable_crypto::Aes128Key;
+use oer_portable_crypto_engine::Aes128Key;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use sha1::Sha1;
@@ -13,7 +13,7 @@ use crate::Akm;
 mod pbkdf2;
 pub use pbkdf2::PmkDerivation;
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The binding's length of the association security IEs: a 64-bit
     /// big-endian count of octets, as this crate's binding defines it.
     struct BindingLength[8] (big) {

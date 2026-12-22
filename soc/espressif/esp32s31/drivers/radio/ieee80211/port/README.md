@@ -8,7 +8,7 @@ ring, its transmit device (`transmit`) and the MAC's run (`run`).
   - It is started with the published ring in its place, its walker enabled
     by the port's start.
   - Each entry answers the port's question of the ring's state, if one is
-    out, and serves the ring once through `oer-portable-receive-keeper`'s
+    out, and serves the ring once through `oer-soc-espressif-family-drivers-receive-keeper`'s
     three queues: units down, spares and long places up.
   - It raises the port's task for what went down and for an answer.
   - An anomaly of the walk raises one indication with no payload and ends
@@ -62,7 +62,7 @@ ring, its transmit device (`transmit`) and the MAC's run (`run`).
   carried in its PPDU, as the port contract's evidence, and none for a format no
   run showed.
 - **The ring's state** is the keeper's to read: the port asks with its one
-  permit (`oer_portable_hand_over::Question`) and takes the one answer, which
+  permit (`oer_portable_memory_hand_over::Question`) and takes the one answer, which
   gives the permit back.
 
 The crate names no executor and no hart. It is written over the

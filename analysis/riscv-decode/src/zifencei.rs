@@ -1,7 +1,7 @@
 //! Zifencei: `fence.i`.
 use crate::Extension;
 use crate::{Extensions, Instruction};
-use oer_portable_bounded::bits::U8;
+use oer_portable_values_bounded::bits::U8;
 
 /// `fence.i`, if `word` encodes it.
 ///

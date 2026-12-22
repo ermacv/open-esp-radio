@@ -10,7 +10,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .ok_or("the device's crate lies in its unit's directory")?;
-    for file in oer_tools_registers_shape::device::render_into(directory, &out)? {
+    for file in oer_build_registers_shape::device::render_into(directory, &out)? {
         println!("cargo:rerun-if-changed={}", file.display());
     }
     Ok(())

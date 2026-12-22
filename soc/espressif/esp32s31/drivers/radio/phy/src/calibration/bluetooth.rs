@@ -107,7 +107,7 @@ pub fn calculate_bluetooth_tx_gain(
     };
     let mut generator = begin_bluetooth_tx_gain(parameters);
     // The sixteen entries in order, each written into its three images.
-    for entry in oer_portable_bounded::Index::<16>::every() {
+    for entry in oer_portable_values_bounded::Index::<16>::every() {
         let (value, gain) = next_bluetooth_tx_gain(&mut generator, entry);
         *entry.slot(&mut image.output_72) = value.gain_72;
         *entry.slot(&mut image.output_64) = gain;
@@ -133,7 +133,7 @@ pub(crate) const fn begin_bluetooth_tx_gain(
 #[inline(always)]
 pub(crate) fn next_bluetooth_tx_gain(
     generator: &mut crate::tx::gain::Generator,
-    entry: oer_portable_bounded::Index<16>,
+    entry: oer_portable_values_bounded::Index<16>,
 ) -> (crate::tx::gain::Value, PhyBluetoothBasebandGain) {
     // The ROM's 16-bit arithmetic: an entry below sixteen, no wrap.
     let driver = i16::from(entry.to_u8()).wrapping_mul(12).wrapping_sub(96);

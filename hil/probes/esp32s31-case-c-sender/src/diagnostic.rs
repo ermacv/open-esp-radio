@@ -2,7 +2,7 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 use oer_soc_espressif_family_platform_runtime::{self as runtime, trap::TrapFrame};
 
-use oer_portable_diagnostics::fault::{Class, Domain, Record};
+use oer_portable_records_diagnostics::fault::{Class, Domain, Record};
 use runtime::retained_fault::{self, Claim};
 runtime::retained_static! { static FAULT: Record; }
 runtime::placed_static! {
@@ -46,12 +46,12 @@ fn record(claim: &Claim<'_>, kind: u32, cause: u32, pc: u32, mtval: u32, ra: u32
     let words = [
         kind,
         PHASE.load(Ordering::Relaxed),
-        oer_portable_riscv::hart_id() as u32,
+        oer_portable_machine_riscv::hart_id() as u32,
         cause,
         pc,
         mtval,
         ra,
-        oer_portable_riscv::read_mscratch() as u32,
+        oer_portable_machine_riscv::read_mscratch() as u32,
     ];
     let class = if kind == 1 {
         Class::CpuException
@@ -62,7 +62,7 @@ fn record(claim: &Claim<'_>, kind: u32, cause: u32, pc: u32, mtval: u32, ra: u32
         class,
         Domain::RxChain,
         kind,
-        oer_portable_riscv::hart_id() as u32,
+        oer_portable_machine_riscv::hart_id() as u32,
         PHASE.load(Ordering::Relaxed),
         &words,
     ) {
@@ -98,9 +98,11 @@ pub(crate) fn report_previous() {
     };
     let _reported = fault.report(|_| {
         let note = if kind == 1 {
-            oer_portable_diagnostics::Note::fatal_exception(hart, cause, pc, tval, ra, mscratch)
+            oer_portable_records_diagnostics::Note::fatal_exception(
+                hart, cause, pc, tval, ra, mscratch,
+            )
         } else {
-            oer_portable_diagnostics::Note::fatal_panic(hart, phase, cause, pc, tval)
+            oer_portable_records_diagnostics::Note::fatal_panic(hart, phase, cause, pc, tval)
         };
         oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::early_note(&note)
             .is_whole()

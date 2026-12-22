@@ -659,7 +659,7 @@ pub(crate) fn modem_bus_clock() -> oer_soc_espressif_esp32s31_pac::hp_sys_clkrst
     // a volatile access at a fixed address with no reference to memory.
     unsafe {
         oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio::new(
-            oer_portable_mmio::assume_owned::<
+            oer_portable_machine_mmio::assume_owned::<
                 oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadioClaim,
             >(),
         )

@@ -11,7 +11,7 @@
 
 use core::marker::PhantomData;
 
-use oer_portable_bounded::bits::{U8, U16};
+use oer_portable_values_bounded::bits::{U8, U16};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
 use crate::{Ieee80211Capabilities, SupportedEdca};
@@ -261,7 +261,7 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     pub const fn remaining(
         &self,
         category: WmmAccessCategory,
-        age: oer_portable_time::Duration,
+        age: oer_portable_values_time::Duration,
     ) -> RemainingLifetime {
         let lifetime = self.msdu_lifetime(category);
         let micros = lifetime.as_micros().saturating_sub(age.as_micros());

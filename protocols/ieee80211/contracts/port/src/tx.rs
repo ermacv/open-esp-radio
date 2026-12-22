@@ -11,7 +11,7 @@
 //! the contract's.
 
 use core::num::NonZeroU16;
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 /// The response the attempt solicits, which the hardware waits for.

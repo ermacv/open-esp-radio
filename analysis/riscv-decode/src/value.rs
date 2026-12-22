@@ -6,7 +6,7 @@
 //! [`Instruction::fence`](crate::Instruction::fence) and
 //! [`Instruction::csr`](crate::Instruction::csr).
 use crate::{IntegerOp, Operand, Reg};
-use oer_portable_address_space::{Address, Image};
+use oer_portable_values_address_space::{Address, Image};
 
 /// An input of a computation: a register, a number the encoding holds, or
 /// the instruction's own address.

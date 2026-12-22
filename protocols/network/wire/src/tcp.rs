@@ -18,8 +18,8 @@
 //! mechanism (SHLD-13), as middleboxes and stacks disagree about it. Its
 //! octets are read as the stream's others.
 
-use oer_portable_bounded::Length;
-use oer_portable_wire::{Error, Reader, Writer, octet_code};
+use oer_portable_values_bounded::Length;
+use oer_portable_values_wire::{Error, Reader, Writer, octet_code};
 
 use crate::checksum::Checksum;
 use crate::transport::Ports;
@@ -37,7 +37,7 @@ pub const MAX_HEADER_LEN: usize = 60;
 /// SOURCE: RFC 2018, 3: what 40 octets of options hold.
 pub const SACK_BLOCKS: usize = 4;
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The fields before the options.
     /// SOURCE: RFC 9293, 3.1, Figure 1 (TCP Header Format).
     struct Fixed[20] (big) {
@@ -79,7 +79,7 @@ octet_code! { "oer_protocols_network_wire::tcp";
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// What an ICMP message quotes of a segment at least: its first eight
     /// octets (RFC 792).
     /// SOURCE: RFC 9293, 3.1, Figure 1 (TCP Header Format).
@@ -113,7 +113,7 @@ impl QuotedSegment {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The value of the Maximum Segment Size option.
     /// SOURCE: RFC 9293, 3.2 (Maximum Segment Size Option).
     struct MssValue[2] (big) {
@@ -121,7 +121,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// One block of the SACK option.
     /// SOURCE: RFC 2018, 3 (Sack Option Format).
     struct SackEdges[8] (big) {

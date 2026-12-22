@@ -149,7 +149,7 @@ claim and every slot it commits remain held until reset. The same terminal
 may commit supplemental hook observations in separate slots of the same format.
 A losing terminal requests reset without invoking another recorder.
 
-Every staged fault slot uses `oer-portable-diagnostics::fault::Record`, layout version 1:
+Every staged fault slot uses `oer-portable-records-diagnostics::fault::Record`, layout version 1:
 eight numeric header words (completion, version, payload length, registry class,
 domain, reason, captured hart or an unavailable sentinel, and context), 280
 payload bytes and a checksum, 316 bytes in total. Commit publishes completion last; unsupported versions, oversized payloads and corrupt
@@ -160,7 +160,7 @@ clears nothing. Every other retained fault is reported by `adoption::run`
 after the console's parts are installed. The diagnostics renderers clear an
 ordinary panic only after whole output of its exact snapshot; named faults and
 image reporters likewise clear only after their complete output went out whole
-(`oer_portable_diagnostics::Written::Whole`: the FIFO took every byte and sending
+(`oer_portable_records_diagnostics::Written::Whole`: the FIFO took every byte and sending
 started, the host's receipt is not observed). A dropped, refused or partly
 written report keeps the record for a later boot.
 The HIL console serves the panic and the exception the boot read before its

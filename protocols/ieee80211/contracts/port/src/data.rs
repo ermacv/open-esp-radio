@@ -13,8 +13,8 @@ use core::marker::PhantomData;
 use core::task::{Context, Poll};
 use oer_protocols_ieee802_wire::IndividualAddress;
 
-use oer_portable_bounded::{Index, Length};
-use oer_portable_time::Instant;
+use oer_portable_values_bounded::{Index, Length};
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::security::Spp;

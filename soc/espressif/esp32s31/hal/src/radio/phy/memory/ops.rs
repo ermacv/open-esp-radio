@@ -4,9 +4,9 @@
 #![forbid(unsafe_code)]
 
 use crate::radio::phy::registers::{ClockRegisters, PhyPlacement};
-use oer_portable_bounded::Index;
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
+use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::fe::PhyMemory;
 
 /// Parameter-dependent first PBUS table word (`phy_set_pbus_mem`).
@@ -239,8 +239,8 @@ pub(crate) fn program_pbus_memory_entry<P: Placement>(
     memory.write_data_0(|w| {
         w.set_value(data);
     });
-    let index = oer_portable_bounded::bits::U8::<8>::field_u32::<0>(command.0.get()).get();
-    let high = oer_portable_bounded::bits::U8::<8>::field_u32::<8>(command.0.get()).get();
+    let index = oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(command.0.get()).get();
+    let high = oer_portable_values_bounded::bits::U8::<8>::field_u32::<8>(command.0.get()).get();
     memory.modify_memory_command(|w| {
         w.set_memory_index(index)
             .assign_gain_write_or_pbus_command_bit_8(high & 1 != 0)

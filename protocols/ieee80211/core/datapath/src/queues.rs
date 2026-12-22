@@ -14,7 +14,7 @@
 //! The pool holds every MSDU the network can have out: its buffers bound
 //! it. An MSDU the pool cannot take stays in the network's queue.
 
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_port::{TxEstimate, TxQueue, TxQueuePlace};
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 

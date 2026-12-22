@@ -16,8 +16,8 @@
 //! (`pmu_sleep_start`: wake and reject enables, acknowledgements, request
 //! and outcome).
 
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::WatchdogPause,
     ownership::SleepPeripherals,
@@ -459,9 +459,9 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for SleepRegisters<P, Q
 #[cfg(any(test, feature = "test-support"))]
 impl<'a, 'b, 'c>
     SleepRegisters<
-        oer_portable_mmio::Host<'a>,
-        oer_portable_mmio::Host<'b>,
-        oer_portable_mmio::Host<'c>,
+        oer_portable_machine_mmio::Host<'a>,
+        oer_portable_machine_mmio::Host<'b>,
+        oer_portable_machine_mmio::Host<'c>,
     >
 {
     /// The sleep words over host memory, each part from its instance's
@@ -470,7 +470,7 @@ impl<'a, 'b, 'c>
         state: &'a mut [u32],
         control: &'b mut [u32],
         timer: &'c mut [u32],
-    ) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         Ok(Self {
             state: PmuSleepState::host(state)?,
             control: PmuSleepControl::host(control)?,

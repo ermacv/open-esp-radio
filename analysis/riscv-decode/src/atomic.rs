@@ -7,7 +7,7 @@ use crate::Reg;
 use crate::effects::{Access, AccessKind, Memory, Registers};
 use crate::register_name;
 use core::fmt;
-use oer_portable_bounded::bits::U8;
+use oer_portable_values_bounded::bits::U8;
 
 /// An atomic memory operation's ordering: its `aq` and `rl` bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -120,7 +120,9 @@ pub fn boot_failure<P: Platform>(reason: &str, report: impl FnOnce()) -> ! {
             reset_platform_once::<P>(fatal);
             return;
         };
-        if let Ok(record) = encode_boot_failure(reason, oer_portable_riscv::hart_id() as u32) {
+        if let Ok(record) =
+            encode_boot_failure(reason, oer_portable_machine_riscv::hart_id() as u32)
+        {
             let _committed = claim.commit(&crate::panic::SLOT, record);
         }
         report();
@@ -133,8 +135,11 @@ const BOOT_FAILURE: u32 = 1;
 fn encode_boot_failure(
     reason: &str,
     hart: u32,
-) -> Result<oer_portable_diagnostics::fault::Record, oer_portable_diagnostics::fault::Error> {
-    use oer_portable_diagnostics::fault::{Class, Domain, Record};
+) -> Result<
+    oer_portable_records_diagnostics::fault::Record,
+    oer_portable_records_diagnostics::fault::Error,
+> {
+    use oer_portable_records_diagnostics::fault::{Class, Domain, Record};
     Record::new(
         Class::ConfigurationBoot,
         Domain::Boot,
@@ -153,7 +158,7 @@ mod tests {
         let view = record.peek().unwrap();
         assert_eq!(
             view.class,
-            oer_portable_diagnostics::fault::Class::ConfigurationBoot
+            oer_portable_records_diagnostics::fault::Class::ConfigurationBoot
         );
         assert_eq!(view.payload, b"interrupt-vectors");
     }

@@ -12,7 +12,7 @@ pub(crate) fn lay(room: &mut [u8], front: impl Iterator<Item = u8>, payload: &[u
     for (octet, place) in front.zip(places.by_ref()) {
         *place = octet;
     }
-    oer_portable_bounded::copy(places.into_slice(), payload);
+    oer_portable_values_bounded::copy(places.into_slice(), payload);
 }
 
 #[cfg(test)]

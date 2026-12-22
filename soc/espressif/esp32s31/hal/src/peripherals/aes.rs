@@ -6,7 +6,7 @@
 
 use super::crypto_clocks::AesClock;
 use oer_ip_espressif_aes_block::{Accelerator, registers::Interrupt};
-use oer_portable_mmio::{At, InterruptSource};
+use oer_portable_machine_mmio::{At, InterruptSource};
 use oer_soc_espressif_esp32s31_pac::{instances, ownership::AesPeripherals};
 use oer_soc_espressif_family_platform_interrupt_table::Silent;
 
@@ -14,7 +14,7 @@ use oer_soc_espressif_family_platform_interrupt_table::Silent;
 /// none the driver accepts.
 pub use oer_ip_espressif_aes_block::{BlockWords, KeyWords, State};
 /// The `STATE` field as read: a code of [`State`] or an unnamed one.
-pub type AesStateField = oer_portable_bounded::bits::U32<2>;
+pub type AesStateField = oer_portable_values_bounded::bits::U32<2>;
 
 /// Where the accelerator lies.
 type AesPlacement = At<instances::Aes>;
@@ -98,7 +98,7 @@ pub struct AesInterrupt {
 }
 
 impl InterruptSource for AesInterrupt {
-    const SOURCE: oer_portable_mmio::SourceNumber =
+    const SOURCE: oer_portable_machine_mmio::SourceNumber =
         <Interrupt<AesPlacement> as InterruptSource>::SOURCE;
 }
 

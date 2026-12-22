@@ -10,7 +10,7 @@ use oer_analysis_riscv_decode::Extension;
 use oer_analysis_riscv_decode::{
     AmoOp, AmoOrdering, Atomic, Base, Fence, FenceSet, Imm, Instruction, Multiply, ShiftAmount,
 };
-use oer_portable_address_space::{Address, Image, Offset};
+use oer_portable_values_address_space::{Address, Image, Offset};
 
 const CODE: u32 = 0x1000;
 const DATA: u32 = 0x2000;

@@ -12,11 +12,11 @@
 //! memory layouts and the analog-I2C dictionary. It has no logic: every
 //! sequence, poll and policy over it is the HAL's.
 //!
-//! The field values are `oer_portable_bounded::bits` numbers;
-//! `oer-portable-mmio` has no value type of its own:
+//! The field values are `oer_portable_values_bounded::bits` numbers;
+//! `oer-portable-machine-mmio` has no value type of its own:
 //!
 //! ```compile_fail,E0412
-//! let field: oer_portable_mmio::Bits<4>;
+//! let field: oer_portable_machine_mmio::Bits<4>;
 //! ```
 //!
 //! The timer partition cannot reset the group and re-enable its watchdog:
@@ -105,7 +105,7 @@
 //! ```
 //!
 //! nor by a conversion from a word; its word is read through
-//! `oer_portable_mmio::LayoutWord`:
+//! `oer_portable_machine_mmio::LayoutWord`:
 //!
 //! ```compile_fail,E0599
 //! use oer_soc_espressif_esp32s31_pac::layouts::WifiRxDmaDescriptorControl;
@@ -161,6 +161,6 @@ pub fn take() -> Option<ownership::Partitions> {
     // constructor of a block). A hart-local word is listed once per hart:
     // element `h` of a hart-local part is accessed only on hart `h`, which
     // the HAL's per-hart grant enforces.
-    let claims = unsafe { oer_portable_mmio::assume_owned::<ownership::Claims>() };
+    let claims = unsafe { oer_portable_machine_mmio::assume_owned::<ownership::Claims>() };
     Some(ownership::partition(claims))
 }

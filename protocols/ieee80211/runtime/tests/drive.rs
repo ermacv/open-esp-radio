@@ -13,7 +13,7 @@
 use core::mem::MaybeUninit;
 use core::task::{Context, Waker};
 
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
     Channel, ChannelWidth, PortPools, RegulatedChannel, Round, Stopped, SupportedChannel,
 };

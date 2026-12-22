@@ -3,7 +3,7 @@ use oer_protocols_ieee80211_contracts_port::{
     Band, FormatWidths, HardwareService, Ieee80211Capabilities, LowerMacCapabilities,
     PhyFormat, RateSupport, ReceiveRule, Support, Width,
 };
-use oer_portable_bounded::Set;
+use oer_portable_values_bounded::Set;
 use oer_protocols_ieee80211_core_roles_sta::association::StaPhyRequest;
 
 /// A capability offering non-HT at 20 MHz, HT at 20 and 40 MHz and HE at

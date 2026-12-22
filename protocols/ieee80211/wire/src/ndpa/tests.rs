@@ -125,7 +125,7 @@ fn ndpa_encoder_rejects_every_unowned_boundary() {
         valid.with_feedback_type_and_ng_encoding(4),
         valid.with_nc_encoding(8),
     ] {
-        assert_eq!(refused, Err(oer_portable_wire::Error::ValueOutOfRange));
+        assert_eq!(refused, Err(oer_portable_values_wire::Error::ValueOutOfRange));
     }
     let reversed = valid.with_resource_unit_start_index(9).unwrap();
     assert_eq!(

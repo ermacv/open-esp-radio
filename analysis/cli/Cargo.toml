@@ -9,7 +9,7 @@ publish = false
 description = "Blobray's command line as a library: its grammar, run and rendering over in-process operations, and its JSON wire types"
 
 [dependencies]
-oer-portable-address-space = { path = "../../portable/address-space" }
+oer-portable-values-address-space = { path = "../../portable/values/address-space" }
 oer-analysis-riscv-decode = { path = "../riscv-decode" }
 oer-analysis-blobray-application = { path = "../blobray-application" }
 oer-analysis-blobray-domain = { path = "../blobray-domain" }

@@ -5,7 +5,6 @@ extern crate std;
 use std::boxed::Box;
 use std::vec::Vec;
 
-use oer_portable_time_virtual::VirtualClock;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_core::{
     Arrival, Outcome, Remote, Undelivered, WhyUndelivered, with_local_network,
@@ -14,6 +13,7 @@ use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::checksum::Checksum;
 use oer_protocols_network_wire::ethernet::EthernetHeader;
 use oer_protocols_network_wire::ip::{DsField, IpProtocol, Ipv4Fields};
+use oer_tools_test_time_virtual::VirtualClock;
 
 use super::{
     LOCAL, OUR_IP, PEER, PEER_IP, WirePort, bench, peer, run, run_tasks, send_one, settle,

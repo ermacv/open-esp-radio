@@ -86,10 +86,10 @@ on the application executor: the RTC watchdog feed.
 `AesPeripheral::open` proves the AES interrupt silent; both go to the task that
 uses them. There `CryptoClocksOn::lend` gives AES's clock, and
 `AesAccelerator::engine` the image's synchronous AES-128 engine on it
-(`AesEngine`, an `oer_portable_crypto::block::Aes128Engine`). It stays in that task:
+(`AesEngine`, an `oer_portable_crypto_engine::block::Aes128Engine`). It stays in that task:
 each block waits on its `STATE` flag within its settle,
 and an operation borrows the engine for the length of its call
-(`oer_portable_crypto::rfc3394::unwrap`), so no operation outlives it and nothing
+(`oer_portable_crypto_engine::rfc3394::unwrap`), so no operation outlives it and nothing
 waits on another holder. The AES interrupt stays silent.
 
 `Console::open` takes the USB Serial/JTAG block from the early writer and
@@ -144,7 +144,7 @@ The counts run on: a reader takes a window's two ends and their difference.
 The application runs on hart 0. The AES engine runs the accelerator in
 Typical mode without DMA, one synchronous block at a time.
 `println!("ipv4 {}/{}", Ipv4(address), prefix)` writes a typed line
-(`oer_portable_diagnostics::typed_line!`): the format's static pieces and the
+(`oer_portable_records_diagnostics::typed_line!`): the format's static pieces and the
 values, which the host prints; the target formats nothing. A hole is a bare
 `{}`; `Hex` and `Ipv4` choose a value's text, and an error that describes
 itself as a diagnostic path is the last value.

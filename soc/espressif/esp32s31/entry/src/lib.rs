@@ -66,8 +66,8 @@ pub mod cpu;
         reason = "only a trace build asks a task set for its observer"
     )
 )]
-const fn executor_observer<const SLOT: usize>() -> oer_portable_trace::Noop {
-    oer_portable_trace::Noop
+const fn executor_observer<const SLOT: usize>() -> oer_portable_records_trace::Noop {
+    oer_portable_records_trace::Noop
 }
 
 mod aes;
@@ -365,10 +365,10 @@ pub type GroupEnd<A, B, const N: usize> = crate::channel::End<B, A, N, GroupNoti
 /// with the group on hart 1 the application's executor signal, which
 /// hart 1 raises.
 #[cfg(not(feature = "group"))]
-pub type AppNotify = oer_portable_waker::AtomicWaker;
+pub type AppNotify = oer_portable_memory_waker::AtomicWaker;
 /// How a wait of the group's future is told, likewise.
 #[cfg(not(feature = "group"))]
-pub type GroupNotify = oer_portable_waker::AtomicWaker;
+pub type GroupNotify = oer_portable_memory_waker::AtomicWaker;
 #[cfg(feature = "group")]
 pub type AppNotify = &'static oer_soc_espressif_family_platform_interrupt_table::signal::PeerNotify<
     Executor<Esp32s31, 0>,
@@ -508,16 +508,22 @@ pub enum Error {
 
 impl Error {
     /// The error's name in the retained record.
-    pub const fn name(self) -> oer_portable_diagnostics::Name<32> {
+    pub const fn name(self) -> oer_portable_records_diagnostics::Name<32> {
         match self {
-            Self::AlreadyStarted => oer_portable_diagnostics::name!("sdk-already-started"; 32),
-            Self::InterruptTaken => oer_portable_diagnostics::name!("sdk-interrupt-taken"; 32),
-            Self::InterruptRouted => oer_portable_diagnostics::name!("sdk-interrupt-routed"; 32),
-            Self::Storage => oer_portable_diagnostics::name!("sdk-storage"; 32),
-            Self::Entropy => oer_portable_diagnostics::name!("sdk-entropy"; 32),
-            Self::Channel(_) => oer_portable_diagnostics::name!("sdk-channel"; 32),
+            Self::AlreadyStarted => {
+                oer_portable_records_diagnostics::name!("sdk-already-started"; 32)
+            }
+            Self::InterruptTaken => {
+                oer_portable_records_diagnostics::name!("sdk-interrupt-taken"; 32)
+            }
+            Self::InterruptRouted => {
+                oer_portable_records_diagnostics::name!("sdk-interrupt-routed"; 32)
+            }
+            Self::Storage => oer_portable_records_diagnostics::name!("sdk-storage"; 32),
+            Self::Entropy => oer_portable_records_diagnostics::name!("sdk-entropy"; 32),
+            Self::Channel(_) => oer_portable_records_diagnostics::name!("sdk-channel"; 32),
             #[cfg(feature = "console")]
-            Self::Console => oer_portable_diagnostics::name!("sdk-console"; 32),
+            Self::Console => oer_portable_records_diagnostics::name!("sdk-console"; 32),
         }
     }
 }
@@ -554,7 +560,7 @@ pub fn start<S: Started, H: GroupStarted>(
             }
         });
     let Some(root) = Root::take() else {
-        fail(oer_portable_diagnostics::name!("root-taken"; 32));
+        fail(oer_portable_records_diagnostics::name!("root-taken"; 32));
     };
     let (hardware, _psram, adopted) =
         match oer_soc_espressif_family_platform_runtime::adoption::run::<Esp32s31, _, _, _>(
@@ -680,7 +686,7 @@ pub fn start<S: Started, H: GroupStarted>(
     #[cfg(feature = "group")]
     let _hart1 = {
         let Some(timers) = setup.timers.take() else {
-            fail(oer_portable_diagnostics::name!("hart1-timer"; 32));
+            fail(oer_portable_records_diagnostics::name!("hart1-timer"; 32));
         };
         hart1::launch(
             mailbox,
@@ -812,10 +818,10 @@ async fn feed_rtc_watchdog(
 
 /// Retain `reason`, report it and reset: the record-and-reset policy the
 /// library applies on the image's behalf.
-pub(crate) fn fail<const B: usize>(reason: oer_portable_diagnostics::Name<B>) -> ! {
+pub(crate) fn fail<const B: usize>(reason: oer_portable_records_diagnostics::Name<B>) -> ! {
     oer_soc_espressif_family_platform_runtime::fatal::boot_failure::<Port>(reason.as_str(), || {
         let _note = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
-            &oer_portable_diagnostics::Note::runtime_fail(reason),
+            &oer_portable_records_diagnostics::Note::runtime_fail(reason),
         );
     })
 }
@@ -842,7 +848,7 @@ pub(crate) fn whole(bytes: &[u8]) -> Result<(), ()> {
 /// Write one application line (`oer::println!`) whole under one hold of the
 /// console; whether all of it reached the console.
 #[doc(hidden)]
-pub fn console_line(line: oer_portable_diagnostics::Line) -> bool {
+pub fn console_line(line: oer_portable_records_diagnostics::Line) -> bool {
     oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::early_note(&line.note())
         .is_whole()
 }

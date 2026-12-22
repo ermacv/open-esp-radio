@@ -28,7 +28,7 @@ pub(crate) use oer_soc_espressif_family_platform_port::SoftwareLine;
 )]
 #[inline(always)]
 pub(crate) fn raise(line: &impl SoftwareLine) {
-    raise_with(line, oer_portable_riscv::fence_w_o);
+    raise_with(line, oer_portable_machine_riscv::fence_w_o);
 }
 
 /// [`raise`] with its fence as a parameter, so a test records the order.
@@ -43,7 +43,7 @@ pub(crate) fn raise_with(line: &impl SoftwareLine, fence: impl FnOnce()) {
 /// round.
 #[inline(always)]
 pub(crate) fn serve<R>(line: &impl SoftwareLine, drain: impl FnOnce() -> R) -> R {
-    serve_with(line, oer_portable_riscv::fence_o_rw, drain)
+    serve_with(line, oer_portable_machine_riscv::fence_o_rw, drain)
 }
 
 /// [`serve`] with its fence as a parameter, so a test records the order.

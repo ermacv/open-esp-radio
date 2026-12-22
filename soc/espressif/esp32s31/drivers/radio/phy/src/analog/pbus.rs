@@ -34,7 +34,7 @@ pub(crate) const BLUETOOTH_POWER_PATH: u8 = 0x16;
 /// `phy_bt_tx_pwctrl_init`, `phy_bt_txdc_cal_new` and
 /// `phy_txdc_cal_pwdet_init`.
 pub(crate) const BLUETOOTH_TX_PATH: u8 = 1;
-use oer_portable_settle::SettleCounter;
+use oer_portable_ports_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::{
     system::owner::{SharedPhyAccess, SharedPhyContext},
     types::PhyForceTxRxPhase,
@@ -75,26 +75,26 @@ const CLEAR: [ForceTest; 12] = {
 
 /// The longest one force test waits: its one observation settle.
 #[cfg(test)]
-pub(crate) const FORCE_TEST_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(crate::wait::poll::OBSERVATION_MICROS);
+pub(crate) const FORCE_TEST_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(crate::wait::poll::OBSERVATION_MICROS);
 
 /// The longest [`work_mode`] waits: its two settles.
 #[cfg(test)]
-pub(crate) const WORK_MODE_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(1 + 2);
+pub(crate) const WORK_MODE_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(1 + 2);
 
 /// The longest the PBUS clear waits: its twelve force tests and the work
 /// mode's two settles.
 #[cfg(test)]
-pub(crate) const PBUS_CLEAR_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const PBUS_CLEAR_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         12 * crate::wait::poll::OBSERVATION_MICROS + WORK_MODE_BOUND.as_micros(),
     );
 
 /// The longest a force or a release of TX/RX waits: its two settles.
 #[cfg(test)]
-pub(crate) const FORCE_TXRX_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(2);
+pub(crate) const FORCE_TXRX_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(2);
 
 /// `phy_pbus_force_test`, whole, in one observation settle on `counter`:
 /// one poll, so its longest stretch is 20 µs of polls and its accesses; a

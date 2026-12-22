@@ -4,7 +4,7 @@
 //! SOURCE: RFC 9293, 3.4 (Sequence Numbers); RFC 7323, 2.3 and 5.2 for the
 //! half.
 
-use oer_portable_bounded::Length;
+use oer_portable_values_bounded::Length;
 
 /// The number of an octet of a stream, or of its SYN or FIN.
 ///
@@ -86,7 +86,7 @@ impl Span {
     ///
     /// ```compile_fail,E0080
     /// # use oer_protocols_network_wire::tcp::Span;
-    /// let _ = Span::of(oer_portable_bounded::Length::<0x8000_0000>::ZERO);
+    /// let _ = Span::of(oer_portable_values_bounded::Length::<0x8000_0000>::ZERO);
     /// ```
     #[must_use]
     pub const fn of<const MAX: usize>(octets: Length<MAX>) -> Self {

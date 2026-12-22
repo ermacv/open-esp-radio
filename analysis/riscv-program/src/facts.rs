@@ -7,7 +7,7 @@ use crate::code::Function;
 use crate::rv32::{self, Role};
 use oer_analysis_elf::SymbolKind;
 use oer_analysis_riscv_model::*;
-use oer_portable_address_space::{Address, Image, Offset};
+use oer_portable_values_address_space::{Address, Image, Offset};
 
 pub mod addresses;
 use addresses::{AddressUse, FunctionLookup};

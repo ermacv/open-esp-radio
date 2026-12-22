@@ -6,7 +6,7 @@ use super::*;
 use crate::join::test_support::{BSSID, LOCAL, answer_authentication, association_response};
 use core::mem::MaybeUninit;
 use core::num::NonZeroU16;
-use oer_portable_aes_software::SoftwareAes128;
+use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_protocols_ieee80211_contracts_port::ArbiterPool;
 use oer_protocols_ieee80211_contracts_port::PhyFormat;
 use oer_protocols_ieee80211_contracts_port::ReceiveRule;
@@ -142,34 +142,40 @@ struct CountingBlocks {
 }
 /// [`CountingBlocks`] with a key loaded: the software block, which may
 /// stop only because its engine may.
-struct CountingKeyed(oer_portable_aes_software::SoftwareAes128Keyed);
-impl oer_portable_crypto::block::BlockEngine for CountingKeyed {
-    type Stop = oer_portable_crypto::block::EngineStopped;
-    fn encrypt(&mut self, block: &mut oer_portable_crypto::block::Block) -> Result<(), Self::Stop> {
+struct CountingKeyed(oer_portable_crypto_software_aes::SoftwareAes128Keyed);
+impl oer_portable_crypto_engine::block::BlockEngine for CountingKeyed {
+    type Stop = oer_portable_crypto_engine::block::EngineStopped;
+    fn encrypt(
+        &mut self,
+        block: &mut oer_portable_crypto_engine::block::Block,
+    ) -> Result<(), Self::Stop> {
         let Ok(()) = self.0.encrypt(block);
         Ok(())
     }
-    fn decrypt(&mut self, block: &mut oer_portable_crypto::block::Block) -> Result<(), Self::Stop> {
+    fn decrypt(
+        &mut self,
+        block: &mut oer_portable_crypto_engine::block::Block,
+    ) -> Result<(), Self::Stop> {
         let Ok(()) = self.0.decrypt(block);
         Ok(())
     }
 }
-impl oer_portable_crypto::block::Aes128Engine for CountingBlocks {
-    type Stop = oer_portable_crypto::block::EngineStopped;
+impl oer_portable_crypto_engine::block::Aes128Engine for CountingBlocks {
+    type Stop = oer_portable_crypto_engine::block::EngineStopped;
     type Keyed<'a>
         = CountingKeyed
     where
         Self: 'a;
     fn load(
         &mut self,
-        key: &oer_portable_crypto::Aes128Key,
+        key: &oer_portable_crypto_engine::Aes128Key,
     ) -> Result<Self::Keyed<'_>, Self::Stop> {
         self.loads += 1;
         if self.refuse {
-            return Err(oer_portable_crypto::block::EngineStopped);
+            return Err(oer_portable_crypto_engine::block::EngineStopped);
         }
-        let Ok(keyed) = oer_portable_crypto::block::Aes128Engine::load(
-            &mut oer_portable_aes_software::SoftwareAes128,
+        let Ok(keyed) = oer_portable_crypto_engine::block::Aes128Engine::load(
+            &mut oer_portable_crypto_software_aes::SoftwareAes128,
             key,
         );
         Ok(CountingKeyed(keyed))
@@ -868,7 +874,7 @@ impl<'id, const G: usize> World<'id, G> {
                             );
                         }
                         CurveEngine::Holds(held) => {
-                            held.push(oer_portable_curve_software::run(operation));
+                            held.push(oer_portable_crypto_software_curve::run(operation));
                         }
                     }
                     continue;
@@ -1182,7 +1188,7 @@ impl<'id, const G: usize> World<'id, G> {
         now: Instant,
         frame: &[u8],
         meta: RxMeta,
-    ) -> Result<(), StaRxError<oer_portable_crypto::block::EngineStopped>> {
+    ) -> Result<(), StaRxError<oer_portable_crypto_engine::block::EngineStopped>> {
         self.station.receive(now, frame, meta, &mut self.losses)
     }
 
@@ -5232,19 +5238,19 @@ fn a_40_mhz_join_tunes_the_secondary_the_access_point_names() {
     );
 }
 
-const PHY_NONE: oer_portable_bounded::Set<PhyFormat> =
-    oer_portable_bounded::Set::<PhyFormat>::EMPTY;
-const PHY_NON_HT: oer_portable_bounded::Set<PhyFormat> =
+const PHY_NONE: oer_portable_values_bounded::Set<PhyFormat> =
+    oer_portable_values_bounded::Set::<PhyFormat>::EMPTY;
+const PHY_NON_HT: oer_portable_values_bounded::Set<PhyFormat> =
     oer_protocols_ieee80211_contracts_port::PhyFormat::NonHt.set();
-const PHY_HT: oer_portable_bounded::Set<PhyFormat> =
+const PHY_HT: oer_portable_values_bounded::Set<PhyFormat> =
     oer_protocols_ieee80211_contracts_port::PhyFormat::Ht.set();
-const PHY_HE: oer_portable_bounded::Set<PhyFormat> =
+const PHY_HE: oer_portable_values_bounded::Set<PhyFormat> =
     oer_protocols_ieee80211_contracts_port::PhyFormat::He.set();
-const PHY_NON_HT_AND_HT: oer_portable_bounded::Set<PhyFormat> = PHY_NON_HT.union(PHY_HT);
+const PHY_NON_HT_AND_HT: oer_portable_values_bounded::Set<PhyFormat> = PHY_NON_HT.union(PHY_HT);
 
 /// A request of `formats` up to `widest`, checked against `K`.
 fn request<K: Ieee80211Capabilities>(
-    formats: oer_portable_bounded::Set<PhyFormat>,
+    formats: oer_portable_values_bounded::Set<PhyFormat>,
     widest: Width,
 ) -> StaPhyRequest<K> {
     StaPhyRequest::new(formats, widest).unwrap()
@@ -5336,12 +5342,13 @@ impl KeyBytes {
 fn software_wrap(
     kek: &oer_protocols_ieee80211_core_security_rsn::Kek,
     plaintext: &[u8],
-) -> Result<KeyBytes, oer_portable_crypto::rfc3394::KeyWrapError<core::convert::Infallible>> {
+) -> Result<KeyBytes, oer_portable_crypto_engine::rfc3394::KeyWrapError<core::convert::Infallible>>
+{
     let mut buffer = oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData::new();
     let buffer = buffer.plaintext(plaintext).unwrap();
-    oer_portable_crypto::rfc3394::wrap(
-        &mut oer_portable_aes_software::SoftwareAes128,
-        &oer_portable_crypto::Aes128Key::copy_from(kek.as_bytes()),
+    oer_portable_crypto_engine::rfc3394::wrap(
+        &mut oer_portable_crypto_software_aes::SoftwareAes128,
+        &oer_portable_crypto_engine::Aes128Key::copy_from(kek.as_bytes()),
         buffer,
     )?;
     Ok(KeyBytes(buffer.to_vec()))

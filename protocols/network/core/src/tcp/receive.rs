@@ -10,7 +10,7 @@
 
 use heapless::Vec;
 use heapless::deque::DequeView;
-use oer_portable_bounded::Length;
+use oer_portable_values_bounded::Length;
 use oer_protocols_network_wire::checksum::Checksum;
 use oer_protocols_network_wire::tcp::{SequenceNumber, Span, Way};
 

@@ -9,7 +9,7 @@ pub use oer_ip_espressif_ecc_block::{
     registers::{Engine, Status},
     split,
 };
-use oer_portable_mmio::At;
+use oer_portable_machine_mmio::At;
 pub use oer_soc_espressif_esp32s31_ip_hp_sys_block::EccMemories;
 use oer_soc_espressif_esp32s31_pac::{efuse, hp_sys_clkrst, instances, ownership::EccPeripherals};
 

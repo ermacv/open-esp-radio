@@ -63,9 +63,9 @@ use crate::record::{
     expired, publish_chosen, settle_one, waiting, withdraw_waiting,
 };
 use core::marker::PhantomData;
-use oer_portable_bounded::Length;
-use oer_portable_events::{EventSink, report};
-use oer_portable_time::Instant;
+use oer_portable_records_events::{EventSink, report};
+use oer_portable_values_bounded::Length;
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::{
     AggregateOutcome, AggregatePpdu, AmpduCapabilities, AmpduRate, BackoffSource, ByCategory,

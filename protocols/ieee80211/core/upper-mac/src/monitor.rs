@@ -3,7 +3,7 @@
 //! The tap publishes every frame at its point of the receive path; these
 //! values select which frames a monitor keeps.
 
-use oer_portable_bounded::Set;
+use oer_portable_values_bounded::Set;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::{
     MonitorFrame, MonitorInjectionChannelBinding, MonitorInjectionRate, MonitorInjectionRequest,
@@ -26,7 +26,7 @@ pub fn stored_injection_request(
         .map(|mpdu| MonitorInjectionRequest::new(binding, rate, mpdu))
 }
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// IEEE 802.11 frame class used by the bounded monitor filter. A set of
     /// them is fixed in size, not an allocated predicate tree: filtering
     /// stays a bounded amount of work in the RX bottom half, before

@@ -1,0 +1,53 @@
+[package]
+name = "oer-build-image-checks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The checks of an image: the stack, interrupt-stack and placement checks, the post-link input check, and the image linker that runs it"
+
+
+[dependencies]
+oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
+oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
+oer-portable-values-riscv-isa = { path = "../../../portable/values/riscv-isa" }
+oer-analysis-elf = { path = "../../../analysis/elf" }
+oer-analysis-riscv-analysis = { path = "../../../analysis/riscv-analysis" }
+oer-analysis-riscv-decode = { path = "../../../analysis/riscv-decode" }
+oer-analysis-riscv-lift = { path = "../../../analysis/riscv-lift" }
+oer-analysis-riscv-model = { path = "../../../analysis/riscv-model" }
+oer-analysis-riscv-program = { path = "../../../analysis/riscv-program" }
+oer-build-image-stack = { path = "../stack" }
+oer-build-chip-profile = { path = "../../chip/profile" }
+oer-build-image-bundle = { path = "../bundle" }
+oer-build-image-report = { path = "../report" }
+oer-build-chip-facts = { path = "../../chip/facts" }
+oer-build-chip-render = { path = "../../chip/render" }
+oer-tools-os-durable = { path = "../../../tools/os/durable" }
+oer-tools-os-process = { path = "../../../tools/os/process" }
+oer-build-pins-artifacts = { path = "../../pins/artifacts" }
+rustc-demangle = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+toml = { workspace = true }
+
+[features]
+# `test_support`: what the strict placement's toolchain test needs of the
+# crate. Only this package's dev-dependency on itself enables it.
+test-support = []
+
+[dev-dependencies]
+oer-build-link-script = { path = "../../link/script" }
+oer-build-image-checks = { path = ".", features = ["test-support"] }
+oer-portable-machine-hot = { path = "../../../portable/machine/hot" }
+oer-tools-os-durable = { path = "../../../tools/os/durable", features = ["test-support"] }
+oer-tools-os-process = { path = "../../../tools/os/process", features = ["test-support"] }
+oer-tools-repository-toolchain = { path = "../../../tools/repository/toolchain" }
+object = { workspace = true, features = ["elf", "read", "std", "write"] }
+rustix = { workspace = true, features = ["fs"] }
+
+[lints]
+workspace = true

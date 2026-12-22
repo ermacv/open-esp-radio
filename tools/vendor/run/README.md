@@ -23,7 +23,7 @@ the notes.
 
 | Hop | Owner |
 | --- | --- |
-| The pinned ROM ELF, verified by its SHA-256 in the host-wide store | `oer-tools-pins-artifacts` (`cargo pins fetch --chip esp32s31 rom` writes it) |
+| The pinned ROM ELF, verified by its SHA-256 in the host-wide store | `oer-build-pins-artifacts` (`cargo pins fetch --chip esp32s31 rom` writes it) |
 | The pinned `libpp.a`, for the pairs of the MAC | the same `link`, its missing names at zero (`Missing::AtZero`) |
 | The pinned `libphy.a` (from `registration`), linked over the ROM by the pinned toolchain's `rust-lld` with a script this tool writes from the ROM ELF's symbol table: the ROM's global names at their addresses (a library's outside name binds to a global, never to a file's static), the three names neither defines (`phy_printf`, `sprintf`, `rtc_clk_xtal_freq_get`) at addresses no segment holds, the last answered, the library's sections from the internal SRAM's origin, ESP-IDF's `.iram1` and `.dram1` beside the toolchain's, the comments, unwind tables, the GNU property note and the RISC-V attributes (`rust-lld` makes one of each itself, `<internal>`) discarded; a global the ROM gives two addresses, or one a script cannot hold, refuses the link, and so does any section the script does not place; the script and the image stay in `target/vendor-run/` | `journal-run`'s `link`; the names and families this crate's |
 | The ROM laid out as the evaluator's memory, by sections: code, constants, its RAM (each `.data` section's bytes, the rest zero), and the tool's 64 KiB stack below the ROM's RAM, all within the chip facts' internal SRAM, the ROM's `.stack*` as RAM; the linked library laid out the same way beside it | `journal-run`'s `image` |

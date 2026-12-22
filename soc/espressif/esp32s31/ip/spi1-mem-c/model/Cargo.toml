@@ -10,12 +10,12 @@ description = "ESP32-S31 SPI1's host model: the flash's command port, turning th
 
 [dependencies]
 oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
-oer-portable-address-space = { path = "../../../../../../portable/address-space" }
-oer-portable-bounded = { path = "../../../../../../portable/bounded" }
+oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
+oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
 oer-tools-test-journal = { path = "../../../../../../tools/test/journal" }
 
 [dev-dependencies]
-oer-portable-mmio = { path = "../../../../../../portable/mmio", features = ["test-support"] }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
 
 [lints]
 workspace = true

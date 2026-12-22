@@ -2,8 +2,8 @@
 //! rights. What no segment holds is the bus's or nobody's.
 
 use crate::Width;
-use oer_portable_address_space::{Address, Image, Offset};
-use oer_portable_bounded::bits::{U8, U16};
+use oer_portable_values_address_space::{Address, Image, Offset};
+use oer_portable_values_bounded::bits::{U8, U16};
 
 /// What a segment holds and what may be done with it.
 #[derive(Clone, Debug, Eq, PartialEq)]

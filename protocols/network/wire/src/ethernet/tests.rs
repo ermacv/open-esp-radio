@@ -1,6 +1,6 @@
 use super::{EthernetHeader, HEADER_LEN};
 use crate::vlan::{TAG_LEN, VlanTag};
-use oer_portable_wire::{Error, Writer};
+use oer_portable_values_wire::{Error, Writer};
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 
 const FRAME: [u8; 18] = [

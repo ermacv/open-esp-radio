@@ -13,14 +13,14 @@ readme = "README.md"
 cargo-platform = { workspace = true }
 # The image pipeline's own facts and catalog reader, for the image rules
 # (`image_critical_section`, `catalog_shared_files`).
-oer-tools-image-build = { path = "../../image/build" }
-oer-tools-chip-profile = { path = "../../chip/profile" }
+oer-build-image-build = { path = "../../../build/image/build" }
+oer-build-chip-profile = { path = "../../../build/chip/profile" }
 oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 # The register model, for the committed S31 model
 # (`esp32s31_register_model`).
-oer-tools-registers-contracts = { path = "../../registers/contracts" }
-oer-tools-registers-model = { path = "../../registers/model" }
-oer-tools-registers-shape = { path = "../../registers/shape" }
+oer-build-registers-contracts = { path = "../../../build/registers/contracts" }
+oer-build-registers-model = { path = "../../../build/registers/model" }
+oer-build-registers-shape = { path = "../../../build/registers/shape" }
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 syn = { workspace = true, features = ["full", "visit"] }
 toml = { workspace = true }

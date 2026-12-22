@@ -4,8 +4,8 @@
 //! Format); RFC 2474, 3 (Differentiated Services Field). Options and
 //! extension headers are not interpreted; checksums are not checked.
 
-use oer_portable_wire::Reader;
-use oer_portable_wire::octet_code;
+use oer_portable_values_wire::Reader;
+use oer_portable_values_wire::octet_code;
 
 use crate::address::{Ipv4Address, Ipv6Address};
 
@@ -118,11 +118,11 @@ impl Ipv4Fields {
 
 /// Valid six-bit IPv4/IPv6 Differentiated Services Code Point.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Dscp(oer_portable_bounded::bits::U8<6>);
+pub struct Dscp(oer_portable_values_bounded::bits::U8<6>);
 
 impl Dscp {
     pub const fn new(value: u8) -> Option<Self> {
-        match oer_portable_bounded::bits::U8::new(value) {
+        match oer_portable_values_bounded::bits::U8::new(value) {
             Ok(value) => Some(Self(value)),
             Err(_) => None,
         }
@@ -133,7 +133,7 @@ impl Dscp {
     }
 
     /// The codepoint a Differentiated Services field carries.
-    pub const fn from_field(value: oer_portable_bounded::bits::U8<6>) -> Self {
+    pub const fn from_field(value: oer_portable_values_bounded::bits::U8<6>) -> Self {
         Self(value)
     }
 
@@ -150,7 +150,7 @@ impl Dscp {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// IPv4's first octet: version and Internet Header Length.
     /// SOURCE: RFC 791, 3.1 (Internet Header Format).
     pub struct Ipv4VersionIhl[1] (little) {
@@ -159,7 +159,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// Differentiated Services field, also carried by IPv6 Traffic Class.
     /// SOURCE: RFC 2474, 3 (Differentiated Services Field).
     pub struct DsField[1] (little) {
@@ -172,7 +172,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// IPv4 Flags and Fragment Offset.
     /// SOURCE: RFC 791, 3.1 (Internet Header Format).
     pub struct Ipv4Fragment[2] (big) {
@@ -183,7 +183,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// First two IPv6 header octets, including the complete Traffic Class.
     /// SOURCE: RFC 8200, 3 (IPv6 Header Format).
     pub struct Ipv6HeaderPrefix[2] (big) {
@@ -193,7 +193,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// IPv4's Total Length and Identification.
     /// SOURCE: RFC 791, 3.1 (Internet Header Format).
     pub(crate) struct Ipv4Numbers[4] (big) {
@@ -202,7 +202,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// IPv4's Time to Live, Protocol and Header Checksum.
     /// SOURCE: RFC 791, 3.1 (Internet Header Format).
     struct Ipv4Carriage[4] (big) {
@@ -212,7 +212,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// IPv6's Payload Length, Next Header and Hop Limit.
     /// SOURCE: RFC 8200, 3 (IPv6 Header Format).
     struct Ipv6Carriage[4] (big) {

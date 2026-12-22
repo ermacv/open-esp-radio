@@ -7,7 +7,7 @@
 
 use std::{vec, vec::Vec};
 
-use oer_portable_mmio::InterruptSource;
+use oer_portable_machine_mmio::InterruptSource;
 use oer_soc_espressif_esp32s31_pac::instances;
 
 use super::{
@@ -89,9 +89,9 @@ fn each_alarm_part_strobes_its_own_bit_and_names_its_comparator() {
     assert_eq!(word(&words, 0x6c), 1 << 2);
     assert_eq!(
         [
-            SystimerAlarm0::<oer_portable_mmio::Host<'_>>::COMPARATOR,
-            SystimerAlarm1::<oer_portable_mmio::Host<'_>>::COMPARATOR,
-            SystimerAlarm2::<oer_portable_mmio::Host<'_>>::COMPARATOR,
+            SystimerAlarm0::<oer_portable_machine_mmio::Host<'_>>::COMPARATOR,
+            SystimerAlarm1::<oer_portable_machine_mmio::Host<'_>>::COMPARATOR,
+            SystimerAlarm2::<oer_portable_machine_mmio::Host<'_>>::COMPARATOR,
         ],
         [Comparator::Zero, Comparator::One, Comparator::Two]
     );

@@ -1,7 +1,7 @@
 //! The bus's rules, through `Bus`, without an image; the run's set-up.
 
 use super::*;
-use oer_portable_address_space::Offset;
+use oer_portable_values_address_space::Offset;
 use oer_tools_test_journal::{Access, AsWritten, Direction, Entry, EntryIndex, Region};
 
 /// The region of `bytes` bytes from `base`, named `name`: a test's region

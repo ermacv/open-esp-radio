@@ -29,10 +29,10 @@
 //! the record and clears it only after every note was written whole.
 
 #[cfg(any(test, target_arch = "riscv32"))]
-use oer_portable_diagnostics::Note;
-use oer_portable_diagnostics::fault::Record;
+use oer_portable_records_diagnostics::Note;
+use oer_portable_records_diagnostics::fault::Record;
 #[cfg(any(test, target_arch = "riscv32"))]
-use oer_portable_diagnostics::fault::{Class, Domain};
+use oer_portable_records_diagnostics::fault::{Class, Domain};
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_platform_interrupt_table::SourceNumber;
 #[cfg(target_arch = "riscv32")]
@@ -196,7 +196,7 @@ impl Observed {
 
     /// The observations a record holds; `None` for a record of another
     /// domain or shape, or with unknown flags.
-    fn from_record(view: &oer_portable_diagnostics::fault::View<'_>) -> Option<Self> {
+    fn from_record(view: &oer_portable_records_diagnostics::fault::View<'_>) -> Option<Self> {
         if view.class != Class::CpuException || view.reason != OBSERVED {
             return None;
         }
@@ -232,7 +232,7 @@ impl Observed {
         })
     }
 
-    fn record(&self) -> Result<Record, oer_portable_diagnostics::fault::Error> {
+    fn record(&self) -> Result<Record, oer_portable_records_diagnostics::fault::Error> {
         Record::encode(
             Class::CpuException,
             Domain::ExceptionObservation,
@@ -374,7 +374,7 @@ pub fn report_previous() {
 /// monitoring and respects a debugger's ownership.
 #[cfg(target_arch = "riscv32")]
 pub fn report_stack_guard() {
-    let (control, address) = oer_portable_riscv::selected_trigger_data();
+    let (control, address) = oer_portable_machine_riscv::selected_trigger_data();
     let hart = oer_soc_espressif_family_platform_runtime::trap::TrapRegisters::read().hart;
     let _written = crate::console::early(&Note::stack_guard(
         hart as u32,

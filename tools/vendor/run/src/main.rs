@@ -38,8 +38,8 @@ mod time;
 use std::{io::Write as _, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
-use oer_portable_address_space::{Address, Image as ImageSpace};
-use oer_tools_pins_artifacts::{Manifest, Origin};
+use oer_build_pins_artifacts::{Manifest, Origin};
+use oer_portable_values_address_space::{Address, Image as ImageSpace};
 use oer_tools_repository_checkout::Checkout;
 use oer_tools_vendor_journal_run::{
     image::Image,
@@ -285,7 +285,7 @@ impl Comparison {
 
 /// A pinned file: its path in the store and its line in the report.
 fn pinned(root: &std::path::Path, id: &str) -> Result<(PathBuf, String), String> {
-    let path = oer_tools_pins_artifacts::artifacts::fetched(root, CHIP, id)
+    let path = oer_build_pins_artifacts::artifacts::fetched(root, CHIP, id)
         .map_err(|error| error.to_string())?;
     let manifest = Manifest::load(root, CHIP).map_err(|error| error.to_string())?;
     let artifact = manifest.artifact(id).map_err(|error| error.to_string())?;
@@ -324,7 +324,7 @@ fn spanned(
 /// The chip's internal SRAM, its first address and the one past its end:
 /// the chip facts' words, one step inside.
 fn sram() -> Result<(Address<ImageSpace>, Address<ImageSpace>), String> {
-    oer_tools_chip_profile::Profile::tracked(CHIP)
+    oer_build_chip_profile::Profile::tracked(CHIP)
         .map_err(|error| error.to_string())?
         .facts
         .memory

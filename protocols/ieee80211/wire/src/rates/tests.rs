@@ -1,5 +1,5 @@
 use super::*;
-use oer_portable_bounded::Member;
+use oer_portable_values_bounded::Member;
 
 #[test]
 fn basic_selection_keeps_only_flagged_rates_of_both_elements() {

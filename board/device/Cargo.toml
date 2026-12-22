@@ -11,8 +11,8 @@ description = "One board plugged into this computer: found over USB, its port, c
 [dependencies]
 espflash = { version = "4.7.0", default-features = false, features = ["serialport"] }
 oer-board-identity = { path = "../identity" }
-oer-tools-chip-facts = { path = "../../tools/chip/facts" }
-oer-tools-image-bundle = { path = "../../tools/image/bundle" }
+oer-build-chip-facts = { path = "../../build/chip/facts" }
+oer-build-image-bundle = { path = "../../build/image/bundle" }
 oer-tools-os-durable = { path = "../../tools/os/durable" }
 oer-tools-os-process = { path = "../../tools/os/process" }
 oer-tools-os-serial = { path = "../../tools/os/serial" }

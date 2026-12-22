@@ -9,8 +9,8 @@ description = "ESP32-S31 IP block: the PLL clock gates of HP_ALIVE_SYS"
 
 [dependencies]
 oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
-oer-portable-bounded = { path = "../../../../../../portable/bounded" }
-oer-portable-mmio = { path = "../../../../../../portable/mmio" }
+oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 
 [lints]
 workspace = true

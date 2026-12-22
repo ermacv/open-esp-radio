@@ -12,7 +12,7 @@ builds run.
   unrelated LLVM on `PATH`.
 - `require(Tool)` fails unless the tool runs.
 - The image compiler setup is the image pipeline's
-  (`oer_tools_image_build::compiler`).
+  (`oer_build_image_build::compiler`).
 - `workspace::{binary, build}`: locate a host binary in this workspace's
   `target/tools` directory, or build its package with the tools profile.
 

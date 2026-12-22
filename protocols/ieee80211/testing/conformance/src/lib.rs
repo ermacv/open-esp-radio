@@ -32,7 +32,7 @@ use core::task::{Context, Poll, Waker};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use std::vec::Vec;
 
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
     AccessPoint, AgreementIs, AgreementNow, AgreementPlace, ControlCommands, GateIs, GateNow,
     GatePort, GroupIs, GroupNow, GroupPlace, InterfaceLayout, InterfaceRights, InterfaceRole,

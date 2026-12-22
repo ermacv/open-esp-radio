@@ -12,7 +12,7 @@ tools/
   repository/ what a tool knows of this repository: its checkout and Git, the pinned
               toolchain's programs, the command tree every tool prints
   test/       the layer test (names, unsafe boundary), the compile-fail test support and
-              the register journal (journal/): memories behind portable/mmio's hooked
+              the register journal (journal/): memories behind portable/machine/mmio's hooked
               placement, the record, the device models' contract, the comparison of two runs
   chip/       the chip facts' model, its renders and links, and the chips' profiles and stack policy
   pins/       the vendor pins: artifacts/ reads and fetches them, cli/ is `cargo pins`
@@ -83,15 +83,15 @@ advisory database is fetched into `$CARGO_HOME/advisory-dbs`, the default
 | Task | Entry point |
 | --- | --- |
 | Analyze a captured binary or vendor library | [Blobray](../analysis/blobray-README.md) |
-| Edit or generate the register model | [Register generation](registers/generate/README.md) |
-| Build, inspect or run an application image | [`cargo fw`](image/cli/README.md) |
-| Inspect the image artifact format | [Image bundle](image/bundle/README.md) |
+| Edit or generate the register model | [Register generation](../build/registers/generate/README.md) |
+| Build, inspect or run an application image | [`cargo fw`](fw/README.md) |
+| Inspect the image artifact format | [Image bundle](../build/image/bundle/README.md) |
 | Audit a source-only PHY archive | [PHY archive audit](vendor/cli/PHY_ARCHIVE.md) |
-| Fetch pinned vendor inputs | [Pins library](pins/artifacts/README.md), `cargo pins` |
-| Share the stand: queue, leases, boards | [Arbiter](lab/arbiter/README.md), [a board of the stand](lab/board/STAND.md), `cargo stand --help` |
-| Read or change a record of the stand (a claim, a journal event, the status, a router operation) | [Lab records](lab/records/README.md) |
-| Run a HIL scenario | [`cargo hil`](hil/cli/README.md), [scenarios](../hil/README.md) |
-| Install Linux fixture software | [Fixture contract](lab/fixture/README.md) |
+| Fetch pinned vendor inputs | [Pins library](../build/pins/artifacts/README.md), `cargo pins` |
+| Share the stand: queue, leases, boards | [Arbiter](../lab/arbiter/README.md), [a board of the stand](../lab/board/STAND.md), `cargo stand --help` |
+| Read or change a record of the stand (a claim, a journal event, the status, a router operation) | [Lab records](../lab/records/README.md) |
+| Run a HIL scenario | [`cargo hil`](../hil/host/cli/README.md), [scenarios](../hil/README.md) |
+| Install Linux fixture software | [Fixture contract](../lab/fixture/README.md) |
 | Read the mutants of a sans-IO pull request | [Mutation testing](#mutation-testing) |
 
 Host package paths are listed in the [workspace inventory](../docs/repository-layout.md#workspace-packages).

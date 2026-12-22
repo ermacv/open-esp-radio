@@ -3,8 +3,8 @@
 
 use std::{vec, vec::Vec};
 
-use oer_portable_address_space::Address;
-use oer_portable_mmio::{Block, Host};
+use oer_portable_machine_mmio::{Block, Host};
+use oer_portable_values_address_space::Address;
 use oer_tools_test_journal::{AsWritten, Direction, JournalLog, Region, offset};
 
 use super::Divider;

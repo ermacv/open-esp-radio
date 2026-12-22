@@ -22,8 +22,8 @@
 //! A reply has a place for each peer and TID, so none is queued and none is
 //! refused for want of room ([`RxBlockAckStorage::next_reply`]).
 
-use oer_portable_bounded::Index;
-use oer_portable_events::{EventSink, report};
+use oer_portable_records_events::{EventSink, report};
+use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     ADDBA_ACTION_BODY_LEN, BlockAckAction, BlockAckWindow, BufferSize, DELBA_ACTION_BODY_LEN,
@@ -36,7 +36,7 @@ use super::{
     AddbaResponse, AddbaStatus, AmsduInAmpdu, Arrival, Received, RxAddbaRequest,
     RxBlockAckNegotiation, RxBlockAckSession, RxReorderMpdu, RxReorderRelease,
 };
-use oer_portable_time::{Duration, Instant};
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
     AgreementData, AgreementDataMut, AgreementIs, AgreementNow, AgreementPlace, AgreementSlot,
     Ieee80211Capabilities, InterfaceRole, LinkCommands, Stopped, SupportedBlockAck, SupportedTid,

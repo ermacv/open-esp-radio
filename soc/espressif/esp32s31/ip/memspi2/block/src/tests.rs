@@ -1,8 +1,8 @@
 //! The controller's atoms over the journal: each field read back through
 //! the PAC's view of the same words, the words' other bits as found.
 
-use oer_portable_command_port::{MappedCommand, MappedWrite, Opcode};
-use oer_portable_mmio::Block;
+use oer_portable_machine_mmio::Block;
+use oer_portable_ports_command_port::{MappedCommand, MappedWrite, Opcode};
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::MspiClockDivision,
     spi_mem_s::{Memspi2Psram, Memspi2PsramMmu},
@@ -23,7 +23,7 @@ fn journal(fill: u32) -> (Log, JournalBlock) {
 fn words(
     log: &Log,
     memory: JournalBlock,
-) -> Memspi2Psram<oer_portable_mmio::hook::Hooked<'_, Log>> {
+) -> Memspi2Psram<oer_portable_machine_mmio::hook::Hooked<'_, Log>> {
     Memspi2Psram::new(Block::hooked(log, memory).expect("the words"))
 }
 
@@ -210,7 +210,7 @@ fn the_cache_reaches_the_psram_by_octal_ddr_commands_once_axi_is_allowed() {
 fn mmu_words(
     log: &Log,
     memory: JournalBlock,
-) -> Memspi2PsramMmu<oer_portable_mmio::hook::Hooked<'_, Log>> {
+) -> Memspi2PsramMmu<oer_portable_machine_mmio::hook::Hooked<'_, Log>> {
     Memspi2PsramMmu::new(Block::hooked(log, memory).expect("the words"))
 }
 

@@ -3,9 +3,9 @@
 //! as the platform's contract gives it
 //! ([`LevelTaskLine`](oer_soc_espressif_family_platform_port::LevelTaskLine)).
 
-use oer_portable_hand_over::{Answerer, Ask, LatchRaise, LatchTake};
-use oer_portable_receive_keeper::Ends;
+use oer_portable_memory_hand_over::{Answerer, Ask, LatchRaise, LatchTake};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacInterruptMask;
+use oer_soc_espressif_family_drivers_receive_keeper::Ends;
 use oer_soc_espressif_family_platform_port::{LevelTaskLine, LevelWait};
 
 use crate::{

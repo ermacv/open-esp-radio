@@ -15,7 +15,7 @@ fn command(direction: ReadWrite, dac: u8) -> Step {
 fn master(value: u32) -> Step {
     Step::Access(Access {
         region: regions::i2c_ana_mst::REGION,
-        offset: oer_portable_address_space::Offset::new(0x20),
+        offset: oer_portable_values_address_space::Offset::new(0x20),
         width: Width::Word,
         direction: Direction::Write,
         value,
@@ -25,7 +25,7 @@ fn master(value: u32) -> Step {
 fn code(value: u32) -> Step {
     Step::Access(Access {
         region: regions::lp_tsens::REGION,
-        offset: oer_portable_address_space::Offset::new(0),
+        offset: oer_portable_values_address_space::Offset::new(0),
         width: Width::Word,
         direction: Direction::Read,
         value,

@@ -9,8 +9,8 @@ publish = false
 description = "Concrete RV32 execution of a function, under the extensions its caller gives, over typed memory segments and a bus, ending in its return or a typed stop"
 
 [dependencies]
-oer-portable-address-space = { path = "../../portable/address-space" }
-oer-portable-bounded = { path = "../../portable/bounded" }
+oer-portable-values-address-space = { path = "../../portable/values/address-space" }
+oer-portable-values-bounded = { path = "../../portable/values/bounded" }
 oer-analysis-riscv-decode = { path = "../riscv-decode" }
 
 [dev-dependencies]

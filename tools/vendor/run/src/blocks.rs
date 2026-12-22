@@ -30,7 +30,7 @@
 //! one procedure, the whole entry, and its block runs from the first
 //! parting to the last.
 
-use oer_portable_address_space::{Address, Image};
+use oer_portable_values_address_space::{Address, Image};
 use oer_tools_test_journal::{Access, Direction, Entry, EntryIndex};
 use oer_tools_vendor_journal_run::planes::{Departure, Kinds, Mark, Planed, Viewed};
 

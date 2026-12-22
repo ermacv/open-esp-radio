@@ -11,8 +11,8 @@
 //! `ESP_IDF_4D80C1B2_S31_TIMER1_LL` (one layout for both timers) and
 //! `HW23_S31_TIMG0_RELOAD_20261027`.
 
-use oer_portable_bounded::bits::U16;
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
+use oer_portable_values_bounded::bits::U16;
 
 use crate::registers::{Timer0, Timer1, t0config, t1config};
 

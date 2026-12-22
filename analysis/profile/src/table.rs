@@ -4,7 +4,7 @@ use core::fmt;
 use std::collections::BTreeMap;
 
 use oer_analysis_elf::Result;
-use oer_portable_address_space::Address;
+use oer_portable_values_address_space::Address;
 
 use crate::{Account, Code, Sample};
 
@@ -200,7 +200,7 @@ impl Table {
 /// register then holds the return from its own last call.
 fn caller<C: Code + ?Sized>(
     function: &str,
-    back: Address<oer_portable_address_space::Image>,
+    back: Address<oer_portable_values_address_space::Image>,
     code: &C,
 ) -> Result<Option<String>> {
     // The call before it: a call that never returns may be its function's

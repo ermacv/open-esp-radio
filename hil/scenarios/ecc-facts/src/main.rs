@@ -21,13 +21,13 @@ mod reference;
 
 use std::time::Duration;
 
+use oer_hil_host_harness::{Case, Cx, Failure, Scenario, check};
 use oer_hil_services_ecc_facts::{
     CLOCKED, Calculate, Calculated, Chain, Chained, Clocks, Compute, Computed, Encrypt, Encrypted,
     End, Find, Found, Number, Operands, Operate, Operated, Operation, Parity, Point, Request,
     SoftwareWork, Source, Work,
 };
 use oer_protocols_hil_protocol::Service as _;
-use oer_tools_hil_harness::{Case, Cx, Failure, Scenario, check};
 use reference::{Draw, ONE, ORDER, PRIME, ZERO, minus_one, plus_one};
 use serde_json::{Value, json};
 
@@ -94,8 +94,8 @@ const WORKS: [(Work, &str); 6] = [
     (Work::ModDivide, "mod-divide"),
 ];
 
-fn main() -> oer_tools_hil_harness::Main {
-    oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(&CASES)])
+fn main() -> oer_hil_host_harness::Main {
+    oer_hil_host_harness::main(&SCENARIO, &[oer_hil_host_harness::Group::any(&CASES)])
 }
 
 /// The least, the greatest and the mean of a cell's cycles.

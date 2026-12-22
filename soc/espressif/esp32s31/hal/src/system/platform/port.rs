@@ -6,8 +6,8 @@
 //! the PAC's interrupt parts, the owned executor blocks, and pending/debug
 //! reads selected by a checked hart identity.
 
+use oer_portable_machine_mmio::{InterruptSource, SourceNumber};
 use oer_portable_memory_placement::zeroed::ZeroedOnce;
-use oer_portable_mmio::{InterruptSource, SourceNumber};
 use oer_soc_espressif_esp32s31_pac::{bus_monitor::DebugModeStatus, ownership::DebugPeripherals};
 use oer_soc_espressif_family_platform_port as port;
 
@@ -191,7 +191,7 @@ impl port::ExecutorPlatform for Port {
 }
 
 /// Whether the selected hart's debug module is active in `status`.
-fn debug_module_active<P: oer_portable_mmio::Placement>(
+fn debug_module_active<P: oer_portable_machine_mmio::Placement>(
     status: &DebugModeStatus<P>,
     hart: Hart,
 ) -> bool {
@@ -270,7 +270,7 @@ mod tests {
         for hart in oer_soc_espressif_family_platform_port::Hart::ALL {
             assert!(!crate::system::platform::interrupt_controller::is_pending(
                 super::hart(hart),
-                oer_portable_mmio::SourceNumber::new(68)
+                oer_portable_machine_mmio::SourceNumber::new(68)
             ));
             assert!(!Port::debugger_connected(hart));
         }

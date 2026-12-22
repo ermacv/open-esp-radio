@@ -4,7 +4,7 @@
 
 use core::cell::Cell;
 
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_soc_espressif_esp32s31_hal::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
@@ -41,13 +41,13 @@ struct Timer<'l> {
     stalled: Cell<bool>,
 }
 
-impl oer_portable_clock::Clock for Timer<'_> {
+impl oer_portable_ports_clock::Clock for Timer<'_> {
     fn now(&self) -> Instant {
         self.stepping.now()
     }
 }
 
-impl oer_portable_clock::Timer for Timer<'_> {
+impl oer_portable_ports_clock::Timer for Timer<'_> {
     async fn wait_until(&self, at: Instant) {
         if self.stalled.get() {
             core::future::pending::<()>().await;
@@ -56,8 +56,8 @@ impl oer_portable_clock::Timer for Timer<'_> {
     }
 }
 
-impl oer_portable_settle::SettleCounter for Timer<'_> {
-    fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+impl oer_portable_ports_settle::SettleCounter for Timer<'_> {
+    fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
         self.stepping.cycles(limit)
     }
     fn sample(&self) -> u32 {

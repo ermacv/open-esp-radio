@@ -1,6 +1,6 @@
 //! The open promiscuous receive frontier over host memory.
 
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_pac::wifi_mac::{misc_packet_policy, policy};
 
 use crate::radio::ieee80211::registers::HostWords;

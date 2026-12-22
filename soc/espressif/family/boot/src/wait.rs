@@ -6,7 +6,7 @@
 //! the RTC watchdog the bootloader armed. A wait ends with its value, or with
 //! a [`WaitFailure`] naming it: past its own bound, or past the deadline.
 //!
-//! Like `oer-portable-settle`, a poll reads the time before each attempt and
+//! Like `oer-portable-ports-settle`, a poll reads the time before each attempt and
 //! runs one attempt after the limit was seen, so an interrupt between an
 //! attempt and the time check never fails a wait whose hardware completed
 //! meanwhile.
@@ -17,8 +17,8 @@
 //! plus its bound plus one tick, and a wait that fails fails one tick later
 //! than its bound alone would say.
 
-use oer_portable_clock::Clock;
-use oer_portable_time::{Duration, Instant};
+use oer_portable_ports_clock::Clock;
+use oer_portable_values_time::{Duration, Instant};
 
 /// The unit of the clock a boot wait reads: one microsecond, the least
 /// step its time can show.
@@ -245,7 +245,7 @@ impl<C: Clock + ?Sized> Copy for BoundedWait<'_, '_, C> {}
 
 /// The boot's wait as a device's: each use one poll of this wait under the
 /// deadline, counted from its own start.
-impl<C: Clock + ?Sized> oer_portable_settle::Wait for BoundedWait<'_, '_, C> {
+impl<C: Clock + ?Sized> oer_portable_ports_settle::Wait for BoundedWait<'_, '_, C> {
     type Exhausted = WaitFailure;
     fn until_idle(self, mut idle: impl FnMut() -> bool) -> Result<(), WaitFailure> {
         self.poll(|| idle().then_some(()))

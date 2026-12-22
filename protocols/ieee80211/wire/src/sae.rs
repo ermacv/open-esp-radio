@@ -14,7 +14,7 @@
 
 use crate::element::{ElementId, ElementIdExtension};
 use crate::security::SaePwe;
-use oer_portable_wire::{Reader, Writer};
+use oer_portable_values_wire::{Reader, Writer};
 
 /// Octets of the Finite Cyclic Group field that starts an SAE Commit body
 /// and of the Send-Confirm field that starts an SAE Confirm body.
@@ -54,7 +54,7 @@ pub const fn element_coordinates(
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// A two-octet little-endian field of an SAE body: the Finite Cyclic
     /// Group, a group of the Rejected Groups element, or the Send-Confirm.
     /// SOURCE: IEEE Std 802.11-2020, 9.4.1.42 (Finite Cyclic Group field),
@@ -165,7 +165,7 @@ impl SaeCommitValues {
             .and_then(|length| length.checked_add(if container.is_some() { 3 } else { 0 }))
             .ok_or(SaeBodyError::Malformed)?;
         let mut writer = Writer::new(output.get_mut(..length).ok_or(SaeBodyError::Malformed)?);
-        let mut write = || -> Result<(), oer_portable_wire::Error> {
+        let mut write = || -> Result<(), oer_portable_values_wire::Error> {
             writer.u16_le(SAE_GROUP_P256)?;
             if !h2e {
                 writer.write(token)?;
@@ -275,7 +275,8 @@ pub const fn anti_clogging_token_container_header(token_len: usize) -> Option<[u
     let Some(length) = token_len.checked_add(1) else {
         return None;
     };
-    let Ok(length) = oer_portable_bounded::Length::<{ u8::MAX as usize }>::new(length) else {
+    let Ok(length) = oer_portable_values_bounded::Length::<{ u8::MAX as usize }>::new(length)
+    else {
         return None;
     };
     Some([

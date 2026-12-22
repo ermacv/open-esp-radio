@@ -5,7 +5,7 @@
 //! `oer-protocols-ieee80211-core-upper-mac`, which a backend running the Espressif policy
 //! instantiates with them.
 
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 use oer_protocols_ieee80211_core_upper_mac::{AckFailureAccounting, AmpduRetryPolicy, RetryLimits};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 

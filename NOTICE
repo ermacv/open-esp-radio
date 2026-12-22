@@ -140,7 +140,7 @@ Source:    https://github.com/esp-rs/esp-hal, ld/riscv/hal-defaults.x
 Copyright: the esp-rs contributors
 License:   MIT OR Apache-2.0
 
-tools/chip/render/src/vectors.rs (`linker_defaults`) repeats its
+build/chip/render/src/vectors.rs (`linker_defaults`) repeats its
 PROVIDE(interruptN = DefaultHandler) symbol interface.
 
 From the pinned fork https://github.com/ermacv/esp-hal at
@@ -160,7 +160,7 @@ License:   ISC (text below)
 A generated subset of the regulatory rules (frequency spans, power limits and
 flags of the listed countries) as data in
 protocols/radio/regulatory/facts/domains.toml, taken by
-tools/regulatory/generate.
+build/regulatory/generate.
 
 
 Not derived

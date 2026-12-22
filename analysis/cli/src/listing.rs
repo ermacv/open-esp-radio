@@ -3,7 +3,7 @@
 use oer_analysis_riscv_model::{
     AbstractValue, EdgeKind, FunctionRecord, MemoryKind, SymbolId, ValueAlternative,
 };
-use oer_portable_address_space::{Address, Image};
+use oer_portable_values_address_space::{Address, Image};
 use std::collections::BTreeMap;
 
 const ZERO: u8 = 0;

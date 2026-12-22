@@ -11,9 +11,9 @@ use oer_soc_espressif_family_drivers_pmu::sleep::{
 use super::SleepRegisters;
 
 type HostSleep<'a> = SleepRegisters<
-    oer_portable_mmio::Host<'a>,
-    oer_portable_mmio::Host<'a>,
-    oer_portable_mmio::Host<'a>,
+    oer_portable_machine_mmio::Host<'a>,
+    oer_portable_machine_mmio::Host<'a>,
+    oer_portable_machine_mmio::Host<'a>,
 >;
 
 /// Host memory of `bytes` bytes, each word `fill`.

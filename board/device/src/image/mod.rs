@@ -2,7 +2,7 @@
 //! operation that changes it.
 //!
 //! [`write()`] is the only writer of a board's flash on the host: the LAB
-//! service calls it for its boards (`oer-tools-lab-board`). Under the
+//! service calls it for its boards (`oer-lab-board`). Under the
 //! board's [`DeviceAccess`] it
 //!
 //! 1. reads the bundle's flash contents **once** into owned bytes (its
@@ -55,8 +55,8 @@ use crate::Result;
 
 use crate::flash::After;
 use oer_board_identity::DeviceId;
-pub use oer_tools_chip_facts::Start;
-use oer_tools_image_bundle::{ImageBundle, Snapshot};
+pub use oer_build_chip_facts::Start;
+use oer_build_image_bundle::{ImageBundle, Snapshot};
 use serde::{Deserialize, Serialize};
 
 /// Format of a receipt file.

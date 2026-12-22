@@ -3,7 +3,7 @@
 //! of its block, and its output where no code is scripted, reads as
 //! written.
 
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::tsens::ctrl;
 use oer_tools_test_journal::{Read, offset};
 

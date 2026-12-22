@@ -19,14 +19,14 @@
 //! answer that cannot be encoded, is refused to the host as
 //! `Rejected(Internal)` and counted. What follows a command's write
 //! ([`After`]) is done here, after the write: a trap ends the run. A note is a
-//! typed [`oer_portable_diagnostics::Note`]; the console writes one only for
+//! typed [`oer_portable_records_diagnostics::Note`]; the console writes one only for
 //! the early writer's losses. The console formats no text.
 
 use core::pin::pin;
 
 use embassy_futures::select::{Either, select};
 use embedded_io_async::{Read, Write};
-use oer_portable_diagnostics::{MAX_NOTE_LINE, Note, emit_note};
+use oer_portable_records_diagnostics::{MAX_NOTE_LINE, Note, emit_note};
 use oer_protocols_hil_protocol::base::{ImageKeySet, RejectReason, Rejected};
 use oer_protocols_hil_protocol::{FrameDecoder, FrameEncoder, RequestIdentity};
 

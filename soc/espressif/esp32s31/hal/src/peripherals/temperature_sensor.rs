@@ -24,15 +24,15 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
-use oer_portable_byte_registers::{ByteField, FieldValue};
-use oer_portable_settle::Wait;
+use oer_portable_ports_settle::Wait;
+use oer_portable_values_byte_registers::{ByteField, FieldValue};
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{self as analog_bus, Master, Request};
 
 pub mod ops;
 
 /// Named minimum settle between asserting SAR-I2C reset and enabling power.
-pub const SAR_I2C_RESET_SETTLE: oer_portable_settle::SettleLimit =
-    oer_portable_settle::SettleLimit::constant::<1>();
+pub const SAR_I2C_RESET_SETTLE: oer_portable_ports_settle::SettleLimit =
+    oer_portable_ports_settle::SettleLimit::constant::<1>();
 
 /// The temperature sensor's device, off: its three words.
 pub struct TemperatureDevice<P: RadioPlacement = ChipPlacement> {

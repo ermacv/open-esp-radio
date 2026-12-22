@@ -35,7 +35,7 @@ const IEEE80211_TO_DS: u8 = 0x01;
 const IEEE80211_FROM_DS: u8 = 0x02;
 #[cfg(test)]
 const IEEE80211_QOS_AMSDU_PRESENT: u8 = 0x80;
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// An A-MSDU subframe header's Length, big-endian.
     /// SOURCE: IEEE Std 802.11-2020, 9.3.2.2.2 (Basic A-MSDU subframe format,
     /// Figure 9-69).
@@ -182,7 +182,7 @@ impl MsduHeader {
     /// Address, Source Address, Length/Type, most significant octet
     /// first), which RFC 1042 encapsulates (IEEE Std 802.11-2020, 5.1.4).
     pub fn parse(frame: &[u8]) -> Result<(Self, &[u8]), MsduTooShort> {
-        let mut reader = oer_portable_wire::Reader::new(frame);
+        let mut reader = oer_portable_values_wire::Reader::new(frame);
         let destination = Eui48::read(&mut reader).map_err(|_| MsduTooShort)?;
         let source = Eui48::read(&mut reader).map_err(|_| MsduTooShort)?;
         let ether_type = EtherType::read(&mut reader).map_err(|_| MsduTooShort)?;
@@ -321,7 +321,7 @@ impl<'a> AmsduSubframes<'a> {
     /// Split the next subframe and its padding off `remaining`; on an error
     /// `remaining` is unchanged.
     fn split_subframe(&mut self) -> Result<MsduParts<'a>, DataDecapError> {
-        let mut reader = oer_portable_wire::Reader::new(self.remaining);
+        let mut reader = oer_portable_values_wire::Reader::new(self.remaining);
         let header = reader
             .array::<AMSDU_SUBFRAME_HEADER_LEN>()
             .map_err(|_| DataDecapError::Truncated)?;
@@ -343,12 +343,12 @@ impl<'a> AmsduSubframes<'a> {
             length1,
         ] = *header;
         let msdu_length = AmsduLength::from_bytes([length0, length1]).value();
-        let mut reader = oer_portable_wire::Reader::new(body);
+        let mut reader = oer_portable_values_wire::Reader::new(body);
         let msdu = reader
             .take(usize::from(msdu_length))
             .map_err(|_| DataDecapError::Truncated)?;
         let rest = reader.remaining();
-        let mut reader = oer_portable_wire::Reader::new(msdu);
+        let mut reader = oer_portable_values_wire::Reader::new(msdu);
         let llc = reader
             .array::<LLC_SNAP_HEADER_LEN>()
             .map_err(|_| DataDecapError::Truncated)?;
@@ -372,7 +372,7 @@ impl<'a> AmsduSubframes<'a> {
                 .checked_sub(complete % 4)
                 .ok_or(DataDecapError::Truncated)?
                 % 4;
-            let mut reader = oer_portable_wire::Reader::new(rest);
+            let mut reader = oer_portable_values_wire::Reader::new(rest);
             let _ = reader
                 .take(padding)
                 .map_err(|_| DataDecapError::Truncated)?;
@@ -628,7 +628,7 @@ fn single_payload<'a>(
     header: crate::frame::DecodedHeader<'_>,
     payload: &'a [u8],
 ) -> Result<MsduParts<'a>, DataDecapError> {
-    let mut reader = oer_portable_wire::Reader::new(payload);
+    let mut reader = oer_portable_values_wire::Reader::new(payload);
     let llc = reader
         .array::<LLC_SNAP_HEADER_LEN>()
         .map_err(|_| DataDecapError::Truncated)?;
@@ -663,7 +663,7 @@ pub fn amsdu_subframes<'a>(
 }
 
 fn aggregate_payload(payload: &[u8]) -> Result<AmsduSubframes<'_>, DataDecapError> {
-    let mut reader = oer_portable_wire::Reader::new(payload);
+    let mut reader = oer_portable_values_wire::Reader::new(payload);
     let first = reader
         .array::<{ AMSDU_SUBFRAME_HEADER_LEN + LLC_SNAP_HEADER_LEN }>()
         .map_err(|_| DataDecapError::Truncated)?;

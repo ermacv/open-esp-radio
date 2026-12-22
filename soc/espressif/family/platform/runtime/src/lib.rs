@@ -51,7 +51,7 @@
 //! chip through the platform port (`oer-soc-espressif-family-platform-port`), whose
 //! metadata names it to the build; the build generates the vector tables,
 //! every hart's line entries, each line's default handler and the interrupt
-//! table's lines from its facts (`oer-tools-chip-facts`): its harts and CLIC
+//! table's lines from its facts (`oer-build-chip-facts`): its harts and CLIC
 //! lines. The hart geometry is the port's, and the image names its platform
 //! (the HAL's port type) once, in [`entry!`].
 //!
@@ -160,28 +160,34 @@ pub enum BootError {
 
 impl BootError {
     /// The boot-failure reason carried by the image's diagnostic record.
-    pub const fn name(self) -> oer_portable_diagnostics::Name<32> {
+    pub const fn name(self) -> oer_portable_records_diagnostics::Name<32> {
         match self {
-            Self::WrongHart { .. } => oer_portable_diagnostics::name!("interrupt-hart"; 32),
-            Self::NoInterruptStack { .. } => oer_portable_diagnostics::name!("interrupt-stack"; 32),
-            Self::InvalidStackGuard { .. } => {
-                oer_portable_diagnostics::name!("interrupt-stack-guard"; 32)
+            Self::WrongHart { .. } => oer_portable_records_diagnostics::name!("interrupt-hart"; 32),
+            Self::NoInterruptStack { .. } => {
+                oer_portable_records_diagnostics::name!("interrupt-stack"; 32)
             }
-            Self::ForeignVectors => oer_portable_diagnostics::name!("interrupt-vectors"; 32),
+            Self::InvalidStackGuard { .. } => {
+                oer_portable_records_diagnostics::name!("interrupt-stack-guard"; 32)
+            }
+            Self::ForeignVectors => {
+                oer_portable_records_diagnostics::name!("interrupt-vectors"; 32)
+            }
             Self::InterruptController(
                 oer_soc_espressif_family_platform_interrupt_table::Error::WrongControlBits {
                     ..
                 },
-            ) => oer_portable_diagnostics::name!("interrupt-control-bits"; 32),
+            ) => oer_portable_records_diagnostics::name!("interrupt-control-bits"; 32),
             Self::InterruptController(
                 oer_soc_espressif_family_platform_interrupt_table::Error::WrongInterruptCount {
                     ..
                 },
-            ) => oer_portable_diagnostics::name!("interrupt-count"; 32),
+            ) => oer_portable_records_diagnostics::name!("interrupt-count"; 32),
             Self::InterruptController(
                 oer_soc_espressif_family_platform_interrupt_table::Error::WrongLevelBits { .. },
-            ) => oer_portable_diagnostics::name!("interrupt-level-bits"; 32),
-            Self::InterruptController(_) => oer_portable_diagnostics::name!("interrupt-table"; 32),
+            ) => oer_portable_records_diagnostics::name!("interrupt-level-bits"; 32),
+            Self::InterruptController(_) => {
+                oer_portable_records_diagnostics::name!("interrupt-table"; 32)
+            }
         }
     }
 }
@@ -370,7 +376,7 @@ impl<
     > {
         stacks::verify_current_hart_vectors()?;
         self.router.verify()?;
-        oer_portable_riscv::enable_interrupts();
+        oer_portable_machine_riscv::enable_interrupts();
         Ok((self.router, self.admission.into_hart()))
     }
 }
@@ -380,7 +386,7 @@ impl<
 #[cfg(target_arch = "riscv32")]
 pub fn idle() -> ! {
     loop {
-        oer_portable_riscv::wait_for_interrupt();
+        oer_portable_machine_riscv::wait_for_interrupt();
     }
 }
 
@@ -389,7 +395,7 @@ pub fn idle() -> ! {
 /// running.
 #[cfg(target_arch = "riscv32")]
 pub fn halt() -> ! {
-    oer_portable_riscv::disable_interrupts();
+    oer_portable_machine_riscv::disable_interrupts();
     idle()
 }
 

@@ -10,7 +10,7 @@ description = "The USB Serial/JTAG console of Espressif chips over the chip HAL'
 
 [dependencies]
 embedded-io-async = "0.7.0"
-oer-portable-diagnostics = { path = "../../../../../portable/diagnostics" }
+oer-portable-records-diagnostics = { path = "../../../../../portable/records/diagnostics" }
 oer-soc-espressif-family-platform-interrupt-table = { path = "../../platform/interrupt-table" }
 oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
 

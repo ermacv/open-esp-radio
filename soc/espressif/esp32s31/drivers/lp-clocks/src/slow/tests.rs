@@ -6,10 +6,10 @@ use core::cell::Cell;
 use std::vec::Vec;
 
 use oer_ip_espressif_timg_block::registers::{Calibration, rtccalicfg, rtccalicfg1, rtccalicfg2};
-use oer_portable_address_space::Offset;
-use oer_portable_mmio::Block;
-use oer_portable_settle::SettleCounter;
-use oer_portable_time::{Duration, Instant};
+use oer_portable_machine_mmio::Block;
+use oer_portable_ports_settle::SettleCounter;
+use oer_portable_values_address_space::Offset;
+use oer_portable_values_time::{Duration, Instant};
 use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::{
     HpSysClkrstTimg0Calibration, timergrp0_tgrt_ctrl0,
 };
@@ -188,7 +188,7 @@ impl Answers for Counter {
 }
 
 /// The boot's clock over the run's time: each reading one microsecond on.
-struct Ticking<'t>(&'t oer_portable_time_virtual::VirtualCounter);
+struct Ticking<'t>(&'t oer_tools_test_time_virtual::VirtualCounter);
 
 impl Clock for Ticking<'_> {
     fn now(&self) -> Instant {

@@ -8,8 +8,8 @@ use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
-use oer_portable_hand_over::{AffineSpscQueue, Ask, Latch, Question};
-use oer_portable_receive_keeper::{Down, Ends, Place, Served, Stop};
+use oer_portable_memory_hand_over::{AffineSpscQueue, Ask, Latch, Question};
+use oer_soc_espressif_family_drivers_receive_keeper::{Down, Ends, Place, Served, Stop};
 use oer_soc_espressif_family_drivers_receive_list::{Anomaly, RebindBlocked};
 
 use super::*;

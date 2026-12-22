@@ -1,7 +1,7 @@
 //! The flash MMU: its table lent to the family's mapping, and the image
 //! mapped through it.
 
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::{
     ENTRIES, EntryIndex, FlashController, PAGE_BITS, Page,
 };

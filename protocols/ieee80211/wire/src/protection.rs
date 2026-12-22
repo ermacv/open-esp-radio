@@ -125,7 +125,7 @@ impl ApBssProtection {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.11 (ERP element: its ERP
     /// Parameters field).
     pub struct ErpInformation[1] (little) {
@@ -134,7 +134,7 @@ oer_portable_wire::bitfield! {
         pub barker, with_barker: bool = 2..3;
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.56 (HT Operation element).
     pub struct HtProtectionInformation[1] (little) {
         pub mode, with_mode: u8 = 0..2;

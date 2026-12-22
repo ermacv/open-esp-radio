@@ -9,13 +9,13 @@ description = "ESP32-S31 IP block: the low-power watchdog block, the RTC watchdo
 
 [dependencies]
 oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
-oer-portable-mmio = { path = "../../../../../../portable/mmio" }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 
 [dev-dependencies]
-oer-portable-mmio = { path = "../../../../../../portable/mmio", features = ["test-support"] }
-oer-portable-bounded = { path = "../../../../../../portable/bounded" }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
+oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
-oer-portable-address-space = { path = "../../../../../../portable/address-space" }
+oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
 oer-tools-test-journal = { path = "../../../../../../tools/test/journal" }
 
 [lints]

@@ -32,12 +32,12 @@ impl<const H: u8> Hart<H> {
         unsafe_code,
         reason = "the hand-off's identity of the hart is the promise `assume` asks"
     )]
-    pub fn on_hart(&self) -> oer_portable_riscv::OnHart<H> {
+    pub fn on_hart(&self) -> oer_portable_machine_riscv::OnHart<H> {
         // SAFETY: a `Hart<H>` is made only by the runtime's hand-off on hart
         // `H` (the boot entry's `PreAdmission`, a secondary hart's
         // `SecondaryHandoff`), and it is neither `Send` nor `Sync`, so the
         // code that borrows it runs on hart `H`.
-        unsafe { oer_portable_riscv::OnHart::assume() }
+        unsafe { oer_portable_machine_riscv::OnHart::assume() }
     }
 }
 

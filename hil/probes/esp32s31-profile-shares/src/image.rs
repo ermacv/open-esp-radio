@@ -4,10 +4,10 @@
 
 use oer_hil_services_profile::sampler as profile;
 use oer_hil_services_profile_shares as shares;
-use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
-use oer_portable_settle::{SettleCounter as _, SettleLimit};
-use oer_portable_time::Duration;
+use oer_portable_ports_settle::{SettleCounter as _, SettleLimit};
+use oer_portable_records_diagnostics::{Name, name};
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
@@ -172,7 +172,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
 pub(crate) fn fail<const B: usize>(reason: Name<B>) -> ! {
     oer_soc_espressif_family_platform_runtime::fatal::boot_failure::<Port>(reason.as_str(), || {
         let _note = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
-            &oer_portable_diagnostics::Note::runtime_fail(reason),
+            &oer_portable_records_diagnostics::Note::runtime_fail(reason),
         );
     })
 }

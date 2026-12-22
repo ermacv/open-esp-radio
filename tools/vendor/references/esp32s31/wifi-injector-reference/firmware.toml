@@ -8,6 +8,6 @@ pins = "esp32s31"
 # Files outside this directory its build reads: they take part in its
 # build recipe.
 shared = [
-    "../../../../lab/peers/esp32c5-wifi-injector/main/injector.c",
+    "../../../../../lab/peers/esp32c5-wifi-injector/main/injector.c",
     "../../../../../soc/espressif/esp32s31/vendor/esp-idf/partitions/applications.csv",
 ]

@@ -49,7 +49,7 @@
 )]
 
 use core::fmt;
-use oer_portable_bounded::Set;
+use oer_portable_values_bounded::Set;
 
 mod atomic;
 mod base;
@@ -98,7 +98,7 @@ pub use zcmp::{RegisterList, Stack, list_registers};
 pub use zcmt::TableJump;
 pub use zicsr::{Csr, CsrOp};
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// An instruction-set extension beside the RV32I base.
     #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
     pub enum Extension {
@@ -402,7 +402,7 @@ impl Length {
     }
 }
 
-impl From<Length> for oer_portable_address_space::Offset {
+impl From<Length> for oer_portable_values_address_space::Offset {
     /// An instruction's length: the offset of the next one.
     fn from(length: Length) -> Self {
         Self::new(match length {

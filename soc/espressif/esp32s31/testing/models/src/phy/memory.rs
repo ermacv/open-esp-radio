@@ -6,7 +6,7 @@
 
 use core::cell::Cell;
 
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_pac::{
     fe::{PhyMemory, data_0, group_boundary, memory_command},
     instances,

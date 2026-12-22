@@ -17,7 +17,7 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_pac::{hp_system, instances};
 
 /// The power of the accelerator's memories.

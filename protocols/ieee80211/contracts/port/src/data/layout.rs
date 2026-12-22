@@ -5,7 +5,7 @@
 
 use core::marker::PhantomData;
 
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 
 use super::{AgreementSlot, GroupSlot, PairwiseSlot, ReceiveOff};
 use crate::life::{MintSeal, sealed};

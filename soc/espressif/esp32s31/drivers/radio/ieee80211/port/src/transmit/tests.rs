@@ -8,7 +8,7 @@ use core::mem::MaybeUninit;
 use std::boxed::Box;
 
 use oer_portable_memory_placement::zeroed::ZeroedStatic;
-use oer_portable_settle::{SettleCounter, SettleLimit};
+use oer_portable_ports_settle::{SettleCounter, SettleLimit};
 use oer_protocols_ieee80211_contracts_port::{
     BackoffDraw, EdcaParameterSet, Protection, RadioPort, SupportedEdca,
 };
@@ -175,7 +175,10 @@ fn contention() -> (Contention<ModelCaps>, RemainingLifetime) {
     let best_effort = WmmAccessCategory::BestEffort;
     (
         set.contention(best_effort, set.least(best_effort), BackoffDraw(0)),
-        set.remaining(best_effort, oer_portable_time::Duration::from_micros(0)),
+        set.remaining(
+            best_effort,
+            oer_portable_values_time::Duration::from_micros(0),
+        ),
     )
 }
 

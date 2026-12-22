@@ -153,7 +153,7 @@ pub fn read_memory_mode0(
 /// Restore the frequency-control channel index without starting a switch.
 pub fn restore_channel_index(
     registers: &mut impl SharedPhyAccess,
-    index: oer_portable_bounded::Index<256>,
+    index: oer_portable_values_bounded::Index<256>,
 ) {
     ops::set_channel_index(
         &mut phy_blocks_mut(registers).phy_frequency_channel_oracle,
@@ -175,7 +175,7 @@ pub fn configure_i2c_number_addresses(
 /// Publish the pre-delay half of complete rev0 ROM `phy_freq_chan_en_sw`.
 pub fn start_channel_switch(
     registers: &mut impl SharedPhyAccess,
-    index: oer_portable_bounded::Index<256>,
+    index: oer_portable_values_bounded::Index<256>,
 ) {
     ops::start_channel_switch(
         &mut phy_blocks_mut(registers).phy_frequency_channel_oracle,

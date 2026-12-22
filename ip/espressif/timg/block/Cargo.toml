@@ -10,15 +10,15 @@ description = "Espressif's timer group: its two timers' states, its main watchdo
 readme = "README.md"
 
 [dependencies]
-oer-portable-bounded = { path = "../../../../portable/bounded" }
-oer-portable-mmio = { path = "../../../../portable/mmio" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
 
 [build-dependencies]
-oer-tools-registers-shape = { path = "../../../../tools/registers/shape" }
+oer-build-registers-shape = { path = "../../../../build/registers/shape" }
 
 [dev-dependencies]
-oer-portable-address-space = { path = "../../../../portable/address-space" }
-oer-portable-mmio = { path = "../../../../portable/mmio", features = ["test-support"] }
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
 oer-tools-test-journal = { path = "../../../../tools/test/journal" }
 
 [lints]

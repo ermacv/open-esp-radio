@@ -8,10 +8,10 @@ repository.workspace = true
 description = "Each image's static table of interrupt bindings: source from the part's type, CPU line, level, hart and handler per entry; the router that writes routes and lines"
 
 [dependencies]
-oer-portable-riscv = { path = "../../../../../portable/riscv" }
-oer-portable-hand-over = { path = "../../../../../portable/hand-over" }
+oer-portable-machine-riscv = { path = "../../../../../portable/machine/riscv" }
+oer-portable-memory-hand-over = { path = "../../../../../portable/memory/hand-over" }
 oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
-oer-portable-mmio = { path = "../../../../../portable/mmio" }
+oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 static_cell = "2.1.1"
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "zeroable_atomics"] }
 
@@ -21,7 +21,7 @@ tempfile = "=3.27.0"
 
 [dev-dependencies]
 oer-soc-espressif-family-platform-interrupt-table = { path = ".", features = ["test-support"] }
-oer-portable-riscv = { path = "../../../../../portable/riscv", features = ["test-support"] }
+oer-portable-machine-riscv = { path = "../../../../../portable/machine/riscv", features = ["test-support"] }
 
 [lints]
 workspace = true

@@ -1,6 +1,6 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use oer_portable_crypto::{
+use oer_portable_crypto_engine::{
     Aes128Key,
     block::EngineStopped,
     rfc3394::{KeyUnwrapError, unwrap},
@@ -28,8 +28,8 @@ use oer_soc_espressif_family_platform_runtime::diagnostics::{
     self, BootSmokePassed, Console, HartAes, HartExchange, HartLiveness, SecondaryReady,
 };
 use oer_soc_espressif_family_platform_runtime::{SecondaryHandoff, panic};
-use oer_portable_hand_over::RequestSlot;
-use oer_portable_clock::{Clock as _, Timer as _};
+use oer_portable_memory_hand_over::RequestSlot;
+use oer_portable_ports_clock::{Clock as _, Timer as _};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     contexts { app_wake: 1; hart1_executor: 2; hart1_alarm: 3; }
@@ -89,28 +89,28 @@ const REQUEST: u16 = 7;
 /// records and resets: far above one software interrupt to hart 1 and back,
 /// and above one RFC 3394 unwrap of two semiblocks (twelve blocks of at
 /// most the engine's 1 ms each, on hart 1's timers).
-const EXCHANGE_DEADLINE: oer_portable_time::Duration = oer_portable_time::Duration::from_millis(100);
+const EXCHANGE_DEADLINE: oer_portable_values_time::Duration = oer_portable_values_time::Duration::from_millis(100);
 
 /// The liveness supervision of hart 1: a beat every 100 ms, each echoed
 /// within 50 ms. Stated configuration, not a measured latency.
 const LIVENESS: Period = match Period::new(
-    oer_portable_time::Duration::from_millis(100),
-    oer_portable_time::Duration::from_millis(50),
+    oer_portable_values_time::Duration::from_millis(100),
+    oer_portable_values_time::Duration::from_millis(50),
 ) {
     Ok(period) => period,
     Err(_) => panic!("the liveness deadline lies within its period"),
 };
 /// When the boot task looks for the supervisor's first round again: by then
 /// that round completed or its expiry reset the image.
-const FIRST_ROUND: oer_portable_time::Duration =
-    match LIVENESS.deadline().checked_add(oer_portable_time::Duration::from_millis(1)) {
+const FIRST_ROUND: oer_portable_values_time::Duration =
+    match LIVENESS.deadline().checked_add(oer_portable_values_time::Duration::from_millis(1)) {
         Some(bound) => bound,
         None => panic!("the first round's bound fits"),
     };
 
 /// How long hart 1's AES task waits on its own timer before each unwrap:
 /// a wait the boot hart's writer must program on hart 1's comparator.
-const HART1_TIMER: oer_portable_time::Duration = oer_portable_time::Duration::from_millis(2);
+const HART1_TIMER: oer_portable_values_time::Duration = oer_portable_values_time::Duration::from_millis(2);
 
 /// RFC 3394 §4.1 (Wrap 128 bits of Key Data with a 128-bit KEK): the KEK.
 const RFC3394_4_1_KEK: [u8; 16] = [
@@ -211,7 +211,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
     // Before anything can panic and overwrite it.
     let previous = panic::peek_previous();
     let Some(root) = Root::take() else {
-        fail(oer_portable_diagnostics::name!("root-taken"; 32));
+        fail(oer_portable_records_diagnostics::name!("root-taken"; 32));
     };
     let (
         (
@@ -265,7 +265,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
         Err(error) => fail(error.name()),
     };
     let Some(interrupts) = Interrupts::take() else {
-        fail(oer_portable_diagnostics::name!("interrupt-table"; 32));
+        fail(oer_portable_records_diagnostics::name!("interrupt-table"; 32));
     };
     let software = runtime_software_interrupts;
     // Hart 1's executor owns `FROM_CPU1`'s line from here, so the boot
@@ -275,20 +275,20 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
     let Some((supervisor, responder)) =
         liveness::pair(&BEAT_SEAT, &BEAT_POSTED, &BEAT_ANSWERED, LIVENESS, &OBLIGATIONS)
     else {
-        fail(oer_portable_diagnostics::name!("liveness-claimed"; 32));
+        fail(oer_portable_records_diagnostics::name!("liveness-claimed"; 32));
     };
     let (Some(exchange_seat), Some(aes_seat)) = (supervisor.watch(), supervisor.watch()) else {
-        fail(oer_portable_diagnostics::name!("obligation-seats"; 32));
+        fail(oer_portable_records_diagnostics::name!("obligation-seats"; 32));
     };
     let Some((exchange, server)) =
         oer_soc_espressif_family_platform_executor::peer::pair(&SLOT, &POSTED, &ANSWERED, exchange_seat)
     else {
-        fail(oer_portable_diagnostics::name!("exchange-claimed"; 32));
+        fail(oer_portable_records_diagnostics::name!("exchange-claimed"; 32));
     };
     let Some((aes_client, aes_server)) =
         oer_soc_espressif_family_platform_executor::peer::pair(&AES_SLOT, &AES_POSTED, &AES_ANSWERED, aes_seat)
     else {
-        fail(oer_portable_diagnostics::name!("aes-claimed"; 32));
+        fail(oer_portable_records_diagnostics::name!("aes-claimed"; 32));
     };
     // The boot hart's executor writes the SYSTIMER registers; hart 1's
     // executor gets comparator 1 through a grant it routes on hart 1.
@@ -309,7 +309,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
     // exception path, then its own interrupt context, timer and executor; a
     // failure after its release resets.
     let Ok(Some(mut cores)) = Cores::take() else {
-        fail(oer_portable_diagnostics::name!("cores-taken"; 32));
+        fail(oer_portable_records_diagnostics::name!("cores-taken"; 32));
     };
     let hart1 = oer_soc_espressif_esp32s31_platform_runtime::secondary::launch_hart1(
         &mut cores,
@@ -357,7 +357,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
                     || Tasks::supervise(spawner, supervisor).is_err()
                     || Tasks::check(spawner, peers).is_err()
                 {
-                    fail(oer_portable_diagnostics::name!("task-start"; 32));
+                    fail(oer_portable_records_diagnostics::name!("task-start"; 32));
                 }
             },
         )
@@ -392,7 +392,7 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
     // No entry of the table binds the AES interrupt and hart 1's router
     // silenced its own bank at install: the engine polls.
     let Ok(silent) = router.silent::<AesInterrupt>() else {
-        fail(oer_portable_diagnostics::name!("hart1-aes-silent"; 32));
+        fail(oer_portable_records_diagnostics::name!("hart1-aes-silent"; 32));
     };
     let aes = Hart1Aes {
         accelerator: aes.into_polled(silent),
@@ -407,7 +407,7 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         || Hart1Tasks::unwrap(&spawner, (unwrap, aes, id)).is_err()
         || Hart1Tasks::beat(&spawner, liveness).is_err()
     {
-        fail(oer_portable_diagnostics::name!("hart1-task-start"; 32));
+        fail(oer_portable_records_diagnostics::name!("hart1-task-start"; 32));
     }
     match adopted.enable_interrupts() {
         Ok(_router_and_hart) => oer_soc_espressif_family_platform_runtime::idle(),
@@ -513,10 +513,10 @@ async fn ask<Req, const B: usize>(
     client: &mut PeerClient<Req, Hart1Executor, Hart0Executor>,
     request: Req,
     kind: u32,
-    busy: oer_portable_diagnostics::Name<B>,
+    busy: oer_portable_records_diagnostics::Name<B>,
 ) -> Req {
     let Ok(deadline) = EmbassyClock.deadline_after(EXCHANGE_DEADLINE) else {
-        fail(oer_portable_diagnostics::name!("exchange-deadline"; 32));
+        fail(oer_portable_records_diagnostics::name!("exchange-deadline"; 32));
     };
     match client.post(request, deadline) {
         Ok(()) => {}
@@ -559,7 +559,7 @@ async fn check_hart1(start: oer_soc_espressif_family_platform_executor::Given<'_
             hart: 0,
         },
         u32::from(REQUEST),
-        oer_portable_diagnostics::name!("exchange-busy"; 32),
+        oer_portable_records_diagnostics::name!("exchange-busy"; 32),
     )
     .await;
     // The known answer of RFC 3394 §4.1, unwrapped on hart 1.
@@ -571,7 +571,7 @@ async fn check_hart1(start: oer_soc_espressif_family_platform_executor::Given<'_
             response: None,
         },
         AES_KIND,
-        oer_portable_diagnostics::name!("aes-busy"; 32),
+        oer_portable_records_diagnostics::name!("aes-busy"; 32),
     )
     .await;
     let collected = ask(
@@ -581,7 +581,7 @@ async fn check_hart1(start: oer_soc_espressif_family_platform_executor::Given<'_
             response: None,
         },
         AES_KIND,
-        oer_portable_diagnostics::name!("aes-busy"; 32),
+        oer_portable_records_diagnostics::name!("aes-busy"; 32),
     )
     .await;
     let matched = collected
@@ -593,7 +593,7 @@ async fn check_hart1(start: oer_soc_espressif_family_platform_executor::Given<'_
     let mut rounds = LIVENESS_ROUNDS.load(Ordering::Acquire);
     if rounds == 0 {
         let Ok(bound) = EmbassyClock.deadline_after(FIRST_ROUND) else {
-            fail(oer_portable_diagnostics::name!("liveness-deadline"; 32));
+            fail(oer_portable_records_diagnostics::name!("liveness-deadline"; 32));
         };
         EmbassyClock.wait_until(bound).await;
         rounds = LIVENESS_ROUNDS.load(Ordering::Acquire);
@@ -618,14 +618,14 @@ async fn check_hart1(start: oer_soc_espressif_family_platform_executor::Given<'_
         matched,
     });
     if !matched {
-        fail(oer_portable_diagnostics::name!("hart1-aes"; 32));
+        fail(oer_portable_records_diagnostics::name!("hart1-aes"; 32));
     }
     let _ = console.event(&HartLiveness {
         hart: reply.hart,
         rounds,
     });
     if rounds == 0 {
-        fail(oer_portable_diagnostics::name!("liveness-round"; 32));
+        fail(oer_portable_records_diagnostics::name!("liveness-round"; 32));
     }
     let _ = console.event(&BootSmokePassed);
 }
@@ -641,11 +641,11 @@ async fn feed_rtc_watchdog(start: oer_soc_espressif_family_platform_executor::Gi
 }
 
 /// Retain and report a failed boot step before explicitly resetting the image.
-fn fail<const B: usize>(reason: oer_portable_diagnostics::Name<B>) -> ! {
+fn fail<const B: usize>(reason: oer_portable_records_diagnostics::Name<B>) -> ! {
     oer_soc_espressif_family_platform_runtime::fatal::boot_failure::<Port>(
         reason.as_str(),
         || {
-            let _note = usb_serial_jtag::fatal_note(&oer_portable_diagnostics::Note::runtime_fail(reason));
+            let _note = usb_serial_jtag::fatal_note(&oer_portable_records_diagnostics::Note::runtime_fail(reason));
         },
     )
 }

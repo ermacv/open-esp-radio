@@ -8,7 +8,7 @@ use oer_analysis_elf::{
     Contents, Error, Executable, LinkedSection, LinkedSymbol, Place, Relocation, Result, Symbol,
     SymbolKind, Target,
 };
-use oer_portable_address_space::{Address, Image, Offset, Section};
+use oer_portable_values_address_space::{Address, Image, Offset, Section};
 use std::collections::BTreeMap;
 
 /// A code symbol with every other name at its address.

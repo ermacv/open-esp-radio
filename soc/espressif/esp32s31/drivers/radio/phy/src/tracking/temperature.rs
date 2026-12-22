@@ -152,7 +152,7 @@ impl StoredAcquisition {
                     kind: Kind::Window,
                     started: started.to_le_bytes(),
                     // At most `u32::MAX` (checked above): its low word is all of it.
-                    elapsed: oer_portable_bounded::bits::U32::<32>::field_u64::<0>(elapsed)
+                    elapsed: oer_portable_values_bounded::bits::U32::<32>::field_u64::<0>(elapsed)
                         .get()
                         .to_le_bytes(),
                 }

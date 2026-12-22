@@ -1,4 +1,4 @@
-use oer_portable_time::{Duration, Instant};
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_network_wire::tcp::{SackBlock, SequenceNumber};
 
 use super::{Answer, COPIES, Carried, Mended, Mood, PERSISTS, Rack};

@@ -1,5 +1,5 @@
 use crate::radio::ieee80211::registers::{HostWords, MacInterruptMask};
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
 use oer_soc_espressif_esp32s31_pac::wifi_mac::WifiMacInterruptEnable;
 
 #[test]

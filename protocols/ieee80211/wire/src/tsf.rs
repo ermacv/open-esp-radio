@@ -4,7 +4,7 @@
 
 use core::num::{NonZeroU16, NonZeroU64};
 
-use oer_portable_time::{DomainDuration, DomainInstant};
+use oer_portable_values_time::{DomainDuration, DomainInstant};
 
 /// The clock domain of IEEE 802.11 Timing Synchronization Functions:
 /// microseconds of a BSS's TSF (IEEE Std 802.11-2020 11.1.3), the protocol
@@ -129,7 +129,7 @@ impl ComebackTime {
 /// The Timestamp field's octet count.
 pub const TIMESTAMP_LEN: usize = 8;
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.1.10 (Timestamp field): the
     /// sender's TSF timer in microseconds when the frame's first data
     /// symbol reached the antenna.

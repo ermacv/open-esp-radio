@@ -67,11 +67,11 @@
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::num::{NonZeroU8, NonZeroUsize};
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{EtherType, IndividualAddress};
 
-use oer_portable_events::{EventSink, report};
-use oer_portable_time::{Duration, Instant};
+use oer_portable_records_events::{EventSink, report};
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
     AccessPoint as AccessPointRole, BackoffSource, ControlCommands, EmptyGroup, GateIs, GateNow,
     GroupNow, GroupPlace, GroupSlot, Ieee80211Capabilities, InterfaceLayout, InterfaceRights,

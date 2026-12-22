@@ -36,7 +36,7 @@ impl Wakes for TestBinding {
     fn vtable() -> &'static RawWakerVTable {
         &TEST_VTABLE
     }
-    fn level_hart() -> Result<oer_portable_riscv::OnHart<0>, usize> {
+    fn level_hart() -> Result<oer_portable_machine_riscv::OnHart<0>, usize> {
         crate::level::tests::level_hart()
     }
     fn refuse_crossed_level_wake(current: usize) {

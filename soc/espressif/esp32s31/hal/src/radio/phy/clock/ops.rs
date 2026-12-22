@@ -6,10 +6,11 @@
 #![forbid(unsafe_code)]
 
 use crate::radio::phy::registers::{ClockRegisters, PhyPlacement};
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{fe, wifi_bb};
 use {
-    oer_portable_mmio::Placement, oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconRadio,
+    oer_portable_machine_mmio::Placement,
+    oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconRadio,
 };
 
 /// Clear the Wi-Fi enable bit, the only baseband-control bit complete

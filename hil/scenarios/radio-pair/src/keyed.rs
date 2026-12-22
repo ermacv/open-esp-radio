@@ -6,8 +6,8 @@
 //! receiver must find each acknowledged one in clear, its body the
 //! sender's pattern.
 
+use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{self as service, Keyed, KeyedSent};
-use oer_tools_hil_harness::{Cx, Failure};
 
 use crate::figures::window;
 use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver, target};

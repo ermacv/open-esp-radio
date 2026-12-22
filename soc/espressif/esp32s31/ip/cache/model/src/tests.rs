@@ -1,18 +1,19 @@
 use std::vec::Vec;
 
-use oer_portable_mmio::Block;
+use oer_portable_machine_mmio::Block;
 use oer_soc_espressif_esp32s31_pac::cache::cache_divide;
 use oer_tools_test_journal::{Answers, JournalBlock, JournalLog, Read, Region, Write};
 
 use super::*;
 
-const REGION: Region = match oer_portable_address_space::Address::of_usize(instances::cache::BASE) {
-    Some(base) => match Region::new("cache", base, instances::cache::SIZE) {
-        Some(region) => region,
-        None => panic!("the block ends inside the 32-bit space"),
-    },
-    None => panic!("the block's base fits 32 bits"),
-};
+const REGION: Region =
+    match oer_portable_values_address_space::Address::of_usize(instances::cache::BASE) {
+        Some(base) => match Region::new("cache", base, instances::cache::SIZE) {
+            Some(region) => region,
+            None => panic!("the block ends inside the 32-bit space"),
+        },
+        None => panic!("the block's base fits 32 bits"),
+    };
 
 struct Alone {
     caches: Caches,

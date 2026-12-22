@@ -17,7 +17,7 @@
 //!
 //! - The **keeper** ([`keep`]) is a level task's future, started with the
 //!   walker enabled by the port's start. It serves the ring once an entry (the walk's
-//!   units through [`oer_portable_receive_keeper`]'s queues), and gives the
+//!   units through [`oer_soc_espressif_family_drivers_receive_keeper`]'s queues), and gives the
 //!   CPU up until its next entry. Its line is pended by the MAC handler
 //!   above it, for a receive, and by the port below it, for spares and
 //!   places given back and for its stop. It raises the port's task for
@@ -46,13 +46,13 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_hand_over::{
+use oer_portable_memory_hand_over::{
     AffineSpscReceiver, AffineSpscSender, Answerer, Asker, LatchRaise, LatchTake,
 };
-use oer_portable_receive_keeper::{Down, Ends, Place, Served, Stop};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacInterruptMask;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacPlacement;
 use oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEnable;
+use oer_soc_espressif_family_drivers_receive_keeper::{Down, Ends, Place, Served, Stop};
 use oer_soc_espressif_family_drivers_receive_list::{Anomaly, RebindBlocked};
 use oer_soc_espressif_family_platform_port::LevelRun;
 
@@ -67,12 +67,12 @@ pub use mac::{MacEvents, MacRaise, MacSeen, mac_hand_over, wifi_interrupt};
 pub use port::{AtRest, KeeperParts, Receive, Running, Stopped};
 pub use ring::{HalRing, RingWords};
 
-use oer_portable_bounded::Set;
+use oer_portable_values_bounded::Set;
 
 #[cfg(test)]
 mod tests;
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// An order of the port to its keeper.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub enum Order {
@@ -84,7 +84,7 @@ oer_portable_bounded::members! {
 /// What the port orders its keeper, as the orders' latch holds them.
 pub type Orders = Set<Order>;
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// What the keeper indicates to the port. An indication carries no
     /// payload; what was observed is the keeper's outcome
     /// ([`KeeperOutcome`]), given with its end.
@@ -343,7 +343,7 @@ fn answer<R: KeeperRing<W>, U: LevelRun, const W: usize>(
 
 /// One entry's service: the ring served and counted, the port raised for
 /// what went down; the walk's anomaly given back.
-#[oer_portable_hot::hot(1)]
+#[oer_portable_machine_hot::hot(1)]
 fn entry<
     R: KeeperRing<W>,
     U: LevelRun,

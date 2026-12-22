@@ -1,5 +1,5 @@
 //! Protection inputs and decisions shared by upper-MAC and the family policy.
-use oer_portable_bounded::Set;
+use oer_portable_values_bounded::Set;
 use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
 use oer_protocols_ieee80211_contracts_port::Protection;
 use oer_protocols_ieee80211_wire::{
@@ -164,7 +164,7 @@ pub struct ProtectedPpdu {
     pub psdu: TxPsdu,
 }
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// Why one PPDU is protected; several sources can apply at once, a set
     /// of them.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]

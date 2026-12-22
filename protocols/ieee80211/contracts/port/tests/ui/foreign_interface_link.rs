@@ -1,5 +1,5 @@
 #![no_std]
-use oer_portable_bounded::Length;
+use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_port::{AccessPoint, Station, TxPort};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 // A frame is laid for one interface's link, which names the interface it

@@ -7,8 +7,8 @@
 //! from the 'options' field only: options overloaded into 'sname' and 'file'
 //! (RFC 2131, 4.1) are not interpreted.
 
-use oer_portable_wire::octet_code;
-use oer_portable_wire::{Error, Reader, Writer};
+use oer_portable_values_wire::octet_code;
+use oer_portable_values_wire::{Error, Reader, Writer};
 
 use crate::address::Ipv4Address;
 
@@ -48,12 +48,14 @@ impl ElapsedSeconds {
     }
 
     /// The span of the domain `D` the field names.
-    pub const fn span<D>(self) -> oer_portable_time::DomainDuration<D> {
-        oer_portable_time::DomainDuration::from_micros((self.0 as u64).wrapping_mul(1_000_000))
+    pub const fn span<D>(self) -> oer_portable_values_time::DomainDuration<D> {
+        oer_portable_values_time::DomainDuration::from_micros(
+            (self.0 as u64).wrapping_mul(1_000_000),
+        )
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// 'op': the message op code.
     /// SOURCE: RFC 2131, 2, Table 1.
     pub enum Op: u8 {
@@ -64,7 +66,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The DHCP Message Type option's value.
     /// SOURCE: RFC 2132, 9.6 (DHCP Message Type).
     pub enum MessageType: u8 {
@@ -79,7 +81,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The 'flags' field.
     /// SOURCE: RFC 2131, 2, Figure 2 (Format of the 'flags' field).
     pub struct Flags[2] (big) {
@@ -90,7 +92,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The fields before 'flags'.
     /// SOURCE: RFC 2131, 2, Figure 1 (Format of a DHCP message).
     struct Opening[10] (big) {
@@ -151,7 +153,7 @@ octet_code! { "oer_protocols_network_wire::dhcp";
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The value of an option that counts seconds.
     /// SOURCE: RFC 2132, 9.2 (IP Address Lease Time), 9.11 (Renewal (T1) Time
     /// Value) and 9.12 (Rebinding (T2) Time Value).
@@ -160,7 +162,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The value of the Maximum DHCP Message Size option.
     /// SOURCE: RFC 2132, 9.10 (Maximum DHCP Message Size).
     pub struct MessageSize[2] (big) {

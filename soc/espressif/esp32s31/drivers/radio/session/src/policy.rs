@@ -1,7 +1,7 @@
 //! The application's numbers: when to track, at which shifts of the temperature
 //! a branch of a pass runs, and when RF closes.
 
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::owner::TRACKING_PERIOD;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::{
     Branch, TemperatureShift, TrackingDecision, TrackingInputs,

@@ -248,7 +248,7 @@ mod tests {
     fn ones(region: Region, offset: usize) -> Write {
         Write {
             region,
-            offset: oer_portable_address_space::Offset::of_usize(offset).unwrap(),
+            offset: oer_portable_values_address_space::Offset::of_usize(offset).unwrap(),
             width: Width::Word,
             value: u32::MAX,
             word: u32::MAX,

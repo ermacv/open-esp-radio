@@ -68,12 +68,12 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
             11,
         ),
         ("protocols/hil/agent/src/line.rs", 3),
-        ("portable/hand-over/src/exchange.rs", 13),
-        ("portable/hand-over/src/lib.rs", 1),
-        ("portable/hand-over/src/priority.rs", 5),
-        ("portable/hand-over/src/waking.rs", 14),
-        ("portable/waker/src/lib.rs", 7),
-        ("portable/waker/src/model.rs", 3),
+        ("portable/memory/hand-over/src/exchange.rs", 13),
+        ("portable/memory/hand-over/src/lib.rs", 1),
+        ("portable/memory/hand-over/src/priority.rs", 5),
+        ("portable/memory/hand-over/src/waking.rs", 14),
+        ("portable/memory/waker/src/lib.rs", 7),
+        ("portable/memory/waker/src/model.rs", 3),
     ]
     .into_iter()
     .map(|(path, count)| (String::from(path), count))

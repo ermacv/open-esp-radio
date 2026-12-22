@@ -57,8 +57,8 @@ impl Cpu0 {
             CacheRun::Restart => self.cache.start(Buses::all()),
             CacheRun::Keep => {}
         }
-        let cycles = oer_portable_riscv::cycle64();
-        let instructions = oer_portable_riscv::instret64();
+        let cycles = oer_portable_machine_riscv::cycle64();
+        let instructions = oer_portable_machine_riscv::instret64();
         HartCounters {
             cycles,
             instructions,
@@ -99,8 +99,8 @@ impl Cpu1 {
     /// Hart 1's own counters now.
     pub fn counters(&mut self) -> HartClock {
         HartClock {
-            cycles: oer_portable_riscv::cycle64(),
-            instructions: oer_portable_riscv::instret64(),
+            cycles: oer_portable_machine_riscv::cycle64(),
+            instructions: oer_portable_machine_riscv::instret64(),
         }
     }
 

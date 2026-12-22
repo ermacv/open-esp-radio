@@ -9,7 +9,7 @@ use crate::flow::Flow;
 use crate::value::{Computation, Value};
 use crate::{Instruction, IntegerOp, Reg, register_name};
 use core::fmt;
-use oer_portable_bounded::bits::U8;
+use oer_portable_values_bounded::bits::U8;
 
 /// A Zcmp form: the stack forms have no 32-bit counterpart.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]

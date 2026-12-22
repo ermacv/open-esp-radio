@@ -7,8 +7,8 @@
 //! through [`One`], [`Two`] and [`Ticks`], whose operations touch only the
 //! words their row of the table below names.
 
-use oer_portable_bounded::Index;
-use oer_portable_bounded::bits::{U32, ValueError};
+use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::bits::{U32, ValueError};
 use oer_soc_espressif_esp32s31_pac::systimer::{
     Systimer, SystimerClaim, SystimerCounter, SystimerCounterClaim,
     dictionaries::{ComparatorInterrupt, ComparatorWork},
@@ -69,7 +69,11 @@ pub(crate) fn claim() -> (One, Two, Ticks) {
     // handler of this image reads the time. The blocks are volatile accesses
     // at fixed addresses with no reference to memory.
     let (one, two, counter) = unsafe {
-        oer_portable_mmio::assume_owned::<(SystimerClaim, SystimerClaim, SystimerCounterClaim)>()
+        oer_portable_machine_mmio::assume_owned::<(
+            SystimerClaim,
+            SystimerClaim,
+            SystimerCounterClaim,
+        )>()
     };
     let mut one = Systimer::new(one);
     for index in [ONE, TWO] {

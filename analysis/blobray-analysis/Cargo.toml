@@ -9,8 +9,8 @@ publish = false
 description = "Bounded function control-flow analysis"
 
 [dependencies]
-oer-portable-bounded = { path = "../../portable/bounded" }
-oer-portable-address-space = { path = "../../portable/address-space" }
+oer-portable-values-bounded = { path = "../../portable/values/bounded" }
+oer-portable-values-address-space = { path = "../../portable/values/address-space" }
 oer-analysis-riscv-decode = { path = "../riscv-decode" }
 oer-analysis-blobray-domain = { path = "../blobray-domain" }
 oer-analysis-riscv-model = { path = "../riscv-model" }

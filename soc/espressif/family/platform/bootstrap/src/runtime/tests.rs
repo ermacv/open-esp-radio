@@ -1,8 +1,8 @@
 use super::*;
-use oer_portable_time::{Duration, Instant};
-use oer_portable_time_virtual::VirtualClock;
+use oer_portable_values_time::{Duration, Instant};
 use oer_soc_espressif_family_boot::wait::{BootBudget, WaitFailure};
 use oer_soc_espressif_family_platform_layout::{Region, stage_two};
+use oer_tools_test_time_virtual::VirtualClock;
 use std::vec::Vec;
 
 /// A second of boot budget below a watchdog of two.
@@ -393,8 +393,8 @@ fn the_slow_clock_s_record_prints_its_rate_and_its_count() {
     let crystal = Hertz::new(40_000_000).expect("the crystal's rate");
     let rate = SlowClockRate::counted(
         crystal,
-        oer_portable_bounded::bits::U32::<15>::constant::<1024>(),
-        oer_portable_bounded::bits::U32::<25>::constant::<301_176>(),
+        oer_portable_values_bounded::bits::U32::<15>::constant::<1024>(),
+        oer_portable_values_bounded::bits::U32::<25>::constant::<301_176>(),
     )
     .expect("a count");
     let mut bytes = Vec::new();

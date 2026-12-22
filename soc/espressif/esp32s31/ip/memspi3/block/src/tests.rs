@@ -7,8 +7,8 @@ use core::cell::Cell;
 use std::vec::Vec;
 
 use oer_ip_ap_memory_octal_psram_model::Command;
-use oer_portable_command_port::Opcode;
-use oer_portable_mmio::Block;
+use oer_portable_machine_mmio::Block;
+use oer_portable_ports_command_port::Opcode;
 use oer_soc_espressif_esp32s31_ip_memspi3_model::Completion;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{DdrCommandEdge, MspiClockDivision},
@@ -33,7 +33,7 @@ fn journal<A: Answers>(answers: A) -> (JournalLog<A>, JournalBlock) {
 fn port<A: Answers>(
     log: &JournalLog<A>,
     memory: JournalBlock,
-) -> PsramCommandPort<oer_portable_mmio::hook::Hooked<'_, JournalLog<A>>> {
+) -> PsramCommandPort<oer_portable_machine_mmio::hook::Hooked<'_, JournalLog<A>>> {
     PsramCommandPort::new(Memspi3Psram::new(
         Block::hooked(log, memory).expect("the words"),
     ))
@@ -42,7 +42,7 @@ fn port<A: Answers>(
 fn view<A: Answers>(
     log: &JournalLog<A>,
     memory: JournalBlock,
-) -> Memspi3Psram<oer_portable_mmio::hook::Hooked<'_, JournalLog<A>>> {
+) -> Memspi3Psram<oer_portable_machine_mmio::hook::Hooked<'_, JournalLog<A>>> {
     Memspi3Psram::new(Block::hooked(log, memory).expect("the words"))
 }
 

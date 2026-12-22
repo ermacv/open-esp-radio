@@ -32,7 +32,7 @@ use core::{
 };
 
 use oer_portable_memory_placement::{ContextCell, Entered};
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_soc_espressif_family_platform_interrupt_table::signal::{ContextToken, SignalExecutor};
 
 use crate::deadline_cell::DeadlineCell;

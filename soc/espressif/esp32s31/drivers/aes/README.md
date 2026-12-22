@@ -1,10 +1,10 @@
 # S31 crypto
 
 `AesBlocks` holds the HAL's CPU Typical AES port on the clock lent to it and
-is a synchronous AES-128 engine (`oer_portable_crypto::block::Aes128Engine`): loading
+is a synchronous AES-128 engine (`oer_portable_crypto_engine::block::Aes128Engine`): loading
 a key sets the accelerator up, and each block is written, started and waited
 for in place on the `STATE` flag, its output read back before the call
-returns. `oer_portable_crypto::rfc3394::unwrap` runs `oer-portable-crypto`'s one RFC 3394
+returns. `oer_portable_crypto_engine::rfc3394::unwrap` runs `oer-portable-crypto-engine`'s one RFC 3394
 unwrap over it, in place in the caller's buffer. The engine runs on
 the hart its composition places the AES owner on and never yields.
 `runtime::crypto::aes_engine` builds it in the task that owns the crypto
@@ -15,14 +15,14 @@ SDK RPC image, which serves its unwraps to the host; or
 boot-smoke's hart-1 task, which unwraps RFC 3394 §4.1 for the boot hart.
 
 A block waits on `STATE` in the named settle `BLOCK_SETTLE`
-(`oer_portable_settle`, 10 µs on the engine's settle counter: the HAL's
+(`oer_portable_ports_settle`, 10 µs on the engine's settle counter: the HAL's
 `CycleCounter` at the adopted CPU rate in `runtime`). TRM v0.1 §10.5.3 and the pinned ESP-IDF 4d80c1b2 AES HAL state
 no block latency; the bound comes from the `esp32s31-aes-timing` probe (removed; last built at 6ef20cfb2),
 which measured 270–279 cycles (0.87 µs) from the start to `STATE` reading
 idle over 256 blocks at 320 MHz. A block still working at the end of the
 settle stops the engine as `AesStop::Timeout`; any status but idle or
 working stops it as `AesStop::InvalidState`. The engine's callers see only
-`EngineStopped` (`oer_portable_crypto::block`): what the stop observed stays
+`EngineStopped` (`oer_portable_crypto_engine::block`): what the stop observed stays
 in the engine's record, which its holder reads with `last_stop` (the HIL
 `aes` service answers it). No AES IRQ55 is bound: the HAL retains its DMA
 interrupt part with `Silent`, and the engine disables DMA and AES interrupts

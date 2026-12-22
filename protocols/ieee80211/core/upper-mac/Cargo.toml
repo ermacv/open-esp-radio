@@ -14,23 +14,23 @@ readme = "README.md"
 test-support = []
 
 [dependencies]
-oer-portable-events = { path = "../../../../portable/events" }
+oer-portable-records-events = { path = "../../../../portable/records/events" }
 heapless = "0.9.3"
 oer-protocols-ieee80211-contracts-port = { path = "../../contracts/port" }
 oer-protocols-ieee80211-wire = { path = "../../wire" }
 oer-protocols-ieee802-wire = { path = "../../../ieee802/wire" }
 oer-protocols-ieee80211-contracts-security = { path = "../../contracts/security" }
-oer-portable-time = { path = "../../../../portable/time" }
-oer-portable-bounded = { path = "../../../../portable/bounded" }
+oer-portable-values-time = { path = "../../../../portable/values/time" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
-oer-portable-clock = { path = "../../../../portable/clock" }
+oer-portable-ports-clock = { path = "../../../../portable/ports/clock" }
 oer-protocols-ieee80211-contracts-port = { path = "../../contracts/port", features = ["test-support"] }
 oer-protocols-ieee80211-wire = { path = "../../wire", features = ["test-support"] }
-oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }
+oer-tools-test-time-virtual = { path = "../../../../tools/test/time-virtual" }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
 
 [package.metadata.open-radio]

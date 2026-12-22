@@ -3,7 +3,7 @@
 //! SOURCE: RFC 9293, 3.1 (Header Format); RFC 768 (User Datagram Protocol).
 //! A parse does not check the checksum.
 
-use oer_portable_wire::Reader;
+use oer_portable_values_wire::Reader;
 
 /// A UDP header that cannot be one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -14,7 +14,7 @@ pub enum TransportError {
     Length,
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The ports, which begin a TCP and a UDP header alike.
     /// SOURCE: RFC 9293, 3.1 (Header Format); RFC 768 (Format).
     struct PortFields[4] (big) {
@@ -23,7 +23,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// UDP's Length and Checksum.
     /// SOURCE: RFC 768 (Format).
     pub(crate) struct UdpNumbers[4] (big) {

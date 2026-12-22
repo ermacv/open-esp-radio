@@ -121,7 +121,7 @@ impl<L: DmaLayout> DmaRef<L> {
     /// lie there is the `L`'s layout, its owner's.
     pub fn item<E, const N: usize>(
         self,
-        at: oer_portable_bounded::Index<N>,
+        at: oer_portable_values_bounded::Index<N>,
     ) -> DmaWindowAddress<L::Window> {
         let stride: u32 = const {
             match N.checked_mul(size_of::<E>()) {
@@ -177,7 +177,7 @@ impl<L: DmaLayout> core::fmt::Debug for DmaRef<L> {
 #[cfg(test)]
 mod item_tests {
     use super::{DmaLayout, DmaRef, DmaWindow};
-    use oer_portable_bounded::Index;
+    use oer_portable_values_bounded::Index;
 
     struct Window;
 

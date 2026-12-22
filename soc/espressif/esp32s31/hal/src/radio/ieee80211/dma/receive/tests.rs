@@ -16,8 +16,8 @@ use std::vec::Vec;
 use oer_portable_memory_dma::arena::{Arena, ArenaPlace, Brand, Handle, PlacedStatic, Span};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_memory_placement::zeroed::ZeroedStatic;
-use oer_portable_settle::SettleCounter;
-use oer_portable_time_virtual::VirtualCounter;
+use oer_portable_ports_settle::SettleCounter;
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use oer_soc_espressif_family_drivers_receive_list::{Anomaly, Offered, SingleUnit, Walk};
 

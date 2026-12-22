@@ -1,0 +1,49 @@
+[package]
+name = "oer-build-image-build"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The one image pipeline: build(ImageSpec) -> ImageBundle, with the flash contents encoded at build time and the checks a caller requests"
+
+[dependencies]
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
+oer-analysis-elf = { path = "../../../analysis/elf" }
+oer-build-image-stack = { path = "../stack" }
+oer-build-image-taken = { path = "../taken" }
+oer-build-image-bundle = { path = "../bundle" }
+oer-build-image-report = { path = "../report" }
+oer-build-image-checks = { path = "../checks" }
+oer-build-image-esp-idf = { path = "../esp-idf" }
+oer-build-chip-profile = { path = "../../chip/profile" }
+oer-build-chip-facts = { path = "../../chip/facts" }
+# The vendor SDK's second stage and partition table the bundle places.
+oer-build-boot-chain = { path = "../../boot-chain" }
+# The link of a chip's runtime the image linker gets for an image on the
+# application entry.
+oer-build-chip-render = { path = "../../chip/render" }
+# The stage-two contract the writer packs for: its payload CRC.
+oer-soc-espressif-family-platform-layout = { path = "../../../soc/espressif/family/platform/layout" }
+oer-tools-repository-toolchain = { path = "../../../tools/repository/toolchain" }
+oer-tools-os-durable = { path = "../../../tools/os/durable" }
+oer-tools-os-process = { path = "../../../tools/os/process" }
+oer-portable-values-riscv-isa = { path = "../../../portable/values/riscv-isa" }
+espflash = { version = "4.7.0", default-features = false }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+toml = { workspace = true }
+
+[dev-dependencies]
+oer-analysis-riscv-program = { path = "../../../analysis/riscv-program" }
+oer-tools-os-durable = { path = "../../../tools/os/durable", features = ["test-support"] }
+object = { workspace = true, features = ["elf", "std", "write"] }
+oer-tools-os-process = { path = "../../../tools/os/process", features = ["test-support"] }
+# The memfds the toolchain test hands lld its inputs in.
+rustix = { workspace = true, features = ["fs"] }
+
+[lints]
+workspace = true
+

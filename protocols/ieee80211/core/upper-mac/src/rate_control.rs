@@ -10,7 +10,7 @@
 
 use core::num::NonZeroU16;
 
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{BlockAckSnr, LinkMetric};
 use {
     crate::phy_mode::PhyMode,
@@ -109,7 +109,7 @@ pub struct AmpduUnavailable;
 /// use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 /// fn empty<C: RateControl, B: oer_protocols_ieee80211_contracts_port::BlockAckSnr>(
 ///     control: &mut C,
-///     now: oer_portable_time::Instant,
+///     now: oer_portable_values_time::Instant,
 ///     ack: &B,
 /// ) {
 ///     control.observe_ampdu(now, 0, 0, ack);
@@ -139,7 +139,7 @@ pub struct AmpduUnavailable;
 ///         SnrSample::Measured(self.0)
 ///     }
 /// }
-/// fn observe<C: RateControl>(control: &mut C, now: oer_portable_time::Instant)
+/// fn observe<C: RateControl>(control: &mut C, now: oer_portable_values_time::Instant)
 ///     -> Result<(), AmpduUnavailable>
 /// {
 ///     control.observe_mpdu(NonZeroU16::MIN, MpduOutcome::Acknowledged, Some(30));

@@ -12,17 +12,17 @@ description = "`cargo vendor-check`: vendor pins fetched, vendor diffs, provenan
 oer-analysis-riscv-program = { path = "../../../analysis/riscv-program" }
 oer-analysis-blobray-application = { path = "../../../analysis/blobray-application" }
 oer-analysis-blobray-domain = { path = "../../../analysis/blobray-domain" }
-oer-tools-chip-profile = { path = "../../chip/profile" }
+oer-build-chip-profile = { path = "../../../build/chip/profile" }
 oer-analysis-elf = { path = "../../../analysis/elf" }
 oer-analysis-function-identity = { path = "../../../analysis/function-identity" }
-oer-tools-registers-model = { path = "../../registers/model" }
+oer-build-registers-model = { path = "../../../build/registers/model" }
 oer-analysis-riscv-model = { path = "../../../analysis/riscv-model" }
 oer-tools-repository-command-tree = { path = "../../repository/command-tree" }
 oer-tools-os-process = { path = "../../os/process" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-repository-checkout = { path = "../../repository/checkout" }
 oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
-oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
+oer-build-pins-artifacts = { path = "../../../build/pins/artifacts" }
 oer-tools-vendor-lineage = { path = "../lineage" }
 oer-tools-vendor-provenance = { path = "../provenance" }
 clap = { workspace = true, features = ["derive"] }

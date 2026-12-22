@@ -2,17 +2,17 @@
 //! the PAC's accessors with literal values on a second journal, over the
 //! PBUS and modem models; the force test's endings and observations.
 
-use oer_portable_bounded::bits::U32;
-use oer_portable_settle::SettleCounter;
-use oer_portable_settle::{Settle, SettleLimit, Unsettled};
-use oer_portable_time::Duration;
-use oer_portable_time_virtual::VirtualCounter;
+use oer_portable_ports_settle::SettleCounter;
+use oer_portable_ports_settle::{Settle, SettleLimit, Unsettled};
+use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_pac::fe::{
     mode::WorkModeEnable,
     pbus_command::DebugModeEnable,
     status_clock_force::{Bit14Opaque, Bit15Opaque, TxClockEnablePair},
 };
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use super::{Fault, ForceTest, PbusPath, PbusPoint, PhyClockPair, Selector, force_test};
 use crate::phy_blocks;
@@ -402,7 +402,7 @@ fn each_point_reads_its_own_field() {
     // point's nine-bit field of it.
     use PbusPath::{First, Second};
     use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
-    type Field = fn(&Answered<'_, '_>) -> oer_portable_bounded::bits::U32<9>;
+    type Field = fn(&Answered<'_, '_>) -> oer_portable_values_bounded::bits::U32<9>;
     let fields: [(Selector, PbusPath, Field); 12] = [
         (Rfrx, First, |h| {
             phy_blocks(h)

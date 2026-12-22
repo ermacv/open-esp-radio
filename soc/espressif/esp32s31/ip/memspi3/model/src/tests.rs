@@ -4,9 +4,9 @@
 
 use std::vec::Vec;
 
-use oer_portable_address_space::{Address, Image};
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::Block;
+use oer_portable_machine_mmio::Block;
+use oer_portable_values_address_space::{Address, Image};
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::spi1_mem_s::Memspi3Psram;
 use oer_tools_test_journal::{Answers, JournalBlock, JournalLog};
 
@@ -59,7 +59,7 @@ fn journal(completion: Completion, input: Option<u32>) -> (JournalLog<Fixture>, 
 fn words(
     log: &JournalLog<Fixture>,
     memory: JournalBlock,
-) -> Memspi3Psram<oer_portable_mmio::hook::Hooked<'_, JournalLog<Fixture>>> {
+) -> Memspi3Psram<oer_portable_machine_mmio::hook::Hooked<'_, JournalLog<Fixture>>> {
     Memspi3Psram::new(Block::hooked(log, memory).expect("the words"))
 }
 

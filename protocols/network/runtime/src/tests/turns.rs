@@ -1,7 +1,7 @@
 //! What a service tells a counting sink of its turns, for one socket sending
 //! as fast as it can.
 
-use oer_portable_events::EventSink;
+use oer_portable_records_events::EventSink;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_core::BlockPlace;
 use oer_protocols_network_core::NetEvent;

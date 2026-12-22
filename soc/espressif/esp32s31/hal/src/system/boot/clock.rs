@@ -2,7 +2,7 @@
 //! CPU's rates and the runtime's reader of the CPU clock. The clock words
 //! themselves are the ip crates' devices.
 
-use oer_portable_byte_registers::FieldValue;
+use oer_portable_values_byte_registers::FieldValue;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 #[cfg(any(target_arch = "riscv32", test))]
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CpuRoot;
@@ -198,7 +198,7 @@ pub const MEMORY_PLL_IR_CAL_EXT_CAP: FieldValue<Request> = const {
 #[cfg(test)]
 mod frequency_tests {
     use super::*;
-    use oer_portable_bounded::bits::U32;
+    use oer_portable_values_bounded::bits::U32;
 
     #[test]
     fn the_adoption_gives_each_profile_s_rate_and_fails_every_other_clock() {

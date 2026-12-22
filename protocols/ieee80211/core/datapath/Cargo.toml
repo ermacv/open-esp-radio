@@ -8,9 +8,9 @@ repository.workspace = true
 description = "Executor- and chip-independent IEEE 802.11 data plane: the link's numbering, the transmit queues and the data arenas"
 
 [dependencies]
-oer-portable-bounded = { path = "../../../../portable/bounded" }
-oer-portable-events = { path = "../../../../portable/events" }
-oer-portable-time = { path = "../../../../portable/time" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+oer-portable-records-events = { path = "../../../../portable/records/events" }
+oer-portable-values-time = { path = "../../../../portable/values/time" }
 oer-protocols-ieee80211-contracts-port = { path = "../../contracts/port" }
 oer-protocols-ieee80211-core-installation = { path = "../installation" }
 heapless = "0.9.3"

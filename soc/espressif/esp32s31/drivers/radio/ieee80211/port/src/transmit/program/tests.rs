@@ -3,8 +3,8 @@
 
 extern crate std;
 
-use oer_portable_bounded::Length;
-use oer_portable_bounded::bits::{U8, U16};
+use oer_portable_values_bounded::Length;
+use oer_portable_values_bounded::bits::{U8, U16};
 use oer_protocols_ieee80211_contracts_port::RadioPort;
 use oer_protocols_ieee80211_testing_model::{ModelCaps, with_port};
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;

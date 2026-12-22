@@ -8,7 +8,7 @@
 
 use std::vec::Vec;
 
-use oer_portable_bounded::Length;
+use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_port as port;
 use oer_protocols_ieee80211_contracts_port::{
     AggregateEnd, BackoffDraw, BlockAckReport, Contention, Delivery, EdcaParameterSet, FrameSet,
@@ -239,7 +239,7 @@ pub fn a_lifetime() -> RemainingLifetime {
         .expect("the standard's defaults fit the capabilities")
         .remaining(
             WmmAccessCategory::BestEffort,
-            oer_portable_time::Duration::from_micros(123 * 1024),
+            oer_portable_values_time::Duration::from_micros(123 * 1024),
         )
 }
 

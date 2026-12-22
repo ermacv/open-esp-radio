@@ -2,7 +2,7 @@
 
 use crate::element::ElementId;
 use crate::status::{ReasonCode, StatusCode};
-use oer_portable_bounded::Length;
+use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
 
 use crate::sequence::SequenceNumber;
@@ -58,7 +58,7 @@ impl ProbeRequest<'_> {
             .supported_rates
             .len()
             .min(SUPPORTED_RATES_ELEMENT_CAPACITY);
-        let mut reader = oer_portable_wire::Reader::new(self.supported_rates);
+        let mut reader = oer_portable_values_wire::Reader::new(self.supported_rates);
         let first_rates = reader
             .take(first_rates_len)
             .map_err(|_| ProbeRequestError::TooManySupportedRates)?;
@@ -197,7 +197,7 @@ impl ManagementHeader {
 /// ```
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 #[repr(transparent)]
-pub struct AssociationId(oer_portable_bounded::bits::U16<14>);
+pub struct AssociationId(oer_portable_values_bounded::bits::U16<14>);
 
 impl AssociationId {
     /// The largest identifier.
@@ -205,7 +205,7 @@ impl AssociationId {
 
     /// `value`, when it is an identifier.
     pub const fn new(value: u16) -> Option<Self> {
-        match oer_portable_bounded::bits::U16::new(value) {
+        match oer_portable_values_bounded::bits::U16::new(value) {
             Ok(aid) if value != 0 && value <= Self::MAX => Some(Self(aid)),
             _ => None,
         }
@@ -221,7 +221,7 @@ impl AssociationId {
         }
         // A byte and one, 1 to 256: the field's fourteen bits hold it whole.
         let value = (place as u16).saturating_add(1);
-        Self(oer_portable_bounded::bits::U16::field::<0>(value))
+        Self(oer_portable_values_bounded::bits::U16::field::<0>(value))
     }
 
     /// The identifier `field` carries, whatever its marker bits.
@@ -238,7 +238,7 @@ impl AssociationId {
     pub const fn field(self) -> AidField {
         AidField::from_bytes([0; 2])
             .with_aid(self.0)
-            .with_marker(oer_portable_bounded::bits::U8::constant::<3>())
+            .with_marker(oer_portable_values_bounded::bits::U8::constant::<3>())
     }
 }
 
@@ -281,7 +281,7 @@ impl DialogToken {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.1.4 (Capability Information field).
     pub struct CapabilityInformation[2] (little) {
         pub ess, with_ess: bool = 0..1;
@@ -302,7 +302,7 @@ oer_portable_wire::bitfield! {
         pub immediate_ba, with_immediate_ba: bool = 15..16;
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.1.8 (AID field).
     pub struct AidField[2] (little) {
         pub aid, with_aid: (u16) = 0..14;
@@ -310,7 +310,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The fixed fields of an Authentication frame's body.
     /// SOURCE: IEEE Std 802.11-2020, 9.3.3.11 (Authentication frame format,
     /// Table 9-40): Authentication algorithm number (9.4.1.1),
@@ -422,13 +422,13 @@ impl AuthenticationTransaction {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.1.9 (Status Code field).
     pub struct StatusCodeField[2] (little) {
         number, with_number: {u16} = 0..16;
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.1.7 (Reason Code field).
     pub struct ReasonCodeField[2] (little) {
         number, with_number: {u16} = 0..16;
@@ -458,7 +458,7 @@ impl ReasonCodeField {
         ReasonCode::new(self.number())
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.1.3 (Beacon Interval field), in
     /// time units.
     pub struct BeaconIntervalField[2] (little) {
@@ -477,7 +477,7 @@ impl BeaconIntervalField {
         crate::tsf::TimeUnits::new(self.time_units())
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.1.6 (Listen Interval field), in
     /// beacon intervals.
     pub struct ListenIntervalField[2] (little) {
@@ -516,7 +516,7 @@ impl ListenInterval {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// A Timeout Interval element's Timeout Interval Value.
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.48 (Timeout Interval element).
     pub struct TimeoutIntervalValue[4] (little) {
@@ -549,7 +549,7 @@ pub(crate) fn association_comeback_element(
         d,
     ]
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The PMKID Count of an RSN element's PMKID List.
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.24.1 (RSNE: general, Figure
     /// 9-288).
@@ -557,7 +557,7 @@ oer_portable_wire::bitfield! {
         pub count, with_count: {u16} = 0..16;
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// An element's header: its Element ID and Length.
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.1 (Elements: general, Figure
     /// 9-144).

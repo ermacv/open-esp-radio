@@ -139,7 +139,7 @@ fn searched(
                 counter,
                 hardware,
                 PhyTxDcPwdetSearchRequest {
-                    row: oer_portable_bounded::Index::constant::<1>(),
+                    row: oer_portable_values_bounded::Index::constant::<1>(),
                     initial: INITIAL,
                 },
                 &mut crate::tx::sar::Unwatched,
@@ -550,8 +550,8 @@ struct Spanned<'l, A: Answers> {
     edges: core::cell::RefCell<Vec<(crate::wait::Span, crate::wait::Edge, usize)>>,
 }
 
-impl<A: Answers> oer_portable_settle::SettleCounter for Spanned<'_, A> {
-    fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+impl<A: Answers> oer_portable_ports_settle::SettleCounter for Spanned<'_, A> {
+    fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
         self.log.time().cycles(limit)
     }
     fn sample(&self) -> u32 {
@@ -612,7 +612,7 @@ fn the_search_is_one_span_from_its_first_access_to_its_last() {
                 &counter,
                 hardware,
                 PhyTxDcPwdetSearchRequest {
-                    row: oer_portable_bounded::Index::constant::<1>(),
+                    row: oer_portable_values_bounded::Index::constant::<1>(),
                     initial: INITIAL,
                 },
                 &mut crate::tx::sar::Unwatched,

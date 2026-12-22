@@ -4,7 +4,7 @@
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
-use oer_portable_bounded::Length;
+use oer_portable_values_bounded::Length;
 
 use super::{
     ElementIdExtension, Reader, SAE_ANTI_CLOGGING_TOKEN_LEN, SAE_COMMIT_LEN, SAE_COMMIT_VALUES_LEN,

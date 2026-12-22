@@ -4,7 +4,7 @@ extern crate std;
 
 use core::task::{Context, Waker};
 
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
     Channel, ChannelWidth, GateNow, LiveRunning, PortPools, RadioPort, RegulatedChannel,
     Running as RadioRunning, StartPoll, StopFrom, StopPoll, StopRight, Stopped, SupportedChannel,

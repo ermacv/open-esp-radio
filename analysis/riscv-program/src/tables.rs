@@ -10,7 +10,7 @@
 use crate::rv32;
 use oer_analysis_elf::{SectionKind, Target};
 use oer_analysis_riscv_model::*;
-use oer_portable_address_space::Address;
+use oer_portable_values_address_space::Address;
 
 /// The relocated words of one object's read-only data.
 pub struct ObjectTables<'a> {

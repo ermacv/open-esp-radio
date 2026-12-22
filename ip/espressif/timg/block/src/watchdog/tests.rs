@@ -5,9 +5,9 @@
 use core::cell::Cell;
 use std::vec::Vec;
 
-use oer_portable_address_space::{Address, Offset};
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::Block;
+use oer_portable_machine_mmio::Block;
+use oer_portable_values_address_space::{Address, Offset};
+use oer_portable_values_bounded::bits::U32;
 use oer_tools_test_journal::{
     Answers, Direction, JournalLog, Read, Region, Unmarked, Write, offset,
 };

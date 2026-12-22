@@ -10,12 +10,12 @@ description = "The AP Memory octal PSRAM die: its mode registers and commands, a
 readme = "README.md"
 
 [dependencies]
-oer-portable-bounded = { path = "../../../../portable/bounded" }
-oer-portable-byte-registers = { path = "../../../../portable/byte-registers" }
-oer-portable-command-port = { path = "../../../../portable/command-port" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+oer-portable-values-byte-registers = { path = "../../../../portable/values/byte-registers" }
+oer-portable-ports-command-port = { path = "../../../../portable/ports/command-port" }
 
 [build-dependencies]
-oer-tools-registers-shape = { path = "../../../../tools/registers/shape" }
+oer-build-registers-shape = { path = "../../../../build/registers/shape" }
 
 [lints]
 workspace = true

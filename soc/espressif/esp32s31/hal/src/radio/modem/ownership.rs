@@ -4,7 +4,7 @@
 use super::CoexGrantTimerRegisters;
 use crate::radio::phy::RadioPhyRegisters;
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::ownership::{CoexistencePeripherals, SharedRadioPeripherals};
 
 /// The fields of the three words inside the `WIFI_MAC` block that are not
@@ -51,7 +51,7 @@ pub struct SharedRadioRegisters<P: RadioPlacement = ChipPlacement> {
 
 /// The coexistence blocks a radio domain holds, by what the domain reads
 /// of them: the PHY's grant-protect timer.
-pub trait CoexistenceBlocks<C: oer_portable_mmio::Placement> {
+pub trait CoexistenceBlocks<C: oer_portable_machine_mmio::Placement> {
     /// The PHY's grant-protect timer.
     fn grant_timer(&mut self)
     -> &mut oer_soc_espressif_esp32s31_pac::coex::PhyGrantProtectTimer<C>;
@@ -59,13 +59,15 @@ pub trait CoexistenceBlocks<C: oer_portable_mmio::Placement> {
 
 /// On the chip, the generated partition's whole coexistence blocks, which
 /// the reunion gives back.
-impl CoexistenceBlocks<oer_portable_mmio::At<oer_soc_espressif_esp32s31_pac::instances::Coex>>
-    for CoexistencePeripherals
+impl
+    CoexistenceBlocks<
+        oer_portable_machine_mmio::At<oer_soc_espressif_esp32s31_pac::instances::Coex>,
+    > for CoexistencePeripherals
 {
     fn grant_timer(
         &mut self,
     ) -> &mut oer_soc_espressif_esp32s31_pac::coex::PhyGrantProtectTimer<
-        oer_portable_mmio::At<oer_soc_espressif_esp32s31_pac::instances::Coex>,
+        oer_portable_machine_mmio::At<oer_soc_espressif_esp32s31_pac::instances::Coex>,
     > {
         &mut self.phy_grant_protect_timer
     }
@@ -73,12 +75,12 @@ impl CoexistenceBlocks<oer_portable_mmio::At<oer_soc_espressif_esp32s31_pac::ins
 
 /// Off the chip (a host test's placement), the one coexistence block the
 /// domain reads.
-pub struct GrantTimerBlock<C: oer_portable_mmio::Placement> {
+pub struct GrantTimerBlock<C: oer_portable_machine_mmio::Placement> {
     pub(crate) phy_grant_protect_timer:
         oer_soc_espressif_esp32s31_pac::coex::PhyGrantProtectTimer<C>,
 }
 
-impl<C: oer_portable_mmio::Placement> CoexistenceBlocks<C> for GrantTimerBlock<C> {
+impl<C: oer_portable_machine_mmio::Placement> CoexistenceBlocks<C> for GrantTimerBlock<C> {
     fn grant_timer(
         &mut self,
     ) -> &mut oer_soc_espressif_esp32s31_pac::coex::PhyGrantProtectTimer<C> {
@@ -207,8 +209,8 @@ pub struct SharedBasebandParts<P: RadioPlacement = ChipPlacement> {
 /// [`SharedRadioRegisters::write_back_wifi_mac_foreign_words`] over its
 /// parts, at any placement.
 pub(crate) fn write_back_wifi_mac_foreign_words<
-    M: oer_portable_mmio::Placement,
-    B: oer_portable_mmio::Placement,
+    M: oer_portable_machine_mmio::Placement,
+    B: oer_portable_machine_mmio::Placement,
 >(
     channel: &mut oer_soc_espressif_esp32s31_pac::wifi_mac::PhyFrequencyChannelOracleWifiMac<M>,
     init: &mut oer_soc_espressif_esp32s31_pac::wifi_mac::SharedRadioInitControl<M>,

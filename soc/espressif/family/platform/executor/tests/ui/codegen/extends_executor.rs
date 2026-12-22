@@ -22,7 +22,7 @@ pub trait ChipBinding: 'static {
 #[derive(Clone)]
 pub struct LinePend;
 impl oer_soc_espressif_family_platform_interrupt_table::TaskLinePend<0> for LinePend {
-    fn pend(&self, _: &oer_portable_riscv::OnHart<0>) {}
+    fn pend(&self, _: &oer_portable_machine_riscv::OnHart<0>) {}
 }
 mod level {
     pub(crate) fn wake_level<W: crate::task::Wakes>(_: *const ()) {}

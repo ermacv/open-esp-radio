@@ -39,7 +39,7 @@
 )]
 
 use oer_analysis_riscv_decode::Width;
-use oer_portable_address_space::{Address, Image, Offset, Section};
+use oer_portable_values_address_space::{Address, Image, Offset, Section};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fmt, str::FromStr};
@@ -104,8 +104,8 @@ impl Error {
 
 /// A file's field beyond 32 bits, refused where it would become an
 /// address or an offset: the file breaks the RV32 profile it declares.
-impl From<oer_portable_address_space::Wider> for Error {
-    fn from(wider: oer_portable_address_space::Wider) -> Self {
+impl From<oer_portable_values_address_space::Wider> for Error {
+    fn from(wider: oer_portable_values_address_space::Wider) -> Self {
         Self::new(ErrorCode::Integrity, wider.to_string())
     }
 }

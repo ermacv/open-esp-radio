@@ -104,7 +104,7 @@ impl Inputs<Pinned> for HostInputs {
             Location::Pin { chip, id } => {
                 let root = root()?;
                 chip_facts::check(&oer_tools_os_durable::Host, &root, &chip)?;
-                let path = oer_tools_pins_artifacts::artifacts::ensure(
+                let path = oer_build_pins_artifacts::artifacts::ensure(
                     self.parent,
                     &oer_tools_os_durable::Host,
                     &root,
@@ -112,7 +112,7 @@ impl Inputs<Pinned> for HostInputs {
                     &id,
                 )
                 .map_err(|error| invalid(&format!("pin {chip}/{id}: {error}")))?;
-                let isa = oer_tools_pins_artifacts::Manifest::load(&root, &chip)
+                let isa = oer_build_pins_artifacts::Manifest::load(&root, &chip)
                     .and_then(|manifest| Ok(manifest.artifact(&id)?.isa.clone()))
                     .map_err(|error| invalid(&format!("pin {chip}/{id}: {error}")))?;
                 (path, isa)
@@ -137,7 +137,7 @@ fn root() -> Result<PathBuf> {
 /// Refuse `path` when it lies in the pins' store: a pinned artifact is
 /// read by its pin, which verifies it.
 fn refuse_store_path(path: &Path) -> Result<()> {
-    let store = oer_tools_pins_artifacts::artifacts::store()
+    let store = oer_build_pins_artifacts::artifacts::store()
         .map_err(|error| invalid(&format!("the pins' store: {error}")))?;
     refuse_inside(
         &oer_tools_os_durable::Host,

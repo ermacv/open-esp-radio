@@ -2,7 +2,7 @@
 
 use std::{vec, vec::Vec};
 
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 
 use super::{
     Count, FrequencyCounter, Mode,
@@ -14,7 +14,7 @@ fn words(fill: u32) -> Vec<u32> {
     vec![fill; SIZE / 4]
 }
 
-fn counter(words: &mut [u32]) -> FrequencyCounter<oer_portable_mmio::Host<'_>> {
+fn counter(words: &mut [u32]) -> FrequencyCounter<oer_portable_machine_mmio::Host<'_>> {
     FrequencyCounter::new(Calibration::host(words).expect("the words"))
 }
 

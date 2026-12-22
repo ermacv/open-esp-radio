@@ -33,7 +33,7 @@ extern crate alloc;
 use alloc::{boxed::Box, vec::Vec};
 use core::cell::Cell;
 
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_pac::{
     instances,
     spi1_mem_c::{Spi1Flash, clock, cmd, ctrl, user, user1, user2, w},

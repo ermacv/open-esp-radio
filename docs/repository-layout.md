@@ -10,7 +10,7 @@ README or its crate documentation covers its API.
 | --- | --- |
 | `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). A product crate's build recipe (`build.rs`, `[build-dependencies]`) depends on tools alone and compiles no crate of `soc/`, `protocols/`, `oer/`, `hil/` or `examples/` for the host; its code (`[dependencies]`) depends on no other tool. Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)). |
 | `analysis/` | What does this binary do: a general-purpose analyzer, ELF, RV32 decoding, lifting, value analysis and Blobray's command line over them. It names no vendor, no chip and nothing of this repository but `portable/`; what is specific to a vendor or to this repository lives in `tools/vendor/`, `cargo blobray` (`tools/vendor/blobray`) among it |
-| `board/` | How does one speak with a board that is plugged into this computer: its identity (`identity`), and its port, console, resets and flash (`device`); see [board](../board/README.md). It knows of no stand file, lease or hub: those are `tools/lab/`'s, which stands on it |
+| `board/` | How does one speak with a board that is plugged into this computer: its identity (`identity`), and its port, console, resets and flash (`device`); see [board](../board/README.md). It knows of no stand file, lease or hub: those are `lab/`'s, which stands on it |
 | `portable/` | Libraries bound to no chip, no vendor, no radio and no image: values and time, formats and records, the architecture's instructions and volatile access, memory and the hand-over |
 | `protocols/` | Radio and network formats, ports, cores, runtimes, host models and the HIL protocol and agent |
 | `ip/` | The pieces of hardware that name no chip. Each `ip/<vendor>/<unit>` is a unit that holds its parts: `facts/`, its facts, hand-written (its registers and commands with their access forms, how its words divide among owners, what it asks of what carries it, and the sources they cite); `block/`, its devices and operations, whose recipe renders the facts; and `model/`, its host model. A unit is a block inside a SoC, whose instances, their bindings and the owners of their divisions are the chip's, or a part that a package, a module or a board carries beside the SoC (its type says `space = "byte-registers"`), whose operations are sans-IO over a transport's interface of `portable/` and whose driver, which joins it to a chip's blocks, is the chip's. The vendor is who defines the registers or commands, the maker or the body of the standard it follows, and the unit is named after its type, never after an instance |
@@ -31,18 +31,18 @@ analysis/{blobray, blobray-analysis, blobray-application, blobray-artifacts,
     riscv-analysis, riscv-decode, riscv-execute, riscv-lift, riscv-model,
     riscv-program}/
 board/{device, identity}/
-tools/chip/{facts, profile, render}/
-tools/hil/{cli, harness, link}/
-tools/image/{build, bundle, checks, cli, compiler-facts, esp-idf, linker,
+build/chip/{facts, profile, render}/
+hil/host/{cli, harness, link}/
+build/image/{build, bundle, checks, cli, compiler-facts, esp-idf, linker,
     stack, taken}/
-tools/lab/{arbiter, board, cli, client, fixture, fixture-helpers, model,
+lab/{arbiter, board, cli, client, fixture, fixture-helpers, model,
     records, router, service}/
-tools/link/script/
+build/link/script/
 tools/os/{clock, durable, process, serial}/
-tools/pins/{artifacts, cli}/
-tools/registers/{cli, contracts, generate, model, shape}/
+build/pins/{artifacts, cli}/
+build/registers/{cli, contracts, generate, model, shape}/
 tools/repository/{checkout, command-tree, toolchain}/
-tools/regulatory/generate/
+build/regulatory/generate/
 tools/test/{journal, layers, ui-cases}/
 tools/vendor/{blobray, cli, journal-run, lineage, provenance, run}/
 portable/{address-space, aes-software, bounded, byte-registers, clock,
@@ -124,19 +124,19 @@ crate's module tree:
 ## Data and supporting files
 
 - `soc/espressif/family/facts/layers/` holds family and ISA fact layers. Their
-  model (types, reading and queries) is the host tool `tools/chip/facts`:
+  model (types, reading and queries) is the host tool `build/chip/facts`:
   the facts are data about the chip, read on the host, and `soc/` holds
   what runs on the chip.
-- `tools/chip/render/` holds the sources generated from the facts (the
+- `build/chip/render/` holds the sources generated from the facts (the
   layouts, linker scripts, vector tables, entries, stacks and the boot
   chain's copies and clears) and the links of a chip's staged images. It is
   a crate of its own for the dependency's direction: it depends on the
-  model (`tools/chip/facts`), never the reverse, so the readers of the
+  model (`build/chip/facts`), never the reverse, so the readers of the
   model alone (the image tools, the lab, the pins, Blobray) build no
   render. Its readers are the build scripts of `soc/` and `hil/probes/`,
   each in one line, the image pipeline's link and `cargo registers
   generate`.
-- `tools/link/script/` is the linker scripts' engine: a script as typed
+- `build/link/script/` is the linker scripts' engine: a script as typed
   rows (regions with attributes, output sections with their requirement of
   memory, symbols, assertions), checked and rendered with each row's fact
   and file. It names no chip, family or vendor; the renders give it their
@@ -152,9 +152,9 @@ crate's module tree:
   SAR/PWDET bindings.
 - `soc/espressif/esp32c5/` contains `vendor/artifacts.toml` and `facts/` flash
   metadata and partitions for ESP-IDF peers; it contains no Rust package.
-- `tools/lab/peers/` and `tools/vendor/references/` contain ESP-IDF projects, whose
+- `lab/peers/` and `tools/vendor/references/` contain ESP-IDF projects, whose
   `firmware.toml` entries form the image catalog.
-- `tools/lab/linux-net/` contains the network helper and pinned build inputs.
+- `lab/linux-net/` contains the network helper and pinned build inputs.
 - The root `Cargo.toml` and `Cargo.lock` define one Rust workspace.
   `.cargo/config.toml` defines the host command aliases.
   `target/` holds rebuildable output; generated evidence stores and caches
@@ -185,7 +185,7 @@ driver, and under each protocol its port (`ieee80211/port`).
 
 Every package is `oer-` and its whole path: `protocols/ieee80211/wire` is
 `oer-protocols-ieee80211-wire`, `soc/espressif/esp32s31/hal` is
-`oer-soc-espressif-esp32s31-hal`, `tools/image/cli` is `oer-tools-image-cli` and
+`oer-soc-espressif-esp32s31-hal`, `tools/fw` is `oer-tools-fw` and
 `hil/probes/esp32s31-rx-ring` is `oer-hil-probes-esp32s31-rx-ring`. The
 application entry (`oer/`) is `oer`. Rust imports replace hyphens with
 underscores. A program called by name, such as the image linker, sets its
@@ -205,10 +205,10 @@ backend conformance suite and `testing/model` a reference model, and no
 product package depends on either; and
 `protocols/bridges/*` are bridges, which stand only on the codecs they
 join. Each `protocols/network/*` package has an explicit layer in
-`oer-tools-test-layers`: the network codec stands on `oer-portable-wire` and the
+`oer-tools-test-layers`: the network codec stands on `oer-portable-values-wire` and the
 IEEE 802 wire (`protocols/ieee802/wire`) alone and the network contract on the
 two. The IEEE 802 wire holds the addresses and the EtherTypes both the IEEE 802.11 and the
-network codecs carry and stands on `oer-portable-wire` alone. A package
+network codecs carry and stands on `oer-portable-values-wire` alone. A package
 `ip/<vendor>/<unit>/block` is a unit's block: it stands on `portable/` alone, its
 MMIO among it, and names no chip; the PAC depends on it, which makes its
 instances and claims their words, and so do the HAL and the chip's drivers on

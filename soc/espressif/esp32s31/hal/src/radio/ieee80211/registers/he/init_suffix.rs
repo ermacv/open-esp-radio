@@ -1,7 +1,7 @@
 //! The complete post-power `hal_he_init` suffix and the HE BSR, ER-SU and
 //! MPDU-length-table leaves beside it.
 
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters, element};
 

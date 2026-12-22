@@ -6,7 +6,7 @@ the same name that `cargo blobray` runs. Its grammar, run and output are those o
 adds no command and no option. What it adds is the input it reads. An
 `--input` (and `--old`, `--new`) is `ROLE=PATH` or `ROLE=pin:CHIP/ID`, the
 pinned artifact `ID` of `CHIP`
-([`oer-tools-pins-artifacts`](../../pins/artifacts/README.md)), fetched and
+([`oer-build-pins-artifacts`](../../../build/pins/artifacts/README.md)), fetched and
 verified against its SHA-256.
 
 - **A pinned artifact is named by its pin.** A path into the pins' store, or
@@ -15,7 +15,7 @@ verified against its SHA-256.
   `cargo vendor-check check provenance` prints.
 - **The chip's facts must be fresh.** Before a pin is resolved, every layer
   file its chip's facts read must be the one this build compiled in
-  (`oer-tools-chip-facts`). A changed or added layer is refused with a
+  (`oer-build-chip-facts`). A changed or added layer is refused with a
   `cargo blobray` rebuild message.
 
 The general command, `blobray`

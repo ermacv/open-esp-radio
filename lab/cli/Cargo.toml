@@ -1,0 +1,36 @@
+[package]
+name = "oer-lab-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The client commands of cargo stand: the shared stand's queue, leases, boards, owners, host setup and fixture software, through the LAB service's protocol"
+
+[dependencies]
+clap = { workspace = true, features = ["derive"] }
+oer-board-identity = { path = "../../board/identity" }
+oer-build-chip-profile = { path = "../../build/chip/profile" }
+oer-build-chip-facts = { path = "../../build/chip/facts" }
+oer-tools-repository-command-tree = { path = "../../tools/repository/command-tree" }
+oer-tools-os-clock = { path = "../../tools/os/clock" }
+oer-tools-os-durable = { path = "../../tools/os/durable" }
+oer-tools-os-process = { path = "../../tools/os/process"  }
+oer-tools-repository-checkout = { path = "../../tools/repository/checkout", features = ["clap"] }
+oer-lab-arbiter = { path = "../arbiter" }
+oer-lab-model = { path = "../model" }
+oer-lab-records = { path = "../records" }
+oer-lab-fixture = { path = "../fixture" }
+oer-lab-client = { path = "../client" }
+rustix = { workspace = true, features = ["fs", "process"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+oer-tools-os-durable = { path = "../../tools/os/durable", features = ["test-support"] }
+oer-tools-os-clock = { path = "../../tools/os/clock", features = ["test-support"] }
+oer-tools-os-process = { path = "../../tools/os/process", features = ["test-support"] }
+
+[lints]
+workspace = true
+

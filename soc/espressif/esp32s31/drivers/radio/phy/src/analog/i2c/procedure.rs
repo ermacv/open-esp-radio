@@ -10,10 +10,10 @@
 //! `phy_wait_i2c_sdm_stable`, `phy_adc_rate_set`, `phy_get_rc_dout`,
 //! `phy_filter_dcap_set`, `phy_i2c_init1` and `phy_rfpll_chgp_cal`.
 
-use oer_portable_clock::Timer;
-use oer_portable_settle::{SettleCounter, SettleLimit};
+use oer_portable_ports_clock::Timer;
+use oer_portable_ports_settle::{SettleCounter, SettleLimit};
 #[cfg(test)]
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_hal::{
     radio::phy::i2c::{PhyAdcRate, PhyI2cConfigurationOperation, RoutedCommand},
     system::owner::SharedPhyAccess,
@@ -45,7 +45,7 @@ const SDM_SAMPLE: Byte = routed_byte!(analog_i2c::sdm::update_enable::UPDATE_ENA
 pub(crate) const SDM_SAMPLES: u32 = 500;
 /// The hold after an unstable sample: the observation settle's length.
 const SDM_HOLD_MICROS: u64 = crate::wait::poll::OBSERVATION_MICROS;
-const SDM_HOLD: SettleLimit = oer_portable_settle::SettleLimit::constant::<SDM_HOLD_MICROS>();
+const SDM_HOLD: SettleLimit = oer_portable_ports_settle::SettleLimit::constant::<SDM_HOLD_MICROS>();
 const _: () = {
     if (SDM_SAMPLES as u64) * SDM_HOLD_MICROS < 10_000 {
         panic!("a run that never sees the SDM stable tries at least the vendor's 9 999 µs");
@@ -559,7 +559,7 @@ pub(crate) const CHARGE_PUMP_LOCK_ATTEMPTS: u32 = 100;
 /// `phy_rfpll_chgp_cal`'s delay before each lock read.
 const CHARGE_PUMP_SETTLE_MICROS: u64 = 20;
 const CHARGE_PUMP_SETTLE: SettleLimit =
-    oer_portable_settle::SettleLimit::constant::<CHARGE_PUMP_SETTLE_MICROS>();
+    oer_portable_ports_settle::SettleLimit::constant::<CHARGE_PUMP_SETTLE_MICROS>();
 
 /// The longest the charge pump calibration spins: every lock settle, and
 /// every wait of the bus: the start's three field writes, the lock reads,
@@ -587,7 +587,7 @@ const fn adjusted_charge_pump(result: u8) -> FieldValue {
     };
     // The ROM's 16-bit arithmetic: at most 255 · 7 / 6 + 9, no wrap.
     let scaled = ((result as u16).wrapping_mul(7) / 6).wrapping_add(9);
-    let adjusted = oer_portable_bounded::bits::U8::<8>::field_u16::<0>(if scaled > 0x1f {
+    let adjusted = oer_portable_values_bounded::bits::U8::<8>::field_u16::<0>(if scaled > 0x1f {
         0x1f
     } else {
         scaled

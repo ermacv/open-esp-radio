@@ -13,10 +13,10 @@ readme = "README.md"
 test-support = []
 
 [dependencies]
-oer-portable-bounded = { path = "../../../portable/bounded" }
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 
 [build-dependencies]
-oer-tools-regulatory-generate = { path = "../../../tools/regulatory/generate" }
+oer-build-regulatory-generate = { path = "../../../build/regulatory/generate" }
 
 [lints]
 workspace = true

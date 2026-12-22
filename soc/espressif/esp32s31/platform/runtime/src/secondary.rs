@@ -22,7 +22,7 @@ use oer_soc_espressif_family_platform_runtime::{LaunchFailure, LaunchWaits, Mail
 #[cfg(target_arch = "riscv32")]
 pub const LAUNCH_BUDGET: oer_soc_espressif_family_boot::wait::BootBudget =
     match oer_soc_espressif_family_boot::wait::BootBudget::below(
-        oer_portable_time::Duration::from_millis(100),
+        oer_portable_values_time::Duration::from_millis(100),
         oer_soc_espressif_esp32s31_drivers_watchdog::RTC_WATCHDOG_BUDGET,
     ) {
         Some(budget) => budget,
@@ -39,7 +39,7 @@ pub const LAUNCH_BUDGET: oer_soc_espressif_family_boot::wait::BootBudget =
 pub const LAUNCH_ENTERED_WAIT: oer_soc_espressif_family_boot::wait::BootWait = const {
     match oer_soc_espressif_family_boot::wait::BootWait::new(
         "secondary-entered",
-        oer_portable_time::Duration::from_millis(10),
+        oer_portable_values_time::Duration::from_millis(10),
     ) {
         Ok(wait) => wait,
         Err(_) => panic!("a boot wait has a nonzero bound"),
@@ -55,7 +55,7 @@ pub const LAUNCH_ENTERED_WAIT: oer_soc_espressif_family_boot::wait::BootWait = c
 pub const LAUNCH_READY_WAIT: oer_soc_espressif_family_boot::wait::BootWait = const {
     match oer_soc_espressif_family_boot::wait::BootWait::new(
         "secondary-ready",
-        oer_portable_time::Duration::from_millis(50),
+        oer_portable_values_time::Duration::from_millis(50),
     ) {
         Ok(wait) => wait,
         Err(_) => panic!("a boot wait has a nonzero bound"),

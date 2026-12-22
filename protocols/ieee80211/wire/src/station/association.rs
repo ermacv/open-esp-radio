@@ -11,7 +11,7 @@ use crate::address::OwnAddress;
 use crate::element::{ElementId, ElementIdExtension};
 use crate::management::AidField;
 use crate::status::StatusCode;
-use oer_portable_bounded::Length;
+use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 
 /// Relative HE UL-MU transmit-power capability for MAC rates 16 through 25.
@@ -259,7 +259,7 @@ impl AssociationRequest<'_> {
                 StationFrameError::TooManySupportedRates,
             ))?;
         copy_rates(self.access_point, rates);
-        let mut reader = oer_portable_wire::Reader::new(rates);
+        let mut reader = oer_portable_values_wire::Reader::new(rates);
         let first_rates = reader.take(first_rates_len).map_err(|_| {
             AssociationRequestError::Frame(StationFrameError::TooManySupportedRates)
         })?;
@@ -360,9 +360,9 @@ impl AssociationResponse {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ResponseHeElements {
     capability: [u8; crate::scan::HE_CAPABILITY_IE_CAPACITY],
-    capability_len: oer_portable_bounded::Length<{ crate::scan::HE_CAPABILITY_IE_CAPACITY }>,
+    capability_len: oer_portable_values_bounded::Length<{ crate::scan::HE_CAPABILITY_IE_CAPACITY }>,
     operation: [u8; crate::scan::HE_OPERATION_IE_CAPACITY],
-    operation_len: oer_portable_bounded::Length<{ crate::scan::HE_OPERATION_IE_CAPACITY }>,
+    operation_len: oer_portable_values_bounded::Length<{ crate::scan::HE_OPERATION_IE_CAPACITY }>,
     unusable: bool,
 }
 
@@ -370,9 +370,9 @@ impl ResponseHeElements {
     /// A response without HE elements.
     pub const NONE: Self = Self {
         capability: [0; crate::scan::HE_CAPABILITY_IE_CAPACITY],
-        capability_len: oer_portable_bounded::Length::ZERO,
+        capability_len: oer_portable_values_bounded::Length::ZERO,
         operation: [0; crate::scan::HE_OPERATION_IE_CAPACITY],
-        operation_len: oer_portable_bounded::Length::ZERO,
+        operation_len: oer_portable_values_bounded::Length::ZERO,
         unusable: false,
     };
 
@@ -461,7 +461,7 @@ pub fn parse_association_response(
     let mut remaining = information_elements;
     while let [id, length, ..] = *remaining {
         let length = usize::from(length);
-        let mut reader = oer_portable_wire::Reader::new(remaining);
+        let mut reader = oer_portable_values_wire::Reader::new(remaining);
         let element = reader.take(length.checked_add(2)?).ok()?;
         let tail = reader.remaining();
         let id = ElementId::new(id);

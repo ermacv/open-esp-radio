@@ -22,8 +22,8 @@
 
 use core::marker::PhantomData;
 
-use oer_portable_diagnostics::{Note, Patience, Written};
-use oer_portable_time::Duration;
+use oer_portable_records_diagnostics::{Note, Patience, Written};
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_pac::{
     cnnt_sys::UsbSerialJtagPhyClockReset,
     hp_sys_clkrst::UsbSerialJtagBusClock,
@@ -38,7 +38,7 @@ use oer_soc_espressif_family_drivers_usb_serial_jtag::{
 };
 
 use crate::system::boot::{FASTEST_CPU, SLOWEST_CPU};
-use oer_portable_mmio::{At, InterruptSource, Placement};
+use oer_portable_machine_mmio::{At, InterruptSource, Placement};
 
 #[cfg(test)]
 mod tests;
@@ -123,7 +123,7 @@ impl<P: Placement, B: Placement, C: Placement> Console for ConsoleRegisters<P, B
     fn cycles() -> u32 {
         #[cfg(target_arch = "riscv32")]
         {
-            oer_portable_riscv::cycle32()
+            oer_portable_machine_riscv::cycle32()
         }
         // The host writes no early record over installed parts: its tests
         // install them only. The arm lets host builds type-check the writer.
@@ -176,7 +176,7 @@ pub struct UsbEndpoint<P: Placement = UsbSerialJtagPlacement>(Endpoint<P>, ThisH
 pub struct UsbInterrupt<P: Placement = UsbSerialJtagPlacement>(UsbSerialJtagIrq<P>);
 
 impl<P: Placement> InterruptSource for UsbInterrupt<P> {
-    const SOURCE: oer_portable_mmio::SourceNumber =
+    const SOURCE: oer_portable_machine_mmio::SourceNumber =
         <UsbSerialJtagIrq<P> as InterruptSource>::SOURCE;
 }
 
@@ -412,9 +412,9 @@ pub fn fatal_note(note: &Note<'_>) -> FatalNote {
 #[cfg(any(test, feature = "test-support"))]
 impl<'a>
     ConsoleRegisters<
-        oer_portable_mmio::Host<'a>,
-        oer_portable_mmio::Host<'a>,
-        oer_portable_mmio::Host<'a>,
+        oer_portable_machine_mmio::Host<'a>,
+        oer_portable_machine_mmio::Host<'a>,
+        oer_portable_machine_mmio::Host<'a>,
     >
 {
     /// The console's parts over host memory from each block's base: one
@@ -425,7 +425,7 @@ impl<'a>
         pads: &'a mut [u32],
         bus: &'a mut [u32],
         phy: &'a mut [u32],
-    ) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         let (task, irq) = oer_soc_espressif_esp32s31_pac::usb_serial_jtag::usb_device_host(words)?;
         Ok(Self {
             task: Endpoint(task),

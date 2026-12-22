@@ -2,9 +2,9 @@
 //! virtual time: each test checks which operations run in which order and
 //! how a wait ends, never a word's address.
 
-use oer_portable_clock::Clock;
-use oer_portable_time::{Duration, Instant};
-use oer_portable_time_virtual::VirtualClock;
+use oer_portable_ports_clock::Clock;
+use oer_portable_values_time::{Duration, Instant};
+use oer_tools_test_time_virtual::VirtualClock;
 
 mod flash;
 mod mmu;

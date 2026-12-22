@@ -4,8 +4,8 @@ extern crate std;
 
 use std::vec::Vec;
 
-use oer_portable_time::Duration;
-use oer_portable_wire::Writer;
+use oer_portable_values_time::Duration;
+use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::Operation;
@@ -67,7 +67,7 @@ pub type Net<'t, B> =
 pub type Here<'n> = LocalNetwork<'n>;
 
 pub const OPTIONS: ConnectionOptions = ConnectionOptions {
-    dscp: Dscp::from_field(oer_portable_bounded::bits::U8::constant::<0>()),
+    dscp: Dscp::from_field(oer_portable_values_bounded::bits::U8::constant::<0>()),
     coalesce: Coalesce::WhileUnanswered,
     user_timeout: Duration::from_millis(PATIENCE),
     closed_window: ClosedWindow::Forever,

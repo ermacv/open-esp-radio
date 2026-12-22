@@ -12,19 +12,21 @@
 /// Sequence numbers are modular, so the type deliberately has no ordering;
 /// window decisions take the MAC's modular arithmetic.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
-pub struct SequenceNumber(oer_portable_bounded::bits::U16<12>);
+pub struct SequenceNumber(oer_portable_values_bounded::bits::U16<12>);
 
 impl SequenceNumber {
     /// Size of the sequence-number space.
     pub const MODULUS: u16 = 4096;
-    pub const ZERO: Self = Self(oer_portable_bounded::bits::U16::ZERO);
-    pub const MAX: Self = Self(oer_portable_bounded::bits::U16::constant::<{ Self::MASK }>());
+    pub const ZERO: Self = Self(oer_portable_values_bounded::bits::U16::ZERO);
+    pub const MAX: Self = Self(oer_portable_values_bounded::bits::U16::constant::<
+        { Self::MASK },
+    >());
 
     const MASK: u16 = Self::MODULUS - 1;
 
     /// A sequence number, or `None` when `value` exceeds twelve bits.
     pub const fn new(value: u16) -> Option<Self> {
-        match oer_portable_bounded::bits::U16::new(value) {
+        match oer_portable_values_bounded::bits::U16::new(value) {
             Ok(value) => Some(Self(value)),
             Err(_) => None,
         }
@@ -82,7 +84,7 @@ impl From<SequenceNumber> for u16 {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// A sixteen-bit count and its low twelve bits: its residue modulo the
     /// 4096 sequence numbers.
     /// SOURCE: IEEE Std 802.11-2020, 10.3.2.14.2 (sequence numbers modulo
@@ -93,7 +95,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.2.4.4 (Sequence Control field).
     pub struct SequenceControl[2] (little) {
         pub fragment, with_fragment: u8 = 0..4;

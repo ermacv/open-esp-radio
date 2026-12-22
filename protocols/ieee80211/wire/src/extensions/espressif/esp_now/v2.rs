@@ -46,12 +46,12 @@ const MIN_ACTION_LEN: usize = ESP_NOW_V2_ACTION_PREFIX_LEN + VENDOR_ELEMENT_ENCO
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EspNowV2Payload<'payload> {
     bytes: &'payload [u8],
-    length: oer_portable_bounded::Length<ESP_NOW_V2_MAX_PAYLOAD_LEN>,
+    length: oer_portable_values_bounded::Length<ESP_NOW_V2_MAX_PAYLOAD_LEN>,
 }
 
 impl<'payload> EspNowV2Payload<'payload> {
     pub const fn new(bytes: &'payload [u8]) -> Result<Self, EspNowV2WireError> {
-        match oer_portable_bounded::Length::new(bytes.len()) {
+        match oer_portable_values_bounded::Length::new(bytes.len()) {
             Some(length) => Ok(Self { bytes, length }),
             None => Err(EspNowV2WireError::PayloadTooLong {
                 length: bytes.len(),
@@ -142,13 +142,13 @@ impl<'payload> Iterator for EspNowV2Elements<'payload> {
             EspNowV2ElementSource::Encoded(remaining) => {
                 // Construction of this iterator is private and follows a full
                 // validation pass; a body that no longer fits ends the walk.
-                let mut reader = oer_portable_wire::Reader::new(remaining);
+                let mut reader = oer_portable_values_wire::Reader::new(remaining);
                 let &[_, length] = reader.array::<2>().ok()?;
                 let body = reader.remaining();
-                let mut reader = oer_portable_wire::Reader::new(body);
+                let mut reader = oer_portable_values_wire::Reader::new(body);
                 let body = reader.take(usize::from(length)).ok()?;
                 let tail = reader.remaining();
-                let mut reader = oer_portable_wire::Reader::new(body);
+                let mut reader = oer_portable_values_wire::Reader::new(body);
                 let &[_, _, _, _, control] =
                     reader.array::<VENDOR_ELEMENT_FIXED_BODY_LEN>().ok()?;
                 let payload = reader.remaining();
@@ -188,7 +188,7 @@ const _: () = {
 pub struct EspNowV2Action<'payload> {
     random_value: EspNowRandomValue,
     content: EspNowV2ActionContent<'payload>,
-    payload_length: oer_portable_bounded::Length<ESP_NOW_V2_MAX_PAYLOAD_LEN>,
+    payload_length: oer_portable_values_bounded::Length<ESP_NOW_V2_MAX_PAYLOAD_LEN>,
     element_count: usize,
     encoded_length: u16,
     frame_length: u16,
@@ -246,7 +246,7 @@ impl<'payload> EspNowV2Action<'payload> {
     /// The payload's length, admitted within the 1470-octet maximum.
     pub const fn payload_length(
         self,
-    ) -> oer_portable_bounded::Length<ESP_NOW_V2_MAX_PAYLOAD_LEN> {
+    ) -> oer_portable_values_bounded::Length<ESP_NOW_V2_MAX_PAYLOAD_LEN> {
         self.payload_length
     }
 
@@ -292,7 +292,7 @@ impl<'payload> EspNowV2Action<'payload> {
             let (target, tail) = core::mem::take(&mut rest)
                 .split_at_mut_checked(element.payload.len())
                 .ok_or(too_small)?;
-            oer_portable_wire::Writer::new(target)
+            oer_portable_values_wire::Writer::new(target)
                 .write(element.payload)
                 .map_err(|_| too_small)?;
             rest = tail;
@@ -309,7 +309,7 @@ impl<'payload> EspNowV2Action<'payload> {
             return Err(EspNowV2WireError::OutputTooSmall { required });
         }
 
-        let mut writer = oer_portable_wire::Writer::new(output);
+        let mut writer = oer_portable_values_wire::Writer::new(output);
         let too_small = |_| EspNowV2WireError::OutputTooSmall { required };
         writer.u8(ESP_NOW_ACTION_CATEGORY).map_err(too_small)?;
         writer
@@ -360,7 +360,7 @@ impl<'payload> EspNowV2Action<'payload> {
                 actual: input.len(),
             });
         }
-        let mut reader = oer_portable_wire::Reader::new(input);
+        let mut reader = oer_portable_values_wire::Reader::new(input);
         let &[category, a0, a1, a2, r0, r1, r2, r3] = reader
             .array::<ESP_NOW_V2_ACTION_PREFIX_LEN>()
             .map_err(|_| EspNowV2WireError::FrameTooShort {
@@ -381,14 +381,14 @@ impl<'payload> EspNowV2Action<'payload> {
 
         let mut rest = elements;
         let mut element_count = 0_usize;
-        let mut payload_length = oer_portable_bounded::Length::ZERO;
+        let mut payload_length = oer_portable_values_bounded::Length::ZERO;
         while !rest.is_empty() {
             if element_count == ESP_NOW_V2_MAX_ELEMENT_COUNT {
                 return Err(EspNowV2WireError::TooManyElements {
                     maximum: ESP_NOW_V2_MAX_ELEMENT_COUNT,
                 });
             }
-            let mut reader = oer_portable_wire::Reader::new(rest);
+            let mut reader = oer_portable_values_wire::Reader::new(rest);
             let Ok(&[id, length]) = reader.array::<2>() else {
                 return Err(EspNowV2WireError::TruncatedElementHeader {
                     element: element_count,
@@ -417,7 +417,7 @@ impl<'payload> EspNowV2Action<'payload> {
                 });
             };
             let after = reader.remaining();
-            let mut reader = oer_portable_wire::Reader::new(body);
+            let mut reader = oer_portable_values_wire::Reader::new(body);
             let Ok(&[o0, o1, o2, element_type, control]) =
                 reader.array::<VENDOR_ELEMENT_FIXED_BODY_LEN>()
             else {
@@ -469,7 +469,7 @@ impl<'payload> EspNowV2Action<'payload> {
                 .get()
                 .checked_add(payload.len())
                 .ok_or(EspNowV2WireError::PayloadTooLong { length: usize::MAX })?;
-            payload_length = oer_portable_bounded::Length::new(total)
+            payload_length = oer_portable_values_bounded::Length::new(total)
                 .ok_or(EspNowV2WireError::PayloadTooLong { length: total })?;
             element_count = element_count
                 .checked_add(1)
@@ -575,7 +575,7 @@ impl<'payload> EspNowV2Frame<'payload> {
             .ok_or(EspNowV2WireError::OutputTooSmall { required })?;
         header.fill(0);
         let frame_control = ACTION_FRAME_CONTROL.with_retry(self.retry);
-        let mut writer = oer_portable_wire::Writer::new(header);
+        let mut writer = oer_portable_values_wire::Writer::new(header);
         let too_small = |_| EspNowV2WireError::OutputTooSmall { required };
         writer.write(&frame_control.to_bytes()).map_err(too_small)?;
         writer.u16_le(0).map_err(too_small)?;
@@ -591,7 +591,7 @@ impl<'payload> EspNowV2Frame<'payload> {
 
     /// Parse one complete unprotected, MAC-unfragmented v2 Action MPDU.
     pub fn parse(input: &'payload [u8]) -> Result<Self, EspNowV2WireError> {
-        let mut reader = oer_portable_wire::Reader::new(input);
+        let mut reader = oer_portable_values_wire::Reader::new(input);
         let header = reader
             .array::<ESP_NOW_MANAGEMENT_HEADER_LEN>()
             .map_err(|_| EspNowV2WireError::FrameTooShort {
@@ -817,7 +817,7 @@ impl fmt::Display for EspNowV2WireError {
 
 impl core::error::Error for EspNowV2WireError {}
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// ESP-NOW v2 vendor-specific element control octet.
     /// SOURCE: Espressif ESP-NOW specification, Frame Format (vendor-specific content).
     pub struct EspNowV2Control[1] (little) {

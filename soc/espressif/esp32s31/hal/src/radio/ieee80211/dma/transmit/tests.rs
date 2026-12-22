@@ -6,9 +6,9 @@ use core::mem::MaybeUninit;
 use std::boxed::Box;
 use std::vec::Vec;
 
-use oer_portable_bounded::{Index, Length};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_memory_placement::zeroed::ZeroedStatic;
+use oer_portable_values_bounded::{Index, Length};
 
 use super::{
     TX_TAIL_BYTES, TxBuffer, TxContainer, TxExtraDelimiters, TxInstallation, TxMic, TxPlace,
@@ -63,7 +63,7 @@ fn words(installation: &Installation) -> Vec<(u32, u32, u32)> {
         .collect()
 }
 
-use oer_portable_mmio::LayoutWord;
+use oer_portable_machine_mmio::LayoutWord;
 
 #[test]
 fn the_claim_writes_each_buffer_word_once_and_a_lay_writes_its_entry_and_control_word() {

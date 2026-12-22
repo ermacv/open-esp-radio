@@ -30,7 +30,7 @@ it:
   naming in its first line the step that removes it; the tools read
   `tools/clippy.toml`. Every `clippy.toml` in the tree retains all common
   method bans; `every_clippy_config_retains_all_common_method_bans` checks
-  this. A field's value is `oer_portable_bounded::bits::U32<WIDTH>`, which
+  this. A field's value is `oer_portable_values_bounded::bits::U32<WIDTH>`, which
   no constructor truncates, so no ban is needed for it (the `bits`
   module's compile-fail examples show the refusal). The four lints
   `cast_possible_truncation`, `cast_sign_loss`, `cast_possible_wrap` and
@@ -97,13 +97,13 @@ operation's prerequisites. An unsafe trait states its contract in its
 why they are sound in a plain comment above them, since Clippy reserves
 `// SAFETY:` for blocks and impls (`unnecessary_safety_comment`).
 
-`oer-portable-waker` holds one task's waker in an `UnsafeCell`. Its state word
+`oer-portable-memory-waker` holds one task's waker in an `UnsafeCell`. Its state word
 gives the cell to one context at a time; a `SAFETY:` comment at each access names
 the state that holds it.
 
 Memory operations move into `oer-portable-memory-placement` and `oer-portable-memory-dma`,
 architectural instructions into
-`oer-portable-riscv`, and PSRAM slice creation into the PSRAM's driver. Their unsafe counts
+`oer-portable-machine-riscv`, and PSRAM slice creation into the PSRAM's driver. Their unsafe counts
 may grow only by the relocated operations while the branch total falls and
 no calling crate's count grows. Runtime panic counts never increase. Image
 panic budgets report counts and sites without gating builds; zero reachable
@@ -113,7 +113,7 @@ the budgets and target of 0, based on the executor's runtime `DONE` check
 (not a type guarantee) and `.await` never polling a completed child again.
 
 The stack analyzer's compiler classes also require the image pipeline's
-[code-generation preconditions](../tools/image/stack/README.md#code-generation-preconditions):
+[code-generation preconditions](../build/image/stack/README.md#code-generation-preconditions):
 MergeFunctions is disabled and linker ICF is off, so that each instance
 keeps a body of its own. The build validates the effective compiler flags
 and expanded linker arguments; a merged body is not repaired by a trusted
@@ -155,13 +155,13 @@ Below it are, by directory (`/` ends a domain), for the S31 workspace:
 
 | Kind | Directories |
 | --- | --- |
-| Volatile register words and their claim | `portable/mmio` |
+| Volatile register words and their claim | `portable/machine/mmio` |
 | Semantic PACs and the HAL | `soc/espressif/esp32s31/pac`, `soc/espressif/esp32s31/hal` |
-| Platform, interrupt bindings, executor and architectural instructions | `soc/espressif/esp32s31/platform/board`, `soc/espressif/family/platform/bootstrap`, `soc/espressif/family/platform/runtime`, `soc/espressif/family/platform/interrupt-table`, `soc/espressif/family/platform/executor`, `portable/riscv` |
+| Platform, interrupt bindings, executor and architectural instructions | `soc/espressif/esp32s31/platform/board`, `soc/espressif/family/platform/bootstrap`, `soc/espressif/family/platform/runtime`, `soc/espressif/family/platform/interrupt-table`, `soc/espressif/family/platform/executor`, `portable/machine/riscv` |
 | Memory the hardware reads or writes | `portable/memory/dma` |
 | Where a value lies and who enters it | `portable/memory/placement`, `soc/espressif/family/platform/layout` |
-| The hand-over between contexts (the queue's slots, the request slot's place) | `portable/hand-over` |
-| The hot-code attribute | `portable/hot` |
+| The hand-over between contexts (the queue's slots, the request slot's place) | `portable/memory/hand-over` |
+| The hot-code attribute | `portable/machine/hot` |
 | The host's operating-system bindings | `tools/os/process`, `tools/os/serial` |
 | Bootstrap and probe images | `soc/espressif/esp32s31/platform/bootstrap/`, `hil/probes/` |
 | The loan of the PSRAM's bytes | `soc/espressif/esp32s31/drivers/psram` |
@@ -216,7 +216,7 @@ calls `vector` (the lint policy), that vector is exported as
 (generated from the facts), and the router binds the entry only on its hart.
 The crate has 7 unsafe sites, the promise's one call among them.
 
-`oer-portable-hot` is a proc-macro crate whose one attribute, `#[hot(N)]`,
+`oer-portable-machine-hot` is a proc-macro crate whose one attribute, `#[hot(N)]`,
 writes `#[unsafe(link_section = ".hot.<N>.text.<module path>::<name>")]`
 and `#[inline(never)]` on a bare-metal target, and nothing on the host. Its
 contract: it takes functions only, and writes section names of the one
@@ -230,18 +230,18 @@ forbids unsafe code and has no unsafe site of its own.
 
 Typed register blocks are generated without `unsafe`: the chip PAC's recipe
 renders every MMIO block type of the chip's register model, with the owners
-of its policy's parts. The unsafe code under a typed block is `oer-portable-mmio`
-(`portable/mmio`) alone, and the PAC root's one claim. A policy
+of its policy's parts. The unsafe code under a typed block is `oer-portable-machine-mmio`
+(`portable/machine/mmio`) alone, and the PAC root's one claim. A policy
 `record-words` entry gives a register's read value `R` the method
 `record_word`, its complete `u32` for a diagnostic record, including
 undeclared and reserved bits, without decoding or another access; only a
 side-effect-free word whose every declared field has a defined
 observational class is admitted. Splitting fields grants no additional register
-authority or unsafe access. `oer-portable-mmio` holds
+authority or unsafe access. `oer-portable-machine-mmio` holds
 only volatile register words and their access authority (DMA addresses and
 volatile DMA-memory cells live in `oer-portable-memory-dma`):
 
-- `oer_portable_mmio::assume_owned` promises exclusive ownership of the declared
+- `oer_portable_machine_mmio::assume_owned` promises exclusive ownership of the declared
   words, rather than every word of an overlapping address range. The chip's
   PAC takes those words once; the HAL root splits them into domain owners.
   A hart-local instance (the S31 CLIC: each hart reaches its own at one
@@ -280,11 +280,11 @@ volatile DMA-memory cells live in `oer-portable-memory-dma`):
   `Part::write_trigger` stores only the part's bits, zero in the others.
   A device word is not Rust memory, so the parts' stores from several
   contexts are no data race; a host part is `!Send`.
-- `oer_portable_mmio::Reader`, the `Copy` read-only authority a block or part
+- `oer_portable_machine_mmio::Reader`, the `Copy` read-only authority a block or part
   becomes when it gives up its writes: no owner writes the words it took
   over, and every copy only reads.
 - The marker-derived `Sync` of a shared block at a fixed address
-  (`oer_portable_mmio::SharedRegisters`, a policy's `[[shared-blocks]]`) and its
+  (`oer_portable_machine_mmio::SharedRegisters`, a policy's `[[shared-blocks]]`) and its
   `write_shared`: a device word is not Rust memory, and the block's writes
   are whole-word stores that read nothing back, so every execution context
   reaches its one owner through `&self`. `Registers::Sharing` is
@@ -361,7 +361,7 @@ An arena is made only by `Arena::claim`, from its brand's place; a second
 static of the place's type is inert, and the arena makes no address from a
 place.
 
-`oer-portable-riscv` (`portable/riscv`) is the only crate with `asm!` for architectural
+`oer-portable-machine-riscv` (`portable/machine/riscv`) is the only crate with `asm!` for architectural
 operations: CSR access, hart and cycle reads, interrupt masking, CLIC threshold,
 debug triggers, waits and barriers, and `illegal_instruction`, the
 illegal-instruction trap a HIL test image raises on request to check its
@@ -384,11 +384,11 @@ constant entry in one block.
 Every instruction site has one narrow `// SAFETY:` proof. Moving instructions
 into this crate may increase its unsafe count only while the branch total
 decreases and no caller's count increases; runtime panic counts never increase.
-Device ordering is `oer_portable_riscv::fence` (`fence iorw, iorw`), `fence_w_o`
+Device ordering is `oer_portable_machine_riscv::fence` (`fence iorw, iorw`), `fence_w_o`
 (memory writes before device outputs: a producer's facts before its
 software-interrupt raise) and `fence_o_rw` (device outputs before memory
 accesses: a handler's lowering before it takes the facts), each with the
-host compiler fence; `oer-portable-mmio` contains no architectural instruction or
+host compiler fence; `oer-portable-machine-mmio` contains no architectural instruction or
 barrier API.
 
 The instruction module and its exports exist only on RISC-V. Staged firmware
@@ -409,7 +409,7 @@ wake on another hart records and resets. `Hart<H>` and
 Installation checks the executing hart and masks local interrupts before
 painting the inactive allocation and installing its trap registers. Its
 memory operations remain in the private `stacks::watermark` module; the
-trap-register writes remain in `oer-portable-riscv::install_trap_stack`, each with
+trap-register writes remain in `oer-portable-machine-riscv::install_trap_stack`, each with
 its narrow safety contract.
 
 The HAL publishes every hart's side-effect-free pending bank at root split.
@@ -463,7 +463,7 @@ no instruction memory and Rust cannot call it as a function. Compile-time
 checks enforce the RV32 slot width and row size. Machine entry/exit code
 remains in `global_asm!`, with frame operands derived from `TrapFrame`.
 
-Outside `oer-portable-riscv`, firmware assembly is only `global_asm!`/`naked_asm!` for
+Outside `oer-portable-machine-riscv`, firmware assembly is only `global_asm!`/`naked_asm!` for
 entry/trap ABI work: platform-bootstrap's `entry.rs`, platform-runtime's `entry.rs`
 and trap-frame/stack entries in `stacks.rs`, and bootstrap/probe images. The
 layer test
@@ -472,7 +472,7 @@ and rejects inline operations even there. Host compiler fixtures are test
 inputs, not firmware instruction owners.
 
 A generated register writer takes typed field values only: `bool`, a value
-enum, an exact-width integer or `oer_portable_bounded::bits::U32<WIDTH>`; a reader returns
+enum, an exact-width integer or `oer_portable_values_bounded::bits::U32<WIDTH>`; a reader returns
 the same type, so a value read back is written again without a
 conversion. A read-modify-write keeps every other bit, reserved and
 undeclared ones included; a write-one-to-clear register, or the clear
@@ -608,7 +608,7 @@ Timer registration wakes the task to register after the enclosing access
 ends; timer service leaves its alarm state untouched when refused. No
 interrupt masking, waiting or lock is used.
 
-`oer-portable-hand-over`'s `AffineSpscQueue` is its one `unsafe` home: its
+`oer-portable-memory-hand-over`'s `AffineSpscQueue` is its one `unsafe` home: its
 slots are entered by the side its cursors name. The latch, the question, the
 word, the ends of one executor and the circulation's own module forbid
 `unsafe`. The cursors lie in words of one parameter (`Word`, which nobody else
@@ -628,7 +628,7 @@ once. Its sealed cursor layouts retain the default cache-line-separated counters
 for existing queues and permit compact atomic counters for the same-core
 P1/P2 handoff. Layout selection changes no endpoint or publication authority.
 
-`oer-portable-hand-over`'s `RequestSlot` carries one request at a time from a client to a server and
+`oer-portable-memory-hand-over`'s `RequestSlot` carries one request at a time from a client to a server and
 its answer back, in one place. Its state (`IDLE`, `POSTED`, `WORKING`,
 `ANSWERED`) admits exactly one accessor to the exchange, and the slot stores
 no wakers. Its unique server endpoint takes a posted request by an Acquire
@@ -658,7 +658,7 @@ to one holder at a time without waiting, and its claim lives in a section
 every boot zeroes, so a reset never leaves the record claimed. The cell is
 defined only by `__retained_static!`, whose two statics are its own; the
 staged runtime's `retained_static!` names the sections.
-`oer-portable-mmio`'s `read_volatile` reads a value behind a shared borrow
+`oer-portable-machine-mmio`'s `read_volatile` reads a value behind a shared borrow
 with a volatile load; `write_volatile` stores a `Copy` value through an
 exclusive borrow. The executor's `StaticRef<T>` publishes a `&'static T`
 through an atomic pointer that interrupt handlers and the panic path read

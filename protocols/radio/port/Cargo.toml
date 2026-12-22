@@ -9,8 +9,8 @@ description = "The vocabulary every radio port shares: an installation's parts, 
 readme = "README.md"
 
 [dependencies]
-oer-portable-hand-over = { path = "../../../portable/hand-over" }
-oer-portable-time = { path = "../../../portable/time" }
+oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
+oer-portable-values-time = { path = "../../../portable/values/time" }
 
 [dev-dependencies]
 oer-tools-test-ui-cases = { path = "../../../tools/test/ui-cases" }

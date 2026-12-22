@@ -40,7 +40,7 @@
 //!
 //! ```compile_fail,E0499
 //! # use oer_ip_espressif_ecc_block::{Accelerator, Calculation};
-//! # use oer_portable_mmio::Host;
+//! # use oer_portable_machine_mmio::Host;
 //! fn both(accelerator: &mut Accelerator<'_, Host<'_>>, calculation: Calculation) {
 //!     let raising = accelerator.raise(calculation);
 //!     let _polled = accelerator.poll(calculation);
@@ -54,7 +54,7 @@
 //!
 //! ```compile_fail,E0599
 //! # use oer_ip_espressif_ecc_block::{Calculation, Done};
-//! # use oer_portable_mmio::Host;
+//! # use oer_portable_machine_mmio::Host;
 //! fn start(mut done: Done<'_, Host<'_>>, calculation: Calculation) {
 //!     done.poll(calculation);
 //! }
@@ -63,8 +63,8 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_bounded::Index;
-use oer_portable_mmio::{At, InterruptSource, Placement, SourceNumber};
+use oer_portable_machine_mmio::{At, InterruptSource, Placement, SourceNumber};
+use oer_portable_values_bounded::Index;
 
 pub use registers::conf::{ModBase, SecurityMode, VerificationResult, WorkMode};
 use registers::{

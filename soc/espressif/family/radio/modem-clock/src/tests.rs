@@ -1,9 +1,9 @@
 use std::vec::Vec;
 
 use super::*;
-use oer_portable_bounded::{Member, Set};
+use oer_portable_values_bounded::{Member, Set};
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// A dependency table shaped after the ESP32-S31 vendor device order.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Fixture {
@@ -26,7 +26,7 @@ oer_portable_bounded::members! {
     }
 }
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// Module sets shaped after the ESP32-S31 ones.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Module {

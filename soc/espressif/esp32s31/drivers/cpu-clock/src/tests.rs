@@ -6,10 +6,9 @@ mod model;
 
 use std::vec::Vec;
 
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::Block;
-use oer_portable_time::{Duration, Instant};
-use oer_portable_time_virtual::VirtualClock;
+use oer_portable_machine_mmio::Block;
+use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_time::{Duration, Instant};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     BootClocks, BusDividers, CpuRoot, MemDivider,
@@ -22,6 +21,7 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, WaitFailure};
 use oer_tools_test_journal::{Direction, JournalLog};
+use oer_tools_test_time_virtual::VirtualClock;
 
 use super::{
     ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure, RESET_DIVIDERS, RESET_ROOT, bring_up,
@@ -32,7 +32,7 @@ use model::{Seen, Selector, Tie, Update};
 /// Virtual time that moves a microsecond at every read.
 struct Ticking<'a>(&'a VirtualClock);
 
-impl oer_portable_clock::Clock for Ticking<'_> {
+impl oer_portable_ports_clock::Clock for Ticking<'_> {
     fn now(&self) -> Instant {
         self.0
             .advance(Duration::from_micros(1))

@@ -1,11 +1,11 @@
 //! Refuse pins before an older executable tries to parse newer chip facts:
 //! every layer file a chip's facts read must be the one this build compiled
-//! in (`oer_tools_chip_facts::tracked`).
+//! in (`oer_build_chip_facts::tracked`).
 
 use std::path::Path;
 
 use oer_analysis_riscv_model::Result;
-use oer_tools_chip_facts::{Source, tracked};
+use oer_build_chip_facts::{Source, tracked};
 use oer_tools_os_durable::{FileSystem, Kind};
 
 /// The layer files below a repository root in `fs`, as they are now.
@@ -26,12 +26,12 @@ impl Tree<'_> {
 }
 
 impl Source for Tree<'_> {
-    fn read(&mut self, path: &str) -> oer_tools_chip_facts::Result<String> {
+    fn read(&mut self, path: &str) -> oer_build_chip_facts::Result<String> {
         self.text(path)
             .map_err(|error| format!("{path}: {error}").into())
     }
 
-    fn files(&mut self, directory: &str) -> oer_tools_chip_facts::Result<Vec<String>> {
+    fn files(&mut self, directory: &str) -> oer_build_chip_facts::Result<Vec<String>> {
         let directory = self.root.join(directory);
         let Ok(names) = self.fs.read_dir(&directory) else {
             return Ok(Vec::new());
@@ -47,7 +47,7 @@ impl Source for Tree<'_> {
 /// Refuse `chip`'s pins when a layer file its facts read below `root` in
 /// `fs` is not the one this build compiled in.
 pub fn check(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<()> {
-    let chip_file = oer_tools_chip_facts::chip_file(chip);
+    let chip_file = oer_build_chip_facts::chip_file(chip);
     let mut tree = Tree { fs, root };
     // Let the pin loader report a chip without pins with the chips that have them.
     if !tree.is_file(&root.join(&chip_file)) {
@@ -59,8 +59,8 @@ pub fn check(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<()> {
             root.join(file).display()
         ))
     };
-    let files = oer_tools_chip_facts::top_layer(&mut tree, chip)
-        .and_then(|top| oer_tools_chip_facts::chain(&mut tree, &top))
+    let files = oer_build_chip_facts::top_layer(&mut tree, chip)
+        .and_then(|top| oer_build_chip_facts::chain(&mut tree, &top))
         .map_err(|_| stale(&chip_file))?;
     for file in files {
         let current = tree.text(&file).map_err(super::io_error)?;
@@ -107,7 +107,7 @@ mod tests {
         let fs = tracked_tree();
         let chip = tracked::ids()[0];
         for path in [
-            oer_tools_chip_facts::chip_file(chip),
+            oer_build_chip_facts::chip_file(chip),
             "soc/espressif/family/facts/layers/family.toml".to_owned(),
         ] {
             let built = tracked::text(&path).unwrap();

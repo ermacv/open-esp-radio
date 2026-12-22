@@ -16,11 +16,11 @@
 //! The chip-neutral contract (the `Layout` type, the stage-two header, the
 //! zeroed sections and the shared linker scripts) is
 //! `oer-soc-espressif-family-platform-layout`. This crate's build generates the board's
-//! [`LAYOUT`] from the chip facts (`oer-tools-chip-facts`: its layers from the
+//! [`LAYOUT`] from the chip facts (`oer-build-chip-facts`: its layers from the
 //! ISA to the board, `soc/espressif/esp32s31/facts/`) and the chip's stack policy,
 //! for the bootstrap and the board; each value's `SOURCE:` is in those
 //! files. The links read the same layout from the facts
-//! (`oer-tools-chip-render`'s `link`).
+//! (`oer-build-chip-render`'s `link`).
 //!
 //! An invalid derived window is rejected during constant evaluation:
 //!

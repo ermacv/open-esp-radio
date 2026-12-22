@@ -10,7 +10,7 @@
 
 use crate::system::owner::SharedPhyAccess;
 
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 
 /// The RX-DCO control field as every calibration leaves it: the value it
 /// held at every point a stand run read it, a calibration's own included.

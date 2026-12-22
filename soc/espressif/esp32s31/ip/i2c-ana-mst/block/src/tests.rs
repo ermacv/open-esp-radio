@@ -7,13 +7,12 @@
 
 use core::cell::Cell;
 
-use oer_portable_bounded::Index;
-use oer_portable_bounded::bits::U32;
-use oer_portable_byte_registers::ByteField;
-use oer_portable_mmio::{Block, hook::Hooked};
-use oer_portable_settle::{Settle, SettleLimit, Unsettled};
-use oer_portable_time::Duration;
-use oer_portable_time_virtual::VirtualCounter;
+use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_ports_settle::{Settle, SettleLimit, Unsettled};
+use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_byte_registers::ByteField;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_pac::analog_i2c::txrf::byte_0a_opaque::PhySetRateClass;
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::{self, Address, Host, Request, Route},
@@ -23,6 +22,7 @@ use oer_soc_espressif_esp32s31_pac::{
 use oer_tools_test_journal::{
     Answers, Direction, Entry, JournalBlock, JournalLog, Unmarked, compare_runs,
 };
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use oer_soc_espressif_esp32s31_testing_models::{
     analog_bus::{
@@ -950,7 +950,7 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
     // Of the master's accesses, the control words' leave: their writes
     // become the two commands, their reads (the busy and the data) leave;
     // every other access of the master stays, in its order.
-    let control = |offset: oer_portable_address_space::Offset| {
+    let control = |offset: oer_portable_values_address_space::Offset| {
         offset
             == oer_tools_test_journal::offset!(
                 oer_soc_espressif_esp32s31_pac::i2c_ana_mst::i2c0_ctrl::OFFSET
@@ -1055,7 +1055,7 @@ fn the_register_file_gives_every_register_written_with_its_last_byte() {
 /// One host word of the parallel map as ROM `phy_i2c_paral_write` stores
 /// it: block, register, byte and the write bit, without the
 /// start-or-reset bit (SOURCE: ROM_REV0_PHY_I2C_PARAL_WRITE).
-fn parallel_write<P: oer_portable_mmio::Placement>(
+fn parallel_write<P: oer_portable_machine_mmio::Placement>(
     master: &mut I2cAnaMst<P>,
     host: Host,
     address: Address,
@@ -1127,7 +1127,7 @@ fn a_parallel_wait_that_runs_out_stops_the_pairs_and_restores_the_map() {
             select_parallel_host_map(master);
             parallel_write(master, Host::Host0, pair.host_0.0, pair.host_0.1);
             parallel_write(master, Host::Host1, pair.host_1.0, pair.host_1.1);
-            let waited = oer_portable_settle::Wait::until_idle(settle(counter), || {
+            let waited = oer_portable_ports_settle::Wait::until_idle(settle(counter), || {
                 !is_busy(master, Host::Host0)
             });
             configure_host_map(master);

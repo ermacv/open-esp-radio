@@ -7,7 +7,7 @@
 
 use core::cell::Cell;
 
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::fe::{
     PhyIqEstimatorOracle, dc_i_accumulator, dc_q_accumulator, estimator_control,
     estimator_ready_status, power_accumulator, signal_power_difference_i,

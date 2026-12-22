@@ -252,7 +252,7 @@ pub fn run(
             print!("{}", report(&id, &bytes(&old)?, &bytes(&new)?, all)?);
         }
         (None, None, Some(baseline)) => {
-            for artifact in oer_tools_pins_artifacts::artifacts::pinned(root, chip)? {
+            for artifact in oer_build_pins_artifacts::artifacts::pinned(root, chip)? {
                 if artifact.firmware {
                     continue;
                 }

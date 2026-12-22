@@ -3,7 +3,7 @@
 
 use std::vec::Vec;
 
-use oer_portable_mmio::Block;
+use oer_portable_machine_mmio::Block;
 use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::{HpSysClkrstTimg0, HpSysClkrstTimg1};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_tools_test_journal::{AsWritten, Direction, JournalLog};
@@ -61,7 +61,7 @@ fn group_one_runs_from_a_reset_pulse_with_its_three_clocks_on_the_crystal() {
             use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::timergrp1_ctrl0::{
                 REG_TIMERGRP1_RST_EN_START, REG_TIMERGRP1_RST_EN_WIDTH,
             };
-            oer_portable_bounded::bits::U32::<REG_TIMERGRP1_RST_EN_WIDTH>::field::<
+            oer_portable_values_bounded::bits::U32::<REG_TIMERGRP1_RST_EN_WIDTH>::field::<
                 REG_TIMERGRP1_RST_EN_START,
             >(word)
             .get()

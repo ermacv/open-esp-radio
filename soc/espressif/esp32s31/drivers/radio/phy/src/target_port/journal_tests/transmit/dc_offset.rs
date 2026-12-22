@@ -94,7 +94,7 @@ fn vendor_search<A: Answers>(
         }
         settle(counter, 2);
         hardware.trigger_tx_dc_measurement();
-        let ready = oer_portable_settle::settle(runs::poll(counter, 20), || {
+        let ready = oer_portable_ports_settle::settle(runs::poll(counter, 20), || {
             hardware.tx_dc_measurement_is_ready().then_some(())
         });
         if ready.is_err() {

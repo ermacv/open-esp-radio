@@ -54,13 +54,13 @@ use core::{
     task::{Context, Poll, RawWaker, Waker},
 };
 
-use oer_portable_clock::{Clock, Timer};
+use oer_portable_ports_clock::{Clock, Timer};
 use oer_soc_espressif_family_platform_interrupt_table::{
     Here, Router, TaskController, TaskEntry, TaskLineControl, TaskLinePend,
 };
 mod place;
-use oer_portable_riscv::OnHart;
-use oer_portable_time::{Duration, Instant};
+use oer_portable_machine_riscv::OnHart;
+use oer_portable_values_time::{Duration, Instant};
 use place::{LevelEnded, LevelIdle, LevelOwner};
 
 use crate::Given;
@@ -329,7 +329,7 @@ pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
 /// queue end's notify (`QueueNotify::notify(&self)`), made before the level
 /// task and carried to it in its start, so it holds no proof. It lives with
 /// the owner's hand-over to the radio level's task in the pair
-/// (`oer_portable_hand_over::exchange::Exchange`, the probes' `RadioNotify`).
+/// (`oer_portable_memory_hand_over::exchange::Exchange`, the probes' `RadioNotify`).
 pub struct LevelNotify<B, T, R, X, L> {
     pend: oer_soc_espressif_family_platform_interrupt_table::Pend<T, R, X, L, 0>,
     _binding: PhantomData<fn() -> B>,
@@ -347,7 +347,7 @@ impl<B, T, R, X, L> LevelNotify<B, T, R, X, L> {
     }
 }
 
-impl<B, T, R, X, L> oer_portable_hand_over::QueueNotify for LevelNotify<B, T, R, X, L>
+impl<B, T, R, X, L> oer_portable_memory_hand_over::QueueNotify for LevelNotify<B, T, R, X, L>
 where
     B: Wakes,
     T: oer_soc_espressif_family_platform_interrupt_table::Entry,

@@ -83,10 +83,10 @@ pub enum Ieee80211Radio {}
 pub enum ConnectionEpochKind {}
 
 /// An instant on the IEEE 802.11 lower-MAC port's clock.
-pub type Ieee80211Instant = oer_portable_time::DomainInstant<Ieee80211Radio>;
+pub type Ieee80211Instant = oer_portable_values_time::DomainInstant<Ieee80211Radio>;
 
 /// A span of the port's radio clock.
-pub type Ieee80211Duration = oer_portable_time::DomainDuration<Ieee80211Radio>;
+pub type Ieee80211Duration = oer_portable_values_time::DomainDuration<Ieee80211Radio>;
 
 /// An instant on the IEEE 802.11 lower-MAC port's clock with the generation
 /// of its relation to the monotonic clock.
@@ -94,7 +94,7 @@ pub type Ieee80211Stamp = oer_protocols_radio_port::RadioStamp<Ieee80211Radio>;
 
 /// A generation of the port's radio-clock relation to monotonic time.
 pub type Ieee80211ClockGeneration =
-    oer_portable_time::Generation<Ieee80211Radio, oer_portable_time::Monotonic>;
+    oer_portable_values_time::Generation<Ieee80211Radio, oer_portable_values_time::Monotonic>;
 
 /// A paired reading of the IEEE 802.11 lower-MAC port's clock and the
 /// monotonic clock.

@@ -12,9 +12,9 @@ use super::transmit::{
 use super::{Duration, Failure, Timer, service, wait_micros};
 use core::marker::PhantomData;
 use core::num::NonZeroU8;
-use oer_portable_bounded::Length;
-use oer_portable_events::EventSink;
-use oer_portable_settle::SettleCounter;
+use oer_portable_ports_settle::SettleCounter;
+use oer_portable_records_events::EventSink;
+use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_port::{
     AggregateEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport, HardwareIs,

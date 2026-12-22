@@ -15,11 +15,10 @@ use oer_ip_espressif_ecc_block::{
     split,
 };
 use oer_ip_espressif_ecc_model::{Ecc, Ending, Pace};
-use oer_portable_clock::Clock;
-use oer_portable_crypto::curve::{Kind, MAP_LEN, Parity, Point, Request, Scalar, Step};
-use oer_portable_mmio::{Block, hook::Hooked};
-use oer_portable_time::Instant;
-use oer_portable_time_virtual::VirtualCounter;
+use oer_portable_crypto_engine::curve::{Kind, MAP_LEN, Parity, Point, Request, Scalar, Step};
+use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_ports_clock::Clock;
+use oer_portable_values_time::Instant;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     CryptoClocks, CryptoClocksOn, Reference240,
 };
@@ -29,6 +28,7 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_tools_test_journal::{Answers, JournalLog, Read, Region, RunInstant, Write, offset};
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use super::*;
 
@@ -307,7 +307,7 @@ fn ask<'s, S: Step<Lent<'s> = ()>>(
 
 /// What the software engine answers to `step`.
 fn software<'s, S: Step<Lent<'s> = ()>>(step: &'s S) -> <S::Kind as Kind>::Answer {
-    oer_portable_curve_software::run(step.ask((), &Asker).into_operation())
+    oer_portable_crypto_software_curve::run(step.ask((), &Asker).into_operation())
         .answer(step)
         .unwrap_or_else(|_| panic!("software does not stop"))
 }

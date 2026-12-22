@@ -281,7 +281,7 @@ fn the_handed_over_link_says_whether_its_management_frames_are_protected() {
 
 #[test]
 fn addba_on_a_pmf_link_requires_authentication_and_responds_with_protection_once() {
-    use oer_portable_clock::Clock;
+    use oer_portable_ports_clock::Clock;
     use oer_protocols_ieee80211_wire::{
         block_ack::frame::{BlockAckAction, encode_addba_request, parse_block_ack_action},
         ccmp::{CcmpHeader, CcmpKeyId, CcmpPacketNumber},
@@ -289,7 +289,7 @@ fn addba_on_a_pmf_link_requires_authentication_and_responds_with_protection_once
     };
     installed(|mint| {
         let (mut world, ptk, _) = connected(mint);
-        let clock = oer_portable_time_virtual::VirtualClock::<8>::starting_at(at(40));
+        let clock = oer_tools_test_time_virtual::VirtualClock::<8>::starting_at(at(40));
         world.frames.clear();
         let body = encode_addba_request(
             DialogToken::new(17),

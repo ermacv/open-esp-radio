@@ -5,7 +5,7 @@
 //! vendor's own between the edges, from the same models.
 
 use oer_analysis_riscv_execute::Reg;
-use oer_portable_address_space::Offset;
+use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{TxDcPwdetFields, within};
 use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;

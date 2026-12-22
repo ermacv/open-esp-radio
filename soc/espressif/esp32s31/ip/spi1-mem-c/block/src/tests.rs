@@ -1,13 +1,13 @@
 use std::{vec, vec::Vec};
 
-use oer_portable_mmio::Block;
+use oer_portable_machine_mmio::Block;
 use oer_soc_espressif_esp32s31_ip_spi1_mem_c_model::{CommandPort, Completion};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_tools_test_journal::{Answers, JournalLog, Read, Write};
 
 use oer_ip_jedec_spi_nor_block::commands;
-use oer_portable_bounded::Index;
-use oer_portable_command_port::{ChipSelectLine, Opcode, SpiMode, Transaction};
+use oer_portable_ports_command_port::{ChipSelectLine, Opcode, SpiMode, Transaction};
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_pac::{instances, spi1_mem_c::Spi1Flash};
 
 use super::*;

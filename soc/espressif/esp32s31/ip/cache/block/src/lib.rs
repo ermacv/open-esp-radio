@@ -55,8 +55,8 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_values_bounded::bits::U32;
 /// The model's name of an instruction bus's access to its cache.
 pub use oer_soc_espressif_esp32s31_pac::cache::dictionaries::IbusAccess;
 use oer_soc_espressif_esp32s31_pac::{

@@ -58,11 +58,11 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_bounded::{Index, bits::U32};
-use oer_portable_command_port::{
+use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_ports_command_port::{
     AddressPhase, ChipSelectLine, Data, Dummy, INPUT_WORDS, SpiMode, Transaction,
 };
-use oer_portable_mmio::{At, Placement};
+use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_esp32s31_pac::{instances, spi1_mem_c::Spi1Flash};
 
 #[cfg(test)]
@@ -199,9 +199,9 @@ impl<P: Placement> FlashCommandPort<P> {
 }
 
 #[cfg(test)]
-impl<'a> FlashCommandPort<oer_portable_mmio::Host<'a>> {
+impl<'a> FlashCommandPort<oer_portable_machine_mmio::Host<'a>> {
     /// The port over host memory from the instance's base.
-    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         Ok(Self::new(Spi1Flash::host(words)?))
     }
 }

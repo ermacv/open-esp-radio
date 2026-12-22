@@ -1,0 +1,35 @@
+[package]
+name = "oer-build-registers-generate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The generated outputs of a chip's register model and the register checks: the service behind `cargo registers`"
+
+[dependencies]
+oer-build-registers-model = { path = "../model" }
+oer-build-registers-shape = { path = "../shape" }
+oer-build-chip-facts = { path = "../../chip/facts" }
+oer-build-chip-render = { path = "../../chip/render" }
+oer-tools-os-process = { path = "../../../tools/os/process" }
+oer-tools-repository-checkout = { path = "../../../tools/repository/checkout" }
+oer-tools-os-durable = { path = "../../../tools/os/durable" }
+oer-tools-repository-toolchain = { path = "../../../tools/repository/toolchain" }
+oer-analysis-elf = { path = "../../../analysis/elf" }
+oer-analysis-blobray-domain = { path = "../../../analysis/blobray-domain" }
+oer-analysis-blobray-application = { path = "../../../analysis/blobray-application" }
+oer-analysis-riscv-model = { path = "../../../analysis/riscv-model" }
+oer-build-pins-artifacts = { path = "../../pins/artifacts" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+toml = { workspace = true }
+tempfile = { workspace = true }
+rustix = { workspace = true, features = ["fs"] }
+
+[dev-dependencies]
+oer-tools-os-durable = { path = "../../../tools/os/durable", features = ["test-support"] }
+
+[lints]
+workspace = true

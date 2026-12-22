@@ -1,6 +1,6 @@
 //! Generated-PAC ownership for the complete cold MAC TX-power publication.
 
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters, element};
 
@@ -14,14 +14,14 @@ pub const MAC_TX_POWER_ENTRY_COUNT: usize = 26;
 /// truncating an arbitrary byte into a six-bit MMIO field.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacTxPowerIndex(
-    oer_portable_bounded::bits::U32<
+    oer_portable_values_bounded::bits::U32<
         { oer_soc_espressif_esp32s31_pac::wifi_mac::tb_ru_power_tail::POWER_INDEX_WIDTH },
     >,
 );
 
 impl MacTxPowerIndex {
     pub const fn new(value: u8) -> Option<Self> {
-        match oer_portable_bounded::bits::U32::new(value as u32) {
+        match oer_portable_values_bounded::bits::U32::new(value as u32) {
             Ok(bits) => Some(Self(bits)),
             Err(_) => None,
         }
@@ -34,7 +34,7 @@ impl MacTxPowerIndex {
     /// The index as the six-bit RU power fields hold it.
     const fn field(
         self,
-    ) -> oer_portable_bounded::bits::U32<
+    ) -> oer_portable_values_bounded::bits::U32<
         { oer_soc_espressif_esp32s31_pac::wifi_mac::tb_ru_power_tail::POWER_INDEX_WIDTH },
     > {
         self.0
@@ -47,11 +47,11 @@ impl MacTxPowerIndex {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MacPartialRuPowerSelector {
     /// A 26-tone RU, encodings 0 to 8.
-    Tones26(oer_portable_bounded::Index<9>),
+    Tones26(oer_portable_values_bounded::Index<9>),
     /// A 52-tone RU, encodings 37 to 40.
-    Tones52(oer_portable_bounded::Index<4>),
+    Tones52(oer_portable_values_bounded::Index<4>),
     /// A 106-tone RU, encodings 53 and 54.
-    Tones106(oer_portable_bounded::Index<2>),
+    Tones106(oer_portable_values_bounded::Index<2>),
     /// The 242-tone RU, encoding 61.
     Tones242,
 }
@@ -66,7 +66,7 @@ impl MacPartialRuPowerSelector {
     /// hal_mac_{get,set}_tb_max_pwr`. Both relocation-complete jump tables
     /// accept 0..=8, 37..=40, 53, 54 and 61 and reject every other value.
     pub const fn from_trigger_encoding(value: u8) -> Option<Self> {
-        use oer_portable_bounded::Index;
+        use oer_portable_values_bounded::Index;
         match value {
             0..=8 => Some(Self::Tones26(Index::clamped(value as usize))),
             37..=40 => Some(Self::Tones52(Index::clamped(value as usize - 37))),
@@ -175,8 +175,8 @@ fn relative_index(base: u8, floor: u8) -> u8 {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PartialRuPowerSlot {
     Packed {
-        word: oer_portable_bounded::Index<3>,
-        lane: oer_portable_bounded::Index<5>,
+        word: oer_portable_values_bounded::Index<3>,
+        lane: oer_portable_values_bounded::Index<5>,
     },
     Tail,
 }
@@ -192,7 +192,7 @@ fn partial_ru_power_slot(selector: MacPartialRuPowerSelector) -> PartialRuPowerS
     };
     PartialRuPowerSlot::Packed {
         word: place.coarse(),
-        lane: oer_portable_bounded::Index::residue(place.get()),
+        lane: oer_portable_values_bounded::Index::residue(place.get()),
     }
 }
 

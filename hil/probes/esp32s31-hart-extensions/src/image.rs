@@ -5,11 +5,11 @@
 //! `mstatus.MIE` clear but inside the control case.
 
 use oer_hil_services_hart_extensions::{self as service, Case, Ran, Record, Refusal, Request};
-use oer_portable_clock::Timer as _;
-use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
-use oer_portable_hand_over::{InPlaceClient, InPlaceServer, RequestSlot};
-use oer_portable_time::Duration;
+use oer_portable_memory_hand_over::{InPlaceClient, InPlaceServer, RequestSlot};
+use oer_portable_ports_clock::Timer as _;
+use oer_portable_records_diagnostics::{Name, name};
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
@@ -191,7 +191,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
 fn fail<const B: usize>(reason: Name<B>) -> ! {
     oer_soc_espressif_family_platform_runtime::fatal::boot_failure::<Port>(reason.as_str(), || {
         let _note = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
-            &oer_portable_diagnostics::Note::runtime_fail(reason),
+            &oer_portable_records_diagnostics::Note::runtime_fail(reason),
         );
     })
 }

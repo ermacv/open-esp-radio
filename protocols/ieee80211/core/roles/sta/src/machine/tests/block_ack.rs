@@ -1,12 +1,12 @@
 use super::*;
-use oer_portable_clock::Clock;
-use oer_portable_time_virtual::VirtualClock;
+use oer_portable_ports_clock::Clock;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     BlockAckAction, encode_addba_request, parse_block_ack_action,
 };
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+use oer_tools_test_time_virtual::VirtualClock;
 
 #[test]
 fn unsupported_addba_receives_an_explicit_decline() {

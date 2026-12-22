@@ -80,7 +80,7 @@ mod tests {
                     Some(hp_active_icg_modem::HpActiveDigIcgModemCode::Active),
                 );
                 for (index, &offset) in
-                    PmuRadio::<oer_portable_mmio::Host<'_>>::RADIO_PHY_REGISTER_IMAGE_OFFSETS
+                    PmuRadio::<oer_portable_machine_mmio::Host<'_>>::RADIO_PHY_REGISTER_IMAGE_OFFSETS
                         .iter()
                         .enumerate()
                 {

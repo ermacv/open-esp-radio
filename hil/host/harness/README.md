@@ -1,0 +1,108 @@
+# HIL harness
+
+`oer-hil-host-harness` is the life cycle of a HIL scenario program. A scenario
+(`Scenario::new`) names its image (`oer_build_image_build::images`) and the keys
+of the services that image must serve, and gives its cases in groups, each
+for a build (`Group::any`, or `Group::for_role(role, features, cases)`: the
+role's image built with exactly those features); `main` then:
+
+1. builds each role's image through the image pipeline, before it waits for
+   the stand, with the features the run names for it in Cargo's words
+   (`--no-default-features`, `--features <role>=<feature>`, repeated or
+   comma-separated; a bare `--features <feature>` for a scenario of one
+   device, refused by name for one of several; a role the scenario does not
+   have is refused; the package's defaults otherwise);
+2. leases the board (`--board`, or the one board of the image's chip with
+   the `dut` role) from the LAB service
+   ([lab/service](../../../lab/service/README.md)), which runs every
+   operation on it; the air, shared, only for a scenario whose cases turn a
+   radio on (`Scenario::using_air`), exclusively for one whose cases measure
+   it (`Scenario::using_air_exclusively`); no other equipment of the stand;
+3. has the service write the image unless the board's receipt says it runs
+   it; the service records the write in the board journal;
+4. opens the board's console with a reset and starts the link on it: the
+   service streams the console through a local socket the link reads as its
+   serial line;
+5. checks that the running image is the built one (Hello's `image_crc32`
+   against the bundle's runtime CRC-32, also after a reboot) and that its key
+   pages hold every required key: a build without a service the scenario
+   requires (a measuring build without the fault service) is refused there;
+6. runs the cases of the groups this run's build is for: a group for another
+   build is not in the run, neither run nor named in the results; a run whose
+   build no group is for is refused before the build, the groups' builds
+   named, and a case name is the scenario's once, in one group (`--case`
+   selects some, refused for a case of another build, which it names;
+   `--list` prints every case with its build), printing
+   each outcome as soon as it is known, and each measurement a case records
+   (`Cx::measure`) when it records it. Every run that opened its session
+   writes `target/hil/results/<scenario>-<time in ns>.json` once the lease
+   is released. The file opens with the checkout's `tree` and `dirty` paths,
+   read by `git -C <checkout>` before the build (`Checkout::discover`). Then
+   come the outcomes, the measurements, the cleanup, the verdict and the
+   build (`build`: the features and the instrumentation the bundle recorded,
+   `Cx::built`);
+7. checks the device at the end of the cases: one that runs the built image
+   and left no request unconfirmed ends clean; one with a request whose
+   outcome is unknown, or whose image does not answer, is reported. The
+   harness climbs no reset ladder: the board's hardware end is the LAB
+   service's. A cancelled program judges nothing;
+8. releases the link, then finishes the lease: the service resets the board
+   into its image and answers with what it left unavailable, which keeps a passing scenario from
+   passing (`cleanup:` names it). On an error, a cancellation or a stage of
+   opening that failed the lease is released without that answer.
+
+A case talks to the device through `Cx`:
+
+| Method | Gives |
+| --- | --- |
+| `call`, `request` | A request's typed response; `call` turns errors into the case's failure, `request` returns them as they came |
+| `reset` | A new boot of the same image through the first rung of the board's ladder and a reopened console; a first rung that fails is the failure by its name, with the rung's own error saying whether the board was touched, and no other is tried; the boot seen last, also before a failed reset, is no reset |
+
+**`--profile[=MICROS]`** prints, for each case and device, which functions its
+hart was in, by a tick every 250 us or as given. The image serves
+`profile/sampler` ([the service](../../services/profile/README.md)). The ticks
+are taken while the case waits for its responses, every 10 ms, and at its end;
+the functions are those of the image's two ELF files and of the pinned ROM. A
+profile decides no case, and one that did not come is said. A scenario whose
+cases judge it has it always (`Scenario::profiled`, `Cx::profile`).
+
+A refusal, a payload of another type or a reboot fails the
+case; a request that was not sent, a request without a response, a broken
+link or a cancellation leaves it incomplete, and an unconfirmed request
+leaves the rest of its boot incomplete. The program prints the device's
+diagnostic lines and how many were lost after each case; at the end of the
+cases, for each device, a line for each boot its links counted with device
+messages missing from its sequence or unawaited, once however many links
+counted it, and one for the frames their decoders began and discarded
+(bytes between frames are not counted), none for clean links and none
+deciding a verdict. A link a reset, a restart or a reopened console lets go
+hands its lines and its counters on to these. A boot after a reset or a restart
+that says no Hello on any of the link's asks is looked at before anything
+resets the board: its console is opened anew and the image asked; a board
+that answers is alive, and its link's counters (`base::GetLinkHealth`:
+frames written and dropped, notes dropped) are kept; one that does not is
+examined by its JTAG (`Operation::Examine`): each hart's `pc`, `mcause`,
+`mepc` and `mtval` or why it was not read, the reset cause, and `pc` and
+`mepc` named by the function of the run's runtime or bootstrap ELF that
+holds them. The record is printed and kept in the results file beside the
+case, as the measurement `<role>/no-hello`; the case stays incomplete. Then it prints the cleanup
+and the summary, and exits 0 when every case passed, 1 when one failed and 2 when one could
+not finish and none failed. A passing scenario whose cleanup was not clean
+exits 2; a recovery never turns a failure into a pass. The one file it
+writes is the results file of step 6.
+
+`main` first lowers the program's heap to `TOOL_DATA_BYTES`
+(`oer_tools_os_process::heap`): the images are built and checked in its
+own process. At the limit an allocation fails with "memory allocation of
+N bytes failed" and the program aborts. A program it starts through the
+stub runs without the limit; one a case starts with `std`'s `Command`
+inherits it.
+
+A program killed outright leaves no child running (each child's parent is a
+stub of `oer-tools-os-process`, which ends its group when the program is
+gone), the arbiter powers the board's hub port back for the next holder,
+and the next session resets the board and checks its image before any case.
+
+```console
+cargo test -p oer-hil-host-harness
+```

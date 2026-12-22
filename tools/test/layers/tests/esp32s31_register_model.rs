@@ -6,7 +6,7 @@
 //! (`policy.toml`) loads over that root.
 //!
 //! The committed model is the subject: the test reads the checkout through
-//! `Host`, as `oer_tools_registers_model::Chip::load` reads it for the
+//! `Host`, as `oer_build_registers_model::Chip::load` reads it for the
 //! generator.
 #![cfg_attr(
     test,
@@ -18,13 +18,13 @@
 
 use std::path::{Path, PathBuf};
 
-use oer_tools_os_durable::{FileSystem as _, Host, Memory};
-use oer_tools_registers_model::{
+use oer_build_registers_model::{
     Chip, RegisterEvidenceSet,
     chip_model::{ChipModel, ControlKind, Location},
     chip_policy::{ChipPolicy, Claim, Holder},
 };
-use oer_tools_registers_shape::mmio::FieldClass;
+use oer_build_registers_shape::mmio::FieldClass;
+use oer_tools_os_durable::{FileSystem as _, Host, Memory};
 
 /// The checkout this test is built from.
 fn root() -> PathBuf {
@@ -54,7 +54,7 @@ fn model() -> ChipModel {
 /// below `/checkout`: what the stand's service carries.
 fn carried() -> (Memory, PathBuf, Vec<PathBuf>) {
     let (fs, root) = (Memory::new(), PathBuf::from("/checkout"));
-    let files = oer_tools_chip_profile::service_inputs(&Host, &self::root())
+    let files = oer_build_chip_profile::service_inputs(&Host, &self::root())
         .expect("the files the service reads");
     for file in &files {
         let bytes = Host.read(&self::root().join(file)).expect("a listed file");
@@ -277,7 +277,7 @@ fn curated_registers_keep_their_absolute_words() {
 
 #[test]
 fn unestablished_facts_stay_unestablished() {
-    use oer_tools_registers_contracts::{
+    use oer_build_registers_contracts::{
         FactAccuracy, FactCompleteness, FactProvenance, NameOrigin,
     };
 
@@ -671,7 +671,7 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
     let model = model();
     let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model, &evidence)
         .unwrap_or_else(|error| panic!("the policy loads: {error}"));
-    let rendered = oer_tools_registers_model::chip_render::render(&model, &policy)
+    let rendered = oer_build_registers_model::chip_render::render(&model, &policy)
         .unwrap_or_else(|error| panic!("the thin PAC renders: {error}"));
     // Each part the policy gives an interrupt serves its source: the
     // handlers', the software lines' and the modem low-power timer's.
@@ -683,16 +683,16 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
         ("BtdmRuntimeControl", 127),
     ] {
         let item = format!(
-            "impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for {part}<P> {{\nconst SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new({source});"
+            "impl<P: oer_portable_machine_mmio::Placement> oer_portable_machine_mmio::InterruptSource for {part}<P> {{\nconst SOURCE: oer_portable_machine_mmio::SourceNumber = oer_portable_machine_mmio::SourceNumber::new({source});"
         );
         assert!(rendered.contains(&item), "{item}");
     }
     // The Bluetooth bank acknowledges the primary source 124 and the NRT
     // source 133, so its part serves both and names no single one.
-    let bank = "impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSources for BluetoothInterruptBank<P> {\nconst SOURCES: &'static [oer_portable_mmio::SourceNumber] = &[oer_portable_mmio::SourceNumber::new(124), oer_portable_mmio::SourceNumber::new(133)];";
+    let bank = "impl<P: oer_portable_machine_mmio::Placement> oer_portable_machine_mmio::InterruptSources for BluetoothInterruptBank<P> {\nconst SOURCES: &'static [oer_portable_machine_mmio::SourceNumber] = &[oer_portable_machine_mmio::SourceNumber::new(124), oer_portable_machine_mmio::SourceNumber::new(133)];";
     assert!(rendered.contains(bank), "{bank}");
     assert!(!rendered.contains(
-        "impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for BluetoothInterruptBank<P>"
+        "impl<P: oer_portable_machine_mmio::Placement> oer_portable_machine_mmio::InterruptSource for BluetoothInterruptBank<P>"
     ));
     // The irreducible acknowledgements render; ordinary transactions do not.
     for item in [
@@ -710,7 +710,7 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
     for item in [
         "pub fn set_address(&mut self, value: oer_portable_memory_dma::DmaRef<super::super::layouts::WifiRxDmaDescriptor>) -> &mut Self",
         "pub fn set_address_high_prefix(&mut self) -> &mut Self",
-        "self.0 = oer_portable_bounded::bits::U32::<12>::constant::<0x2f0>().place::<20>(self.0);",
+        "self.0 = oer_portable_values_bounded::bits::U32::<12>::constant::<0x2f0>().place::<20>(self.0);",
         "pub fn rx_control_append_descriptor_reload_pending(&self) -> bool",
         "pub fn trigger_rx_control_append_descriptor_reload(&mut self)",
         "pub fn modify_rx_control(&mut self, change: impl FnOnce(&mut rx_control::W))",
