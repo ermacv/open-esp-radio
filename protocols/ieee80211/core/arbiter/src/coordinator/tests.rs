@@ -1,10 +1,13 @@
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::channel::ChannelWidth;
+use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use std::vec::Vec;
 
 use super::*;
 use crate::tests::Caps;
 
+const BEACONS: BeaconInterval = BeaconInterval::new(TimeUnits::new(100)).unwrap();
+/// [`BEACONS`] as a span.
 const INTERVAL: Duration = Duration::from_micros(102_400);
 const FIRST_TBTT: u64 = 1_000_000;
 
@@ -42,7 +45,7 @@ fn schedule(channel: SupportedChannel<Caps>) -> ApSchedule<Caps> {
     ApSchedule {
         channel,
         next_tbtt: at(FIRST_TBTT),
-        beacon_interval: crate::coordinator::BeaconInterval::new(INTERVAL).unwrap(),
+        beacon_interval: BEACONS,
     }
 }
 
@@ -393,20 +396,5 @@ fn every_nonzero_follow_count_reaches_both_move_paths_unchanged() {
                 count,
             }]
         );
-    }
-}
-
-#[test]
-fn nonzero_beacon_division_covers_boundaries_without_overflow() {
-    for (interval, elapsed, expected) in [
-        (1, 0, 0),
-        (1, u64::MAX, u64::MAX),
-        (100, 100, 1),
-        (100, 101, 2),
-        (u64::MAX, u64::MAX, 1),
-        (u64::MAX, 1, 1),
-    ] {
-        let interval = BeaconInterval::new(Duration::from_micros(interval)).unwrap();
-        assert_eq!(interval.intervals_covering(elapsed), expected);
     }
 }

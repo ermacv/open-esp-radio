@@ -264,6 +264,23 @@ fn a_network_without_its_group_key_builds_no_message3_and_the_client_leaves() {
     assert_eq!(bench.key_ended(0), "0: left HandshakeTimeout");
 }
 
+/// A place is counted after its time is settled: the farewell's end frees the
+/// place at the poll that says the network stopped, and no later poll comes.
+#[test]
+fn an_open_network_stops_with_a_client_that_only_authenticated() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, ApSecurity::Open, CLIENTS);
+    let mut client = Client::new(1);
+    assert_eq!(bench.hear(&client.authentication()), "0: authentication 0");
+    assert_eq!(bench.ended(Acknowledged), "");
+    bench.ap.stop().unwrap();
+    assert_eq!(bench.steps(), "0: deauthentication 2");
+    assert_eq!(bench.ended(Acknowledged), "stopped");
+    // The network is idle: it starts again.
+    bench.ap.start(&mut bench.random).unwrap();
+    assert_eq!(bench.steps(), "started");
+}
+
 /// Two clients at one poll: every place is settled before anything is handed
 /// out, so the first one's response does not count the second, whose time
 /// passed at the same moment.

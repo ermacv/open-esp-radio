@@ -1350,7 +1350,7 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
             }
             ApManagementRequest::Deauthentication { peer, .. } => door.departed(peer),
             ApManagementRequest::Disassociation { peer, .. } => {
-                match client_of(door.places, peer).map(|client| client.entry(door.places)) {
+                match client_of(door.places, peer.get()).map(|client| client.entry(door.places)) {
                     // It was not associated.
                     Some(Place {
                         client: Client::Authenticated(_),
@@ -1708,13 +1708,10 @@ impl<const CLIENTS: usize> Door<'_, CLIENTS> {
         ApReceived::Taken
     }
 
-    fn receive_probe(&mut self, peer: Eui48, ssid: &[u8]) -> ApReceived {
+    fn receive_probe(&mut self, address: IndividualAddress, ssid: &[u8]) -> ApReceived {
         if !probe::matches_ssid(&self.network.ssid, ssid) {
             return ApReceived::Dropped(ApDrop::NotServed);
         }
-        let Some(address) = IndividualAddress::new(peer) else {
-            return ApReceived::Dropped(ApDrop::NotServed);
-        };
         // One response is out at a time, whoever asks: what bounds a flood.
         if *self.probe != Reply::None {
             return ApReceived::Dropped(ApDrop::ReplyBusy);
@@ -1726,14 +1723,11 @@ impl<const CLIENTS: usize> Door<'_, CLIENTS> {
     fn receive_open_authentication(
         &mut self,
         now: Instant,
-        peer: Eui48,
+        address: IndividualAddress,
         heard: SequenceControl,
     ) -> ApReceived {
-        let Some(address) = IndividualAddress::new(peer) else {
-            return ApReceived::Dropped(ApDrop::NotServed);
-        };
         let until = now.saturating_add(self.config.policy.values().association);
-        if let Some(client) = client_of(self.places, peer) {
+        if let Some(client) = client_of(self.places, address.get()) {
             return match &mut client.slot(self.places).client {
                 Client::Authenticated(client) => {
                     client.response = Answer::Owed;
@@ -1811,16 +1805,13 @@ impl<const CLIENTS: usize> Door<'_, CLIENTS> {
     fn receive_association<R: RandomSource>(
         &mut self,
         now: Instant,
-        peer: Eui48,
+        address: IndividualAddress,
         kind: ApAssociationKind,
         security: &ApAssociationSecurityObservation<'_>,
         facts: Option<ClientFacts>,
         random: &mut R,
     ) -> ApReceived {
-        let Some(address) = IndividualAddress::new(peer) else {
-            return ApReceived::Dropped(ApDrop::NotServed);
-        };
-        let Some(client) = client_of(self.places, peer) else {
+        let Some(client) = client_of(self.places, address.get()) else {
             // SOURCE: pinned `libnet80211.a[ieee80211_hostap.o]::
             // hostap_recv_mgmt` +0x184..0x198: reason 9 to an address that
             // did not authenticate.
@@ -1887,9 +1878,9 @@ impl<const CLIENTS: usize> Door<'_, CLIENTS> {
         }
     }
 
-    /// `peer` says it leaves.
-    fn departed(&mut self, peer: Eui48) -> ApReceived {
-        match client_of(self.places, peer) {
+    /// `address` says it leaves.
+    fn departed(&mut self, address: IndividualAddress) -> ApReceived {
+        match client_of(self.places, address.get()) {
             Some(client) if !client.entry(self.places).client.leaves() => {
                 client.slot(self.places).leave(ApLeaveCause::Departed);
                 ApReceived::Taken

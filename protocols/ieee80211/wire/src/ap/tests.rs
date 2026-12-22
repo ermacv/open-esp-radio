@@ -13,6 +13,11 @@ use super::*;
 use crate::protection::ApBssProtection;
 use crate::sequence::seq;
 
+/// The individual address `octets`.
+fn individual(octets: [u8; 6]) -> IndividualAddress {
+    IndividualAddress::new(Eui48::new(octets)).unwrap()
+}
+
 /// `answer` to an association on the 20 MHz channel 6 of a protected BSS.
 fn response(answer: ApAssociationAnswer) -> ApAssociationResponse<'static> {
     ApAssociationResponse {
@@ -178,7 +183,7 @@ fn ap_action_frame_and_parser_preserve_per_peer_addba_identity() {
                 parameters,
                 ..
             },
-        }) if dialog_token == DialogToken::new(7) && parsed_peer == Eui48::new(peer) && (parameters.tid(), parameters.buffer_size()) == (Tid::constant::<0>(), crate::block_ack::frame::BufferSize::Window(crate::block_ack::frame::BlockAckWindow::constant::<32>()))
+        }) if dialog_token == DialogToken::new(7) && parsed_peer == individual(peer) && (parameters.tid(), parameters.buffer_size()) == (Tid::constant::<0>(), crate::block_ack::frame::BufferSize::Window(crate::block_ack::frame::BlockAckWindow::constant::<32>()))
     ));
 }
 
@@ -280,7 +285,7 @@ fn sae_authentication_frames_cross_between_station_and_access_point() {
             Eui48::new(access_point)
         ),
         Some(ApManagementRequest::SaeAuthentication {
-            peer: Eui48::new(peer),
+            peer: individual(peer),
             transaction: crate::management::AuthenticationTransaction::new(1),
             status: crate::status::StatusCode::SAE_HASH_TO_ELEMENT,
             body: &commit,
@@ -339,7 +344,7 @@ fn parses_only_requests_for_the_owned_bssid() {
             Eui48::new(access_point)
         ),
         Some(ApManagementRequest::OpenAuthentication {
-            peer: Eui48::new(peer)
+            peer: individual(peer)
         })
     );
     authentication[4] ^= 1;
@@ -367,7 +372,7 @@ fn association_retains_the_highest_common_advertised_legacy_rate() {
     assert_eq!(
         parse_ap_management_request(&TEST_ADVERTISEMENT, &association, Eui48::new(access_point)),
         Some(ApManagementRequest::Association {
-            peer: Eui48::new(peer),
+            peer: individual(peer),
             kind: ApAssociationKind::Association,
             security: ApAssociationSecurityObservation {
                 capability: crate::management::CapabilityInformation::from_bytes([
@@ -504,7 +509,7 @@ fn protected_management_codecs_keep_the_body_after_the_ccmp_header() {
     assert_eq!(
         parse_ap_management_request(&TEST_ADVERTISEMENT, &frame[..length], Eui48::new(ap)),
         Some(ApManagementRequest::SaQuery {
-            peer: Eui48::new(peer),
+            peer: individual(peer),
             query: SaQuery::Request {
                 transaction: crate::management_protection::SaQueryTransaction::from_bytes([
                     0x12, 0x34
@@ -531,7 +536,7 @@ fn protected_management_codecs_keep_the_body_after_the_ccmp_header() {
         let request =
             parse_ap_management_request(&TEST_ADVERTISEMENT, &frame[..length], Eui48::new(ap));
         let reason = crate::status::ReasonCode::DEAUTH_LEAVING;
-        let peer = Eui48::new(peer);
+        let peer = individual(peer);
         assert_eq!(
             request,
             Some(match subtype {
