@@ -24,5 +24,5 @@ A chip's driver implements it over its port block.
 Its readers: the PSRAM's command port block (`chips/esp32s31/ip/memspi3/block`),
 the flash's (`chips/esp32s31/ip/spi1-mem-c/block`), the PSRAM device
 (`devices/ap-octal-psram`), whose mode register operations run over
-`CommandPort`, the flash device (`devices/spi-nor-flash`), and the
-family's flash read (`chips/family/boot`), which reads the flash over it.
+`CommandPort`, the flash device (`devices/spi-nor-flash`), and the drivers
+that join them (`chips/esp32s31/drivers/{psram,flash}`).

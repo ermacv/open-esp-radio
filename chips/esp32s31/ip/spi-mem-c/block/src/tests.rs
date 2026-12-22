@@ -59,11 +59,33 @@ fn compare(words: &mut [u32], set_up: &SetUp) -> Words {
         .compare(set_up)
 }
 
-/// The set-up, then the interface opened, as the driver ends it.
-fn set_up(words: &mut [u32], set_up: &SetUp) {
+/// The flag of a controller with every queue empty and idle.
+const IDLE: u32 = 1 << spi_smem_axi_addr_ctrl::SPI_ALL_AXI_TRANS_AFIFO_EMPTY_START;
+
+/// `operation` on the controller at rest, its interface opened after it.
+fn at_rest(
+    words: &mut [u32],
+    operation: impl FnOnce(&mut Drained<'_, oer_portable_mmio::Host<'_>>),
+) {
+    words[spi_smem_axi_addr_ctrl::OFFSET / 4] = IDLE;
     let mut controller = FlashController::host(words).expect("host memory holds it");
-    controller.set_up(set_up);
-    controller.open();
+    match controller.close().drained() {
+        Ok(mut drained) => operation(&mut drained),
+        Err(_) => panic!("the controller is idle"),
+    };
+}
+
+/// The set-up on the controller at rest.
+fn set_up(words: &mut [u32], set_up: &SetUp) {
+    at_rest(words, |controller| controller.set_up(set_up));
+}
+
+/// Whether the interface to the cache reads closed.
+fn closed(words: &mut [u32]) -> bool {
+    Spi0Flash::host(words)
+        .expect("host memory holds it")
+        .read_spi_mem_cache_fctrl()
+        .spi_close_axi_inf_en()
 }
 
 #[test]
@@ -465,10 +487,10 @@ fn the_sweep_s_clock_is_undivided_and_its_dummy_input_is_on_the_controller_s_clo
         .modify_spi_mem_ctrl(|w| {
             w.clear_spi_mem_fdummy_rin();
         });
-    let mut controller = FlashController::host(&mut words).expect("host memory holds it");
-    controller.select_tuning_clock();
-    controller.select_dummy_input();
-    drop(controller);
+    at_rest(&mut words, |controller| {
+        controller.select_tuning_clock();
+        controller.select_dummy_input();
+    });
     let view = Spi0Flash::host(&mut words).expect("host memory holds it");
     let clock = view.read_spi_mem_clock();
     assert_eq!(clock.spi_mem_clk_equ_sysclk(), MspiClockDivision::Undivided);
@@ -491,10 +513,10 @@ fn a_timing_delays_every_input_and_the_cache_s_dummy_changes_only_when_it_is_giv
         extra_dummy: U32::constant::<3>(),
     };
     let mut words = memory();
-    let mut controller = FlashController::host(&mut words).expect("host memory holds it");
-    controller.set_input_delays(timing);
-    controller.set_timing(None);
-    drop(controller);
+    at_rest(&mut words, |controller| {
+        controller.set_input_delays(timing);
+        controller.set_timing(None);
+    });
     {
         let view = Spi0Flash::host(&mut words).expect("host memory holds it");
         let mode = view.read_spi_mem_din_mode();
@@ -518,9 +540,9 @@ fn a_timing_delays_every_input_and_the_cache_s_dummy_changes_only_when_it_is_giv
         assert_eq!(cali.spi_mem_extra_dummy_cyclelen().get(), 0);
     }
     for (extra_dummy, calibrated) in [(U32::constant::<3>(), true), (U32::constant::<0>(), false)] {
-        FlashController::host(&mut words)
-            .expect("host memory holds it")
-            .set_timing(Some(extra_dummy));
+        at_rest(&mut words, |controller| {
+            controller.set_timing(Some(extra_dummy));
+        });
         let cali = Spi0Flash::host(&mut words)
             .expect("host memory holds it")
             .read_spi_mem_timing_cali();
@@ -531,12 +553,12 @@ fn a_timing_delays_every_input_and_the_cache_s_dummy_changes_only_when_it_is_giv
 }
 
 #[test]
-fn an_entry_maps_its_flash_page_plain_and_an_invalid_one_is_never_page_zero() {
+fn an_entry_maps_its_flash_page_plain_and_an_invalid_one_is_never_a_page() {
     let mut words = memory();
     let mut controller = FlashController::host(&mut words).expect("host memory holds it");
     let index = EntryIndex::constant::<3>();
     assert_eq!(controller.read_entry(index), None, "nothing is mapped");
-    controller.write_entry(index, Some(Page::constant::<7>()));
+    controller.write_entry(index, Page::constant::<7>());
     assert_eq!(controller.read_entry(index).map(Page::get), Some(7));
     drop(controller);
     {
@@ -546,50 +568,65 @@ fn an_entry_maps_its_flash_page_plain_and_an_invalid_one_is_never_page_zero() {
         assert_eq!(content.paddr().get(), 7);
         assert_eq!(view.read_spi_mem_mmu_item_index().spi_mmu_item_index(), 3);
     }
+    // The page field alone maps nothing.
+    Spi0Flash::host(&mut words)
+        .expect("host memory holds it")
+        .modify_mmu_item_content(|w| {
+            w.clear_valid();
+        });
     let mut controller = FlashController::host(&mut words).expect("host memory holds it");
-    controller.write_entry(index, None);
-    assert_eq!(controller.read_entry(index), None, "written invalid");
+    assert_eq!(controller.read_entry(index), None);
 }
 
 #[test]
-fn a_closed_interface_gives_its_proof_only_once_every_transfer_ended() {
+fn the_interface_is_closed_while_its_guard_lives_and_open_after_it_whatever_was_found() {
     let mut words = reset();
     set_up(&mut words, &DIO);
     let open = words[spi_mem_cache_fctrl::OFFSET / 4];
     // The queues' own flags are set and the controller is not idle.
-    let idle = 1_u32 << spi_smem_axi_addr_ctrl::SPI_ALL_AXI_TRANS_AFIFO_EMPTY_START;
-    words[spi_smem_axi_addr_ctrl::OFFSET / 4] = !idle;
+    words[spi_smem_axi_addr_ctrl::OFFSET / 4] = !IDLE;
     let mut controller = FlashController::host(&mut words).expect("host memory holds it");
-    assert!(controller.close().drained().is_err(), "a transfer runs");
-    drop(controller);
-    let closed = Spi0Flash::host(&mut words)
-        .expect("host memory holds it")
-        .read_spi_mem_cache_fctrl();
-    assert!(closed.spi_close_axi_inf_en(), "closed while it drains");
-    assert!(closed.spi_mem_axi_req_en(), "the cache's access is left");
-    words[spi_smem_axi_addr_ctrl::OFFSET / 4] = idle;
-    let mut controller = FlashController::host(&mut words).expect("host memory holds it");
-    assert!(controller.close().drained().is_ok(), "every transfer ended");
-    controller.open();
+    let guard = controller.close();
+    let interface = guard.controller.words.read_spi_mem_cache_fctrl();
+    assert!(interface.spi_close_axi_inf_en(), "closed while it drains");
+    assert!(interface.spi_mem_axi_req_en(), "the cache's access is left");
+    let Err(guard) = guard.drained() else {
+        panic!("a transfer runs")
+    };
+    assert_eq!(
+        guard.controller.compare(&DIO),
+        Words::Differs,
+        "a refusal leaves it closed"
+    );
+    drop(guard);
     drop(controller);
     assert_eq!(
         words[spi_mem_cache_fctrl::OFFSET / 4],
         open,
-        "opened as it was"
+        "opened as it was after a wait given up"
+    );
+    at_rest(&mut words, |controller| {
+        let interface = controller.controller().words.read_spi_mem_cache_fctrl();
+        assert!(interface.spi_close_axi_inf_en(), "closed at rest");
+    });
+    assert_eq!(
+        words[spi_mem_cache_fctrl::OFFSET / 4],
+        open,
+        "opened as it was after the rest"
     );
 }
 
 #[test]
 fn a_set_up_over_a_tuning_s_timing_leaves_none_of_it() {
     let mut words = reset();
-    let mut controller = FlashController::host(&mut words).expect("host memory holds it");
-    controller.set_input_delays(InputTiming {
-        din_mode: U32::constant::<2>(),
-        din_num: U32::constant::<1>(),
-        extra_dummy: U32::constant::<2>(),
+    at_rest(&mut words, |controller| {
+        controller.set_input_delays(InputTiming {
+            din_mode: U32::constant::<2>(),
+            din_num: U32::constant::<1>(),
+            extra_dummy: U32::constant::<2>(),
+        });
+        controller.set_timing(Some(U32::constant::<2>()));
     });
-    controller.set_timing(Some(U32::constant::<2>()));
-    drop(controller);
     set_up(&mut words, &DIO);
     let view = Spi0Flash::host(&mut words).expect("host memory holds it");
     let timing = view.read_spi_mem_timing_cali();
@@ -600,11 +637,13 @@ fn a_set_up_over_a_tuning_s_timing_leaves_none_of_it() {
 }
 
 #[test]
-fn a_set_up_leaves_the_interface_as_it_is_until_it_is_opened() {
+fn a_set_up_leaves_the_interface_closed_until_the_guard_s_end() {
     let mut words = reset();
-    let mut controller = FlashController::host(&mut words).expect("host memory holds it");
-    controller.set_up(&DIO);
-    assert_eq!(controller.compare(&DIO), Words::Differs, "still closed");
-    controller.open();
-    assert_eq!(controller.compare(&DIO), Words::Equal);
+    assert!(closed(&mut words), "the reset's own word");
+    at_rest(&mut words, |controller| {
+        controller.set_up(&DIO);
+        assert_eq!(controller.controller().compare(&DIO), Words::Differs);
+    });
+    assert!(!closed(&mut words));
+    assert_eq!(compare(&mut words, &DIO), Words::Equal);
 }

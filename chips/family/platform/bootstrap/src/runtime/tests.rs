@@ -319,18 +319,8 @@ fn boot_failure_record(error: oer_chips_family_boot::BootFailure) -> std::string
 }
 
 #[test]
-fn xip_and_scratch_failures_keep_their_typed_reason_and_full_width_bounds() {
-    use oer_chips_family_boot::{BootFailure, FlashFailure};
-    assert_eq!(
-        boot_failure_record(BootFailure::Flash(FlashFailure::XipOutside {
-            index: usize::MAX,
-            words: 0,
-        })),
-        std::format!(
-            "OER_BOOT bootstrap=FAIL reason=flash-xip-outside index={} words=0\r\n",
-            usize::MAX
-        ),
-    );
+fn a_flash_failure_is_its_reason() {
+    use oer_chips_family_boot::FlashFailure;
     assert_eq!(
         boot_failure_record(FlashFailure::ScratchClaimed.into()),
         "OER_BOOT bootstrap=FAIL reason=flash-tuning-scratch-claimed\r\n",

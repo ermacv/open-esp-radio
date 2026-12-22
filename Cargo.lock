@@ -1850,7 +1850,6 @@ dependencies = [
  "oer-chips-family-platform-layout",
  "oer-portable-bounded",
  "oer-portable-clock",
- "oer-portable-command-port",
  "oer-portable-settle",
  "oer-portable-time",
  "oer-portable-time-virtual",

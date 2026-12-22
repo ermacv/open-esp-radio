@@ -1,12 +1,12 @@
 //! S31 profiles and cold-start platform binding, separate from HAL atoms.
 #![forbid(unsafe_code)]
 use oer_chips_esp32s31_drivers_brownout as brownout;
+use oer_chips_esp32s31_drivers_flash as flash;
 use oer_chips_esp32s31_drivers_psram as psram;
 use oer_chips_esp32s31_drivers_slow_clock as slow_clock;
 use oer_chips_esp32s31_hal::system::boot::{self, LpFastSource, XTAL_HZ};
 use oer_chips_family_boot::{
     drivers::{clock, entropy},
-    flash,
     slow_clock::Hertz,
     wait::BootWait,
 };
@@ -32,14 +32,32 @@ pub const TUNING_WAITS: flash::TuningWaits = flash::TuningWaits {
     command: boot::COMMAND_WAIT,
     take: flash::TakeWaits {
         suspend: boot::SUSPEND_WAITS,
-        idle: oer_chips_esp32s31_drivers_flash::IDLE_WAIT,
+        idle: flash::IDLE_WAIT,
     },
 };
 
 const _: () = {
     if !boot::BOOT_BUDGET.admits(TUNING_WAITS.take.idle) {
-        panic!("the boot budget admits the flash controllers' wait before their reset");
+        panic!("the boot budget admits the wait for the flash controllers at rest");
     }
+};
+
+/// The flash pages the timing sweep compares: the layout's tuning span.
+pub type TuningPages = [flash::TuningPage; TUNING_PAGES];
+
+/// The tuning span's whole pages. The sweep's page is the family's fact the
+/// linker script aligns the span to; the driver keeps its own constant, held
+/// equal here.
+pub const TUNING_PAGES: usize = const {
+    let bytes = oer_chips_esp32s31_platform_layout::LAYOUT.flash_tuning_reference_bytes;
+    let page = flash::TUNING_PAGE_BYTES;
+    if oer_chips_esp32s31_platform_layout::LINK.flash_tuning_page_bytes != page {
+        panic!("the flash tuning sweep's page differs from the layout's");
+    }
+    if !bytes.is_multiple_of(page) {
+        panic!("the flash tuning span is whole pages");
+    }
+    (bytes / page) as usize
 };
 
 /// The CPU clock's set-up's waits.

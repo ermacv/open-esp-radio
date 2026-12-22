@@ -184,47 +184,33 @@ const REFERENCE_DIVIDERS: ReferenceDividers = ReferenceDividers {
 /// `components/soc/esp32s31/include/soc/ext_mem_defs.h:19,76,85,94`
 /// (`SOC_MMU_PAGE_SIZE`, `SOC_MMU_PSRAM_VALID_VAL_MASK` 0x3ff,
 /// `SOC_MMU_ENTRY_NUM`, `SOC_MMU_PSRAM_VADDR_BASE`).
-pub(crate) const WINDOW: MmuWindow = const {
-    let entries = match memspi2::ENTRIES.to_be_bytes() {
-        [0, 0, high, low] => u16::from_be_bytes([high, low]),
-        _ => panic!("the MMU's entries are a 16-bit count"),
-    };
-    match MmuWindow::new(
-        memspi2::WINDOW_BASE,
-        memspi2::PAGE_BYTES,
-        entries,
-        memspi2::PHYSICAL_PAGES,
-    ) {
+pub(crate) const WINDOW: MmuWindow<{ memspi2::ENTRIES }, { memspi2::PAGE_BITS }> = const {
+    match MmuWindow::new(memspi2::WINDOW_BASE, memspi2::PAGE_BYTES) {
         Some(window) => window,
         None => panic!("the PSRAM MMU's pages fill its window"),
     }
 };
 
-/// The PSRAM MMU's table, lent to the family's mapping. The window names
-/// no index past the table's entries and no page past the entry's field:
-/// such an index reads as an entry not to be mapped and writes nothing,
-/// such a page is written invalid and reads back otherwise.
+/// The PSRAM MMU's table, lent to the family's mapping.
 pub(crate) struct Mmu<'a, P: Placement>(pub(crate) &'a mut PsramMmu<P>);
 
-impl<P: Placement> MmuRegisters for Mmu<'_, P> {
-    const WINDOW: MmuWindow = WINDOW;
+impl<P: Placement> MmuRegisters<{ memspi2::ENTRIES }, { memspi2::PAGE_BITS }> for Mmu<'_, P> {
+    const WINDOW: MmuWindow<{ memspi2::ENTRIES }, { memspi2::PAGE_BITS }> = WINDOW;
 
-    fn read_entry(&mut self, _: Access<'_>, index: u16) -> mmu::Entry {
-        let Ok(index) = EntryIndex::new(usize::from(index)) else {
-            return mmu::Entry::Foreign;
-        };
+    fn read_entry(
+        &mut self,
+        _: Access<'_>,
+        index: EntryIndex,
+    ) -> mmu::Entry<{ memspi2::PAGE_BITS }> {
         match self.0.read_entry(index) {
             memspi2::Entry::Free => mmu::Entry::Free,
-            memspi2::Entry::Page(page) => mmu::Entry::Page(page.get()),
+            memspi2::Entry::Page(page) => mmu::Entry::Page(page),
             memspi2::Entry::Foreign => mmu::Entry::Foreign,
         }
     }
 
-    fn write_entry(&mut self, _: Access<'_>, index: u16, page: u32) {
-        let Ok(index) = EntryIndex::new(usize::from(index)) else {
-            return;
-        };
-        self.0.write_entry(index, U32::new(page).ok());
+    fn write_entry(&mut self, _: Access<'_>, index: EntryIndex, page: memspi2::Page) {
+        self.0.write_entry(index, page);
     }
 }
 

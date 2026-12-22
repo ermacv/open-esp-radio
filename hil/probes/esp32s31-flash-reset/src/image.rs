@@ -12,6 +12,7 @@ use oer_chips_esp32s31_hal::system::boot::CacheRegisters;
 use oer_chips_esp32s31_hal::system::platform::Port;
 use oer_chips_esp32s31_hal::system::root::{FlashParts, Root};
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
+use oer_chips_esp32s31_ip_spi_mem_c_block::EntryIndex;
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
 use oer_chips_family_platform_executor::Executor;
@@ -268,7 +269,7 @@ impl service::Commander for Owner {
         let Controllers::AtRest(flash) = &mut self.flash else {
             return MmuEntries::Driven;
         };
-        match crate::words::mmu(flash, request.first, WINDOW.entries()) {
+        match crate::words::mmu(flash, request.first) {
             Some(entries) => MmuEntries::Read {
                 first: request.first,
                 entries,
@@ -278,20 +279,14 @@ impl service::Commander for Owner {
     }
 
     async fn read_flash(&mut self, request: service::ReadFlash) -> FlashRead {
-        if request.entry >= WINDOW.entries()
-            || request.offset >= WINDOW.page_bytes()
-            || request.offset % 4 != 0
-        {
-            return FlashRead::OutOfWindow;
-        }
-        let Some(address) = WINDOW
-            .page_bytes()
-            .checked_mul(u32::from(request.entry))
-            .and_then(|page| page.checked_add(request.offset))
-            .and_then(|offset| WINDOW.virtual_base().checked_add(offset))
-        else {
+        let entry = EntryIndex::new(usize::from(request.entry));
+        let (Ok(entry), true) = (
+            entry,
+            request.offset < WINDOW.page_bytes() && request.offset % 4 == 0,
+        ) else {
             return FlashRead::OutOfWindow;
         };
+        let address = crate::window::address(entry, request.offset);
         FlashRead::Read {
             address,
             value: crate::window::read(address),

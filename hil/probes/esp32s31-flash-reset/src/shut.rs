@@ -13,17 +13,14 @@
 //! step, before the bus opens again: the return into code fetched over it
 //! may fault, and the host then asks the next boot for the record.
 
-use oer_chips_esp32s31_drivers_flash::{BootReader, WINDOW};
+use oer_chips_esp32s31_drivers_flash::{self as flash, FlashGeometry, WINDOW};
 use oer_chips_esp32s31_hal::system::boot::{
-    CACHE_GEOMETRY, CACHE_SYNC, COMMAND_WAIT, CacheRegisters, FlashGeometry, IbusAccess,
-    SUSPEND_WAITS,
+    CACHE_GEOMETRY, CACHE_SYNC, COMMAND_WAIT, CacheRegisters, IbusAccess, SUSPEND_WAITS,
 };
 use oer_chips_esp32s31_hal::system::root::FlashParts;
 use oer_chips_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController, Page};
 use oer_chips_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
-use oer_chips_family_boot::Access;
 use oer_chips_family_boot::cache::{invalidate_data, resume_fetch, suspend_fetch};
-use oer_chips_family_boot::flash::{self, FlashPort};
 use oer_chips_family_boot::wait::{BootBudget, BootDeadline};
 use oer_hil_services_flash_reset::{
     Bus, Differs, FlashPage, HALF_WORDS, LoadCycles, Opening, Read, ReadShut, ShutFailure,
@@ -218,61 +215,41 @@ pub fn page(read: Read) -> FlashPage {
     }
 }
 
-/// The command port, as the family's read borrows it.
-struct Port(FlashCommandPort);
-
-impl FlashPort for Port {
-    type Block = FlashCommandPort;
-
-    fn command_port(&mut self, _: Access<'_>) -> &mut FlashCommandPort {
-        &mut self.0
-    }
-}
-
 /// The controllers' blocks the reads go through, made of the parts by the
 /// first request and kept for the next one.
 pub struct Blocks {
     controller: FlashController,
-    port: Port,
+    port: FlashCommandPort,
 }
 
 impl Blocks {
     pub fn new(parts: FlashParts) -> Self {
         Self {
             controller: FlashController::new(parts.cache_side),
-            port: Port(FlashCommandPort::new(parts.command_port)),
+            port: FlashCommandPort::new(parts.command_port),
         }
     }
 }
 
-/// Where a request's reads lie, checked against the MMU's window.
+/// Where a request's reads lie, checked against the MMU's page.
 pub struct Place {
-    entry: EntryIndex,
     first: Page,
     second: Page,
     /// Bytes into the MMU's page.
     offset: u32,
-    /// The window's address of the entry's `offset`.
-    address: u32,
 }
 
 impl Place {
-    /// The request's place; `None` outside the window, or not at a flash
-    /// page.
+    /// The request's place; `None` past the pages an entry names or the
+    /// MMU's page, or not at a flash page.
     pub fn of(request: ReadShut) -> Option<Self> {
         if request.offset % PAGE_BYTES != 0 || request.offset >= WINDOW.page_bytes() {
             return None;
         }
         Some(Self {
-            entry: EntryIndex::new(usize::from(request.entry)).ok()?,
             first: U32::new(u32::from(request.first)).ok()?,
             second: U32::new(u32::from(request.second)).ok()?,
             offset: request.offset,
-            address: WINDOW
-                .page_bytes()
-                .checked_mul(u32::from(request.entry))
-                .and_then(|page| page.checked_add(request.offset))
-                .and_then(|offset| WINDOW.virtual_base().checked_add(offset))?,
         })
     }
 
@@ -397,13 +374,19 @@ fn drop_lines(
 
 /// `entry` mapping `page`, read back.
 fn map(controller: &mut FlashController, entry: EntryIndex, page: Page) -> Option<()> {
-    controller.write_entry(entry, Some(page));
+    controller.write_entry(entry, page);
     (controller.read_entry(entry) == Some(page)).then_some(())
 }
 
+/// The MMU's first entry that maps nothing.
+fn free_entry(controller: &mut FlashController) -> Option<EntryIndex> {
+    core::iter::successors(Some(EntryIndex::constant::<0>()), |entry| entry.next())
+        .find(|entry| controller.read_entry(*entry).is_none())
+}
+
 /// A request's reads, in the order of [`Read`], into the record: the command
-/// port's, then the loads with the hart's interrupts masked. The entry is
-/// left free, unless a step failed.
+/// port's, then the loads with the hart's interrupts masked, through the
+/// first free entry, which stays mapped: the next request finds another.
 pub fn read(
     blocks: &mut Blocks,
     cache: &mut CacheRegisters,
@@ -415,10 +398,10 @@ pub fn read(
     };
     *record = Record::cleared(request.run);
     record.reached(ShutStep::Begun);
-    if blocks.controller.read_entry(place.entry).is_some() {
-        return ShutRead::Occupied;
-    }
-    match reads(blocks, cache, place, request.opening, &mut record) {
+    let Some(entry) = free_entry(&mut blocks.controller) else {
+        return ShutRead::NoFreeEntry;
+    };
+    match reads(blocks, cache, entry, place, request.opening, &mut record) {
         Ok(()) => ShutRead::Done,
         Err(failure) => ShutRead::Failed(failure),
     }
@@ -427,6 +410,7 @@ pub fn read(
 fn reads(
     Blocks { controller, port }: &mut Blocks,
     cache: &mut CacheRegisters,
+    entry: EntryIndex,
     place: &Place,
     opening: Opening,
     record: &mut Record,
@@ -444,25 +428,25 @@ fn reads(
             capacity: from.checked_add(PAGE_BYTES).ok_or(ShutFailure::Command)?,
         };
         for half in words {
-            flash::read::<BootReader, _, _>(port, flash, from, half, COMMAND_WAIT, &deadline)
+            flash::read(port, flash, from, half, COMMAND_WAIT, &deadline)
                 .map_err(|_| ShutFailure::Command)?;
             from = from.wrapping_add(HALF_WORDS as u32 * 4);
         }
     }
+    let address = crate::window::address(entry, place.offset);
     oer_portable_riscv::interrupt_free(|| {
-        map(controller, place.entry, place.first).ok_or(ShutFailure::Entry)?;
-        drop_lines(cache, place.address, &deadline).ok_or(ShutFailure::Lines)?;
-        record.open_cycles = load(place.address, &mut record.open);
-        map(controller, place.entry, place.second).ok_or(ShutFailure::Entry)?;
-        record.kept_cycles = load(place.address, &mut record.kept);
-        drop_lines(cache, place.address, &deadline).ok_or(ShutFailure::Lines)?;
-        let opened = load_shut(cache, place.address, record, opening, &deadline)
-            .ok_or(ShutFailure::Suspension)?;
+        map(controller, entry, place.first).ok_or(ShutFailure::Entry)?;
+        drop_lines(cache, address, &deadline).ok_or(ShutFailure::Lines)?;
+        record.open_cycles = load(address, &mut record.open);
+        map(controller, entry, place.second).ok_or(ShutFailure::Entry)?;
+        record.kept_cycles = load(address, &mut record.kept);
+        drop_lines(cache, address, &deadline).ok_or(ShutFailure::Lines)?;
+        let opened =
+            load_shut(cache, address, record, opening, &deadline).ok_or(ShutFailure::Suspension)?;
         record.after_opening = bus_code(opened);
         record.reached(ShutStep::Returned);
-        drop_lines(cache, place.address, &deadline).ok_or(ShutFailure::Lines)?;
-        record.reopened_cycles = load(place.address, &mut record.reopened);
-        controller.write_entry(place.entry, None);
+        drop_lines(cache, address, &deadline).ok_or(ShutFailure::Lines)?;
+        record.reopened_cycles = load(address, &mut record.reopened);
         record.reached(ShutStep::Ended);
         Ok(())
     })

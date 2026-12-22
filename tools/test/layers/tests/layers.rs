@@ -9593,12 +9593,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_PUMP,
     ),
     (
-        "chips/family/boot/src/flash.rs",
-        "clippy::too_many_arguments",
-        1,
-        "one sweep over the owners, the references and its waits",
-    ),
-    (
         "chips/family/boot/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,

@@ -1,9 +1,23 @@
 //! One word read through the flash's window.
 
+use oer_chips_esp32s31_drivers_flash::WINDOW;
+use oer_chips_esp32s31_ip_spi_mem_c_block::EntryIndex;
+
+/// The window's address of the byte at `offset` of the page `entry` maps,
+/// `offset` below the page's bytes. The window ends below the last address
+/// (`MmuWindow::new`), so nothing wraps.
+pub fn address(entry: EntryIndex, offset: u32) -> u32 {
+    WINDOW
+        .page_bytes()
+        .wrapping_mul(entry.to_u32())
+        .wrapping_add(offset)
+        .wrapping_add(WINDOW.virtual_base())
+}
+
 /// The word at `address` of the flash's window, read once.
 ///
 /// The address is a word inside an MMU page of the window
-/// (`oer_chips_esp32s31_drivers_flash::WINDOW`), aligned to four bytes.
+/// ([`WINDOW`]), aligned to four bytes.
 /// After the reset the read may never return or may fault: that is what the
 /// run asks, and the host names a missing answer. Inlined, so that a
 /// function in SRAM reads without a call out of it.

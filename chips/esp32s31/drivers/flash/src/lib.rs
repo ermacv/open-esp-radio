@@ -5,22 +5,29 @@
 //! module's flash (`devices/spi-nor-flash`) where the chip's facts wire
 //! it.
 //!
-//! - **The take** ([`Flash`], the family's `FlashDriver`): one reset
-//!   reaches both controllers, a word of the clock tree's keeper, so one
-//!   owner holds both and is lent the keeper. Each block answers whether
-//!   its words read as its set-up writes them; equal in both, the driver
-//!   writes nothing. Otherwise it closes the cache's interface, waits
-//!   for the cache-side controller at rest, pulses the reset, which takes
-//!   that proof, writes both set-ups and opens the interface last. The
-//!   set-ups hold no input timing; the family's sweep follows the take
-//!   and nothing of it is kept to be written back. The flash MMU's
-//!   entries are not written: the reset keeps them, and changes the bytes
-//!   an entry maps, which the set-up writes.
-//! - **The read** ([`BootReader`], the family's `FlashReader`) is the
-//!   flash's read in the mode the ROM reads the first image in
-//!   (`[rom.boot] first-image-mode`, rendered as `FLASH_BOOT_MODE`), which
-//!   the stages after it keep: chosen at compile time, for the command
-//!   port's transactions and for the cache's access alike.
+//! - **The take** ([`Flash::take`]): one reset reaches both controllers, a
+//!   word of the clock tree's keeper, so one owner holds both and is lent
+//!   the keeper. Each block answers whether its words read as its set-up
+//!   writes them; equal in both and the clock the start's, the driver
+//!   writes nothing. The set-up holds no input timing: one an earlier
+//!   stage left is a difference, the sweep follows the take, and nothing
+//!   of it is kept to be written back. The flash MMU's entries are not
+//!   written: the reset keeps them, and changes the bytes an entry maps,
+//!   which the set-up writes.
+//! - **At rest** ([`rest::AtRest`]): the reset, a set-up, the flash clock,
+//!   a controller's clock and the delay path are written only while no
+//!   transfer runs. The cache's interface is closed, the cache-side
+//!   controller awaited until it is idle, and the interface opened by the
+//!   guard's end.
+//! - **The map** ([`Flash::map_image`]): the image's pages in the flash
+//!   MMU's free entries, through the family's mapping.
+//! - **The sweep** ([`Flash::tune`]): the flash clock at 120 MHz and the
+//!   timing of the flash's inputs found for it.
+//! - **The read** ([`read`]) is the flash's read in the mode the ROM reads
+//!   the first image in (`[rom.boot] first-image-mode`, rendered as
+//!   `FLASH_BOOT_MODE`), which the stages after it keep: chosen at compile
+//!   time, for the command port's transactions and for the cache's access
+//!   alike.
 //! - The chip select is the module's (`FLASH_CHIP_SELECT`).
 //! - Each transaction's polls (the port idle, its start, its end) run
 //!   under the boot's one named wait, each from its own start.
@@ -46,41 +53,34 @@
 #[cfg(test)]
 extern crate std;
 
-use core::marker::PhantomData;
-
-use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, ClockGate, FlashClock, Reset};
-use oer_chips_esp32s31_ip_spi_mem_c_block::{
-    self as spi0, Closed, Drained, EntryIndex, FlashController, FlashMmuPage, SetUp,
-};
-use oer_chips_esp32s31_ip_spi1_mem_c_block::{self as spi1, Ended, FlashCommandPort};
-use oer_chips_esp32s31_knowledge::{
-    devices::{FLASH_BOOT_MODE, FLASH_CHIP_SELECT},
-    memory::{self, MMU_PAGE_BYTES},
-};
+use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, ClockGate, FlashClock};
+use oer_chips_esp32s31_ip_spi_mem_c_block::{self as spi0, FlashController, FlashMmuPage, SetUp};
+use oer_chips_esp32s31_ip_spi1_mem_c_block::{self as spi1, FlashCommandPort};
+use oer_chips_esp32s31_knowledge::{devices::FLASH_BOOT_MODE, memory::MMU_PAGE_BYTES};
 use oer_chips_family_boot::{
-    Access, WaitFailure,
-    flash::{FlashDriver, FlashPort, FlashReader, TimedReads, Words},
-    mmu::{self, MmuRegisters, MmuWindow},
+    BootFailure, WaitFailure,
+    cache::{FetchSuspendRegisters, SuspendWaits, with_fetch_suspended},
+    flash::{FlashStart, Words},
     wait::{BootDeadline, BootWait},
 };
-use oer_devices_spi_nor_flash_device::{commands, mapped};
+use oer_devices_spi_nor_flash_device::mapped;
 use oer_portable_bounded::{Index, bits::U32};
 use oer_portable_clock::Clock;
-use oer_portable_command_port::{
-    CommandPort, INPUT_WORDS, Input, MappedAccess, SpiMode, Transaction,
-};
+use oer_portable_command_port::{MappedAccess, SpiMode};
 use oer_portable_mmio::Placement;
 use oer_portable_time::Duration;
 
+mod mmu;
+mod read;
+mod rest;
 #[cfg(test)]
 mod tests;
+mod tuning;
 
+pub use mmu::WINDOW;
+pub use read::{FlashGeometry, read};
 pub use spi0::InputTiming;
-
-/// The keeper the take and the sweep are lent: the clock tree's boot
-/// clock words, the flash clock and the flash controllers' reset among
-/// them.
-pub type Keeper = BootClocks;
+pub use tuning::{TUNING_PAGE_BYTES, TuningPage, TuningRegion, TuningWaits};
 
 /// The flash's reads the ROM reads a first image by: one for each mode
 /// an image header names.
@@ -191,12 +191,11 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
     }
 }
 
-/// The wait for the cache-side controller at rest before its reset: its
-/// interface to the cache closed, every transfer inside ended. The longest
-/// of them, one 64-byte line on two lines at the crystal's 40 MHz, takes
-/// under 10 us, and the queues hold a few. The ROM's `SPI_init` polls the
-/// same bit without a limit (`ip/spi-mem-c/block`); this bound is this
-/// driver's.
+/// The wait for the cache-side controller at rest: its interface to the
+/// cache closed, every transfer inside ended. The longest of them, one
+/// 64-byte line on two lines at the crystal's 40 MHz, takes under 10 us,
+/// and the queues hold a few. The ROM's `SPI_init` polls the same bit
+/// without a limit (`ip/spi-mem-c/block`); this bound is this driver's.
 pub const IDLE_WAIT: BootWait = const {
     match BootWait::new("flash-idle", Duration::from_millis(1)) {
         Ok(wait) => wait,
@@ -204,236 +203,82 @@ pub const IDLE_WAIT: BootWait = const {
     }
 };
 
-/// One pulse of the reset both controllers share. It takes the proof that
-/// the cache-side controller is at rest behind a closed interface, so no
-/// transfer is cut. The pulse has no settle: the words read their reset
-/// values at the first read after the release.
-///
-/// SOURCE(esp32s31): stand run `research/711-spi0-reset-run-2026-12-21.md`
-/// §10 (both resets asserted, then released; the words read inside the
-/// same masked stretch equal those read after it).
-fn pulse<P: Placement, K: Placement>(keeper: &mut BootClocks<K>, _: Drained<'_, P>) {
-    keeper.reset_flash_controller(Reset::Asserted);
-    keeper.reset_flash_controller(Reset::Released);
+/// The named waits of a take.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TakeWaits {
+    /// The fetch suspension the writes run under.
+    pub suspend: SuspendWaits,
+    /// The controllers at rest: the cache's interface closed and every
+    /// transfer in the cache-side controller ended.
+    pub idle: BootWait,
 }
 
-/// The flash's command port, lent to the boot's read.
-impl<P: Placement, Q: Placement> FlashPort for Flash<P, Q> {
-    type Block = FlashCommandPort<Q>;
-
-    fn command_port(&mut self, _: Access<'_>) -> &mut FlashCommandPort<Q> {
-        &mut self.port
-    }
+/// What the take and the sweep are lent beside the driver: the keeper of
+/// the flash clock and of the controllers' reset, and the suspension of
+/// core 0's instruction fetch.
+pub struct Lent<'a, K: Placement, S> {
+    pub keeper: &'a mut BootClocks<K>,
+    pub cache: &'a mut S,
 }
 
-/// The take's and the sweep's steps over both controllers and the keeper
-/// lent for them.
-///
-/// The sweep's steps keep the order of their source: the flash clock,
-/// then each controller's clock, then each one's dummy input; a
-/// candidate's shared delays, the cache's extra dummy only for a cache
-/// candidate, the cache-side controller's latch, the command port's extra
-/// dummy and the latch again (the command port has none of its own).
-///
-/// SOURCE: esp-hal 1f646c5 `esp-hal/src/flash/timing.rs:73-152`
-/// (`set_flash_clock_120mhz`, `set_flash_timing`).
-impl<P: Placement, Q: Placement, K: Placement> FlashDriver<BootClocks<K>> for Flash<P, Q> {
-    type Timing = InputTiming;
-
-    fn controllers(&self, _: Access<'_>) -> Words {
-        match (self.controller.compare(&SET_UP), self.port.compare()) {
-            (spi0::Words::Equal, spi1::Words::Equal) => Words::Equal,
-            (spi0::Words::Differs, _) | (_, spi1::Words::Differs) => Words::Differs,
-        }
-    }
-
-    /// The interface closed, the wait for the controller at rest, the
-    /// pulse, SPI0's words, SPI1's, the one latch of the timing both
-    /// share, and the interface opened. The order of the close, the wait,
-    /// the reset and the words is the ROM's; the ROM opens the interface
-    /// before it writes the cache's read, this set-up after every word.
+impl<P: Placement, Q: Placement> Flash<P, Q> {
+    /// Take the controllers as an earlier stage left them running, with
+    /// the cache fetching this image's code through them.
     ///
-    /// SOURCE(esp32s31): pinned rev0 ROM, Blobray function record of
-    /// `SPI_init` @0x2f80eb0e (the close at 0x2f80eb22, the poll after it,
-    /// the resets released at 0x2f80eb6e and 0x2f80eb74, the open at
-    /// 0x2f80ec2c, `spi_cache_mode_switch` called after it).
-    fn set_up_controllers<C: Clock + ?Sized>(
+    /// The take compares the controllers' words with their set-up and the
+    /// flash clock with the start's. Equal, it writes nothing. Different,
+    /// it suspends instruction fetch and brings the controllers to rest,
+    /// once, and there sets both up (their reset first) where they
+    /// differed and writes the clock where it differed.
+    ///
+    /// On every start today the clock reads otherwise, for the vendor's
+    /// loader leaves the CPLL divided by four; the difference ends when the
+    /// ROM loads the bootstrap itself (tasks/709, PR 7, H and 8).
+    ///
+    /// The caller runs from internal SRAM, before any owner sets up a PLL
+    /// the flash clock may come from.
+    ///
+    /// # Errors
+    ///
+    /// The fetch did not suspend, or the controllers did not come to rest,
+    /// each by its wait's name. Then nothing is reset, neither a set-up nor
+    /// the clock is written, the interface is open and fetch runs.
+    pub fn take<K, S, C>(
         &mut self,
-        _: Access<'_>,
-        keeper: &mut BootClocks<K>,
-        idle: BootWait,
+        lent: Lent<'_, K, S>,
+        waits: TakeWaits,
         deadline: &BootDeadline<'_, C>,
-    ) -> Result<(), WaitFailure> {
-        match deadline.carry(idle, self.controller.close(), Closed::drained) {
-            Ok(drained) => pulse(keeper, drained),
-            Err(failure) => {
-                self.controller.open();
-                return Err(failure);
+    ) -> Result<FlashStart, BootFailure>
+    where
+        K: Placement,
+        S: FetchSuspendRegisters,
+        C: Clock + ?Sized,
+    {
+        let Lent { keeper, cache } = lent;
+        let start = FlashStart {
+            controllers: match (self.controller.compare(&SET_UP), self.port.compare()) {
+                (spi0::Words::Equal, spi1::Words::Equal) => Words::Equal,
+                _ => Words::Differs,
+            },
+            clock: if keeper.flash_clock() == FLASH_START {
+                Words::Equal
+            } else {
+                Words::Differs
+            },
+        };
+        if start.controllers == Words::Equal && start.clock == Words::Equal {
+            return Ok(start);
+        }
+        with_fetch_suspended(cache, waits.suspend, deadline, || {
+            let mut rest = self.at_rest(keeper, waits.idle, deadline)?;
+            if start.controllers == Words::Differs {
+                rest.set_up();
             }
-        }
-        self.controller.set_up(&SET_UP);
-        self.port.set_up();
-        self.controller.latch_timing();
-        self.controller.open();
-        Ok(())
-    }
-
-    // The keeper's flash clock is the keeper's word, not a controller's:
-    // it is compared and written by itself, with no reset. On every start
-    // today it reads otherwise, for the vendor's loader leaves the CPLL
-    // divided by four; the difference ends when the ROM loads the
-    // bootstrap itself (tasks/709, PR 7, H and 8).
-    fn start_clock(keeper: &BootClocks<K>, _: Access<'_>) -> Words {
-        if keeper.flash_clock() == FLASH_START {
-            Words::Equal
-        } else {
-            Words::Differs
-        }
-    }
-
-    fn set_start_clock(keeper: &mut BootClocks<K>, _: Access<'_>) {
-        keeper.set_flash_clock(FLASH_START);
-    }
-
-    fn select_tuning_clock(&mut self, _: Access<'_>, keeper: &mut BootClocks<K>) {
-        keeper.set_flash_clock(FLASH_TUNING);
-        self.controller.select_tuning_clock();
-        self.port.select_tuning_clock();
-        self.controller.select_dummy_input();
-        self.port.select_dummy_input();
-    }
-
-    fn apply_timing(&mut self, _: Access<'_>, timing: InputTiming, reads: TimedReads) {
-        self.controller.set_input_delays(timing);
-        self.controller.set_timing(match reads {
-            TimedReads::CommandPort => None,
-            TimedReads::CommandPortAndCache => Some(timing.extra_dummy),
-        });
-        self.controller.latch_timing();
-        self.port.set_timing(timing.extra_dummy);
-        self.controller.latch_timing();
-    }
-}
-
-/// The flash MMU's window: the chip facts' rendered base (`[memory]
-/// flash-xip`) and page, the PAC's entries and page field.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/soc/esp32s31/include/soc/ext_mem_defs.h:19,75,85,93`
-/// (`SOC_MMU_PAGE_SIZE`, `SOC_MMU_FLASH_VALID_VAL_MASK` 0x7ff,
-/// `SOC_MMU_ENTRY_NUM`, `SOC_MMU_FLASH_VADDR_BASE`).
-pub const WINDOW: MmuWindow = const {
-    let entries = match spi0::ENTRIES.to_be_bytes() {
-        [0, 0, high, low] => u16::from_be_bytes([high, low]),
-        _ => panic!("the MMU's entries are a 16-bit count"),
-    };
-    match MmuWindow::new(
-        memory::FLASH_XIP.start,
-        MMU_PAGE_BYTES,
-        entries,
-        spi0::PHYSICAL_PAGES,
-    ) {
-        Some(window) => window,
-        None => panic!("the flash MMU's pages fill its window"),
-    }
-};
-
-/// The flash MMU's table. The window names no index past the table's
-/// entries and no page past the entry's field: such an index reads as an
-/// entry not to be mapped and writes nothing, such a page is written
-/// invalid and reads back otherwise.
-impl<P: Placement, Q: Placement> MmuRegisters for Flash<P, Q> {
-    const WINDOW: MmuWindow = WINDOW;
-
-    fn read_entry(&mut self, _: Access<'_>, index: u16) -> mmu::Entry {
-        let Ok(index) = EntryIndex::new(usize::from(index)) else {
-            return mmu::Entry::Foreign;
-        };
-        match self.controller.read_entry(index) {
-            Some(page) => mmu::Entry::Page(page.get()),
-            None => mmu::Entry::Free,
-        }
-    }
-
-    fn write_entry(&mut self, _: Access<'_>, index: u16, page: u32) {
-        let Ok(index) = EntryIndex::new(usize::from(index)) else {
-            return;
-        };
-        self.controller.write_entry(index, U32::new(page).ok());
-    }
-}
-
-/// The boot's reader of the flash through the command port at `Q`.
-pub struct BootReader<Q: Placement = spi1::Placed>(PhantomData<Q>);
-
-impl<Q: Placement> FlashReader for BootReader<Q> {
-    type Block = FlashCommandPort<Q>;
-    type Mode = SpiMode;
-    type Port<'a, C: Clock + ?Sized + 'a>
-        = BootPort<'a, Q, C>
-    where
-        Self: 'a;
-
-    fn port<'a, C: Clock + ?Sized>(
-        block: &'a mut FlashCommandPort<Q>,
-        deadline: &'a BootDeadline<'a, C>,
-    ) -> BootPort<'a, Q, C> {
-        BootPort {
-            port: block,
-            deadline,
-        }
-    }
-
-    fn read(address: u32, last_bit: Index<{ INPUT_WORDS * 32 }>) -> Transaction<SpiMode> {
-        match BOOT_READ {
-            BootRead::QuadIo => commands::quad_io_read(address, last_bit),
-            BootRead::QuadOutput => commands::quad_output_read(address, last_bit),
-            BootRead::DualIo => commands::dual_io_read(address, last_bit),
-            BootRead::DualOutput => commands::dual_output_read(address, last_bit),
-        }
-    }
-}
-
-/// The flash's command port under the boot's deadline.
-pub struct BootPort<'a, Q: Placement, C: Clock + ?Sized> {
-    port: &'a mut FlashCommandPort<Q>,
-    deadline: &'a BootDeadline<'a, C>,
-}
-
-/// The port after its transaction ended, as the boot reads its input.
-pub struct BootInput<'a, Q: Placement>(Ended<'a, Q>);
-
-impl<Q: Placement> Input for BootInput<'_, Q> {
-    fn word(&self, index: Index<INPUT_WORDS>) -> u32 {
-        self.0.word(index)
-    }
-}
-
-impl<Q: Placement, C: Clock + ?Sized> CommandPort for BootPort<'_, Q, C> {
-    type Mode = SpiMode;
-    type Wait = BootWait;
-    type Exhausted = WaitFailure;
-    type Ended<'a>
-        = BootInput<'a, Q>
-    where
-        Self: 'a;
-
-    fn transact(
-        &mut self,
-        transaction: &Transaction<SpiMode>,
-        wait: BootWait,
-    ) -> Result<BootInput<'_, Q>, WaitFailure> {
-        // No phase of a running command changes: the whole command word
-        // is idle before the transaction is set up.
-        let mut idle = self
-            .deadline
-            .carry(wait, &mut *self.port, |port| port.idle())?;
-        // The flash's chip select is where the module wires it (the
-        // facts' `attach`).
-        idle.configure(transaction, FLASH_CHIP_SELECT);
-        let running = self.deadline.carry(wait, idle, |idle| idle.start())?;
-        self.deadline
-            .carry(wait, running, |running| running.end())
-            .map(BootInput)
+            if start.clock == Words::Differs {
+                rest.set_clock(FLASH_START);
+            }
+            Ok::<(), WaitFailure>(())
+        })??;
+        Ok(start)
     }
 }
