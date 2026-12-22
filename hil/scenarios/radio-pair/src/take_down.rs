@@ -678,12 +678,12 @@ pub(crate) fn t714_caps(cx: &mut Cx<'_>) -> Result<(), Failure> {
     Ok(())
 }
 
-/// TRIAL (measure/714): forty registrations of the receiver in one boot,
+/// TRIAL (measure/714): two hundred registrations of the receiver in one boot,
 /// each second without the four DCO force tests.
 pub(crate) fn t714_mark_17(cx: &mut Cx<'_>) -> Result<(), Failure> {
     cx.device(RECEIVER)?.reset()?;
     let mut registrations = Vec::new();
-    for _ in 0..40 {
+    for _ in 0..200 {
         registrations.push(t714_words(cx, RECEIVER)?);
         let kind = TakeDownKind::FromOpen;
         match cx.device(RECEIVER)?.call(TakeDown { kind }, BRING_UP)? {
