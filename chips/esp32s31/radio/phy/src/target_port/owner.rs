@@ -166,6 +166,18 @@ where
     Out,
 }
 
+/// Wi-Fi's level stands on the registered PHY.
+impl<T, P> oer_chips_esp32s31_hal::radio::ieee80211::client::LendsRadio for Phy<'_, '_, T, P>
+where
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    P: RadioPlacement,
+{
+    type Placement = P;
+    fn radio(&mut self) -> &mut RadioDomain<P> {
+        Phy::radio(self)
+    }
+}
+
 impl<'a, T, P> Phy<'_, 'a, T, P>
 where
     T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,

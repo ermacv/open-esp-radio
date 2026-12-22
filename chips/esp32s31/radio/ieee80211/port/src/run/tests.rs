@@ -4,7 +4,7 @@
 
 extern crate std;
 
-use oer_chips_esp32s31_hal::radio::ieee80211::client::{HaltedMac, ResetMac};
+use oer_chips_esp32s31_hal::radio::ieee80211::client::{HaltedMac, WifiOn};
 use oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::{WalkerEdge, WalkerEnabled};
 use oer_chips_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK;
 use oer_chips_esp32s31_hal::radio::ieee80211::registers::channel::model::{
@@ -60,14 +60,9 @@ fn writes_of(log: &Log, body: impl FnOnce()) -> Vec<Access> {
 
 /// A run up over the parts, its queues' idle rights and its walker taken as
 /// started.
-fn up<'e, 'l>(
-    access: RadioAccess<Placement<'l>>,
-    clocks: WifiClocksOn,
-    power: &'e mut Power<'l>,
-) -> TestRun<'e, 'l> {
+fn up<'e, 'l>(access: RadioAccess<Placement<'l>>, power: &'e mut Power<'l>) -> TestRun<'e, 'l> {
     MacRun::start(
         access,
-        clocks,
         Masked::take(power).publish(PowerEvents::StationTbtt),
         &WalkerEnabled::of_modelled_ring(),
     )
@@ -84,7 +79,6 @@ fn a_stop_masks_the_bank_first_and_resets_the_block_last() {
         let MacParts {
             mut radio,
             mut access,
-            clocks,
             mut walker,
             mut bank,
             mut power,
@@ -104,11 +98,12 @@ fn a_stop_masks_the_bank_first_and_resets_the_block_last() {
         let mut halted = None;
         steps.extend(writes_of(log, || {
             let edge = edge.take().expect("the edge was made");
-            halted = Some(HaltedMac::halt(access, clocks, edge, log.time()));
+            halted = Some(HaltedMac::halt(access, edge, log.time()));
         }));
         steps.extend(writes_of(log, || {
             let halted = halted.take().expect("the MAC was halted");
-            let ResetMac { .. } = radio.reset_halted_wifi_mac(halted, PhyChannelWidth::Mhz20);
+            let _reset =
+                WifiOn::for_journal(&mut radio).reset_halted(halted, PhyChannelWidth::Mhz20);
         }));
         (steps, log.memories())
     });
@@ -116,19 +111,18 @@ fn a_stop_masks_the_bank_first_and_resets_the_block_last() {
         let MacParts {
             mut radio,
             access,
-            clocks,
             mut walker,
             mut bank,
             mut power,
         } = parts;
         let bank: Unmasked<'_, _> = Masked::take(&mut bank).publish(MAC_STATION_INTERRUPT_MASK);
-        let run = up(access, clocks, &mut power);
+        let run = up(access, &mut power);
         // The words again as the other journal's stop finds them.
         let from = log.accesses().len();
         let bank = bank.mask();
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
         let (halted, _power) = run.halt(&bank, edge, log.time());
-        let ResetMac { .. } = radio.reset_halted_wifi_mac(halted, PhyChannelWidth::Mhz20);
+        let _reset = WifiOn::for_journal(&mut radio).reset_halted(halted, PhyChannelWidth::Mhz20);
         (writes(log, from), log.memories())
     });
     let places = |steps: &[Access]| -> Vec<_> {
@@ -155,13 +149,10 @@ fn a_stop_masks_the_bank_first_and_resets_the_block_last() {
 fn a_quiet_run_offers_its_release_and_a_released_one_its_quiet() {
     over(READY, 0, |log, parts| {
         let MacParts {
-            access,
-            clocks,
-            mut power,
-            ..
+            access, mut power, ..
         } = parts;
         let idle = TxQueues::for_host_model();
-        let mut run = up(access, clocks, &mut power);
+        let mut run = up(access, &mut power);
         for _ in 0..2 {
             let Run::Up(up) = run.now() else {
                 panic!("the MAC runs")
@@ -186,14 +177,13 @@ fn a_busy_mac_leaves_a_run_that_only_halts() {
         let MacParts {
             mut radio,
             access,
-            clocks,
             mut walker,
             mut bank,
             mut power,
         } = parts;
         let idle = TxQueues::for_host_model();
         let bank = Masked::take(&mut bank);
-        let mut run = up(access, clocks, &mut power);
+        let mut run = up(access, &mut power);
         let Run::Up(up) = run.now() else {
             panic!("the MAC runs")
         };
@@ -201,7 +191,7 @@ fn a_busy_mac_leaves_a_run_that_only_halts() {
         assert!(matches!(run.now(), Run::Out));
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
         let (halted, _power) = run.halt(&bank, edge, log.time());
-        let ResetMac { .. } = radio.reset_halted_wifi_mac(halted, PhyChannelWidth::Mhz20);
+        let _reset = WifiOn::for_journal(&mut radio).reset_halted(halted, PhyChannelWidth::Mhz20);
     });
 }
 
@@ -226,13 +216,10 @@ fn a_run_opens_the_power_bank_without_what_was_latched() {
 fn a_run_let_go_masks_the_power_bank() {
     over(READY, 0, |log, parts| {
         let MacParts {
-            access,
-            clocks,
-            mut power,
-            ..
+            access, mut power, ..
         } = parts;
         let masked = writes_of(log, || power.mask_all_power_interrupts());
-        let run = up(access, clocks, &mut power);
+        let run = up(access, &mut power);
         let let_go = writes_of(log, || drop(run));
         assert_eq!(let_go, masked);
     });

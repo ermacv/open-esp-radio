@@ -40,7 +40,7 @@ ring, its transmit device (`transmit`) and the MAC's run (`run`).
   and `Unmasked`, over one core whose drop masks every source. A way out of
   any scope masks the bank.
 - **The MAC's run** (`run::MacRun`) is a place that holds the MAC's
-  registers, its clocks' proof and the power bank, open. `now` lends the view
+  registers and the power bank, open. `now` lends the view
   of the state it is in: `Up`, which may `quiet`; `Quiet`, which may `resume`;
   `Out`, a MAC that did not go idle.
   - `quiet` asks the MAC to stop and waits until it is idle, 45 µs at most, so

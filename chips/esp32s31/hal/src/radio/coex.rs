@@ -7,8 +7,8 @@
 //! gives the CPU no grant acknowledgement.
 //!
 //! Timer 5 carries the PHY grant-protect request ([`PhyGrantProtect`]); no
-//! other coexistence timer is programmed. Each client's coexistence state is
-//! one affine value ([`participation`]).
+//! other coexistence timer is programmed. No client has a state of
+//! coexistence: no register has one, and Wi-Fi's module holds the clock.
 
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
 
@@ -21,7 +21,6 @@ use crate::radio::modem::{
 /// shares; the domain keeps one table as shared state.
 pub use oer_chips_family_radio_coex::{COEX_EVENT_COUNT, CoexEventId, CoexPti, CoexPtiTable};
 
-pub(crate) mod participation;
 pub mod timer_bank;
 
 /// The vendor PHY grant-protect event.
