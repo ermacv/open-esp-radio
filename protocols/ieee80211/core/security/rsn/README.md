@@ -215,3 +215,9 @@ names its PMK by the PMKID KDE.
 - **The station ignores the groups an access point names as rejected**
   (`sae/station.rs::SaeCommitted::offered`): its keyseed's salt is zeros. The
   station offers one group, so an access point has none to name.
+- **An access point loses the Confirm of a station that begins anew within one
+  exchange** (`sae/responder.rs::SaeResponder::receive_confirm`). Our Commit
+  serves the station's other Commit again, so a first copy of ours that is
+  still on its way lets the station answer while the keys of the new pair are
+  computed. That Confirm is dropped, the station repeats nothing, and its
+  attempt ends by its own timeout.
