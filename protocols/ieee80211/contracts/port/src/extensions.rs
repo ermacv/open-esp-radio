@@ -5,12 +5,12 @@
 
 use core::num::NonZeroU32;
 
-use oer_protocols_ieee80211_wire::phy::{HeGiLtf, PhyRate, PpduBandwidth};
+use oer_protocols_ieee80211_wire::phy::{HeGiLtf, PpduBandwidth};
 
 use oer_protocols_ieee80211_wire::tsf::{Ieee80211Tsf, TsfDuration, TsfInstant};
 
-use crate::PhyFormat;
 use crate::control::VifRole;
+use crate::{AmpduPhy, PhyFormat};
 use oer_portable_bounded::Set;
 
 /// The limits of A-MPDU attempts.
@@ -45,11 +45,6 @@ pub struct AmpduLengthTable {
     pub he: [[[u32; 12]; 3]; 4],
 }
 
-/// A rate the backend sends no A-MPDU at: a non-HT rate, or one whose
-/// [`AmpduLengthTable`] entry is zero.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct AmpduRateRefused(pub PhyRate);
-
 impl AmpduLengthTable {
     /// Every HT and HE rate at `length` octets.
     pub const fn uniform(length: u32) -> Self {
@@ -59,15 +54,11 @@ impl AmpduLengthTable {
         }
     }
 
-    /// The longest A-MPDU at `rate`.
-    ///
-    /// # Errors
-    ///
-    /// The backend sends no A-MPDU at `rate`.
-    pub fn at(&self, rate: PhyRate) -> Result<NonZeroU32, AmpduRateRefused> {
+    /// The longest A-MPDU at `rate`; `None` at a rate the backend sends none
+    /// at.
+    pub(crate) fn at(&self, rate: AmpduPhy) -> Option<NonZeroU32> {
         let length = match rate {
-            PhyRate::Legacy(_) => None,
-            PhyRate::Ht(ht) => {
+            AmpduPhy::Ht(ht) => {
                 let width = match ht.bandwidth() {
                     PpduBandwidth::Mhz20 => Some(0),
                     PpduBandwidth::Mhz40 => Some(1),
@@ -78,7 +69,7 @@ impl AmpduLengthTable {
                     .and_then(|width| width.get(usize::from(ht.short_gi())))
                     .and_then(|guard| guard.get(usize::from(ht.mcs().index())))
             }
-            PhyRate::He(he) => {
+            AmpduPhy::He(he) => {
                 let width = match he.bandwidth() {
                     PpduBandwidth::Mhz20 => 0,
                     PpduBandwidth::Mhz40 => 1,
@@ -96,10 +87,7 @@ impl AmpduLengthTable {
                     .and_then(|guard| guard.get(usize::from(he.mcs().index())))
             }
         };
-        length
-            .copied()
-            .and_then(NonZeroU32::new)
-            .ok_or(AmpduRateRefused(rate))
+        length.copied().and_then(NonZeroU32::new)
     }
 }
 
@@ -327,6 +315,7 @@ pub struct BeaconTimingCapabilities {
 
 #[cfg(test)]
 mod tests {
+    use crate::{AmpduRate, PhyRate, PortRate};
     use oer_protocols_ieee80211_wire::phy::{
         FecCoding, HeMcs, HeRate, HtMcs, HtRate, LegacyRate, SpatialStreams,
     };
@@ -340,9 +329,9 @@ mod tests {
         Short,
     }
 
-    fn ht(mcs: u8, bandwidth: PpduBandwidth, gi: Gi) -> PhyRate {
+    fn ht(mcs: u8, bandwidth: PpduBandwidth, gi: Gi) -> AmpduPhy {
         let short_gi = matches!(gi, Gi::Short);
-        PhyRate::Ht(
+        AmpduPhy::Ht(
             HtRate::new(
                 HtMcs::new(mcs).unwrap(),
                 bandwidth,
@@ -356,8 +345,8 @@ mod tests {
         )
     }
 
-    fn he(mcs: u8, bandwidth: PpduBandwidth, gi_ltf: HeGiLtf) -> PhyRate {
-        PhyRate::He(
+    fn he(mcs: u8, bandwidth: PpduBandwidth, gi_ltf: HeGiLtf) -> AmpduPhy {
+        AmpduPhy::He(
             HeRate::new(
                 HeMcs::new(mcs).unwrap(),
                 SpatialStreams::new(2).unwrap(),
@@ -380,32 +369,64 @@ mod tests {
             table
                 .at(ht(7, PpduBandwidth::Mhz40, Gi::Short))
                 .map(NonZeroU32::get),
-            Ok(65_535)
+            Some(65_535)
         );
         assert_eq!(
             table
                 .at(ht(0, PpduBandwidth::Mhz20, Gi::Long))
                 .map(NonZeroU32::get),
-            Ok(6_490)
+            Some(6_490)
         );
         // One length for every stream count, LTF size, coding and DCM.
         assert_eq!(
             table
                 .at(he(11, PpduBandwidth::Mhz80, HeGiLtf::Ltf2xGi1600Ns))
                 .map(NonZeroU32::get),
-            Ok(1_000)
+            Some(1_000)
         );
     }
 
     #[test]
-    fn a_zero_entry_and_a_non_ht_rate_are_refused() {
+    fn a_zero_entry_sends_no_ampdu() {
         let table = AmpduLengthTable::uniform(0);
-        let rate = ht(7, PpduBandwidth::Mhz20, Gi::Long);
-        assert_eq!(table.at(rate), Err(AmpduRateRefused(rate)));
-        let legacy = PhyRate::Legacy(LegacyRate::Ofdm54M);
+        assert_eq!(table.at(ht(7, PpduBandwidth::Mhz20, Gi::Long)), None);
+    }
+
+    /// A checked rate says its format and carries the port's length there; a
+    /// rate of another format, of no format an A-MPDU goes in, or without a
+    /// length has none.
+    #[test]
+    fn a_checked_rate_carries_the_port_s_length_at_it() {
+        static LENGTHS: AmpduLengthTable = {
+            let mut table = AmpduLengthTable::uniform(0);
+            let [[[_, _, _, _, _, _, _, seven, ..], _], _] = &mut table.ht;
+            *seven = 6_490;
+            table.he = [[[9_000; 12]; 3]; 4];
+            table
+        };
+        let offers = |formats| AmpduCapabilities {
+            max_subframes: 8,
+            formats,
+            max_length: &LENGTHS,
+        };
+        let both = offers(PhyFormat::Ht.set().union(PhyFormat::He.set()));
+        let checked = |rate, port: &AmpduCapabilities| {
+            AmpduRate::<()>::checked(PortRate::checked(rate), port)
+                .map(|rate| (rate.phy(), rate.longest().get()))
+        };
+        let of = |rate: AmpduPhy| match rate {
+            AmpduPhy::Ht(rate) => PhyRate::Ht(rate),
+            AmpduPhy::He(rate) => PhyRate::He(rate),
+        };
+        let seven = ht(7, PpduBandwidth::Mhz20, Gi::Long);
+        let eleven = he(11, PpduBandwidth::Mhz20, HeGiLtf::Ltf2xGi800Ns);
+        assert_eq!(checked(of(seven), &both), Some((seven, 6_490)));
+        assert_eq!(checked(of(eleven), &both), Some((eleven, 9_000)));
+        assert_eq!(checked(of(eleven), &offers(PhyFormat::Ht.set())), None);
         assert_eq!(
-            AmpduLengthTable::uniform(65_535).at(legacy),
-            Err(AmpduRateRefused(legacy))
+            checked(of(ht(6, PpduBandwidth::Mhz20, Gi::Long)), &both),
+            None
         );
+        assert_eq!(checked(PhyRate::Legacy(LegacyRate::Ofdm54M), &both), None);
     }
 }

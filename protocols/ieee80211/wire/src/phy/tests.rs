@@ -450,6 +450,41 @@ fn an_ht_mixed_ppdu_lasts_at_most_what_the_l_sig_length_carries() {
     );
 }
 
+/// The L-SIG's LENGTH of an HE SU PPDU is 4 093 at most: one symbol more
+/// asks 4 096, past its 12 bits.
+#[test]
+fn an_he_su_ppdu_lasts_at_most_what_the_l_sig_length_carries() {
+    let longest = HE_SU_MAX_TXTIME.as_micros();
+    let length = |micros: u64| (micros - 20).div_ceil(4) * 3 - 3 - 2;
+    assert_eq!(length(longest), 4_093);
+    assert_eq!(length(longest + 1), 4_096);
+    let rate = |mcs| {
+        PhyRate::He(
+            HeRate::new(
+                HeMcs::new(mcs).unwrap(),
+                SpatialStreams::new(1).unwrap(),
+                PpduBandwidth::Mhz20,
+                HeGiLtf::Ltf2xGi800Ns,
+                FecCoding::Ldpc,
+                crate::phy::Dcm::NotUsed,
+            )
+            .unwrap(),
+        )
+    };
+    assert_eq!(rate(0).max_txtime(), Some(HE_SU_MAX_TXTIME));
+    // At MCS 0 a symbol of 13.6 us holds 117 bits: 5 800 octets are 397 of
+    // them, 5 400 us beside the 58 of the preamble, the packet extension and
+    // the signal extension; 5 850 are 401, 5 454.
+    let lasts = |octets| {
+        rate(0)
+            .max_ppdu_duration(octets)
+            .map(Duration::as_micros)
+            .unwrap()
+    };
+    assert!(lasts(5_800) <= longest);
+    assert!(lasts(5_850) > longest);
+}
+
 fn ht(mcs: u8, bandwidth: PpduBandwidth, guard_interval: crate::phy::HtGuardInterval) -> PhyRate {
     PhyRate::Ht(HtRate::new(HtMcs::new(mcs).unwrap(), bandwidth, guard_interval).unwrap())
 }

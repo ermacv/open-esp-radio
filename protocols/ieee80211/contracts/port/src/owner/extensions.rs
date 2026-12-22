@@ -1,31 +1,36 @@
 //! The A-MPDU values of a station's data.
 //!
-//! - [`AmpduRate`]: a rate the backend aggregates at, which an A-MPDU
-//!   publication takes ([`AggregatePpdu`](crate::AggregatePpdu)) and only
+//! - [`AmpduRate`]: a rate the backend aggregates at, with the longest A-MPDU
+//!   it sends there, which an A-MPDU publication takes ([`AggregatePpdu`](crate::AggregatePpdu)) and only
 //!   [`RadioPort::ampdu_rate`](crate::RadioPort::ampdu_rate) checks.
 //! - [`MinimumSubframe`]: what the recipient's Minimum MPDU Start Spacing is
 //!   in octets at that rate.
 
 use core::marker::PhantomData;
+use core::num::NonZeroU32;
 
 use oer_portable_bounded::bits::U32;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{HeRate, HtRate, PhyRate};
 
 use super::{Ieee80211Capabilities, PortRate};
+use crate::{AmpduCapabilities, PhyFormat};
 
 /// A rate the backend aggregates at, checked by
 /// [`RadioPort::ampdu_rate`](crate::RadioPort::ampdu_rate).
 #[derive(Debug)]
 pub struct AmpduRate<'p, K> {
     phy: AmpduPhy,
+    longest: NonZeroU32,
     brand: PhantomData<PortRate<'p, K>>,
 }
 
-/// The formats an A-MPDU goes in: a non-HT PPDU carries none.
-#[derive(Clone, Copy, Debug)]
-enum AmpduPhy {
+/// A rate of a format an A-MPDU goes in: a non-HT PPDU carries none.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AmpduPhy {
+    /// An HT PPDU's.
     Ht(HtRate),
+    /// An HE SU PPDU's.
     He(HeRate),
 }
 
@@ -36,18 +41,36 @@ impl<K> Clone for AmpduRate<'_, K> {
     }
 }
 impl<'p, K> AmpduRate<'p, K> {
-    /// A rate a port's arena checked, when its format carries an A-MPDU;
-    /// nothing outside this crate mints one.
-    pub(crate) const fn checked(rate: PortRate<'p, K>) -> Option<Self> {
+    /// A rate a port checked, when the port of `capabilities` sends an
+    /// A-MPDU at it; nothing outside this crate mints one.
+    pub(crate) fn checked(rate: PortRate<'p, K>, capabilities: &AmpduCapabilities) -> Option<Self> {
         let phy = match rate.get() {
             PhyRate::Legacy(_) => return None,
             PhyRate::Ht(rate) => AmpduPhy::Ht(rate),
             PhyRate::He(rate) => AmpduPhy::He(rate),
         };
+        if !capabilities
+            .formats
+            .contains(PhyFormat::of_rate(rate.get()))
+        {
+            return None;
+        }
         Some(Self {
             phy,
+            longest: capabilities.max_length.at(phy)?,
             brand: PhantomData,
         })
+    }
+
+    /// The rate as its format's.
+    pub const fn phy(&self) -> AmpduPhy {
+        self.phy
+    }
+
+    /// The longest A-MPDU the port sends at the rate, in octets with its
+    /// delimiters and padding.
+    pub const fn longest(&self) -> NonZeroU32 {
+        self.longest
     }
 
     /// The rate.

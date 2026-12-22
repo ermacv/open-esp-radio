@@ -407,15 +407,6 @@ pub trait RadioPort<'id>: PortBase<'id> {
 
     /// The rate, when the port aggregates at it.
     fn ampdu_rate(&self, rate: PortRate<'id, Self::Caps>) -> Option<AmpduRate<'id, Self::Caps>> {
-        let capabilities = self.ampdu_capabilities();
-        if capabilities
-            .formats
-            .contains(crate::PhyFormat::of_rate(rate.get()))
-            && capabilities.max_length.at(rate.get()).is_ok()
-        {
-            AmpduRate::checked(rate)
-        } else {
-            None
-        }
+        AmpduRate::checked(rate, &self.ampdu_capabilities())
     }
 }

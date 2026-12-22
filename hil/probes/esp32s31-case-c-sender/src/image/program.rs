@@ -123,16 +123,14 @@ impl<'id> QueueProgram<SinglePlan<'id>, AggregatePlan<'id>> for Program {
         settings: MacTxQueueSettings,
         powers: &MacTxPowerTable,
     ) -> ProgrammedAggregate {
-        let (rate, on_air) = match form(plan.rate.rate().get()) {
-            Form::Ht(rate, on_air) => (rate, on_air),
-            // Of the rates [`Caps`] names only the HT ones carry an A-MPDU,
-            // which the rate's type does not say: another goes at the least
-            // of them, and its end says so.
-            Form::Legacy(..) => (LEAST.0, LEAST.1),
+        let on_air = match plan.rate.phy() {
+            AmpduPhy::Ht(rate) => rate,
+            // [`Caps`] names no HE rate, so the port mints none.
+            AmpduPhy::He(_) => LEAST,
         };
         ProgrammedAggregate {
             program: ht(
-                rate,
+                mac_ht(on_air),
                 MacHtTxFormat::Ampdu(ampdu.count),
                 ampdu.length,
                 ampdu.minimum,
@@ -151,24 +149,17 @@ enum Form {
 }
 
 /// The least HT rate: MCS 0 at 20 MHz.
-const LEAST: (MacHtRate, HtRate) = (
-    MacHtRate {
-        mcs: MacHtMcs::Mcs0,
-        guard_interval: GuardInterval::Normal,
-        channel_width: HtChannelWidth::Mhz20,
+const LEAST: HtRate = match HtRate::new(
+    match HtMcs::new(0) {
+        Some(mcs) => mcs,
+        None => panic!("MCS 0 is an HT MCS"),
     },
-    match HtRate::new(
-        match HtMcs::new(0) {
-            Some(mcs) => mcs,
-            None => panic!("MCS 0 is an HT MCS"),
-        },
-        PpduBandwidth::Mhz20,
-        HtGuardInterval::Normal,
-    ) {
-        Some(rate) => rate,
-        None => panic!("20 MHz is an HT width"),
-    },
-);
+    PpduBandwidth::Mhz20,
+    HtGuardInterval::Normal,
+) {
+    Some(rate) => rate,
+    None => panic!("20 MHz is an HT width"),
+};
 
 /// The format `rate` goes in. [`Caps`] names no HE rate, so the port mints
 /// none; the rate's type does not say so, and one would go at 6 Mb/s, its
@@ -176,35 +167,37 @@ const LEAST: (MacHtRate, HtRate) = (
 fn form(rate: PhyRate) -> Form {
     match rate {
         PhyRate::Legacy(rate) => Form::Legacy(legacy(rate), rate),
-        PhyRate::Ht(rate) => Form::Ht(
-            MacHtRate {
-                mcs: match rate.mcs().index() {
-                    0 => MacHtMcs::Mcs0,
-                    1 => MacHtMcs::Mcs1,
-                    2 => MacHtMcs::Mcs2,
-                    3 => MacHtMcs::Mcs3,
-                    4 => MacHtMcs::Mcs4,
-                    5 => MacHtMcs::Mcs5,
-                    6 => MacHtMcs::Mcs6,
-                    // The MCS past 7 are of more streams than the port has.
-                    _ => MacHtMcs::Mcs7,
-                },
-                guard_interval: if rate.short_gi() {
-                    GuardInterval::Short
-                } else {
-                    GuardInterval::Normal
-                },
-                channel_width: match rate.bandwidth() {
-                    PpduBandwidth::Mhz40 => HtChannelWidth::Mhz40,
-                    // An HT rate is of 20 or 40 MHz.
-                    PpduBandwidth::Mhz20 | PpduBandwidth::Mhz80 | PpduBandwidth::Mhz160 => {
-                        HtChannelWidth::Mhz20
-                    }
-                },
-            },
-            rate,
-        ),
+        PhyRate::Ht(rate) => Form::Ht(mac_ht(rate), rate),
         PhyRate::He(_) => Form::Legacy(MacLegacyRate::Ofdm6M, LegacyRate::Ofdm6M),
+    }
+}
+
+/// `rate` in the MAC's words.
+fn mac_ht(rate: HtRate) -> MacHtRate {
+    MacHtRate {
+        mcs: match rate.mcs().index() {
+            0 => MacHtMcs::Mcs0,
+            1 => MacHtMcs::Mcs1,
+            2 => MacHtMcs::Mcs2,
+            3 => MacHtMcs::Mcs3,
+            4 => MacHtMcs::Mcs4,
+            5 => MacHtMcs::Mcs5,
+            6 => MacHtMcs::Mcs6,
+            // The MCS past 7 are of more streams than the port has.
+            _ => MacHtMcs::Mcs7,
+        },
+        guard_interval: if rate.short_gi() {
+            GuardInterval::Short
+        } else {
+            GuardInterval::Normal
+        },
+        channel_width: match rate.bandwidth() {
+            PpduBandwidth::Mhz40 => HtChannelWidth::Mhz40,
+            // An HT rate is of 20 or 40 MHz.
+            PpduBandwidth::Mhz20 | PpduBandwidth::Mhz80 | PpduBandwidth::Mhz160 => {
+                HtChannelWidth::Mhz20
+            }
+        },
     }
 }
 

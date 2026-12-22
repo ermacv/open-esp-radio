@@ -133,18 +133,7 @@ impl MacHeTbLinkReservation {
         if count == 0 {
             return None;
         }
-        let single = matches!(policy, MacHeTbTidLimit::One);
-        // Each range's first entry and its capacity, by the blob's tables.
-        let (first, capacity): (MacHeTbLink, u8) = match (single, queue.get()) {
-            (true, 0) => (Index::constant::<64>(), 18),
-            (true, 1) => (Index::constant::<82>(), 18),
-            (true, 2) => (Index::constant::<0>(), 64),
-            (true, _) => (Index::constant::<100>(), 18),
-            (false, 0) => (Index::constant::<32>(), 32),
-            (false, 1) => (Index::constant::<64>(), 32),
-            (false, 2) => (Index::constant::<0>(), 32),
-            (false, _) => (Index::constant::<96>(), 24),
-        };
+        let (first, capacity) = link_range(policy, queue);
         if count > capacity {
             return None;
         }
@@ -167,31 +156,47 @@ impl MacHeTbLinkReservation {
         self.count
     }
 
-    /// The entry of `position`, inside the reservation.
-    const fn index(self, position: u8) -> Option<MacHeTbLink> {
-        if position >= self.count {
-            return None;
-        }
-        match Index::new(self.first.get().wrapping_add(position as usize)) {
-            Ok(link) => Some(link),
-            Err(_) => None,
-        }
-    }
-
-    /// The entry `position` links to: the next one, or the end for the last.
-    const fn next(self, position: u8) -> Option<MacHeTbNextLink> {
-        if position >= self.count {
-            None
-        } else if position as usize + 1 == self.count as usize {
-            Some(MacHeTbNextLink::End)
-        } else {
-            match self.index(position + 1) {
-                Some(link) => Some(MacHeTbNextLink::Link(link)),
-                None => None,
-            }
-        }
+    /// The reservation's entries in their order, each with the entry it
+    /// links to: the next one, or the end for the last.
+    fn links(self) -> impl Iterator<Item = (MacHeTbLink, MacHeTbNextLink)> {
+        let entries =
+            core::iter::successors(Some(self.first), |link| link.next()).take(self.count.into());
+        let next = entries.clone().skip(1).map(MacHeTbNextLink::Link);
+        entries.zip(next.chain(core::iter::once(MacHeTbNextLink::End)))
     }
 }
+
+/// The first entry of `queue`'s range and its capacity, by the blob's tables.
+const fn link_range(
+    policy: MacHeTbTidLimit,
+    queue: Index<{ ORDINARY_QUEUE_COUNT as usize }>,
+) -> (MacHeTbLink, u8) {
+    match (policy, queue.get()) {
+        (MacHeTbTidLimit::One, 0) => (Index::constant::<64>(), 18),
+        (MacHeTbTidLimit::One, 1) => (Index::constant::<82>(), 18),
+        (MacHeTbTidLimit::One, 2) => (Index::constant::<0>(), 64),
+        (MacHeTbTidLimit::One, _) => (Index::constant::<100>(), 18),
+        (_, 0) => (Index::constant::<32>(), 32),
+        (_, 1) => (Index::constant::<64>(), 32),
+        (_, 2) => (Index::constant::<0>(), 32),
+        (_, _) => (Index::constant::<96>(), 24),
+    }
+}
+
+/// Every range lies in the table.
+const _: () = {
+    let mut queue = Some(Index::constant::<0>());
+    while let Some(at) = queue {
+        let one = link_range(MacHeTbTidLimit::One, at);
+        let more = link_range(MacHeTbTidLimit::Three, at);
+        if one.0.get() + one.1 as usize > oer_chips_esp32s31_pac::wifi_mac::he_scratch::COUNT
+            || more.0.get() + more.1 as usize > oer_chips_esp32s31_pac::wifi_mac::he_scratch::COUNT
+        {
+            panic!("a queue's link range passes the MPDU-length table");
+        }
+        queue = at.next();
+    }
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MacHeTbProgramError {
@@ -286,7 +291,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 w.set_enable();
             });
 
-        self.write_he_mpdu_length_link(reservation, 0, mpdu_lengths[0]);
+        // One length for each of the reservation's entries, checked above.
+        let mut links = reservation.links().zip(mpdu_lengths);
+        if let Some((link, length)) = links.next() {
+            self.write_he_mpdu_length_link(reservation, link, *length);
+        }
 
         // The setter preserves exactly bit two of the old CONF1 image and
         // constructs every other named field from the current frame/queue:
@@ -306,10 +315,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 .set_high_cleared_by_tb_setup(U32::constant::<0>());
         });
 
-        // The lengths are the reservation's count, checked above: their
-        // positions are the count's.
-        for (position, length) in (1..reservation.count).zip(mpdu_lengths.iter().skip(1)) {
-            self.write_he_mpdu_length_link(reservation, position, *length);
+        for (link, length) in links {
+            self.write_he_mpdu_length_link(reservation, link, *length);
         }
 
         let status = &mut self.mac.wifi_mac_he_buffer_status;
@@ -340,15 +347,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     fn write_he_mpdu_length_link(
         &mut self,
         reservation: MacHeTbLinkReservation,
-        position: u8,
+        (index, next): (MacHeTbLink, MacHeTbNextLink),
         length: MacHeMpduLength,
     ) {
-        let index = reservation
-            .index(position)
-            .expect("each linked position lies inside the reservation");
-        let next = reservation
-            .next(position)
-            .expect("each linked position lies inside the reservation");
         self.mac
             .wifi_mac_he_init_suffix
             .modify_he_scratch(index, |w| {

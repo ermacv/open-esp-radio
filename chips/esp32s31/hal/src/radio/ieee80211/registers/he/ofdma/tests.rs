@@ -32,12 +32,12 @@ fn default_trigger_link_ranges_partition_all_120_entries() {
         .unwrap();
         assert_eq!(reservation.first(), first);
         assert_eq!(reservation.count(), capacity);
-        for position in 0..capacity {
-            let index = reservation.index(position).unwrap().get();
+        for (position, (link, next)) in (0..capacity).zip(reservation.links()) {
+            let index = link.get();
             assert!(!seen[index]);
             seen[index] = true;
             assert_eq!(
-                reservation.next(position).unwrap(),
+                next,
                 if position + 1 == capacity {
                     MacHeTbNextLink::End
                 } else {

@@ -443,6 +443,8 @@ cases! {
     an_attempt_whose_end_is_unknown_is_charged_unknown => cost_unknown,
     a_prefix_the_rate_admits_goes_and_the_rest_stays_with_no_attempt_spent => prefix,
     a_head_whose_next_frame_does_not_fit_the_rates_bound_goes_alone => second_does_not_fit,
+    an_aggregate_is_bound_by_the_port_s_length_at_its_rate => port_length_of_the_rate,
+    an_aggregate_at_the_port_s_shorter_rate_is_shorter => port_length_of_the_short_rate,
     an_aggregate_the_policy_gives_no_rate_sends_its_head_alone => no_aggregate_rate,
     a_list_whose_single_has_no_plan_waits_whatever_the_aggregate_s_answer => single_has_no_plan,
     an_aggregate_is_bound_by_its_category_s_txop_limit_and_a_limit_of_zero_bounds_none => txop_limit,
@@ -1489,6 +1491,40 @@ fn second_does_not_fit(model: Installed<'_>) {
         world.answer(Air::Ack);
         world.settle();
     }
+}
+
+/// Of eight frames of a 1 000-octet payload, `count` go in one aggregate at
+/// HT MCS `mcs`, for a recipient of any length.
+fn port_length(model: Installed<'_>, mcs: u8, count: usize) {
+    let rate = PhyRate::Ht(
+        HtRate::new(
+            HtMcs::new(mcs).unwrap(),
+            oer_protocols_ieee80211_wire::phy::PpduBandwidth::Mhz20,
+            oer_protocols_ieee80211_wire::phy::HtGuardInterval::Normal,
+        )
+        .unwrap(),
+    );
+    let mut world = World::at(model, link(LinkProtection::Open), rate);
+    world.agree(BE, 64);
+    for tag in 0..8 {
+        assert_eq!(world.offer(&ethernet(tag, 1_000), BE), Intake::Taken(BE));
+    }
+    let (went, frames) = world.publish();
+    assert_eq!((went, frames.len()), (Went::Aggregate, count));
+}
+
+/// The model sends 6 500 octets at MCS 6 and 3 000 at MCS 7, its one shorter
+/// rate: six subframes and two.
+fn port_length_of_the_rate(model: Installed<'_>) {
+    port_length(model, 6, 6);
+}
+
+fn port_length_of_the_short_rate(model: Installed<'_>) {
+    port_length(
+        model,
+        oer_protocols_ieee80211_testing_model::MODEL_SHORT_AMPDU_MCS,
+        2,
+    );
 }
 
 /// No rate for an aggregate is "no aggregate now": the frames that would have
