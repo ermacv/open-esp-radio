@@ -2,6 +2,8 @@
 //!
 //! SOURCE: RFC 9293, 3.1 (Window); RFC 7323, 2.2 and 2.3 (Window Scale).
 
+use super::sequence::Span;
+
 /// The window field as it lies in a header, not scaled.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct WindowField(u16);
@@ -47,6 +49,16 @@ impl Window {
     #[must_use]
     pub const fn octets(self) -> u32 {
         self.0
+    }
+
+    /// The numbers it spans: less than half of the circle, as the largest
+    /// window is.
+    #[must_use]
+    pub const fn span(self) -> Span {
+        match Span::new(self.0) {
+            Ok(span) => span,
+            Err(_) => Span::MAX,
+        }
     }
 
     /// The field that says this window under `scale`, and never more than
@@ -115,6 +127,7 @@ mod tests {
                 let window = Window::at_most(octets);
                 let said = window.field(scale).window(scale);
                 assert!(said <= window);
+                assert_eq!(window.span().get(), window.octets());
                 let step = 1 << shift;
                 let most = u32::from(u16::MAX) << shift;
                 assert!(said.octets() == most || window.octets() - said.octets() < step);

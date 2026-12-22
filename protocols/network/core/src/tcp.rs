@@ -1,22 +1,150 @@
-//! TCP's memory: what a connection keeps of the stream it sends and of the
-//! one it receives, in the pool's blocks.
+//! TCP: connections, and what they keep of the streams they send and
+//! receive, in the pool's blocks.
 //!
-//! SOURCE: RFC 9293, 3.4 (Sequence Numbers), 3.8 (Data Communication) and
-//! 3.10.7.4 (SEGMENT ARRIVES, the seventh step).
-//!
-//! Both stores speak of octets of the text alone: a SYN's number and a FIN's
-//! are the connection's. Neither knows a window's policy, a timer or a peer.
+//! SOURCE: RFC 9293; what else each module follows, it names.
 
 use oer_portable_bounded::Length;
-use oer_protocols_network_wire::tcp::Span;
+use oer_portable_time::Duration;
+use oer_protocols_network_wire::address::Ipv4Address;
+use oer_protocols_network_wire::ip::Dscp;
+use oer_protocols_network_wire::tcp::{SequenceNumber, Span, Way};
+use oer_protocols_network_wire::transport::Ports;
 
+use crate::machine::Remote;
+
+pub(crate) mod connection;
 mod receive;
+mod reno;
+mod rto;
+mod secret;
 mod send;
+mod sending;
+pub(crate) mod table;
 
-pub use receive::{
-    BadChecksum, Dropped, Entered, ISLANDS, Island, NoBlock, ReceiveStore, ReceivedText,
+pub use connection::Delivery;
+pub use receive::{BadChecksum, Dropped, Entered, NoBlock, ReceiveStore, ReceivedText};
+pub use secret::Secret;
+pub use send::{GiveRefusal, SendStore};
+pub use table::{
+    ConnectRefused, ConnectionId, Connections, Connects, End, NoTcp, Progress, Read,
+    StaleConnection, Streams, WriteRefusal, WriteRefused,
 };
-pub use send::{GiveRefusal, GiveRefused, NotHeld, SendStore};
+
+/// The two ends of a connection: what names it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Pair {
+    pub(crate) local: Ipv4Address,
+    pub(crate) port: u16,
+    pub(crate) remote: Remote,
+}
+
+impl Pair {
+    /// The ports as our segments carry them.
+    const fn ports(&self) -> Ports {
+        Ports {
+            source: self.port,
+            destination: self.remote.port,
+        }
+    }
+}
+
+/// What an application chooses for one connection. None has a default here.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ConnectionOptions {
+    /// The priority of its packets (RFC 9293, 3.9.2.1, MUST-48).
+    pub dscp: Dscp,
+    pub coalesce: Coalesce,
+    /// How long the peer may leave something of ours unacknowledged: R2 of
+    /// RFC 9293, 3.8.3 (MUST-21), which recommends 100 seconds at least
+    /// (SHLD-11).
+    pub user_timeout: Duration,
+    pub closed_window: ClosedWindow,
+}
+
+/// Whether short texts wait to go together.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Coalesce {
+    /// While something is unacknowledged, a text shorter than a segment
+    /// waits (the Nagle algorithm: RFC 9293, 3.7.4, SHLD-7).
+    WhileUnanswered,
+    /// Never: each goes at once (MUST-17).
+    Never,
+}
+
+/// How long a peer that answers may keep its window closed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClosedWindow {
+    /// For ever, as RFC 9293, 3.8.6.1 (MUST-37) has it.
+    Forever,
+    /// For so long; then the connection ends [`Ending::Stalled`]. RFC 6429, 4
+    /// calls an application's or a system's choice to do so compliant.
+    For(Duration),
+}
+
+/// How a connection ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Ending {
+    /// Both halves were closed, and each side has all of the other's.
+    Finished,
+    /// The peer reset it.
+    Reset,
+    /// The peer refused it: nobody listens there.
+    Refused,
+    /// The peer left something unanswered for longer than allowed.
+    TimedOut,
+    /// The peer answered and kept its window closed for longer than allowed.
+    Stalled,
+    /// No neighbor answered for its next hop while it opened.
+    Unreachable,
+    /// Its own application ended it.
+    Aborted,
+    /// The interface has another address now.
+    AddressLost,
+    /// The core retired.
+    Retired,
+}
+
+/// What a composition chooses for all connections of one interface.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TcpTerms {
+    delayed_ack: Duration,
+    time_wait: Duration,
+}
+
+/// Terms that cannot be.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TcpTermsRefused {
+    /// An acknowledgement may not wait for half a second (RFC 9293, 3.8.6.3,
+    /// MUST-40).
+    DelayedAck,
+}
+
+impl TcpTerms {
+    /// An acknowledgement of one segment waits `delayed_ack` for a second or
+    /// for a text of ours; Linux 6.12 begins at 40 ms. A pair rests
+    /// `time_wait` after an active close: two MSL, which RFC 9293, 3.4.2 and
+    /// 3.6.1 make four minutes and Linux 60 seconds.
+    ///
+    /// # Errors
+    /// [`TcpTermsRefused`].
+    pub const fn new(delayed_ack: Duration, time_wait: Duration) -> Result<Self, TcpTermsRefused> {
+        if delayed_ack.as_micros() >= 500_000 {
+            return Err(TcpTermsRefused::DelayedAck);
+        }
+        Ok(Self {
+            delayed_ack,
+            time_wait,
+        })
+    }
+
+    const fn delayed_ack(&self) -> Duration {
+        self.delayed_ack
+    }
+
+    const fn time_wait(&self) -> Duration {
+        self.time_wait
+    }
+}
 
 /// The octets of a store of `cells` blocks of `size` each: some, and less
 /// than the largest window there is, so that any two numbers of one store
@@ -30,6 +158,28 @@ const fn store_span(size: usize, cells: usize) -> Option<Span> {
             Ok(octets) => Some(Span::of(octets)),
             Err(_) => None,
         },
+    }
+}
+
+/// How far `to` is past `from`, none if it is before it.
+pub(crate) const fn span(from: SequenceNumber, to: SequenceNumber) -> Span {
+    match from.to(to) {
+        Way::Ahead(span) => span,
+        Way::Behind => Span::ZERO,
+    }
+}
+
+pub(crate) const fn earlier(one: SequenceNumber, other: SequenceNumber) -> SequenceNumber {
+    match one.to(other) {
+        Way::Ahead(_) => one,
+        Way::Behind => other,
+    }
+}
+
+pub(crate) const fn later(one: SequenceNumber, other: SequenceNumber) -> SequenceNumber {
+    match one.to(other) {
+        Way::Ahead(_) => other,
+        Way::Behind => one,
     }
 }
 

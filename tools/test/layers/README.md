@@ -110,6 +110,11 @@ target-specific and inherited), a feature that enables a dependency's
 accepted from a tool and from a test-support package but refused from a
 product package, a plain edge to test support among them.
 
+`smoltcp_is_the_peer_of_the_networks_tests_alone`: one package asks smoltcp,
+`protocols/network/testing/model`, among its dev-dependencies, at one version
+and without its default features: it is the second reading of the standards
+that our TCP is checked against.
+
 ## Deviation lists
 
 An edge, inclusion or HAL file that the tree still has against a rule is

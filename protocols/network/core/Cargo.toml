@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "A sans-IO network core: interfaces, neighbors, IPv4 and UDP"
+description = "A sans-IO network core: interfaces, neighbors, IPv4, UDP and TCP"
 readme = "README.md"
 
 [dependencies]

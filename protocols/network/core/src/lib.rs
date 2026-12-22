@@ -131,7 +131,7 @@ mod owner;
 mod payload;
 mod places;
 mod serial;
-pub mod tcp;
+mod tcp;
 
 pub use block::{
     Block, BlockPlace, BlockTooShort, Claimed, CoreBrand, GROUPS, Group, GroupsFull, Pool, claim,
@@ -153,6 +153,11 @@ pub use machine::{
 };
 pub use owner::{Broken, Intake, LentDatagram, NetworkOwner, Retired, Transmitted, Unsent};
 pub use payload::{Payload, PayloadFull};
+pub use tcp::{
+    ClosedWindow, Coalesce, ConnectRefused, ConnectionId, ConnectionOptions, Connections, Connects,
+    Delivery, Dropped, End, Ending, NoBlock, NoTcp, Progress, Read, ReceivedText, Secret,
+    StaleConnection, Streams, TcpTerms, TcpTermsRefused, WriteRefusal, WriteRefused,
+};
 
 #[cfg(test)]
 mod tests;

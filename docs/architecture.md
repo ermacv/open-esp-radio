@@ -283,8 +283,8 @@ an instance over one role's port, with the storage the image lends and a brand o
 reassociation is a new link epoch, which the core's DHCP client follows.
 Stop wakes independently of queue capacity. The HIL network vocabulary
 serializes the core's configuration without constructing a network. Neither
-the neutral device nor the configuration exposes a Wi-Fi core type. TCP has
-no implementation.
+the neutral device nor the configuration exposes a Wi-Fi core type. The core
+opens TCP connections; the runtime has no socket for them.
 `oer-portable-cooperate` holds only hardware-atom admission and its bounds.
 Drivers own hardware and wait; adapters bind executors.
 

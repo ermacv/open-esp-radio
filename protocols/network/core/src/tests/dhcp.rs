@@ -241,6 +241,27 @@ impl Reply {
     }
 }
 
+/// What the client asked in `frame`, if it is its message: the kind and the
+/// transaction.
+pub(super) fn asked(frame: &[u8]) -> Option<(MessageType, u32)> {
+    let (_, packet) = EthernetHeader::parse(frame).ok()?;
+    let ip = Ipv4Header::parse(packet).ok()?;
+    (ip.protocol() == IpProtocol::UDP).then(|| {
+        let sent = Sent::parse(frame).unwrap();
+        (sent.kind(), sent.xid())
+    })
+}
+
+/// The server's answer `kind` to the transaction `xid`, for `address`.
+pub(super) fn answered(kind: MessageType, xid: u32, address: [u8; 4]) -> Vec<u8> {
+    let mut reply = Reply::new(kind, xid);
+    if kind != MessageType::Nak {
+        reply.yiaddr = address;
+        reply.to = address;
+    }
+    reply.frame()
+}
+
 /// A UDP datagram in an Ethernet frame to our station.
 pub(super) fn udp_from(
     hardware: [u8; 6],
