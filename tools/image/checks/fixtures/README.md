@@ -6,7 +6,7 @@ the input of one unit test, which reads it with `include_bytes!`:
 | Fixture | Source | Read by | Debug sections (`.debug_*`) | `compiler_builtins` |
 |---|---|---|---|---|
 | `cached-callee` | two objects and a link script of the old layout, written by `cached_callee` in `../tests/fixtures.rs` and linked by the pinned LLD | `an_sram_entry_does_not_excuse_a_cached_callee_or_constant` (`../src/placement/tests.rs`) | none: it has none | no |
-| `inlined-section` | `lib.rs`, the crate `oer_chips_family_platform_runtime`, compiled by the pinned rustc at opt-level 3 and linked at 0x1000 by its LLD | `an_inlined_section_shim_is_detected_in_its_containing_function` (`../src/critical_section/tests.rs`) | `abbrev`, `info`, `line`, `loc`, `str` | no |
+| `inlined-section` | `lib.rs`, the crate `oer_soc_espressif_family_platform_runtime`, compiled by the pinned rustc at opt-level 3 and linked at 0x1000 by its LLD | `an_inlined_section_shim_is_detected_in_its_containing_function` (`../src/critical_section/tests.rs`) | `abbrev`, `info`, `line`, `loc`, `str` | no |
 | `type-identities` | `main.rs`, the program `fixture`, compiled and linked by the pinned rustc at opt-level 1 | `namespaces_generics_futures_and_arrays_keep_their_identity` (`../src/sizes/types.rs`) | `abbrev`, `info`, `line`, `ranges`, `str` | yes |
 
 A fixture keeps every debug section gimli's `Dwarf` loads (`.debug_abbrev`,

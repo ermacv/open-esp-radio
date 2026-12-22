@@ -530,7 +530,9 @@ mod tests {
         impl Source for One {
             fn read(&mut self, path: &str) -> Result<String> {
                 match path {
-                    "chips/chip-x/vendor/esp-idf/partitions/applications.csv" => Ok(TABLE.into()),
+                    "soc/espressif/chip-x/vendor/esp-idf/partitions/applications.csv" => {
+                        Ok(TABLE.into())
+                    }
                     other => Err(format!("{other} is not here").into()),
                 }
             }
@@ -541,7 +543,7 @@ mod tests {
         let table = read(&mut One, "chip-x", FLASH).unwrap();
         assert_eq!(
             table.file,
-            "chips/chip-x/vendor/esp-idf/partitions/applications.csv"
+            "soc/espressif/chip-x/vendor/esp-idf/partitions/applications.csv"
         );
         assert_eq!(table.application().name, "ota_0");
         assert!(read(&mut One, "chip-x", 8 << 20).is_err());

@@ -48,11 +48,11 @@ const CLASSES: &[&str] = &[
 // terminal decision; the registry names the image/platform owner of each reason.
 const REASON_ENUMS: &[(&str, &str)] = &[
     (
-        "chips/family/platform/runtime/src/panic/fault.rs",
+        "soc/espressif/family/platform/runtime/src/panic/fault.rs",
         "FaultReason",
     ),
     (
-        "chips/esp32s31/hal/src/radio/domain/transaction.rs",
+        "soc/espressif/esp32s31/hal/src/radio/domain/transaction.rs",
         "FaultReason",
     ),
 ];
@@ -60,7 +60,7 @@ const REASON_ENUMS: &[(&str, &str)] = &[
 // Numeric codecs without a reason enum: every numeric arm in their next-boot
 // name decoder is inventoried, including payload/operation subcodes.
 const REASON_DECODERS: &[(&str, &str)] = &[(
-    "chips/esp32s31/hal/src/radio/domain/transaction/record.rs",
+    "soc/espressif/esp32s31/hal/src/radio/domain/transaction/record.rs",
     "report_fault",
 )];
 
@@ -160,8 +160,12 @@ impl Scanner<'_> {
 
     fn image_panic_scope(&self) -> bool {
         image_file(self.file)
-            || self.file.starts_with("chips/family/platform/runtime/")
-            || self.file.starts_with("chips/family/platform/bootstrap/")
+            || self
+                .file
+                .starts_with("soc/espressif/family/platform/runtime/")
+            || self
+                .file
+                .starts_with("soc/espressif/family/platform/bootstrap/")
     }
 
     // Macro bodies are token trees: inspect definitions as well as invocations,
@@ -271,7 +275,7 @@ fn reset_module(name: &str) -> bool {
         "fatal",
         "runtime",
         "staged",
-        "oer_chips_family_platform_runtime",
+        "oer_soc_espressif_family_platform_runtime",
     ]
     .contains(&name)
         || name.ends_with("_fault")
@@ -312,7 +316,7 @@ fn aliases(tree: &syn::UseTree, prefix: Vec<String>, found: &mut BTreeMap<String
             } else {
                 &name
             };
-            if ["fatal", "oer_chips_family_platform_runtime"].contains(&module) {
+            if ["fatal", "oer_soc_espressif_family_platform_runtime"].contains(&module) {
                 found.insert(rename.rename.to_string(), module.into());
             }
             if terminal_api(&name)
@@ -392,10 +396,10 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         }
         match item {
             syn::Item::Const(item) => {
-                if (self.file == "chips/family/platform/runtime/src/panic.rs"
+                if (self.file == "soc/espressif/family/platform/runtime/src/panic.rs"
                     && item.ident == "INVALID_HART")
-                    || (self.file == "chips/family/platform/runtime/src/trap.rs" && item.ident == "CPU_EXCEPTION")
-                    || (self.file == "chips/family/platform/runtime/src/fatal.rs" && item.ident == "BOOT_FAILURE")
+                    || (self.file == "soc/espressif/family/platform/runtime/src/trap.rs" && item.ident == "CPU_EXCEPTION")
+                    || (self.file == "soc/espressif/family/platform/runtime/src/fatal.rs" && item.ident == "BOOT_FAILURE")
                 {
                     self.add(item.ident.span(), "retained-reason", &item.ident);
                 }
@@ -663,10 +667,10 @@ fn image_file(path: &str) -> bool {
     ["examples/", "hil/images/", "hil/probes/"]
         .iter()
         .any(|root| path.starts_with(root))
-        || (path.starts_with("chips/")
-            && !path.starts_with("chips/family/")
+        || (path.starts_with("soc/")
+            && !path.starts_with("soc/espressif/family/")
             && path.ends_with("/bootstrap"))
-        || path.starts_with("chips/esp32s31/platform/bootstrap/")
+        || path.starts_with("soc/espressif/esp32s31/platform/bootstrap/")
 }
 
 /// The terminal sites of the tree `fs` holds below `root`.
@@ -833,12 +837,12 @@ fn admitted_owner(id: &str) -> Option<&str> {
     let (file, _) = id.split_once(':')?;
     let (home, _) = file.split_once("/src/")?;
     if [
-        "chips/esp32s31/hal",
-        "chips/esp32s31/platform/runtime",
-        "chips/family/platform/runtime",
-        "chips/family/platform/bootstrap",
-        "chips/family/platform/executor",
-        "chips/esp32s31/app",
+        "soc/espressif/esp32s31/hal",
+        "soc/espressif/esp32s31/platform/runtime",
+        "soc/espressif/family/platform/runtime",
+        "soc/espressif/family/platform/bootstrap",
+        "soc/espressif/family/platform/executor",
+        "soc/espressif/esp32s31/app",
     ]
     .contains(&home)
         || image_file(home)
@@ -1088,15 +1092,15 @@ fn aliases_macro_expansions_and_new_retained_variants_are_inventoried() {
     let source = r#"
         use runtime::fatal::{reset_recording as reboot, reset as restart};
         use core::panic as fail;
-        use oer_chips_family_platform_runtime::{self as rt};
-        use oer_chips_family_platform_runtime as platform;
+        use oer_soc_espressif_family_platform_runtime::{self as rt};
+        use oer_soc_espressif_family_platform_runtime as platform;
         fn run() { reboot::<Port>(|_| ()); restart::<Port>(); fail!("image"); rt::reset::<Port>(); platform::reset::<Port>(); }
         macro_rules! emitted { () => { runtime::fatal::reset::<Port>(); rt::reset::<Port>(); } }
         enum FaultReason { One = 1, Two = 2 }
     "#;
     let parsed = syn::parse_file(source).expect("fixture parses");
     let mut scanner = Scanner {
-        file: "chips/family/platform/runtime/src/panic/fault.rs",
+        file: "soc/espressif/family/platform/runtime/src/panic/fault.rs",
         source,
         item: vec!["crate".into()],
         ordinals: BTreeMap::new(),
@@ -1279,7 +1283,7 @@ fn common_retained_classes_match_the_registry_vocabulary() {
 
 #[test]
 fn free_function_codecs_keep_their_numeric_reason_inventory() {
-    let file = "chips/esp32s31/hal/src/radio/domain/transaction/record.rs";
+    let file = "soc/espressif/esp32s31/hal/src/radio/domain/transaction/record.rs";
     let source = "fn report_fault() { match 2 { 1 => (), 2 => (), _ => () } }";
     let mut scanner = Scanner {
         file,

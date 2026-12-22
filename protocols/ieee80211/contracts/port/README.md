@@ -6,7 +6,7 @@ portable Wi-Fi MAC logic and the backend that puts frames on the air, as
 it. It holds only the interaction with the peripheral and the
 representation of the data that crosses it: rights, outcomes and facts.
 Wire codecs live in `oer-protocols-ieee80211-wire`, policy in the cores
-above the port, vendor records in `oer-chips-family-radio-ieee80211-policy`
+above the port, vendor records in `oer-soc-espressif-family-radio-ieee80211-policy`
 and chip models in the chip's MAC; no normal dependency of the port reaches
 an ieee80211 core (`oer-tools-test-layers`). It is sans-IO: it declares the
 port and its values and never waits on it. No call of the port returns an
@@ -168,7 +168,7 @@ side as the engine sees it: frames of the engine's logical queues `Q`,
 each with the engine's record `R`, in the port's `FRAMES` buffers of
 `BYTES` octets, sent as the engine's publications, a single's `S` or an
 aggregate's `A`. The buffers, their book and the hardware queues are the
-port's (`oer-chips-family-radio-ieee80211-transmit-book`): the engine sees
+port's (`oer-soc-espressif-family-radio-ieee80211-transmit-book`): the engine sees
 no buffer, handle, index or view. A record is the engine's: the port
 carries it, gives it back and never reads it. A publication is the
 engine's too: the port gives it to its hardware as the rate and the format

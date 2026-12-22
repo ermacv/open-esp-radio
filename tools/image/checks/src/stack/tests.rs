@@ -638,7 +638,7 @@ fn bootstrap_exports_the_coverage_reviews_its_stack_check_applies() {
     let fs = Memory::new();
     let chip = Path::new("/chip");
     fs.put(
-        &chip.join("chips/esp32s31/facts/chip.toml"),
+        &chip.join("soc/espressif/esp32s31/facts/chip.toml"),
         br#"
 schema = 2
 id = "esp32s31"
@@ -1360,8 +1360,8 @@ fn the_repository_policies_load_with_their_chips_reviews() {
         .iter()
         .copied()
         .chain([(
-            "chips/esp32s31/facts/stack.toml",
-            include_str!("../../../../../chips/esp32s31/facts/stack.toml"),
+            "soc/espressif/esp32s31/facts/stack.toml",
+            include_str!("../../../../../soc/espressif/esp32s31/facts/stack.toml"),
         )])
     {
         fs.put(&root.join(path), text.as_bytes()).unwrap();
@@ -1526,9 +1526,9 @@ root = "ROOT"
     fn a_linked_starter_with_core_one_unused_fails() {
         let (_, policy) = policy_with(POLICY, "");
         for name in [
-            "oer_chips_esp32s31_hal::system::cores::Cores::start_hart1::<closure>",
-            "<oer_chips_esp32s31_hal::system::cores::Cores>::start_hart1",
-            "oer_chips_esp32s31_hal::system::cores::Cores::start_hart1",
+            "oer_soc_espressif_esp32s31_hal::system::cores::Cores::start_hart1::<closure>",
+            "<oer_soc_espressif_esp32s31_hal::system::cores::Cores>::start_hart1",
+            "oer_soc_espressif_esp32s31_hal::system::cores::Cores::start_hart1",
         ] {
             let image = image(
                 &with(Some(starter(name))),
@@ -1547,7 +1547,7 @@ root = "ROOT"
         // A function that only resembles a starter is none.
         let image = image(
             &with(Some(starter(
-                "oer_chips_esp32s31_hal::system::cores::Cores::park",
+                "oer_soc_espressif_esp32s31_hal::system::cores::Cores::park",
             ))),
             &[("boot_stack", 0, 1024), BOOT_ONLY],
         );
@@ -1557,7 +1557,7 @@ root = "ROOT"
     #[test]
     fn a_starter_behind_an_alias_that_sorts_first_is_still_a_starter() {
         let (_, policy) = policy_with(POLICY, "");
-        let starter_name = "oer_chips_esp32s31_hal::system::cores::Cores::start_hart1";
+        let starter_name = "oer_soc_espressif_esp32s31_hal::system::cores::Cores::start_hart1";
         // Two names, one body: `aaa_shared_body` sorts before the starter, so
         // it is the address's first name.
         let image = from_bytes(executable_with_aliases(
@@ -1625,7 +1625,7 @@ root = "ROOT"
             let (reviews, policy) = policy_with(&USED.replace("ROOT", root), ASM_REVIEW);
             let image = image(
                 &with(Some(starter(
-                    "oer_chips_esp32s31_hal::system::cores::Cores::start_hart1",
+                    "oer_soc_espressif_esp32s31_hal::system::cores::Cores::start_hart1",
                 ))),
                 &[
                     named(&stack(0, 0, 1024)),

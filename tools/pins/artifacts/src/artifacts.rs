@@ -492,16 +492,16 @@ pub(crate) fn repository() -> oer_tools_os_durable::Memory {
     let fs = oer_tools_os_durable::Memory::new();
     for (path, text) in oer_tools_chip_facts::tracked::FILES.iter().copied().chain([
         (
-            "chips/esp32c5/vendor/artifacts.toml",
-            include_str!("../../../../chips/esp32c5/vendor/artifacts.toml"),
+            "soc/espressif/esp32c5/vendor/artifacts.toml",
+            include_str!("../../../../soc/espressif/esp32c5/vendor/artifacts.toml"),
         ),
         (
-            "chips/esp32s31/vendor/artifacts.toml",
-            include_str!("../../../../chips/esp32s31/vendor/artifacts.toml"),
+            "soc/espressif/esp32s31/vendor/artifacts.toml",
+            include_str!("../../../../soc/espressif/esp32s31/vendor/artifacts.toml"),
         ),
         (
-            "chips/esp32s31/vendor/facts/provenance.toml",
-            include_str!("../../../../chips/esp32s31/vendor/facts/provenance.toml"),
+            "soc/espressif/esp32s31/vendor/facts/provenance.toml",
+            include_str!("../../../../soc/espressif/esp32s31/vendor/facts/provenance.toml"),
         ),
     ]) {
         fs.put(&Path::new(ROOT).join(path), text.as_bytes())
@@ -582,11 +582,11 @@ mod tests {
         for (chip, text) in [
             (
                 "esp32c5",
-                include_str!("../../../../chips/esp32c5/vendor/artifacts.toml"),
+                include_str!("../../../../soc/espressif/esp32c5/vendor/artifacts.toml"),
             ),
             (
                 "esp32s31",
-                include_str!("../../../../chips/esp32s31/vendor/artifacts.toml"),
+                include_str!("../../../../soc/espressif/esp32s31/vendor/artifacts.toml"),
             ),
         ] {
             let manifest = Manifest::parse(text).unwrap();

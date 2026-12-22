@@ -12,11 +12,11 @@
 //! The whole-run comparison reads a parting that lies wholly inside the
 //! vendor's procedure of a pair as held by that pair ([`held`]).
 
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
-use oer_chips_esp32s31_testing_models::analog_bus::Command;
-use oer_chips_esp32s31_testing_models::analog_bus::OnTheBus;
-use oer_chips_esp32s31_testing_models::analog_bus::bus_view;
 use oer_portable_address_space::{Address, Image as Space};
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::OnTheBus;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
 use oer_tools_analysis_journal_run::{
     image::Image,
     planes::{self, Asked, Mark, Planed, Time},
@@ -25,7 +25,7 @@ use oer_tools_analysis_journal_run::{
 use oer_tools_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_tools_test_journal::{Access, AsWritten, Entry, EntryIndex, JournalLog};
 
-use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
 use crate::ours::Counting;
 

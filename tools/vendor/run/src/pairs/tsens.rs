@@ -10,20 +10,20 @@
 //! `lbu a1, 22(a5)`). SOURCE: Blobray `function-records` of the five
 //! functions on `pin:esp32s31/rom`.
 
-use oer_chips_esp32s31_hal::radio::phy::i2c::analog_i2c;
-use oer_chips_esp32s31_radio_phy::{PhyConfig, PhyState, observe_temperature_with_hal};
-use oer_chips_esp32s31_radio_phy::{TemperatureRange, selected_from};
-use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
-use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
-use oer_chips_esp32s31_testing_models::analog_bus::Command;
-use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
-use oer_chips_esp32s31_testing_models::analog_bus::ReadWrite;
-use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
-use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
-use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
-use oer_chips_esp32s31_testing_models::phy::temperature::SensorOutput;
-use oer_chips_esp32s31_testing_models::phy::temperature::TemperatureSensor;
+use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
+use oer_soc_espressif_esp32s31_radio_phy::{PhyConfig, PhyState, observe_temperature_with_hal};
+use oer_soc_espressif_esp32s31_radio_phy::{TemperatureRange, selected_from};
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::ReadWrite;
+use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
+use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::phy::temperature::SensorOutput;
+use oer_soc_espressif_esp32s31_testing_models::phy::temperature::TemperatureSensor;
 use oer_tools_test_journal::AsWritten;
 
 use super::{Devices, Pair, Start, Step};
@@ -68,7 +68,7 @@ const CASES: [Case; 12] = [
 pub const PAIR: Pair<Case> = Pair {
     name: "tsens-temp-read",
     vendor: "phy_tsens_temp_read",
-    ours: "oer_chips_esp32s31_radio_phy::observe_temperature_with_hal",
+    ours: "oer_soc_espressif_esp32s31_radio_phy::observe_temperature_with_hal",
     start: Start::RomInLibrary,
     arguments: |_| Vec::new(),
     structures: None,
@@ -111,10 +111,10 @@ fn run_ours<'c>(
         Devices,
         oer_tools_analysis_journal_run::planes::Mark,
     >,
-    memories: oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
+    memories: oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
 ) -> Result<super::Made, String> {
     let mut state = PhyState::new(PhyConfig::production());
-    oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware(
+    oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware(
         log,
         memories,
         |hardware| {

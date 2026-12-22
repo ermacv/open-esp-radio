@@ -3,11 +3,12 @@
 //! registration on the same journal and the same `PhyState`. Each side's
 //! view holds what it made after its registration.
 
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
+use oer_portable_address_space::{Address, Image as Space, Offset};
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     JournalPlacement, SensorPower, with_powered_sensed_hardware,
 };
-use oer_chips_esp32s31_hal::system::owner::SensedHardware;
-use oer_chips_esp32s31_radio_phy::{
+use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
+use oer_soc_espressif_esp32s31_radio_phy::{
     ChannelRequest, ForceTxRxDepth, NoopPhyObserver, PhyConfig, PhyGrantProtectPort, PhyState,
     PhyTxDcMode, TxDc, calibration, channel, dcode, execute_rf_close_with_hal,
     execute_rf_wake_with_hal, measure, observe_temperature_with_hal, pass,
@@ -19,7 +20,6 @@ use oer_chips_esp32s31_radio_phy::{
     },
     tx_dc, tx_power,
 };
-use oer_portable_address_space::{Address, Image as Space, Offset};
 use oer_tools_analysis_journal_run::{
     image::Image,
     planes::{self, Mark},
@@ -94,7 +94,7 @@ pub fn resolve(
 pub enum Width {
     /// Channel 11 at 20 MHz, the vendor's own call of `phy_chip_set_chan`
     /// in `phy_bb_init`, the registration's channel
-    /// ([`oer_chips_esp32s31_radio_phy::REGISTRATION_CHANNEL`] cites it).
+    /// ([`oer_soc_espressif_esp32s31_radio_phy::REGISTRATION_CHANNEL`] cites it).
     Twenty,
     /// Primary 6 with the secondary above: the centre 2 447 MHz, code 2.
     Above,
@@ -106,7 +106,7 @@ impl Width {
     /// Our request at this width.
     const fn request(self) -> ChannelRequest {
         match self {
-            Self::Twenty => oer_chips_esp32s31_radio_phy::REGISTRATION_CHANNEL,
+            Self::Twenty => oer_soc_espressif_esp32s31_radio_phy::REGISTRATION_CHANNEL,
             Self::Above => ABOVE,
             Self::Below => BELOW,
         }
@@ -114,19 +114,19 @@ impl Width {
 }
 
 const ABOVE: ChannelRequest = ChannelRequest {
-    frequency: match oer_chips_esp32s31_radio_phy::TableFrequency::new(2_447) {
+    frequency: match oer_soc_espressif_esp32s31_radio_phy::TableFrequency::new(2_447) {
         Some(frequency) => frequency,
         None => panic!("2 447 MHz is a frequency of the table"),
     },
-    width: oer_chips_esp32s31_radio_phy::PhyChannelWidth::Mhz40SecondaryAbove,
+    width: oer_soc_espressif_esp32s31_radio_phy::PhyChannelWidth::Mhz40SecondaryAbove,
 };
 
 const BELOW: ChannelRequest = ChannelRequest {
-    frequency: match oer_chips_esp32s31_radio_phy::TableFrequency::new(2_452) {
+    frequency: match oer_soc_espressif_esp32s31_radio_phy::TableFrequency::new(2_452) {
         Some(frequency) => frequency,
         None => panic!("2 452 MHz is a frequency of the table"),
     },
-    width: oer_chips_esp32s31_radio_phy::PhyChannelWidth::Mhz40SecondaryBelow,
+    width: oer_soc_espressif_esp32s31_radio_phy::PhyChannelWidth::Mhz40SecondaryBelow,
 };
 
 /// Each width's request as the vendor's `phy_chip_set_chan` takes it: raw
@@ -139,7 +139,7 @@ const BELOW_VENDOR: [u32; 2] = vendor_arguments(BELOW);
 /// gives the centre and the width's code.
 const fn vendor_arguments(request: ChannelRequest) -> [u32; 2] {
     [
-        oer_chips_esp32s31_radio_phy::ChannelNumber::of(request.frequency).number() as u32,
+        oer_soc_espressif_esp32s31_radio_phy::ChannelNumber::of(request.frequency).number() as u32,
         request.width.vendor_code() as u32,
     ]
 }
@@ -273,23 +273,25 @@ impl Family {
     pub const fn procedure(self) -> &'static str {
         match self {
             Self::Close => {
-                "oer_chips_esp32s31_radio_phy::observe_temperature_with_hal, execute_rf_close_with_hal"
+                "oer_soc_espressif_esp32s31_radio_phy::observe_temperature_with_hal, execute_rf_close_with_hal"
             }
-            Self::Wake => "oer_chips_esp32s31_radio_phy::execute_rf_wake_with_hal, after our close",
-            Self::Channel(_) => "oer_chips_esp32s31_radio_phy::channel",
-            Self::Pass => "oer_chips_esp32s31_radio_phy::{measure, pass}",
+            Self::Wake => {
+                "oer_soc_espressif_esp32s31_radio_phy::execute_rf_wake_with_hal, after our close"
+            }
+            Self::Channel(_) => "oer_soc_espressif_esp32s31_radio_phy::channel",
+            Self::Pass => "oer_soc_espressif_esp32s31_radio_phy::{measure, pass}",
             Self::PassForced => {
-                "oer_chips_esp32s31_radio_phy::{measure, pass}, the calibration's branches run"
+                "oer_soc_espressif_esp32s31_radio_phy::{measure, pass}, the calibration's branches run"
             }
-            Self::TxDc => "oer_chips_esp32s31_radio_phy::tx_dc",
-            Self::Dcode => "oer_chips_esp32s31_radio_phy::dcode",
-            Self::TrackRfpll => "oer_chips_esp32s31_radio_phy::rfpll",
-            Self::TrackRfpllForced => "oer_chips_esp32s31_radio_phy::rfpll, told to run",
-            Self::TrackWifiI2c => "oer_chips_esp32s31_radio_phy::tracking::i2c::track",
-            Self::TrackTxPower => "oer_chips_esp32s31_radio_phy::tx_power",
-            Self::TrackCalibration => "oer_chips_esp32s31_radio_phy::calibration",
+            Self::TxDc => "oer_soc_espressif_esp32s31_radio_phy::tx_dc",
+            Self::Dcode => "oer_soc_espressif_esp32s31_radio_phy::dcode",
+            Self::TrackRfpll => "oer_soc_espressif_esp32s31_radio_phy::rfpll",
+            Self::TrackRfpllForced => "oer_soc_espressif_esp32s31_radio_phy::rfpll, told to run",
+            Self::TrackWifiI2c => "oer_soc_espressif_esp32s31_radio_phy::tracking::i2c::track",
+            Self::TrackTxPower => "oer_soc_espressif_esp32s31_radio_phy::tx_power",
+            Self::TrackCalibration => "oer_soc_espressif_esp32s31_radio_phy::calibration",
             Self::TrackCalibrationForced => {
-                "oer_chips_esp32s31_radio_phy::calibration, both branches told to run"
+                "oer_soc_espressif_esp32s31_radio_phy::calibration, both branches told to run"
             }
         }
     }
@@ -458,7 +460,7 @@ impl Family {
         counter: &Counting<'_, Devices>,
         hardware: &mut SensedHardware<'_, JournalPlacement<'_, Devices, Mark>>,
         state: &mut PhyState,
-        tuned: oer_chips_esp32s31_radio_phy::ChannelRequest,
+        tuned: oer_soc_espressif_esp32s31_radio_phy::ChannelRequest,
         measured: Option<Measured>,
     ) -> Option<Result<String, String>> {
         let mut grant = Grant::default();

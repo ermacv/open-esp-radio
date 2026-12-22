@@ -1007,12 +1007,12 @@ mod tests {
             .expect("the S31's flash");
         let (stage, _) = oer_tools_vendor_boot_chain::tracked::second_stage("esp32s31").unwrap();
         let defaults = facts_defaults("esp32s31").unwrap().unwrap();
-        let fragment = defaults.render(Path::new("/checkout/chips/table.csv"));
+        let fragment = defaults.render(Path::new("/checkout/soc/espressif/table.csv"));
         assert!(
             fragment.ends_with(&format!(
                 "\nCONFIG_ESPTOOLPY_FLASHSIZE_{}MB=y\n\
                  CONFIG_PARTITION_TABLE_CUSTOM=y\n\
-                 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"/checkout/chips/table.csv\"\n\
+                 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"/checkout/soc/espressif/table.csv\"\n\
                  CONFIG_PARTITION_TABLE_OFFSET={:#x}\n",
                 flash_mib, stage.partition_table
             )),

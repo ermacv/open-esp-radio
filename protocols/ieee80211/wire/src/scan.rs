@@ -263,7 +263,7 @@ impl ScanRecord {
     /// SOURCE(esp32s31): the complete IEs copied by this module from Beacon/Probe
     /// Response frames; the ESP32-S31 mapping from above/below to CBW 2/3 is
     /// independently recovered in
-    /// `oer-chips-esp32s31-pac/src/phy/frequency.rs::bss_tx_offset` from the
+    /// `oer-soc-espressif-esp32s31-pac/src/phy/frequency.rs::bss_tx_offset` from the
     /// complete rev0 ROM `phy_bb_bss_cbw40`.
     pub fn secondary_channel(&self, primary_channel: u8) -> Option<HtSecondaryChannel> {
         let capability = self.ht_capability_ie_bytes()?;

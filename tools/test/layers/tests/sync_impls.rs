@@ -20,7 +20,7 @@ use proc_macro2::{Delimiter, TokenStream, TokenTree};
 // Exact lexical counts, including tests: remove or reduce an entry when its
 // implementations move to oer-portable-memory. No new exceptions belong here.
 const EXCEPTIONS: &[(&str, usize)] = &[
-    ("chips/family/platform/executor/src/task.rs", 1),
+    ("soc/espressif/family/platform/executor/src/task.rs", 1),
     // The waker cell's home: sharing it is the crate's whole purpose.
     ("portable/waker/src/lib.rs", 1),
     // The hand-over's queue, moved from oer-portable-memory with its one
@@ -28,11 +28,14 @@ const EXCEPTIONS: &[(&str, usize)] = &[
     ("portable/hand-over/src/queue.rs", 1),
     // The level task's place, moved from oer-portable-memory to its one
     // reader: its line's entry and its owner enter it at disjoint times.
-    ("chips/family/platform/executor/src/level/place.rs", 1),
+    (
+        "soc/espressif/family/platform/executor/src/level/place.rs",
+        1,
+    ),
     // The handler cell, moved from oer-portable-memory to the interrupt
     // table: the cell hands its value to the handler's context.
     (
-        "chips/family/platform/interrupt-table/src/handler_cell.rs",
+        "soc/espressif/family/platform/interrupt-table/src/handler_cell.rs",
         2,
     ),
 ];
@@ -196,9 +199,9 @@ fn a_new_crate_with_unsafe_sync_is_rejected_even_below_the_unsafe_boundary() {
 
 #[test]
 fn exception_counts_must_match_including_removed_files_and_zero_entries() {
-    let file = "chips/family/platform/interrupt-table/src/signal.rs";
+    let file = "soc/espressif/family/platform/interrupt-table/src/signal.rs";
     let fs = fixture(
-        "chips/family/platform/interrupt-table",
+        "soc/espressif/family/platform/interrupt-table",
         "src/signal.rs",
         "struct Cell; unsafe impl Sync for Cell {}",
     );
@@ -232,9 +235,9 @@ fn exception_counts_must_match_including_removed_files_and_zero_entries() {
 
 #[test]
 fn an_exception_does_not_allow_more_impls_or_another_file() {
-    let file = "chips/family/platform/interrupt-table/src/signal.rs";
+    let file = "soc/espressif/family/platform/interrupt-table/src/signal.rs";
     let fs = fixture(
-        "chips/family/platform/interrupt-table",
+        "soc/espressif/family/platform/interrupt-table",
         "src/signal.rs",
         "struct Cell; unsafe impl Sync for Cell {} unsafe impl Send for Cell {}",
     );
@@ -246,7 +249,7 @@ fn an_exception_does_not_allow_more_impls_or_another_file() {
     );
     fs.rename(
         &Path::new(TREE).join(file),
-        &Path::new(TREE).join("chips/family/platform/interrupt-table/src/other.rs"),
+        &Path::new(TREE).join("soc/espressif/family/platform/interrupt-table/src/other.rs"),
     )
     .expect("move source");
     assert_eq!(violations(&fs, Path::new(TREE), &[(file, 2)]).len(), 2);

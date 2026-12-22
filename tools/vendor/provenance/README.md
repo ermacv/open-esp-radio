@@ -2,7 +2,7 @@
 
 Vendor function provenance. A recovered fact names the vendor function it
 came from in a `SOURCE(<chip>):` block, and the citation is registered with
-that function's fingerprint in `chips/<chip>/vendor/facts/provenance.toml`
+that function's fingerprint in `soc/<vendor>/<soc>/vendor/facts/provenance.toml`
 (see the [vendor evidence rules](../../../docs/source-policy.md#recovered-tables-and-coefficients)).
 
 The fingerprint is the one of
@@ -16,7 +16,7 @@ them:
 
 - `citation`: the one recogniser and parser of the `SOURCE` grammar
   (`marker`, `is_marker_line`, `blocks_in`, chip attribution);
-- `registry`: the chip's registry (`chips/<chip>/vendor/facts/provenance.toml`),
+- `registry`: the chip's registry (`soc/<vendor>/<soc>/vendor/facts/provenance.toml`),
   the survey of every citation — production `SOURCE` blocks, the register
   model's descriptions (read through `oer_tools_registers_model::descriptions`)
   and vendor documents — and `check`, `violations`,

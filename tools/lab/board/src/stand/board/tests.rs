@@ -340,7 +340,7 @@ const STAGE: u32 = 0x2e00_7fe4;
 
 #[test]
 fn a_stage_word_that_records_no_stage_is_kept_with_no_stage() {
-    use oer_chips_family_platform_layout::boot_stage::BootStage;
+    use oer_soc_espressif_family_platform_layout::boot_stage::BootStage;
     for word in [
         0,
         0xdead_beef,
@@ -357,7 +357,7 @@ fn a_stage_word_that_records_no_stage_is_kept_with_no_stage() {
 
 #[test]
 fn the_stage_is_read_at_its_own_address_never_at_the_reset_cause_s() {
-    use oer_chips_family_platform_layout::boot_stage::BootStage;
+    use oer_soc_espressif_family_platform_layout::boot_stage::BootStage;
     let (start, runtime) = (BootStage::Start.word(), BootStage::RuntimeEntered.word());
     for (cause, stage, expected) in [
         (runtime, start, BootStage::Start),

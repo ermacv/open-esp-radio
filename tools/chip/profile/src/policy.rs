@@ -987,7 +987,7 @@ mod tests {
         let fs = Memory::new();
         let directory = Path::new(POLICIES);
         let base_path = directory.join("base.toml");
-        let base_source = include_str!("../../../../chips/esp32s31/facts/stack.toml");
+        let base_source = include_str!("../../../../soc/espressif/esp32s31/facts/stack.toml");
         fs.put(&base_path, base_source.as_bytes()).unwrap();
         let base = StackPolicy::load(&fs, &base_path).unwrap();
         let path = directory.join("stack.toml");
@@ -1030,14 +1030,14 @@ mod tests {
         for (path, text) in oer_tools_chip_facts::tracked::FILES {
             fs.put(&root.join(path), text.as_bytes()).unwrap();
         }
-        let platform = root.join("chips/esp32s31/facts");
+        let platform = root.join("soc/espressif/esp32s31/facts");
         let policy = platform.join("policy.toml");
         let base = platform.join("base.toml");
         fs.put(&policy, b"schema = 6\nextends = 'base.toml'\n")
             .unwrap();
         fs.put(
             &base,
-            include_bytes!("../../../../chips/esp32s31/facts/stack.toml"),
+            include_bytes!("../../../../soc/espressif/esp32s31/facts/stack.toml"),
         )
         .unwrap();
         let mut inputs = oer_tools_os_durable::inputs::Inputs::tracked();
@@ -1045,12 +1045,12 @@ mod tests {
         StackPolicy::load_with_inputs(&fs, &policy, &mut inputs).unwrap();
         let digests = inputs.into_digests();
         let layers = [
-            "chips/family/facts/layers/family.toml",
-            "chips/esp32s31/facts/chip.toml",
-            "chips/esp32s31/facts/rom-rev0.toml",
-            "chips/esp32s31/facts/parts/esp32-s31nrv16.toml",
-            "chips/esp32s31/facts/modules/esp32-s31-wroom.toml",
-            "chips/esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml",
+            "soc/espressif/family/facts/layers/family.toml",
+            "soc/espressif/esp32s31/facts/chip.toml",
+            "soc/espressif/esp32s31/facts/rom-rev0.toml",
+            "soc/espressif/esp32s31/facts/parts/esp32-s31nrv16.toml",
+            "soc/espressif/esp32s31/facts/modules/esp32-s31-wroom.toml",
+            "soc/espressif/esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml",
         ]
         .map(|path| root.join(path));
         assert_eq!(digests.len(), layers.len() + 2);
@@ -1717,10 +1717,10 @@ mod launch_tests {
     #[test]
     fn the_chip_policy_holds_hart_1_as_a_template() {
         let fs = oer_tools_os_durable::Memory::new();
-        let path = Path::new("/repository/chips/esp32s31/facts/stack.toml");
+        let path = Path::new("/repository/soc/espressif/esp32s31/facts/stack.toml");
         fs.put(
             path,
-            include_bytes!("../../../../chips/esp32s31/facts/stack.toml"),
+            include_bytes!("../../../../soc/espressif/esp32s31/facts/stack.toml"),
         )
         .unwrap();
         let policy = StackPolicy::load(&fs, path).unwrap();

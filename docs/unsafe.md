@@ -154,16 +154,16 @@ Below it are, by directory (`/` ends a domain), for the S31 workspace:
 | Kind | Directories |
 | --- | --- |
 | Volatile register words and their claim | `portable/mmio` |
-| Semantic PACs and the HAL | `chips/esp32s31/pac`, `chips/esp32s31/hal` |
-| Platform, interrupt bindings, executor and architectural instructions | `chips/esp32s31/platform/board`, `chips/family/platform/bootstrap`, `chips/family/platform/runtime`, `chips/family/platform/interrupt-table`, `chips/family/platform/executor`, `portable/riscv` |
-| Cores of memory the hardware shares | `portable/memory`, `chips/family/platform/layout` |
+| Semantic PACs and the HAL | `soc/espressif/esp32s31/pac`, `soc/espressif/esp32s31/hal` |
+| Platform, interrupt bindings, executor and architectural instructions | `soc/espressif/esp32s31/platform/board`, `soc/espressif/family/platform/bootstrap`, `soc/espressif/family/platform/runtime`, `soc/espressif/family/platform/interrupt-table`, `soc/espressif/family/platform/executor`, `portable/riscv` |
+| Cores of memory the hardware shares | `portable/memory`, `soc/espressif/family/platform/layout` |
 | The hand-over between contexts (the queue's slots) | `portable/hand-over` |
 | The hot-code attribute | `portable/hot` |
 | The host's operating-system bindings | `tools/os/process`, `tools/os/serial` |
-| Bootstrap and probe images | `chips/esp32s31/platform/bootstrap/`, `hil/probes/` |
-| The loan of the PSRAM's bytes | `chips/esp32s31/drivers/psram` |
+| Bootstrap and probe images | `soc/espressif/esp32s31/platform/bootstrap/`, `hil/probes/` |
+| The loan of the PSRAM's bytes | `soc/espressif/esp32s31/drivers/psram` |
 
-`oer-chips-family-platform-executor`'s `level::place` holds a level task's place and every
+`oer-soc-espressif-family-platform-executor`'s `level::place` holds a level task's place and every
 operation on it, each naming who may call it: its stage (`Empty`, `Start`,
 `Running`, `Ended`), which its line's entry enters while the line is enabled
 and its owner's handle (`LevelOwner`), strictly below it on its hart, while
@@ -185,7 +185,7 @@ encoding checked at build), a slot's address even (its alignment checked at
 build). No PHY code wakes itself through it: the PHY's procedures are plain
 functions.
 
-`oer-chips-family-platform-interrupt-table` owns the Espressif interrupt matrix contract,
+`oer-soc-espressif-family-platform-interrupt-table` owns the Espressif interrupt matrix contract,
 vector ABI and platform-runtime symbols. It holds no CLIC line encoding: a
 chip's controller binds, disables and checks a line. Its narrow unsafe
 contracts cover the existing vector/table slot names and ABI
@@ -318,7 +318,7 @@ and retention contracts.
   hand-written `unsafe impl Brand` does not (`tests/ui/arena_under_forbid.rs`);
 The HAL's receive ring (`radio::ieee80211::dma::receive`) makes three
 release proofs. The limits of the first two are decided by the ring's
-order, `oer-chips-family-drivers-receive-list`, a crate that forbids
+order, `oer-soc-espressif-family-drivers-receive-list`, a crate that forbids
 `unsafe`: only it makes the values the atoms take (`Completed`, the unit's
 place from a cursor read of the service; `Exchangeable`, the rebind's
 limits; `Rearmable`, the re-arm's), their constructors private to it, and
@@ -507,7 +507,7 @@ caller `const fn` does not turn that admission into a compile-time proof.
 
 `esp32s31/pac/` is the generated PAC (its recipe, `build.rs`) and its root
 (`src/lib.rs`, the one claim); it has no handwritten module
-([PAC](../chips/esp32s31/pac/README.md)).
+([PAC](../soc/espressif/esp32s31/pac/README.md)).
 
 The HAL's core-control partition owns `LP_SYS.SYS_CTRL` and
 `BOOT_ADDR_HP_CORE%s` for the sourced secondary harts alongside indexed
@@ -661,7 +661,7 @@ staged runtime's `retained_static!` names the sections.
 with a volatile load; `write_volatile` stores a `Copy` value through an
 exclusive borrow. The executor's `StaticRef<T>` publishes a `&'static T`
 through an atomic pointer that interrupt handlers and the panic path read
-without a lock. `oer-chips-family-platform-interrupt-table`'s `link_fn!` binds a function at link time through an unsafe-owned `LinkSlot`.
+without a lock. `oer-soc-espressif-family-platform-interrupt-table`'s `link_fn!` binds a function at link time through an unsafe-owned `LinkSlot`.
 The slot reserves its name (or indexed family), function/static kind and exact
 value type, including a function's calling convention and complete signature.
 Safe declarations and definitions check all three; private emission arms also
@@ -727,8 +727,8 @@ fixture helpers, which link `oer-tools-os-process`, do not link `serialport`.
 
 ## Firmware and platform code below the boundary
 
-The platform crates (the boards and `chips/family/staged-*`), the bootstrap images
-(`chips/esp32s31/platform/bootstrap`) and the probe images (`hil/probes/*`) own the
+The platform crates (the boards and `soc/espressif/family/staged-*`), the bootstrap images
+(`soc/espressif/esp32s31/platform/bootstrap`) and the probe images (`hil/probes/*`) own the
 target ABI and placement, so they hold unsafe code that no crate above them
 needs:
 
@@ -765,7 +765,7 @@ needs:
 - Each board implements `AdoptsBootstrapMapping` for its PSRAM.
 - The bootstrap places the packed stage two and the flash tuning reference in
   its own read-only flash sections.
-- The PSRAM's driver (`oer-chips-esp32s31-drivers-psram`) takes the reset
+- The PSRAM's driver (`oer-soc-espressif-esp32s31-drivers-psram`) takes the reset
   root's PSRAM MMU (`PsramMmu`, its one fixed-place owner) by value and runs
   the cold bring-up over the devices it is lent. Its private `start`
   alone makes the mapping's value, the MMU's owner with the range it mapped;
@@ -777,7 +777,7 @@ needs:
   `&'static mut [u8]`, at its single unsafe site; no public function takes
   or gives that value. Observed ranges and other owners
   cannot authorize that loan. Chip UI twins
-  (`chips/esp32s31/drivers/psram/tests/chip-ui`) check these ownership
+  (`soc/espressif/esp32s31/drivers/psram/tests/chip-ui`) check these ownership
   boundaries. The safe `stage`
   uses slice offsets, checked ranges and volatile borrowed probe/CRC accesses,
   returning typed errors.
@@ -811,12 +811,12 @@ list when changing this boundary.
 Upper layers use opaque, finite capabilities rather than raw pointers,
 unchecked lifetimes, generic PAC callbacks or independently reusable interrupt
 owners. MMIO outside the restricted PAC must use typed accessors. Missing
-register fields are reviewed in `chips/<chip>/registers/` and regenerated
+register fields are reviewed in `soc/<vendor>/<soc>/registers/` and regenerated
 into the PAC, never reconstructed with local masks in a HAL or adapter.
 
 The MAC bank's fatal assertion (RAW bit 21) is the receive port's handler's
 to keep: it keeps the first RAW word in a queue of depth one and
-acknowledges the RAW sample (`chips/esp32s31/radio/ieee80211/port`). No
+acknowledges the RAW sample (`soc/espressif/esp32s31/radio/ieee80211/port`). No
 retained record and no reset follow it.
 BB watchdog reset-enable remains an independent hardware action: initialization
 sets it as the ROM does, preserves interrupt-enable, and its reset extent is

@@ -1,6 +1,6 @@
 use super::*;
 use crate::ours::Counting;
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
 /// The vendor's thirty entries, MCS 0 to 9 of each guard interval.
 ///

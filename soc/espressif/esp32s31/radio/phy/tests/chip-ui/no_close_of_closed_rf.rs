@@ -1,0 +1,19 @@
+#![no_std]
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
+use oer_soc_espressif_esp32s31_radio_phy::{RfClosed, RfOpen, wait::WaitTally};
+
+/// Each state of RF has its own operations: a close is open RF's.
+pub fn twice<T>(open: RfOpen<'_, '_, T>, sensor: &PoweredTemperature<'_>)
+where
+    T: oer_portable_clock::Timer
+        + oer_portable_settle::SettleCounter
+        + oer_portable_clock::Clock
+        + WaitTally,
+{
+    let Ok(closed) = open.close(sensor) else {
+        return;
+    };
+    #[cfg(ui_reject)]
+    let _twice = closed.close(sensor); // ui-error: E0599
+    let _: RfClosed<'_, '_, T> = closed;
+}

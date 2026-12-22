@@ -1,5 +1,5 @@
 //! Which of the ISA extensions the chip facts name (`isa` in
-//! `chips/esp32s31/facts/chip.toml`) the S31's hart 1 executes, over the
+//! `soc/espressif/esp32s31/facts/chip.toml`) the S31's hart 1 executes, over the
 //! probe `esp32s31-hart-extensions`: one case of each instruction, run on
 //! hart 1 under the probe's own trap handler. Each case's record is its
 //! measure; the case passes when the record is the one the specification

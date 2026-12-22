@@ -18,7 +18,7 @@ loads over it and it renders (`esp32s31_register_model`).
 
 ## Roles
 
-`tests/layers.rs` lists the role of every package under `chips/`,
+`tests/layers.rs` lists the role of every package under `soc/`,
 `protocols/hil/` and `hil/` (but `hil/probes/`) and of any `hil` leaf (`ROLES`); a
 listed role whose package does not exist yet waits in `AWAITED_ROLES`. Other
 packages follow their root: protocol leaves (`wire`, `cipher`, `port`,
@@ -134,7 +134,7 @@ is gone both fail, so every list only shrinks:
   lines;
 - `TRAIT_OBJECTS`: files of library code that hold `dyn`, product code
   with the change that removes it, code no image reaches with why it stays;
-- `BOOL_TRAIT_METHODS`: trait methods of `protocols/` and `chips/` that
+- `BOOL_TRAIT_METHODS`: trait methods of `protocols/` and `soc/` that
   answer a bare `bool`, each a predicate of one fact or a decision with its
   package.
 - the rules' lists, each counted by file (or by variant) over production
@@ -222,7 +222,7 @@ are outside this rule; it does not inspect third-party dependency closures.
 | `embassy-futures` | All except wire, cipher, core, core-side policy, facts, PAC and HAL |
 | `embassy-sync` | None |
 | `embassy-time` | `portable/embassy/time`, `oer` (the executors' clock) |
-| `embassy-time-driver` | `chips/family/platform/executor` |
+| `embassy-time-driver` | `soc/espressif/family/platform/executor` |
 | `trouble-host` | `portable/embassy/trouble`, `firmware/*` |
 | `bt-hci` | None |
 
@@ -234,7 +234,7 @@ name resolution.
 ## ROM declarations
 
 `tests/rom_declarations.rs` reads the foreign C functions our code declares
-under `chips/esp32s31`, `chips/family`, `oer`, `examples` and `hil` (a
+under `soc/espressif/esp32s31`, `soc/espressif/family`, `oer`, `examples` and `hil` (a
 `#[link_name]` counts as the name) and fails unless they are exactly the S31
 ROM exports of the committed chip facts (`oer-tools-chip-facts`). A
 declared symbol that one of our `global_asm!` blocks makes global, by a
@@ -299,7 +299,7 @@ staged bootstrap, executor, the application entry (`oer`, on the
 image's behalf) and the image containing the site. An ordinary driver
 or sans-IO source cannot gain an owner merely by adding a registry entry.
 
-The scan starts at library/binary roots below `chips/`, `firmware/`,
+The scan starts at library/binary roots below `soc/`, `firmware/`,
 `portable/` and `protocols/`, follows out-of-line/inline modules, `#[path]`
 and literal `include!` files, and considers target/feature alternatives
 together. It skips `cfg(test)`, `cfg(all(test, ...))` and `#[test]` items,
@@ -355,17 +355,17 @@ roots, as the HAL scan below does, and compares what it finds with its list:
   count together; under `radio/ieee80211/dma/` every production file is an
   entry of its own, so no new file joins there.
 - `library_code_holds_no_trait_object`: the keyword `dyn` in every package
-  under `portable/`, `protocols/`, `chips/`, `hil/images`, `hil/services`
+  under `portable/`, `protocols/`, `soc/`, `hil/images`, `hil/services`
   and in `oer` and `hil/agent`, build scripts aside (`TRAIT_OBJECTS`).
 - `contracts_answer_no_bare_yes_or_no`: each method of a `trait` in
-  `protocols/` and `chips/` whose return type is `bool`
+  `protocols/` and `soc/` whose return type is `bool`
   (`BOOL_TRAIT_METHODS`). A `Result<bool, _>`, a free function and an
   `impl` are not taken.
 
 ## HAL atoms
 
 `hal_production_code_gains_no_waits_or_sequences` scans the production
-modules of `oer-chips-esp32s31-hal` from its crate root and counts, per file, the
+modules of `oer-soc-espressif-esp32s31-hal` from its crate root and counts, per file, the
 identifiers `async`, `await`, `Poll`, `Waker`, `poll_fn`, `loop`,
 `spin_loop`, `Instant`, `BootWait` and any identifier containing
 `deadline`. Each file with markers is listed with its exact count:

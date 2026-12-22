@@ -3,7 +3,7 @@
 use super::*;
 
 // The fixtures `executor-*` (`fixtures/README.md`): the executor's
-// boundary with its tasks, as `oer-chips-family-platform-executor` shapes it,
+// boundary with its tasks, as `oer-soc-espressif-family-platform-executor` shapes it,
 // a never-inlined poll per task type whose first parameter is the mark type;
 // two tasks polled by index, as a declared task set's poll is, and a third
 // whose poll nothing calls.
@@ -21,7 +21,7 @@ fn task_polls(elf: &[u8], analysis: &Analysis, executor: bool) -> Result<Resolut
 
 /// The addresses of the functions `elf` names `boundary::<…>`.
 fn instances(elf: &[u8], boundary: &str) -> BTreeSet<Address<Image>> {
-    let prefix = format!("oer_chips_family_platform_executor::task::{boundary}::<");
+    let prefix = format!("oer_soc_espressif_family_platform_executor::task::{boundary}::<");
     functions(elf)
         .unwrap()
         .iter()

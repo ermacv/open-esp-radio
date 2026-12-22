@@ -21,7 +21,7 @@ The pinned Controller archives of `esp32s31-bt-lib` carry generated names. The
 source names are in its first archive commit, `31c3094`, so the chain of every
 later revision is needed, and the pin, the last of them, is not enough: clone the
 [vendor's repository](https://github.com/espressif/esp32s31-bt-lib), check out
-the pinned revision (`chips/esp32s31/vendor/artifacts.toml`) and run, for
+the pinned revision (`soc/espressif/esp32s31/vendor/artifacts.toml`) and run, for
 `libble_app.a` and for `libbtdm_common.a` (`libbredr_app.a` has source names
 in every commit):
 

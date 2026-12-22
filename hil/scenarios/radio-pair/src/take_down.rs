@@ -34,19 +34,19 @@ const SOFTWARE_RESETS: u32 = 3;
 
 /// The bits of a word the take-down may leave other than the run's first
 /// cold snapshot has them, `tasks/474`'s named set.
-/// SOURCE: `chips/esp32s31/registers/types/modem-syscon.toml`
+/// SOURCE: `soc/espressif/esp32s31/registers/types/modem-syscon.toml`
 /// (`WIFI_BB_CFG.BITS_11_13_OPAQUE`, bits 13:11, the AGC update mode: the
 /// registration's configuration).
 const AGC_UPDATE_MODE: u32 = 0b111 << 11;
-/// SOURCE: `chips/esp32s31/registers/types/hp-sys-clkrst.toml`
+/// SOURCE: `soc/espressif/esp32s31/registers/types/hp-sys-clkrst.toml`
 /// (`MODEM_CTRL0.REG_MODEM_CLK_EN`, bit 0: the modem's bus clock, off at
 /// rest).
 const MODEM_BUS_CLOCK: u32 = 1;
-/// SOURCE: `chips/esp32s31/registers/types/modem-lpcon.toml`
+/// SOURCE: `soc/espressif/esp32s31/registers/types/modem-lpcon.toml`
 /// (`CLK_CONF.CLK_I2C_MST_EN`, bit 2: the analog-I2C master's gate, closed
 /// at rest).
 const I2C_MASTER_GATE: u32 = 1 << 2;
-/// SOURCE: `chips/esp32s31/registers/types/modem-syscon.toml`
+/// SOURCE: `soc/espressif/esp32s31/registers/types/modem-syscon.toml`
 /// (`CLK_CONF.CLK_I2C_MST_SEL_160M`, bit 12: the analog-I2C master's source
 /// select, at its reset value at rest).
 const I2C_MASTER_SOURCE: u32 = 1 << 12;

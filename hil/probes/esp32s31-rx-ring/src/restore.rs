@@ -19,16 +19,16 @@
 use crate::radio::{
     BringUpObserver, Failure, Phy, Place, Radio, RadioTimer, Unobserved, phase, rf_open,
 };
-use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
-use oer_chips_esp32s31_hal::radio::phy::power_words::ModemBus;
-use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
-use oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
-use oer_chips_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
-use oer_chips_esp32s31_radio_phy::owner::{ChipPhy, PhyStateRight};
 use oer_hil_services_radio_pair::{
     self as service, BusForRead, FieldsRead, RESTORE_POINTS, RestoreAt, RestoreFieldValues,
     RestorePoint, RestoreTable, ToneArm, ToneControl,
 };
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
+use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::ModemBus;
+use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
+use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
+use oer_soc_espressif_esp32s31_radio_phy::owner::{ChipPhy, PhyStateRight};
 
 /// The receiver's observer of its bring-ups, chosen by its build.
 #[cfg(feature = "restore-fields")]
@@ -115,7 +115,7 @@ impl BringUpObserver for Book {
             &mut *phy,
             sensor,
             timer,
-            oer_chips_esp32s31_radio_phy::NoopPhyObserver,
+            oer_soc_espressif_esp32s31_radio_phy::NoopPhyObserver,
             crate::radio::Policy::CalibrationForced,
         )?;
         self.keep(
@@ -150,7 +150,9 @@ impl Restore for Book {
 
 /// The fields at rest, no registration alive: the modem's domain read
 /// first, its bus clock opened for the read alone when closed.
-fn at_rest(registers: oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_>) -> FieldsRead {
+fn at_rest(
+    registers: oer_soc_espressif_esp32s31_hal::radio::domain::PhyHardware<'_>,
+) -> FieldsRead {
     let mut clock = crate::image::modem_bus_clock();
     let conf = clock.read_modem_conf();
     if !conf.modem_apb_clk_en() || conf.modem_rst_en() {
@@ -189,7 +191,7 @@ fn with_rf_open(phy: &mut Phy<'_, '_, '_>) -> Result<FieldsRead, Failure> {
 
 /// The three observers' fields.
 fn values(registers: &impl SharedPhyAccess) -> RestoreFieldValues {
-    use oer_chips_esp32s31_hal::radio::phy::{baseband, rx_dco};
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband, rx_dco};
     let (pwdet_table_low, pwdet_calibration) = baseband::observe_tx_dc_pwdet(registers);
     let tone = baseband::observe_tone_path_0_control(registers);
     RestoreFieldValues {
@@ -201,8 +203,8 @@ fn values(registers: &impl SharedPhyAccess) -> RestoreFieldValues {
             bits_8_9: narrow(tone.bits_8_9_opaque().get()),
             negated_step_or_attenuation: tone.negated_step_or_attenuation(),
             tone: match tone.tone_enable_or_arm() {
-                oer_chips_esp32s31_hal::types::PhyTone::Disarmed => ToneArm::Disarmed,
-                oer_chips_esp32s31_hal::types::PhyTone::Armed => ToneArm::Armed,
+                oer_soc_espressif_esp32s31_hal::types::PhyTone::Disarmed => ToneArm::Disarmed,
+                oer_soc_espressif_esp32s31_hal::types::PhyTone::Armed => ToneArm::Armed,
             },
             bits_19_21: narrow(tone.bits_19_21_opaque().get()),
             bits_22_23: narrow(tone.bits_22_23_opaque().get()),

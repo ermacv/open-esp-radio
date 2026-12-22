@@ -1,6 +1,6 @@
 //! A pre-RX fault survives reset without taking the live console's owner.
 use core::sync::atomic::{AtomicU32, Ordering};
-use oer_chips_family_platform_runtime::{self as runtime, trap::TrapFrame};
+use oer_soc_espressif_family_platform_runtime::{self as runtime, trap::TrapFrame};
 
 use oer_portable_diagnostics::fault::{Class, Domain, Record};
 use runtime::retained_fault::{self, Claim};
@@ -17,8 +17,8 @@ pub(crate) fn exception(
     claim: &Claim<'_>,
     frame: &TrapFrame,
     _: Result<
-        &oer_chips_esp32s31_hal::system::cores::StopTheWorld<'_>,
-        oer_chips_esp32s31_hal::system::cores::StopError,
+        &oer_soc_espressif_esp32s31_hal::system::cores::StopTheWorld<'_>,
+        oer_soc_espressif_esp32s31_hal::system::cores::StopError,
     >,
 ) {
     record(claim, 1, frame.mcause, frame.mepc, frame.mtval, frame.ra);
@@ -28,8 +28,8 @@ pub(crate) fn panic(
     claim: &Claim<'_>,
     _: &runtime::panic::PanicDetails<'_>,
     _: Result<
-        &oer_chips_esp32s31_hal::system::cores::StopTheWorld<'_>,
-        oer_chips_esp32s31_hal::system::cores::StopError,
+        &oer_soc_espressif_esp32s31_hal::system::cores::StopTheWorld<'_>,
+        oer_soc_espressif_esp32s31_hal::system::cores::StopError,
     >,
 ) {
     let registers = runtime::trap::TrapRegisters::read();
@@ -74,7 +74,7 @@ pub(crate) fn report_previous() {
     if let Some(previous) = runtime::panic::peek_previous() {
         let _ = runtime::diagnostics::emit_previous_panic(
             |bytes| {
-                if oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::early_text(bytes)
+                if oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::early_text(bytes)
                     .is_whole()
                 {
                     Ok(())
@@ -102,11 +102,11 @@ pub(crate) fn report_previous() {
         } else {
             oer_portable_diagnostics::Note::fatal_panic(hart, phase, cause, pc, tval)
         };
-        oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::early_note(&note)
+        oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::early_note(&note)
             .is_whole()
             .then_some(())
             .ok_or(())
     });
     drop(fault);
-    runtime::fatal_halt::<oer_chips_esp32s31_hal::system::platform::Port>(|_, _| {});
+    runtime::fatal_halt::<oer_soc_espressif_esp32s31_hal::system::platform::Port>(|_, _| {});
 }

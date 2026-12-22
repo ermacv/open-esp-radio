@@ -1,5 +1,5 @@
 //! The pins of a chip's vendor artifacts: the one reader of its tracked
-//! `chips/<chip>/vendor/artifacts.toml` (sources, artifacts, the SHA-256 of
+//! `soc/<vendor>/<soc>/vendor/artifacts.toml` (sources, artifacts, the SHA-256 of
 //! each fetched one) and where a pinned artifact lies in a checkout.
 //! Fetching and the host-wide store are `oer-tools-pins-artifacts`.
 #![expect(
@@ -437,13 +437,14 @@ mod tests {
         let fs = oer_tools_os_durable::Memory::new();
         let root = Path::new("/checkout");
         fs.put(
-            &root.join("chips/peer/vendor/artifacts.toml"),
+            &root.join("soc/espressif/peer/vendor/artifacts.toml"),
             b"schema = 1\n[[source]]\nid = \"idf\"\nkind = \"git\"\n\
              repository = \"https://example.invalid/idf\"\nrevision = \"r1\"\n\
              [[artifact]]\nid = \"a\"\nsource = \"idf\"\npath = \"p\"\nsha256 = \"00\"\n",
         )
         .unwrap();
-        oer_tools_os_durable::FileSystem::create_dir(&fs, &root.join("chips/bare")).unwrap();
+        oer_tools_os_durable::FileSystem::create_dir(&fs, &root.join("soc/espressif/bare"))
+            .unwrap();
         assert_eq!(
             manifest_path_in(&fs, root, "peer").unwrap(),
             super::manifest("peer")

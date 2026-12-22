@@ -13,36 +13,38 @@ use crate::{Facts, Result, Source};
 
 /// Every tracked layer file (the ROM's of each revision included) and each
 /// chip's stack policy
-/// (`chips/<id>/facts/stack.toml`, whose default task stack the layout
+/// (`soc/<vendor>/<id>/facts/stack.toml`, whose default task stack the layout
 /// takes): its path relative to the root and its text.
 pub const FILES: &[(&str, &str)] = &[
     (
-        "chips/family/facts/layers/family.toml",
-        include_str!("../../../../chips/family/facts/layers/family.toml"),
+        "soc/espressif/family/facts/layers/family.toml",
+        include_str!("../../../../soc/espressif/family/facts/layers/family.toml"),
     ),
     (
-        "chips/esp32s31/facts/chip.toml",
-        include_str!("../../../../chips/esp32s31/facts/chip.toml"),
+        "soc/espressif/esp32s31/facts/chip.toml",
+        include_str!("../../../../soc/espressif/esp32s31/facts/chip.toml"),
     ),
     (
-        "chips/esp32s31/facts/rom-rev0.toml",
-        include_str!("../../../../chips/esp32s31/facts/rom-rev0.toml"),
+        "soc/espressif/esp32s31/facts/rom-rev0.toml",
+        include_str!("../../../../soc/espressif/esp32s31/facts/rom-rev0.toml"),
     ),
     (
-        "chips/esp32s31/facts/stack.toml",
-        include_str!("../../../../chips/esp32s31/facts/stack.toml"),
+        "soc/espressif/esp32s31/facts/stack.toml",
+        include_str!("../../../../soc/espressif/esp32s31/facts/stack.toml"),
     ),
     (
-        "chips/esp32s31/facts/parts/esp32-s31nrv16.toml",
-        include_str!("../../../../chips/esp32s31/facts/parts/esp32-s31nrv16.toml"),
+        "soc/espressif/esp32s31/facts/parts/esp32-s31nrv16.toml",
+        include_str!("../../../../soc/espressif/esp32s31/facts/parts/esp32-s31nrv16.toml"),
     ),
     (
-        "chips/esp32s31/facts/modules/esp32-s31-wroom.toml",
-        include_str!("../../../../chips/esp32s31/facts/modules/esp32-s31-wroom.toml"),
+        "soc/espressif/esp32s31/facts/modules/esp32-s31-wroom.toml",
+        include_str!("../../../../soc/espressif/esp32s31/facts/modules/esp32-s31-wroom.toml"),
     ),
     (
-        "chips/esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml",
-        include_str!("../../../../chips/esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml"),
+        "soc/espressif/esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml",
+        include_str!(
+            "../../../../soc/espressif/esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml"
+        ),
     ),
 ];
 
@@ -58,10 +60,7 @@ pub fn text(path: &str) -> Option<&'static str> {
 pub fn ids() -> Vec<&'static str> {
     let mut ids: Vec<_> = FILES
         .iter()
-        .filter_map(|(path, _)| {
-            path.strip_prefix("chips/")?
-                .strip_suffix("/facts/chip.toml")
-        })
+        .filter_map(|(path, _)| path.strip_prefix("soc/")?.strip_suffix("/facts/chip.toml"))
         .collect();
     ids.sort_unstable();
     ids
@@ -134,7 +133,7 @@ mod tests {
         let chips = root.join("chips");
         let mut found = Vec::new();
         toml_files(&chips.join("family/facts/layers"), &mut found);
-        for entry in std::fs::read_dir(&chips).expect("chips/ is readable") {
+        for entry in std::fs::read_dir(&chips).expect("soc/ is readable") {
             let entry = entry.expect("a readable entry").path();
             let facts = entry.join("facts");
             if facts.join("chip.toml").is_file() {

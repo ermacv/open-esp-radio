@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::pbus_clear::CASES;
-use oer_chips_esp32s31_radio_phy::record::PhyRecord;
 use oer_portable_mmio::HostTooSmall;
+use oer_soc_espressif_esp32s31_radio_phy::record::PhyRecord;
 use oer_tools_analysis_journal_run::planes::{Asked, Departure, Kinds, Mark, view};
 use oer_tools_analysis_riscv_execute::{Attempt, Stop};
 use oer_tools_test_journal::{Access, Direction, Entry, Region, Width};
@@ -123,7 +123,7 @@ fn a_state_alone_differing_differs_and_each_difference_is_counted() {
     let judged = registration(&mut String::new(), &registered, &one_function);
     assert_eq!(judged.counts.state_parts, 1);
     // An analog register parted too is a second difference of the state.
-    let register = oer_chips_esp32s31_hal::radio::phy::i2c::Address::new(0x62, 1);
+    let register = oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address::new(0x62, 1);
     one.ours_state.1.analog = vec![(register, 1)];
     one.vendor_state.1.analog = vec![(register, 2)];
     let judged = case(&mut String::new(), &one, &one_function);
@@ -462,7 +462,7 @@ fn the_vendor_s_side_alone_is_placed_in_functions_and_each_view_under_its_label(
 
 #[test]
 fn the_state_compares_what_either_entry_changed_and_not_what_it_inherited() {
-    use oer_chips_esp32s31_hal::radio::phy::i2c::Address;
+    use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
     let at = |words: Vec<u32>, analog: Vec<(Address, u8)>| registration::State {
         memories: vec![(STATUS, words)],
         analog,

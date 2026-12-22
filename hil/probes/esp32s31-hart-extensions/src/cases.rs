@@ -408,14 +408,14 @@ ext_record:
     mtvt = const oer_portable_riscv::clic::MTVT,
     clic_mode = const oer_portable_riscv::machine::MTVEC_CLIC_MODE,
     vector_words = const VECTOR_WORDS,
-    vector_alignment = const oer_chips_family_platform_runtime::stacks::VECTOR_TABLE_ALIGNMENT_BYTES,
+    vector_alignment = const oer_soc_espressif_family_platform_runtime::stacks::VECTOR_TABLE_ALIGNMENT_BYTES,
 );
 
 /// `mstatus.MIE` and `mstatus.MPIE` (privileged ISA, `mstatus`).
 const MIE: u32 = MSTATUS_MIE;
 const MPIE: u32 = 1 << 7;
 /// One hart's vector table, its length and alignment in words.
-const VECTOR_WORDS: usize = oer_chips_family_platform_runtime::stacks::VECTOR_TABLE_WORDS;
+const VECTOR_WORDS: usize = oer_soc_espressif_family_platform_runtime::stacks::VECTOR_TABLE_WORDS;
 
 // Each is defined above with the C ABI; it saves and restores every
 // callee-saved register, writes at most `out`'s four words, and requires

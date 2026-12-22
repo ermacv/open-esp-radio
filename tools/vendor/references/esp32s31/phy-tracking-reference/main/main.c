@@ -1,7 +1,7 @@
 /*
  * An ESP32-S31 ESP-IDF image that no board runs: Blobray reads its image,
  * its bootloader and the component archives of its build as pinned inputs
- * (chips/esp32s31/vendor/artifacts.toml).
+ * (soc/espressif/esp32s31/vendor/artifacts.toml).
  *
  * A station that initializes the network interface, enables the PHY and
  * starts Wi-Fi keeps the PHY, Wi-Fi, network-stack and logging code in the

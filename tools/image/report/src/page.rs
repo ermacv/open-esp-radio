@@ -65,7 +65,7 @@ pub fn short(name: &str, width: usize) -> String {
     }
     let out = out
         .replace("oer_hil_probes_", "probe::")
-        .replace("oer_chips_", "")
+        .replace("oer_soc_espressif_", "")
         .replace("oer_", "");
     if out.chars().count() <= width {
         out

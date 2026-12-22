@@ -1,0 +1,16 @@
+[package]
+name = "oer-soc-espressif-esp32s31-ip-pmu-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+description = "ESP32-S31 IP block: the PMU's boot clock power: the PLLs' immediate ties, the PSRAM supply and the active-state clock power"
+
+[dependencies]
+oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
+oer-portable-bounded = { path = "../../../../../../portable/bounded" }
+oer-portable-mmio = { path = "../../../../../../portable/mmio" }
+
+[lints]
+workspace = true

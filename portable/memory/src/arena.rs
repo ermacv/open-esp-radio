@@ -500,8 +500,8 @@ impl<B: Brand> Iterator for Fresh<B> {
 /// oer_portable_memory::arena! {
 ///     /// The receive buffers.
 ///     pub RxBuffers: window Esp32s31DmaWindow, count 48, size 1664,
-///         floor 64, placed by oer_chips_esp32s31_hal::dma_static
-///         as oer_chips_esp32s31_hal::system::memory::DmaStatic
+///         floor 64, placed by oer_soc_espressif_esp32s31_hal::dma_static
+///         as oer_soc_espressif_esp32s31_hal::system::memory::DmaStatic
 ///         in block "wifi_rx";
 /// }
 /// ```

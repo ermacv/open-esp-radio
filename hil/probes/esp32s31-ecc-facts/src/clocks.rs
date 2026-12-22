@@ -2,12 +2,12 @@
 //! this probe makes to them. The crypto word lies with the AES owner and is
 //! lent for a call.
 
-use oer_chips_esp32s31_hal::peripherals::ecc::{EccMemories, EccSurroundings};
-use oer_chips_esp32s31_pac::{
+use oer_hil_services_ecc_facts::{Clocks, Level, Reference, Source};
+use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{EccMemories, EccSurroundings};
+use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{ClockGate, Reset},
     hp_sys_clkrst::{CryptoClock, crypto_ctrl0::RegCryptoClkSrcSel},
 };
-use oer_hil_services_ecc_facts::{Clocks, Level, Reference, Source};
 
 /// The words as they lie.
 pub(crate) fn read(word: &CryptoClock, around: &EccSurroundings, memories: &EccMemories) -> Clocks {

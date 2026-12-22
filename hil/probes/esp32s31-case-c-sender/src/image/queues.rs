@@ -15,23 +15,23 @@ use super::transmit::{ProbeRequest, Sender};
 use super::{Duration, Failure, Timer, service, wait_micros};
 use crate::lanes::{AtStop, Ended, Interrupt, Lane, Status, count, first};
 use core::mem::MaybeUninit;
-use oer_chips_esp32s31_hal::layouts::WifiTxDmaDescriptor;
-use oer_chips_esp32s31_hal::radio::ieee80211::dma::space::ChipDma;
-use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::{
+use oer_portable_bounded::bits::{U16, U32};
+use oer_portable_bounded::{Index, Length};
+use oer_portable_memory::{DmaRef, Occupied};
+use oer_portable_settle::{Settle, SettleCounter, hold};
+use oer_soc_espressif_esp32s31_hal::layouts::WifiTxDmaDescriptor;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::space::ChipDma;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
     TxInstallation, TxMic, TxPlace, TxPublication,
 };
-use oer_chips_esp32s31_hal::system::owner::RadioAccess;
-use oer_chips_esp32s31_hal::types::{
+use oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess;
+use oer_soc_espressif_esp32s31_hal::types::{
     MAC_TX_ABORT_SETTLE, MacAifsn, MacBackoff, MacInterface, MacKeyEntryIndex, MacLegacyLength,
     MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse, MacPti,
     MacTxControlFrame, MacTxKey, MacTxPowerCode, MacTxPowerTable, MacTxProgram, MacTxProtection,
     MacTxPtiCount, MacTxQueueIndex, MacTxQueueSettings, MacTxTimeout,
 };
-use oer_chips_esp32s31_pac::wifi_mac;
-use oer_portable_bounded::bits::{U16, U32};
-use oer_portable_bounded::{Index, Length};
-use oer_portable_memory::{DmaRef, Occupied};
-use oer_portable_settle::{Settle, SettleCounter, hold};
+use oer_soc_espressif_esp32s31_pac::wifi_mac;
 use service::{BankWords, EndWords, LaneEnds, Order, QueueRan, QueueRun, SharedWords};
 
 /// A frame's octets, without its FCS.
@@ -53,7 +53,7 @@ const PHASE: u32 = 38;
 
 type Installation = TxInstallation<2, OCTETS>;
 
-oer_chips_esp32s31_hal::dma_static! {
+oer_soc_espressif_esp32s31_hal::dma_static! {
     static PLACE: TxPlace<2, OCTETS> = zeroed in block "case_c_sender_queues";
 }
 static INSTALLATION: static_cell::StaticCell<MaybeUninit<Installation>> =
@@ -546,7 +546,7 @@ const RTS_RATE: u8 = RATE.rts_rate().bits().get().to_le_bytes()[0];
 /// frame that solicits nothing.
 fn program(
     lane: &Lane,
-    psdu: oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::TxPsdu<OCTETS>,
+    psdu: oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxPsdu<OCTETS>,
     powers: &MacTxPowerTable,
 ) -> MacTxProgram {
     let power = powers.at(RATE.power_entry());

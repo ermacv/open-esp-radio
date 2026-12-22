@@ -74,8 +74,9 @@ use image::{ConsoleUsb, InterruptTable, WakeToken};
 /// regulatory ceiling (`radio.rs`): every target 0, the power code 0 at
 /// every rate, as when its state carried the configuration without a target
 /// profile.
-pub(crate) fn transmit_targets() -> oer_chips_esp32s31_radio_phy::PhyTxTargetPowerProfile {
-    oer_chips_esp32s31_radio_phy::PhyTxTargetPowerProfile::PRODUCTION.with_maximum_quarter_dbm(0)
+pub(crate) fn transmit_targets() -> oer_soc_espressif_esp32s31_radio_phy::PhyTxTargetPowerProfile {
+    oer_soc_espressif_esp32s31_radio_phy::PhyTxTargetPowerProfile::PRODUCTION
+        .with_maximum_quarter_dbm(0)
 }
 
 #[cfg(not(target_arch = "riscv32"))]

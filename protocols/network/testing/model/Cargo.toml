@@ -21,7 +21,7 @@ oer-protocols-network-wire = { path = "../../wire" }
 oer-portable-aes-software = { path = "../../../../portable/aes-software" }
 embassy-futures = "0.1.2"
 heapless = "0.9.3"
-oer-chips-family-radio-ieee80211-policy = { path = "../../../../chips/family/radio/ieee80211/policy" }
+oer-soc-espressif-family-radio-ieee80211-policy = { path = "../../../../soc/espressif/family/radio/ieee80211/policy" }
 oer-portable-events = { path = "../../../../portable/events" }
 oer-portable-memory = { path = "../../../../portable/memory" }
 oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }

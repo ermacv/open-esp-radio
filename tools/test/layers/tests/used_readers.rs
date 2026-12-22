@@ -104,10 +104,10 @@ fn an_attribute_without_a_reader_is_refused_with_its_line() {
         "// The board linker owns this section.\n{}\nstatic TABLE: [u8; 4] = [0; 4];\n",
         concat!("#[", "used]")
     );
-    let fs = fixture("chips/a/src/lib.rs", &source);
+    let fs = fixture("soc/espressif/a/src/lib.rs", &source);
     assert_eq!(
         violations(&fs, Path::new("/tree")),
-        ["chips/a/src/lib.rs:2"]
+        ["soc/espressif/a/src/lib.rs:2"]
     );
 }
 
@@ -117,7 +117,7 @@ fn a_named_reader_above_the_attribute_among_other_attributes_is_accepted() {
         "/// The table.\n// USED-BY: the image checks read it from the ELF.\n#[unsafe(link_section = \".x\")]\n    {}\nstatic TABLE: [u8; 4] = [0; 4];\n",
         concat!("#[", "used]")
     );
-    let fs = fixture("chips/a/src/lib.rs", &source);
+    let fs = fixture("soc/espressif/a/src/lib.rs", &source);
     assert!(violations(&fs, Path::new("/tree")).is_empty());
 }
 
@@ -127,10 +127,10 @@ fn a_reader_named_above_an_unrelated_item_does_not_cover_the_attribute() {
         "// USED-BY: the loader.\nstatic OTHER: u8 = 0;\n{}\nstatic TABLE: u8 = 0;\n",
         concat!("#[", "used]")
     );
-    let fs = fixture("chips/a/src/lib.rs", &source);
+    let fs = fixture("soc/espressif/a/src/lib.rs", &source);
     assert_eq!(
         violations(&fs, Path::new("/tree")),
-        ["chips/a/src/lib.rs:3"]
+        ["soc/espressif/a/src/lib.rs:3"]
     );
 }
 

@@ -2,32 +2,32 @@
 //! given ESP-IDF's default `init_data` and a zeroed `cal_data`, against our
 //! `register_state`, each on a journal of its own over the same models.
 
-use oer_chips_esp32s31_hal::radio::phy::i2c::Address;
-use oer_chips_esp32s31_hal::radio::phy::i2c::analog_i2c;
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
-use oer_chips_esp32s31_hal::{
+use oer_portable_address_space::{Address as ImageAddress, Image as Space};
+use oer_portable_mmio::HostTooSmall;
+use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
+use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_hal::{
     radio::phy::registers::journal::{SensorPower, with_powered_sensed_hardware},
     system::owner::PhyInitializationAccess,
 };
-use oer_chips_esp32s31_radio_phy::{
+use oer_soc_espressif_esp32s31_radio_phy::{
     NoopPhyObserver, PhyConfig, PhyState, fault::PhyFault, register_state,
 };
-use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
-use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
-use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
-use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
-use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
-use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_chips_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
-use oer_chips_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
-use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
-use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
-use oer_chips_esp32s31_testing_models::phy::power_detector::Conversion;
-use oer_chips_esp32s31_testing_models::phy::power_detector::Samples;
-use oer_chips_esp32s31_testing_models::phy::power_detector::Sar;
-use oer_chips_esp32s31_testing_models::phy::power_detector::SarScript;
-use oer_portable_address_space::{Address as ImageAddress, Image as Space};
-use oer_portable_mmio::HostTooSmall;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
+use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
+use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
+use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
+use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Conversion;
+use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
+use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
+use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::SarScript;
 use oer_tools_analysis_journal_run::{
     image::{Image, LoadError},
     planes::{self, Mark, Viewed},
@@ -44,7 +44,7 @@ use crate::{
 /// The library's function.
 pub const FUNCTION: &str = "register_chipv7_phy";
 /// Ours, by its path.
-pub const PROCEDURE: &str = "oer_chips_esp32s31_radio_phy::register_state";
+pub const PROCEDURE: &str = "oer_soc_espressif_esp32s31_radio_phy::register_state";
 
 /// The names the library calls that neither it nor the ROM defines, each
 /// at an address no segment holds.
@@ -60,7 +60,7 @@ pub const OUTSIDE: [(&str, ImageAddress<Space>); 3] = [
 /// SOURCE: the HAL's `XTAL_HZ` (ESP-IDF 4d80c1b2
 /// `soc/esp32s31/include/soc/clk_tree_defs.h:126`, `SOC_XTAL_FREQ_40M =
 /// 40`, the enum's value in MHz).
-const XTAL_MHZ: u32 = oer_chips_esp32s31_hal::system::boot::XTAL_HZ / 1_000_000;
+const XTAL_MHZ: u32 = oer_soc_espressif_esp32s31_hal::system::boot::XTAL_HZ / 1_000_000;
 
 /// The calls of [`OUTSIDE`] the run answers: `rtc_clk_xtal_freq_get`.
 const ANSWERED: [(ImageAddress<Space>, u32); 1] = [(OUTSIDE[2].1, XTAL_MHZ)];
@@ -117,7 +117,7 @@ impl AnalogSpace for Settled {
         use analog_i2c::rfpll::charge_pump_lock_status::{ADDRESS, CHARGE_PUMP_LOCK_STATUS};
         let byte = self.0.answer(address, now);
         if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
-            oer_chips_esp32s31_radio_phy::PHY_I2C_SDM_STABLE_VALUE
+            oer_soc_espressif_esp32s31_radio_phy::PHY_I2C_SDM_STABLE_VALUE
         } else if address == ADDRESS {
             CHARGE_PUMP_LOCK_STATUS
                 .place(1)
@@ -132,7 +132,7 @@ impl AnalogSpace for Settled {
 /// address: on the journal, reading zero, a block never programmed. The
 /// address is a per-chip value; the run keeps what it read and compares
 /// nothing that follows from it.
-const EFUSE: Region = oer_chips_esp32s31_testing_models::regions::efuse::REGION;
+const EFUSE: Region = oer_soc_espressif_esp32s31_testing_models::regions::efuse::REGION;
 
 /// The models' type.
 pub type Devices = PhyDevices<AsWritten, Settled>;
@@ -361,13 +361,13 @@ pub fn journal(detector: Detector) -> (JournalLog<Devices, Mark>, RadioMemories)
 /// Our registration, `register_state`, over `hardware`, `state` made
 /// fresh, its waits on `counter`: the channel it tuned.
 pub async fn ours<
-    R: PhyInitializationAccess + oer_chips_esp32s31_hal::system::owner::SensorAccess,
+    R: PhyInitializationAccess + oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess,
     A: oer_tools_test_journal::Answers + Models,
 >(
     counter: &Counting<'_, A>,
     hardware: &mut R,
     state: &mut PhyState,
-) -> Result<oer_chips_esp32s31_radio_phy::ChannelRequest, PhyFault> {
+) -> Result<oer_soc_espressif_esp32s31_radio_phy::ChannelRequest, PhyFault> {
     register_state::<_, _>(counter, hardware, state, NoopPhyObserver).await
 }
 
@@ -546,7 +546,7 @@ mod tests {
         let sdm = analog_i2c::sdm::update_enable::UPDATE_ENABLE.address();
         assert_eq!(
             space.answer(sdm, oer_tools_test_journal::RunInstant::from_micros(0)),
-            oer_chips_esp32s31_radio_phy::PHY_I2C_SDM_STABLE_VALUE
+            oer_soc_espressif_esp32s31_radio_phy::PHY_I2C_SDM_STABLE_VALUE
         );
         space.written(
             sdm,
@@ -555,7 +555,7 @@ mod tests {
         );
         assert_eq!(
             space.answer(sdm, oer_tools_test_journal::RunInstant::from_micros(1)),
-            oer_chips_esp32s31_radio_phy::PHY_I2C_SDM_STABLE_VALUE,
+            oer_soc_espressif_esp32s31_radio_phy::PHY_I2C_SDM_STABLE_VALUE,
             "a write does not unsettle the sample"
         );
         // The lock status: its lock bit set, every other bit as written.

@@ -46,11 +46,11 @@ with the rest.
 | `clone-outside-vtable-function` | `main.rs` | program, opt-level s, linked with `--undefined=keep_clone` | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | yes |
 | `clone-outside-vtable-pointer` | `main.rs` | program, opt-level s, linked with `--undefined=keep_clone` | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | yes |
 | `dynamic-frame` | `main.ll` | LLVM IR, entry `dynamic` | none (no debug information) | no |
-| `executor-inlined` | `shared.rs`, `main.rs` | library `oer_chips_family_platform_executor` at debuginfo 2, and the program | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | yes |
-| `executor-marked` | `shared.rs`, `main.rs` | library `oer_chips_family_platform_executor` at debuginfo 2, and the program | `abbrev`, `info`, `line`, `ranges`, `str` | yes |
-| `executor-renamed` | `shared.rs`, `main.rs` | library `oer_chips_family_platform_executor` at debuginfo 2, and the program | `abbrev`, `info`, `line`, `ranges`, `str` | yes |
-| `executor-taken` | `shared.rs`, `main.rs` | library `oer_chips_family_platform_executor` at debuginfo 2, and the program | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | yes |
-| `executor-unmarked` | `shared.rs`, `main.rs` | library `oer_chips_family_platform_executor` at debuginfo 2, and the program | `abbrev`, `info`, `line`, `ranges`, `str` | yes |
+| `executor-inlined` | `shared.rs`, `main.rs` | library `oer_soc_espressif_family_platform_executor` at debuginfo 2, and the program | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | yes |
+| `executor-marked` | `shared.rs`, `main.rs` | library `oer_soc_espressif_family_platform_executor` at debuginfo 2, and the program | `abbrev`, `info`, `line`, `ranges`, `str` | yes |
+| `executor-renamed` | `shared.rs`, `main.rs` | library `oer_soc_espressif_family_platform_executor` at debuginfo 2, and the program | `abbrev`, `info`, `line`, `ranges`, `str` | yes |
+| `executor-taken` | `shared.rs`, `main.rs` | library `oer_soc_espressif_family_platform_executor` at debuginfo 2, and the program | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | yes |
+| `executor-unmarked` | `shared.rs`, `main.rs` | library `oer_soc_espressif_family_platform_executor` at debuginfo 2, and the program | `abbrev`, `info`, `line`, `ranges`, `str` | yes |
 | `hook` | `main.rs` | program, opt-level s | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |
 | `hook-exposed-callee` | `main.rs` | program, opt-level s | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |
 | `limited-library` | `shared.rs`, `main.rs` | library `shared` at debuginfo limited, and the program | `abbrev`, `info`, `line`, `loc`, `ranges`, `str` | no |
