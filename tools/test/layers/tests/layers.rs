@@ -290,20 +290,19 @@ fn every_protocol_part_and_portable_package_above_the_boundary_declares_it_is_sa
     );
 }
 
-/// Whether the type file `text` of a unit's facts is of a part that lies beside
+/// Whether the type file `facts` of a unit is of a part that lies beside
 /// the SoC: its registers are reached by commands, by index, and it says so.
 /// The registers of a block inside a SoC are MMIO, and its file says no space.
-fn is_beside_the_soc(text: &str) -> bool {
-    let facts: toml::Value = toml::from_str(text).expect("a unit's type file");
-    match facts
+fn is_beside_the_soc(facts: &toml::Value) -> bool {
+    let space = facts
         .get("type")
         .and_then(|header| header.get("space"))
-        .and_then(toml::Value::as_str)
-    {
-        Some("byte-registers") => true,
-        Some(space) => panic!("the space `{space}` has no rule"),
-        None => false,
-    }
+        .and_then(toml::Value::as_str);
+    assert!(
+        matches!(space, None | Some("byte-registers")),
+        "the space {space:?} has no rule"
+    );
+    space.is_some()
 }
 
 /// Whether the package at `path` is of a unit whose facts say that it lies
@@ -312,15 +311,13 @@ fn beside_the_soc(root: &Path, path: &str) -> bool {
     let ["ip", vendor, unit, _] = path.split('/').collect::<Vec<_>>()[..] else {
         return false;
     };
-    let facts = root
-        .join("ip")
-        .join(vendor)
-        .join(unit)
-        .join("facts/type.toml");
-    is_beside_the_soc(
-        &std::fs::read_to_string(&facts)
-            .unwrap_or_else(|error| panic!("{}: {error}", facts.display())),
-    )
+    is_beside_the_soc(&read_toml(
+        &root
+            .join("ip")
+            .join(vendor)
+            .join(unit)
+            .join("facts/type.toml"),
+    ))
 }
 
 /// The edges a unit beside the SoC may not have: its packages stand on
@@ -365,8 +362,9 @@ fn a_unit_beside_the_soc_reaches_no_chip() {
 
 #[test]
 fn the_space_of_a_unit_s_type_decides_and_the_edges_to_a_chip_are_refused() {
-    assert!(is_beside_the_soc("[type]\nspace = \"byte-registers\""));
-    assert!(!is_beside_the_soc("[type]\nname = \"TIMG\""));
+    let of = |text: &str| is_beside_the_soc(&toml::from_str(text).expect("a type file"));
+    assert!(of("[type]\nspace = \"byte-registers\""));
+    assert!(!of("[type]\nname = \"TIMG\""));
     let part = "ip/v/part/block";
     let forbidden = beside_the_soc_on_a_chip(|path| path.starts_with("ip/v/part/"));
     let edge = |from: &str, to: &str| {
