@@ -81,22 +81,13 @@ impl Ieee80211Capabilities for Caps {
     };
 }
 
-/// The world's pairwise key, as its engine keeps it: it numbers the
-/// station's protected frames as a port's does.
-#[derive(Debug, Eq, PartialEq)]
-struct Key;
+/// The numbers of the world's pairwise key, as its engine keeps them: they
+/// number the station's protected frames as a port's do.
+type EngineKey = oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpTxPacketNumber;
 
-impl oer_protocols_ieee80211_core_upper_mac::ccmp::SoftwareCcmpKey for Key {}
-
-/// The world's engine key, installed.
-type EngineKey = oer_protocols_ieee80211_core_upper_mac::ccmp::InstalledCcmpTxKey<Key>;
-
-/// The engine key the station's installation makes.
+/// The numbers the station's installation makes.
 fn engine_key() -> EngineKey {
-    oer_protocols_ieee80211_core_upper_mac::ccmp::InstalledCcmpTxKey::install(
-        Key,
-        oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep::ONE,
-    )
+    EngineKey::of_new_key(oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep::ONE)
 }
 
 /// The test's types: its arbiter's and command credits' paths, and no
@@ -734,7 +725,7 @@ trait DataEngine {
 
 /// What the data engine tells the station.
 enum EngineTold {
-    KeyEnded(KeyEnd),
+    KeyEnded(KeyWritten),
     LinkReturned(SequenceNumber),
     Frame(Vec<u8>, RxMeta),
 }
@@ -951,7 +942,7 @@ impl<'id, const G: usize> World<'id, G> {
                         }
                         self.pairwise_spp = Some(spp);
                         self.pairwise = Some(engine_key());
-                        self.installed(now, StaInput::PairwiseKeyEnded(KeyEnd::Installed));
+                        self.installed(now, StaInput::PairwiseKeyEnded(KeyWritten::Installed));
                     }
                     StaAction::InstallGroupKey {
                         key_id,
@@ -1171,7 +1162,7 @@ impl<'id, const G: usize> World<'id, G> {
         if self.pairwise.take().is_some() {
             self.seen.push(Seen::RemoveKey);
             self.pending_installs.clear();
-            let ended = StaInput::PairwiseKeyEnded(KeyEnd::Removed);
+            let ended = StaInput::PairwiseKeyEnded(KeyWritten::Removed);
             if self.switches.has(Switch::HoldPairwiseRemoval) {
                 self.pending_removals.push(ended);
             } else {
@@ -3032,7 +3023,7 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
     installed(|mint| {
         use oer_protocols_ieee80211_contracts_port::{GateNow, PortPools, RadioPort, StartPoll};
         use oer_protocols_ieee80211_core_datapath::plane::{
-            BssData, DataPlane, Intake, Offered, PeerLink,
+            BssData, DataPlane, Intake, NewLink, Offered, PeerLink,
         };
         use oer_protocols_ieee80211_core_datapath::queues::QueueId;
         use oer_protocols_ieee80211_core_datapath::record::Frame;
@@ -3076,45 +3067,54 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                 if let GateNow::Shut(shut) = gate.now() {
                     let _open = shut.open(&mut port, &live);
                 }
-                let mut plane = DataPlane::<ModelCaps, 1>::new(BssData::unknown());
+                let mut plane = DataPlane::<ModelCaps, ModelLink, (), 1>::new(BssData::unknown());
                 let access_point = QueueId::<1>::of_tid(WmmUserPriority::UP0).peer();
                 let aggregates =
                     oer_protocols_ieee80211_contracts_port::RadioPort::ampdu_capabilities(&port);
-                plane.link(
-                    access_point,
-                    PeerLink {
+                let mut send = |world: &mut World<'_>, priority: u8| -> (u8, u16) {
+                    // The world has the link's numbers. The plane is linked
+                    // with them as they are now, and the world's go on past
+                    // the one the plane drew.
+                    let link = world.link.as_mut().expect("the link is up");
+                    let priority = WmmUserPriority::new(priority).unwrap();
+                    let numbers = TxNumbers::new(
+                        SequenceCounter::new(SequenceNumber::ZERO),
+                        Some(
+                            WmmUserPriority::ALL
+                                .map(|tid| SequenceCounter::new(link.numbers.next(tid))),
+                        ),
+                    );
+                    let data = PeerLink {
                         header,
                         retry: None,
                         ht: None,
                         windows: [None; 8],
                         management:
                             oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
-                    },
-                    aggregates,
-                );
-                let mut send = |world: &mut World<'_>, priority: u8| -> (u8, u16) {
-                    // The link's holder numbers the data from the link's
-                    // spaces, as it numbers the station's own frames.
-                    let link = world.link.as_mut().expect("the link is up");
+                    };
+                    let made = NewLink {
+                        data,
+                        port: ModelLink { key: None },
+                        numbers,
+                    };
+                    plane.link(access_point, made, aggregates, ());
                     let mut ethernet = [0xab; 14 + 20];
                     ethernet[..6].copy_from_slice(&BSSID);
                     ethernet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
-                    let priority = WmmUserPriority::new(priority).unwrap();
                     let taken = plane
-                        .intake::<oer_protocols_ieee80211_contracts_port::Station, _, _, _, _>(
+                        .intake::<oer_protocols_ieee80211_contracts_port::Station, _, _, _>(
                             &mut port,
                             |_| true,
-                            &ModelLink { protected: false },
                             Offered {
                                 peer: access_point,
                                 frame: &ethernet,
                                 priority,
                                 now: Instant::from_micros(0),
                             },
-                            &mut link.numbers,
                             world.pairwise.as_mut(),
                         );
                     assert!(matches!(taken, Intake::Taken(_)));
+                    let drawn = link.numbers.take(LinkSpace::Tid(priority));
                     // The MPDU lies in its category's list; withdrawn, the
                     // list is empty for the next.
                     let mpdu = port
@@ -3122,7 +3122,9 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                         .pop()
                         .expect("the port laid the MPDU");
                     let _ = plane.withdraw_unpublished(access_point, &mut port, &mut ());
-                    tid_and_sequence(&mpdu)
+                    let numbered = tid_and_sequence(&mpdu);
+                    assert_eq!(drawn.unwrap().get(), numbered.1);
+                    numbered
                 };
                 assert_eq!(send(&mut world, 7), (7, 0));
                 assert_eq!(send(&mut world, 0), (0, 0));
@@ -3410,7 +3412,7 @@ fn a_link_that_ends_before_its_key_was_written_leaves_once_the_key_is_gone() {
         assert!(world.link.is_none());
         // An end of the installation that was told before the link's says
         // nothing.
-        world.input(at(35), StaInput::PairwiseKeyEnded(KeyEnd::Installed));
+        world.input(at(35), StaInput::PairwiseKeyEnded(KeyWritten::Installed));
         world.run(at(35));
         assert!(current_epoch(&world.station.state, world.station.epoch).is_none());
         assert!(matches!(world.station.state, State::Leave(_)));
@@ -3865,7 +3867,7 @@ fn handshake_deadline_covers_every_message_key_and_tx_wait() {
                 world.pairwise = Some(engine_key());
                 world
                     .pending_installs
-                    .push(StaInput::PairwiseKeyEnded(KeyEnd::Installed));
+                    .push(StaInput::PairwiseKeyEnded(KeyWritten::Installed));
             }
             if point >= 6 {
                 let pairwise = world.pending_installs.pop().unwrap();
@@ -4871,7 +4873,7 @@ fn the_pairwise_installation_names_the_associations_spp() {
             let installed = world.pending_installs.pop().unwrap();
             assert!(matches!(
                 installed,
-                StaInput::PairwiseKeyEnded(KeyEnd::Installed)
+                StaInput::PairwiseKeyEnded(KeyWritten::Installed)
             ));
             assert_eq!(world.pairwise_spp, Some(expected));
             world.switches.off(Switch::HoldKeyInstalls);

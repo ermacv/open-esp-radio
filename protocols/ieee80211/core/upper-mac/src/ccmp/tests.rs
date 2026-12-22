@@ -109,12 +109,12 @@ fn replay_admission_borrows_one_owner_and_cancel_does_not_advance_it() {
 
 #[test]
 fn transmit_packet_numbers_advance_by_their_step_from_a_new_key() {
-    let mut ordinary = CcmpTxPacketNumber::new(CcmpPacketNumberStep::ONE);
+    let mut ordinary = CcmpTxPacketNumber::of_new_key(CcmpPacketNumberStep::ONE);
     assert_eq!(ordinary.last(), CcmpPacketNumber::ZERO);
     assert_eq!(ordinary.allocate(), Ok(CcmpPacketNumber::new(1).unwrap()));
     assert_eq!(ordinary.allocate(), Ok(CcmpPacketNumber::new(2).unwrap()));
 
-    let mut stepped = CcmpTxPacketNumber::new(CcmpPacketNumberStep::new(3).unwrap());
+    let mut stepped = CcmpTxPacketNumber::of_new_key(CcmpPacketNumberStep::new(3).unwrap());
     assert_eq!(stepped.allocate(), Ok(CcmpPacketNumber::new(3).unwrap()));
     assert_eq!(stepped.allocate(), Ok(CcmpPacketNumber::new(6).unwrap()));
     assert_eq!(stepped.last(), CcmpPacketNumber::new(6).unwrap());

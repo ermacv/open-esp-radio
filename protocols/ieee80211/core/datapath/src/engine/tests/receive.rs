@@ -119,7 +119,7 @@ pub(super) fn link_protected<'id, const POOL: usize, const P: usize, const W: us
 ) {
     let mut data = station_flowing(&mut *engine);
     let mut link = station_link(2, HOUR);
-    link.data.peer.header = DataHeaderTemplate::to_access_point(
+    link.link.data.header = DataHeaderTemplate::to_access_point(
         OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
         Bssid::new(IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap()).unwrap(),
         PeerQos::Qos,
@@ -453,7 +453,7 @@ fn a_held_clients_unit_leaves_at_the_head_and_the_others_go_in_order() {
     });
 }
 
-fn refusals_ap<const PEERS: usize, const POOL: usize>(
+pub(super) fn refusals_ap<const PEERS: usize, const POOL: usize>(
     engine: &mut ApEngine<'_, PEERS, POOL>,
 ) -> RxRefusals {
     ap_flowing(engine).refusals()
@@ -745,7 +745,7 @@ fn bar(starting: u16) -> Vec<u8> {
 }
 
 /// The tags of the data the network got, in order.
-fn tags<L: Queues>(around: &Around<'_, L>) -> Vec<u8> {
+pub(super) fn tags<L: Queues>(around: &Around<'_, L>) -> Vec<u8> {
     around
         .net
         .received
@@ -1082,7 +1082,7 @@ fn a_stop_ends_the_agreements_and_their_places_rest_free() {
         let DataPlace::Rested(data) = engine.data() else {
             panic!("the data is stopped");
         };
-        let _ = data.flows();
+        let _ = data.flows(station_address());
         assert!(matches!(engine.data(), DataPlace::Flowing(_)));
     });
 }
@@ -1347,7 +1347,7 @@ fn protecting<'e, 'id>(
         panic!("the peer is free");
     };
     let mut link = station_link(2, HOUR);
-    link.data.peer.management = oer_protocols_ieee80211_wire::frame::FrameProtection::Protected;
+    link.link.data.management = oer_protocols_ieee80211_wire::frame::FrameProtection::Protected;
     let _ = free.link(link, Carrying::Carrying, &mut around.turn());
     (engine, around)
 }
@@ -1928,7 +1928,10 @@ fn a_keys_removal_gives_back_what_the_reorder_retains() {
         let _ = engine.received(&mut around.turn());
         assert_eq!(engine.rx_held(), (0, 1));
         let _ = remove_key(&mut *engine, &mut around);
-        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        assert_eq!(
+            around.told.keys,
+            [KeyWritten::Installed, KeyWritten::Removed]
+        );
         assert_eq!(
             around.told.held_at_key,
             [0, 0],
@@ -1976,7 +1979,10 @@ fn what_a_removed_keys_round_leaves_is_answered() {
                 around.port.set_air(BEST_EFFORT, Air::Ack);
                 rest = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
             }
-            assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+            assert_eq!(
+                around.told.keys,
+                [KeyWritten::Installed, KeyWritten::Removed]
+            );
             assert_eq!(rest, waits);
         });
     }
@@ -2177,7 +2183,7 @@ fn a_removal_ends_under_a_ring_that_does_not_empty() {
                 around.port.set_traffic(&foreign, TRAFFIC);
                 if pairwise {
                     let _ = remove_key(&mut *engine, &mut around);
-                    assert_eq!(around.told.keys.last(), Some(&KeyEnd::Removed));
+                    assert_eq!(around.told.keys.last(), Some(&KeyWritten::Removed));
                 } else {
                     group_key(engine, &mut around, 1, GroupAsk::Remove);
                 }
@@ -2230,7 +2236,10 @@ fn a_link_made_anew_takes_nothing_under_the_last_links_keys() {
             };
             let _ = peer.unlink(&mut around.turn());
         }
-        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        assert_eq!(
+            around.told.keys,
+            [KeyWritten::Installed, KeyWritten::Removed]
+        );
         link_protected(engine, &mut around);
         around
             .port
@@ -2270,7 +2279,10 @@ fn a_key_that_waits_for_the_air_is_heard_no_more_on_the_next_link() {
         assert_eq!(refusals(&mut *engine).no_key, 1);
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        assert_eq!(
+            around.told.keys,
+            [KeyWritten::Installed, KeyWritten::Removed]
+        );
         let _ = install_key(&mut *engine, &mut around, 2);
         around
             .port
@@ -3100,7 +3112,7 @@ fn a_station_is_told_of_no_client() {
 // The receive agreements of an access point's clients (tasks/725, point 4).
 
 /// `frame` of the tests' station, from `client` to the access point.
-fn from_client(client: [u8; 6], mut frame: Vec<u8>) -> Vec<u8> {
+pub(super) fn from_client(client: [u8; 6], mut frame: Vec<u8>) -> Vec<u8> {
     if frame[0] == 0x88 {
         // To DS: Address 3 is the destination.
         frame[1] = 0x01;
@@ -3113,7 +3125,7 @@ fn from_client(client: [u8; 6], mut frame: Vec<u8>) -> Vec<u8> {
 
 /// `client`'s request for TID 0 from 100, idle for `timeout` time units at
 /// most (none: 0).
-fn asks(client: [u8; 6], timeout: u16) -> Vec<u8> {
+pub(super) fn asks(client: [u8; 6], timeout: u16) -> Vec<u8> {
     let mut frame = from_client(client, addba(100));
     // Category, action, dialog and the parameter set before it.
     frame[29..31].copy_from_slice(&timeout.to_le_bytes());
@@ -3122,7 +3134,7 @@ fn asks(client: [u8; 6], timeout: u16) -> Vec<u8> {
 
 /// What `peer` is owed, each sent: the Block Ack action and its status or
 /// reason.
-fn owed(engine: &mut ApEngine<'_, 2, 8>, peer: u8) -> Vec<(u8, u16)> {
+pub(super) fn owed(engine: &mut ApEngine<'_, 2, 8>, peer: u8) -> Vec<(u8, u16)> {
     let mut data = ap_flowing(engine);
     let PeerPlace::Linked(mut linked) = data.peer(Peer::new(peer).unwrap()) else {
         panic!("client {peer} is linked");
@@ -3356,7 +3368,7 @@ fn unlink<'id>(engine: &mut ApEngine<'id, 2, 8>, around: &mut Around<'id, Access
 fn relink<'id>(
     engine: &mut ApEngine<'id, 2, 8>,
     around: &mut Around<'id, AccessPointModel<2>>,
-    link: ClientLink<oer_protocols_ieee80211_testing_model::ModelLink>,
+    link: NewLink<oer_protocols_ieee80211_testing_model::ModelLink>,
 ) {
     let mut flowing = ap_flowing(engine);
     let PeerPlace::Free(free) = flowing.peer(Peer::new(0).unwrap()) else {

@@ -51,11 +51,11 @@ pub struct KeyPlace<'id, I, L = (), W = ()> {
 }
 
 /// What the holder keeps in a pairwise key's place, by its state, lent.
-pub enum KeyNow<'p, L, W> {
+pub enum KeyNow<W, L> {
     /// Empty.
-    Empty(&'p mut W),
+    Empty(W),
     /// A key is installed.
-    Installed(&'p mut L),
+    Installed(L),
 }
 
 /// A pairwise key to install: the peer's, with the association's SPP A-MSDU
@@ -104,8 +104,16 @@ impl<'id, I, L, W> KeyPlace<'id, I, L, W> {
         }
     }
 
-    /// What the holder keeps in the place now, lent.
-    pub const fn now(&mut self) -> KeyNow<'_, L, W> {
+    /// What the holder keeps in the place now, lent to read.
+    pub const fn seen(&self) -> KeyNow<&W, &L> {
+        match &self.state {
+            KeyState::Empty(_, kept) => KeyNow::Empty(kept),
+            KeyState::Installed(_, live) => KeyNow::Installed(live),
+        }
+    }
+
+    /// The same, lent to change.
+    pub const fn now(&mut self) -> KeyNow<&mut W, &mut L> {
         match &mut self.state {
             KeyState::Empty(_, kept) => KeyNow::Empty(kept),
             KeyState::Installed(_, live) => KeyNow::Installed(live),

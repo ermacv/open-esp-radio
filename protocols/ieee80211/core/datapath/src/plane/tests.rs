@@ -15,17 +15,15 @@ use oer_protocols_ieee80211_contracts_port::{
     AmpduLengthTable, AmpduRate, GateNow, PhyFormat, PhyRate, PortRate, Protection, RadioPort,
     RetryPlan, RetryStage, RxMeta, TransmitGate,
 };
-use oer_protocols_ieee80211_core_upper_mac::ccmp::{
-    CcmpPacketNumberStep, InstalledCcmpTxKey, SoftwareCcmpKey,
-};
+use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpPacketNumberStep, CcmpTxPacketNumber};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
 use oer_protocols_ieee80211_core_upper_mac::rate_selection::{FrameRates, RateSelection};
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_testing_model::{
     Air, MODEL_MAX_MPDU, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps, ModelLink, Went,
 };
-use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpHeader, CcmpKeyId};
+use oer_protocols_ieee80211_wire::ccmp::{CCMP_PACKET_NUMBER_MAX, CcmpPacketNumber};
 use oer_protocols_ieee80211_wire::data::{IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN};
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::{
@@ -106,11 +104,6 @@ const EIGHT: AmpduCapabilities = AmpduCapabilities {
     max_length: &AmpduLengthTable::uniform(65_535),
 };
 
-/// Key material of a test key, which software alone owns.
-struct TestKey;
-
-impl SoftwareCcmpKey for TestKey {}
-
 /// The Ethernet frame of MSDU `tag`: its header, then `payload` octets.
 fn ethernet(tag: u8, payload: usize) -> Vec<u8> {
     let mut frame = Vec::new();
@@ -177,6 +170,18 @@ struct Outcome {
 /// The length of an Ethernet header: destination, source and EtherType.
 const ETHERNET_HEADER_LEN: usize = 14;
 
+/// The link `data` over the model, each of its sequence spaces from `first`.
+fn linking(data: PeerLink, first: u16) -> NewLink<ModelLink> {
+    let counter = SequenceCounter::new(SequenceNumber::new(first).unwrap());
+    NewLink {
+        port: ModelLink {
+            key: (data.header.protection() == LinkProtection::Ccmp).then_some(0),
+        },
+        numbers: TxNumbers::new(counter, Some([counter; 8])),
+        data,
+    }
+}
+
 /// The station's one peer.
 const ACCESS_POINT_PEER: Peer<1> = QueueId::<1>::of_tid(BE).peer();
 
@@ -209,7 +214,7 @@ fn open_view<'g, 'id>(gate: &'g mut TransmitGate<'id>) -> OpenGate<'g, 'id> {
 struct World<'id> {
     port: StationPort<'id>,
     gate: TransmitGate<'id>,
-    plane: DataPlane<ModelCaps, 1>,
+    plane: DataPlane<ModelCaps, ModelLink, (), 1>,
     single: PortRate<'id, ModelCaps>,
     /// The rate it answers for an aggregate; none while the selection
     /// sends none.
@@ -218,10 +223,8 @@ struct World<'id> {
     /// [`Self::single`] unless a test sets another; none while the
     /// selection has no plan.
     plan: Option<RetryPlan<PortRate<'id, ModelCaps>>>,
-    /// The link's QoS sequence spaces, which each intake draws from.
-    sequences: [SequenceCounter; 8],
     /// The station's pairwise key and its packet numbers.
-    key: Option<InstalledCcmpTxKey<TestKey>>,
+    key: Option<CcmpTxPacketNumber>,
     /// The numbers that left the port's book and were not read yet.
     left: Vec<u16>,
     /// The cost of each attempt that settled, in order.
@@ -240,7 +243,7 @@ impl<'id> World<'id> {
     fn at(model: Installed<'id>, link: DataLink<ModelCaps>, rate: PhyRate) -> Self {
         let Installed { port, gate } = model;
         let mut plane = DataPlane::new(link.bss);
-        plane.link(ACCESS_POINT_PEER, link.peer, EIGHT);
+        plane.link(ACCESS_POINT_PEER, linking(link.peer, 0), EIGHT, ());
         let single = port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)).unwrap();
         let aggregate = port.ampdu_rate(port.rate(rate).unwrap()).unwrap();
         Self {
@@ -250,7 +253,6 @@ impl<'id> World<'id> {
             single,
             aggregate: Some(aggregate),
             plan: Some(once(single)),
-            sequences: [SequenceCounter::new(SequenceNumber::ZERO); 8],
             key: None,
             left: Vec::new(),
             costs: Vec::new(),
@@ -264,9 +266,15 @@ impl<'id> World<'id> {
     }
 
     fn agree(&mut self, tid: WmmUserPriority, size: u16) {
-        let head = tid.select(&self.sequences).peek();
+        let head = self.next(tid);
         self.plane
             .agreement(QueueId::of_tid(tid), Some(TxWindow::new(head, size)));
+    }
+
+    /// The number `tid`'s next MPDU takes.
+    fn next(&self, tid: WmmUserPriority) -> SequenceNumber {
+        let linked = self.plane.linked(ACCESS_POINT_PEER).unwrap();
+        linked.numbers.next(tid)
     }
 
     /// The numbers the port's book holds, every category's, oldest first.
@@ -287,32 +295,17 @@ impl<'id> World<'id> {
     /// numbers and key.
     fn offer(&mut self, frame: &[u8], priority: WmmUserPriority) -> Intake {
         let now = self.now();
-        let mut numbers = TxNumbers::new(
-            SequenceCounter::new(SequenceNumber::ZERO),
-            Some(self.sequences),
-        );
-        let link = ModelLink {
-            protected: self
-                .plane
-                .link_of(ACCESS_POINT_PEER)
-                .is_some_and(|link| link.header.protection() == LinkProtection::Ccmp),
-        };
-        let intake = self.plane.intake::<Station, _, _, _, _>(
+        self.plane.intake::<Station, _, _, _>(
             &mut self.port,
             |_| true,
-            &link,
             Offered {
                 peer: ACCESS_POINT_PEER,
                 frame,
                 priority,
                 now,
             },
-            &mut numbers,
             self.key.as_mut(),
-        );
-        let (_, sequences) = numbers.into_parts();
-        self.sequences = sequences.unwrap();
-        intake
+        )
     }
 
     fn taken(&mut self, tag: u8, tid: WmmUserPriority) {
@@ -456,7 +449,7 @@ cases! {
     a_category_is_laid_while_fewer_wait_than_its_publication_takes_and_its_chain_is_on_the_air => laid_beside_the_air,
     a_frame_of_another_tid_goes_in_its_own_publication => other_tid,
     a_protected_link_numbers_each_frame_and_refuses_without_key_or_link => key_and_link,
-    a_stop_withdraws_what_waits_and_the_link_keeps_its_numbers => round_trip,
+    a_stop_withdraws_what_waits_and_the_next_link_has_its_own_numbers => round_trip,
     the_stations_own_frames_share_the_sequence_spaces => shared_spaces,
     numbers_of_the_other_qos_kind_are_refused => numbering,
     a_key_whose_numbers_are_spent_refuses_the_msdu_and_lays_nothing => spent_key,
@@ -1016,7 +1009,7 @@ fn laid_beside_the_air(model: Installed<'_>) {
         world.taken(tag, BE);
     }
     assert_eq!(world.take(16, BE), Intake::Wait(Waits::Queue));
-    assert_eq!(world.sequences[0].peek().get(), 16);
+    assert_eq!(world.next(BE).get(), 16);
     world.block_ack(FrameSet::prefix(ChainLength::constant::<8>()));
     world.settle();
     // The frames laid beside the air go as the next chain at once.
@@ -1221,7 +1214,7 @@ fn past_window(model: Installed<'_>) {
     // Sequence number 4 lies past the window [2, 4): it waits, its number
     // not drawn.
     assert_eq!(world.take(4, BE), Intake::Wait(Waits::Window));
-    assert_eq!(world.sequences[0].peek().get(), 4);
+    assert_eq!(world.next(BE).get(), 4);
     let (_, frames) = world.publish();
     assert_eq!(sequence(&frames[0]), 2);
 }
@@ -1254,10 +1247,7 @@ fn other_tid(model: Installed<'_>) {
 fn key_and_link(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Ccmp));
     assert_eq!(world.take(0, BE), Intake::Refused(IntakeRefusal::NoKey));
-    world.key = Some(InstalledCcmpTxKey::install(
-        TestKey,
-        CcmpPacketNumberStep::ONE,
-    ));
+    world.key = Some(CcmpTxPacketNumber::of_new_key(CcmpPacketNumberStep::ONE));
     world.taken(1, BE);
     let (went, frames) = world.publish();
     assert_eq!(went, Went::Single);
@@ -1276,16 +1266,13 @@ fn key_and_link(model: Installed<'_>) {
         Intake::Refused(IntakeRefusal::TooLong)
     );
     world.taken(3, BE);
+    assert_eq!(world.next(BE).get(), 2, "past every frame taken");
     world
         .plane
         .stop(ACCESS_POINT_PEER, &mut world.port, &mut ());
-    // The numbers stay the station's, advanced past every frame taken.
+    // The key's numbers are its place's, not the link's.
     let key = world.key.as_ref().unwrap();
-    assert_eq!(
-        key.packet_numbers().last(),
-        CcmpPacketNumber::new(2).unwrap()
-    );
-    assert_eq!(world.sequences[0].peek().get(), 2);
+    assert_eq!(key.last(), CcmpPacketNumber::new(2).unwrap());
     assert_eq!(world.take(4, BE), Intake::Refused(IntakeRefusal::NoLink));
 }
 
@@ -1304,13 +1291,14 @@ fn round_trip(model: Installed<'_>) {
         .stop(ACCESS_POINT_PEER, &mut world.port, &mut told);
     assert!(world.listed().is_empty());
     assert_eq!(told.lost, [DataLoss::LeftBehind; 3]);
-    assert_eq!(world.sequences[0].peek().get(), 3);
-    assert_eq!(world.sequences[5].peek().get(), 0);
-    world.plane.link(ACCESS_POINT_PEER, link, EIGHT);
+    // The next link has numbers of its own.
+    world
+        .plane
+        .link(ACCESS_POINT_PEER, linking(link, 7), EIGHT, ());
     world.taken(3, BE);
     let (went, frames) = world.publish();
     assert_eq!(went, Went::Single);
-    assert_eq!(sequence(&frames[0]), 3);
+    assert_eq!(sequence(&frames[0]), 7);
 }
 
 fn single(model: Installed<'_>) {
@@ -1407,7 +1395,8 @@ fn shared_spaces(model: Installed<'_>) {
     // The station sends a frame of its own in TID 0's space between two
     // MSDUs: the next MPDU follows it, and both MSDUs, inside the window,
     // go in one aggregate.
-    assert_eq!(world.sequences[0].take().get(), 1);
+    let own = world.plane.number(ACCESS_POINT_PEER, LinkSpace::Tid(BE));
+    assert_eq!(own.unwrap().get(), 1);
     world.taken(1, BE);
     let (went, frames) = world.publish();
     assert_eq!(went, Went::Aggregate);
@@ -1417,37 +1406,15 @@ fn shared_spaces(model: Installed<'_>) {
     );
 }
 
-/// A key whose packet numbers are spent.
-struct Spent;
-
-impl TxKey for Spent {
-    fn draw(&mut self) -> Result<CcmpPacketNumber, crate::numbers::PacketNumbersSpent> {
-        Err(crate::numbers::PacketNumbersSpent)
-    }
-}
-
 fn spent_key(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Ccmp));
-    let now = world.now();
-    let frame = ethernet(7, PAYLOAD);
-    let intake = world.plane.intake::<Station, _, _, _, _>(
-        &mut world.port,
-        |_| true,
-        &ModelLink { protected: true },
-        Offered {
-            peer: ACCESS_POINT_PEER,
-            frame: &frame,
-            priority: BE,
-            now,
-        },
-        &mut TxNumbers::new(
-            SequenceCounter::new(SequenceNumber::ZERO),
-            Some(world.sequences),
-        ),
-        Some(&mut Spent),
-    );
+    let last = CcmpPacketNumber::new(CCMP_PACKET_NUMBER_MAX).unwrap();
+    world.key = Some(CcmpTxPacketNumber::continuing_after(
+        CcmpPacketNumberStep::ONE,
+        last,
+    ));
     assert_eq!(
-        intake,
+        world.take(7, BE),
         Intake::Refused(IntakeRefusal::PacketNumberExhausted)
     );
     assert!(world.listed().is_empty(), "nothing was laid");
@@ -1455,24 +1422,11 @@ fn spent_key(model: Installed<'_>) {
 
 fn numbering(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
-    let mut numbers = TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), None);
-    let now = world.now();
-    let frame = ethernet(0, PAYLOAD);
-    let intake = world.plane.intake::<Station, _, _, _, _>(
-        &mut world.port,
-        |_| true,
-        &ModelLink { protected: false },
-        Offered {
-            peer: ACCESS_POINT_PEER,
-            frame: &frame,
-            priority: BE,
-            now,
-        },
-        &mut numbers,
-        None::<&mut InstalledCcmpTxKey<TestKey>>,
-    );
-    assert_eq!(intake, Intake::Refused(IntakeRefusal::Numbering));
-    assert_eq!(numbers.next(BE).get(), 0);
+    let mut single = linking(link(LinkProtection::Open).peer, 0);
+    single.numbers = TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), None);
+    world.plane.link(ACCESS_POINT_PEER, single, EIGHT, ());
+    assert_eq!(world.take(0, BE), Intake::Refused(IntakeRefusal::Numbering));
+    assert_eq!(world.next(BE).get(), 0);
 }
 
 fn withdraw_unpublished(model: Installed<'_>) {
@@ -1810,7 +1764,9 @@ fn ended_link_head(model: Installed<'_>) {
     world
         .plane
         .stop(ACCESS_POINT_PEER, &mut world.port, &mut ());
-    world.plane.link(ACCESS_POINT_PEER, data, EIGHT);
+    world
+        .plane
+        .link(ACCESS_POINT_PEER, linking(data, 1), EIGHT, ());
     world.answer(Air::Ack);
     let settled = world.settle();
     assert!(

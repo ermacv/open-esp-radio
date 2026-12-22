@@ -380,7 +380,13 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
             };
             let open = link(LinkProtection::Open);
             let mut plane = DataPlane::new(open.bss);
-            plane.link(ACCESS_POINT_PEER, open.peer, EIGHT);
+            let NewLink { data, numbers, .. } = linking(open.peer, 0);
+            let made = NewLink {
+                data,
+                port: (),
+                numbers,
+            };
+            plane.link(ACCESS_POINT_PEER, made, EIGHT, ());
             plane.agreement(
                 QueueId::of_tid(BE),
                 Some(TxWindow::new(SequenceNumber::ZERO, 8)),
@@ -389,26 +395,20 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
             // admitted at 1 µs, the second 40 TU later; the chain starts 60 TU
             // after the first, its retry 90 TU after it.
             let tu = |units: u64| Instant::from_micros(1 + units * 1024);
-            let mut sequences = [SequenceCounter::new(SequenceNumber::ZERO); 8];
             for tag in 1..=2 {
                 let now = tu(if tag == 1 { 0 } else { 40 });
-                let mut numbers =
-                    TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), Some(sequences));
-                let intake = plane.intake::<Station, _, _, _, _>(
+                let intake = plane.intake::<Station, _, _, _>(
                     &mut tx,
                     |_| true,
-                    &(),
                     Offered {
                         peer: ACCESS_POINT_PEER,
                         frame: &ethernet(tag, PAYLOAD),
                         priority: BE,
                         now,
                     },
-                    &mut numbers,
-                    None::<&mut InstalledCcmpTxKey<TestKey>>,
+                    None,
                 );
                 assert_eq!(intake, Intake::Taken(BE));
-                sequences = numbers.into_parts().1.unwrap();
             }
             assert_eq!(
                 tx.queue(QueueId::of_tid(BE)).laid.get(),
@@ -538,31 +538,31 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
             };
             let open = link(LinkProtection::Open);
             let mut plane = DataPlane::new(open.bss);
-            plane.link(ACCESS_POINT_PEER, open.peer, EIGHT);
+            let NewLink { data, numbers, .. } = linking(open.peer, 0);
+            let made = NewLink {
+                data,
+                port: (),
+                numbers,
+            };
+            plane.link(ACCESS_POINT_PEER, made, EIGHT, ());
             plane.agreement(
                 QueueId::of_tid(BE),
                 Some(TxWindow::new(SequenceNumber::ZERO, 8)),
             );
             let now = Instant::from_micros(1);
-            let mut sequences = [SequenceCounter::new(SequenceNumber::ZERO); 8];
-            let mut lay = |plane: &mut DataPlane<ModelCaps, 1>, tx: &mut _, tag: u8| {
-                let mut numbers =
-                    TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), Some(sequences));
-                let intake = plane.intake::<Station, _, _, _, _>(
+            let lay = |plane: &mut DataPlane<ModelCaps, (), (), 1>, tx: &mut _, tag: u8| {
+                let intake = plane.intake::<Station, _, _, _>(
                     tx,
                     |_| true,
-                    &(),
                     Offered {
                         peer: ACCESS_POINT_PEER,
                         frame: &ethernet(tag, PAYLOAD),
                         priority: BE,
                         now,
                     },
-                    &mut numbers,
-                    None::<&mut InstalledCcmpTxKey<TestKey>>,
+                    None,
                 );
                 assert_eq!(intake, Intake::Taken(BE));
-                sequences = numbers.into_parts().1.unwrap();
             };
             for tag in 1..=3 {
                 lay(&mut plane, &mut tx, tag);

@@ -25,6 +25,7 @@ oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../../s
 oer-protocols-ieee80211-testing-model = { path = "../../testing/model" }
 oer-protocols-radio-port = { path = "../../../radio/port" }
 oer-protocols-radio-regulatory = { path = "../../../radio/regulatory", features = ["test-support"] }
+oer-protocols-ieee80211-core-upper-mac = { path = "../upper-mac", features = ["test-support"] }
 oer-protocols-ieee80211-wire = { path = "../../wire", features = ["test-support"] }
 
 [lints]

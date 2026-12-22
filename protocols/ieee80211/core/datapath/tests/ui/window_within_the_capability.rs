@@ -1,15 +1,15 @@
 #![no_std]
+use oer_protocols_ieee80211_contracts_port::Station;
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
-use oer_protocols_ieee80211_core_datapath::engine::{Aggregating, Engine, EngineAgreements};
+use oer_protocols_ieee80211_core_datapath::engine::{Engine, EngineAgreements};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::RxBlockAckStorage;
 use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, MODEL_GROUPS, ModelCaps, ModelPort, StationModel};
 
-pub type Station<const WINDOW: usize> = Engine<
+pub type StationEngine<const WINDOW: usize> = Engine<
     'static,
     ModelPort<'static, StationModel, MODEL_PLACES, Frame, QueueId<1>>,
-    Aggregating,
-    (),
+    Station,
     1,
     8,
     MODEL_GROUPS,

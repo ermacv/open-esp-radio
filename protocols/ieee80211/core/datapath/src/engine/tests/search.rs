@@ -205,7 +205,15 @@ impl<'w, 'id> World<'w, 'id> {
             right,
         } = run;
         Self {
-            engine: StationEngine::place(slot, BUDGET, POLICY, rights, gate, &mut []),
+            engine: StationEngine::place(
+                slot,
+                BUDGET,
+                POLICY,
+                BssData::unknown(),
+                rights,
+                gate,
+                &mut [],
+            ),
             around: Around::new(port, live, Net::new()),
             running: Some(running),
             right,
@@ -436,8 +444,8 @@ impl<'w, 'id> World<'w, 'id> {
         for end in &self.around.told.keys[self.keys_told..] {
             self.keying = Awaited::No;
             self.key = match end {
-                KeyEnd::Installed => KeyTold::Installed,
-                KeyEnd::Removed => KeyTold::Empty,
+                KeyWritten::Installed => KeyTold::Installed,
+                KeyWritten::Removed => KeyTold::Empty,
             };
         }
         self.keys_told = self.around.told.keys.len();
@@ -672,7 +680,7 @@ impl<'w, 'id> World<'w, 'id> {
                     return None;
                 };
                 self.stop = Stop::NotAsked;
-                let _ = data.flows();
+                let _ = data.flows(station_address());
                 None
             }
             Ask::Link => {

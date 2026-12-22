@@ -73,16 +73,17 @@ use oer_protocols_ieee80211_wire::data::{DataInterfaceRole, decapsulate_data_fra
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
-use super::{Agreements, Carrying, ClientEvent, Network, Peer, Told};
+use super::senders::{Checks, KeyName, RxPeer, Sender, Senders};
+use super::{Agreements, Carrying, Network, Peer, Told};
 use oer_protocols_ieee802_wire::IndividualAddress;
 
 mod pressure;
 use oer_protocols_ieee80211_contracts_port::Ieee80211Capabilities;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
-    Age, Arrival, Carried, RxAgreements, RxArrival, RxDisposition, RxLane, RxOffer, RxReplyOwed,
+    Age, Arrival, Carried, RxArrival, RxDisposition, RxLane, RxOffer, RxReplyOwed,
 };
-use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpReplayLane, CcmpRxReplayState};
-use oer_protocols_ieee80211_core_upper_mac::duplicate::{RetrySubfield, RxDuplicateFilter};
+use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayLane;
+use oer_protocols_ieee80211_core_upper_mac::duplicate::RetrySubfield;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::{
     Fragment, Fragments, Joined, Lane, MoreFragments, WholeMsdu,
 };
@@ -243,43 +244,6 @@ impl RxRefusals {
     }
 }
 
-/// Who a received frame is from, as the form's links know it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct RxPeer<const PEERS: usize> {
-    /// The peer.
-    pub(super) peer: Peer<PEERS>,
-    /// The address its frames come from.
-    pub(super) address: IndividualAddress,
-    /// The interface's own address.
-    pub(super) own: Eui48,
-    /// Whether its data is protected.
-    pub(super) protection: LinkProtection,
-    /// Whether its individually addressed robust management frames are.
-    pub(super) management: FrameProtection,
-    /// Whether its data goes, or the controller holds the link.
-    pub(super) carrying: Carrying,
-    /// Whether its receive agreements are admitted: a QoS link's are.
-    pub(super) agreements: RxAgreements,
-}
-
-/// What a link remembers of its peer's frames, for the checks of the next.
-pub(super) struct Checks<'a> {
-    /// The receive frontiers of the key a protected frame names; none when
-    /// no such key is installed.
-    pub(super) key: Option<&'a mut CcmpRxReplayState>,
-    /// The last frame accepted in each sequence space.
-    pub(super) accepted: &'a mut RxDuplicateFilter,
-}
-
-/// The key a protected frame's address and CCMP header name.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum KeyName {
-    /// The peer's pairwise key.
-    Pairwise,
-    /// The group key of this ID.
-    Group(GroupKeyId),
-}
-
 /// What a round did, for the section that opened it.
 pub struct Rounded {
     /// What comes after it.
@@ -299,26 +263,6 @@ pub enum Ring {
     Holds,
 }
 
-/// The linked peers a round's frames are from, as the form's links know
-/// them.
-pub(super) trait Senders<const PEERS: usize> {
-    /// Who sent a frame from `transmitter` to `receiver`, this interface or
-    /// a group of it; `None` for a frame of no link of ours.
-    fn of(&self, receiver: Eui48, transmitter: Eui48) -> Option<RxPeer<PEERS>>;
-
-    /// What a frame says of a client, beside its own way: a station hears
-    /// none.
-    fn heard<M>(&mut self, view: &Received<'_, M>, now: Instant) -> Option<ClientEvent<PEERS>>;
-
-    /// Whether the link of the peer at `transmitter` carries; `None` for one
-    /// of no link of ours.
-    fn carrying(&self, transmitter: Eui48) -> Option<Carrying>;
-
-    /// What `peer`'s link remembers, for a frame `under` a key; `None` for a
-    /// peer that is not linked.
-    fn checks(&mut self, peer: Peer<PEERS>, under: Option<KeyName>) -> Option<Checks<'_>>;
-}
-
 /// Whether the data flows or stops, as a round reads it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Flow {
@@ -333,18 +277,19 @@ pub enum Flow {
 pub(super) struct Links<
     'a,
     'id,
-    S,
+    L,
     I: InterfaceRole,
     K: Ieee80211Capabilities,
     const PEERS: usize,
+    const GROUPS: usize,
     const BANKS: usize,
     const WINDOW: usize,
 > {
     pub(super) flow: Flow,
     /// A Block Ack Action of a peer the controller verified, for the
     /// agreements.
-    pub(super) verified: Option<(RxPeer<PEERS>, BlockAckAction)>,
-    pub(super) senders: S,
+    pub(super) verified: Option<(Peer<PEERS>, BlockAckAction)>,
+    pub(super) senders: Senders<'a, 'id, K, L, I, PEERS, GROUPS>,
     pub(super) agreements: &'a mut Agreements<'id, I, K, PEERS, BANKS, WINDOW>,
 }
 
@@ -430,10 +375,11 @@ impl<'id> Receive<'id> {
         P,
         N,
         C,
-        S,
+        L,
         I,
         K,
         const PEERS: usize,
+        const GROUPS: usize,
         const BANKS: usize,
         const WINDOW: usize,
     >(
@@ -442,13 +388,12 @@ impl<'id> Receive<'id> {
         network: &mut N,
         told: &mut C,
         now: Instant,
-        links: Links<'_, 'id, S, I, K, PEERS, BANKS, WINDOW>,
+        links: Links<'_, 'id, L, I, K, PEERS, GROUPS, BANKS, WINDOW>,
     ) -> Rounded
     where
         P: DataPlanePort<'id, Caps = K>,
         N: Network<M, P::Lent>,
         C: Told<'id>,
-        S: Senders<PEERS>,
         I: InterfaceRole,
         K: Ieee80211Capabilities,
     {
@@ -465,7 +410,9 @@ impl<'id> Receive<'id> {
             Flow::Flowing => {
                 let owed = |peer| told.reply_owed(Peer::of_index(peer));
                 agreements.tick(round.link(), now, owed, &mut ());
-                if let Some((from, action)) = verified {
+                if let Some((peer, action)) = verified
+                    && let Some(from) = senders.peer(peer)
+                {
                     offer(&mut round, agreements, &from, action, told, now);
                 }
             }
@@ -487,7 +434,10 @@ impl<'id> Receive<'id> {
                 Waiter::Msdu(_) => Need::Copies(1),
             };
             let link = match head {
-                Waiter::Unit(unit) => link(&round, unit, &senders),
+                Waiter::Unit(unit) => round
+                    .unit(unit)
+                    .and_then(|view| senders.carrying(view.head.header()?.transmitter))
+                    .map_or(Link::Held, Link::from),
                 Waiter::Msdu(msdu) => self
                     .fragments
                     .frame(msdu)
@@ -533,25 +483,19 @@ impl<'id> Receive<'id> {
                     Route::Agreements(from, action) => {
                         offer(&mut round, agreements, &from, action, told, now);
                     }
-                    Route::Fragment(from) => {
+                    Route::Fragment(mut sender) => {
                         // Read here and copied: the unit is not taken, and
                         // goes back at the round's close.
-                        let peer = from.peer.0;
+                        let carrying = sender.from.carrying;
+                        let peer = sender.from.peer.0;
                         let ordered = |tid| agreements.orders(RxLane { peer, tid });
-                        match joined(
-                            &view,
-                            &mut senders,
-                            from.peer,
-                            ordered,
-                            now,
-                            &mut self.fragments,
-                        ) {
+                        match joined(&view, &mut sender, ordered, now, &mut self.fragments) {
                             Ok(None) => {}
                             Ok(Some(msdu)) => {
                                 let decision = self.pressure.offer(
                                     Waiter::Msdu(msdu),
                                     Need::Copies(1),
-                                    from.carrying.into(),
+                                    carrying.into(),
                                     Taken::Aside,
                                     P::STAGING,
                                     now,
@@ -673,20 +617,31 @@ impl<'id> Receive<'id> {
         clippy::too_many_arguments,
         reason = "the round, the agreements, the network's room and end, the controller and the links"
     )]
-    fn ready<M, P, N, C, S, I, K, const PEERS: usize, const BANKS: usize, const WINDOW: usize>(
+    fn ready<
+        M,
+        P,
+        N,
+        C,
+        L,
+        I,
+        K,
+        const PEERS: usize,
+        const GROUPS: usize,
+        const BANKS: usize,
+        const WINDOW: usize,
+    >(
         &mut self,
         round: &mut Round<'_, 'id, P>,
         agreements: &mut Agreements<'id, I, K, PEERS, BANKS, WINDOW>,
         room: &mut Room,
         network: &mut N,
         told: &mut C,
-        senders: &mut S,
+        senders: &mut Senders<'_, 'id, K, L, I, PEERS, GROUPS>,
         now: Instant,
     ) where
         P: DataPlanePort<'id>,
         N: Network<M, P::Lent>,
         C: Told<'id>,
-        S: Senders<PEERS>,
         I: InterfaceRole,
         K: Ieee80211Capabilities,
     {
@@ -709,39 +664,41 @@ impl<'id> Receive<'id> {
         clippy::too_many_arguments,
         reason = "the round, the unit, the network's room and end, the controller, the links, the clock and its place"
     )]
-    fn next_in_order<M, P, N, C, S, const PEERS: usize>(
+    fn next_in_order<M, P, N, C, L, I, K, const PEERS: usize, const GROUPS: usize>(
         &mut self,
         round: &mut Round<'_, 'id, P>,
         handle: UnitHandle<'id>,
         room: &mut Room,
         network: &mut N,
         told: &mut C,
-        senders: &mut S,
+        senders: &mut Senders<'_, 'id, K, L, I, PEERS, GROUPS>,
         now: Instant,
         taken: Taken,
     ) where
         P: DataPlanePort<'id>,
         N: Network<M, P::Lent>,
         C: Told<'id>,
-        S: Senders<PEERS>,
+        I: InterfaceRole,
+        K: Ieee80211Capabilities,
     {
         let from = round.unit(&handle).and_then(|view| {
-            let from = sender(senders, view.head.header()?)?;
-            Some((from, view))
+            let header = view.head.header()?;
+            let sender = senders.of(header.receiver, header.transmitter)?;
+            Some((sender, view))
         });
         let link = match from {
-            Some((from, view)) => {
-                if let Err(reason) = accept(&view, senders, from.peer) {
+            Some((mut sender, view)) => {
+                if let Err(reason) = accept(&view, &mut sender) {
                     round.release(handle);
                     self.refusals.count(reason);
                     return;
                 }
                 if eapol(&view) {
-                    told.frame(Some(from.peer), &view);
+                    told.frame(Some(sender.from.peer), &view);
                     round.release(handle);
                     return;
                 }
-                from.carrying.into()
+                sender.from.carrying.into()
             }
             // Its link ended while the reorder held it.
             None => Link::Held,
@@ -892,24 +849,8 @@ impl From<Carrying> for Link {
     }
 }
 
-/// Whether a unit's link carries: a held link's (or of no link) is held.
-fn link<'id, P, S, const PEERS: usize>(
-    round: &Round<'_, 'id, P>,
-    handle: &UnitHandle<'id>,
-    senders: &S,
-) -> Link
-where
-    P: DataPlanePort<'id>,
-    S: Senders<PEERS>,
-{
-    round
-        .unit(handle)
-        .and_then(|view| sender(senders, view.head.header()?))
-        .map_or(Link::Held, |from| from.carrying.into())
-}
-
 /// Where a staged unit goes.
-enum Route<const PEERS: usize> {
+enum Route<'s, 'id, I, const PEERS: usize, const GROUPS: usize> {
     /// Back to the ring at the round's close: a control frame nobody reads, a
     /// frame of no link of ours, a Null.
     Back,
@@ -920,7 +861,7 @@ enum Route<const PEERS: usize> {
     /// on when the reorder releases it (at once without an agreement).
     Data(Option<RxArrival<PEERS>>),
     /// A fragment of an MSDU of the linked peer: copied into its context.
-    Fragment(RxPeer<PEERS>),
+    Fragment(Sender<'s, 'id, I, PEERS, GROUPS>),
     /// A BlockAckReq of the linked peer: the agreement's window moves to the
     /// number.
     Window(RxLane<PEERS>, SequenceNumber),
@@ -976,23 +917,20 @@ fn offer<'id, P, C, I, K, const PEERS: usize, const BANKS: usize, const WINDOW: 
     }
 }
 
-/// Who sent a frame of `header` to this interface.
-fn sender<const PEERS: usize>(
-    senders: &impl Senders<PEERS>,
-    header: &RxHeader,
-) -> Option<RxPeer<PEERS>> {
-    senders.of(header.receiver, header.transmitter)
-}
-
 /// The agreement a BlockAckReq of a linked peer to this interface names, and
 /// the number it moves the window to.
-fn window<M, const PEERS: usize>(
+fn window<M, K, L, I, const PEERS: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
-    senders: &impl Senders<PEERS>,
-) -> Option<(RxLane<PEERS>, SequenceNumber)> {
+    senders: &mut Senders<'_, '_, K, L, I, PEERS, GROUPS>,
+) -> Option<(RxLane<PEERS>, SequenceNumber)>
+where
+    K: Ieee80211Capabilities,
+    I: InterfaceRole,
+{
     let request = parse_compressed_block_ack_request(view.bytes)?;
     let from = senders
         .of(request.receiver, request.transmitter)
+        .map(|sender| sender.from)
         .filter(|from| request.receiver == from.own)?;
     let lane = RxLane {
         peer: from.peer.0,
@@ -1040,16 +978,21 @@ const fn carried(meta: &RxMeta) -> Carried {
 
 /// The route of a staged unit. It takes nothing: a frame's packet number
 /// and Sequence Control are taken as it leaves the reorder ([`accept`]).
-fn route<M: RxMetadata, const PEERS: usize>(
+fn route<'s, 'id, M: RxMetadata, K, L, I, const PEERS: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
-    senders: &mut impl Senders<PEERS>,
-) -> Route<PEERS> {
+    senders: &'s mut Senders<'_, 'id, K, L, I, PEERS, GROUPS>,
+) -> Route<'s, 'id, I, PEERS, GROUPS>
+where
+    K: Ieee80211Capabilities,
+    I: InterfaceRole,
+{
     let RxHead::Frame(header) = view.head else {
         return window(view, senders).map_or(Route::Back, |(lane, sequence)| {
             Route::Window(lane, sequence)
         });
     };
-    let from = sender(senders, header);
+    let sender = senders.of(header.receiver, header.transmitter);
+    let from = sender.as_ref().map(|sender| sender.from);
     if header.control.is_management_frame() {
         // Of a link that protects its management frames every Action is the
         // controller's, which verifies it: a protected frame's body begins
@@ -1069,9 +1012,10 @@ fn route<M: RxMetadata, const PEERS: usize>(
         }
         return Route::Controller(from.map(|from| from.peer));
     }
-    let Some(from) = from.filter(|_| header.control.is_data()) else {
+    let Some(mut sender) = sender.filter(|_| header.control.is_data()) else {
         return Route::Back;
     };
+    let from = sender.from;
     if header.control.is_null_data() {
         return Route::Back;
     }
@@ -1095,8 +1039,8 @@ fn route<M: RxMetadata, const PEERS: usize>(
     if returned(header, from.own) {
         return Route::Refuse(RxRefusal::Own);
     }
-    match look(view, header, senders, from.peer) {
-        Ok(_) if fragment(header) => Route::Fragment(from),
+    match look(view, header, &mut sender) {
+        Ok(_) if fragment(header) => Route::Fragment(sender),
         Ok(age) => Route::Data(ordered(view, header, from.peer, age)),
         Err(reason) => Route::Refuse(reason),
     }
@@ -1108,14 +1052,13 @@ const fn fragment(header: &RxHeader) -> bool {
     header.control.more_fragments() || header.sequence_control.fragment() != 0
 }
 
-/// Take a fragment of `peer`, which passed the look, and join it to its
+/// Take a fragment of `sender`, which passed the look, and join it to its
 /// MSDU: the MSDU when this was its last. Only an individually addressed
 /// MSDU comes in fragments, and no A-MSDU does (IEEE Std 802.11-2020, 10.4
 /// and 10.11); a TID that an agreement orders (`ordered`) has none.
-fn joined<M, const PEERS: usize>(
+fn joined<M, I: InterfaceRole, const PEERS: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
-    senders: &mut impl Senders<PEERS>,
-    peer: Peer<PEERS>,
+    sender: &mut Sender<'_, '_, I, PEERS, GROUPS>,
     ordered: impl FnOnce(Tid) -> bool,
     now: Instant,
     fragments: &mut Fragments<'_>,
@@ -1127,7 +1070,7 @@ fn joined<M, const PEERS: usize>(
         return Err(RxRefusal::Fragment);
     }
     let number = numbered(view, header)?.map(|numbered| numbered.number);
-    accept(view, senders, peer)?;
+    accept(view, sender)?;
     let (from, length) = payload_of(header, view.bytes).ok_or(RxRefusal::Fragment)?;
     let part = from
         .checked_add(length)
@@ -1215,22 +1158,18 @@ fn numbered<M>(view: &Received<'_, M>, header: &RxHeader) -> Result<Option<Numbe
     }))
 }
 
-/// Look whether a data frame of `peer` was taken before, and change
+/// Look whether a data frame of `sender` was taken before, and change
 /// nothing: its age, when it was not. What this refuses, [`accept`] would refuse too, a frontier
 /// only rising while its key lives; refused here it never moves the window
 /// of an agreement, whose Sequence Number is not authenticated (IEEE Std
 /// 802.11-2020, 12.5.3.3.3).
-fn look<M, const PEERS: usize>(
+fn look<M, I: InterfaceRole, const PEERS: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
     header: &RxHeader,
-    senders: &mut impl Senders<PEERS>,
-    peer: Peer<PEERS>,
+    sender: &mut Sender<'_, '_, I, PEERS, GROUPS>,
 ) -> Result<Age, RxRefusal> {
     let numbered = numbered(view, header)?;
-    // The sender was found linked: `None` does not happen.
-    let Checks { key, accepted } = senders
-        .checks(peer, numbered.as_ref().map(|numbered| numbered.under))
-        .ok_or(RxRefusal::LinkHeld)?;
+    let Checks { key, accepted } = sender.checks(numbered.as_ref().map(|numbered| numbered.under));
     let key = match numbered {
         Some(numbered) => Some((numbered, key.ok_or(RxRefusal::NoKey)?)),
         None => None,
@@ -1260,22 +1199,18 @@ fn look<M, const PEERS: usize>(
         .map_err(|_| RxRefusal::Replayed)
 }
 
-/// Take a data frame of `peer` in its order: its packet number is its
+/// Take a data frame of `sender` in its order: its packet number is its
 /// lane's highest from now on, its Sequence Control the last accepted of
 /// its sequence space.
-fn accept<M, const PEERS: usize>(
+fn accept<M, I: InterfaceRole, const PEERS: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
-    senders: &mut impl Senders<PEERS>,
-    peer: Peer<PEERS>,
+    sender: &mut Sender<'_, '_, I, PEERS, GROUPS>,
 ) -> Result<(), RxRefusal> {
     let RxHead::Frame(header) = view.head else {
         return Ok(());
     };
     let numbered = numbered(view, header)?;
-    // The sender was found linked: `None` does not happen.
-    let Checks { key, accepted } = senders
-        .checks(peer, numbered.as_ref().map(|numbered| numbered.under))
-        .ok_or(RxRefusal::LinkHeld)?;
+    let Checks { key, accepted } = sender.checks(numbered.as_ref().map(|numbered| numbered.under));
     if let Some(Numbered { lane, number, .. }) = numbered {
         key.ok_or(RxRefusal::NoKey)?
             .commit_immediate(lane, number)
