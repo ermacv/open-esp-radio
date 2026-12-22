@@ -4,6 +4,8 @@
 //! SOURCE: RFC 9293, 3.4 (Sequence Numbers); RFC 7323, 2.3 and 5.2 for the
 //! half.
 
+use oer_portable_bounded::Length;
+
 /// The number of an octet of a stream, or of its SYN or FIN.
 ///
 /// It has no order of its own, as three numbers may each come before the
@@ -72,12 +74,34 @@ impl Span {
         Ok(Self(numbers))
     }
 
-    /// The numbers `octets` take.
+    /// The numbers `octets` take, or [`Self::MAX`] if they are more: what a
+    /// reader goes on to cut to its window anyway.
+    #[must_use]
+    pub fn up_to(octets: usize) -> Self {
+        u32::try_from(octets).map_or(Self::MAX, |numbers| Self(numbers).min(Self::MAX))
+    }
+
+    /// The numbers `octets` take. No store of `MAX` octets reaches half of
+    /// the circle, or it does not build.
     ///
-    /// # Errors
-    /// [`SpanTooLong`]: past [`Self::MAX`].
-    pub fn of(octets: &[u8]) -> Result<Self, SpanTooLong> {
-        Self::new(u32::try_from(octets.len()).map_err(|_| SpanTooLong)?)
+    /// ```compile_fail,E0080
+    /// # use oer_protocols_network_wire::tcp::Span;
+    /// let _ = Span::of(oer_portable_bounded::Length::<0x8000_0000>::ZERO);
+    /// ```
+    #[must_use]
+    pub const fn of<const MAX: usize>(octets: Length<MAX>) -> Self {
+        const {
+            if MAX > Self::MAX.0 as usize {
+                panic!("a store is less than half of the sequence numbers");
+            }
+        }
+        Self(octets.to_u32())
+    }
+
+    /// How many octets take them.
+    #[must_use]
+    pub const fn octets(self) -> usize {
+        self.0 as usize
     }
 
     /// How many.
@@ -148,6 +172,11 @@ mod tests {
             (span(7).less(span(3)), span(3).less(span(7))),
             (span(4), Span::ZERO)
         );
-        assert_eq!(Span::of(&[0; 5]), Ok(span(5)));
+        assert_eq!(Span::of(Length::<8>::constant::<5>()), span(5));
+        assert_eq!(Span::up_to(5), span(5));
+        assert_eq!(Span::up_to(0x7FFF_FFFF), Span::MAX);
+        assert_eq!(Span::up_to(0x8000_0000), Span::MAX);
+        assert_eq!(Span::up_to(usize::MAX), Span::MAX);
+        assert_eq!(span(5).octets(), 5);
     }
 }

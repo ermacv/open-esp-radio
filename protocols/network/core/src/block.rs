@@ -163,6 +163,11 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
         Ok(())
     }
 
+    /// Say how many octets the block holds, a length already checked.
+    pub(crate) const fn hold(&mut self, length: Length<SIZE>) {
+        self.place.length = length;
+    }
+
     /// The octets the block holds.
     pub fn octets(&self) -> &[u8] {
         self.place.length.prefix(&self.place.bytes)

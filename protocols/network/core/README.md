@@ -259,6 +259,38 @@ Three bounds of what it promises:
   untouched. A station that completes the exchange under many identities can
   take the range.
 
+## TCP's memory
+
+`tcp` holds the two stores a connection keeps its streams in, both in the
+pool's blocks. There is no connection yet.
+
+**What we send** (`SendStore`) is the application's own blocks in the stream's
+order, given by value. A segment is cut from them each time it goes, over as
+many blocks as it touches, in one read that copies and sums. So a repeat need
+not be the segment that was lost. An acknowledgement may end anywhere. A block
+goes home when all of it is acknowledged, so a store holds less than one block
+beyond the octets it owes.
+
+**What we receive** (`ReceiveStore`) lies in cells of the window, one block
+each, from the first octet not handed out. A text is copied to its place in them
+and summed in the same read; nothing of it is entered unless the sum is right.
+What lies past a gap is an `Island`, four at most, as many as a header tells a
+peer of.
+
+- **The memory is the window's length, never the peer's choice:** the blocks up to
+  the last octet held, and one more at most. A window in segments of one octet
+  takes no more than one in a single segment.
+- **Only gaps are written.** A repeat is summed and not written, so a wrong one
+  changes no octet that is held.
+- **Filling a gap never needs memory:** its cells are there already.
+- **A reader gets a block with the text in order.** That is the cell itself, or,
+  while an island lies behind the text in the same cell, a copy of the part before
+  the gap. The copy needs a free block (`NoBlock`); the text stays until there is
+  one or the gap is filled.
+- **The announced edge never moves left** (RFC 9293, 3.8.6, SHLD-14), and never
+  past what the cells hold. The pool reserves nothing for it: a text that finds no
+  block is dropped, and the peer sends it again.
+
 ## Answering echoes
 
 An echo request for the interface's own address owes a reply from that
