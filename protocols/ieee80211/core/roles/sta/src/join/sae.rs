@@ -3,7 +3,9 @@
 //! The station computes its SAE Commit, sends it and waits for the access
 //! point's; it then computes the keys of both, sends its Confirm and waits
 //! for the access point's, which authenticates both peers and yields the PMK.
-//! An anti-clogging refusal (status 76) makes the station repeat the same
+//! An access point may send its Confirm with its Commit, or before it has ours:
+//! such a one is kept, the last that came, and looked at once ours went. An
+//! anti-clogging refusal (status 76) makes the station repeat the same
 //! Commit with the access point's token. There are no retransmissions inside
 //! one exchange.
 //!
@@ -40,7 +42,9 @@ use oer_protocols_ieee80211_core_security_rsn::sae::station::{
 use oer_protocols_ieee80211_core_security_rsn::sae::{SaeError, SaeKeys};
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::management::AuthenticationTransaction;
-use oer_protocols_ieee80211_wire::sae::{SAE_COMMIT_LEN, SaeCommitValues, anti_clogging_token};
+use oer_protocols_ieee80211_wire::sae::{
+    SAE_COMMIT_LEN, SAE_CONFIRM_LEN, SaeCommitValues, anti_clogging_token,
+};
 use oer_protocols_ieee80211_wire::security::Pmkid;
 use oer_protocols_ieee80211_wire::security::SaePwe;
 use oer_protocols_ieee80211_wire::station::{parse_sae_authentication, parse_sta_disconnect};
@@ -156,12 +160,22 @@ enum CommitFrame {
     Again(Instant, Token),
 }
 
+/// The access point's Confirm, before ours went.
+#[derive(Clone, Copy)]
+enum Early {
+    None,
+    /// It came, the last of them, and is unread: ours goes first.
+    Came([u8; SAE_CONFIRM_LEN]),
+}
+
 /// Where the frame of our Confirm stands.
 #[derive(Clone, Copy)]
 enum ConfirmFrame {
-    Owed,
+    Owed(Early),
     /// It went, and the access point's Confirm is awaited until then.
     Awaited(Instant),
+    /// It went, and the access point's is here to be read.
+    Answered([u8; SAE_CONFIRM_LEN]),
 }
 
 enum Phase {
@@ -169,7 +183,7 @@ enum Phase {
     Committing(SaeCommitting),
     Committed(SaeCommitted, CommitFrame),
     /// The access point's Commit came: the keys of both are computed.
-    Keying(SaeKeying),
+    Keying(SaeKeying, Early),
     Confirming(SaeKeys, ConfirmFrame),
     /// The exchange is over while its operation is on its way: it has no
     /// secret, and the completion says nothing.
@@ -228,8 +242,8 @@ impl StaSaeAuthentication {
             | Phase::Confirming(_, ConfirmFrame::Awaited(until)) => Some(*until),
             Phase::Committing(_)
             | Phase::Committed(_, CommitFrame::First)
-            | Phase::Keying(_)
-            | Phase::Confirming(_, ConfirmFrame::Owed)
+            | Phase::Keying(..)
+            | Phase::Confirming(_, ConfirmFrame::Owed(_) | ConfirmFrame::Answered(_))
             | Phase::Abandoned
             | Phase::Over => None,
         }
@@ -239,7 +253,7 @@ impl StaSaeAuthentication {
     pub fn computing(&self) -> Option<SaeComputing> {
         match &self.phase {
             Phase::Committing(committing) => Some(committing.computing()),
-            Phase::Keying(keying) => Some(keying.computing()),
+            Phase::Keying(keying, _) => Some(keying.computing()),
             Phase::Abandoned => Some(SaeComputing::Out),
             Phase::Committed(..) | Phase::Confirming(..) | Phase::Over => None,
         }
@@ -253,7 +267,7 @@ impl StaSaeAuthentication {
     ) -> Option<Operation<'a, StationAsker>> {
         match &mut self.phase {
             Phase::Committing(committing) => committing.operation(credential),
-            Phase::Keying(keying) => keying.operation(),
+            Phase::Keying(keying, _) => keying.operation(),
             Phase::Committed(..) | Phase::Confirming(..) | Phase::Abandoned | Phase::Over => None,
         }
     }
@@ -273,10 +287,12 @@ impl StaSaeAuthentication {
                     Progress::Next(committing) => Phase::Committing(committing),
                     Progress::Done(committed) => Phase::Committed(committed, CommitFrame::First),
                 }),
-            Phase::Keying(keying) => keying.completed(completion).map(|progress| match progress {
-                Progress::Next(keying) => Phase::Keying(keying),
-                Progress::Done(keys) => Phase::Confirming(keys, ConfirmFrame::Owed),
-            }),
+            Phase::Keying(keying, early) => {
+                keying.completed(completion).map(|progress| match progress {
+                    Progress::Next(keying) => Phase::Keying(keying, early),
+                    Progress::Done(keys) => Phase::Confirming(keys, ConfirmFrame::Owed(early)),
+                })
+            }
             Phase::Abandoned => Ok(Phase::Over),
             // Nothing of this exchange was out.
             other @ (Phase::Committed(..) | Phase::Confirming(..) | Phase::Over) => Ok(other),
@@ -294,11 +310,11 @@ impl StaSaeAuthentication {
     pub(crate) const fn owes_frame(&self) -> bool {
         match &self.phase {
             Phase::Committed(_, CommitFrame::First | CommitFrame::Again(..))
-            | Phase::Confirming(_, ConfirmFrame::Owed) => true,
+            | Phase::Confirming(_, ConfirmFrame::Owed(_)) => true,
             Phase::Committing(_)
             | Phase::Committed(_, CommitFrame::Awaited(_))
-            | Phase::Keying(_)
-            | Phase::Confirming(_, ConfirmFrame::Awaited(_))
+            | Phase::Keying(..)
+            | Phase::Confirming(_, ConfirmFrame::Awaited(_) | ConfirmFrame::Answered(_))
             | Phase::Abandoned
             | Phase::Over => false,
         }
@@ -333,7 +349,7 @@ impl StaSaeAuthentication {
                     None => Err(StaSaeFailure::DeadlineOverflow),
                 }
             }
-            Phase::Confirming(keys, frame @ ConfirmFrame::Owed) => {
+            Phase::Confirming(keys, frame @ ConfirmFrame::Owed(Early::None)) => {
                 match now.checked_add(STA_SAE_CONFIRM_TIMEOUT) {
                     Some(until) => {
                         *frame = ConfirmFrame::Awaited(until);
@@ -342,11 +358,16 @@ impl StaSaeAuthentication {
                     None => Err(StaSaeFailure::DeadlineOverflow),
                 }
             }
-            Phase::Committing(_)
-            | Phase::Keying(_)
-            | Phase::Confirming(_, ConfirmFrame::Awaited(_))
-            | Phase::Abandoned
-            | Phase::Over => return None,
+            Phase::Confirming(keys, frame) => {
+                let &mut ConfirmFrame::Owed(Early::Came(theirs)) = frame else {
+                    return None;
+                };
+                *frame = ConfirmFrame::Answered(theirs);
+                encode_confirm(keys)
+            }
+            Phase::Committing(_) | Phase::Keying(..) | Phase::Abandoned | Phase::Over => {
+                return None;
+            }
         };
         if transmission.is_err() {
             self.phase = Phase::Over;
@@ -379,7 +400,7 @@ impl StaSaeAuthentication {
         else {
             return StaSaeEvent::Going;
         };
-        match (frame.transaction, &self.phase) {
+        match (frame.transaction, &mut self.phase) {
             (AuthenticationTransaction::SAE_COMMIT, Phase::Committed(..)) => {
                 self.receive_commit(frame.status_code, frame.body)
             }
@@ -387,7 +408,37 @@ impl StaSaeAuthentication {
                 AuthenticationTransaction::SAE_CONFIRM,
                 Phase::Confirming(_, ConfirmFrame::Awaited(_)),
             ) => self.receive_confirm(frame.status_code, frame.body),
+            // A refusal of what was not said yet is of another exchange.
+            (
+                AuthenticationTransaction::SAE_CONFIRM,
+                Phase::Keying(_, early) | Phase::Confirming(_, ConfirmFrame::Owed(early)),
+            ) if frame.status_code == StatusCode::SUCCESS => {
+                match <&[u8; SAE_CONFIRM_LEN]>::try_from(frame.body) {
+                    Ok(theirs) => {
+                        *early = Early::Came(*theirs);
+                        StaSaeEvent::Going
+                    }
+                    // It is no Confirm, whatever the keys will be.
+                    Err(_) => self.fail(StaSaeFailure::Protocol(SaeError::Malformed)),
+                }
+            }
             _ => StaSaeEvent::Going,
+        }
+    }
+
+    /// Read the access point's Confirm that came before ours went, now that
+    /// it did.
+    pub fn read_early(&mut self) -> StaSaeEvent {
+        match self.phase {
+            Phase::Confirming(_, ConfirmFrame::Answered(theirs)) => {
+                self.receive_confirm(StatusCode::SUCCESS, &theirs)
+            }
+            Phase::Committing(_)
+            | Phase::Committed(..)
+            | Phase::Keying(..)
+            | Phase::Confirming(..)
+            | Phase::Abandoned
+            | Phase::Over => StaSaeEvent::Going,
         }
     }
 
@@ -404,7 +455,7 @@ impl StaSaeAuthentication {
         let (committed, frame) = match core::mem::replace(&mut self.phase, Phase::Over) {
             Phase::Committed(committed, frame) => (committed, frame),
             other @ (Phase::Committing(_)
-            | Phase::Keying(_)
+            | Phase::Keying(..)
             | Phase::Confirming(..)
             | Phase::Abandoned
             | Phase::Over) => {
@@ -448,7 +499,7 @@ impl StaSaeAuthentication {
             .and_then(|peer| committed.offered(peer));
         match claim {
             Ok(claim) => {
-                self.phase = Phase::Keying(committed.keying(claim));
+                self.phase = Phase::Keying(committed.keying(claim), Early::None);
                 StaSaeEvent::Going
             }
             Err(SaeError::Reflection) => {

@@ -48,9 +48,13 @@ stations, a sum by how far each is. The access point's role composes it.
   check of the station's point, two multiplications for our Commit, then a
   multiplication, an addition and a multiplication for the keys: six. Hunting
   and pecking has 40 powers and a check in place of the first
-  multiplication: 46. A Commit that is repeated reuses ours: four. The
-  network's token is nine operations, once, before the network serves
+  multiplication: 46. Another Commit of a station that was answered reuses
+  ours: four; the same one again computes nothing. The network's token is nine operations, once, before the network serves
   (`sae::token::SaeTokenDerivation`).
+- **Our Commit goes after the last of them**, when the keys are there, so no
+  station's Confirm can come before them. A station waits for the whole
+  sequence: 4 s, as our own station does, are 87 ms an operation by hunting and
+  pecking and 666 ms by hash to element, if no other exchange is before it.
 - **A stop of the engine ends the exchange** with status 1; the station
   repeats its Commit. Nothing is asked again by itself. Stops, bad points,
   Confirms that do not verify and Commits of ours without a random number are
@@ -71,8 +75,8 @@ stations, a sum by how far each is. The access point's role composes it.
 
 The vendor's numbers for `SaePolicy`: tokens from 2 open exchanges on
 (`src/ap/ap_config.h`, `SAE_ANTI_CLOGGING_THRESHOLD`; hostapd 5), a station's
-node kept 15 s, a token's key 60 s. Four departures are signed in the code
-(`git grep -n "DEPARTURE:"`): an answered exchange that does not go on gives
+node kept 15 s, a token's key 60 s. Five departures are signed in the code
+(`git grep -n "DEPARTURE:"`): our Commit waits for the keys, an answered exchange that does not go on gives
 its place to a station with a token, our stored Confirm answers any later one,
 a Confirm without keys is dropped, and the token is our own.
 

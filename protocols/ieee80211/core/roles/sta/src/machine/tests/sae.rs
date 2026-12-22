@@ -1,5 +1,5 @@
 use super::*;
-use crate::join::sae::peer::{AccessPoint, Curve, credential};
+use crate::join::sae::peer::{AccessPoint, Curve, Eager, credential};
 use oer_protocols_ieee80211_core_security_rsn::{Ptk, PtkContext, frames::RsnTxFrame};
 use oer_protocols_ieee80211_wire::sae::SaeCommitValues;
 use oer_protocols_ieee80211_wire::security::SaePwe;
@@ -574,6 +574,49 @@ fn a_new_attempt_waits_for_the_operation_of_the_one_given_up() {
             assert_eq!(curve.asked, 2, "the new attempt computes its own Commit");
             let keys = authenticate(&mut world, SaePwe::HashToElement, 9_002);
             finish_handshake(&mut world, &beacon, Akm::Sae, &keys.pmk, 9_004);
+        });
+    }
+}
+
+/// An access point that sends its Commit and its Confirm together: the
+/// station sends its own Confirm and then associates, whether the engine takes
+/// no time or the Confirm meets an operation on its way.
+#[test]
+fn an_access_point_that_confirms_with_its_commit_is_joined() {
+    for holds in [false, true] {
+        installed(|mint| {
+            let mut world = World::with_security(mint, 3, personal());
+            let beacon = advertised(Transition::SaeOnly, SaePwe::HashToElement);
+            begin(&mut world, &beacon, 0, 91);
+            let (status, body) = outgoing_authentication(world.frames.last().unwrap(), 3, 1);
+            let eager = Eager::new(
+                BSSID,
+                LOCAL,
+                &credential(SSID, b"password"),
+                SaePwe::HashToElement,
+                body,
+            );
+            // Both are heard before the station does anything else.
+            if holds {
+                world.curve = CurveEngine::Holds(Vec::new());
+            }
+            // The access point's Confirm meets our own still to go.
+            world.station.out.take(TxPurpose::SaeAuthentication);
+            world.receive(at(30), &peer_authentication(1, status, &eager.commit));
+            world.receive(at(30), &peer_authentication(2, 0, &eager.confirm));
+            if holds {
+                let completion = held(&mut world);
+                world.curve = CurveEngine::Runs(Curve::default());
+                world.input(at(31), StaInput::Computed(completion));
+                world.run(at(31));
+            }
+            let before = world.frames.len();
+            world.station.out.release(TxPurpose::SaeAuthentication);
+            world.run(at(32));
+            let sent = &world.frames[before..];
+            assert_eq!(sent.len(), 2);
+            assert_eq!(outgoing_authentication(&sent[0], 3, 2).0, 0);
+            assert_eq!(sent[1][0] & 0xfc, 0, "the Association Request");
         });
     }
 }

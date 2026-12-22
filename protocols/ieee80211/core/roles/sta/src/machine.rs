@@ -6283,19 +6283,23 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         Ok(Encoded { number, ..transmit })
     }
 
-    #[inline(never)]
     /// What the join's SAE exchange owes: its frame, then its operation, which
     /// waits for that of an exchange given up before.
-    fn owe_sae(
-        &mut self,
-        bssid: Bssid,
-        authentication: &mut StaSaeAuthentication,
-        now: Instant,
-    ) -> ActionStep<'id, T, K> {
+    #[inline(never)]
+    fn owe_sae(&mut self, join: &mut Join<T, K>, now: Instant) -> ActionStep<'id, T, K> {
         let wait = (Change::Keep, ActionProgress::Wait);
         let leave = |reason| (leave_unkeyed(reason), ActionProgress::Transition);
+        let bssid = join.access_point.bssid;
+        let JoinStep::Sae(authentication) = &mut join.step else {
+            return wait;
+        };
         if let StaSaeEvent::Failed(reason) = authentication.on_deadline(now) {
             return leave(StaDisconnectReason::Sae(reason));
+        }
+        // The access point's Confirm may be here since before ours went.
+        match authentication.read_early() {
+            StaSaeEvent::Going => {}
+            event => return (self.sae_event(join, event, now), ActionProgress::Transition),
         }
         if authentication.owes_frame() {
             let epoch = match self.reserve_transmit(TxPurpose::SaeAuthentication) {
@@ -6370,9 +6374,10 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         }
     }
 
+    #[inline(never)]
     fn owe_join(&mut self, join: &mut Join<T, K>, now: Instant) -> ActionStep<'id, T, K> {
-        if let JoinStep::Sae(authentication) = &mut join.step {
-            return self.owe_sae(join.access_point.bssid, authentication, now);
+        if let JoinStep::Sae(_) = &join.step {
+            return self.owe_sae(join, now);
         }
         let connect = ChannelRequest {
             channel: join.channel,
