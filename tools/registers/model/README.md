@@ -6,8 +6,9 @@
 and the block type files it includes; `Chip::load(checkout, chip)` loads
 `chips/<chip>/registers/chip.toml` with every evidence catalog of its
 `evidence/` directory, and `Chip::policy()` its ownership policy
-`policy.toml`. `cargo registers generate --chip <chip>` renders the PAC
-from them ([generate](../generate/README.md)).
+`policy.toml`. The PAC crate's recipe renders the PAC from them
+(`render_into`); `cargo registers generate --chip <chip> --print <dir>`
+prints it ([generate](../generate/README.md)).
 
 A **block type** is one hardware block, one TOML file, without an address:
 every register has an offset from the block's base. A type is never a
@@ -1067,9 +1068,8 @@ names the file and the entity.
 ## The thin PAC
 
 `chip_render::render(model, policy)` renders the PAC of a loaded
-`ChipModel` and `ChipPolicy` (`chips/<chip>/pac/src/generated.rs`), over
-`oer-portable-mmio` and without `unsafe`; `chip_render::dma_window(model)` renders
-the images' linker fragment. The PAC is the exact model: field accessors by
+`ChipModel` and `ChipPolicy`, over `oer-portable-mmio` and without `unsafe`.
+The PAC is the exact model: field accessors by
 class, value domains, typed pointers, ownership parts, layouts and the
 analog-I2C dictionary, and no logic. A register's module and the accessors
 of one word are the shape's render (`oer_tools_registers_shape::mmio`); the
@@ -1252,15 +1252,6 @@ What a write does with the lanes it does not set:
   words whole, at `<NAME>_OFFSETS`, a diagnostic without field decoding).
   Each becomes a method of the part that owns it; every
   other write is HAL code over the accessors, with no policy record.
-
-### Linker fragment
-
-`dma_window` states the root's `dma-window` RAM region
-(`DMA_WINDOW_ORIGIN`, `DMA_WINDOW_LENGTH`) and the low address bits its
-narrowest low-bits pointer keeps (`DMA_ADDRESS_LOW_BITS`,
-`ChipModel::dma_low_bits`): the link refuses
-DMA storage outside the window or at an address whose kept low bits are
-zero, the null such a pointer reads.
 
 ## Byte-register spaces
 

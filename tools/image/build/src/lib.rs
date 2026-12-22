@@ -399,12 +399,17 @@ fn runtime_link(command: &mut oer_tools_os_process::Program, spec: &ImageSpec) -
         Some((_, value)) => value.clone(),
         None => std::env::var(name).ok(),
     };
-    let directory = spec.root.join("target/fw/runtime-link");
+    // The image's scripts and arguments, in a directory of its own.
+    let directory = spec
+        .root
+        .join("target/fw/runtime-link")
+        .join(&spec.application.package);
     std::fs::create_dir_all(&directory)
         .map_err(|error| format!("{}: {error}", directory.display()))?;
-    let arguments = oer_tools_chip_render::link::runtime_link_arguments(&spec.chip, &variable)
-        .map_err(|error| format!("{}: {error}", spec.chip))?;
-    let path = directory.join(format!("{}.args", spec.application.package));
+    let arguments =
+        oer_tools_chip_render::link::runtime_link_arguments(&spec.chip, &directory, &variable)
+            .map_err(|error| format!("{}: {error}", spec.chip))?;
+    let path = directory.join("arguments");
     std::fs::write(&path, arguments.join("\n"))
         .map_err(|error| format!("{}: {error}", path.display()))?;
     command.env(oer_tools_image_checks::linker::RUNTIME_LINK_ENV, &path);

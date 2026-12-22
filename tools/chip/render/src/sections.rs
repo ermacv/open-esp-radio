@@ -142,31 +142,54 @@ pub fn bootstrap_entry(layout: &Layout) -> oer_tools_chip_facts::Result<String> 
     ))
 }
 
+/// One of the runtime's zeroed regions, as the layout crate's
+/// `ZeroedRegion` states it.
+struct Zeroed<'l> {
+    /// The output section that opens it.
+    output: &'l str,
+    start: &'l str,
+    end: &'l str,
+    zeroed_by: &'static str,
+    inputs: Vec<&'l str>,
+}
+
+/// The runtime's zeroed and refused spans, in the table's order.
+fn zeroed(layout: &Layout) -> Vec<Zeroed<'_>> {
+    of(layout, SectionImage::Runtime)
+        .filter_map(|section| {
+            let zeroed_by = match section.at_boot {
+                AtBoot::Zeroed => "the runtime entry (`entry.rs`)",
+                AtBoot::Refused => "unsupported: the linker requires an empty region",
+                AtBoot::Copied | AtBoot::Kept => return None,
+            };
+            let output = layout.link.outputs_in(section).next()?;
+            let [start, end] = section.bounds.as_ref()?;
+            Some(Zeroed {
+                output: &output.name,
+                start,
+                end,
+                zeroed_by,
+                inputs: layout.inputs(section).map(String::as_str).collect(),
+            })
+        })
+        .collect()
+}
+
 /// The layout crate's `RUNTIME_ZEROED_REGIONS` (`zeroed-regions.rs`,
-/// which its recipe renders): the
-/// runtime's zeroed and refused spans, in the table's order.
+/// which its recipe renders).
 pub fn zeroed_regions(layout: &Layout) -> String {
     let mut text = String::from(RENDERED);
     text.push_str(
         "/// The runtime's zeroed regions.\npub const RUNTIME_ZEROED_REGIONS: &[ZeroedRegion] = &[\n",
     );
-    for section in of(layout, SectionImage::Runtime) {
-        let zeroed_by = match section.at_boot {
-            AtBoot::Zeroed => "the runtime entry (`entry.rs`)",
-            AtBoot::Refused => "unsupported: the linker requires an empty region",
-            AtBoot::Copied | AtBoot::Kept => continue,
-        };
-        let inputs = layout.inputs(section);
-        let (Some(output), Some([start, end])) = (
-            layout
-                .link
-                .outputs_in(section)
-                .next()
-                .map(|output| &output.name),
-            &section.bounds,
-        ) else {
-            continue;
-        };
+    for Zeroed {
+        output,
+        start,
+        end,
+        zeroed_by,
+        inputs,
+    } in zeroed(layout)
+    {
         add!(
             text,
             "    ZeroedRegion {{\n        output: {output:?},\n        start: {start:?},\n        end: {end:?},\n        zeroed_by: {zeroed_by:?},\n        inputs: &["
@@ -324,5 +347,84 @@ mod tests {
         }
         // Each name has one comment naming the outputs that place it.
         assert!(names.contains("    // runtime `.critical.data`, bootstrap `.data`.\n"));
+    }
+
+    /// The output section a line opens: `.name <address> [(NOLOAD)] : …`.
+    fn opens(line: &str) -> Option<&str> {
+        let name = line.split_whitespace().next()?;
+        (name.starts_with('.') && line.contains(" :")).then_some(name)
+    }
+
+    /// The body of output section `name` of `script` and whether it is
+    /// `NOLOAD`.
+    fn output_section<'s>(script: &'s str, name: &str) -> Option<(bool, &'s str)> {
+        let header = script.lines().find(|line| opens(line) == Some(name))?;
+        let (_, rest) = script.split_once(header)?;
+        let (body, _) = rest.split_once('{')?.1.split_once('}')?;
+        Some((header.contains("(NOLOAD)"), body))
+    }
+
+    /// The input patterns of a section body: every name inside `*( … )`.
+    fn patterns(body: &str) -> Vec<&str> {
+        body.split("*(")
+            .skip(1)
+            .filter_map(|rest| rest.split(')').next())
+            .flat_map(str::split_whitespace)
+            .collect()
+    }
+
+    /// The S31's runtime script, rendered from the rows of the regions.
+    fn runtime_script() -> String {
+        crate::script::tracked("esp32s31").unwrap().0.runtime
+    }
+
+    #[test]
+    fn every_zeroed_region_matches_its_noload_output_section() {
+        let (layout, script) = (family().unwrap(), runtime_script());
+        let regions = zeroed(&layout);
+        assert!(!regions.is_empty());
+        for region in regions {
+            let (noload, body) = output_section(&script, region.output)
+                .unwrap_or_else(|| panic!("{} is not in the linker script", region.output));
+            assert!(noload, "{} must be NOLOAD", region.output);
+            let (mut expected, mut found) = (region.inputs.clone(), patterns(body));
+            expected.sort_unstable();
+            found.sort_unstable();
+            assert_eq!(found, expected, "{}", region.output);
+            assert!(
+                body.contains(&format!("{} = ABSOLUTE(.)", region.start)),
+                "{}",
+                region.start
+            );
+            // A range that continues ends in its closing output.
+            let end = format!("{} = ABSOLUTE(.)", region.end);
+            let closing = output_section(&script, &format!("{}.end", region.output));
+            assert!(
+                body.contains(&end) || closing.is_some_and(|(_, body)| body.contains(&end)),
+                "{}",
+                region.end
+            );
+        }
+    }
+
+    #[test]
+    fn every_noload_section_with_a_bss_range_is_a_zeroed_region() {
+        let (layout, script) = (family().unwrap(), runtime_script());
+        let regions = zeroed(&layout);
+        let mut ranges = 0;
+        for line in script.lines() {
+            let Some(name) = opens(line).filter(|_| line.contains("(NOLOAD)")) else {
+                continue;
+            };
+            let (_, body) = output_section(&script, name).unwrap();
+            if body.contains("bss_start = ABSOLUTE(.)") {
+                ranges += 1;
+                assert!(
+                    regions.iter().any(|region| region.output == name),
+                    "{name} is a zeroed NOLOAD section the layout crate does not list"
+                );
+            }
+        }
+        assert!(ranges > 0);
     }
 }

@@ -117,7 +117,6 @@ fn sources(fs: &dyn FileSystem, directory: &Path, files: &mut Vec<PathBuf>) {
             && path
                 .components()
                 .any(|component| component.as_os_str() == "src")
-            && !path.ends_with("pac/src/generated.rs")
             && path.file_name().is_none_or(|name| name != "tests.rs")
         {
             files.push(path);
@@ -651,8 +650,7 @@ fn modules(
                         module_dir.join(item.ident.to_string()).join("mod.rs")
                     }
                 });
-                // Generated modules are outside this source inventory.
-                if kind(fs, &path) == Some(Kind::File) && !path.ends_with("pac/src/generated.rs") {
+                if kind(fs, &path) == Some(Kind::File) {
                     found.push((path, None, scope));
                 }
             }

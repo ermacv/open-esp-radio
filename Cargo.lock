@@ -1735,6 +1735,7 @@ dependencies = [
  "oer-portable-memory",
  "oer-portable-mmio",
  "oer-portable-riscv",
+ "oer-tools-registers-model",
 ]
 
 [[package]]
@@ -3888,11 +3889,10 @@ name = "oer-tools-test-layers"
 version = "0.1.0"
 dependencies = [
  "cargo-platform",
+ "oer-tools-chip-profile",
  "oer-tools-image-build",
  "oer-tools-os-durable",
- "oer-tools-os-process",
  "oer-tools-registers-contracts",
- "oer-tools-registers-generate",
  "oer-tools-registers-model",
  "oer-tools-registers-shape",
  "proc-macro2",

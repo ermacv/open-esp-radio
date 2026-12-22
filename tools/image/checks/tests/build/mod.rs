@@ -94,8 +94,8 @@ pub struct HeldLink {
     pub entry: String,
 }
 
-/// The S31's runtime link of `facts` with `harts` harts, as
-/// `cargo registers generate` renders it, with the image's part of hot
+/// The S31's runtime link of `facts` with `harts` harts, as a link renders
+/// it, with the image's part of hot
 /// level `hot` and the link's part of `data`
 /// (`oer_tools_chip_render::parts`).
 pub fn runtime_link(

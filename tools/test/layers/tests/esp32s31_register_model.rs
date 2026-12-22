@@ -18,7 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
-use oer_tools_os_durable::{FileSystem as _, Host};
+use oer_tools_os_durable::{FileSystem as _, Host, Memory};
 use oer_tools_registers_model::{
     Chip, RegisterEvidenceSet,
     chip_model::{ChipModel, ControlKind, Location},
@@ -48,6 +48,59 @@ fn evidence() -> RegisterEvidenceSet {
 
 fn model() -> ChipModel {
     chip().model
+}
+
+/// The checkout's files a chip's model and facts are read from, in memory
+/// below `/checkout`: what the stand's service carries.
+fn carried() -> (Memory, PathBuf, Vec<PathBuf>) {
+    let (fs, root) = (Memory::new(), PathBuf::from("/checkout"));
+    let files = oer_tools_chip_profile::service_inputs(&Host, &self::root())
+        .expect("the files the service reads");
+    for file in &files {
+        let bytes = Host.read(&self::root().join(file)).expect("a listed file");
+        fs.put(&root.join(file), &bytes).expect("a file in memory");
+    }
+    (fs, root, files)
+}
+
+/// The PAC's recipe reruns on `Chip::inputs`: every file of the chip's
+/// registers, of a unit and of a device it takes lies below one of them.
+#[test]
+fn the_model_names_every_place_it_is_read_from() {
+    let (fs, root, files) = carried();
+    let chip = Chip::load(&fs, &root, "esp32s31").expect("the model loads from the carried files");
+    for file in files.iter().filter(|file| {
+        file.starts_with("chips/esp32s31/registers")
+            || file.starts_with("ip")
+            || file.starts_with("devices")
+    }) {
+        assert!(
+            chip.inputs
+                .iter()
+                .any(|input| root.join(file).starts_with(input)),
+            "{} is below no input: {:?}",
+            file.display(),
+            chip.inputs
+        );
+    }
+}
+
+/// The model is held against the facts where it is loaded, so no reader of
+/// it, the PAC's recipe among them, takes one that disagrees.
+#[test]
+fn a_model_that_disagrees_with_its_facts_does_not_load() {
+    let (fs, root, _) = carried();
+    let path = root.join("chips/esp32s31/facts/chip.toml");
+    let facts = String::from_utf8(fs.read(&path).expect("the facts")).expect("text");
+    let named = "power-on = \"CHIP_POWER_ON\"";
+    assert_eq!(facts.matches(named).count(), 1);
+    let edited = facts.replace(named, "power-on = \"NO_SUCH_VALUE\"");
+    fs.put(&path, edited.as_bytes()).expect("the edited facts");
+    let error = Chip::load(&fs, &root, "esp32s31")
+        .err()
+        .expect("the facts name a value the model lacks")
+        .to_string();
+    assert!(error.contains("power-on` NO_SUCH_VALUE"), "{error}");
 }
 
 #[test]

@@ -8,10 +8,9 @@ in `../tests.rs`, read with `include_bytes!`).
 It is the pinned toolchain's `ld.lld` output for the esp32s31 profile:
 `loader_object` in `../../../tests/toolchain.rs` (an entry, the ESP-IDF
 application descriptor, a 64-byte runtime payload and the flash tuning
-reference), linked by the committed
-`chips/esp32s31/platform/layout/linker/bootstrap.x` and its module's
-`modules/esp32-s31-wroom/module.x`, which the test takes by
-`include_str!`.
+reference), linked by the S31's `bootstrap.x` and its module's
+`module.x`, which the test renders
+(`oer_tools_chip_render::script::tracked`).
 
 `the_shared_script_encodes_two_read_only_mappings_and_the_loader_rejects_one`
 in `../../../tests/toolchain.rs` makes that link and compares it with

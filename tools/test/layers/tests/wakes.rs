@@ -25,7 +25,6 @@ fn visit(directory: &Path, files: &mut Vec<std::path::PathBuf>) -> std::io::Resu
                 visit(&path, files)?;
             }
         } else if path.extension().is_some_and(|extension| extension == "rs")
-            && name != "generated.rs"
             && !name.starts_with("test")
         {
             files.push(path);

@@ -136,7 +136,7 @@ crate's module tree:
 - `chips/esp32s31/facts/` holds chip, module and board facts, partitions,
   ROM functions and stack budgets. `registers/` holds block types, layouts,
   the chip root, evidence and ownership policy, and `vendor/` holds artifact
-  pins and generated facts. `platform/layout/linker/` holds the chip's linker fragments.
+  pins and generated facts.
 - `chips/family/platform/executor/` contains the executor and its `bind!` macro,
   without a chip-specific feature or dependency. `chips/esp32s31/platform/runtime/`
   declares the `Esp32s31` executor binding over the HAL's platform port,

@@ -66,6 +66,24 @@ pub(crate) fn refused(error: oer_tools_link_script::Error) -> oer_tools_chip_fac
     format!("the link engine refuses the scripts: {error}").into()
 }
 
+/// The scripts of the tracked chip `id`, from its facts and the family's
+/// link rows, and the files they are read from.
+pub fn tracked(id: &str) -> Result<(Scripts, Vec<String>)> {
+    let (facts, files) = oer_tools_chip_facts::tracked::facts(id)?;
+    let rows = oer_tools_chip_facts::sections::family()?;
+    let vectors = Vectors::of(&facts)?;
+    let (module_file, _) = crate::link::module_layer(&files)?;
+    let (layout, layout_files) = StagedLayout::tracked(id)?;
+    let scripts = scripts(&Chip {
+        facts: &facts,
+        layout: &layout,
+        rows: &rows,
+        vectors: &vectors,
+        module_file,
+    })?;
+    Ok((scripts, layout_files))
+}
+
 /// The chip's scripts, checked together: each entry with the module's part.
 pub fn scripts(chip: &Chip<'_>) -> Result<Scripts> {
     let module = module(chip)?;
