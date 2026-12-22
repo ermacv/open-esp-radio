@@ -6,13 +6,15 @@
 //! (`amsdu`) or cell E's (`ccmp`).
 use crate::pair;
 use crate::radio::{
-    Brought, Failure, Placed, RadioTimer, SessionParts, TaskTimer, apart, begin, bring_up, phase,
-    place, prepare, stop_after_edge,
+    Cold, Failure, Identity, On, Placed, RadioTimer, Registered, SessionParts, TaskTimer, TunedIn,
+    apart, begin, phase, place, prepare, register_observed, stop_after_edge, tune_in,
 };
 use crate::usb;
 use core::mem::MaybeUninit;
 use oer_chips_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every};
-use oer_chips_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
+use oer_chips_esp32s31_hal::peripherals::temperature_sensor::{
+    PoweredTemperature, SAR_I2C_RESET_SETTLE,
+};
 use oer_chips_esp32s31_hal::{
     layouts::DmaWindow,
     peripherals::usb_serial_jtag::ConsoleInterrupt,
@@ -23,13 +25,14 @@ use oer_chips_esp32s31_hal::{
         timg0_alarm::Timg0AlarmInterrupt,
     },
     radio::ieee80211::{
+        client::{MacAtRest, UnresetMac, WifiOff},
         dma::{
             receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
             space::ChipDma,
         },
         registers::WifiRxDmaRegisters,
     },
-    system::owner::RadioAccess,
+    system::owner::{MacInterruptEnable, MacPowerInterruptRegisters, RadioAccess},
     system::root::Root,
 };
 use oer_chips_esp32s31_platform_board as board;
@@ -740,36 +743,36 @@ fn first_of<T, const N: usize>(items: impl Iterator<Item = T>) -> Option<[T; N]>
 /// The permit of one command's result: the radio level's task names no
 /// part of the HIL agent, only the service's request and answer types as
 /// data.
-type Reply<'a> = crate::radio::Done<'a, Outcome>;
+type Reply<'e> = crate::radio::Done<'e, SenderCommand, Outcome, RadioNotify>;
 
-/// Gives a command's result through its permit.
+/// Gives a command's result, and the radio level's end back for the next one.
 ///
 /// The body is made by `body` inside this function's own frame, never
 /// inlined into its caller's: a command's answer and the outcome around it
 /// lie here, once, not in a slot of each arm of the caller's `match`
 /// (tasks/676).
 #[inline(never)]
-fn answer<B: Into<Answer>>(done: Reply<'_>, body: impl FnOnce() -> B) {
-    done.answer(Outcome::Answer(body().into()));
+fn answer<'e, B: Into<Answer>>(done: Reply<'e>, body: impl FnOnce() -> B) -> &'e mut RadioWork {
+    done.answer(Outcome::Answer(body().into()))
 }
 
 /// Answer `request` with its endpoint's refusal. The registration's waits
 /// are never refused: `book` answers them.
-fn refuse(
-    identity: Reply<'_>,
+fn refuse<'e>(
+    identity: Reply<'e>,
     request: SenderCommand,
     refusal: Refusal,
     book: &crate::radio::WaitBook,
-) {
+) -> &'e mut RadioWork {
     match request {
         SenderCommand::RegistrationWaits(_) => answer(identity, || book.registration()),
         SenderCommand::PhySearches(_) => answer(identity, || service::Searches::Refused(refusal)),
         SenderCommand::SnapshotUp(_) => {
-            answer(identity, || service::SnapshotPage::Refused(refusal));
+            answer(identity, || service::SnapshotPage::Refused(refusal))
         }
         SenderCommand::BringUp(_) => answer(identity, || service::BroughtUp::Refused(refusal)),
         SenderCommand::ReceiveCounters(_) => {
-            answer(identity, || service::Counters::Refused(refusal));
+            answer(identity, || service::Counters::Refused(refusal))
         }
         SenderCommand::Stop(_) => answer(identity, || service::Stopped::Refused(refusal)),
         SenderCommand::Target(_) => answer(identity, || service::Targeted::Refused(refusal)),
@@ -783,7 +786,7 @@ fn refuse(
         SenderCommand::QueueWords(_) => answer(identity, || service::QueueBank::Refused(refusal)),
         SenderCommand::QueueRun(_) => answer(identity, || service::QueueRan::Refused(refusal)),
         SenderCommand::LevelRestart(_) => {
-            answer(identity, || service::LevelRestarted::Refused(refusal));
+            answer(identity, || service::LevelRestarted::Refused(refusal))
         }
     }
 }
@@ -796,12 +799,12 @@ fn refuse(
     reason = "every step is refused until the next boot; the task's type is `Result<Infallible, Ended>`"
 )]
 async fn down(
-    mut inbox: RadioWork,
+    mut inbox: &mut RadioWork,
     book: &crate::radio::WaitBook,
 ) -> Result<core::convert::Infallible, Ended> {
     loop {
         let (request, identity) = inbox.next().await;
-        refuse(identity, request, Refusal::Down, book);
+        inbox = refuse(identity, request, Refusal::Down, book);
     }
 }
 
@@ -831,7 +834,6 @@ async fn worker(
     installed: installed::Installed<'_>,
 ) -> Result<(SessionParts, RadioWork), Ended> {
     let cycles = parts.cycles;
-    let ap = parts.ap;
     let book = crate::radio::WaitBook::default();
     let bring = loop {
         let (request, id) = inbox.next().await;
@@ -842,13 +844,12 @@ async fn worker(
                 id.answer(Outcome::Ending);
                 return Ok((parts, inbox));
             }
-            other => refuse(id, other, Refusal::NotUp, &book),
+            other => {
+                refuse(id, other, Refusal::NotUp, &book);
+            }
         }
     };
     let timer = RadioTimer::counted(waits, cycles, &book);
-    // The sender's frame number, one a frame it sends to the receiver or
-    // broadcasts, so that each frame is told apart.
-    let mut sequence: u16 = 0;
     let mut radio_memory = MaybeUninit::uninit();
     let mut phy_memory = MaybeUninit::uninit();
     let mut air = MaybeUninit::uninit();
@@ -870,20 +871,126 @@ async fn worker(
     let powered = sensor.power_on_for_registration(|| {
         oer_chips_esp32s31_radio_phy::wait::short_settle(&timer, SAR_I2C_RESET_SETTLE);
     });
-    let mut unobserved = crate::radio::Unobserved;
-    // Coexistence stays held for the run.
-    let mut held = crate::radio::Held::new();
-    let up = async {
-        let brought = apart!(bring_up(
-            &timer,
-            phy,
-            &powered,
-            rest,
-            &mut unobserved,
-            &mut held,
-        ))?;
-        // The ring's parts: the table, the walker's registers, the arena
-        // and its buffers.
+    let crate::radio::Rest {
+        wifi,
+        mac_irq,
+        identity,
+    } = rest;
+    // What can fail before Wi-Fi is on, and the memory of the whole life.
+    let registered = async {
+        let mut registered =
+            register_observed(&timer, phy, &powered, &mut crate::radio::Unobserved).await?;
+        let mut cold = Cold::of(&mut registered.phy, identity)?;
+        let claims = Claims::claim(&mut cold.sources)?;
+        Ok((registered, cold, claims))
+    };
+    let (
+        Registered {
+            mut phy,
+            polls: register_polls,
+            micros: register_micros,
+        },
+        cold,
+        claims,
+    ) = match registered.await {
+        Ok(registered) => registered,
+        Err((phase, index)) => {
+            let inbox = answer(bring, || {
+                service::BroughtUp::Failed(service::Failure { phase, index })
+            });
+            return down(inbox, &book).await.map(|never| match never {});
+        }
+    };
+    let (wifi, walker) = WifiOff::from_partition(wifi);
+    let left = {
+        let life = wifi.on(&mut phy, async |on, mac| {
+            serving(
+                on,
+                mac,
+                Serving {
+                    bring,
+                    timer: &timer,
+                    book: &book,
+                    powered: &powered,
+                    identity,
+                    cold,
+                    claims,
+                    mac_irq,
+                    power_irq: &mut power_irq,
+                    walker,
+                    air: &mut air,
+                    port,
+                    gate: &mut gate,
+                    cycles,
+                    reset,
+                    register_polls,
+                    register_micros,
+                },
+            )
+            .await
+        });
+        let (_wifi, left) = apart!(life);
+        left
+    };
+    // Wi-Fi is off; the PHY goes down, then the sensor.
+    drop(phy);
+    drop(powered);
+    let inbox = match left {
+        Left::Failed(bring, (phase, index)) => answer(bring, || {
+            service::BroughtUp::Failed(service::Failure { phase, index })
+        }),
+        Left::Stopped(id, micros) => answer(id, || service::Stopped::Stopped {
+            micros,
+            keeper: None,
+        }),
+    };
+    down(inbox, &book).await.map(|never| match never {})
+}
+
+/// How the sender's life under Wi-Fi ended, its answer owed.
+enum Left<'e> {
+    /// The bring-up failed at its step, the MAC at rest.
+    Failed(Reply<'e>, Failure),
+    /// Stopped as asked, in so many microseconds.
+    Stopped(Reply<'e>, u32),
+}
+
+/// What the sender's life under Wi-Fi works with.
+struct Serving<'e, 'a, 't, 'p, 'id> {
+    /// The bring-up, answered once the MAC runs.
+    bring: Reply<'e>,
+    timer: &'a RadioTimer<'t>,
+    book: &'a crate::radio::WaitBook,
+    powered: &'a PoweredTemperature<'a>,
+    identity: Identity,
+    cold: Cold,
+    claims: Claims,
+    mac_irq: MacInterruptEnable,
+    power_irq: &'a mut MacPowerInterruptRegisters,
+    walker: WifiRxDmaRegisters,
+    air: &'p mut MaybeUninit<transmit::Air<'id>>,
+    port: installed::ProbeRadio<'id>,
+    gate: &'a mut oer_protocols_ieee80211_contracts_port::TransmitGate<'id>,
+    cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
+    reset: u32,
+    register_polls: u32,
+    register_micros: u32,
+}
+
+/// The memory the sender's life takes, claimed before Wi-Fi is on, so that
+/// nothing after the MAC's start can fail.
+struct Claims {
+    table: RxTable<RING>,
+    arena: Arena<SenderRx, BYTES>,
+    ring: [Handle<SenderRx>; RING],
+    place: &'static mut MaybeUninit<RxRing<SenderRx, BYTES, RING, WifiRxDmaRegisters>>,
+    transmit: transmit::Claimed,
+    msdu: &'static mut stream::Msdu,
+    frames: queues::Frames,
+}
+
+impl Claims {
+    fn claim(sources: &mut crate::radio::Sources) -> Result<Self, Failure> {
         let table = RX_TABLE.take().ok_or((phase::RING, 0))?;
         let table = RxTable::place::<ChipDma>(table).map_err(|_| (phase::RING, 1))?;
         let (arena, mut fresh) = Arena::<SenderRx, BYTES>::claim().ok_or((phase::RING, 2))?;
@@ -891,112 +998,116 @@ async fn worker(
         let place = RING_PLACE
             .try_init(MaybeUninit::uninit())
             .ok_or((phase::RING, 5))?;
-        let Brought {
-            mut phy,
-            register_polls,
-            register_micros,
-            channel_micros,
-            temperature_dac,
-            mut clocked,
-            first,
-            mut walker,
-            mut sources,
-            mac,
-            channel,
-            mut mac_irq,
-            station,
-        } = brought;
-        // S4 to S10: the first reset, the cold preparation and the channel,
-        // the core, the publication, the walker, the MAC's receive.
-        let reset =
-            phy.radio()
-                .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::WIDTH);
-        // The preparation's channel is the bring-up's second; its time and
-        // DAC are not reported.
-        let dac = crate::radio::FirstDac::default();
-        let (prepared, _channel_micros) = apart!(prepare(
-            &mut clocked,
-            &mut phy,
-            &mut walker,
-            &mut sources,
-            reset,
-            mac,
-            channel,
-            &timer,
-            &powered,
-            &dac,
-        ))?;
-        let parts = RxRingParts {
+        Ok(Self {
             table,
-            walker,
             arena,
             ring,
-        };
-        mac_irq.mask_all_mac_interrupts();
-        let (run, ring, enabled, queues) = begin::<_, BYTES, RING, SERVED>(
-            clocked,
-            oer_chips_esp32s31_radio_ieee80211_port::Masked::take(&mut power_irq),
-            prepared,
             place,
-            parts,
-        );
-        // No line routes the sender's MAC source: its mask is published
-        // with the router's proof that none does.
-        mac_irq.publish_mac_interrupt_mask(
-            oer_chips_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK,
-        );
-        let sender = transmit::prepare(&mut sources, queues, port, &mut air)?;
-        let msdu = stream::msdu()?;
-        let frames = queues::Frames::claim()?;
-        Ok((
-            (
-                phy,
-                register_micros,
-                register_polls,
-                channel_micros,
-                temperature_dac,
-            ),
-            run,
-            ring,
-            enabled,
-            mac_irq,
-            station,
-            sender,
-            msdu,
-            frames,
-        ))
-    };
-    let (
-        // The PHY's guard, RF open, stays held for the run.
-        (mut phy, register_micros, register_polls, channel_micros, temperature_dac),
-        mut run,
-        mut ring,
-        enabled,
+            transmit: transmit::claim(sources)?,
+            msdu: stream::msdu()?,
+            frames: queues::Frames::claim()?,
+        })
+    }
+}
+
+/// The sender's life under Wi-Fi: the bring-up's rest, then each step the host
+/// asks for, until its stop. Every way out gives the MAC back at rest: before
+/// its start as it is, after it through the one stop.
+async fn serving<'e>(
+    on: &mut On<'_, '_, '_, '_>,
+    mac: UnresetMac,
+    with: Serving<'e, '_, '_, '_, '_>,
+) -> (MacAtRest, Left<'e>) {
+    let Serving {
+        bring,
+        timer,
+        book,
+        powered,
+        identity,
+        mut cold,
+        claims,
         mut mac_irq,
-        station,
-        mut sender,
+        power_irq,
+        mut walker,
+        air,
+        port,
+        gate,
+        cycles,
+        reset,
+        register_polls,
+        register_micros,
+    } = with;
+    let (station, ap) = (identity.station, identity.ap);
+    // The sender's frame number, one a frame it sends to the receiver or
+    // broadcasts, so that each frame is told apart.
+    let mut sequence: u16 = 0;
+    let mut words = pair::PowerReadings::new();
+    let mut unobserved = crate::radio::Unobserved;
+    let tuned = apart!(tune_in(on, timer, powered, &mut unobserved, &mut words,));
+    let TunedIn {
+        channel_micros,
+        temperature_dac,
+    } = match tuned {
+        Ok(tuned) => tuned,
+        Err(failure) => return (mac.into(), Left::Failed(bring, failure)),
+    };
+    let Claims {
+        table,
+        arena,
+        ring,
+        place,
+        transmit: claimed,
         msdu,
         mut frames,
-    ) = match up.await {
-        Ok(up) => up,
-        Err((phase, index)) => {
-            answer(bring, || {
-                service::BroughtUp::Failed(service::Failure { phase, index })
-            });
-            return down(inbox, &book).await.map(|never| match never {});
-        }
+    } = claims;
+    // S4 to S10: the first reset, the cold preparation and the channel, the
+    // core, the publication, the walker, the MAC's receive. The preparation's
+    // channel is the bring-up's second; its time and DAC are not reported.
+    let mac = on.reset(mac, crate::radio::WIDTH);
+    let dac = crate::radio::FirstDac::default();
+    let prepared = apart!(prepare(
+        on,
+        mac,
+        &mut walker,
+        &mut cold,
+        timer,
+        powered,
+        &dac
+    ));
+    let prepared = match prepared {
+        Ok((prepared, _channel_micros)) => prepared,
+        Err((mac, failure)) => return (mac, Left::Failed(bring, failure)),
     };
-    answer(bring, || service::BroughtUp::Up {
+    let parts = RxRingParts {
+        table,
+        walker,
+        arena,
+        ring,
+    };
+    mac_irq.mask_all_mac_interrupts();
+    let (mut run, mut ring, enabled, queues) = begin::<_, BYTES, RING, SERVED>(
+        prepared,
+        oer_chips_esp32s31_radio_ieee80211_port::Masked::take(power_irq),
+        place,
+        parts,
+    );
+    // No line routes the sender's MAC source: its mask is published
+    // with the router's proof that none does.
+    mac_irq.publish_mac_interrupt_mask(
+        oer_chips_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK,
+    );
+    let mut sender = transmit::begin(claimed, queues, port, air);
+    let mut inbox = answer(bring, || service::BroughtUp::Up {
         station,
         ap,
         register_micros,
         register_polls,
         channel_micros,
         temperature_dac,
-        record: crate::radio::phy_record_of(phy.state().record()),
+        record: crate::radio::phy_record_of(on.over().state().record()),
     });
     let mut up = pair::Readings::new();
-    pair::up(&mut up, reset, &mut phy, &powered);
+    pair::up(&mut up, reset, on.over(), powered);
     // The receiver the host named, absent until its `target`.
     let mut receiver = None;
     // The last round's ends, written by the rounds where they are kept.
@@ -1009,24 +1120,25 @@ async fn worker(
         match request {
             SenderCommand::SnapshotUp(request) => {
                 let power = transmit::queue_power(run.access());
-                answer(id, || pair::page_with(&up, &power, request.page));
+                inbox = answer(id, || pair::page_with(&up, &power, request.page));
             }
-            SenderCommand::RegistrationWaits(_) => answer(id, || book.registration()),
+            SenderCommand::RegistrationWaits(_) => inbox = answer(id, || book.registration()),
             SenderCommand::PhySearches(_) => {
-                answer(id, || crate::radio::searches_of(phy.state().record()));
+                inbox = answer(id, || crate::radio::searches_of(on.over().state().record()));
             }
             SenderCommand::BringUp(_) => {
-                answer(id, || service::BroughtUp::Refused(Refusal::AlreadyUp));
+                inbox = answer(id, || service::BroughtUp::Refused(Refusal::AlreadyUp));
             }
             SenderCommand::LevelRestart(_) => {
-                answer(id, || service::LevelRestarted::Refused(Refusal::AlreadyUp));
+                inbox = answer(id, || service::LevelRestarted::Refused(Refusal::AlreadyUp));
             }
-            SenderCommand::ReceiveCounters(_) => answer(id, || {
-                pair::counters(
-                    run.readings(),
-                    Some({
-                        let controls = ring.descriptor_controls();
-                        pair::ring_state(
+            SenderCommand::ReceiveCounters(_) => {
+                inbox = answer(id, || {
+                    pair::counters(
+                        run.readings(),
+                        Some({
+                            let controls = ring.descriptor_controls();
+                            pair::ring_state(
                             ring.standing(),
                             controls.map(|control| {
                                 #[expect(
@@ -1037,52 +1149,55 @@ async fn worker(
                             }),
                             controls.map(pair::seat),
                         )
-                    }),
-                )
-            }),
+                        }),
+                    )
+                })
+            }
             SenderCommand::Target(_) if matches!(steps, Steps::Failed) => {
-                answer(id, || service::Targeted::Refused(Refusal::StepFailed));
+                inbox = answer(id, || service::Targeted::Refused(Refusal::StepFailed));
             }
             SenderCommand::Round(_) if matches!(steps, Steps::Failed) => {
-                answer(id, || service::Sent::Refused(Refusal::StepFailed));
+                inbox = answer(id, || service::Sent::Refused(Refusal::StepFailed));
             }
             SenderCommand::Single(_) if matches!(steps, Steps::Failed) => {
-                answer(id, || service::SentOne::Refused(Refusal::StepFailed));
+                inbox = answer(id, || service::SentOne::Refused(Refusal::StepFailed));
             }
             SenderCommand::Burst(_) if matches!(steps, Steps::Failed) => {
-                answer(id, || service::Bursted::Refused(Refusal::StepFailed));
+                inbox = answer(id, || service::Bursted::Refused(Refusal::StepFailed));
             }
             SenderCommand::Keyed(_) if matches!(steps, Steps::Failed) => {
-                answer(id, || service::KeyedSent::Refused(Refusal::StepFailed));
+                inbox = answer(id, || service::KeyedSent::Refused(Refusal::StepFailed));
             }
             SenderCommand::Stream(_) if matches!(steps, Steps::Failed) => {
-                answer(id, || {
+                inbox = answer(id, || {
                     service::Streamed::of(service::StreamEnded::Refused(Refusal::StepFailed))
                 });
             }
             SenderCommand::QueueRun(_) if matches!(steps, Steps::Failed) => {
-                answer(id, || service::QueueRan::Refused(Refusal::StepFailed));
+                inbox = answer(id, || service::QueueRan::Refused(Refusal::StepFailed));
             }
-            SenderCommand::QueueWords(request) => answer(id, || {
-                match oer_portable_bounded::Index::new(usize::from(request.queue)) {
-                    Ok(queue) => {
-                        let (bank, shared) = queues::words(queue);
-                        service::QueueBank::Read { bank, shared }
+            SenderCommand::QueueWords(request) => {
+                inbox = answer(id, || {
+                    match oer_portable_bounded::Index::new(usize::from(request.queue)) {
+                        Ok(queue) => {
+                            let (bank, shared) = queues::words(queue);
+                            service::QueueBank::Read { bank, shared }
+                        }
+                        Err(_) => service::QueueBank::Refused(Refusal::NoSuchQueue),
                     }
-                    Err(_) => service::QueueBank::Refused(Refusal::NoSuchQueue),
-                }
-            }),
+                })
+            }
             SenderCommand::QueueRun(request) => {
                 let lanes = match crate::lanes::lanes(&request) {
                     Ok(lanes) => lanes,
                     Err(refusal) => {
-                        answer(id, || service::QueueRan::Refused(refusal));
+                        inbox = answer(id, || service::QueueRan::Refused(refusal));
                         continue;
                     }
                 };
                 let ran = apart!(frames.run(
                     run.access(),
-                    &timer,
+                    timer,
                     &mut sender,
                     station,
                     (&request, lanes),
@@ -1093,10 +1208,10 @@ async fn worker(
                             // Queue 0 sends no more.
                             steps = Steps::Failed;
                         }
-                        answer(id, || ran);
+                        inbox = answer(id, || ran);
                     }
                     Err((phase, index)) => {
-                        answer(id, || {
+                        inbox = answer(id, || {
                             service::QueueRan::Failed(service::Failure { phase, index })
                         });
                         // A frame may still be the hardware's.
@@ -1108,12 +1223,12 @@ async fn worker(
                 let refused =
                     |refusal| service::Streamed::of(service::StreamEnded::Refused(refusal));
                 let Some(peer) = receiver else {
-                    answer(id, || refused(Refusal::NoReceiver));
+                    inbox = answer(id, || refused(Refusal::NoReceiver));
                     continue;
                 };
                 // Opened as the installation was made, for its life.
                 let GateNow::Open(open_gate) = gate.now() else {
-                    answer(id, || refused(Refusal::Down));
+                    inbox = answer(id, || refused(Refusal::Down));
                     continue;
                 };
                 let data = transmit::Addresses {
@@ -1123,7 +1238,7 @@ async fn worker(
                 };
                 apart!(sender.stream(
                     run.access(),
-                    &timer,
+                    timer,
                     (&data, &request, &mut *msdu),
                     &open_gate,
                     &mut streamed,
@@ -1132,22 +1247,22 @@ async fn worker(
                     // A chain may still be the hardware's.
                     steps = Steps::Failed;
                 }
-                answer(id, || streamed.clone());
+                inbox = answer(id, || streamed.clone());
             }
             SenderCommand::Keyed(request) => {
                 let Some(peer) = receiver else {
-                    answer(id, || service::KeyedSent::Refused(Refusal::NoReceiver));
+                    inbox = answer(id, || service::KeyedSent::Refused(Refusal::NoReceiver));
                     continue;
                 };
                 if !service::SINGLE_LENGTHS.contains(&request.length) {
-                    answer(id, || {
+                    inbox = answer(id, || {
                         service::KeyedSent::Refused(Refusal::LengthOutOfRange)
                     });
                     continue;
                 }
                 let sent = apart!(sender.keyed(
                     run.access(),
-                    &timer,
+                    timer,
                     transmit::Data {
                         addresses: transmit::Addresses {
                             receiver: peer,
@@ -1162,9 +1277,9 @@ async fn worker(
                     &mut sequence,
                 ));
                 match sent {
-                    Ok(sent) => answer(id, || sent),
+                    Ok(sent) => inbox = answer(id, || sent),
                     Err((phase, index)) => {
-                        answer(id, || {
+                        inbox = answer(id, || {
                             service::KeyedSent::Failed(service::Failure { phase, index })
                         });
                         // The frame may still be the hardware's.
@@ -1174,13 +1289,13 @@ async fn worker(
             }
             SenderCommand::Burst(request) => {
                 let Some(peer) = receiver else {
-                    answer(id, || service::Bursted::Refused(Refusal::NoReceiver));
+                    inbox = answer(id, || service::Bursted::Refused(Refusal::NoReceiver));
                     continue;
                 };
                 if let service::To::Receiver { length } = request.to
                     && !service::SINGLE_LENGTHS.contains(&length)
                 {
-                    answer(id, || service::Bursted::Refused(Refusal::LengthOutOfRange));
+                    inbox = answer(id, || service::Bursted::Refused(Refusal::LengthOutOfRange));
                     continue;
                 }
                 let (mut ended, mut acknowledged, mut reclaimed) = (0_u16, 0_u16, 0_u16);
@@ -1189,7 +1304,7 @@ async fn worker(
                 let began = timer.now();
                 for frame in 0..request.frames {
                     if frame != 0 && request.gap_micros != 0 {
-                        wait_micros(&timer, u64::from(request.gap_micros)).await;
+                        wait_micros(timer, u64::from(request.gap_micros)).await;
                     }
                     let sent = match request.to {
                         service::To::Receiver { length } => {
@@ -1206,7 +1321,7 @@ async fn worker(
                                         sequence: next(&mut sequence),
                                         rate: request.rate,
                                     },
-                                    &timer,
+                                    timer,
                                 )
                                 .await
                         }
@@ -1217,7 +1332,7 @@ async fn worker(
                                     station,
                                     usize::from(length),
                                     next(&mut sequence),
-                                    &timer,
+                                    timer,
                                 )
                                 .await
                         }
@@ -1248,14 +1363,16 @@ async fn worker(
                     }
                 }
                 match failure {
-                    None => answer(id, || service::Bursted::Sent {
-                        ended,
-                        acknowledged,
-                        reclaimed,
-                        unheard,
-                    }),
+                    None => {
+                        inbox = answer(id, || service::Bursted::Sent {
+                            ended,
+                            acknowledged,
+                            reclaimed,
+                            unheard,
+                        })
+                    }
                     Some((phase, index)) => {
-                        answer(id, || {
+                        inbox = answer(id, || {
                             service::Bursted::Failed(service::Failure { phase, index })
                         });
                         // As after a failed single: the frame may still be
@@ -1266,11 +1383,11 @@ async fn worker(
             }
             SenderCommand::Single(request) => {
                 let Some(peer) = receiver else {
-                    answer(id, || service::SentOne::Refused(Refusal::NoReceiver));
+                    inbox = answer(id, || service::SentOne::Refused(Refusal::NoReceiver));
                     continue;
                 };
                 if !service::SINGLE_LENGTHS.contains(&request.length) {
-                    answer(id, || service::SentOne::Refused(Refusal::LengthOutOfRange));
+                    inbox = answer(id, || service::SentOne::Refused(Refusal::LengthOutOfRange));
                     continue;
                 }
                 match sender
@@ -1286,13 +1403,13 @@ async fn worker(
                             sequence: next(&mut sequence),
                             rate: service::Rate::Ofdm6M,
                         },
-                        &timer,
+                        timer,
                     )
                     .await
                 {
-                    Ok(end) => answer(id, || service::SentOne::Ended { end }),
+                    Ok(end) => inbox = answer(id, || service::SentOne::Ended { end }),
                     Err((phase, index)) => {
-                        answer(id, || {
+                        inbox = answer(id, || {
                             service::SentOne::Failed(service::Failure { phase, index })
                         });
                         // As after a failed round: the frame may still be
@@ -1303,11 +1420,11 @@ async fn worker(
             }
             SenderCommand::Target(request) => {
                 receiver = Some(request.receiver);
-                answer(id, || service::Targeted::Targeted);
+                inbox = answer(id, || service::Targeted::Targeted);
             }
             SenderCommand::Round(request) => {
                 let Some(peer) = receiver else {
-                    answer(id, || service::Sent::Refused(Refusal::NoReceiver));
+                    inbox = answer(id, || service::Sent::Refused(Refusal::NoReceiver));
                     continue;
                 };
                 let began = EmbassyClock.now();
@@ -1321,7 +1438,7 @@ async fn worker(
                         rounds: request.rounds,
                     },
                     run.access(),
-                    &timer,
+                    timer,
                     &mut cases,
                 ));
                 let micros = u32::try_from(
@@ -1332,13 +1449,15 @@ async fn worker(
                 )
                 .unwrap_or(u32::MAX);
                 match sent {
-                    Ok(()) => answer(id, || service::Sent::Sent {
-                        cases: cases.clone(),
-                        micros,
-                    }),
+                    Ok(()) => {
+                        inbox = answer(id, || service::Sent::Sent {
+                            cases: cases.clone(),
+                            micros,
+                        })
+                    }
                     Err(stop) => {
                         let (phase, index) = stop.failure;
-                        answer(id, || {
+                        inbox = answer(id, || {
                             service::Sent::Failed(service::RoundFailure {
                                 failure: service::Failure { phase, index },
                                 round: stop.round,
@@ -1359,8 +1478,8 @@ async fn worker(
                 let began = EmbassyClock.now();
                 let bank = oer_chips_esp32s31_radio_ieee80211_port::Masked::take(&mut mac_irq);
                 let edge = ring.stop_walker(enabled);
-                let mut stopped = stop_after_edge(phy.radio(), run, &bank, ring, edge, cycles);
-                sender.retire(&mut stopped.access, &timer, stopped.transmit);
+                let mut stopped = stop_after_edge(on, run, &bank, ring, edge, cycles);
+                sender.retire(stopped.mac.access(), timer, stopped.transmit);
                 let micros = u32::try_from(
                     EmbassyClock
                         .now()
@@ -1368,11 +1487,7 @@ async fn worker(
                         .as_micros(),
                 )
                 .unwrap_or(u32::MAX);
-                answer(id, || service::Stopped::Stopped {
-                    micros,
-                    keeper: None,
-                });
-                return down(inbox, &book).await.map(|never| match never {});
+                return (stopped.mac.into(), Left::Stopped(id, micros));
             }
         }
     }

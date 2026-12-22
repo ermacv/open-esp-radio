@@ -650,10 +650,55 @@ pub(crate) struct Cold {
     pub(crate) channel: Ghz2_4Channel,
 }
 
-/// Wi-Fi on and its channel tuned for the first time: the cold start's inputs,
-/// and what the bring-up answers of it.
+impl Cold {
+    /// The inputs of every cold start of a registration, from the PHY's
+    /// guard: data alone, no register is touched. The failure of a channel no
+    /// domain permits.
+    pub(crate) fn of(phy: &mut Phy<'_, '_, '_>, identity: Identity) -> Result<Self, Failure> {
+        let ceiling = Country::new(*b"DE")
+            .ok()
+            .and_then(RegulatoryDomain::of)
+            .and_then(|domain| {
+                domain
+                    .permit(oer_protocols_ieee80211_contracts_port::RegulatedChannel::from(CHANNEL))
+                    .ok()
+            })
+            .map(|permitted| {
+                permitted.tx_ceiling(board::wifi_power_limits(
+                    i32::from(PhyTxTargetPowerProfile::PRODUCTION.highest_quarter_dbm()) * 25,
+                    Some(1000),
+                ))
+            })
+            .ok_or((phase::CEILING, 0))?;
+        // The probe's own targets (`crate::transmit_targets`), under the ceiling.
+        let tx_power = crate::transmit_targets().with_maximum_quarter_dbm(ceiling.quarter_dbm());
+        let events = [
+            MacCoexEvent::Event1,
+            MacCoexEvent::Event3,
+            MacCoexEvent::Event10,
+            MacCoexEvent::Event15,
+        ];
+        let sources = Sources {
+            pti: events.map(|event| MacCoexPti::from(phy.radio().coex_pti(event.coex_event()))),
+            tx_power,
+            delay_random: identity.seed,
+        };
+        let mac = MacColdStartConfig {
+            handshake_deadline: MAC_COLD_HANDSHAKE_DEADLINE,
+            station_address: identity.station,
+            access_point_address: identity.ap,
+        };
+        Ok(Self {
+            sources,
+            mac,
+            channel: CHANNEL,
+        })
+    }
+}
+
+/// Wi-Fi on and its channel tuned for the first time: what the bring-up
+/// answers of it.
 pub(crate) struct TunedIn {
-    pub(crate) cold: Cold,
     /// The channel's selection, in microseconds.
     pub(crate) channel_micros: u32,
     /// The DAC the first temperature read after the registration found.
@@ -789,12 +834,11 @@ pub(crate) async fn register_observed<'p, 'a, 't, O: BringUpObserver>(
 
 /// The bring-up under Wi-Fi's level, before the MAC's first reset: the words
 /// just after the power-up and the clocks into `powered`, the tracking due,
-/// the channel, `observer` shown RF open on it, and the cold start's inputs.
+/// the channel, `observer` shown RF open on it.
 pub(crate) async fn tune_in<O: BringUpObserver>(
     on: &mut On<'_, '_, '_, '_>,
     timer: &RadioTimer<'_>,
     sensor: &PoweredTemperature<'_>,
-    identity: Identity,
     observer: &mut O,
     powered: &mut crate::pair::PowerReadings,
 ) -> Result<TunedIn, Failure> {
@@ -811,45 +855,7 @@ pub(crate) async fn tune_in<O: BringUpObserver>(
     let channel = CHANNEL;
     let channel_micros = tune(on.over(), sensor, channel, timer, &dac)?;
     apart!(observer.tuned(on.over(), sensor, timer))?;
-    let ceiling = Country::new(*b"DE")
-        .ok()
-        .and_then(RegulatoryDomain::of)
-        .and_then(|domain| {
-            domain
-                .permit(oer_protocols_ieee80211_contracts_port::RegulatedChannel::from(channel))
-                .ok()
-        })
-        .map(|permitted| {
-            permitted.tx_ceiling(board::wifi_power_limits(
-                i32::from(PhyTxTargetPowerProfile::PRODUCTION.highest_quarter_dbm()) * 25,
-                Some(1000),
-            ))
-        })
-        .ok_or((phase::CEILING, 0))?;
-    // The probe's own targets (`crate::transmit_targets`), under the ceiling.
-    let tx_power = crate::transmit_targets().with_maximum_quarter_dbm(ceiling.quarter_dbm());
-    let events = [
-        MacCoexEvent::Event1,
-        MacCoexEvent::Event3,
-        MacCoexEvent::Event10,
-        MacCoexEvent::Event15,
-    ];
-    let sources = Sources {
-        pti: events.map(|event| MacCoexPti::from(on.over().radio().coex_pti(event.coex_event()))),
-        tx_power,
-        delay_random: identity.seed,
-    };
-    let mac = MacColdStartConfig {
-        handshake_deadline: MAC_COLD_HANDSHAKE_DEADLINE,
-        station_address: identity.station,
-        access_point_address: identity.ap,
-    };
     Ok(TunedIn {
-        cold: Cold {
-            sources,
-            mac,
-            channel,
-        },
         channel_micros,
         temperature_dac: dac.get(),
     })
@@ -1002,8 +1008,10 @@ pub(crate) type Commands<Q, A, N> =
 /// The radio level's end of the hand-over.
 pub(crate) type Work<Q, A, N> =
     oer_portable_memory::Answering<'static, Q, A, N, oer_portable_memory::AtomicWaker>;
-/// The permit of one command's result.
-pub(crate) type Done<'a, A> = oer_portable_memory::Reply<'a, A, oer_portable_memory::AtomicWaker>;
+/// The radio level's end while it owes one command's result: answering gives
+/// the end back.
+pub(crate) type Done<'e, Q, A, N> =
+    oer_portable_memory::Reply<'e, 'static, Q, A, N, oer_portable_memory::AtomicWaker>;
 
 /// The hand-over over the radio level's two notifies: requests arrived and
 /// room for an answer, both its line's pend.
