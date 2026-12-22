@@ -29,18 +29,17 @@
 //!
 //! ```compile_fail,E0308
 //! use oer_portable_crypto::block::EngineStopped;
-//! use oer_portable_crypto::curve::{Completion, Exponent, FieldElement, Point};
-//! use oer_portable_crypto::curve::{Power, Request, Step};
-//! struct Root(FieldElement);
-//! impl Step for Root {
-//!     type Kind = Power;
+//! use oer_portable_crypto::curve::{Add, Completion, Point, Request, Step};
+//! struct Twice(Point);
+//! impl Step for Twice {
+//!     type Kind = Add;
 //!     type Lent<'a> = ();
-//!     fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Power> {
-//!         Request::power(by, &self.0, Exponent::Root)
+//!     fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Add> {
+//!         Request::add(by, &self.0, &self.0)
 //!     }
 //! }
-//! fn read<A>(root: &Root, completion: Completion<A>) -> Result<Point, EngineStopped> {
-//!     completion.answer(root)
+//! fn read<A>(twice: &Twice, completion: Completion<A>) -> Result<Point, EngineStopped> {
+//!     completion.answer(twice)
 //! }
 //! ```
 //!
@@ -67,6 +66,17 @@
 //! infinity. The group has a prime order, so their product is a point, and no
 //! caller asks whether it is. "Not on the curve" is an answer about the data;
 //! [`EngineStopped`] is the engine's one refusal, and it carries nothing.
+//!
+//! A [`Candidate`] is a point or none and does not say which: whether a
+//! secret names a point is itself a secret until its protocol says it may be
+//! read ([`Candidate::point`]).
+//!
+//! # Two operations that are procedures
+//!
+//! A product, a sum and a check are an engine's own. A map
+//! ([`Operation::Map`]) and a point of an x ([`Operation::Decompress`]) are
+//! some hundred multiplications modulo p, written once in [`procedure`] over
+//! an engine's one multiplication. Only they make those two answers.
 
 use core::marker::PhantomData;
 
@@ -74,8 +84,17 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::block::EngineStopped;
 
+pub mod procedure;
+
 /// Octets of a scalar and of a coordinate.
 pub const LEN: usize = 32;
+
+/// Octets of a value that is mapped to a point: half as many again as a
+/// coordinate's, so that its remainder modulo p is as good as uniform.
+///
+/// SOURCE: IEEE Std 802.11-2020, 12.4.4.2.3 (pwd-value: olen(p) +
+/// ceil(olen(p) / 2) octets).
+pub const MAP_LEN: usize = LEN + LEN / 2;
 
 /// The curve's prime p, most significant octet first.
 ///
@@ -92,6 +111,22 @@ pub const ORDER: [u8; LEN] = [
     0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51,
 ];
+
+/// n - 1.
+const ORDER_LESS_ONE: [u8; LEN] = {
+    let mut less = ORDER;
+    let [.., last] = &mut less;
+    // n is odd.
+    *last ^= 1;
+    less
+};
+
+/// One.
+const ONE: [u8; LEN] = {
+    let mut one = [0; LEN];
+    one[LEN - 1] = 1;
+    one
+};
 
 /// `minuend - subtrahend` modulo 2^256 and the borrow, 0 or 1, by the same
 /// steps for every value.
@@ -115,6 +150,95 @@ fn below(value: &[u8; LEN], bound: &[u8; LEN]) -> bool {
     core::hint::black_box(borrow) == 1
 }
 
+/// Whether the number of `octets` is below p, for a choice by masks.
+fn below_prime(octets: &[u8; LEN]) -> Mask {
+    let (mut difference, borrow) = subtract(octets, &PRIME);
+    difference.zeroize();
+    Mask::of_bit(borrow)
+}
+
+/// `first + second` modulo 2^256 and the carry, 0 or 1, by the same steps for
+/// every value.
+fn sum(first: &[u8; LEN], second: &[u8; LEN]) -> ([u8; LEN], u8) {
+    let mut sum = [0; LEN];
+    let mut carry = 0;
+    for ((octet, first), second) in sum.iter_mut().zip(first).zip(second).rev() {
+        let (value, once) = first.overflowing_add(*second);
+        let (value, twice) = value.overflowing_add(carry);
+        *octet = value;
+        // At most one of the two: a first carry leaves at most 254.
+        carry = u8::from(once) | u8::from(twice);
+    }
+    (sum, carry)
+}
+
+/// A choice that no branch is made by: every bit of the octet is set for
+/// yes, and none for no.
+#[derive(Clone, Copy, Zeroize)]
+struct Mask(u8);
+
+impl Mask {
+    const NO: Self = Self(0);
+    const YES: Self = Self(u8::MAX);
+
+    /// Yes for the bit 1, no for 0: the lowest of `bit`.
+    fn of_bit(bit: u8) -> Self {
+        Self(core::hint::black_box(0_u8.wrapping_sub(bit & 1)))
+    }
+
+    /// Whether `first` is `second`.
+    fn equal(first: &[u8; LEN], second: &[u8; LEN]) -> Self {
+        let differ = first
+            .iter()
+            .zip(second)
+            .fold(0, |differ, (first, second)| differ | (first ^ second));
+        // Zero alone borrows.
+        let (_, equal) = core::hint::black_box(differ).overflowing_sub(1);
+        Self::of_bit(u8::from(equal))
+    }
+
+    const fn not(self) -> Self {
+        Self(!self.0)
+    }
+
+    const fn and(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    const fn or(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// `value` becomes `other` for yes and stays for no.
+    fn assign(self, value: &mut [u8; LEN], other: &[u8; LEN]) {
+        for (octet, other) in value.iter_mut().zip(other) {
+            *octet = (*octet & !self.0) | (other & self.0);
+        }
+    }
+
+    /// The choice itself, for the one place that may branch by it.
+    fn is_yes(self) -> bool {
+        core::hint::black_box(self.0) != 0
+    }
+}
+
+/// The number of `value` and the `carry` above it less `modulus` once, when
+/// it is not below: the remainder of a number below twice the modulus.
+fn less_once(value: [u8; LEN], carry: u8, modulus: &[u8; LEN]) -> [u8; LEN] {
+    let mut kept = value;
+    let (mut less, borrow) = subtract(&kept, modulus);
+    // Below the modulus: a borrow that no carry covers.
+    Mask::of_bit(borrow & !carry).assign(&mut less, &kept);
+    kept.zeroize();
+    less
+}
+
+/// `first + second` modulo `modulus`, which both are below.
+fn sum_modulo(first: &[u8; LEN], second: &[u8; LEN], modulus: &[u8; LEN]) -> [u8; LEN] {
+    let (sum, carry) = sum(first, second);
+    less_once(sum, carry, modulus)
+}
+
 /// A scalar of the curve's group: 1 to n - 1. Erased on drop.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct Scalar([u8; LEN]);
@@ -125,6 +249,22 @@ impl Scalar {
     pub fn new(octets: &[u8; LEN]) -> Option<Self> {
         let zero = octets.iter().fold(0, |all, octet| all | octet) == 0;
         (!zero && below(octets, &ORDER)).then_some(Self(*octets))
+    }
+
+    /// The scalar of the hash `octets`: its number modulo n - 1, and one. By
+    /// the same steps for every hash: 2^256 is below 2 (n - 1).
+    pub fn of_hash(octets: &[u8; LEN]) -> Self {
+        let mut rest = less_once(*octets, 0, &ORDER_LESS_ONE);
+        // At most n - 1: below n, so nothing is taken off.
+        let scalar = Self(sum_modulo(&rest, &ONE, &ORDER));
+        rest.zeroize();
+        scalar
+    }
+
+    /// The number `self + other` modulo n, which may be zero and so is no
+    /// scalar yet: by the same steps for every two.
+    pub fn sum(&self, other: &Self) -> [u8; LEN] {
+        sum_modulo(&self.0, &other.0, &ORDER)
     }
 
     /// Its octets, most significant first.
@@ -150,13 +290,45 @@ impl FieldElement {
     /// The element that the number of `octets` is modulo p, by the same steps
     /// for every number: each is below 2 p.
     pub fn reduced(octets: &[u8; LEN]) -> Self {
-        let (mut less, borrow) = subtract(octets, &PRIME);
-        // All ones when `octets` is below p already.
-        let keep = core::hint::black_box(0_u8.wrapping_sub(borrow));
-        for (less, octet) in less.iter_mut().zip(octets) {
-            *less = (*less & !keep) | (octet & keep);
-        }
-        Self(less)
+        Self(less_once(*octets, 0, &PRIME))
+    }
+
+    /// `self + other` modulo p.
+    fn plus(&self, other: &Self) -> Self {
+        Self(sum_modulo(&self.0, &other.0, &PRIME))
+    }
+
+    /// `self - other` modulo p.
+    fn minus(&self, other: &Self) -> Self {
+        let (mut difference, borrow) = subtract(&self.0, &other.0);
+        // Under zero the prime is added, whose carry the borrow takes back.
+        let (mut above, _) = sum(&difference, &PRIME);
+        Mask::of_bit(borrow).assign(&mut difference, &above);
+        above.zeroize();
+        Self(difference)
+    }
+
+    /// The least significant bit: 1 for an odd number.
+    const fn parity(&self) -> u8 {
+        let [.., last] = &self.0;
+        *last & 1
+    }
+
+    /// Whether it is `other`.
+    fn is(&self, other: &Self) -> Mask {
+        Mask::equal(&self.0, &other.0)
+    }
+
+    /// It becomes `other` for yes.
+    fn become_if(&mut self, choice: Mask, other: &Self) {
+        choice.assign(&mut self.0, &other.0);
+    }
+
+    /// Of itself and its opposite the one of the parity `parity`. For zero
+    /// they are one.
+    fn take_parity(&mut self, parity: u8) {
+        let opposite = Self::ZERO.minus(self);
+        self.become_if(Mask::of_bit(self.parity() ^ parity), &opposite);
     }
 
     /// Its octets, most significant first.
@@ -208,10 +380,9 @@ impl Point {
     /// which is below p, as no point of the curve has a y of zero.
     #[must_use]
     pub fn negated(&self) -> Self {
-        let (y, _) = subtract(&PRIME, &self.y.0);
         Self {
             x: self.x.duplicate(),
-            y: FieldElement(y),
+            y: FieldElement::ZERO.minus(&self.y),
         }
     }
 
@@ -222,6 +393,57 @@ impl Point {
             x: self.x.duplicate(),
             y: self.y.duplicate(),
         }
+    }
+}
+
+/// The parity of a y coordinate, which tells the two points of an x apart.
+/// It says nothing of itself: it may be a bit of a secret. Erased on drop.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct Parity(u8);
+
+impl Parity {
+    /// The parity of the number whose octets, most significant first, are
+    /// `octets`: its last bit.
+    pub const fn of(octets: &[u8; LEN]) -> Self {
+        let [.., last] = octets;
+        Self(*last & 1)
+    }
+}
+
+/// A point, or none, which only [`Self::point`] says. Its other operation
+/// takes the same steps for either. Erased on drop.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct Candidate {
+    x: FieldElement,
+    y: FieldElement,
+    /// Whether the two are a point's.
+    is_point: Mask,
+}
+
+impl Candidate {
+    /// No point.
+    pub const NONE: Self = Self {
+        x: FieldElement::ZERO,
+        y: FieldElement::ZERO,
+        is_point: Mask::NO,
+    };
+
+    /// It becomes `later` if it is no point: of several, one after another,
+    /// it keeps the first point.
+    pub fn or(&mut self, later: &Self) {
+        let take = self.is_point.not();
+        self.x.become_if(take, &later.x);
+        self.y.become_if(take, &later.y);
+        self.is_point = self.is_point.or(later.is_point);
+    }
+
+    /// The point, or that it is none. This branches: a protocol asks it where
+    /// it may say so.
+    pub fn point(&self) -> Option<Point> {
+        self.is_point.is_yes().then(|| Point {
+            x: self.x.duplicate(),
+            y: self.y.duplicate(),
+        })
     }
 }
 
@@ -242,8 +464,8 @@ impl Point {
 ///
 /// ```compile_fail,E0599
 /// use oer_portable_crypto::curve::{Asked, FieldElement, Multiply};
-/// fn wrong<A>(asked: Asked<A, Multiply>, power: FieldElement) {
-///     let _completion = asked.power(power);
+/// fn wrong<A>(asked: Asked<A, Multiply>, x: FieldElement, y: FieldElement) {
+///     let _completion = asked.sum(Some((x, y)));
 /// }
 /// ```
 #[must_use = "answer the operation, or its asker waits for ever"]
@@ -265,8 +487,11 @@ pub struct Check {
 /// The kind of [`Operation::Add`].
 pub struct Add(());
 
-/// The kind of [`Operation::Power`].
-pub struct Power(());
+/// The kind of [`Operation::Map`].
+pub struct Map(());
+
+/// The kind of [`Operation::Decompress`].
+pub struct Decompress(());
 
 impl<A, O> Asked<A, O> {
     const fn of(of: O) -> Self {
@@ -289,7 +514,7 @@ impl<A> Asked<A, Multiply> {
         Completion::of(Ok(Held {
             x,
             y,
-            verdict: Verdict::OnCurve,
+            is_point: Mask::YES,
         }))
     }
 }
@@ -306,7 +531,14 @@ impl<A> Asked<A, Check> {
     /// The coordinates are a point's, or not.
     pub fn verdict(self, verdict: Verdict) -> Completion<A> {
         let Check { x, y } = self.of;
-        Completion::of(Ok(Held { x, y, verdict }))
+        Completion::of(Ok(Held {
+            x,
+            y,
+            is_point: match verdict {
+                Verdict::OnCurve => Mask::YES,
+                Verdict::Off => Mask::NO,
+            },
+        }))
     }
 }
 
@@ -318,54 +550,29 @@ impl<A> Asked<A, Add> {
             Some((x, y)) => Held {
                 x,
                 y,
-                verdict: Verdict::OnCurve,
+                is_point: Mask::YES,
             },
-            None => Held {
-                x: FieldElement::ZERO,
-                y: FieldElement::ZERO,
-                verdict: Verdict::Off,
-            },
+            None => Candidate::NONE,
         }))
     }
 }
 
-impl<A> Asked<A, Power> {
-    /// The power.
-    pub fn power(self, power: FieldElement) -> Completion<A> {
+impl<A> Asked<A, Map> {
+    /// The value's point, which [`procedure::Mapping`] ended with.
+    pub fn mapped(self, point: &Point) -> Completion<A> {
         Completion::of(Ok(Held {
-            x: power,
-            y: FieldElement::ZERO,
-            verdict: Verdict::OnCurve,
+            x: point.x.duplicate(),
+            y: point.y.duplicate(),
+            is_point: Mask::YES,
         }))
     }
 }
 
-/// The two powers modulo p a protocol asks for.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Exponent {
-    /// (p + 1) / 4: a square root of the base when it has one, and otherwise
-    /// some element whose square is another. The asker compares the square:
-    /// so no answer says whether a secret base has a root.
-    Root,
-    /// p - 2: the inverse of the base, and zero for zero.
-    Inverse,
-}
-
-impl Exponent {
-    /// The exponent, most significant octet first.
-    pub const fn octets(self) -> [u8; LEN] {
-        match self {
-            Self::Root => [
-                0x3f, 0xff, 0xff, 0xff, 0xc0, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00,
-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                0x00, 0x00, 0x00, 0x00,
-            ],
-            Self::Inverse => [
-                0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-                0xff, 0xff, 0xff, 0xfd,
-            ],
-        }
+impl<A> Asked<A, Decompress> {
+    /// The point of the x, or none, which [`procedure::Decompression`] ended
+    /// with.
+    pub fn decompressed(self, candidate: Candidate) -> Completion<A> {
+        Completion::of(Ok(candidate))
     }
 }
 
@@ -391,15 +598,23 @@ pub enum Operation<'a, A> {
         second: &'a Point,
         asked: Asked<A, Add>,
     },
-    /// A power modulo p.
-    Power {
-        base: &'a FieldElement,
-        exponent: Exponent,
-        asked: Asked<A, Power>,
+    /// The point a value of [`MAP_LEN`] octets is mapped to: the simplified
+    /// SWU method for its number modulo p ([`procedure::Mapping`]).
+    Map {
+        value: &'a [u8; MAP_LEN],
+        asked: Asked<A, Map>,
+    },
+    /// The point whose x coordinate is the number of `x` and whose y has the
+    /// parity `y`, if there is one: none for a number from p on, and none
+    /// where the curve's equation has no root ([`procedure::Decompression`]).
+    Decompress {
+        x: &'a [u8; LEN],
+        y: &'a Parity,
+        asked: Asked<A, Decompress>,
     },
 }
 
-/// A kind of operation: what its answer is. There are the four of
+/// A kind of operation: what its answer is. There are the five of
 /// [`Operation`].
 pub trait Kind: sealed::Sealed {
     /// What an operation of the kind answers.
@@ -417,14 +632,15 @@ mod sealed {
 impl sealed::Sealed for Multiply {}
 impl sealed::Sealed for Check {}
 impl sealed::Sealed for Add {}
-impl sealed::Sealed for Power {}
+impl sealed::Sealed for Map {}
+impl sealed::Sealed for Decompress {}
 
 impl Kind for Multiply {
     /// The product.
     type Answer = Point;
 
     fn read(held: Held) -> Point {
-        held.point()
+        held.coordinates()
     }
 }
 
@@ -433,7 +649,7 @@ impl Kind for Check {
     type Answer = Option<Point>;
 
     fn read(held: Held) -> Option<Point> {
-        held.checked()
+        held.point()
     }
 }
 
@@ -442,41 +658,38 @@ impl Kind for Add {
     type Answer = Option<Point>;
 
     fn read(held: Held) -> Option<Point> {
-        held.checked()
+        held.point()
     }
 }
 
-impl Kind for Power {
-    /// The power.
-    type Answer = FieldElement;
+impl Kind for Map {
+    /// The point.
+    type Answer = Point;
 
-    fn read(held: Held) -> FieldElement {
-        held.x.duplicate()
+    fn read(held: Held) -> Point {
+        held.coordinates()
+    }
+}
+
+impl Kind for Decompress {
+    /// The point, or none, and not which.
+    type Answer = Candidate;
+
+    fn read(held: Held) -> Candidate {
+        held
     }
 }
 
 /// What an engine's memories hold after an operation, of whatever kind: two
-/// numbers and a verdict. Nobody but a [`Kind`] reads it. Erased on drop.
-#[derive(Zeroize, ZeroizeOnDrop)]
-pub struct Held {
-    x: FieldElement,
-    y: FieldElement,
-    #[zeroize(skip)]
-    verdict: Verdict,
-}
+/// numbers, and whether they are a point's. Nobody but a [`Kind`] reads it.
+type Held = Candidate;
 
-impl Held {
-    const fn point(&self) -> Point {
+impl Candidate {
+    /// The point of an operation whose answer always is one.
+    const fn coordinates(&self) -> Point {
         Point {
             x: self.x.duplicate(),
             y: self.y.duplicate(),
-        }
-    }
-
-    const fn checked(&self) -> Option<Point> {
-        match self.verdict {
-            Verdict::OnCurve => Some(self.point()),
-            Verdict::Off => None,
         }
     }
 }
@@ -540,13 +753,23 @@ impl<'a, A> Request<'a, A, Add> {
     }
 }
 
-impl<'a, A> Request<'a, A, Power> {
-    /// `base` to the power of `exponent`.
-    pub const fn power(_: &A, base: &'a FieldElement, exponent: Exponent) -> Self {
-        Self::of(Operation::Power {
-            base,
-            exponent,
-            asked: Asked::of(Power(())),
+impl<'a, A> Request<'a, A, Map> {
+    /// The point `value` is mapped to.
+    pub const fn map(_: &A, value: &'a [u8; MAP_LEN]) -> Self {
+        Self::of(Operation::Map {
+            value,
+            asked: Asked::of(Map(())),
+        })
+    }
+}
+
+impl<'a, A> Request<'a, A, Decompress> {
+    /// The point of `x` whose y has the parity `y`.
+    pub const fn decompress(_: &A, x: &'a [u8; LEN], y: &'a Parity) -> Self {
+        Self::of(Operation::Decompress {
+            x,
+            y,
+            asked: Asked::of(Decompress(())),
         })
     }
 }

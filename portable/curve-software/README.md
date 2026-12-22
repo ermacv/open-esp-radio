@@ -10,10 +10,13 @@ One operation runs to its end on the caller's task. How long it takes on a
 chip is not measured (`curve`'s operations are requests for that reason): a
 composition runs it where its task may be held that long.
 
-The points of the `p256` crate are used here, so that a protocol that asks for
-an operation links none of them. `oer-protocols-ieee80211-core-security-rsn`
-takes `p256` too, for its arithmetic modulo p and n (the layers'
-external-crate rule).
+The `p256` crate is used here alone, so that a protocol that asks for an
+operation links none of it (the layers' external-crate rule); the tests of
+`oer-protocols-ieee80211-core-security-rsn` take it for a second computation.
+The map and the point of an x are the contract's procedures over the crate's
+field multiplication. A point enters the crate by its x and the parity of its
+y, and leaves so: the crate's encoded points, whose accessors panic on a tag
+they do not know, are not used.
 
 ```console
 cargo test -p oer-portable-curve-software

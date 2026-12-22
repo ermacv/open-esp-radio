@@ -15,24 +15,34 @@
 //! block chooses it; nothing answers a block's stop with it.
 //!
 //! Every operation takes the same steps whatever its operands: the crate's
-//! scalar multiplication and complete addition are constant-time, and a
-//! power's exponent is a public constant.
+//! scalar multiplication, complete addition and field multiplication are
+//! constant-time. The map and the point of an x are the contract's own
+//! procedures over that field multiplication ([`Field`]).
+//!
+//! A point enters by its x and the parity of its y, and leaves so too: y is
+//! the contract's [`Decompression`]. The crate's encoded points, whose
+//! accessors panic on a tag they do not know, are not used.
 
 use core::ops::{Add, Mul};
 
 use oer_portable_crypto::block::EngineStopped;
+use oer_portable_crypto::curve::procedure::{Decompression, Mapping, Modular, Turn};
 use oer_portable_crypto::curve::{
-    Completion, Exponent, FieldElement, LEN, Operation, Point, Scalar, Verdict,
+    Candidate, Completion, FieldElement, LEN, MAP_LEN, Operation, Parity, Point, Scalar, Verdict,
 };
 use p256::{
-    AffinePoint, EncodedPoint, FieldBytes, ProjectivePoint,
+    AffinePoint, FieldBytes, ProjectivePoint,
     elliptic_curve::{
         PrimeField,
-        sec1::{FromEncodedPoint, ToEncodedPoint},
+        point::{AffineCoordinates, DecompressPoint},
+        subtle::{Choice, ConstantTimeEq},
     },
 };
 
 /// Compute `operation` to its end.
+///
+/// Where the crate refuses what the operands' types prove, its own check
+/// failed: there is no answer to give, and the operation ends stopped.
 pub fn run<A>(operation: Operation<'_, A>) -> Completion<A> {
     match operation {
         Operation::Multiply {
@@ -40,75 +50,128 @@ pub fn run<A>(operation: Operation<'_, A>) -> Completion<A> {
             point,
             asked,
         } => match product(scalar, point) {
-            Some((x, y)) => asked.product(x, y),
-            // The operands' types prove a product: this crate's own check of
-            // what it was given failed, and it has no answer to give.
-            None => asked.stopped(EngineStopped),
+            Ok(Some((x, y))) => asked.product(x, y),
+            Ok(None) => asked.stopped(EngineStopped),
+            Err(stopped) => asked.stopped(stopped),
         },
-        Operation::Check { x, y, asked } => asked.verdict(match affine(x.octets(), y.octets()) {
-            Some(_) => Verdict::OnCurve,
-            None => Verdict::Off,
-        }),
+        Operation::Check { x, y, asked } => match on_curve(x, y) {
+            Ok(verdict) => asked.verdict(verdict),
+            Err(stopped) => asked.stopped(stopped),
+        },
         Operation::Add {
             first,
             second,
             asked,
-        } => match (projective(first), projective(second)) {
-            (Some(first), Some(second)) => asked.sum(coordinates(Add::add(first, second))),
-            // As for a product.
-            _ => asked.stopped(EngineStopped),
+        } => match sum(first, second) {
+            Ok(sum) => asked.sum(sum),
+            Err(stopped) => asked.stopped(stopped),
         },
-        Operation::Power {
-            base,
-            exponent,
-            asked,
-        } => match power(base, exponent) {
-            Some(power) => asked.power(power),
-            // As for a product.
-            None => asked.stopped(EngineStopped),
+        Operation::Map { value, asked } => match map(value) {
+            Ok(point) => asked.mapped(&point),
+            Err(stopped) => asked.stopped(stopped),
+        },
+        Operation::Decompress { x, y, asked } => match decompress(x, y) {
+            Ok(candidate) => asked.decompressed(candidate),
+            Err(stopped) => asked.stopped(stopped),
         },
     }
 }
 
-/// The point of the coordinates, which [`EncodedPoint`] carries and the
-/// curve's equation decides.
-fn affine(x: &[u8; LEN], y: &[u8; LEN]) -> Option<AffinePoint> {
-    let encoded =
-        EncodedPoint::from_affine_coordinates(&FieldBytes::from(*x), &FieldBytes::from(*y), false);
-    AffinePoint::from_encoded_point(&encoded).into()
+/// The crate's multiplication modulo p.
+pub struct Field;
+
+impl Modular for Field {
+    fn multiply(
+        &mut self,
+        value: &mut FieldElement,
+        by: &FieldElement,
+    ) -> Result<(), EngineStopped> {
+        let element = |element: &FieldElement| -> Option<p256::FieldElement> {
+            p256::FieldElement::from_bytes(&FieldBytes::from(*element.octets())).into()
+        };
+        let product = element(value)
+            .zip(element(by))
+            .map(|(value, by)| value.multiply(&by).to_bytes())
+            .and_then(|product| FieldElement::new(&product.into()));
+        // Two elements are below p, and so is their product.
+        *value = product.ok_or(EngineStopped)?;
+        Ok(())
+    }
 }
 
-fn projective(point: &Point) -> Option<ProjectivePoint> {
-    affine(point.x().octets(), point.y().octets()).map(ProjectivePoint::from)
+fn map(value: &[u8; MAP_LEN]) -> Result<Point, EngineStopped> {
+    let mut mapping = Mapping::new(value);
+    loop {
+        if let Turn::Ended(point) = mapping.turn(&mut Field)? {
+            return Ok(point);
+        }
+    }
+}
+
+fn decompress(x: &[u8; LEN], y: &Parity) -> Result<Candidate, EngineStopped> {
+    let mut search = Decompression::new(x, y);
+    loop {
+        if let Turn::Ended(candidate) = search.turn(&mut Field)? {
+            return Ok(candidate);
+        }
+    }
+}
+
+/// Whether `x` and `y` are a point's: `y` is the root of its parity at `x`.
+fn on_curve(x: &FieldElement, y: &FieldElement) -> Result<Verdict, EngineStopped> {
+    let found = decompress(x.octets(), &Parity::of(y.octets()))?.point();
+    Ok(match found {
+        Some(point) if bool::from(point.y().octets().ct_eq(y.octets())) => Verdict::OnCurve,
+        Some(_) | None => Verdict::Off,
+    })
+}
+
+/// The crate's point of `point`.
+fn projective(point: &Point) -> Result<ProjectivePoint, EngineStopped> {
+    let [.., last] = point.y().octets();
+    let affine: Option<AffinePoint> = AffinePoint::decompress(
+        &FieldBytes::from(*point.x().octets()),
+        Choice::from(last & 1),
+    )
+    .into();
+    affine.map(ProjectivePoint::from).ok_or(EngineStopped)
 }
 
 /// The coordinates of `point`; `None` for infinity.
-fn coordinates(point: ProjectivePoint) -> Option<(FieldElement, FieldElement)> {
-    let encoded = point.to_affine().to_encoded_point(false);
-    let coordinate = |octets: &FieldBytes| FieldElement::new(octets.as_ref());
-    Some((coordinate(encoded.x()?)?, coordinate(encoded.y()?)?))
+fn coordinates(
+    point: ProjectivePoint,
+) -> Result<Option<(FieldElement, FieldElement)>, EngineStopped> {
+    let affine = point.to_affine();
+    if bool::from(affine.is_identity()) {
+        return Ok(None);
+    }
+    let mut parity = [0; LEN];
+    let [.., last] = &mut parity;
+    *last = affine.y_is_odd().unwrap_u8();
+    let point = decompress(&affine.x().into(), &Parity::of(&parity))?
+        .point()
+        .ok_or(EngineStopped)?;
+    let element = |element: &FieldElement| FieldElement::new(element.octets());
+    element(point.x())
+        .zip(element(point.y()))
+        .map(Some)
+        .ok_or(EngineStopped)
 }
 
-fn product(scalar: &Scalar, point: &Point) -> Option<(FieldElement, FieldElement)> {
+fn sum(
+    first: &Point,
+    second: &Point,
+) -> Result<Option<(FieldElement, FieldElement)>, EngineStopped> {
+    coordinates(Add::add(projective(first)?, projective(second)?))
+}
+
+fn product(
+    scalar: &Scalar,
+    point: &Point,
+) -> Result<Option<(FieldElement, FieldElement)>, EngineStopped> {
     let scalar: Option<p256::Scalar> =
         p256::Scalar::from_repr(FieldBytes::from(*scalar.octets())).into();
-    coordinates(Mul::mul(projective(point)?, scalar?))
-}
-
-fn power(base: &FieldElement, exponent: Exponent) -> Option<FieldElement> {
-    let base: Option<p256::FieldElement> =
-        p256::FieldElement::from_bytes(&FieldBytes::from(*base.octets())).into();
-    let mut limbs = [0; LEN / 8];
-    let octets = exponent.octets();
-    // Least significant limb first.
-    let mut octets = octets.iter();
-    for limb in limbs.iter_mut().rev() {
-        *limb = octets
-            .by_ref()
-            .take(8)
-            .fold(0, |limb, octet| (limb << 8) | u64::from(*octet));
-    }
-    FieldElement::new(&base?.pow_vartime(&limbs).to_bytes().into())
+    coordinates(Mul::mul(projective(point)?, scalar.ok_or(EngineStopped)?))
 }
 
 #[cfg(test)]

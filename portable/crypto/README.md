@@ -40,7 +40,7 @@ The host tests check them against RustCrypto's `ccm` and `cmac`, RFC 4493's
 examples and a refusal at every block.
 
 `curve` is the other form of an operation: a request and its completion, for
-the multiplications of P-256, which take longer than a step may hold its
+the operations on P-256, which take longer than a step may hold its
 task. An `Operation` lends its operands for the start and carries `Asked`, the
 one maker of its `Completion`: typed by the asker and by the kind of the
 operation, not copied, and spent by the answer or by the engine's stop. A
@@ -48,10 +48,22 @@ completion has no other constructor, and says no kind. The state of a core in
 which an operation is out is a type, a `Step`: it asks for one `Kind` and its
 completion is read by it as that kind's answer, so a step that asks for one
 and reads another does not compile. `Scalar` is 1 to n - 1 and a `Point` is
-on the curve and not infinity, and only an engine's answer makes one. That one
+on the curve and not infinity, and only an engine's answer makes one. A `Candidate` is a point or none
+and does not say which before its protocol asks (`Candidate::point`): several
+are joined by masks to the first point among them. That one
 operation is out at a time is each asker's promise; an engine has several
 askers, and its owner orders them. The module has no engine: the
 software one is `oer-portable-curve-software`.
+
+Five operations: a product, a sum and a point's check are an engine's own; the
+map of 48 octets to a point (the simplified SWU method) and the point of an x
+coordinate are procedures of `curve::procedure`, written once over an engine's
+one multiplication modulo p (`Modular`). Each takes one power, (p - 3) / 4,
+which gives a root and an inverse together, and no division: a map is 286
+products in 37 turns, the point of an x 268 in 35, for every value. A
+procedure is a state that its owner turns, at most eight products a turn, and
+that erases itself on drop; whether anything runs between two turns is the
+owner's.
 
 `random::RandomSource` is the source of random octets, lent to a step beside
 the engine. A draw may be refused (`RandomRefused`, which carries nothing),

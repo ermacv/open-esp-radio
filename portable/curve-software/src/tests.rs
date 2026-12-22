@@ -1,4 +1,5 @@
-use oer_portable_crypto::curve::{self, Kind, ORDER, PRIME, Request, Step};
+use oer_portable_crypto::curve::{self, Kind, ORDER, Request, Step};
+use p256::elliptic_curve::subtle::ConditionallySelectable;
 
 use super::*;
 
@@ -17,7 +18,8 @@ where
 
 struct Times<'s>(&'s Scalar, &'s Point);
 struct Plus<'s>(&'s Point, &'s Point);
-struct Raised(FieldElement, Exponent);
+struct Mapped([u8; MAP_LEN]);
+struct Of([u8; LEN], Parity);
 struct IsPoint<'s>(&'s FieldElement, &'s FieldElement);
 
 impl Step for Times<'_> {
@@ -42,11 +44,19 @@ impl Step for Plus<'_> {
     }
 }
 
-impl Step for Raised {
-    type Kind = curve::Power;
+impl Step for Mapped {
+    type Kind = curve::Map;
     type Lent<'a> = ();
     fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Self::Kind> {
-        Request::power(by, &self.0, self.1)
+        Request::map(by, &self.0)
+    }
+}
+
+impl Step for Of {
+    type Kind = curve::Decompress;
+    type Lent<'a> = ();
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Self::Kind> {
+        Request::decompress(by, &self.0, &self.1)
     }
 }
 
@@ -77,10 +87,6 @@ fn multiply(by: &Scalar, point: &Point) -> Point {
 
 fn add(first: &Point, second: &Point) -> Option<Point> {
     answer(&Plus(first, second))
-}
-
-fn power(base: &[u8; LEN], exponent: Exponent) -> [u8; LEN] {
-    *answer(&Raised(FieldElement::new(base).unwrap(), exponent)).octets()
 }
 
 fn hex(text: &str) -> [u8; LEN] {
@@ -142,26 +148,96 @@ fn a_check_tells_a_point_from_other_coordinates() {
     assert!(!check(&zero, &zero));
 }
 
-/// The root of a square, a candidate that is none for another, and the
-/// inverse, of zero too.
+/// Octets without a pattern that are the same in every run.
+struct Octets(u64);
+
+impl Octets {
+    fn draw<const N: usize>(&mut self) -> [u8; N] {
+        core::array::from_fn(|_| {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0.to_be_bytes()[0]
+        })
+    }
+}
+
+fn field(octets: &[u8; LEN]) -> Option<p256::FieldElement> {
+    p256::FieldElement::from_bytes(&FieldBytes::from(*octets)).into()
+}
+
+/// x^3 - 3 x + b, by the crate's field.
+fn right_side(x: &p256::FieldElement) -> p256::FieldElement {
+    let g = Point::GENERATOR;
+    let of = |x: &p256::FieldElement| {
+        x.square()
+            .multiply(x)
+            .sub(&p256::FieldElement::from_u64(3).multiply(x))
+    };
+    // b, from the generator.
+    let (gx, gy) = (
+        field(g.x().octets()).unwrap(),
+        field(g.y().octets()).unwrap(),
+    );
+    of(x).add(&gy.square().sub(&of(&gx)))
+}
+
+/// The root of `square` whose parity is `odd`, by the crate's square root.
+fn root(square: &p256::FieldElement, odd: Choice) -> Option<p256::FieldElement> {
+    let root: Option<p256::FieldElement> = square.sqrt().into();
+    root.map(|y| {
+        let opposite = p256::FieldElement::ZERO.sub(&y);
+        p256::FieldElement::conditional_select(&opposite, &y, y.is_odd().ct_eq(&odd))
+    })
+}
+
+/// Against the crate's own square root, for numbers without a pattern: about
+/// half of them have a point.
 #[test]
-fn powers_are_the_candidate_root_and_the_inverse() {
-    // 4 has the root 2 or p - 2.
-    let root = power(&small(4), Exponent::Root);
-    let mut opposite = PRIME;
-    opposite[LEN - 1] -= 2;
-    assert!(root == small(2) || root == opposite);
-    // 3 has no root modulo p; the candidate is an element all the same.
-    let none = p256::FieldElement::from_u64(3);
-    let candidate = power(&small(3), Exponent::Root);
-    let candidate: Option<p256::FieldElement> =
-        p256::FieldElement::from_bytes(&FieldBytes::from(candidate)).into();
-    let square = candidate.unwrap().square();
-    assert_eq!(bool::from(none.sqrt().is_some()), square == none);
-    let half = power(&small(2), Exponent::Inverse);
-    let half: Option<p256::FieldElement> =
-        p256::FieldElement::from_bytes(&FieldBytes::from(half)).into();
-    assert_eq!(half.unwrap().double(), p256::FieldElement::ONE);
-    assert_eq!(power(&small(0), Exponent::Inverse), small(0));
-    assert_eq!(power(&small(0), Exponent::Root), small(0));
+fn the_point_of_an_x_is_the_one_of_the_crate_s_root() {
+    let mut octets = Octets(0x718);
+    let mut found = 0;
+    for _ in 0..200 {
+        let x: [u8; LEN] = octets.draw();
+        let y: [u8; LEN] = octets.draw();
+        let candidate = answer(&Of(x, Parity::of(&y))).point();
+        let expected = field(&x)
+            .and_then(|x| root(&right_side(&x), Choice::from(y[LEN - 1] & 1)))
+            .map(|y| <[u8; LEN]>::from(y.to_bytes()));
+        found += usize::from(expected.is_some());
+        assert_eq!(candidate.map(|point| *point.y().octets()), expected);
+    }
+    assert!((60..140).contains(&found));
+}
+
+/// Against the method's steps by the crate's inverse and square root, one
+/// operation each, as the standard writes them.
+#[test]
+fn a_map_is_the_method_s_by_the_crate_s_inverse_and_root() {
+    let of = p256::FieldElement::from_u64;
+    let zero = p256::FieldElement::ZERO;
+    let radix = of(256);
+    let b = right_side(&zero);
+    let (a, z) = (zero.sub(&of(3)), zero.sub(&of(10)));
+    let mut octets = Octets(0x725);
+    for _ in 0..200 {
+        let value: [u8; MAP_LEN] = octets.draw();
+        // The value modulo p, octet by octet.
+        let u = value.iter().fold(zero, |u, octet| {
+            u.multiply(&radix).add(&of(u64::from(*octet)))
+        });
+        let zu2 = z.multiply(&u.square());
+        let inverse = zu2.square().add(&zu2).invert().unwrap();
+        let x1 = zero
+            .sub(&b)
+            .multiply(&a.invert().unwrap())
+            .multiply(&p256::FieldElement::ONE.add(&inverse));
+        let (x, y) = [x1, zu2.multiply(&x1)]
+            .into_iter()
+            .find_map(|x| Some((x, root(&right_side(&x), u.is_odd())?)))
+            .unwrap();
+        let point = answer(&Mapped(value));
+        assert_eq!(point.x().octets(), &<[u8; LEN]>::from(x.to_bytes()));
+        assert_eq!(point.y().octets(), &<[u8; LEN]>::from(y.to_bytes()));
+    }
 }

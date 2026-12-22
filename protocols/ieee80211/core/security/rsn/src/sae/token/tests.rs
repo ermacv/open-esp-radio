@@ -2,7 +2,7 @@ use std::vec::Vec;
 
 use oer_portable_crypto::block::EngineStopped;
 
-use super::super::whole::{SaePasswordToken, element_bytes, sswu};
+use super::super::whole::{SaePasswordToken, element_bytes, reduce_wide, sswu};
 use super::*;
 
 /// An engine that stops at the operation `stop`, counted from zero, and
@@ -26,14 +26,8 @@ impl Curve {
             Operation::Multiply { .. } => "multiply",
             Operation::Check { .. } => "check",
             Operation::Add { .. } => "add",
-            Operation::Power {
-                exponent: Exponent::Root,
-                ..
-            } => "root",
-            Operation::Power {
-                exponent: Exponent::Inverse,
-                ..
-            } => "inverse",
+            Operation::Map { .. } => "map",
+            Operation::Decompress { .. } => "decompress",
         });
         if !stops {
             return oer_portable_curve_software::run(operation);
@@ -42,7 +36,8 @@ impl Curve {
             Operation::Multiply { asked, .. } => asked.stopped(EngineStopped),
             Operation::Check { asked, .. } => asked.stopped(EngineStopped),
             Operation::Add { asked, .. } => asked.stopped(EngineStopped),
-            Operation::Power { asked, .. } => asked.stopped(EngineStopped),
+            Operation::Map { asked, .. } => asked.stopped(EngineStopped),
+            Operation::Decompress { asked, .. } => asked.stopped(EngineStopped),
         }
     }
 }
@@ -77,9 +72,7 @@ fn octets(point: &Point) -> Vec<u8> {
     [&point.x().octets()[..], point.y().octets()].concat()
 }
 
-const SEQUENCE: [&str; 9] = [
-    "inverse", "root", "root", "check", "inverse", "root", "root", "check", "add",
-];
+const SEQUENCE: [&str; 3] = ["map", "map", "add"];
 
 /// Against the derivation with whole points inside one step, for names, passwords and an identifier.
 #[test]
@@ -123,7 +116,7 @@ fn a_stop_at_any_operation_ends_the_derivation_and_another_one_begins_anew() {
 #[test]
 fn a_derivation_asks_nothing_after_its_end() {
     let password = SaePassword::new(b"password").unwrap();
-    for stop in [None, Some(0), Some(4)] {
+    for stop in [None, Some(0), Some(1)] {
         let mut derivation = SaeTokenDerivation::new(b"ssid", &password, None);
         let mut curve = Curve::new(stop);
         loop {
@@ -139,38 +132,24 @@ fn a_derivation_asks_nothing_after_its_end() {
     }
 }
 
-/// The map's exceptional value, whose number to invert is zero, and values
-/// whose first candidate has a root and has none.
+/// Against the map of whole points: the exceptional value, small ones and
+/// the greatest, which is above p.
 #[test]
 fn the_map_of_any_value_is_the_one_of_whole_points() {
-    let map = |u: FieldElement| {
-        let engine = |base: FieldElement, exponent| {
-            let base = operand(&base);
-            let asker = TokenAsker(());
-            let run = |operation| oer_portable_curve_software::run(operation);
-            let power = match exponent {
-                Exponent::Inverse => {
-                    let step = Inverse(base);
-                    run(step.ask((), &asker).into_operation()).answer(&step)
-                }
-                Exponent::Root => {
-                    let step = Root(base);
-                    run(step.ask((), &asker).into_operation()).answer(&step)
-                }
-            };
-            field(&power.unwrap())
-        };
-        let candidates = Candidates::new(&u, &engine(to_invert(&u), Exponent::Inverse));
-        let y1 = engine(candidates.gx1, Exponent::Root);
-        let y2 = engine(candidates.gx2, Exponent::Root);
-        candidates.select(&u, &y1, &y2)
+    let small = |value| {
+        let mut octets = [0; MAP_LEN];
+        octets[MAP_LEN - 1] = value;
+        octets
     };
-    for value in 0..24 {
-        let u = FieldElement::from_u64(value);
-        let (x, y) = map(u);
-        let expected: Option<p256::ProjectivePoint> = sswu(&u).into();
+    for octets in (0..24).map(small).chain([[0xff; MAP_LEN]]) {
+        let value = Value(Zeroizing::new(octets));
+        let asked = value.ask((), &TokenAsker(())).into_operation();
+        let point = oer_portable_curve_software::run(asked)
+            .answer(&value)
+            .unwrap();
+        let expected: Option<p256::ProjectivePoint> = sswu(&reduce_wide(&octets).unwrap()).into();
         let expected = element_bytes(&expected.unwrap().to_affine()).unwrap();
-        assert_eq!([x.to_bytes(), y.to_bytes()].concat(), expected, "{value}");
+        assert_eq!(self::octets(&point), expected);
     }
 }
 

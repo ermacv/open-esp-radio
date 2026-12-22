@@ -4163,14 +4163,12 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                             .ok_or(StaDisconnectReason::AuthenticationFailed)?;
                         AssociationKey::Protected(cached.pmk().duplicate())
                     } else {
-                        return StaSaeAuthentication::new(
+                        return Ok(JoinStep::Sae(StaSaeAuthentication::new(
                             self.config.address,
                             bssid,
                             credential,
                             pwe,
-                        )
-                        .map(JoinStep::Sae)
-                        .map_err(StaDisconnectReason::Sae);
+                        )));
                     }
                 } else {
                     AssociationKey::Protected(pmk.duplicate())

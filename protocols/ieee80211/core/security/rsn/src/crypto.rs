@@ -13,37 +13,6 @@ use crate::Akm;
 mod pbkdf2;
 pub use pbkdf2::PmkDerivation;
 
-/// The octet string of a 256-bit number, most significant octet first.
-///
-/// SOURCE: RFC 8017, 4.1 (I2OSP), as IEEE Std 802.11-2020, 12.4.4.2.1
-/// converts a field element to octets.
-pub(crate) fn octets_of_u256(value: p256::U256) -> [u8; 32] {
-    p256::elliptic_curve::bigint::Encoding::to_be_bytes(&value)
-}
-
-/// The 256-bit number of an octet string, most significant octet first.
-///
-/// SOURCE: RFC 8017, 4.2 (OS2IP).
-pub(crate) fn u256_of_octets(octets: [u8; 32]) -> p256::U256 {
-    <p256::U256 as p256::elliptic_curve::bigint::Encoding>::from_be_bytes(octets)
-}
-
-/// The octet string of a 384-bit number, most significant octet first.
-///
-/// SOURCE: RFC 8017, 4.1 (I2OSP).
-pub(crate) fn octets_of_u384(value: p256::elliptic_curve::bigint::U384) -> [u8; 48] {
-    p256::elliptic_curve::bigint::Encoding::to_be_bytes(&value)
-}
-
-/// The 384-bit number of an octet string, most significant octet first.
-///
-/// SOURCE: RFC 8017, 4.2 (OS2IP).
-pub(crate) fn u384_of_octets(octets: [u8; 48]) -> p256::elliptic_curve::bigint::U384 {
-    <p256::elliptic_curve::bigint::U384 as p256::elliptic_curve::bigint::Encoding>::from_be_bytes(
-        octets,
-    )
-}
-
 oer_portable_wire::bitfield! {
     /// The binding's length of the association security IEs: a 64-bit
     /// big-endian count of octets, as this crate's binding defines it.

@@ -11,7 +11,7 @@ use p256::{
     AffinePoint, FieldBytes, FieldElement, ProjectivePoint, Scalar,
     elliptic_curve::{
         Field, PrimeField,
-        bigint::U256,
+        bigint::{Encoding, NonZero, U256, U384},
         group::Group,
         ops::Reduce,
         point::{AffineCoordinates, DecompressPoint},
@@ -21,10 +21,65 @@ use p256::{
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use super::{
-    CURVE_B, H2E_PWD_VALUE_LEN, KeyseedSalt, MAXIMUM_PWE_ITERATIONS, MINIMUM_PWE_ITERATIONS,
-    ORDER_MINUS_ONE, SSWU_Z, SaeKeys, curve_rhs, hkdf_expand, hmac_sha256, kdf_sha256, max_min,
-    reduce_wide,
+    KeyseedSalt, MAXIMUM_PWE_ITERATIONS, MINIMUM_PWE_ITERATIONS, SaeKeys, hkdf_expand, hmac_sha256,
+    kdf_sha256, max_min,
 };
+
+/// SSWU parameter Z of group 19.
+const SSWU_Z: u64 = 10;
+/// Octets of pwd-value in H2E: olen(p) + ceil(olen(p)/2).
+const H2E_PWD_VALUE_LEN: usize = {
+    if !SAE_PRIME_LEN.is_multiple_of(2) {
+        panic!("group 19 field length must be even");
+    }
+    SAE_PRIME_LEN + SAE_PRIME_LEN / 2
+};
+
+const P256_ORDER: U256 =
+    U256::from_be_hex("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
+// b represented in four base-2^64 limbs, evaluated entirely at compile time.
+const CURVE_B: FieldElement = {
+    let radix = FieldElement::from_u64(u64::MAX).add(&FieldElement::ONE);
+    FieldElement::from_u64(0x5ac635d8aa3a93e7)
+        .multiply(&radix)
+        .add(&FieldElement::from_u64(0xb3ebbd55769886bc))
+        .multiply(&radix)
+        .add(&FieldElement::from_u64(0x651d06b0cc53b0f6))
+        .multiply(&radix)
+        .add(&FieldElement::from_u64(0x3bce3c3e27d2604b))
+};
+const WIDE_MODULUS: NonZero<U384> = {
+    let value = U384::from_be_hex(
+        "00000000000000000000000000000000ffffffff00000001000000000000000000000000ffffffffffffffffffffffff",
+    );
+    if value.bits_vartime() == 0 {
+        panic!("the P-256 modulus must be nonzero");
+    }
+    NonZero::<U384>::const_new(value).0
+};
+const ORDER_MINUS_ONE: NonZero<U256> = {
+    let value = P256_ORDER.wrapping_sub(&U256::ONE);
+    if value.bits_vartime() == 0 {
+        panic!("the P-256 order minus one must be nonzero");
+    }
+    NonZero::<U256>::const_new(value).0
+};
+
+/// x^3 - 3x + b.
+pub fn curve_rhs(x: &FieldElement) -> FieldElement {
+    let three = FieldElement::from_u64(3);
+    x.square().multiply(x).sub(&three.multiply(x)).add(&CURVE_B)
+}
+
+/// u = value mod p for a 48-octet H2E value.
+pub fn reduce_wide(value: &[u8; H2E_PWD_VALUE_LEN]) -> CtOption<FieldElement> {
+    let reduced = U384::from_be_bytes(*value).rem(&WIDE_MODULUS).to_be_bytes();
+    let mut low = [0; SAE_PRIME_LEN];
+    for (target, source) in low.iter_mut().rev().zip(reduced.iter().rev()) {
+        *target = *source;
+    }
+    FieldElement::from_bytes(&FieldBytes::from(low))
+}
 
 /// Why the computation has no result.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -191,7 +246,7 @@ impl SaePasswordToken {
     pub fn password_element(&self, local: Eui48, peer: Eui48) -> SaePasswordElement {
         let hash = hmac_sha256(&[0; 32], &[&max_min(local, peer)]);
 
-        let value = crate::crypto::u256_of_octets(hash)
+        let value = U256::from_be_bytes(hash)
             .rem(&ORDER_MINUS_ONE)
             .wrapping_add(&U256::ONE);
         SaePasswordElement(self.0.mul(<Scalar as Reduce<U256>>::reduce(value)))
