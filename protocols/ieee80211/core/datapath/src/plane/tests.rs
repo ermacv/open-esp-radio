@@ -4,7 +4,6 @@ use super::*;
 use crate::cost::transmission_micros;
 use crate::events::DataLoss;
 use crate::model::{FixedDraws, Installed, StationPort, installed};
-use crate::record::subframe;
 use core::num::{NonZeroU8, NonZeroU16};
 use oer_portable_time::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -448,6 +447,8 @@ cases! {
     a_list_whose_single_has_no_plan_waits_whatever_the_aggregate_s_answer => single_has_no_plan,
     an_aggregate_is_bound_by_its_category_s_txop_limit_and_a_limit_of_zero_bounds_none => txop_limit,
     a_set_announced_between_two_publications_bounds_the_second => txop_limit_changed,
+    short_frames_are_spaced_by_the_octets_a_fast_rate_sends_in_the_recipient_s_time => short_frames_fast,
+    a_slow_rate_spaces_no_frame_apart_for_the_same_recipient => short_frames_slow,
     an_aggregate_that_reached_no_receiver_spends_no_attempt_of_its_frames => unreached,
     a_head_of_an_ended_link_is_withdrawn_and_the_next_link_publishes => ended_link_head,
     the_radio_s_stop_settles_each_chain_unknown_and_withdraws_the_rest => rest_at_stop,
@@ -861,9 +862,10 @@ fn member_alone(model: Installed<'_>) {
 /// payload and its FCS.
 const PSDU: u32 = (OPEN_FRONT + PAYLOAD + FCS_LEN) as u32;
 
-/// What `frames` such MPDUs take in an aggregate.
+/// What `frames` such MPDUs take in an aggregate: each a delimiter, itself
+/// and its padding to four octets, the last without padding.
 const fn aggregate_octets(frames: u32) -> u32 {
-    frames * subframe(PSDU as u16)
+    (frames - 1) * (4 + PSDU.next_multiple_of(4)) + 4 + PSDU
 }
 
 fn cost_split(model: Installed<'_>) {
@@ -1522,17 +1524,16 @@ fn single_has_no_plan(model: Installed<'_>) {
     assert_eq!((went, frames.len()), (Went::Aggregate, 2));
 }
 
-/// The time an A-MPDU of `frames` subframes of `octets` at MCS 0 takes with
+/// The time an A-MPDU of `frames` at MCS 0 takes with
 /// its BlockAck.
 fn air_of(frames: &[Vec<u8>]) -> u64 {
-    let octets = frames
-        .iter()
-        .map(|frame| subframe((frame.len() + FCS_LEN) as u16))
-        .sum();
+    // Of 538 octets each: 544 with its delimiter and padding.
+    assert!(frames.iter().all(|frame| frame.len() + FCS_LEN == 538));
+    let octets = frames.len() as u32 * 544 - 2;
     u64::from(transmission_micros(ht_mcs0(), octets, TxResponse::BlockAck).unwrap())
 }
 
-/// Eight frames of a category at MCS 0, 667 us each: the standard's voice
+/// Eight frames of a category at MCS 0, 670 us each: the standard's voice
 /// limit, 1 504 us, holds two with their BlockAck, its video limit, 3 008 us,
 /// four; best effort's limit is zero, and the PPDU's own longest time bounds
 /// it alone, at 5 484 us.
@@ -1560,6 +1561,53 @@ fn txop_limit(model: Installed<'_>) {
         let one_more: Vec<_> = frames.iter().cloned().chain([frames[0].clone()]).collect();
         assert!(air_of(&one_more) > limit);
     }
+}
+
+/// MCS 7 of 20 MHz at the short guard interval: 260 bits a 3.6 us symbol.
+fn ht_mcs7_short() -> PhyRate {
+    PhyRate::Ht(
+        HtRate::new(
+            HtMcs::new(7).unwrap(),
+            PpduBandwidth::Mhz20,
+            oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short,
+        )
+        .unwrap(),
+    )
+}
+
+/// Eight short frames, 76 octets each as a subframe, for a recipient that
+/// asks 16 us between MPDU starts and takes 440 octets: `count` of them go at
+/// `rate`, in an A-MPDU of `octets`, which the attempt is charged for.
+fn short_frames(model: Installed<'_>, rate: PhyRate, count: usize, octets: u32) {
+    let mut data = link(LinkProtection::Open);
+    data.ht = Some(HtLimits {
+        spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::Us16,
+        max_length: 440,
+    });
+    let mut world = World::at(model, data, rate);
+    world.agree(BE, 64);
+    for tag in 0..8 {
+        assert_eq!(world.offer(&ethernet(tag, 34), BE), Intake::Taken(BE));
+    }
+    let (went, frames) = world.publish();
+    assert_eq!((went, frames.len()), (Went::Aggregate, count));
+    let whole = transmission_micros(rate, octets, TxResponse::BlockAck).unwrap();
+    assert_eq!(
+        world.settle().cost,
+        TxEstimate::Estimated(Duration::from_micros(u64::from(whole)))
+    );
+}
+
+/// At 72.2 Mb/s 16 us are 145 octets, 148 with whole delimiters: two such
+/// and the last subframe are 372 octets, and a fourth frame would make 520.
+fn short_frames_fast(model: Installed<'_>) {
+    short_frames(model, ht_mcs7_short(), 3, 2 * 148 + 76);
+}
+
+/// At 6.5 Mb/s 16 us are 13 octets, which every subframe is longer than:
+/// five go in 380 octets, and a sixth would make 456.
+fn short_frames_slow(model: Installed<'_>) {
+    short_frames(model, ht_mcs0(), 5, 5 * 76);
 }
 
 /// The access point announces a limit for best effort between two
@@ -1885,16 +1933,6 @@ fn without_a_threshold_or_at_an_ht_rate_nothing_is_protected() {
             assert!(protection.iter().all(|stage| *stage == Protection::None));
         }
     }
-}
-
-/// An A-MPDU subframe is its delimiter and its MPDU padded to four octets
-/// (IEEE Std 802.11-2020, 9.7.1).
-#[test]
-fn an_a_mpdu_subframe_is_its_mpdu_padded_to_four_and_its_delimiter() {
-    assert_eq!(subframe(100), 104);
-    assert_eq!(subframe(101), 108);
-    assert_eq!(subframe(103), 108);
-    assert_eq!(subframe(104), 108);
 }
 
 /// The originator sends within its window's head and size, and a number a

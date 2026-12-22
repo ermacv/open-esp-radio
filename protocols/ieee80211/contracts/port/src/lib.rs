@@ -114,10 +114,10 @@ pub use oer_protocols_radio_port::ClockInfo;
 pub use operation::{ConnectionFrame, Operation, TxOperation};
 pub use owner::{
     AccessPoint, AckHeader, AmpduRate, FrameHeader, HeaderSpec, Ieee80211Capabilities,
-    InterfaceRole, LegacyPortRate, MpduLength, NoAckHeader, PortRate, QosBody, QosControl,
-    ReceiverAddress, ResponseHeader, ServicePeriod, SizedFrame, Station, StationReceive,
-    StorageTooShort, SupportedBlockAck, SupportedChannel, SupportedEdca, SupportedFilter,
-    SupportedNoAck, SupportedPower,
+    InterfaceRole, LegacyPortRate, MinimumSubframe, MpduLength, NoAckHeader, PortRate, QosBody,
+    QosControl, ReceiverAddress, ResponseHeader, ServicePeriod, SizedFrame, Station,
+    StationReceive, StorageTooShort, SupportedBlockAck, SupportedChannel, SupportedEdca,
+    SupportedFilter, SupportedNoAck, SupportedPower,
 };
 pub use rx::{
     Aggregation, LinkMetric, RxCryptoStatus, RxEvidence, RxMeta, RxMetadata, SignalMetadata,

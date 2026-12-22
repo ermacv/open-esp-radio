@@ -56,7 +56,7 @@ use crate::events::DataEvent;
 use crate::numbers::{TxKey, TxNumbers};
 use crate::record::{
     AggregatePlan, Ended, EngineTx, Frame, LinkSerial, NextWindow, Settling, SinglePlan, expired,
-    settle_one, subframe, withdraw_named,
+    settle_one, withdraw_named,
 };
 use core::marker::PhantomData;
 use oer_portable_bounded::Length;
@@ -75,6 +75,7 @@ use oer_protocols_ieee80211_core_upper_mac::{
     rate_control::BlockAckTally,
     rate_selection::{FrameRates, LinkGeneration, RateSelection},
 };
+use oer_protocols_ieee80211_wire::ampdu::AmpduLength;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::{
     ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpHeader, CcmpKeyId},
@@ -1143,19 +1144,34 @@ struct Joining {
     link: LinkSerial,
     window: TxWindow,
     limit: PpduLimit,
+    /// The least octets between two subframes' starts.
+    minimum: u32,
     count: usize,
-    octets: u32,
+    length: AmpduLength,
 }
 
 impl Joining {
-    /// Whether `record` joins: it follows the head, within the bound.
-    fn fits(&self, record: &Frame<1>) -> bool {
-        follows(record, self.tid, self.link, self.window)
-            && self.count < self.limit.subframes()
-            && self
-                .octets
-                .checked_add(subframe(record.psdu))
-                .is_some_and(|octets| octets <= self.limit.octets())
+    /// The aggregate's length with `record`, when it joins: it follows the
+    /// head, within the bound.
+    fn with(&self, record: &Frame<1>) -> Option<AmpduLength> {
+        if !follows(record, self.tid, self.link, self.window)
+            || self.count >= self.limit.subframes()
+        {
+            return None;
+        }
+        self.length
+            .with(u32::from(record.psdu), self.minimum)
+            .filter(|length| length.octets() <= self.limit.octets())
+    }
+
+    /// `record` joins when it fits: counted.
+    fn join(&mut self, record: &Frame<1>) -> Joins {
+        let Some(length) = self.with(record) else {
+            return Joins::No;
+        };
+        self.count = self.count.saturating_add(1);
+        self.length = length;
+        Joins::Yes
     }
 }
 
@@ -1163,18 +1179,6 @@ impl Joining {
 /// `window`: it is of the same TID and link, and inside the window.
 fn follows(record: &Frame<1>, tid: WmmUserPriority, link: LinkSerial, window: TxWindow) -> bool {
     record.tid == tid && record.link == link && !window.ahead(record.sequence)
-}
-
-impl Joining {
-    /// `record` joins when it fits: counted.
-    fn join(&mut self, record: &Frame<1>) -> Joins {
-        if !self.fits(record) {
-            return Joins::No;
-        }
-        self.count = self.count.saturating_add(1);
-        self.octets = self.octets.saturating_add(subframe(record.psdu));
-        Joins::Yes
-    }
 }
 
 impl<'id, K, R, D> Publish<Frame<1>, SinglePlan<'id, K>, AggregatePlan<'id, K>, K>
@@ -1239,8 +1243,10 @@ where
             && let phy = rate.rate().get()
             // The port aggregates at the rate, as its type says.
             && let Ok(longest) = self.ampdu.max_length.at(phy)
+            && let Some(length) = AmpduLength::of_head(u32::from(head.psdu))
         {
             let protection = policy.every_he_txop_protection(phy);
+            let minimum = rate.minimum_subframe(ht.spacing);
             let txop = link
                 .edca
                 .get()
@@ -1257,14 +1263,15 @@ where
                     phy,
                     aggregate_air(phy, protection, txop),
                 ),
+                minimum: minimum.octets(),
                 count: 1,
-                octets: subframe(head.psdu),
+                length,
             };
-            if joining.fits(next) {
+            if joining.with(next).is_some() {
                 self.head = Head::Joining(joining);
                 return Some(Ppdu::Aggregate(AggregatePpdu {
                     rate,
-                    spacing: ht.spacing,
+                    minimum,
                     protection,
                 }));
             }

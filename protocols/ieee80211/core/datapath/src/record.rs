@@ -22,6 +22,7 @@ use oer_protocols_ieee80211_contracts_port::{
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::acknowledges;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
+use oer_protocols_ieee80211_wire::ampdu::AmpduLength;
 use oer_protocols_ieee80211_wire::frame::set_retry_bit;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -152,17 +153,6 @@ impl<const PEERS: usize> Default for Frame<PEERS> {
             singles: 0,
         }
     }
-}
-
-/// The octets a frame of `psdu` octets takes in an A-MPDU: its delimiter
-/// and its PSDU padded to a four-octet boundary.
-///
-/// SOURCE: IEEE Std 802.11-2020, 9.7.1 (A-MPDU format: four-octet delimiter
-/// and padding to a multiple of four octets).
-pub(crate) const fn subframe(psdu: u16) -> u32 {
-    const DELIMITER: u32 = 4;
-    // A `u16` padded to four and its delimiter stay far within a `u32`.
-    ((psdu as u32).saturating_add(3) & !3).saturating_add(DELIMITER)
 }
 
 /// The set of the one position `position`.
@@ -309,9 +299,10 @@ struct Tally<const PEERS: usize> {
     missed: FrameSet,
     /// Whether every frame was at its first transmission.
     transmission: Transmission,
-    /// The PSDU and the subframe octets of the frames that went.
+    /// The PSDUs of the frames that went, together.
     psdu: u32,
-    octets: u32,
+    /// The frames as an A-MPDU; `None` before the first.
+    ampdu: Option<AmpduLength>,
 }
 
 /// What a chain's frames showed of it: the first frame's peer and TID (a
@@ -418,7 +409,16 @@ where
         tally.went = tally.went.saturating_add(1);
         tally.seen = tally.seen.counted((record.peer, record.tid));
         tally.psdu = tally.psdu.saturating_add(u32::from(record.psdu));
-        tally.octets = tally.octets.saturating_add(subframe(record.psdu));
+        if let Sent::Aggregate { plan, .. } = &self.sent {
+            let psdu = u32::from(record.psdu);
+            // The chain's frames in its order, at the minimum it went with:
+            // the length its publication counted. A laid PSDU is not empty
+            // and a chain's 64 of them fit a `u32`, so none is left out.
+            tally.ampdu = match tally.ampdu {
+                None => AmpduLength::of_head(psdu),
+                Some(length) => length.with(psdu, plan.minimum.octets()).or(Some(length)),
+            };
+        }
         let (now, retry, edca) = match self.settling {
             Settling::Running { now, retry, edca } => (now, retry, edca),
             Settling::Resting => {
@@ -591,7 +591,9 @@ where
         };
         let cost = match &sent {
             Sent::Single { plan, outcome } => single_cost(plan, tally.psdu, outcome),
-            Sent::Aggregate { outcome, .. } => aggregate_cost(tally.octets, outcome),
+            Sent::Aggregate { outcome, .. } => {
+                aggregate_cost(tally.ampdu.map_or(0, AmpduLength::octets), outcome)
+            }
         };
         let current =
             matches!(settling, Settling::Running { .. }) && tally.chain_link == ChainLink::Current;

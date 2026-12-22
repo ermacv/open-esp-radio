@@ -55,9 +55,74 @@ pub const fn length_after_append(
     delimited.checked_add(psdu_bytes)
 }
 
+/// An A-MPDU's length as its MPDUs join it, in their order: what a sender
+/// bounds an aggregate by and what its PPDU says, counted alike. No empty
+/// delimiter and no padding follows the last MPDU.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AmpduLength {
+    octets: u32,
+    /// The last MPDU's PSDU.
+    last: u32,
+}
+
+impl AmpduLength {
+    /// The A-MPDU of the one PSDU `psdu_bytes`; `None` for an empty one or
+    /// for a length past a `u32`.
+    pub const fn of_head(psdu_bytes: u32) -> Option<Self> {
+        match length_after_append(0, None, psdu_bytes) {
+            Some(octets) => Some(Self {
+                octets,
+                last: psdu_bytes,
+            }),
+            None => None,
+        }
+    }
+
+    /// The empty delimiters the last MPDU takes when another follows it.
+    pub const fn empty_delimiters(self, minimum_subframe_bytes: u32) -> Option<u32> {
+        empty_delimiters(self.last, minimum_subframe_bytes)
+    }
+
+    /// The A-MPDU with the PSDU `psdu_bytes` after its last MPDU; `None` for
+    /// an empty one or for a length past a `u32`.
+    pub const fn with(self, psdu_bytes: u32, minimum_subframe_bytes: u32) -> Option<Self> {
+        let Some(empty) = self.empty_delimiters(minimum_subframe_bytes) else {
+            return None;
+        };
+        match length_after_append(self.octets, Some((self.last, empty)), psdu_bytes) {
+            Some(octets) => Some(Self {
+                octets,
+                last: psdu_bytes,
+            }),
+            None => None,
+        }
+    }
+
+    /// The octets.
+    pub const fn octets(self) -> u32 {
+        self.octets
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Three MPDUs of 34, 101 and 38 octets at a minimum of 60: the first
+    /// lies with its delimiter and two of padding in 40 and takes five empty
+    /// delimiters, the second ends at 108 and takes none, the last has
+    /// neither padding nor empty delimiters.
+    #[test]
+    fn an_a_mpdu_s_length_counts_what_lies_between_its_mpdus_alone() {
+        let one = AmpduLength::of_head(34).unwrap();
+        assert_eq!((one.octets(), one.empty_delimiters(60)), (38, Some(5)));
+        let two = one.with(101, 60).unwrap();
+        assert_eq!((two.octets(), two.empty_delimiters(60)), (165, Some(0)));
+        assert_eq!(two.with(38, 60).unwrap().octets(), 60 + 108 + 42);
+        assert_eq!(AmpduLength::of_head(0), None);
+        assert_eq!(one.with(0, 60), None);
+        assert_eq!(one.with(u32::MAX - 8, 0), None);
+    }
 
     #[test]
     fn encoded_positions_include_only_nonfinal_padding_and_delimiters() {

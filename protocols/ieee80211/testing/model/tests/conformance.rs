@@ -82,11 +82,13 @@ fn aggregate<'id, L: Served, R>(port: &ModelPort<'id, L, MODEL_PLACES, R>) -> Mo
         .unwrap(),
     );
     let rate = port.rate(rate).expect("the model sends the HT rate");
+    let rate = port
+        .ampdu_rate(rate)
+        .expect("the model aggregates at the HT rate");
     AggregatePpdu {
-        rate: port
-            .ampdu_rate(rate)
-            .expect("the model aggregates at the HT rate"),
-        spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction,
+        rate,
+        minimum: rate
+            .minimum_subframe(oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::Us16),
         protection: Protection::None,
     }
 }
@@ -643,19 +645,15 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
     fn aggregate(&self) -> Self::Aggregate {
         aggregate(&self.port)
     }
-    /// The rate, the protection and an aggregate's spacing.
-    type Told = (
-        PhyRate,
-        Protection,
-        Option<oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing>,
-    );
+    /// The rate, the protection and an aggregate's minimum subframe.
+    type Told = (PhyRate, Protection, Option<u32>);
     fn told(ppdu: &Ppdu<Self::Single, Self::Aggregate>) -> Self::Told {
         match ppdu {
             Ppdu::Single(stage) => (stage.rate.get(), stage.protection, None),
             Ppdu::Aggregate(aggregate) => (
                 aggregate.rate.rate().get(),
                 aggregate.protection,
-                Some(aggregate.spacing),
+                Some(aggregate.minimum.octets()),
             ),
         }
     }

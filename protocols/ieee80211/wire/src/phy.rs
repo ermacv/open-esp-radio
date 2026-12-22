@@ -176,6 +176,22 @@ impl HtRate {
         if self.short_gi { short } else { long }
     }
 
+    /// The least octets from one MPDU's start to the next's in an A-MPDU at
+    /// this rate for a recipient of `spacing`: what the rate sends in that
+    /// time, rounded up, so that no MPDU starts early (IEEE Std 802.11-2020,
+    /// 10.12.3). At most 1 200, four streams' at 40 MHz.
+    pub const fn minimum_subframe(self, spacing: crate::ht::MinimumMpduStartSpacing) -> u32 {
+        let (_, _, bits_per_symbol) = self.parameters();
+        // Bits a symbol of 3.6 or 4 us over quarters of a microsecond, as
+        // octets, in lowest terms: a 32-bit core divides by a constant.
+        let bits = (bits_per_symbol as u32).saturating_mul(spacing.quarters_of_a_microsecond());
+        if self.short_gi {
+            bits.saturating_mul(5).div_ceil(576)
+        } else {
+            bits.div_ceil(128)
+        }
+    }
+
     /// Tables 19-27/19-28: long/short GI rates and exact N_DBPS.
     const fn parameters(self) -> (u32, u32, u64) {
         macro_rules! rate {
@@ -533,6 +549,36 @@ impl HeRate {
         )
     }
 
+    /// The least octets from one MPDU's start to the next's in an A-MPDU at
+    /// this rate for a recipient of `spacing`, as
+    /// [`HtRate::minimum_subframe`]. At most 19 216, eight streams' at
+    /// 160 MHz.
+    pub const fn minimum_subframe(self, spacing: crate::ht::MinimumMpduStartSpacing) -> u32 {
+        let (numerator, _) = self.data_bits_per_symbol();
+        let (_, rate) = self.modulation();
+        // N_DBPS in twenty-fourths of a bit, whole for every code rate with
+        // DCM and without: at most 1 960 * 10 * 5 * 8 * 4, and with the 64
+        // quarters of a microsecond and the five below within a `u32`.
+        let scale: u32 = match (rate, self.dcm) {
+            (CodeRate::Half, false) => 12,
+            (CodeRate::TwoThirds, false) => 8,
+            (CodeRate::Half, true) | (CodeRate::ThreeQuarters, false) => 6,
+            (CodeRate::TwoThirds, true) | (CodeRate::FiveSixths, false) => 4,
+            (CodeRate::ThreeQuarters, true) => 3,
+            (CodeRate::FiveSixths, true) => 2,
+        };
+        let bits = numerator
+            .saturating_mul(scale)
+            .saturating_mul(spacing.quarters_of_a_microsecond())
+            .saturating_mul(5);
+        // Over the symbol of 12.8 us and its guard interval, as octets.
+        match self.gi_ltf {
+            HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns => bits.div_ceil(52_224),
+            HeGiLtf::Ltf2xGi1600Ns => bits.div_ceil(55_296),
+            HeGiLtf::Ltf4xGi3200Ns => bits.div_ceil(61_440),
+        }
+    }
+
     /// What precedes the data of an HE SU PPDU at this rate, in nanoseconds:
     /// L-STF, L-LTF, L-SIG, RL-SIG, HE-SIG-A and HE-STF, then the HE-LTFs,
     /// one a stream and four for three (802.11ax-2021 27.4.3).
@@ -608,59 +654,6 @@ impl PhyRate {
             Self::Legacy(rate) => rate.kbps(),
             Self::Ht(rate) => rate.nominal_kbps(),
             Self::He(rate) => rate.nominal_kbps(),
-        }
-    }
-
-    /// Octets between MPDU starts required by the HT A-MPDU Parameters
-    /// field's spacing encoding (0, 0.25, 0.5, 1, 2, 4, 8 or 16 us).
-    /// Uses the exact symbol rate and rounds up, including short GI and HE
-    /// fractional coding rates. Legacy rates cannot carry an A-MPDU.
-    pub const fn minimum_mpdu_spacing_bytes(
-        self,
-        spacing: crate::ht::MinimumMpduStartSpacing,
-    ) -> Option<u32> {
-        use crate::ht::MinimumMpduStartSpacing as Spacing;
-        macro_rules! checked {
-            ($value:expr) => {
-                match $value {
-                    Some(value) => value,
-                    None => return None,
-                }
-            };
-        }
-        let spacing_ns = match spacing {
-            Spacing::NoRestriction => 0,
-            Spacing::Us0_25 => 250,
-            Spacing::Us0_5 => 500,
-            Spacing::Us1 => 1_000,
-            Spacing::Us2 => 2_000,
-            Spacing::Us4 => 4_000,
-            Spacing::Us8 => 8_000,
-            Spacing::Us16 => 16_000,
-        };
-        let (bits, divisor, symbol_ns) = match self {
-            Self::Legacy(_) => return None,
-            Self::Ht(rate) => (
-                rate.parameters().2,
-                1_u64,
-                if rate.short_gi { 3_600 } else { 4_000 },
-            ),
-            Self::He(rate) => {
-                let (numerator, denominator) = rate.data_bits_wide();
-                (
-                    numerator,
-                    denominator,
-                    checked!(12_800_u64.checked_add(rate.gi_ltf.guard_interval().get())),
-                )
-            }
-        };
-        let bytes = checked!(ceil_div(
-            checked!(bits.checked_mul(spacing_ns)),
-            checked!(checked!(divisor.checked_mul(symbol_ns)).checked_mul(8))
-        ));
-        match oer_portable_bounded::bits::U64::<32>::new(bytes) {
-            Ok(bytes) => Some(bytes.to_u32()),
-            Err(_) => None,
         }
     }
 

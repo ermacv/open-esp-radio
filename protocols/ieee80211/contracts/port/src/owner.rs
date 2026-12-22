@@ -1041,7 +1041,7 @@ impl<H: FrameHeader, K: Ieee80211Capabilities> SizedFrame<H, K> {
 
 mod extensions;
 
-pub use extensions::AmpduRate;
+pub use extensions::{AmpduRate, MinimumSubframe};
 
 #[cfg(test)]
 mod tests;

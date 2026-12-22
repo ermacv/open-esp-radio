@@ -1,46 +1,58 @@
 use super::*;
 
+/// The octets a rate sends in each spacing, rounded up: by hand for HT20's
+/// MCS 7 at the short guard interval (260 bits in 3.6 us) and for the widest
+/// HE rate (1 960 subcarriers, 10 bits, 5/6, 8 streams, 13.6 us symbols),
+/// then for every rate against the exact fraction.
 #[test]
-fn mpdu_spacing_rounds_exact_symbol_rates_up_to_octets() {
-    let ht = PhyRate::Ht(
-        HtRate::new(
-            HtMcs::new(7).unwrap(),
-            PpduBandwidth::Mhz20,
-            crate::phy::HtGuardInterval::Short,
-        )
-        .unwrap(),
-    );
-    // 260 bits / 3.6 us, multiplied by each spacing then divided by eight.
+fn a_rate_s_minimum_subframe_is_what_it_sends_in_the_spacing_rounded_up() {
     use crate::ht::MinimumMpduStartSpacing as Spacing;
-    for (spacing, bytes) in [
+    let spacings = [
         (Spacing::NoRestriction, 0),
-        (Spacing::Us0_25, 3),
-        (Spacing::Us0_5, 5),
-        (Spacing::Us1, 10),
-        (Spacing::Us2, 19),
-        (Spacing::Us4, 37),
-        (Spacing::Us8, 73),
-        (Spacing::Us16, 145),
-    ] {
-        assert_eq!(ht.minimum_mpdu_spacing_bytes(spacing), Some(bytes));
-    }
+        (Spacing::Us0_25, 250),
+        (Spacing::Us0_5, 500),
+        (Spacing::Us1, 1_000),
+        (Spacing::Us2, 2_000),
+        (Spacing::Us4, 4_000),
+        (Spacing::Us8, 8_000),
+        (Spacing::Us16, 16_000),
+    ];
+    let minimum = |rate, spacing| match rate {
+        PhyRate::Legacy(_) => None,
+        PhyRate::Ht(rate) => Some(rate.minimum_subframe(spacing)),
+        PhyRate::He(rate) => Some(rate.minimum_subframe(spacing)),
+    };
+    let mcs7 = ht(7, PpduBandwidth::Mhz20, crate::phy::HtGuardInterval::Short);
     assert_eq!(
-        PhyRate::Legacy(LegacyRate::Ofdm54M).minimum_mpdu_spacing_bytes(Spacing::NoRestriction),
-        None
+        spacings.map(|(spacing, _)| minimum(mcs7, spacing).unwrap()),
+        [0, 3, 5, 10, 19, 37, 73, 145]
     );
-    let he = PhyRate::He(
-        HeRate::new(
-            HeMcs::new(11).unwrap(),
-            SpatialStreams::new(8).unwrap(),
-            PpduBandwidth::Mhz160,
-            HeGiLtf::Ltf2xGi800Ns,
-            FecCoding::Ldpc,
-            crate::phy::Dcm::NotUsed,
-        )
-        .unwrap(),
-    );
-    // 1960 subcarriers * 10 bits * 5/6 * 8 streams, 13.6 us symbols.
-    assert_eq!(he.minimum_mpdu_spacing_bytes(Spacing::Us16), Some(19_216));
+    let mut largest = 0;
+    for rate in every_rate() {
+        // Bits a symbol as a fraction, and the symbol's nanoseconds.
+        let (bits, over, symbol) = match rate {
+            PhyRate::Legacy(_) => continue,
+            PhyRate::Ht(rate) => (
+                rate.parameters().2,
+                1,
+                if rate.short_gi() { 3_600 } else { 4_000 },
+            ),
+            PhyRate::He(rate) => {
+                let (bits, over) = rate.data_bits_wide();
+                (bits, over, 12_800 + rate.gi_ltf().guard_interval().get())
+            }
+        };
+        for (spacing, nanos) in spacings {
+            let exact = (bits * nanos).div_ceil(over * symbol * 8);
+            assert_eq!(
+                minimum(rate, spacing).map(u64::from),
+                Some(exact),
+                "{rate:?} {spacing:?}"
+            );
+            largest = largest.max(exact);
+        }
+    }
+    assert_eq!(largest, 19_216);
 }
 
 #[test]

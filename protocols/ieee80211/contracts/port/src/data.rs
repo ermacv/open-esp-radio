@@ -23,8 +23,8 @@ use oer_protocols_radio_port::ClockError;
 use crate::life::{PortBase, RadioPort};
 use crate::receive::ReceivePort;
 use crate::{
-    AmpduRate, GateOpen, Ieee80211Instant, InterfaceRole, Protection, StationHe, SupportedBlockAck,
-    TbttEvent, TxTypes,
+    AmpduRate, GateOpen, Ieee80211Instant, InterfaceRole, MinimumSubframe, Protection, StationHe,
+    SupportedBlockAck, TbttEvent, TxTypes,
 };
 
 /// The brand of one installation, invariant in `'id`.
@@ -279,9 +279,14 @@ pub use slots::{
 pub struct AggregatePpdu<'id, K> {
     /// The aggregate's rate.
     pub rate: AmpduRate<'id, K>,
-    /// The recipient's Minimum MPDU Start Spacing, the peer's for the
-    /// link's life.
-    pub spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing,
+    /// The least octets from one subframe's start to the next's, the
+    /// recipient's spacing at the aggregate's rate: the aggregate's length
+    /// was counted with it, and the port sends the empty delimiters it asks
+    /// after every subframe but the last, by the same
+    /// [`empty_delimiters`](oer_protocols_ieee80211_wire::ampdu::empty_delimiters)
+    /// and
+    /// [`length_after_append`](oer_protocols_ieee80211_wire::ampdu::length_after_append).
+    pub minimum: MinimumSubframe<K>,
     /// The control exchange that protects the aggregate, as the upper MAC's
     /// policy decided it this publication.
     pub protection: Protection,
