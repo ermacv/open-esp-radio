@@ -204,6 +204,50 @@ fn what_ended_is_read_of_the_four_queues_at_once() {
     }
 }
 
+/// Each queue's end is its own bit's of each word: with one bit up, that
+/// queue alone has an end, of that word's kind. The hardware raises both
+/// words and the PAC gives neither a writer, so the bit is laid by its
+/// generated mask.
+#[test]
+fn one_bit_up_ends_its_own_queue_alone() {
+    use oer_chips_esp32s31_pac::wifi_mac::{complete_state, queue_state};
+    let completed = |queue| MacTxEnd::Completed(MacTxCompleted { queue });
+    let timed_out = |queue| MacTxEnd::TimedOut(MacTxTimedOut { queue });
+    let words: [(usize, [u32; 4], fn(MacTxQueueIndex) -> MacTxEnd); 2] = [
+        (
+            complete_state::OFFSET,
+            [
+                complete_state::QUEUE_0_MASK,
+                complete_state::QUEUE_1_MASK,
+                complete_state::QUEUE_2_MASK,
+                complete_state::QUEUE_3_MASK,
+            ],
+            completed,
+        ),
+        (
+            queue_state::OFFSET,
+            [
+                queue_state::TIMEOUT_QUEUE_0_MASK,
+                queue_state::TIMEOUT_QUEUE_1_MASK,
+                queue_state::TIMEOUT_QUEUE_2_MASK,
+                queue_state::TIMEOUT_QUEUE_3_MASK,
+            ],
+            timed_out,
+        ),
+    ];
+    for (offset, masks, end) in words {
+        for (raised, mask) in MacTxQueueIndex::ALL.into_iter().zip(masks) {
+            let mut memory = HostWords::filled(0);
+            memory.wifi_mac_tx_common[offset / 4] = mask;
+            let mut ends = memory.owners().registers.mac_tx_ends();
+            for queue in MacTxQueueIndex::ALL {
+                let expected = (queue == raised).then(|| end(queue));
+                assert_eq!(ends.take(queue), expected, "{raised:?} up, {queue:?} asked");
+            }
+        }
+    }
+}
+
 /// A counter of one cycle a microsecond that moves one at every sample,
 /// so a settle ends.
 #[derive(Default)]
