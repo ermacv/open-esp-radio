@@ -28,7 +28,6 @@ oer-portable-time = { path = "../../../../../portable/time" }
 hmac = { version = "0.12.1", default-features = false }
 sha1 = { version = "0.10.7", default-features = false }
 sha2 = { version = "0.10.9", default-features = false }
-p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "expose-field"] }
 subtle = { version = "2.6.1", default-features = false }
 zeroize = { version = "1.9.0", default-features = false, features = ["derive"] }
 
@@ -36,6 +35,8 @@ zeroize = { version = "1.9.0", default-features = false, features = ["derive"] }
 oer-portable-crypto = { path = "../../../../../portable/crypto", features = ["test-support"] }
 oer-portable-curve-software = { path = "../../../../../portable/curve-software" }
 oer-portable-aes-software = { path = "../../../../../portable/aes-software" }
+# The tests' second computation of SAE, with whole points (`sae::whole`).
+p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "expose-field"] }
 pbkdf2 = { version = "0.12.2", default-features = false, features = ["hmac"] }
 oer-tools-test-ui-cases = { path = "../../../../../tools/test/ui-cases" }
 oer-protocols-ieee80211-wire = { path = "../../../wire", features = ["test-support"] }

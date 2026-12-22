@@ -948,12 +948,7 @@ impl Admitted {
                     peer,
                     method,
                     commit,
-                    part: OwnPart::Element(ElementPart::new(
-                        method,
-                        credential,
-                        local,
-                        peer.get(),
-                    )?),
+                    part: OwnPart::Element(ElementPart::new(method, credential, local, peer.get())),
                 },
             },
             Asking::Owed,

@@ -26,8 +26,7 @@ impl Station {
                 Bssid::new(address(BSSID)).unwrap(),
                 &credential,
                 pwe,
-            )
-            .unwrap(),
+            ),
             credential,
             curve: Curve::default(),
         }
@@ -297,7 +296,7 @@ fn a_reflected_commit_answers_nothing_and_a_bad_one_ends_the_exchange() {
 /// exchange ends by the station's own fault and asks for nothing more.
 #[test]
 fn a_stop_at_each_operation_ends_the_exchange_and_is_no_wrong_password() {
-    for (pwe, own) in METHODS.into_iter().zip([42, 2]) {
+    for (pwe, own) in METHODS.into_iter().zip([41, 2]) {
         for stop in 0..own + 4 {
             let mut station = Station::new(pwe);
             station.curve.stop = Some(stop);

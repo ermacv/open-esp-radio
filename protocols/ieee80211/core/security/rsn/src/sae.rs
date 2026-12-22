@@ -17,36 +17,27 @@
 //! `libnet80211.a[ieee80211_ioctl.o]::map_wifi_config_sae_pwe_to_supp`;
 //! IEEE Std 802.11-2020 12.4 and Annex J.10.
 
-use core::ops::Neg;
 use hmac::Mac;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::sae::{
     SAE_CONFIRM_LEN, SAE_ELEMENT_LEN, SAE_PRIME_LEN, SaeBodyError, SaeCommitValues, SaeConfirm,
 };
 use oer_protocols_ieee80211_wire::security::{Pmkid, rsn::RSN_PMKID_LEN};
-use p256::{
-    FieldBytes, FieldElement, Scalar,
-    elliptic_curve::{
-        PrimeField,
-        bigint::{NonZero, U256, U384},
-        subtle::{Choice, ConditionallySelectable, ConstantTimeEq, CtOption},
-    },
-};
+use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::Pmk;
 use crate::kdf::kdf_sha256;
 
 pub mod anti_clogging;
-mod arithmetic;
 pub mod computation;
+mod numbers;
 pub mod responder;
 pub mod station;
 pub mod token;
 #[cfg(test)]
 pub(crate) mod whole;
 
-use arithmetic::scalar_sum;
 use oer_portable_crypto::curve;
 
 /// Octets of the KCK and of the PMK of group 19.
@@ -56,45 +47,6 @@ pub const SAE_KEY_LEN: usize = 32;
 const MINIMUM_PWE_ITERATIONS: u8 = 40;
 /// The vendor gives up hunting and pecking after this many iterations.
 const MAXIMUM_PWE_ITERATIONS: u8 = 200;
-/// SSWU parameter Z of group 19.
-const SSWU_Z: u64 = 10;
-/// Octets of pwd-value in H2E: olen(p) + ceil(olen(p)/2).
-const H2E_PWD_VALUE_LEN: usize = {
-    if !SAE_PRIME_LEN.is_multiple_of(2) {
-        panic!("group 19 field length must be even");
-    }
-    SAE_PRIME_LEN + SAE_PRIME_LEN / 2
-};
-
-const P256_ORDER: U256 =
-    U256::from_be_hex("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
-// b represented in four base-2^64 limbs, evaluated entirely at compile time.
-const CURVE_B: FieldElement = {
-    let radix = FieldElement::from_u64(u64::MAX).add(&FieldElement::ONE);
-    FieldElement::from_u64(0x5ac635d8aa3a93e7)
-        .multiply(&radix)
-        .add(&FieldElement::from_u64(0xb3ebbd55769886bc))
-        .multiply(&radix)
-        .add(&FieldElement::from_u64(0x651d06b0cc53b0f6))
-        .multiply(&radix)
-        .add(&FieldElement::from_u64(0x3bce3c3e27d2604b))
-};
-const WIDE_MODULUS: NonZero<U384> = {
-    let value = U384::from_be_hex(
-        "00000000000000000000000000000000ffffffff00000001000000000000000000000000ffffffffffffffffffffffff",
-    );
-    if value.bits_vartime() == 0 {
-        panic!("the P-256 modulus must be nonzero");
-    }
-    NonZero::<U384>::const_new(value).0
-};
-const ORDER_MINUS_ONE: NonZero<U256> = {
-    let value = P256_ORDER.wrapping_sub(&U256::ONE);
-    if value.bits_vartime() == 0 {
-        panic!("the P-256 order minus one must be nonzero");
-    }
-    NonZero::<U256>::const_new(value).0
-};
 
 /// Why the peer or the password ends an exchange.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -196,23 +148,6 @@ fn max_min(first: Eui48, second: Eui48) -> [u8; 12] {
     addresses
 }
 
-/// x^3 - 3x + b.
-fn curve_rhs(x: &FieldElement) -> FieldElement {
-    let three = FieldElement::from_u64(3);
-    x.square().multiply(x).sub(&three.multiply(x)).add(&CURVE_B)
-}
-
-/// u = value mod p for a 48-octet H2E value.
-fn reduce_wide(value: &[u8; H2E_PWD_VALUE_LEN]) -> CtOption<FieldElement> {
-    let reduced =
-        crate::crypto::octets_of_u384(crate::crypto::u384_of_octets(*value).rem(&WIDE_MODULUS));
-    let mut low = [0; SAE_PRIME_LEN];
-    for (target, source) in low.iter_mut().rev().zip(reduced.iter().rev()) {
-        *target = *source;
-    }
-    FieldElement::from_bytes(&FieldBytes::from(low))
-}
-
 /// HKDF-Expand with SHA-256.
 fn hkdf_expand<const N: usize>(prk: &[u8; 32], info: &[u8], output: &mut [u8; N]) {
     const {
@@ -290,7 +225,7 @@ impl SaeKeys {
         peer: SaeCommitValues,
     ) -> Self {
         let mut keyseed = hmac_sha256(&salt.0, &[k]);
-        let context = scalar_sum(own_scalar, peer_scalar);
+        let context = own_scalar.sum(peer_scalar);
         const {
             if !(2 * SAE_KEY_LEN == 64 && RSN_PMKID_LEN <= SAE_PRIME_LEN) {
                 panic!("SAE derived key geometry");

@@ -208,17 +208,8 @@ impl core::fmt::Debug for StaSaeAuthentication {
 
 impl StaSaeAuthentication {
     /// Begin the exchange with `bssid`: its first operation is owed.
-    ///
-    /// # Errors
-    ///
-    /// The password gives no element.
-    pub fn new(
-        local: OwnAddress,
-        bssid: Bssid,
-        credential: &SaeCredential,
-        pwe: SaePwe,
-    ) -> Result<Self, StaSaeFailure> {
-        Ok(Self {
+    pub fn new(local: OwnAddress, bssid: Bssid, credential: &SaeCredential, pwe: SaePwe) -> Self {
+        Self {
             local,
             bssid,
             pwe,
@@ -227,8 +218,8 @@ impl StaSaeAuthentication {
                 pwe,
                 local.get(),
                 bssid.get(),
-            )?),
-        })
+            )),
+        }
     }
 
     /// Until when the access point's frame is awaited, if one is.

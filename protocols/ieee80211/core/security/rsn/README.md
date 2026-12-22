@@ -47,13 +47,13 @@ stations, a sum by how far each is. The access point's role composes it.
 - **The sequence is the method's, not the password's.** Hash to element: a
   check of the station's point, two multiplications for our Commit, then a
   multiplication, an addition and a multiplication for the keys: six. Hunting
-  and pecking has 40 powers and a check in place of the first
-  multiplication: 46. Another Commit of a station that was answered reuses
-  ours: four; the same one again computes nothing. The network's token is nine operations, once, before the network serves
-  (`sae::token::SaeTokenDerivation`).
+  and pecking has 40 points of an x in place of the first multiplication: 45.
+  Another Commit of a station that was answered reuses ours: four; the same
+  one again computes nothing. The network's token is three operations, once,
+  before the network serves (`sae::token::SaeTokenDerivation`).
 - **Our Commit goes after the last of them**, when the keys are there, so no
   station's Confirm can come before them. A station waits for the whole
-  sequence: 4 s, as our own station does, are 87 ms an operation by hunting and
+  sequence: 4 s, as our own station does, are 88 ms an operation by hunting and
   pecking and 666 ms by hash to element, if no other exchange is before it.
 - **A stop of the engine ends the exchange** with status 1; the station
   repeats its Commit. Nothing is asked again by itself. Stops, bad points,
@@ -181,11 +181,11 @@ array types; owned variable-length bytes use zeroizing bounded vectors.
 Public frame/element views return their typed parse errors instead of relying
 on a successful earlier parse. All callers propagate or handle these errors.
 
-SAE's own arithmetic (`sae/arithmetic.rs`) is modulo the curve's prime and
-order, by the same steps for every value. A secret decides no branch: what a
-round of hunting and pecking or a candidate of the map gave is kept by
-constant-time selection. Points, roots and inverses are operations of a curve
-engine. The tests compute SAE a second time with `p256`'s whole points
+SAE has no arithmetic of the curve here: `sae/numbers.rs` hashes, and the
+points are operations of a curve engine, which takes the same steps for every
+value. A secret decides no branch: the point a round of hunting and pecking
+found is kept by the engine contract's `Candidate`, and read after the last
+round. The two sums modulo the order are `curve::Scalar`'s. The tests compute SAE a second time with `p256`'s whole points
 (`sae/whole.rs`), a peer that shares no step of the product's computation.
 Tests retain local allowances for assertions and fixture construction. The
 `test-support` feature exposes owned-buffer invalidation only for caller

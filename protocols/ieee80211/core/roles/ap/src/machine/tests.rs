@@ -566,7 +566,7 @@ impl Client {
         let (local, peer) = (Eui48::new(self.address), Eui48::new(AP));
         let credential = credential();
         let mut random = Random::Next(self.address[5] ^ self.exchanges << 5);
-        let mut committing = SaeCommitting::new(&credential, self.method, local, peer).unwrap();
+        let mut committing = SaeCommitting::new(&credential, self.method, local, peer);
         let commit = loop {
             let completion =
                 oer_portable_curve_software::run(committing.operation(&credential).unwrap());

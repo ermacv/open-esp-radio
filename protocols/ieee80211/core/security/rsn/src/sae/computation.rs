@@ -9,24 +9,23 @@
 //!
 //! The number and the kind of the operations say nothing of the password.
 //! Hash to element is one multiplication for the password element. Hunting
-//! and pecking is always [`MINIMUM_PWE_ITERATIONS`] rounds of one power and
-//! then a check; what a round found is kept by constant-time selection and
-//! read after the last of them. Only when none found a point, a chance of
-//! about 2^-40 the method itself has, more rounds follow.
+//! and pecking is always [`MINIMUM_PWE_ITERATIONS`] rounds, each a hash and
+//! the point of one x; the first point is kept without a branch
+//! ([`Candidate::or`]) and read after the last of them. Only when none found a
+//! point, a chance of about 2^-40 the method itself has, more rounds follow.
 
 use oer_portable_crypto::block::EngineStopped;
 use oer_portable_crypto::curve::{
-    self, Add, Check, Completion, Exponent, Multiply, Operation, Point, Power, Request, Step,
+    self, Add, Candidate, Check, Completion, Decompress, Multiply, Operation, Point, Request, Step,
 };
 use oer_portable_crypto::random::{RandomSource, draw};
 use oer_protocols_ieee80211_wire::security::SaePwe;
 
-use super::arithmetic::{Round, above_one, commit_scalar, field, operand, token_multiplier};
+use super::numbers::{Round, above_one, commit_scalar, token_multiplier};
 use super::token::SaeNetworkToken;
 use super::{
-    Choice, ConditionallySelectable, Eui48, FieldElement, KeyseedSalt, MAXIMUM_PWE_ITERATIONS,
-    MINIMUM_PWE_ITERATIONS, SAE_ELEMENT_LEN, SaeCommitValues, SaeError, SaeKeys, SaePassword,
-    Zeroize, ZeroizeOnDrop, max_min,
+    Eui48, KeyseedSalt, MAXIMUM_PWE_ITERATIONS, MINIMUM_PWE_ITERATIONS, SAE_ELEMENT_LEN,
+    SaeCommitValues, SaeError, SaeKeys, SaePassword, Zeroize, max_min,
 };
 
 /// How often the two random numbers of a Commit are drawn before the source
@@ -187,10 +186,8 @@ fn commit_values(scalar: &curve::Scalar, element: &Point) -> SaeCommitValues {
 pub(super) enum ElementPart {
     /// Hash to element.
     Token(TokenTimes),
-    /// Hunting and pecking: the root of the round's right side.
+    /// Hunting and pecking: the point of the round's x.
     Hunting(Hunt),
-    /// It found coordinates: they are a point's.
-    Hunted(Coordinates),
 }
 
 /// The network's token times this.
@@ -209,96 +206,65 @@ impl Step for TokenTimes {
 pub(super) struct Hunt {
     counter: u8,
     round: Round,
-    /// The round's right side, as the engine takes it.
-    base: curve::FieldElement,
-    found: Found,
-}
-
-/// What the rounds until now found.
-#[derive(Zeroize, ZeroizeOnDrop)]
-struct Found {
-    /// 1 once a round found a point.
-    any: u8,
-    x: FieldElement,
-    y: FieldElement,
+    /// The first point of the rounds before, or none.
+    found: Candidate,
 }
 
 impl Step for Hunt {
-    type Kind = Power;
+    type Kind = Decompress;
     type Lent<'a> = ();
 
-    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Power> {
-        Request::power(by, &self.base, Exponent::Root)
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Decompress> {
+        Request::decompress(by, &self.round.x, &self.round.y)
     }
 }
 
 impl Hunt {
-    fn round(key: &[u8; 12], password: &SaePassword, counter: u8, found: Found) -> Self {
-        let round = Round::new(key, password.as_bytes(), counter);
+    fn round(key: &[u8; 12], password: &SaePassword, counter: u8, found: Candidate) -> Self {
         Self {
             counter,
-            base: operand(&round.gx),
-            round,
+            round: Round::new(key, password.as_bytes(), counter),
             found,
         }
     }
 
-    /// The round's power is `root`: the next round, the coordinates found, or
-    /// none within the method's limit.
+    /// The round's x has the point `candidate`, or none: the next round, the
+    /// password element, or none within the method's limit.
     fn completed(
         self,
-        root: &FieldElement,
+        candidate: &Candidate,
         key: &[u8; 12],
         password: &SaePassword,
-    ) -> Result<ElementPart, SaeFailure> {
+    ) -> Result<Progress<ElementPart, Point>, SaeFailure> {
         let Self {
-            counter,
-            round,
-            mut found,
-            ..
+            counter, mut found, ..
         } = self;
-        let (here, y) = round.found(root);
-        let take = here & !Choice::from(found.any);
-        found.x.conditional_assign(&round.x, take);
-        found.y.conditional_assign(&y, take);
-        found.any |= here.unwrap_u8();
+        found.or(candidate);
         // Read from the last of the rounds that always run on.
-        if counter >= MINIMUM_PWE_ITERATIONS && found.any == 1 {
-            return Ok(ElementPart::Hunted(Coordinates {
-                x: operand(&found.x),
-                y: operand(&found.y),
-            }));
+        if counter >= MINIMUM_PWE_ITERATIONS
+            && let Some(point) = found.point()
+        {
+            return Ok(Progress::Done(point));
         }
         match counter.checked_add(1) {
-            Some(next) if next <= MAXIMUM_PWE_ITERATIONS => Ok(ElementPart::Hunting(Self::round(
-                key, password, next, found,
-            ))),
+            Some(next) if next <= MAXIMUM_PWE_ITERATIONS => Ok(Progress::Next(
+                ElementPart::Hunting(Self::round(key, password, next, found)),
+            )),
             Some(_) | None => Err(SaeFailure::NoPasswordElement),
         }
     }
 }
 
 impl ElementPart {
-    pub fn new(
-        method: SaePwe,
-        credential: &SaeCredential,
-        local: Eui48,
-        peer: Eui48,
-    ) -> Result<Self, SaeFailure> {
+    pub fn new(method: SaePwe, credential: &SaeCredential, local: Eui48, peer: Eui48) -> Self {
         match method {
-            SaePwe::HashToElement => token_multiplier(local, peer)
-                .map(|by| Self::Token(TokenTimes(by)))
-                .ok_or(SaeFailure::NoPasswordElement),
-            SaePwe::HuntingAndPecking => Ok(Self::Hunting(Hunt::round(
+            SaePwe::HashToElement => Self::Token(TokenTimes(token_multiplier(local, peer))),
+            SaePwe::HuntingAndPecking => Self::Hunting(Hunt::round(
                 &max_min(local, peer),
                 &credential.password,
                 1,
-                Found {
-                    any: 0,
-                    x: FieldElement::ZERO,
-                    y: FieldElement::ZERO,
-                },
-            ))),
+                Candidate::NONE,
+            )),
         }
     }
 
@@ -306,7 +272,6 @@ impl ElementPart {
         match self {
             Self::Token(times) => times.ask(&credential.token, by).into_operation(),
             Self::Hunting(hunt) => hunt.ask((), by).into_operation(),
-            Self::Hunted(found) => found.ask((), by).into_operation(),
         }
     }
 
@@ -317,22 +282,13 @@ impl ElementPart {
         local: Eui48,
         peer: Eui48,
     ) -> Result<Progress<Self, Point>, SaeFailure> {
-        Ok(match self {
-            Self::Token(times) => Progress::Done(completion.answer(&times)?),
+        match self {
+            Self::Token(times) => Ok(Progress::Done(completion.answer(&times)?)),
             Self::Hunting(hunt) => {
-                let root = field(&completion.answer(&hunt)?);
-                Progress::Next(hunt.completed(
-                    &root,
-                    &max_min(local, peer),
-                    &credential.password,
-                )?)
+                let candidate = completion.answer(&hunt)?;
+                hunt.completed(&candidate, &max_min(local, peer), &credential.password)
             }
-            Self::Hunted(found) => Progress::Done(
-                completion
-                    .answer(&found)?
-                    .ok_or(SaeFailure::NoPasswordElement)?,
-            ),
-        })
+        }
     }
 }
 

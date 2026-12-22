@@ -176,6 +176,36 @@ fn deferred_kinds_under_one_counter_answer_the_pairwise_first() {
     });
 }
 
+/// A Message 3 that is repeated before its keys are unwrapped, and while they
+/// are being installed, asks for nothing: its one Message 4 is still to go.
+#[test]
+fn a_message3_repeated_before_its_keys_are_installed_is_answered_once() {
+    installed(|mint| {
+        let (mut world, ptk) = wpa2_connected::<2>(mint);
+        let before = world.frames.len();
+        let message3 = retry_message3(&ptk, 3, 0x77);
+        let stale = Err(StaRxError::Security(RsnConnectedProcessError::Supplicant(
+            RsnConnectedSupplicantError::StaleReplayCounter,
+        )));
+        assert_eq!(world.deliver(at(50), &message3, meta()), Ok(()));
+        assert_eq!(world.deliver(at(50), &message3, meta()), stale);
+        // The installed key of its ID goes first.
+        let action = world.station.poll_action(at(50), &mut world.losses);
+        let Some(StaAction::RemoveGroupKey { key_id }) = action else {
+            panic!("another key of an installed ID");
+        };
+        world.group_keys.retain(|key| key.key_id != key_id.get());
+        assert_eq!(world.deliver(at(50), &message3, meta()), stale);
+        world.run(at(50));
+        assert_eq!(response_counters(&world, before), [3]);
+        // Its Message 4 was lost.
+        assert_eq!(world.deliver(at(51), &message3, meta()), Ok(()));
+        world.run(at(51));
+        assert_eq!(response_counters(&world, before), [3, 3]);
+        assert_eq!(world.groups(), [(1, 0x77)]);
+    });
+}
+
 fn security_drops(world: &World<'_>) -> u32 {
     match &world.station.state {
         State::Connected(_) => world.losses.rsn,

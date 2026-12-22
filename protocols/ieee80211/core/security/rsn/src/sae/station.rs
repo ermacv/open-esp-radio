@@ -53,23 +53,14 @@ pub struct SaeCommitting {
 impl SaeCommitting {
     /// The Commit of the station `local` to the access point `peer`, by the
     /// password element of `method`.
-    ///
-    /// # Errors
-    ///
-    /// The addresses give no element.
-    pub fn new(
-        credential: &SaeCredential,
-        method: SaePwe,
-        local: Eui48,
-        peer: Eui48,
-    ) -> Result<Self, SaeFailure> {
-        Ok(Self {
+    pub fn new(credential: &SaeCredential, method: SaePwe, local: Eui48, peer: Eui48) -> Self {
+        Self {
             local,
             peer,
-            part: OwnPart::Element(ElementPart::new(method, credential, local, peer)?),
+            part: OwnPart::Element(ElementPart::new(method, credential, local, peer)),
             asking: Asking::Owed,
             asker: StationAsker(()),
-        })
+        }
     }
 
     pub fn computing(&self) -> SaeComputing {
