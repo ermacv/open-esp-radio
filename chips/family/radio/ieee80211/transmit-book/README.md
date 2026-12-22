@@ -14,7 +14,7 @@ The book implements the engine's side of the port contract
 - **lay** takes the free list's head, lets the producer write the frame
   through the device (with its interface's link) and links it at its
   category's tail; what the device answers of the lay stays with the
-  frame until the chain it heads starts;
+  frame, which goes to the device with it at each link;
 - **publish** asks the engine's publication of the head's record which
   PPDU it begins and, for an aggregate, of each next record whether it
   joins; the device links the frames by index as they come and starts the

@@ -66,7 +66,10 @@ its own: every instant and every arena is its caller's. It holds today:
 - the A-MPDU bound (`PpduLimit`: the port's subframes, the lower of the
   access point's Maximum A-MPDU Length and the port's length at the
   aggregate's rate, and what its PPDU holds in its time on the air), made at
-  each publication of the rate the aggregate goes at, and the attempts an
+  each publication of the rate the aggregate goes at, which also gives the
+  least octets of a subframe for the recipient's minimum MPDU start spacing
+  (the plane counts the delimiters once, for its bound, for the device's
+  chain and for the settlement's cost), and the attempts an
   aggregate's member may miss
   (`AggregateRetry`) under the station's transmit agreements.
 

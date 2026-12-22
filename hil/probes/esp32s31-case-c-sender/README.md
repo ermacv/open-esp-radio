@@ -20,7 +20,8 @@ operations of the PHY crate and the HAL, in the radio system's order
 - the PHY's registration, coexistence, power;
 - the clocks (which give the block's first reset its proof,
   `MacFirstReset`), the PHY client and the tracking due;
-- RX enable and channel 13 at 20 MHz.
+- RX enable and channel 13 at 20 MHz; with the feature `ht40`, channels 9
+  and 13 at 40 MHz, the primary 9.
 
 It transmits at the product's per-rate targets
 (`PhyTxTargetPowerProfile::PRODUCTION`) under the regulatory ceiling: the
@@ -34,9 +35,11 @@ to `tasks/622`'s session are of a sender at the code 0.
 
 It sends through the port's transmit device (`TxDevice`) and the book
 (`oer-chips-family-radio-ieee80211-transmit-book`): a frame is laid in one
-of two placed buffers of 1 500 octets, published on queue 0 as a single of
+of eight placed buffers of 1 544 octets, published on queue 0 as a single of
 the best-effort category (AIFSN 2, no backoff drawn, a lifetime of 20 TU),
-and settled from the book when its completion or its expiry comes.
+and settled from the book when its completion or its expiry comes. A
+`stream`'s frames go through the same book and device by the product's
+data plane (`DataPlane`), with a lifetime of 200 TU.
 
 It then starts the MAC on the receive ring's atoms, over a small ring of
 its own (8 descriptors, 256-octet buffers), which it serves no frame
@@ -64,6 +67,7 @@ but the service's request and answer types as data.
 | `level-restart` | before the bring-up: the radio level's task answers the end and returns its start whole; the owner retires its line and starts it again, and answers the task's polls. After the bring-up it is refused (`AlreadyUp`): the sender has no take-down, so it is never at rest again |
 | `single` | one non-QoS Data frame of the given length (24 to 1 500 octets without its FCS) to the receiver, awaited; its end (`FrameEnd`: acknowledged, ACK timeout, the hardware's timeout and the other ends of the port's outcome), or the failed step (afterwards as after a failed round) |
 | `keyed` | the key in entry 0, then the given number of pairs to the receiver, each awaited: an open frame (key selector 0), then the same frame protected under CCMP-128, every even one kept once and sent again; after each completion every byte of the buffer (entry, MPDU, tail) is compared with what was laid. Answers each kind's ends, the bytes that changed and the first of them, the Retry bits set and the anomalies raised; the key is cleared at the end |
+| `stream` | the given number of MSDUs of the given length through the data plane, from the given sequence number, in best effort or video, open or under CCMP-128: singles at a legacy rate, or HT aggregates under an agreement of the given window for a recipient of the given minimum MPDU start spacing (a frame alone then goes at 24 Mb/s). A disturbed stream has its third frame withdrawn before it goes and one acknowledged frame told to the plane as lost. One chain is out at a time. Answers how each MSDU ended, the longest aggregate, the cycles of the plane's intake and of its publication (count, least, greatest, sum), and the first 22 BlockAcks: each one's start and bitmap beside the window's head and the newest number laid when its aggregate went |
 | `round` | the given number of case C's rounds to the receiver, one frame of each case a round, each awaited; per case, by the frame before it: acknowledged, ACK timeouts, other ends, and the rounds' microseconds. A failed step answers where the rounds stopped: its phase and index, the round and the frame's case, the microseconds since the rounds began, the completion wait's bound (41 ms: twice the 20 TU lifetime and one) and the ordinary queue as the MAC holds it (`ordinary_tx_queue_snapshot`: ownership, raised events, activity code, hang counters); afterwards `target` and `round` are refused (`StepFailed`), the frame possibly still the hardware's, and the snapshots, the counters and the stop answer |
 
 With `--features ccmp`, `round` sends cell E's protected QoS cases instead;
