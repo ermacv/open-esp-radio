@@ -9978,12 +9978,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/main.rs",
-        "clippy::cast_sign_loss",
-        1,
-        BY_PROBE,
-    ),
-    (
-        "hil/probes/esp32s31-case-c-sender/src/main.rs",
         "clippy::let_underscore_must_use",
         1,
         BY_PROBE,

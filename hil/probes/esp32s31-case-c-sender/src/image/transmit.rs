@@ -58,8 +58,8 @@ use service::Rate;
 pub(super) const FRAME: usize = 1_500;
 /// A buffer's octets: a protected QoS Data MPDU of Ethernet's 1 500 octets
 /// before its MIC (a header of 26, the CCMP header's 8, LLC/SNAP's 8, the
-/// payload), in whole words.
-pub(super) const BYTES: usize = (26 + 8 + 8 + FRAME).next_multiple_of(4);
+/// payload), and two more to whole words, which the HAL's buffer checks.
+pub(super) const BYTES: usize = 26 + 8 + 8 + FRAME + 2;
 /// The buffers: a stream's longest aggregate. The other frames are laid one
 /// at a time.
 pub(super) const BUFFERS: usize = if cfg!(feature = "buffers-64") { 64 } else { 8 };
@@ -487,7 +487,7 @@ impl<'id> Sender<'_, 'id> {
         }
         let end = timer
             .now()
-            .checked_add(Duration::from_millis(BOUND_MS.into()))
+            .checked_add(Duration::from_millis(BOUND_MS))
             .ok_or((tx_phase::END, 0))?;
         loop {
             let settled = self.with_port(access, timer, |port| {

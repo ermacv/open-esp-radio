@@ -998,6 +998,16 @@ where
     (ring, enabled, queues)
 }
 
+/// What a stop gives back: the reset's proof, which the next cold
+/// preparation takes, the reset's transmit part, the ring's parts and its
+/// empty place.
+pub(crate) type Stopped<'p, B, const BYTES: usize, const N: usize> = (
+    MacBlockReset,
+    TxStopReset,
+    RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
+    &'p mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
+);
+
 /// The stop in its order (T1 to T4): the MAC bank masked, the walker's
 /// edge, then [`stop_after_edge`].
 pub(crate) fn stop<'p, B, const BYTES: usize, const N: usize>(
@@ -1008,12 +1018,7 @@ pub(crate) fn stop<'p, B, const BYTES: usize, const N: usize>(
     mut ring: Occupied<'p, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
     enabled: WalkerEnabled,
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
-) -> (
-    MacBlockReset,
-    TxStopReset,
-    RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
-    &'p mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
-)
+) -> Stopped<'p, B, BYTES, N>
 where
     B: Brand<Window = DmaWindow>,
 {
@@ -1033,12 +1038,7 @@ pub(crate) fn stop_after_edge<'p, B, const BYTES: usize, const N: usize>(
     ring: Occupied<'p, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
     edge: WalkerEdge,
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
-) -> (
-    MacBlockReset,
-    TxStopReset,
-    RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
-    &'p mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
-)
+) -> Stopped<'p, B, BYTES, N>
 where
     B: Brand<Window = DmaWindow>,
 {
