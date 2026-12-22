@@ -93,6 +93,32 @@ fn the_level_is_power_then_clocks_and_back() {
     assert_eq!(parted, None);
 }
 
+/// Wi-Fi's power-down takes back all its power-up wrote, the low-power clock's
+/// selection among it: every word of the two holds at the end what it held.
+#[test]
+fn the_power_down_leaves_every_word_as_the_power_up_found_it() {
+    let mut log = Log::new(AsWritten);
+    over(&mut log, |log, mut domain, _| {
+        domain.power_up_wifi();
+        let selected = writes(log).len();
+        domain.power_down_wifi();
+        assert!(writes(log).len() > selected);
+        let made = log.accesses();
+        for word in &made {
+            let same =
+                |access: &&Access| (access.region, access.offset) == (word.region, word.offset);
+            // Nothing is written unread, so the first access found the word.
+            let found = made.iter().find(same);
+            let left = made.iter().rfind(same);
+            assert_eq!(
+                found.map(|access| (access.direction, access.value)),
+                left.map(|access| (Direction::Read, access.value)),
+                "{word:?}"
+            );
+        }
+    });
+}
+
 /// A life let go in its middle ends as one whose body ended there.
 #[test]
 fn a_life_let_go_takes_the_level_down() {
