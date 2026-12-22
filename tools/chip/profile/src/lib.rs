@@ -278,10 +278,9 @@ const UNITS: &str = "ip";
 
 /// The files below `root` the LAB service reads, relative to `root` and
 /// sorted: every file of each `soc/<vendor>/<dir>/facts`, `soc/<vendor>/<dir>/registers`
-/// and `soc/<vendor>/<dir>/vendor/esp-idf`, and of the `facts/` of each device a
-/// chip's layers name ([`Facts::devices`]: `devices/<device>/facts`) and of
-/// each unit (`ip/<vendor>/<unit>/facts`), whose types the register model
-/// reads.
+/// and `soc/<vendor>/<dir>/vendor/esp-idf`, and of the `facts/` of each unit,
+/// one a chip's layers name ([`Facts::devices`]) and one its registers do
+/// (`ip/<vendor>/<unit>/facts`), whose types the register model reads.
 /// The service reads its chip profiles ([`Profile::load`], [`Profile::all`])
 /// and the register models a reset cause names from them, so a copy of
 /// exactly these files serves as its repository: `cargo stand` carries one

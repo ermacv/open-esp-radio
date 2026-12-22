@@ -1,4 +1,4 @@
-# Serial NOR flash (device)
+# Serial NOR flash (block)
 
 `oer-ip-jedec-spi-nor-block`: a serial NOR flash as a package, a
 module or a board carries it beside the SoC. It names no chip; the driver

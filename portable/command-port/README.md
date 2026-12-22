@@ -3,7 +3,7 @@
 `oer-portable-command-port` holds one transaction of a memory controller's
 command port, whatever device is behind it: the command, the address, the
 dummy cycles and the data, and the mode that names the lines and clock
-edges of each phase. A device (`devices/`) builds the transactions of its
+edges of each phase. A part beside the SoC (a unit of `ip/`) builds the transactions of its
 commands; a chip's port block runs one to its end. The values perform no
 access and name no chip and no device.
 

@@ -512,18 +512,16 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   no chip, no vendor, no radio and no image: values and time, formats and
   records, the architecture's instructions and volatile access, memory and
   the hand-over, `protocols/` sans-IO protocols,
-  `devices/` the parts a package, a module or a board carries
-  beside the SoC (`devices/<device>`: its type of the register
-  model and its sans-IO operations over a transport's interface of
-  `portable/`; it names no chip, and the driver that joins it to a
-  chip's blocks is the chip's),
-  `ip/` the blocks inside a SoC that name no chip, each a unit
-  (`ip/<vendor>/<unit>`: `facts/`, its registers, how its words divide
-  among owners, how a word is accessed and what it asks of the SoC;
-  `block/`, its devices, whose recipe renders the facts; `model/`, its
-  host model; the block stands on `portable/` alone, and the chip makes
-  the unit's instances, binds what they ask for and gives its divisions
-  their owners),
+  `ip/` the pieces of hardware that name no chip, each a unit
+  (`ip/<vendor>/<unit>`: `facts/`, its registers and commands, how a word
+  is accessed, how its words divide among owners and what it asks of what
+  carries it; `block/`, its devices and operations, whose recipe renders
+  the facts; `model/`, its host model; the block stands on `portable/`
+  alone). A unit is a block inside a SoC, whose instances the chip makes,
+  binds and gives their owners, or a part that a package, a module or a
+  board carries beside the SoC, whose operations are sans-IO over a
+  transport's interface of `portable/` and whose driver, which joins it
+  to a chip's blocks, is the chip's,
   `soc/` the hardware layers of a chip (`soc/<vendor>/<soc>` one chip,
   `soc/<vendor>/family` what every chip of the vendor's family shares,
   `soc/<vendor>/<soc>/ip` the chip's own blocks, whose fields name other

@@ -332,7 +332,7 @@ impl Facts {
     }
 
     /// The units of the devices the layers name, each its directory below
-    /// the checkout (`devices/<device>`).
+    /// the checkout (`ip/<vendor>/<unit>`).
     pub fn device_units(&self) -> Vec<&str> {
         self.devices()
             .into_iter()

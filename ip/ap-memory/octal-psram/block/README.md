@@ -1,4 +1,4 @@
-# AP Memory octal PSRAM (ap-octal-psram)
+# AP Memory octal PSRAM (block)
 
 `oer-ip-ap-memory-octal-psram-block` is the AP Memory octal PSRAM die a package,
 a module or a board carries beside the SoC. It names no chip.

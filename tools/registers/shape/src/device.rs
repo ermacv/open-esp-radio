@@ -1,5 +1,5 @@
-//! A device a package, a module or a board carries beside the SoC, as its
-//! directory holds it: `facts/type.toml`, its byte registers by index, its
+//! A part that a package, a module or a board carries beside the SoC, as its
+//! unit's directory (`ip/<vendor>/<unit>`) holds it: `facts/type.toml`, its byte registers by index, its
 //! commands, how a cache-side port maps its memory (`[mapped]`), the chip
 //! select's times it needs (`[chip-select]`) and its latencies by its bus
 //! clock (`[[speeds]]`), and `facts/sources.toml`, what they cite. Its
@@ -25,7 +25,7 @@ use crate::{
 mod tests;
 
 /// The one space a device's registers are in.
-const SPACE: &str = "byte-registers";
+pub(crate) const SPACE: &str = "byte-registers";
 
 /// The device's type file.
 #[derive(Clone, Debug, Deserialize)]
@@ -850,7 +850,7 @@ fn render_mapped_reads(output: &mut String, commands: &[CommandEntry]) {
     output.push_str("}\n");
 }
 
-/// A device crate's recipe: the device at `directory` read from the host's
+/// The recipe of such a unit's block crate: the device at `directory` read from the host's
 /// file system, its module written to `out/device.rs`; the files read,
 /// for the recipe to track.
 ///
