@@ -226,32 +226,36 @@ Module map:
   EAPOL packets of a data frame of its access point. Any other data is the
   data engine's, and so are the checks of a frame's packet number and of a
   retry: the station has no second one beside them;
-- `link`: the connected station's link as it hands it to the holder that
-  carries its data (`LinkAction::HandOver` with a `LinkHandover`). The
-  holder keeps the link's numbers (`TxNumbers`: each TID's QoS sequence
-  space, the station's own space, which management frames and non-QoS
-  data share; the holder adds its own pairwise key with its CCMP packet
-  numbers, `LinkHandover::with_key`). It numbers the data
-  and every station frame of the link (`link::number`,
-  `FrameNumber::Link`: the station writes zero, `link::number` writes
-  the Sequence Number into the frame's header as it is submitted; its
-  packet number follows its rate). The station
-  holds and releases the link's data (`LinkAction::Hold`/`Release`: key
-  confirmation, sleep, absences), tells each transmit agreement's change
-  and each EDCA set the access point's beacons announce
-  (`LinkAction::Edca`: the link goes with the association's set, checked
-  where it entered, `SupportedEdca::received`: a window past the
-  interface's largest is taken as that largest; a set that contradicts
-  itself, or an AIFSN or a TXOP limit past the interface's, fails the
-  association, `StaDisconnectReason::UnsupportedEdca`, and in a beacon
-  leaves the set in force), and asks for the link back once it
-  leaves (`LinkAction::Return`); the
-  holder returns it (`LinkReturn`, `Station::link_returned`), which the
-  station numbers on from. `Station::poll_link` gives the hand-over, hold,
-  release and return the holder applies right after an input; every
-  change also comes first from `Station::poll_action`. The pairwise key is
-  the engine's: the station removes it only after the link came back. The
-  service returns the link before the station finishes;
+- `link`: the station's link with its access point, which the data engine
+  holds. The station hands it over as it associated, before any key
+  (`LinkAction::HandOver` with a `LinkHandover`: what the engine knows of the
+  link and its transmit numbers), and the engine hears the access point from
+  then on: the handshake's EAPOL reaches the station through it.
+
+  | The station says | When |
+  |---|---|
+  | `HandOver` | it associated; the link is held, and protected as its network is |
+  | `Release` | the keys are confirmed; on an open network at once |
+  | `Hold`, `Release` | it sleeps or is away, and is back |
+  | `Agreement`, `Sequence` | its transmit Block Ack agreements |
+  | `Edca` | the access point's beacons announce another set |
+  | `Return` | it left; a protected Deauthentication went under the key before |
+
+  A protected network's link is protected from the first moment, so open data
+  has no way through it, sent or received; what the network offers before the
+  keys waits. The link goes with the association's EDCA set, checked where it
+  entered (`SupportedEdca::received`: a window past the interface's largest is
+  taken as that largest; a set that contradicts itself, or an AIFSN or a TXOP
+  limit past the interface's, fails the association,
+  `StaDisconnectReason::UnsupportedEdca`, and in a beacon leaves the set in
+  force).
+  The engine numbers the data and every station frame of the link: the station
+  writes zero and says of which space the number is (`FrameNumber::Link`), and
+  `link::number` writes the engine's number into the frame. The link's end
+  (`Station::link_returned`) brings the next number of the station's own
+  space, from which it goes on. `Station::poll_link` gives the hand-over, hold,
+  release and return the engine applies right after an input; every change
+  also comes first from `Station::poll_action`;
 - the station's data transmission (the data plane over the port's two
   arenas), the link's numbers (`TxNumbers`) and the MAC's transmit queues
   are `oer-protocols-ieee80211-core-datapath`'s;
@@ -548,8 +552,9 @@ are received. An access point that goes back to an earlier key of the same ID
 has it installed anew from the RSC it then says; its message is authenticated
 and its replay counter is new, so nobody else can ask for that.
 
-Leave removes every group key, one at a time, then the
-pairwise key once none is left and the link came back.
+The keys end with the link: the engine removes them as it takes
+`LinkAction::Return`, the group's at once and the pairwise key once the air is
+quiet, and the station leaves when that is told.
 
 A correctly authenticated repeated M3, including a larger replay counter,
 retains PTK. Its GTK follows those same rules. The connected
@@ -573,11 +578,11 @@ owned bytes when a record retires or an unfinished action is dropped.
 Material comparison borrows those bytes; this makes no claim about
 arbitrary compiler temporaries or copies made inside hardware adapters.
 
-The pairwise key's operation asked in a running link ends once, done
+A write of the pairwise key ends once, installed or removed
 (`StaInput::PairwiseKeyEnded`): the engine writes that key only while the air
-under the old one is quiet. One out at the port's stop has no end: the stop is
-the end of every key of the run. A handshake given up with its pairwise key's
-installation out waits for that end in Leave, and removes the key there.
+is quiet. One out at the port's stop has no end: the stop is the end of every
+key of the run. A link that ends before its key was written leaves none: its
+end is the removal's.
 
 One receive configuration is set at a time (`StaAction::Configure`, then
 `StaInput::Configured`); the station records the connection attempt it
@@ -608,8 +613,8 @@ keys' places.
   `BeaconLoss` reason. A lost AP is never noticed.
 - **M4 is confirmed only by `Ended(Delivered)`.** `machine.rs::confirming_step`
   does not take the first verified CCMP frame under the new PTK as
-  confirmation; the link holds its data in `Confirming`, so protected data
-  received meanwhile is dropped as `NotConnected`, and `leave_handshake`
+  confirmation; the link holds its data until then, so protected data
+  received meanwhile is refused (`RxRefusal::LinkHeld`), and `leave_handshake`
   sends a protected Deauthentication before confirmation.
 - **Unprotected Deauthentication/Disassociation before PTK install is
   ignored** on a PMF link (`machine.rs::received_management`, the
@@ -617,8 +622,12 @@ keys' places.
 - **`Moved` and `Exchanged(Err)` are ignored in `Confirming`**
   (`machine.rs`, `StationNotice::Moved` and `StaInput::Exchanged`): only
   `Connected` reacts.
-- **AP-initiated PTK rekey is not supported** (`machine.rs::ConnectedRsn::receive`
-  answers it `UnsupportedMessage`). A recorded capability gap, not planned.
+- **An access point cannot renew the pairwise key inside a connection**
+  (`machine.rs::ConnectedRsn::receive` refuses its Message 1,
+  `UnsupportedMessage`): its handshake times out and it ends the association.
+  The engine installs a pairwise key into an empty place alone. Both go with
+  the step that gives the engine an access point's clients' keys, which
+  replaces a key in place.
 - **No modem sleep.** Only `power_save.rs` is in the machine: the station
   tells its access point its power state, and never sleeps. No power save
   on hardware.

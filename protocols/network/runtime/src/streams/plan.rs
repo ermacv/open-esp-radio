@@ -3,7 +3,7 @@
 
 use core::marker::PhantomData;
 
-use oer_protocols_network_core::{BlocksOut, ConnectionStorage, Pool, WindowBlocks};
+use oer_protocols_network_core::{BlocksOut, Holds, Pool, WindowBlocks};
 
 /// The blocks of one seat: its connection has them from the start, whatever
 /// anybody else does.
@@ -85,45 +85,35 @@ impl Waiting {
 /// hold the sum does not build:
 ///
 /// ```compile_fail,E0080
-/// # use oer_protocols_network_runtime::{Fits, Kept, Plan, Share, Waiting};
-/// # use oer_protocols_network_core::{ConnectionStorage, Pool};
+/// # use oer_protocols_network_runtime::{Kept, Plan, Share, Waiting};
+/// # use oer_protocols_network_core::{Holds, Pool};
 /// struct Two;
 /// impl Plan<2> for Two {
 ///     const SEATS: [Share; 2] = [Share::new(2, 2, 1).unwrap(); 2];
 ///     const WAITING: Waiting = Waiting::new(1, 1).unwrap();
 ///     const DATAGRAMS: usize = 2;
 /// }
-/// fn f<B>(pool: &mut Pool<'_, B, 64, 12>) {
-///     let table: ConnectionStorage<'_, '_, B, 64, 3, 2, 2, 1, 1, 1> = ConnectionStorage::new();
-///     let _kept = Kept::<B, Two, 2>::of(pool, Fits::over(&table));
+/// fn f(pool: &mut Pool<'_, (), 64, 12>, holds: Holds<(), 3, 2, 2>) {
+///     let _kept = Kept::<_, Two, 2>::of(pool, holds);
 /// }
-/// # oer_protocols_network_core::with_local_network(|right| {
-/// #     let mut memory = [const { oer_protocols_network_core::BlockPlace::<64>::new() }; 12];
-/// #     let (mut pool, _) = oer_protocols_network_core::claim(right, &mut memory);
-/// #     f(&mut pool);
-/// # });
+/// # let _: fn(&mut Pool<'_, (), 64, 12>, Holds<(), 3, 2, 2>) = f;
 /// ```
 ///
 /// One block more, and it does:
 ///
 /// ```
-/// # use oer_protocols_network_runtime::{Fits, Kept, Plan, Share, Waiting};
-/// # use oer_protocols_network_core::{ConnectionStorage, Pool};
+/// # use oer_protocols_network_runtime::{Kept, Plan, Share, Waiting};
+/// # use oer_protocols_network_core::{Holds, Pool};
 /// struct Two;
 /// impl Plan<2> for Two {
 ///     const SEATS: [Share; 2] = [Share::new(2, 2, 1).unwrap(); 2];
 ///     const WAITING: Waiting = Waiting::new(1, 1).unwrap();
 ///     const DATAGRAMS: usize = 2;
 /// }
-/// fn f<B>(pool: &mut Pool<'_, B, 64, 13>) {
-///     let table: ConnectionStorage<'_, '_, B, 64, 3, 2, 2, 1, 1, 1> = ConnectionStorage::new();
-///     let _kept = Kept::<B, Two, 2>::of(pool, Fits::over(&table));
+/// fn f(pool: &mut Pool<'_, (), 64, 13>, holds: Holds<(), 3, 2, 2>) {
+///     let _kept = Kept::<_, Two, 2>::of(pool, holds);
 /// }
-/// # oer_protocols_network_core::with_local_network(|right| {
-/// #     let mut memory = [const { oer_protocols_network_core::BlockPlace::<64>::new() }; 13];
-/// #     let (mut pool, _) = oer_protocols_network_core::claim(right, &mut memory);
-/// #     f(&mut pool);
-/// # });
+/// # let _: fn(&mut Pool<'_, (), 64, 13>, Holds<(), 3, 2, 2>) = f;
 /// ```
 pub trait Plan<const SEATS: usize> {
     /// Each seat's share, in the order the service gives the seats in.
@@ -208,78 +198,44 @@ impl Plan<0> for NoSeats {
     const DATAGRAMS: usize = 0;
 }
 
-/// The proof that plan `W` is within what the storage of a table holds, made
-/// while its numbers are still in its type. It is for the brand's table, and
-/// lasts as long as that:
-///
-/// ```compile_fail,E0080
-/// # use oer_protocols_network_runtime::{Fits, Plan, Share, Waiting};
-/// # use oer_protocols_network_core::ConnectionStorage;
-/// struct Two;
-/// impl Plan<2> for Two {
-///     const SEATS: [Share; 2] = [Share::new(2, 3, 1).unwrap(); 2];
-///     const WAITING: Waiting = Waiting::NONE;
-///     const DATAGRAMS: usize = 2;
-/// }
-/// let table: ConnectionStorage<'_, '_, (), 64, 2, 2, 2, 1, 1, 1> = ConnectionStorage::new();
-/// let _fits = Fits::<_, Two, 2>::over(&table);
-/// ```
-///
-/// With three blocks for a window it compiles:
-///
-/// ```
-/// # use oer_protocols_network_runtime::{Fits, Plan, Share, Waiting};
-/// # use oer_protocols_network_core::ConnectionStorage;
-/// struct Two;
-/// impl Plan<2> for Two {
-///     const SEATS: [Share; 2] = [Share::new(2, 3, 1).unwrap(); 2];
-///     const WAITING: Waiting = Waiting::NONE;
-///     const DATAGRAMS: usize = 2;
-/// }
-/// let table: ConnectionStorage<'_, '_, (), 64, 2, 2, 3, 1, 1, 1> = ConnectionStorage::new();
-/// let _fits = Fits::<_, Two, 2>::over(&table);
-/// ```
-pub struct Fits<B, W, const SEATS: usize> {
-    of: PlanOf<B, W>,
-}
-
-impl<B, W, const SEATS: usize> Clone for Fits<B, W, SEATS> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<B, W, const SEATS: usize> Copy for Fits<B, W, SEATS> {}
-
-impl<B, W: Plan<SEATS>, const SEATS: usize> Fits<B, W, SEATS> {
-    /// Whether the table of `storage` has room for the plan is known when this
-    /// compiles.
-    #[must_use]
-    pub const fn over<
-        const SIZE: usize,
-        const PLACES: usize,
-        const BLOCKS: usize,
-        const CELLS: usize,
-        const WAITS: usize,
-        const ANSWERS: usize,
-        const LISTENERS: usize,
-    >(
-        _: &ConnectionStorage<'_, '_, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS, LISTENERS>,
-    ) -> Self {
-        const {
-            if let Some(why) = misfit(&W::SEATS, &W::WAITING, PLACES, BLOCKS, CELLS) {
-                panic!("{}", why);
-            }
-        };
-        Self { of: PhantomData }
-    }
-}
-
 /// Of this brand's pool alone, and of this plan.
 type PlanOf<B, W> = PhantomData<(fn(B) -> B, W)>;
 
 /// The proof that a pool keeps the blocks of plan `W` for its connections.
 /// Only [`Self::of`] makes one, and [`Service::with_streams`] takes it.
+/// The plan is within what the table holds, or it does not build:
+///
+/// ```compile_fail,E0080
+/// # use oer_protocols_network_runtime::{Kept, Plan, Share, Waiting};
+/// # use oer_protocols_network_core::{Holds, Pool};
+/// struct Two;
+/// impl Plan<2> for Two {
+///     const SEATS: [Share; 2] = [Share::new(2, 3, 1).unwrap(); 2];
+///     const WAITING: Waiting = Waiting::NONE;
+///     const DATAGRAMS: usize = 2;
+/// }
+/// fn f(pool: &mut Pool<'_, (), 64, 20>, holds: Holds<(), 2, 2, 2>) {
+///     let _kept = Kept::<_, Two, 2>::of(pool, holds);
+/// }
+/// # let _: fn(&mut Pool<'_, (), 64, 20>, Holds<(), 2, 2, 2>) = f;
+/// ```
+///
+/// With three blocks for a window it does:
+///
+/// ```
+/// # use oer_protocols_network_runtime::{Kept, Plan, Share, Waiting};
+/// # use oer_protocols_network_core::{Holds, Pool};
+/// struct Two;
+/// impl Plan<2> for Two {
+///     const SEATS: [Share; 2] = [Share::new(2, 3, 1).unwrap(); 2];
+///     const WAITING: Waiting = Waiting::NONE;
+///     const DATAGRAMS: usize = 2;
+/// }
+/// fn f(pool: &mut Pool<'_, (), 64, 20>, holds: Holds<(), 2, 2, 3>) {
+///     let _kept = Kept::<_, Two, 2>::of(pool, holds);
+/// }
+/// # let _: fn(&mut Pool<'_, (), 64, 20>, Holds<(), 2, 2, 3>) = f;
+/// ```
 ///
 /// [`Service::with_streams`]: crate::Service::with_streams
 #[must_use = "a service with streams is made with it"]
@@ -288,23 +244,34 @@ pub struct Kept<B, W, const SEATS: usize> {
 }
 
 impl<B, W: Plan<SEATS>, const SEATS: usize> Kept<B, W, SEATS> {
-    /// Keep the plan's blocks in `pool`, for a table it `fits`. That the pool
-    /// holds them all, and
+    /// Keep the plan's blocks in `pool`, for a table that `holds` as much.
+    /// That it does, and that the pool holds the blocks with
     /// [`Plan::DATAGRAMS`] beside them, is known when this compiles.
     ///
     /// # Errors
     /// [`BlocksOut`]: some are still with an application, from before.
-    pub fn of<const SIZE: usize, const BLOCKS: usize>(
-        pool: &mut Pool<'_, B, SIZE, BLOCKS>,
-        fits: Fits<B, W, SEATS>,
+    pub fn of<
+        const SIZE: usize,
+        const POOL: usize,
+        const PLACES: usize,
+        const BLOCKS: usize,
+        const CELLS: usize,
+    >(
+        pool: &mut Pool<'_, B, SIZE, POOL>,
+        _: Holds<B, PLACES, BLOCKS, CELLS>,
     ) -> Result<Self, BlocksOut> {
         const {
-            if sum(&W::SEATS, &W::WAITING).saturating_add(W::DATAGRAMS) > BLOCKS {
+            if let Some(why) = misfit(&W::SEATS, &W::WAITING, PLACES, BLOCKS, CELLS) {
+                panic!("{}", why);
+            }
+        };
+        const {
+            if sum(&W::SEATS, &W::WAITING).saturating_add(W::DATAGRAMS) > POOL {
                 panic!("the pool holds every seat's blocks, and the datagrams'");
             }
         };
         pool.keep(const { sum(&W::SEATS, &W::WAITING) })?;
-        Ok(Self { of: fits.of })
+        Ok(Self { of: PhantomData })
     }
 }
 

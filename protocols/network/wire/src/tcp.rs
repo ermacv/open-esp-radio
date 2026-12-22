@@ -183,6 +183,16 @@ impl SackBlocks {
         Ok(())
     }
 
+    /// The octets their option takes in a header, its padding with it.
+    #[must_use]
+    pub const fn length(&self) -> u16 {
+        // Forty octets of options at most.
+        match self.count.to_u8() {
+            0 => 0,
+            blocks => (blocks as u16).saturating_mul(8).saturating_add(4),
+        }
+    }
+
     /// The blocks.
     #[must_use]
     pub fn as_slice(&self) -> &[SackBlock] {
@@ -260,10 +270,7 @@ impl Header {
                 words
             }
             Control::Reset => 0,
-            Control::Stream { sacks, .. } => match sacks.as_slice().len() {
-                0 => 0,
-                blocks => blocks.saturating_mul(8).saturating_add(4),
-            },
+            Control::Stream { sacks, .. } => usize::from(sacks.length()),
         };
         HEADER_LEN.saturating_add(options)
     }

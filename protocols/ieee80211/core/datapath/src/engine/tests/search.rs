@@ -684,7 +684,7 @@ impl<'w, 'id> World<'w, 'id> {
                     self.problems.push(refused);
                     return None;
                 };
-                let owed = free.link(station_link(ATTEMPTS, HOUR), &mut turn);
+                let owed = free.link(station_link(ATTEMPTS, HOUR), Carrying::Carrying, &mut turn);
                 self.next = [None; 2];
                 self.agreed = [false; 2];
                 self.hold = None;

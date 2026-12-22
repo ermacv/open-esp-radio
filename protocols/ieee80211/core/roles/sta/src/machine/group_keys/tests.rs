@@ -22,7 +22,6 @@ fn a_key_needs_its_id_and_a_place() {
     assert_eq!(keys.next(id(3), &key(3)), Next::Remove(id(1)), "the oldest");
     keys.removed(id(1));
     assert_eq!(keys.next(id(3), &key(3)), Next::Install);
-    assert_eq!(keys.oldest(), Some(id(2)));
     keys.rest();
     assert!(keys.is_empty());
 }

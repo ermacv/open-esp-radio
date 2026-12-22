@@ -14,7 +14,7 @@ use oer_protocols_network_wire::dhcp::MessageType;
 use oer_protocols_network_wire::ethernet::EthernetHeader;
 use oer_protocols_network_wire::ip::{DsField, Dscp, IpProtocol, Ipv4Fields, Ipv4Header};
 use oer_protocols_network_wire::tcp::{
-    Control, Header, SackBlocks, Segment, SegmentSize, SequenceNumber, SynOptions, Then,
+    Control, Header, SackBlock, SackBlocks, Segment, SegmentSize, SequenceNumber, SynOptions, Then,
     WindowField, WindowScale, fill_checksum,
 };
 use oer_protocols_network_wire::transport::Ports;
@@ -32,6 +32,8 @@ pub const SIZE: usize = 1536;
 pub const GIVEN: usize = 4;
 /// Blocks of a window.
 pub const CELLS: usize = 4;
+/// Segments under way at once.
+pub const SEGMENTS: usize = 16;
 pub const WINDOW: usize = SIZE * CELLS;
 pub const POOL: usize = 16;
 pub const PLACES: usize = 2;
@@ -45,8 +47,19 @@ pub const DELAY: u32 = 40;
 pub const REST: u32 = 60_000;
 pub const PATIENCE: u32 = 100_000;
 
-pub type Storage<'t, B> =
-    ConnectionStorage<'t, 'static, B, SIZE, PLACES, GIVEN, CELLS, WAITS, ANSWERS, LISTENERS>;
+pub type Storage<'t, B, const SEGMENTS: usize> = ConnectionStorage<
+    't,
+    'static,
+    B,
+    SIZE,
+    PLACES,
+    GIVEN,
+    CELLS,
+    SEGMENTS,
+    WAITS,
+    ANSWERS,
+    LISTENERS,
+>;
 pub type Table<'t, B> = &'t mut Connections<'t, 'static, B, SIZE>;
 pub type Net<'t, B> =
     NetworkOwner<'static, B, SIZE, 1, 1, 1, 2, POOL, Port, u32, NoServer, Table<'t, B>>;
@@ -71,9 +84,13 @@ pub const fn terms() -> TcpTerms {
 
 /// A table with nobody in it.
 pub fn table<'t, B: 't>() -> Table<'t, B> {
-    let storage: &'t mut Storage<'t, B> =
+    table_of::<_, SEGMENTS>()
+}
+
+fn table_of<'t, B: 't, const SEGMENTS: usize>() -> Table<'t, B> {
+    let storage: &'t mut Storage<'t, B, SEGMENTS> =
         std::boxed::Box::leak(std::boxed::Box::new(ConnectionStorage::new()));
-    storage.open(terms(), Secret::new([3, 5]))
+    storage.open(terms(), Secret::new([3, 5])).0
 }
 
 pub fn remote() -> Remote {
@@ -103,6 +120,19 @@ impl Seen {
         self.header.acknowledgement.expect("it acknowledges").get()
     }
 
+    /// What it says is kept past a gap, from `first` on.
+    pub fn keeps(&self, first: u32) -> Vec<(u32, u32)> {
+        let Control::Stream { sacks, .. } = self.header.control else {
+            panic!("a piece of the stream, not {self:?}");
+        };
+        let place = |number: SequenceNumber| number.get().wrapping_sub(first);
+        sacks
+            .as_slice()
+            .iter()
+            .map(|block| (place(block.left), place(block.right)))
+            .collect()
+    }
+
     pub fn sequence(&self) -> u32 {
         self.header.sequence.get()
     }
@@ -125,6 +155,15 @@ pub struct Bench<'t, B> {
     pub got: u32,
     pub window: u16,
     pub neighbor: Neighbor,
+    /// Whether the peer's SYN permits selective acknowledgements.
+    pub selective: Permits,
+}
+
+/// Whether a SYN permits selective acknowledgements (RFC 2018, 2).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Permits {
+    Sacks,
+    None,
 }
 
 /// Whether the peer's station answers for its address.
@@ -143,12 +182,20 @@ pub fn bench(test: impl for<'t, 'n> FnOnce(&mut Bench<'t, Brand<'n>>)) {
 
 /// The same on `interface`, before anything happened.
 pub fn bench_on(interface: Interface, test: impl for<'t, 'n> FnOnce(&mut Bench<'t, Brand<'n>>)) {
+    bench_over::<SEGMENTS>(interface, test);
+}
+
+/// The same over a table whose connections have `SEGMENTS` under way.
+pub fn bench_over<const SEGMENTS: usize>(
+    interface: Interface,
+    test: impl for<'t, 'n> FnOnce(&mut Bench<'t, Brand<'n>>),
+) {
     with_local_network(|right| {
         let storage = std::boxed::Box::leak(std::boxed::Box::new(
             [const { BlockPlace::<SIZE>::new() }; POOL],
         ));
         let (pool, brand) = claim(right, storage);
-        let table = table();
+        let table = table_of::<_, SEGMENTS>();
         let net = NetworkOwner::with_tcp(brand, interface, pool, Port::default(), table);
         let mut bench = Bench::over(net);
         test(&mut bench);
@@ -234,6 +281,7 @@ impl<'t, B> Bench<'t, B> {
             got: 0,
             window: 0xFFFF,
             neighbor: Neighbor::Answers,
+            selective: Permits::None,
         }
     }
 }
@@ -387,6 +435,38 @@ impl<B: core::fmt::Debug> Bench<'_, B> {
         self.hears(&self.stream(Then::More), &[]);
     }
 
+    /// The peer has all before `una` octets of our stream, and keeps `kept`
+    /// past it.
+    pub fn keeps(&mut self, una: usize, kept: &[(usize, usize)]) {
+        let place =
+            |at: usize| SequenceNumber::new(self.iss.wrapping_add(1).wrapping_add(at as u32));
+        let mut sacks = SackBlocks::NONE;
+        for &(from, to) in kept {
+            let block = SackBlock {
+                left: place(from),
+                right: place(to),
+            };
+            sacks.push(block).unwrap();
+        }
+        self.got = place(una).get();
+        let then = Then::More;
+        let header = self.peers(Control::Stream { then, sacks });
+        self.hears(&header, &[]);
+    }
+
+    /// The segments that go now, by their place in our stream.
+    pub fn goes(&mut self) -> Vec<(usize, usize)> {
+        let first = self.iss.wrapping_add(1);
+        self.all()
+            .iter()
+            .filter(|seen| !seen.text.is_empty())
+            .map(|seen| {
+                let from = seen.sequence().wrapping_sub(first) as usize;
+                (from, from + seen.text.len())
+            })
+            .collect()
+    }
+
     /// The peer's next text.
     pub fn says(&mut self, text: &[u8]) {
         self.hears(&self.stream(Then::Push), text);
@@ -422,7 +502,7 @@ impl<B: core::fmt::Debug> Bench<'_, B> {
         SynOptions {
             segment: Some(SegmentSize::new(1460)),
             scale: Some(WindowScale::NONE),
-            sack: false,
+            sack: self.selective == Permits::Sacks,
         }
     }
 

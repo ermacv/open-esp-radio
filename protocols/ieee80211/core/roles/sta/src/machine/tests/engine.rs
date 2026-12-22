@@ -1,0 +1,669 @@
+//! The station and the data engine together, over the model port: every frame
+//! the station hears comes through the engine, and every key and link it asks
+//! for is the engine's. What the engine cannot do yet is said at
+//! [`Meeting::withheld`].
+
+use super::*;
+use core::cell::RefCell;
+use oer_protocols_ieee80211_contracts_port::{
+    BackoffDraw, BackoffSource, GateNow, PortPools, PortRate, RadioPort, Received, RetryPlan,
+    RxMetadata, StartPoll, TbttEvent, TxFacts,
+};
+use oer_protocols_ieee80211_core_datapath::engine::{
+    ACCESS_POINT, Aggregating, ClientEvent, CopyPermit, DataPlace, Engine, EthernetSpan,
+    FlowingData, FragmentContext, GroupKeyPlace, KeyPlace, LendPermit, Network, NewKey, Peer as At,
+    PeerPlace, Rates, ReceivePolicy, RingUnits, Room, RxRefusals, StationLink, Told, Turn,
+};
+use oer_protocols_ieee80211_core_datapath::events::DataEvent;
+use oer_protocols_ieee80211_core_datapath::plane::{
+    AggregateRates, DataLink, PpduPlan, RateLesson,
+};
+use oer_protocols_ieee80211_core_datapath::record::Frame;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
+use oer_protocols_ieee80211_testing_model::{
+    MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_RING, MODEL_TX_BUFFERS, MODEL_TX_BYTES,
+    ModelCaps, ModelLent, ModelLink, ModelPort, StationModel,
+};
+use oer_protocols_ieee80211_wire::security::LinkProtection;
+use std::collections::VecDeque;
+
+type Port<'m> = ModelPort<'m, StationModel, MODEL_PLACES, Frame<1>>;
+type StationEngine<'m> = Engine<
+    'm,
+    Port<'m>,
+    Aggregating,
+    EngineKey,
+    1,
+    8,
+    MODEL_GROUPS,
+    MODEL_AGREEMENTS,
+    u8,
+    MODEL_TX_BYTES,
+    MODEL_TX_BUFFERS,
+    { MODEL_PLACES - 1 },
+>;
+
+/// The network: an MSDU is its tag, which fills its payload.
+#[derive(Default)]
+struct Net {
+    waiting: VecDeque<u8>,
+    home: Vec<u8>,
+    /// The Ethernet frames it received.
+    received: Vec<Vec<u8>>,
+}
+
+const HOST: [u8; 6] = [2, 0, 0, 0, 0, 0x20];
+const FRAMES: [[u8; 34]; 8] = {
+    let mut frames = [[0; 34]; 8];
+    let mut tag = 0;
+    while tag < 8 {
+        let mut frame = [tag as u8; 34];
+        let mut at = 0;
+        while at < 6 {
+            frame[at] = HOST[at];
+            frame[6 + at] = LOCAL[at];
+            at += 1;
+        }
+        frame[12] = 0x08;
+        frame[13] = 0;
+        frames[tag] = frame;
+        tag += 1;
+    }
+    frames
+};
+
+impl Network<u8, ModelLent> for Net {
+    fn take(&mut self) -> Option<u8> {
+        self.waiting.pop_front()
+    }
+    fn length(&self, _memory: &u8) -> usize {
+        34
+    }
+    fn priority(&self, _memory: &u8) -> WmmUserPriority {
+        WmmUserPriority::UP0
+    }
+    fn frame<'m>(&'m self, memory: &'m u8, length: usize) -> &'m [u8] {
+        &FRAMES[usize::from(*memory)][..length]
+    }
+    fn home(&mut self, memory: u8) {
+        self.home.push(memory);
+    }
+    fn room(&self) -> Room {
+        Room::new(0, 8)
+    }
+    fn lent(&mut self, _permit: LendPermit, _unit: ModelLent, _frame: EthernetSpan) {
+        unreachable!("the network takes copies");
+    }
+    fn copied(&mut self, _permit: CopyPermit, frame: &[u8]) {
+        self.received.push(frame.to_vec());
+    }
+}
+
+/// One rate for every single; nothing aggregates.
+struct OneRate<'m>(PortRate<'m, ModelCaps>);
+
+impl<'m> Rates<'m, ModelCaps> for OneRate<'m> {
+    fn planned_single<const PEERS: usize>(
+        &mut self,
+        peer: At<PEERS>,
+        _plan: PpduPlan,
+    ) -> Option<RetryPlan<PortRate<'m, ModelCaps>>> {
+        self.single(peer, WmmUserPriority::UP0)
+    }
+    fn planned_aggregate<const PEERS: usize>(
+        &mut self,
+        _peer: At<PEERS>,
+        _plan: PpduPlan,
+    ) -> Option<AggregateRates<'m, ModelCaps>> {
+        None
+    }
+    fn single<const PEERS: usize>(
+        &mut self,
+        _peer: At<PEERS>,
+        _tid: WmmUserPriority,
+    ) -> Option<RetryPlan<PortRate<'m, ModelCaps>>> {
+        Some(RetryPlan::new(
+            oer_protocols_ieee80211_contracts_port::RetryStage {
+                rate: self.0,
+                transmissions: core::num::NonZeroU8::MIN,
+                protection: oer_protocols_ieee80211_contracts_port::Protection::None,
+            },
+        ))
+    }
+    fn learn<A: Copy, B: Copy, D: Copy, const PEERS: usize>(
+        &mut self,
+        _peer: At<PEERS>,
+        _lesson: RateLesson<A, B, D>,
+        _now: Instant,
+    ) {
+    }
+}
+
+/// What the engine told, for the station.
+#[derive(Default)]
+struct Controller(VecDeque<EngineTold>);
+
+impl<'m> Told<'m> for Controller {
+    fn tbtt(&mut self, _event: TbttEvent) {}
+    fn gate_closed(&mut self) {}
+    fn key_ended(&mut self, end: KeyEnd) {
+        self.0.push_back(EngineTold::KeyEnded(end));
+    }
+    fn reply_owed<const PEERS: usize>(&mut self, _peer: At<PEERS>) {}
+    fn frame<M: RxMetadata, const PEERS: usize>(
+        &mut self,
+        _peer: Option<At<PEERS>>,
+        frame: &Received<'_, M>,
+    ) {
+        self.0.push_back(EngineTold::Frame(
+            frame.bytes.to_vec(),
+            *frame.meta.common(),
+        ));
+    }
+    fn client<const PEERS: usize>(&mut self, _event: ClientEvent<PEERS>) {}
+    fn tid_named<const PEERS: usize>(
+        &mut self,
+        _peer: At<PEERS>,
+        _tid: WmmUserPriority,
+        _number: SequenceNumber,
+    ) {
+    }
+}
+
+struct LeastBackoff;
+
+impl BackoffSource for LeastBackoff {
+    fn draw(&mut self) -> BackoffDraw {
+        BackoffDraw(0)
+    }
+}
+
+/// The losses and refusals the engine reported.
+#[derive(Default)]
+struct Losses(Vec<DataEvent>);
+
+impl EventSink<DataEvent> for Losses {
+    fn event(&mut self, event: DataEvent) {
+        self.0.push(event);
+    }
+}
+
+/// The engine over the model port, as a composition holds them.
+struct Meeting<'e, 'm> {
+    engine: &'e mut StationEngine<'m>,
+    port: Port<'m>,
+    net: Net,
+    rates: OneRate<'m>,
+    told: Controller,
+    losses: Losses,
+    /// The MSDUs the network offers as the link is handed over: between the
+    /// association and any key.
+    at_handover: Vec<u8>,
+    /// The station's protected frames, which are not sent: the engine does
+    /// not draw the packet number of a frame that is not its own yet. The
+    /// station is told they went.
+    withheld: Vec<Vec<u8>>,
+}
+
+macro_rules! turn {
+    ($meeting:expr, $now:expr) => {
+        Turn {
+            port: &mut $meeting.port,
+            network: &mut $meeting.net,
+            rates: &mut $meeting.rates,
+            events: &mut $meeting.losses,
+            told: &mut $meeting.told,
+            draws: &mut LeastBackoff,
+            now: $now,
+        }
+    };
+}
+
+/// The flowing data of the engine.
+fn flowing<'a, 'm>(engine: &'a mut StationEngine<'m>) -> FlowingData<'a, StationEngine<'m>> {
+    match engine.data() {
+        DataPlace::Flowing(flowing) => flowing,
+        DataPlace::Stopped(_) | DataPlace::Rested(_) => panic!("the data flows"),
+    }
+}
+
+/// Act on the engine's linked access point.
+macro_rules! linked {
+    ($meeting:expr, |$linked:ident| $act:expr) => {{
+        let mut data = flowing($meeting.engine);
+        let PeerPlace::Linked(mut $linked) = data.peer(ACCESS_POINT) else {
+            panic!("the access point is linked");
+        };
+        $act
+    }};
+}
+
+impl<'m> Meeting<'_, 'm> {
+    /// `frame` comes from the air.
+    fn hear(&mut self, now: Instant, frame: &[u8]) {
+        let protected = frame[1] & 0x40 != 0;
+        if protected {
+            self.port.land_protected(frame, meta());
+        } else {
+            self.port.land(frame, meta());
+        }
+        let _ = self.engine.received(&mut turn!(self, now));
+    }
+
+    /// The chains on the air end, and what waits goes.
+    fn end_chains(&mut self, now: Instant) {
+        for _ in 0..4 {
+            let _ = self.engine.transmitted(
+                TxFacts::DUE,
+                oer_protocols_ieee80211_contracts_port::Signal::Quiet,
+                &mut turn!(self, now),
+            );
+        }
+    }
+
+    fn offer(&mut self, now: Instant, tag: u8) {
+        self.net.waiting.push_back(tag);
+        let _ = self.engine.offered(&mut turn!(self, now));
+        self.end_chains(now);
+    }
+
+    /// The data MPDUs that went on the air: each its tag, whether it was
+    /// protected and its packet number.
+    fn went(&self) -> Vec<(u8, bool, u8)> {
+        self.port
+            .published()
+            .iter()
+            .flat_map(|publication| &publication.frames)
+            .map(|frame| {
+                let protected = frame[1] & 0x40 != 0;
+                let number = if protected { frame[24] } else { 0 };
+                (*frame.last().unwrap(), protected, number)
+            })
+            .collect()
+    }
+
+    fn refusals(&mut self) -> RxRefusals {
+        flowing(self.engine).refusals()
+    }
+
+    fn is_linked(&mut self) -> bool {
+        matches!(
+            flowing(self.engine).peer(ACCESS_POINT),
+            PeerPlace::Linked(_)
+        )
+    }
+}
+
+impl DataEngine for Meeting<'_, '_> {
+    fn link(&mut self, now: Instant, action: crate::link::LinkAction<Caps>) {
+        use crate::link::{LinkAction, LinkHandover};
+        match action {
+            LinkAction::HandOver(LinkHandover { data, numbers, .. }) => {
+                let protected = data.header.protection() == LinkProtection::Ccmp;
+                let link = StationLink {
+                    // The same link at the model's capabilities.
+                    data: DataLink {
+                        header: data.header,
+                        edca: SupportedEdca::new(data.edca.get()).unwrap(),
+                        retry: data.retry,
+                        ht: data.ht,
+                        windows: data.windows,
+                        protection: data.protection,
+                        management: data.management,
+                        color: data.color,
+                    },
+                    port: ModelLink { protected },
+                    numbers,
+                };
+                {
+                    let mut data = flowing(self.engine);
+                    let PeerPlace::Free(free) = data.peer(ACCESS_POINT) else {
+                        panic!("no link is there");
+                    };
+                    let _ = free.link(link, Carrying::Held, &mut turn!(self, now));
+                }
+                let went = self.went().len();
+                for tag in core::mem::take(&mut self.at_handover) {
+                    self.offer(now, tag);
+                }
+                assert_eq!(self.went().len(), went, "a link is held at its hand-over");
+            }
+            LinkAction::Hold => {
+                let _ = linked!(self, |linked| linked.hold(&mut turn!(self, now)));
+            }
+            LinkAction::Release => {
+                let _ = linked!(self, |linked| linked.release(&mut turn!(self, now)));
+                self.end_chains(now);
+            }
+            LinkAction::Return => {
+                let next = linked!(self, |linked| {
+                    let next = linked.own_number().unwrap();
+                    let _ = linked.unlink(&mut turn!(self, now));
+                    next
+                });
+                self.told.0.push_back(EngineTold::LinkReturned(next));
+            }
+            LinkAction::Agreement { .. } | LinkAction::Edca(_) | LinkAction::Sequence(_) => {
+                panic!("the test's network asks for none");
+            }
+        }
+    }
+
+    fn install_pairwise(
+        &mut self,
+        now: Instant,
+        peer: oer_protocols_ieee802_wire::IndividualAddress,
+        key: Ccmp128Key,
+        spp: oer_protocols_ieee80211_wire::security::Spp,
+    ) {
+        linked!(self, |linked| {
+            let KeyPlace::Empty(empty) = linked.key() else {
+                panic!("no key is there");
+            };
+            let key = NewKey {
+                peer,
+                key,
+                spp,
+                transmit: engine_key(),
+            };
+            let _ = empty.install(key, &mut turn!(self, now));
+        });
+    }
+
+    fn install_group(&mut self, key_id: GroupKeyId, key: &Ccmp128Key, received: CcmpPacketNumber) {
+        linked!(self, |linked| {
+            let GroupKeyPlace::Empty(empty) = linked.group_key(key_id) else {
+                panic!("the ID is free, and a place");
+            };
+            empty.install(key, received, &mut self.port);
+        });
+    }
+
+    fn remove_group(&mut self, now: Instant, key_id: GroupKeyId) {
+        linked!(self, |linked| {
+            let GroupKeyPlace::Installed(installed) = linked.group_key(key_id) else {
+                panic!("the key is installed");
+            };
+            let _ = installed.remove(&mut turn!(self, now));
+        });
+    }
+
+    fn send(&mut self, transmit: &mut StaTransmit<'_, Caps>) {
+        let FrameNumber::Link { space, protected } = transmit.number else {
+            return;
+        };
+        assert_eq!(space, LinkSpace::Station, "the test's BSS has no WMM");
+        let number = linked!(self, |linked| linked.own_number()).unwrap();
+        crate::link::number(transmit, number).unwrap();
+        if protected {
+            self.withheld
+                .push(transmit.bytes[..frame_length(transmit)].to_vec());
+        }
+    }
+
+    fn told(&mut self) -> Option<EngineTold> {
+        self.told.0.pop_front()
+    }
+}
+
+/// Run `body` over a running model installation, its gate open, its engine
+/// flowing with no link.
+fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
+    let body = RefCell::new(Some(body));
+    let future = core::pin::pin!(branded(
+        async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
+            let install = mint.into_pools();
+            let mut port = Port::new(install.key, channel::<ModelCaps>(1));
+            let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+            let starting = port.start(install.stopped, channel::<ModelCaps>(6), Instant::EPOCH);
+            let Ok(StartPoll::Running(_running, live)) =
+                port.poll_start(starting, &mut cx, Instant::EPOCH)
+            else {
+                panic!("the model starts at once");
+            };
+            let rate = port
+                .rate(PhyRate::Legacy(LegacyRate::Ofdm24M))
+                .expect("the model has the rate");
+            let policy = ReceivePolicy {
+                late: Duration::from_millis(10),
+                gap: Duration::from_millis(100),
+                agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                ring: RingUnits::constant::<{ MODEL_RING as u8 }>(),
+                reassembly: Duration::from_millis(500),
+            };
+            let mut slot = MaybeUninit::uninit();
+            let engine = StationEngine::place(
+                &mut slot,
+                8,
+                policy,
+                install.data,
+                install.gate,
+                &mut [] as &mut [FragmentContext; 0],
+            );
+            let DataPlace::Rested(data) = engine.data() else {
+                panic!("a new engine's data rests");
+            };
+            let _ = data.flows();
+            let mut meeting = Meeting {
+                engine,
+                port,
+                net: Net::default(),
+                rates: OneRate(rate),
+                told: Controller::default(),
+                losses: Losses::default(),
+                at_handover: Vec::new(),
+                withheld: Vec::new(),
+            };
+            let ((), _) =
+                flowing(meeting.engine).gate(&mut turn!(meeting, Instant::EPOCH), |gate, port| {
+                    let GateNow::Shut(shut) = gate else {
+                        panic!("the gate is shut");
+                    };
+                    let _open = shut.open(port, &live);
+                });
+            let body = body.borrow_mut().take().expect("one installation");
+            body(&mut meeting)
+        }
+    ));
+    let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+    match core::future::Future::poll(future, &mut cx) {
+        core::task::Poll::Ready(result) => result,
+        core::task::Poll::Pending => panic!("the installation awaits nothing"),
+    }
+}
+
+impl World<'_> {
+    /// `frame` comes from the air to `engine`, and both run on.
+    fn hears(&mut self, now: Instant, frame: &[u8], engine: &mut Meeting<'_, '_>) {
+        engine.hear(now, frame);
+        self.run_over(now, Some(engine));
+    }
+
+    /// Run until the next deadline, over `engine`.
+    fn advance_over(&mut self, engine: &mut Meeting<'_, '_>) {
+        let next = [self.station.poll_deadline(), self.arbiter.poll_deadline()]
+            .into_iter()
+            .flatten()
+            .min()
+            .expect("a machine waits for a deadline");
+        self.input(next, StaInput::Tick);
+        self.run_over(next, Some(engine));
+    }
+
+    /// Join the test network through `engine` from `from` ms on, up to its
+    /// Association Response 31 ms later.
+    fn join_over(
+        &mut self,
+        from: u32,
+        engine: &mut Meeting<'_, '_>,
+        beacon: &[u8],
+        response: &[u8],
+    ) {
+        self.command(at(from), 1, StaCommand::Connect).unwrap();
+        self.run_over(at(from), Some(engine));
+        self.advance_over(engine);
+        self.hears(at(from + 13), beacon, engine);
+        self.advance_over(engine);
+        let request = self
+            .frames
+            .iter()
+            .rev()
+            .find(|frame| frame[0] & 0xfc == 0xb0);
+        let answer = answer_authentication(request.unwrap(), 0).unwrap();
+        self.hears(at(from + 30), &answer, engine);
+        self.hears(at(from + 31), response, engine);
+    }
+}
+
+/// A data MPDU of the access point's for the station, of `number`, whose
+/// payload is `tag`.
+fn from_access_point(number: u16, tag: u8) -> Vec<u8> {
+    let mut frame = eapol_frame(&[tag; 20]);
+    frame[16..22].copy_from_slice(&HOST);
+    frame[22..24].copy_from_slice(&(number << 4).to_le_bytes());
+    frame[30..32].copy_from_slice(&[0x08, 0]);
+    frame
+}
+
+/// The keys of the test network's handshake with the station.
+fn handshake_keys() -> oer_protocols_ieee80211_core_security_rsn::Ptk {
+    Pmk::from_bytes(PMK).derive_ptk(
+        oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
+        oer_protocols_ieee80211_core_security_rsn::PtkContext {
+            authenticator_address: Eui48::new(BSSID),
+            supplicant_address: Eui48::new(LOCAL),
+            authenticator_nonce: ANONCE,
+            supplicant_nonce: SNONCE,
+        },
+    )
+}
+
+fn message1() -> Vec<u8> {
+    let message = oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame::<512>::message1(
+        oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
+        Eui48::new(LOCAL),
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(1),
+        ANONCE,
+    )
+    .unwrap();
+    eapol_frame(message.as_bytes())
+}
+
+/// A protected network, from the association to the leave: the handshake's
+/// EAPOL reaches the station through the held link; what the network offers
+/// meanwhile waits and goes under the key alone; open data before the key is
+/// nobody's; a renewal of the group key and a repeated Message 3 change no
+/// pairwise key; and the leave leaves the port without a key.
+#[test]
+fn a_protected_link_carries_the_handshake_then_data_under_its_key_alone() {
+    meeting(|engine| {
+        installed(|mint| {
+            let mut world = World::with_security(mint, 3, personal());
+            engine.at_handover = std::vec![1, 2];
+            world.join_over(0, engine, &wpa2_beacon(), &association_response(0));
+            assert!(engine.is_linked());
+            // Open data on the protected link, and data under a key that is
+            // not there.
+            engine.hear(at(31), &from_access_point(1, 0x41));
+            engine.hear(at(31), &protected_received(from_access_point(2, 0x42), 1));
+            assert_eq!(engine.net.received, [[0_u8; 0]; 0]);
+            world.hears(at(32), &message1(), engine);
+            assert_eq!(
+                world.frames.last().unwrap()[1] & 0x40,
+                0,
+                "Message 2 is open"
+            );
+            engine.offer(at(32), 3);
+            assert_eq!(engine.went(), []);
+            assert_eq!(engine.net.home, []);
+            let ptk = handshake_keys();
+            world.hears(at(33), &retry_message3(&ptk, 2, 0x99), engine);
+            assert!(world.station.is_connected());
+            // All three went, in their order, each under the key.
+            assert_eq!(engine.went(), [(1, true, 1), (2, true, 2), (3, true, 3)]);
+            assert_eq!(engine.net.home, [1, 2, 3]);
+            assert!(engine.losses.0.is_empty());
+            let pairwise = engine.port.pairwise_installed();
+            assert!(pairwise.is_some());
+
+            // Data both ways.
+            engine.offer(at(40), 4);
+            assert_eq!(engine.went().last(), Some(&(4, true, 4)));
+            engine.hear(at(40), &protected_received(from_access_point(3, 0x43), 1));
+            assert_eq!(engine.net.received.len(), 1);
+            engine.hear(at(40), &from_access_point(4, 0x44));
+            assert_eq!(engine.net.received.len(), 1);
+            // Two in the open, and one that no key could verify.
+            assert_eq!(engine.refusals().unverified, 3);
+
+            // The group key is renewed, and answered under the pairwise key.
+            world.hears(at(50), &group_message1(&ptk, 3, 2), engine);
+            assert_eq!(engine.withheld.len(), 1);
+            assert_eq!(engine.withheld[0][1] & 0x40, 0x40);
+            // A Message 3 again: Message 4 again, and no key is written.
+            let sent = world.frames.len();
+            world.hears(at(51), &retry_message3(&ptk, 2, 0x99), engine);
+            assert_eq!(world.frames.len(), sent + 1);
+            assert_eq!(engine.port.pairwise_installed(), pairwise);
+
+            world.command(at(60), 2, StaCommand::Disconnect).unwrap();
+            world.run_over(at(60), Some(engine));
+            assert!(matches!(world.station.state, State::Idle));
+            assert!(world.station.keys.clear());
+            assert!(!engine.is_linked());
+            assert_eq!(engine.port.pairwise_installed(), None);
+            // The station's own frames and the data took their numbers from
+            // one space, as this BSS has no WMM, the Deauthentication after
+            // the link's end too: no number twice.
+            assert_eq!(world.frames.last().unwrap()[..2], [0xc0, 0]);
+            let data = engine.port.published().iter();
+            let mut numbers: Vec<_> = data
+                .flat_map(|publication| &publication.frames)
+                .chain(&world.frames)
+                .map(|frame| u16::from_le_bytes([frame[22], frame[23]]) >> 4)
+                .collect();
+            let taken = numbers.len();
+            numbers.sort_unstable();
+            numbers.dedup();
+            assert_eq!(numbers.len(), taken);
+            // Without a link the network's data comes home, unsent.
+            let went = engine.went().len();
+            engine.offer(at(61), 5);
+            assert_eq!(engine.went().len(), went);
+            assert_eq!(engine.net.home.last(), Some(&5));
+
+            // It joins again: a link and a key of its own.
+            engine.losses.0.clear();
+            engine.at_handover = std::vec![6];
+            world.join_over(100, engine, &wpa2_beacon(), &association_response(0));
+            assert_eq!(engine.went().len(), went);
+            world.hears(at(132), &message1(), engine);
+            world.hears(at(133), &retry_message3(&ptk, 2, 0x99), engine);
+            assert_eq!(engine.went()[went..], [(6, true, 1)]);
+            assert!(engine.losses.0.is_empty());
+        });
+    });
+}
+
+/// An open network's data waits for nothing but the station's word, which
+/// comes with the association: what the network offered in between goes.
+#[test]
+fn an_open_link_lets_go_what_was_offered_at_the_association() {
+    meeting(|engine| {
+        installed(|mint| {
+            let mut world = World::new(mint, 3);
+            engine.at_handover = std::vec![1, 2];
+            world.join_over(0, engine, &beacon(), &open_association_response());
+            assert!(world.station.is_connected());
+            assert_eq!(engine.went(), [(1, false, 0), (2, false, 0)]);
+            assert_eq!(engine.net.home, [1, 2]);
+            assert!(engine.losses.0.is_empty());
+            engine.hear(at(40), &from_access_point(1, 0x41));
+            assert_eq!(engine.net.received.len(), 1);
+            world.command(at(60), 2, StaCommand::Disconnect).unwrap();
+            world.run_over(at(60), Some(engine));
+            assert!(matches!(world.station.state, State::Idle));
+            assert!(!engine.is_linked());
+        });
+    });
+}
