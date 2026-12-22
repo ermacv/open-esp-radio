@@ -143,7 +143,6 @@ pub(super) fn materialize(
         sdkconfig: root.join("sdkconfig.h"),
         libc_include: None,
         clang: clang.to_owned(),
-        check: false,
         output: None,
     })
 }

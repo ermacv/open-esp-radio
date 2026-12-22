@@ -3,8 +3,7 @@
 
 Reads the hook input JSON on stdin and blocks (exit 2, one line on stderr):
 
-- a Read of a large generated file (vendor fact registries, header
-  signatures), or a Bash command that prints
+- a Read of a large generated file (the registry of vendor functions), or a Bash command that prints
   one whole (cat, head, sed, ...): grep it with an explicit path;
 - an Edit or Write of such a file: regenerate it with its owner's command.
 
@@ -30,9 +29,6 @@ GENERATED_HINT = (
 
 # Generated files and the command that writes each; never edited by hand.
 REGENERATED = [
-    (re.compile(r"(?:^|/)chips/[^/]+/vendor/facts/idf-function-signatures(?:\.provenance)?\.toml$"),
-     "`cargo registers signatures --chip <chip> --idf <checkout> --sdkconfig <sdkconfig.h>` "
-     "from the pinned headers and explicit SDK configuration"),
     (re.compile(r"(?:^|/)chips/[^/]+/vendor/facts/(?:[^/]+/)*[^/]+\.toml$"),
      "no tool in this repository writes it: a machine-written vendor fact registry "
      "changes only by re-deriving it, which the owner decides"),

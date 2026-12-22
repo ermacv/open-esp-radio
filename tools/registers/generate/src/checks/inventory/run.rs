@@ -134,9 +134,15 @@ pub fn run(ctx: &Checkout, chip: &str, output: Option<PathBuf>) -> Result<()> {
     fs::create_dir_all(&directory)?;
     let binaries = inputs(ctx, chip)?;
     let (registers, regions) = inventory::model(&ctx.root, chip)?;
-    let signatures = oer_tools_analysis_blobray_application::signatures::Signatures::parse(
-        &fs::read_to_string(ctx.root.join(inventory::uses::signatures_file(chip)))?,
-    )?;
+    let file = inventory::uses::signatures_file(chip);
+    let signatures = fs::read_to_string(ctx.root.join(&file)).map_err(|error| {
+        format!(
+            "{file}: {error}; `cargo registers signatures --chip {chip}` makes it \
+             (tools/registers/generate/README.md)"
+        )
+    })?;
+    let signatures =
+        oer_tools_analysis_blobray_application::signatures::Signatures::parse(&signatures)?;
     let (mut report, resources) = accesses(
         chip,
         &signatures,

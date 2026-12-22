@@ -29,7 +29,10 @@
 
 use oer_portable_bounded::Set;
 
-pub mod generated;
+/// The domains of `facts/domains.toml`, rendered by the crate's recipe.
+pub mod generated {
+    include!(concat!(env!("OUT_DIR"), "/domains.rs"));
+}
 
 #[cfg(test)]
 mod tests;

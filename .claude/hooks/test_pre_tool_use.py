@@ -29,10 +29,7 @@ class Edits(unittest.TestCase):
 
     def test_generated_files_are_regenerated_not_edited(self):
         for tool, path, command in [
-            ("Edit", "/w/chips/esp32s31/vendor/facts/idf-function-signatures.toml", "cargo registers signatures"),
-            ("Write", "chips/esp32s31/vendor/facts/idf-function-signatures.provenance.toml", "cargo registers signatures"),
             ("Edit", "/w/chips/esp32s31/vendor/facts/provenance.toml", "re-deriving"),
-            ("Write", "chips/esp32s31/vendor/facts/names/libpp.toml", "re-deriving"),
         ]:
             self.assert_blocked(tool, path, command)
 
@@ -44,7 +41,6 @@ class Edits(unittest.TestCase):
             "/w/chips/esp32s31/registers/layouts/wifi-rx-dma-descriptor.toml",
             "/w/chips/esp32s31/registers/policy.toml",
             "/w/chips/esp32s31/vendor/artifacts.toml",
-            "/w/chips/esp32s31/vendor/facts/names/README.md",
             "/w/.claude/hooks/pre_tool_use.py",
             "/w/chips/esp32s31/platform/layout/build.rs",
             "/w/chips/family/facts/layers/family.toml",
@@ -58,10 +54,9 @@ class Reads(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertIn("grep it with an explicit path", stderr)
         for command in [
-            "head -n 50 chips/esp32s31/vendor/facts/names/libble_app.toml",
+            "head -n 50 chips/esp32s31/vendor/facts/provenance.toml",
             "cd x && cat chips/esp32s31/vendor/facts/provenance.toml",
             "git show HEAD:chips/esp32s31/vendor/facts/provenance.toml",
-            "cat chips/esp32s31/vendor/facts/idf-function-signatures.toml",
         ]:
             status, stderr = run("Bash", command=command)
             self.assertEqual(status, 2, command)

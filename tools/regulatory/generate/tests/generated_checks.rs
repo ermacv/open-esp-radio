@@ -8,10 +8,6 @@
 //! a build directory of its own below `CARGO_TARGET_TMPDIR`, the one
 //! exception of the repository's test rule for a program of the pinned
 //! toolchain.
-#![expect(
-    clippy::float_arithmetic,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![cfg_attr(
     test,
     allow(
@@ -20,19 +16,13 @@
         reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
-#[path = "../src/regdb.rs"]
-mod regdb;
-#[path = "../src/render.rs"]
-mod render;
-
 use std::{
     io::Write as _,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
 
-use regdb::Rule;
-use render::render;
+use oer_tools_regulatory_generate::{Domains, domains::Country, regdb::Rule, render::render};
 
 /// This process's own directory below the one Cargo gives this package's
 /// integration tests, which its drop removes, passed or not.
@@ -74,14 +64,21 @@ impl Drop for Build {
 /// `name` of `build`. The pinned rustc is found from this package's directory.
 fn compile_generated(build: &Build, name: &str, countries: &[(&str, &[Rule])]) -> Output {
     let crate_root = include_str!("../../../../protocols/radio/regulatory/src/lib.rs");
-    let declaration = "pub mod generated;\n";
+    let declaration = "include!(concat!(env!(\"OUT_DIR\"), \"/domains.rs\"));";
     assert_eq!(crate_root.matches(declaration).count(), 1);
     let source = crate_root.replacen(
         declaration,
-        &format!(
-            "pub mod generated {{\n{}\n}}\n",
-            render("test", countries).unwrap()
-        ),
+        &render(&Domains {
+            revision: "test".to_owned(),
+            countries: countries
+                .iter()
+                .map(|(code, rules)| Country {
+                    code: (*code).to_owned(),
+                    rules: rules.to_vec(),
+                })
+                .collect(),
+        })
+        .unwrap(),
         1,
     );
     let directory = build.case(name);

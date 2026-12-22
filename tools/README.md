@@ -17,7 +17,7 @@ tools/
               program `blobray`
   chip/       the chip facts' model, its renders and links, and the chips' profiles and stack policy
   pins/       the vendor pins: artifacts/ reads and fetches them, cli/ is `cargo pins`
-  regulatory/ `cargo regdb`: generate the regulatory domain tables from wireless-regdb
+  regulatory/ `cargo regdb`: the regulatory domains' data against wireless-regdb, and its render
   registers/  the register model and its generation; cli/ is `cargo registers`
   image/      the image pipeline: bundle format, build, checks, stack analysis, ESP-IDF; cli/ is `cargo fw`,
               linker/ the image linker rustc runs

@@ -1,4 +1,2 @@
-# Machine-written vendor fact registries: function fingerprints and recovered
-# name maps.
+# The machine-written registry of the vendor functions' fingerprints.
 chips/*/vendor/facts/provenance.toml linguist-generated=true
-chips/*/vendor/facts/names/*.toml linguist-generated=true

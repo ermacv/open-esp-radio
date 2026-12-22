@@ -27,7 +27,6 @@ pub struct Options {
     pub sdkconfig: PathBuf,
     pub libc_include: Option<PathBuf>,
     pub clang: OsString,
-    pub check: bool,
     pub output: Option<PathBuf>,
 }
 
@@ -42,17 +41,6 @@ struct Provenance<'a> {
     /// cache or tool paths enter the generated facts.
     headers: &'a BTreeMap<String, String>,
     corpus: &'a [corpus::Input],
-}
-
-fn write(path: &std::path::Path, content: &str, check: bool) -> Result<()> {
-    if check {
-        if fs::read_to_string(path)? != content {
-            return Err(format!("{} is stale; regenerate signatures", path.display()).into());
-        }
-    } else {
-        fs::write(path, content)?;
-    }
-    Ok(())
 }
 
 /// Record the signature tests' compiler trees again with `clang` into
@@ -72,7 +60,8 @@ pub fn record_fixtures(
 
 /// Capture all externally linked named call targets in every pinned binary,
 /// qualify their prototypes against the pinned ESP-IDF headers and publish
-/// only supported, unambiguous facts. Reports and raw captures stay ignored.
+/// only supported, unambiguous facts, beside the reports and raw captures
+/// they were made from.
 /// Git and Blobray start under `parent`.
 pub fn run(parent: oer_tools_os_process::Parent, ctx: &Checkout, options: Options) -> Result<()> {
     if options.chip != "esp32s31" {
@@ -185,26 +174,13 @@ pub fn run(parent: oer_tools_os_process::Parent, ctx: &Checkout, options: Option
         "# SPDX-License-Identifier: Apache-2.0\n# Generated provenance of the ESP-IDF header ABI facts.\n{}",
         toml::to_string_pretty(&provenance)?
     );
-    let directory = ctx
-        .root
-        .join("chips")
-        .join(&options.chip)
-        .join("vendor/facts");
-    fs::create_dir_all(&directory)?;
-    write(
-        &directory.join("idf-function-signatures.toml"),
-        &facts,
-        options.check,
+    let path = output.join("idf-function-signatures.toml");
+    fs::write(&path, facts)?;
+    fs::write(
+        output.join("idf-function-signatures.provenance.toml"),
+        ledger,
     )?;
-    write(
-        &directory.join("idf-function-signatures.provenance.toml"),
-        &ledger,
-        options.check,
-    )?;
-    println!(
-        "signature facts {}",
-        if options.check { "verified" } else { "written" }
-    );
+    println!("signatures: {}", path.display());
     Ok(())
 }
 

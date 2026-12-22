@@ -57,7 +57,8 @@ enum Command {
         #[arg(long, value_name = "DIR")]
         print: Option<PathBuf>,
     },
-    /// Generate Blobray ABI contracts from pinned ESP-IDF headers.
+    /// Make Blobray's ABI contracts from the pinned ESP-IDF headers, in
+    /// `target/register-signatures/<chip>/`.
     Signatures {
         #[arg(long)]
         chip: String,
@@ -69,8 +70,6 @@ enum Command {
         libc_include: Option<PathBuf>,
         #[arg(long, default_value = "clang")]
         clang: std::ffi::OsString,
-        #[arg(long)]
-        check: bool,
         #[arg(long)]
         output: Option<PathBuf>,
     },
@@ -148,7 +147,6 @@ fn run(parent: oer_tools_os_process::Parent) -> oer_tools_registers_generate::Re
             sdkconfig,
             libc_include,
             clang,
-            check,
             output,
         } => {
             oer_tools_registers_generate::signatures::run(
@@ -160,7 +158,6 @@ fn run(parent: oer_tools_os_process::Parent) -> oer_tools_registers_generate::Re
                     sdkconfig,
                     libc_include,
                     clang,
-                    check,
                     output,
                 },
             )?;

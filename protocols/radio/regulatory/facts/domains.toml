@@ -1,0 +1,21 @@
+# The regulatory domains the radio knows: a subset of wireless-regdb's
+# `db.txt`, frequencies in kHz and powers in mBm. The crate's recipe renders
+# them. `cargo regdb <db.txt> <revision>` compares this file with a `db.txt`,
+# and with `--write` takes the listed countries' rules from it: a country is
+# added by its code alone, then written.
+#
+# SOURCE: https://git.kernel.org/pub/scm/linux/kernel/git/wens/wireless-regdb.git
+# `db.txt` at `revision` (see the repository's NOTICE).
+revision = "389b9b702cf9018e9a9078ccc4fa8eaae2e054e3"
+
+[[countries]]
+code = "DE"
+rules = [
+    { khz = [2400000, 2483500], bandwidth-khz = 40000, eirp-mbm = 2000 },
+    { khz = [5150000, 5250000], bandwidth-khz = 80000, eirp-mbm = 2301, flags = ["NO-OUTDOOR"] },
+    { khz = [5250000, 5350000], bandwidth-khz = 80000, eirp-mbm = 2000, flags = ["DFS", "NO-OUTDOOR"] },
+    { khz = [5470000, 5725000], bandwidth-khz = 160000, eirp-mbm = 2699, flags = ["DFS"] },
+    { khz = [5725000, 5875000], bandwidth-khz = 80000, eirp-mbm = 1398 },
+    { khz = [5945000, 6425000], bandwidth-khz = 320000, eirp-mbm = 2300, flags = ["NO-OUTDOOR"] },
+    { khz = [57000000, 66000000], bandwidth-khz = 2160000, eirp-mbm = 4000 },
+]

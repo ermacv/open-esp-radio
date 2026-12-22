@@ -254,7 +254,7 @@ fn the_reproduce_command_names_the_profile_and_the_chips_signatures() {
         .find(|line| line.contains("Reproduce JSON"))
         .unwrap();
     assert!(
-        command.contains(" --analysis-profile register-inventory --max-work-units 1000000000 --signatures chips/fixture/vendor/facts/idf-function-signatures.toml "),
+        command.contains(" --analysis-profile register-inventory --max-work-units 1000000000 --signatures target/register-signatures/fixture/idf-function-signatures.toml "),
         "{command}"
     );
     assert!(!command.contains("--isa"), "{command}");
