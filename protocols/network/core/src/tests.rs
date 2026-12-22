@@ -17,7 +17,8 @@ use oer_protocols_network_wire::transport::{Ports, UdpHeader};
 use crate::{
     Block, BlockPlace, Brand, CommandState, Core, CoreBrand, Eviction, GROUPS, Group, GroupsFull,
     Interface, InterfaceError, LoansRefused, LocalNetwork, NetEvent, NetworkClaim, NetworkOwner,
-    NotLent, OpenRefused, Outcome, Pool, Remote, SendRefusal, Unsent, claim, with_local_network,
+    NoServer, NotLent, OpenRefused, Outcome, Pool, Remote, SendRefusal, Unsent, claim,
+    with_local_network,
 };
 use oer_protocols_network_port::{Class, FramePort, Unpublished};
 
@@ -475,15 +476,15 @@ fn running<B: core::fmt::Debug>(state: CommandState<B>) -> crate::CommandId<B> {
 #[test]
 fn an_interface_refuses_what_cannot_be() {
     assert_eq!(
-        Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 33, None, 1500),
+        Interface::<NoServer>::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 33, None, 1500),
         Err(InterfaceError::Prefix(33))
     );
     assert_eq!(
-        Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 67),
+        Interface::<NoServer>::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 67),
         Err(InterfaceError::Mtu(67))
     );
     assert_eq!(
-        Interface::new(
+        Interface::<NoServer>::new(
             Eui48::new(LOCAL),
             Ipv4Address::new(OUR_IP),
             24,
@@ -1947,7 +1948,7 @@ type LoanCore<B> = Core<'static, B, SIZE, 1, 1, 1, 1>;
 
 fn next_core<B>(mut pool: Blocks<B>, brand: CoreBrand<B>) -> (Blocks<B>, CoreBrand<B>) {
     let core: LoanCore<B> = Core::new(brand, interface(OUR_IP, 24, None));
-    let (_results, brand) = core.retire(&mut pool);
+    let (_results, brand, _no_server) = core.retire(&mut pool);
     (pool, brand)
 }
 
@@ -2118,6 +2119,7 @@ mod lending;
 mod materialised;
 mod prepared;
 mod produced;
+mod serving;
 
 /// A handle of a retired core sends nothing through the next core's socket
 /// in the same slot, and reads nothing of its results.

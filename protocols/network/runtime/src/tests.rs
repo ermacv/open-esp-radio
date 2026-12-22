@@ -3075,6 +3075,7 @@ mod publish;
 mod reserve;
 mod rx_load;
 mod turns;
+mod two_networks;
 
 #[test]
 fn a_lease_ends_in_the_service_s_own_wait_and_the_watch_tells() {

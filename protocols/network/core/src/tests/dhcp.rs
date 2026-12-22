@@ -242,7 +242,7 @@ impl Reply {
 }
 
 /// A UDP datagram in an Ethernet frame to our station.
-fn udp_from(
+pub(super) fn udp_from(
     hardware: [u8; 6],
     from: [u8; 4],
     to: [u8; 4],

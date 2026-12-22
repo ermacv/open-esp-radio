@@ -27,10 +27,11 @@ use oer_protocols_network_wire::transport::{Ports, UDP_HEADER_LEN, UdpHeader};
 use oer_protocols_network_wire::udp_frame::UdpFrameTemplate;
 
 use crate::block::{Block, CoreBrand, Group, Pool, Tag};
+use crate::dhcp::server::{Cast, NoServer, ServerEvent, ServerReply, Serves};
 use crate::dhcp::{Client, Destination, DhcpDrop, DhcpState, Lease, Outgoing};
 use crate::diagnostics::{Count, counted};
 use crate::echo::{Echoes, IcmpDrop, Owed};
-use crate::interface::{Addressing, Interface, Ipv4, is_unicast};
+use crate::interface::{Addressing, Interface, Ipv4, Station, is_unicast};
 use crate::loans::{LoansRefused, NotLent};
 use crate::neighbor::{Holds, Lookup, NeighborIndex, Neighbors};
 use crate::payload::Payload;
@@ -79,6 +80,10 @@ enum Work {
     },
     /// The DHCP client's owed message.
     Dhcp {
+        serial: Serial,
+    },
+    /// The DHCP server's owed reply.
+    Leasing {
         serial: Serial,
     },
     /// An echo reply owed.
@@ -135,7 +140,7 @@ pub struct Grant<B> {
 
 /// A frame ready to write, as values.
 #[derive(Debug)]
-pub(crate) enum Frame<'a, T> {
+pub(crate) enum Frame<'a, T, R> {
     Arp([u8; ARP_FRAME]),
     /// A stored datagram's: its data is copied into the slot after the
     /// headers and summed in the same pass, the UDP checksum last.
@@ -157,6 +162,11 @@ pub(crate) enum Frame<'a, T> {
     Dhcp {
         headers: UdpHeaders<'a>,
         message: Outgoing,
+    },
+    /// The DHCP server's reply, written as the client's message is.
+    Leasing {
+        headers: UdpHeaders<'a>,
+        reply: R,
     },
     /// An echo reply: the request's identity and data under a new header.
     Echo {
@@ -202,7 +212,7 @@ pub enum FillFailed {
     Declined(Declined),
 }
 
-impl<T: Copy> Frame<'_, T> {
+impl<T: Copy, R: ServerReply + Copy> Frame<'_, T, R> {
     /// What the port is told of the frame before it is written: its length,
     /// and the DSCP its IP header carries, the same field the write puts
     /// there.
@@ -211,7 +221,8 @@ impl<T: Copy> Frame<'_, T> {
             Self::Arp(_) => None,
             Self::Datagram { headers, .. }
             | Self::Produced { headers, .. }
-            | Self::Dhcp { headers, .. } => Some(headers.dscp),
+            | Self::Dhcp { headers, .. }
+            | Self::Leasing { headers, .. } => Some(headers.dscp),
             // An echo reply's header is written best effort.
             Self::Echo { .. } => Some(BEST_EFFORT),
         };
@@ -227,6 +238,7 @@ impl<T: Copy> Frame<'_, T> {
             Self::Datagram { data, .. } => HEADERS.saturating_add(data.len()),
             Self::Produced { length, .. } => HEADERS.saturating_add(*length),
             Self::Dhcp { message, .. } => HEADERS.saturating_add(message.length()),
+            Self::Leasing { reply, .. } => HEADERS.saturating_add(reply.length()),
             Self::Echo {
                 headers,
                 reply,
@@ -258,7 +270,14 @@ impl<T: Copy> Frame<'_, T> {
             // Control frames are rare beside data: their writes stay apart
             // from data's own path.
             Self::Arp(frame) => write_arp(slot, frame),
-            Self::Dhcp { headers, message } => write_dhcp(slot, headers, message),
+            Self::Dhcp { headers, message } => {
+                write_message(slot, headers, message.length(), |writer| {
+                    message.write(writer)
+                })
+            }
+            Self::Leasing { headers, reply } => {
+                write_message(slot, headers, reply.length(), |writer| reply.write(writer))
+            }
             Self::Echo {
                 headers,
                 reply,
@@ -318,22 +337,19 @@ fn write_arp(slot: &mut [u8], frame: &[u8; ARP_FRAME]) -> Result<(), FillFailed>
         .map_err(|_| FillFailed::SlotTooShort)
 }
 
-/// Write the DHCP client's message into `slot` behind its headers, the UDP
-/// checksum last.
+/// Write a DHCP message of `length` octets into `slot` behind its headers,
+/// the UDP checksum last.
 #[cold]
 #[inline(never)]
-fn write_dhcp(
+fn write_message(
     slot: &mut [u8],
     headers: &UdpHeaders<'_>,
-    message: &Outgoing,
+    length: usize,
+    write: impl FnOnce(&mut Writer<'_>) -> Result<(), oer_portable_wire::Error>,
 ) -> Result<(), FillFailed> {
     let (head, rest, sum) = headers.open(slot)?;
-    let data = rest
-        .get_mut(..message.length())
-        .ok_or(FillFailed::SlotTooShort)?;
-    message
-        .write(&mut Writer::new(data))
-        .map_err(|_| FillFailed::SlotTooShort)?;
+    let data = rest.get_mut(..length).ok_or(FillFailed::SlotTooShort)?;
+    write(&mut Writer::new(data)).map_err(|_| FillFailed::SlotTooShort)?;
     UdpHeaders::close(head, sum.with(data));
     Ok(())
 }
@@ -800,6 +816,8 @@ pub enum NetEvent {
     LentLaneFull,
     /// A server's DHCP message the client did not take.
     Dhcp(DhcpDrop),
+    /// What the DHCP server tells of a client's message.
+    Leasing(ServerEvent),
     /// An ICMP message that got no reply.
     Icmp(IcmpDrop),
 }
@@ -836,33 +854,50 @@ fn data_needs<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: us
 
 /// The interface's address, and who holds it.
 #[derive(Debug)]
-enum Address {
+enum Address<S> {
     /// Its owner's.
     Given(Ipv4),
+    /// Its owner's, beside the server that leases others of its network.
+    Serving(S),
     /// The DHCP client's, once it has a lease.
     Dhcp(Client),
 }
 
-impl Address {
+impl<S: Serves> Address<S> {
     /// The address in use.
     fn ipv4(&self) -> Option<Ipv4> {
         match self {
             Self::Given(ipv4) => Some(*ipv4),
+            Self::Serving(server) => Some(*server.ipv4()),
             Self::Dhcp(client) => client.lease().map(|lease| lease.ipv4),
         }
     }
 
     const fn client(&self) -> Option<&Client> {
         match self {
-            Self::Given(_) => None,
+            Self::Given(_) | Self::Serving(_) => None,
             Self::Dhcp(client) => Some(client),
         }
     }
 
     const fn client_mut(&mut self) -> Option<&mut Client> {
         match self {
-            Self::Given(_) => None,
+            Self::Given(_) | Self::Serving(_) => None,
             Self::Dhcp(client) => Some(client),
+        }
+    }
+
+    const fn server(&self) -> Option<&S> {
+        match self {
+            Self::Given(_) | Self::Dhcp(_) => None,
+            Self::Serving(server) => Some(server),
+        }
+    }
+
+    const fn server_mut(&mut self) -> Option<&mut S> {
+        match self {
+            Self::Given(_) | Self::Dhcp(_) => None,
+            Self::Serving(server) => Some(server),
         }
     }
 
@@ -989,8 +1024,9 @@ pub struct Core<
     const RECEIVED: usize,
     const NEIGHBORS: usize,
     T = (),
+    S = NoServer,
 > {
-    interface: Interface,
+    station: Station,
     neighbors: Neighbors<NEIGHBORS>,
     /// Replies owed, oldest first. Bounded by the table: an asker past it
     /// asks again.
@@ -1008,7 +1044,7 @@ pub struct Core<
     /// Moves whenever a neighbor entry may have become free for a new send:
     /// see [`Self::neighbors_changed`].
     neighbor_changes: u32,
-    address: Address,
+    address: Address<S>,
     /// Moves at every change of the address in use.
     version: u32,
     /// Moves at every change of [`Self::configuration`].
@@ -1028,7 +1064,8 @@ impl<
     const RECEIVED: usize,
     const NEIGHBORS: usize,
     T: Copy,
-> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>
+    S: Serves,
+> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S>
 {
     const FITS: () = {
         if SOCKETS > 255 || CREDITS >= 255 || NEIGHBORS > 255 {
@@ -1041,16 +1078,26 @@ impl<
 
     /// The core of `brand`. An interface whose address DHCP leases has none
     /// until a server grants one, and its client starts at the first link up.
-    pub fn new(brand: CoreBrand<B>, interface: Interface) -> Self {
+    pub fn new(brand: CoreBrand<B>, interface: Interface<S>) -> Self {
         const { Self::FITS };
-        let address = match interface.addressing() {
+        let Interface {
+            station,
+            addressing,
+        } = interface;
+        let address = match addressing {
             Addressing::Static(ipv4) => Address::Given(ipv4),
+            // What an earlier core owed is not sent now: its clients asked
+            // again since.
+            Addressing::Serving(mut server) => {
+                server.rest();
+                Address::Serving(server)
+            }
             Addressing::Dhcp { seed } => {
-                Address::Dhcp(Client::new(interface.hardware(), interface.mtu(), seed))
+                Address::Dhcp(Client::new(station.hardware, station.mtu, seed))
             }
         };
         Self {
-            interface,
+            station,
             neighbors: Neighbors::new(),
             replies: heapless::Vec::new(),
             sockets: [const { Socket::new() }; SOCKETS],
@@ -1074,6 +1121,7 @@ impl<
         Configuration {
             address: match &self.address {
                 Address::Given(ipv4) => AddressState::Given(*ipv4),
+                Address::Serving(server) => AddressState::Given(*server.ipv4()),
                 Address::Dhcp(client) => AddressState::Dhcp(client.state()),
             },
             version: self.version,
@@ -1267,10 +1315,13 @@ impl<
         mode: Mode,
         admit: impl FnOnce(usize) -> Result<(), OpenRefused>,
     ) -> Result<SocketId<B>, OpenRefused> {
-        if self
-            .sockets
-            .iter()
-            .any(|socket| socket.opened.port() == Some(port))
+        // The server takes what comes to its port before any socket.
+        let served = self.address.server().is_some() && port == dhcp::SERVER_PORT;
+        if served
+            || self
+                .sockets
+                .iter()
+                .any(|socket| socket.opened.port() == Some(port))
         {
             return Err(OpenRefused::PortInUse);
         }
@@ -1380,7 +1431,7 @@ impl<
         let datagram = IPV4_HEADER_LEN
             .saturating_add(UDP_HEADER_LEN)
             .saturating_add(length);
-        if datagram > usize::from(self.interface.mtu()) {
+        if datagram > usize::from(self.station.mtu) {
             return Err(SendRefusal::TooLong);
         }
         let usable = self.usable(now);
@@ -1443,7 +1494,7 @@ impl<
             },
             None => None,
         };
-        let (version, hardware) = (self.version, self.interface.hardware());
+        let (version, hardware) = (self.version, self.station.hardware);
         let Some(open) = self.socket_mut(socket.index, socket.serial) else {
             return;
         };
@@ -1785,7 +1836,7 @@ impl<
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
     ) -> Option<Arrived<'f>> {
-        if frame.destination != self.interface.hardware() && frame.destination != Eui48::BROADCAST {
+        if frame.destination != self.station.hardware && frame.destination != Eui48::BROADCAST {
             return None;
         }
         let ether_type = frame.ether_type;
@@ -1920,6 +1971,19 @@ impl<
             return None;
         }
         if !ours {
+            return None;
+        }
+        if port == dhcp::SERVER_PORT
+            && let Some(server) = self.address.server_mut()
+        {
+            let cast = if server.ipv4().address() == destination {
+                Cast::Unicast
+            } else {
+                Cast::Broadcast
+            };
+            if let Err(event) = server.input(now, cast, data, &mut self.serial) {
+                report(events, || NetEvent::Leasing(event));
+            }
             return None;
         }
         let found = (0_u8..)
@@ -2204,6 +2268,10 @@ impl<
         self.replies.is_empty()
             && self.echoes.none()
             && self.address.client().and_then(Client::owed).is_none()
+            && self
+                .address
+                .server()
+                .is_none_or(|server| server.due_after(None).is_none())
             && self.sockets.iter().all(|socket| !socket.places.runs())
             && !self.neighbors.owes_request()
     }
@@ -2217,7 +2285,7 @@ impl<
         &'s self,
         now: Instant,
         count: &'s C,
-    ) -> Demands<'s, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C> {
+    ) -> Demands<'s, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S> {
         Demands {
             core: self,
             now,
@@ -2283,6 +2351,26 @@ impl<
                 work: Work::Dhcp { serial },
                 brand,
             });
+        let leasing = self
+            .address
+            .server()
+            .into_iter()
+            .flat_map(|server| {
+                core::iter::successors(server.due_after(None), |due| {
+                    server.due_after(Some(due.serial))
+                })
+            })
+            .map(move |due| Demand {
+                ready: Ready {
+                    class: Class::Control,
+                    length: HEADERS.saturating_add(due.length),
+                    peer: due.peer,
+                    flow: None,
+                    dscp: BEST_EFFORT,
+                },
+                work: Work::Leasing { serial: due.serial },
+                brand,
+            });
         let echoes = self.echoes.iter().filter_map(move |owed| {
             let found = self.neighbors.find(now, owed.hop)?;
             let peer = found.hardware;
@@ -2313,6 +2401,7 @@ impl<
         replies
             .chain(requests)
             .chain(dhcp)
+            .chain(leasing)
             .chain(echoes)
             .chain(datagrams)
     }
@@ -2384,7 +2473,11 @@ impl<
     /// neighbor address, a later reply or a retired command is `None`. Only
     /// [`NetworkOwner`](crate::NetworkOwner) reaches this, so the port's
     /// answer is always committed.
-    pub(crate) fn frame(&self, now: Instant, grant: &Grant<B>) -> Option<Frame<'_, T>> {
+    pub(crate) fn frame(
+        &self,
+        now: Instant,
+        grant: &Grant<B>,
+    ) -> Option<Frame<'_, T, S::Reply<'_>>> {
         match grant.work {
             Work::Reply { serial } => {
                 let reply = self.replies.iter().find(|reply| reply.serial == serial)?;
@@ -2409,6 +2502,7 @@ impl<
                 found,
             } => self.datagram_frame(now, socket, place, serial, (grant.peer, found)),
             Work::Dhcp { serial } => self.dhcp_frame(now, serial, grant.peer),
+            Work::Leasing { serial } => self.leasing_frame(serial),
             Work::Echo { serial, found } => self.echo_frame(now, serial, grant.peer, &found),
         }
     }
@@ -2426,7 +2520,7 @@ impl<
     ) -> Option<()> {
         EthernetHeader {
             destination: peer,
-            source: self.interface.hardware(),
+            source: self.station.hardware,
             ether_type: EtherType::IPV4,
         }
         .write(writer)
@@ -2449,7 +2543,12 @@ impl<
 
     #[cold]
     #[inline(never)]
-    fn dhcp_frame(&self, now: Instant, serial: Serial, peer: Eui48) -> Option<Frame<'_, T>> {
+    fn dhcp_frame(
+        &self,
+        now: Instant,
+        serial: Serial,
+        peer: Eui48,
+    ) -> Option<Frame<'_, T, S::Reply<'_>>> {
         let client = self.address.client()?;
         if self.dhcp_peer(now, client)? != peer {
             return None;
@@ -2458,7 +2557,7 @@ impl<
         let headers = UdpHeaders::new(
             &EthernetHeader {
                 destination: peer,
-                source: self.interface.hardware(),
+                source: self.station.hardware,
                 ether_type: EtherType::IPV4,
             },
             &Ipv4Fields {
@@ -2479,6 +2578,44 @@ impl<
         Some(Frame::Dhcp { headers, message })
     }
 
+    /// The server's reply of `serial`. What it says and where it goes were
+    /// settled when it was owed, so its grant cannot name another station.
+    #[cold]
+    #[inline(never)]
+    fn leasing_frame(&self, serial: Serial) -> Option<Frame<'_, T, S::Reply<'_>>> {
+        let reply = self.address.server()?.reply(serial)?;
+        let way = reply.route();
+        let headers = UdpHeaders::new(
+            &EthernetHeader {
+                destination: way.peer,
+                source: self.station.hardware,
+                ether_type: EtherType::IPV4,
+            },
+            &Ipv4Fields {
+                services: BEST_EFFORT.field(),
+                total_length: 0,
+                identification: self.identification,
+                time_to_live: TIME_TO_LIVE,
+                protocol: IpProtocol::UDP,
+                source: reply.source(),
+                destination: way.destination,
+            },
+            Ports {
+                source: dhcp::SERVER_PORT,
+                destination: dhcp::CLIENT_PORT,
+            },
+            reply.length(),
+        )?;
+        Some(Frame::Leasing { headers, reply })
+    }
+
+    /// The server's reply of `serial` went, or never will.
+    fn end_leasing(&mut self, serial: Serial) {
+        if let Some(server) = self.address.server_mut() {
+            server.settle(serial);
+        }
+    }
+
     #[cold]
     #[inline(never)]
     fn echo_frame(
@@ -2487,7 +2624,7 @@ impl<
         serial: Serial,
         peer: Eui48,
         found: &Holds,
-    ) -> Option<Frame<'_, T>> {
+    ) -> Option<Frame<'_, T, S::Reply<'_>>> {
         let owed = self.echoes.get(serial)?;
         if self.next_hop(now, Some(owed.hop), Some(found), peer)? != peer {
             return None;
@@ -2517,19 +2654,19 @@ impl<
         destination: Eui48,
         target_hardware: Eui48,
         target_protocol: Ipv4Address,
-    ) -> Option<Frame<'_, T>> {
+    ) -> Option<Frame<'_, T, S::Reply<'_>>> {
         let mut frame = [0; ARP_FRAME];
         let (head, rest) = frame.split_at_mut_checked(ethernet::HEADER_LEN)?;
         EthernetHeader {
             destination,
-            source: self.interface.hardware(),
+            source: self.station.hardware,
             ether_type: EtherType::ARP,
         }
         .write(&mut Writer::new(head))
         .ok()?;
         Arp {
             operation,
-            sender_hardware: self.interface.hardware(),
+            sender_hardware: self.station.hardware,
             sender_protocol: self.source(),
             target_hardware,
             target_protocol,
@@ -2565,7 +2702,7 @@ impl<
         place: PlaceNumber,
         serial: Serial,
         (peer, found): (Eui48, Option<Holds>),
-    ) -> Option<Frame<'_, T>> {
+    ) -> Option<Frame<'_, T, S::Reply<'_>>> {
         // No frame leaves from an address past its lease's end.
         let source = self.usable(now)?.address();
         let open = self.sockets.get(socket.slot())?;
@@ -2632,7 +2769,7 @@ impl<
         UdpHeaders::new(
             &EthernetHeader {
                 destination: next_hop,
-                source: self.interface.hardware(),
+                source: self.station.hardware,
                 ether_type: EtherType::IPV4,
             },
             &Ipv4Fields {
@@ -2688,6 +2825,7 @@ impl<
                 }
                 self.forget_unneeded();
             }
+            Work::Leasing { serial } => self.end_leasing(serial),
             Work::Echo { serial, .. } => self.end_echo(serial, pool),
         }
     }
@@ -2784,6 +2922,10 @@ impl<
                 self.identification = self.identification.wrapping_add(1);
                 self.dhcp_sent(now, serial);
             }
+            Work::Leasing { serial } => {
+                self.identification = self.identification.wrapping_add(1);
+                self.end_leasing(serial);
+            }
             Work::Echo { serial, .. } => {
                 self.identification = self.identification.wrapping_add(1);
                 self.end_echo(serial, pool);
@@ -2825,11 +2967,16 @@ impl<
     /// comes back for the next core. Results move to [`RetiredResults`], so a
     /// confirmed one never depends on having been read in time; a datagram
     /// still running ends [`Outcome::Retired`]. What applications hold stays
-    /// out ([`Pool::outstanding`]) and returns whenever they give it.
+    /// out ([`Pool::outstanding`]) and returns whenever they give it. The DHCP
+    /// server comes back with every lease it gave, for the next core.
     pub fn retire<const BLOCKS: usize>(
         self,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) -> (RetiredResults<B, SOCKETS, CREDITS, T>, CoreBrand<B>) {
+    ) -> (
+        RetiredResults<B, SOCKETS, CREDITS, T>,
+        CoreBrand<B>,
+        Option<S>,
+    ) {
         // Loans outlive a core: what is out stays owed, to this pool.
         pool.loans().reinstall();
         let Self {
@@ -2837,8 +2984,13 @@ impl<
             serial,
             brand,
             mut echoes,
+            address,
             ..
         } = self;
+        let server = match address {
+            Address::Serving(server) => Some(server),
+            Address::Given(_) | Address::Dhcp(_) => None,
+        };
         echoes.take_all(|owed| pool.give(owed.block));
         let mut received_dropped = 0_u32;
         let mut index = 0;
@@ -2900,6 +3052,7 @@ impl<
                 brand,
             },
             CoreBrand { brand, serial },
+            server,
         )
     }
 }
@@ -2914,6 +3067,9 @@ enum DemandAt {
     Requests(usize),
     /// The DHCP client's owed message.
     Dhcp,
+    /// The DHCP server's next reply owed after this serial (`None`: the
+    /// oldest).
+    Leasing(Option<Serial>),
     /// The next echo reply owed after this serial (`None`: the oldest).
     Echoes(Option<Serial>),
     /// The `offset`-th socket from the core's cursor, at running place `at`
@@ -2926,7 +3082,8 @@ enum DemandAt {
 }
 
 /// Every piece of work ready now, as [`Core::demands`] walks it: control
-/// first (ARP replies, requests, the DHCP message, echo replies), then
+/// first (ARP replies, requests, the DHCP client's message, the DHCP
+/// server's replies, echo replies), then
 /// datagrams from the socket whose turn it is.
 pub struct Demands<
     's,
@@ -2939,8 +3096,9 @@ pub struct Demands<
     const NEIGHBORS: usize,
     T,
     C: ?Sized,
+    S,
 > {
-    core: &'s Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
+    core: &'s Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S>,
     now: Instant,
     count: &'s C,
     at: DemandAt,
@@ -2958,7 +3116,8 @@ impl<
     const NEIGHBORS: usize,
     T,
     C: ?Sized,
-> Clone for Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C>
+    S,
+> Clone for Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S>
 {
     fn clone(&self) -> Self {
         Self {
@@ -2980,7 +3139,8 @@ impl<
     const NEIGHBORS: usize,
     T: Copy,
     C: Count + ?Sized,
-> Iterator for Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C>
+    S: Serves,
+> Iterator for Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S>
 {
     type Item = Demand<B>;
 
@@ -3027,7 +3187,7 @@ impl<
                     None => self.at = DemandAt::Dhcp,
                 },
                 DemandAt::Dhcp => {
-                    self.at = DemandAt::Echoes(None);
+                    self.at = DemandAt::Leasing(None);
                     let owed = core.address.client().and_then(|client| {
                         let serial = client.owed()?;
                         let peer = core.dhcp_peer(self.now, client)?;
@@ -3040,6 +3200,23 @@ impl<
                             peer,
                             Work::Dhcp { serial },
                         ));
+                    }
+                }
+                DemandAt::Leasing(after) => {
+                    match core
+                        .address
+                        .server()
+                        .and_then(|server| server.due_after(after))
+                    {
+                        Some(due) => {
+                            self.at = DemandAt::Leasing(Some(due.serial));
+                            return Some(control(
+                                HEADERS.saturating_add(due.length),
+                                due.peer,
+                                Work::Leasing { serial: due.serial },
+                            ));
+                        }
+                        None => self.at = DemandAt::Echoes(None),
                     }
                 }
                 DemandAt::Echoes(after) => match core.echoes.next_after(after) {

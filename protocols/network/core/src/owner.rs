@@ -8,6 +8,7 @@ use oer_protocols_network_port::{FramePort, FrameSource, Keep, Taken, Unpublishe
 use oer_protocols_network_wire::ip::Dscp;
 
 use crate::block::{Block, CoreBrand, Group, Pool};
+use crate::dhcp::server::{NoServer, Serves};
 use crate::diagnostics::{Count, counted};
 use crate::interface::Interface;
 use crate::loans::{Loan, NotLent};
@@ -29,12 +30,16 @@ pub struct Retired<
     const BLOCKS: usize,
     P,
     T = (),
+    S = NoServer,
 > {
     /// Its results, whenever their observers come.
     pub results: RetiredResults<B, SOCKETS, CREDITS, T>,
     pub pool: Pool<'m, B, SIZE, BLOCKS>,
     pub brand: CoreBrand<B>,
     pub port: P,
+    /// The interface's DHCP server with its leases, if it had one: the next
+    /// core of this interface goes on with it.
+    pub server: Option<S>,
 }
 
 /// A frame the port took: its ticket, and the declared work it ended, with
@@ -147,8 +152,9 @@ pub struct NetworkOwner<
     const BLOCKS: usize,
     P,
     T = (),
+    S = NoServer,
 > {
-    core: Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
+    core: Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S>,
     pool: Pool<'m, B, SIZE, BLOCKS>,
     port: P,
     /// The port contradicted itself or failed: nothing is published until it
@@ -176,11 +182,12 @@ impl<
     const BLOCKS: usize,
     P: FramePort,
     T: Copy,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, T>
+    S: Serves,
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, T, S>
 {
     pub fn new(
         brand: CoreBrand<B>,
-        interface: Interface,
+        interface: Interface<S>,
         pool: Pool<'m, B, SIZE, BLOCKS>,
         port: P,
     ) -> Self {
@@ -594,19 +601,20 @@ impl<
 
     /// End the core: results, pool, the next core's brand and the port all
     /// come back. See [`Core::retire`].
-    pub fn retire(self) -> Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T> {
+    pub fn retire(self) -> Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S> {
         let Self {
             core,
             mut pool,
             port,
             ..
         } = self;
-        let (results, brand) = core.retire(&mut pool);
+        let (results, brand, server) = core.retire(&mut pool);
         Retired {
             results,
             pool,
             brand,
             port,
+            server,
         }
     }
 

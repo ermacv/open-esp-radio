@@ -12,8 +12,8 @@ use oer_portable_memory::{WakingSpscQueue, WakingSpscReceiver};
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_network_core::{
     Broken, CommandId, CommandState, Count, Ends, Eviction, Group, GroupsFull, Intake,
-    LentDatagram, LoansRefused, NetEvent, NetworkOwner, OpenRefused, Outcome, Payload, Pool,
-    Retired, SocketId, Unsent,
+    LentDatagram, LoansRefused, NetEvent, NetworkOwner, NoServer, OpenRefused, Outcome, Payload,
+    Pool, Retired, Serves, SocketId, Unsent,
 };
 use oer_protocols_network_port::{FramePort, FrameSource};
 use oer_protocols_network_wire::ip::Dscp;
@@ -162,9 +162,10 @@ pub struct Ended<
     P,
     R = (),
     T = (),
+    S = NoServer,
 > {
     pub cause: EndCause,
-    pub retired: Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T>,
+    pub retired: Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S>,
     /// One per socket bound, for what a socket dropped later holds.
     pub sockets: [Option<LateSocket<'a, 'm, B, SIZE, DEPTH, LANE>>; SOCKETS],
     /// Those of earlier services, adopted here, whose sockets have not gone.
@@ -190,7 +191,8 @@ impl<
     P,
     R,
     T,
-> Ended<'a, 'm, B, SIZE, SOCKETS, CREDITS, BLOCKS, DEPTH, LANE, P, R, T>
+    S,
+> Ended<'a, 'm, B, SIZE, SOCKETS, CREDITS, BLOCKS, DEPTH, LANE, P, R, T, S>
 {
     /// With no service to come, close the way home for good: what it accepted
     /// comes to the pool, and a later `give` is refused.
@@ -348,8 +350,9 @@ pub struct Service<
     P: FramePort + FrameSource,
     L: Producers<B, CREDITS> = (),
     D = (),
+    S = NoServer,
 > {
-    owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, L::Tag>,
+    owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, L::Tag, S>,
     bound: [Option<Bound<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>>; SOCKETS],
     stop: WakingSpscReceiver<'a, (), 1>,
     /// Why [`Self::run`] ended; it serves no more once this is set.
@@ -383,7 +386,25 @@ impl<
     const DEPTH: usize,
     const LANE: usize,
     P: FramePort + FrameSource,
-> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, DEPTH, LANE, P>
+    S: Serves,
+>
+    Service<
+        'a,
+        'm,
+        B,
+        SIZE,
+        SOCKETS,
+        CREDITS,
+        RECEIVED,
+        NEIGHBORS,
+        BLOCKS,
+        DEPTH,
+        LANE,
+        P,
+        (),
+        (),
+        S,
+    >
 {
     /// Own `owner`, with no local producer. A service keeps its owners until
     /// [`Self::retire`] hands them on, so a cancelled [`Self::run`] loses
@@ -391,7 +412,7 @@ impl<
     /// port, pool and brand go, blocks in its lanes stay there unreachable and
     /// their memory is not reused, and waiting sockets and observers end.
     pub const fn new(
-        owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P>,
+        owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, (), S>,
         memory: MemoryPolicy,
         stop: WakingSpscReceiver<'a, (), 1>,
     ) -> Self {
@@ -413,6 +434,7 @@ impl<
     const LANE: usize,
     P: FramePort + FrameSource,
     Q: Produce,
+    S: Serves,
 >
     Service<
         'a,
@@ -428,6 +450,8 @@ impl<
         LANE,
         P,
         Producer<'a, B, Q, CREDITS>,
+        (),
+        S,
     >
 {
     /// As [`Self::new`], with `producer`, owned by value, which the service
@@ -436,7 +460,19 @@ impl<
     /// after every outcome its producer hears, or when it is dropped, with
     /// nothing called.
     pub const fn with_producer(
-        owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, Q::Tag>,
+        owner: NetworkOwner<
+            'm,
+            B,
+            SIZE,
+            SOCKETS,
+            CREDITS,
+            RECEIVED,
+            NEIGHBORS,
+            BLOCKS,
+            P,
+            Q::Tag,
+            S,
+        >,
         memory: MemoryPolicy,
         stop: WakingSpscReceiver<'a, (), 1>,
         producer: Q,
@@ -461,6 +497,7 @@ impl<
     P: FramePort + FrameSource,
     Q: Produce,
     D,
+    S: Serves,
 >
     Service<
         'a,
@@ -477,6 +514,7 @@ impl<
         P,
         Producer<'a, B, Q, CREDITS>,
         D,
+        S,
     >
 {
     /// Open the producer's socket on `port`, whose datagrams carry `dscp`. It
@@ -512,10 +550,40 @@ impl<
     const LANE: usize,
     P: FramePort + FrameSource,
     L: Producers<B, CREDITS>,
-> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, DEPTH, LANE, P, L>
+    S: Serves,
+>
+    Service<
+        'a,
+        'm,
+        B,
+        SIZE,
+        SOCKETS,
+        CREDITS,
+        RECEIVED,
+        NEIGHBORS,
+        BLOCKS,
+        DEPTH,
+        LANE,
+        P,
+        L,
+        (),
+        S,
+    >
 {
     const fn build(
-        owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, L::Tag>,
+        owner: NetworkOwner<
+            'm,
+            B,
+            SIZE,
+            SOCKETS,
+            CREDITS,
+            RECEIVED,
+            NEIGHBORS,
+            BLOCKS,
+            P,
+            L::Tag,
+            S,
+        >,
         memory: MemoryPolicy,
         stop: WakingSpscReceiver<'a, (), 1>,
         local: L,
@@ -543,8 +611,23 @@ impl<
     pub fn with_diagnostics<D: Diagnostics>(
         self,
         diagnostics: D,
-    ) -> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, DEPTH, LANE, P, L, D>
-    {
+    ) -> Service<
+        'a,
+        'm,
+        B,
+        SIZE,
+        SOCKETS,
+        CREDITS,
+        RECEIVED,
+        NEIGHBORS,
+        BLOCKS,
+        DEPTH,
+        LANE,
+        P,
+        L,
+        D,
+        S,
+    > {
         let Self {
             owner,
             bound,
@@ -591,7 +674,8 @@ impl<
     P: FramePort + FrameSource,
     L: Producers<B, CREDITS>,
     D: Diagnostics,
-> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, DEPTH, LANE, P, L, D>
+    S: Serves,
+> Service<'a, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, DEPTH, LANE, P, L, D, S>
 {
     /// Take blocks home through `returns`, for as long as this service holds
     /// the pool.
@@ -701,6 +785,7 @@ impl<
             BLOCKS,
             P,
             L::Tag,
+            S,
         >,
         bound: &mut [Option<Bound<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>>; SOCKETS],
         returns: Option<&ReturnEnd<'a, 'm, B, SIZE, BLOCKS>>,
@@ -1472,7 +1557,8 @@ impl<
     /// or was cancelled.
     pub fn retire(
         self,
-    ) -> Ended<'a, 'm, B, SIZE, SOCKETS, CREDITS, BLOCKS, DEPTH, LANE, P, L::Returned, L::Tag> {
+    ) -> Ended<'a, 'm, B, SIZE, SOCKETS, CREDITS, BLOCKS, DEPTH, LANE, P, L::Returned, L::Tag, S>
+    {
         let cause = self.ended.unwrap_or(EndCause::Stopped);
         let mut this = self;
         // The lease leaves with the core: the watch ends here, as it would
@@ -1551,10 +1637,23 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         const BLOCKS: usize,
         P: FramePort,
         T: Copy,
+        S: Serves,
     >(
         &mut self,
         inbound: Inbound<'a, 'm, B, SIZE, DEPTH, LANE>,
-        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, T>,
+        owner: &mut NetworkOwner<
+            'm,
+            B,
+            SIZE,
+            SOCKETS,
+            CREDITS,
+            RECEIVED,
+            NEIGHBORS,
+            BLOCKS,
+            P,
+            T,
+            S,
+        >,
     ) {
         let this = &*self;
         drain_requests(&this.end.requests, owner.pool(), |tag| {
@@ -1575,9 +1674,22 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         const BLOCKS: usize,
         P: FramePort,
         T: Copy,
+        S: Serves,
     >(
         &mut self,
-        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, T>,
+        owner: &mut NetworkOwner<
+            'm,
+            B,
+            SIZE,
+            SOCKETS,
+            CREDITS,
+            RECEIVED,
+            NEIGHBORS,
+            BLOCKS,
+            P,
+            T,
+            S,
+        >,
         count: &impl Count,
     ) -> bool {
         let mut moved = false;
@@ -1653,9 +1765,9 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
 
     /// The core retired: write what it decided into the places, say so, and
     /// hand on the lanes the service stops reading.
-    fn finish<const SOCKETS: usize, const BLOCKS: usize, P, T: Copy>(
+    fn finish<const SOCKETS: usize, const BLOCKS: usize, P, T: Copy, S>(
         self,
-        retired: &mut Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T>,
+        retired: &mut Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S>,
     ) -> LateSocket<'a, 'm, B, SIZE, DEPTH, LANE> {
         let Self {
             end,
