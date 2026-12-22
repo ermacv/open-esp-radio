@@ -1819,6 +1819,7 @@ dependencies = [
  "aes",
  "ccm",
  "cmac",
+ "oer-portable-bounded",
  "zeroize",
 ]
 

@@ -2974,13 +2974,12 @@ fn external_crate_allowed(path: &str, role: Role, dependency: &str) -> bool {
         // The RustCrypto cipher is a product dependency of the software AES
         // engine alone; a host tool may take it as its reference.
         "aes" => path == "portable/aes-software" || role == Role::Tool,
-        // The points of P-256 are the software curve engine's. The security
-        // core has the crate for its arithmetic modulo p and n. The ECC facts
-        // probe measures it beside the accelerator.
+        // P-256 is the software curve engine's alone. The security core's
+        // tests take it for a second computation, and the ECC facts probe
+        // measures it beside the accelerator.
         "p256" => {
             path == "portable/curve-software"
                 || path == "hil/probes/esp32s31-ecc-facts"
-                || path == "protocols/ieee80211/core/security/rsn"
                 || role == Role::Tool
         }
         _ => true,
@@ -3436,12 +3435,11 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
             "{path} -> aes"
         );
     }
-    // P-256: the software curve engine, the security core, the probe that
-    // measures it and host tools; a
-    // role, a driver and the operations' contract take none of it.
+    // P-256: the software curve engine, the probe that measures it and host
+    // tools; the security core, a role, a driver and the operations' contract
+    // take none of it.
     for path in [
         "portable/curve-software",
-        "protocols/ieee80211/core/security/rsn",
         "hil/probes/esp32s31-ecc-facts",
         "tools/lab/fixture-helpers",
     ] {
@@ -3451,6 +3449,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         );
     }
     for path in [
+        "protocols/ieee80211/core/security/rsn",
         "protocols/ieee80211/core/roles/ap",
         "protocols/ieee80211/core/roles/sta",
         "protocols/ieee80211/wire",
@@ -7738,11 +7737,6 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
 /// `oer-portable-wire` may. It misses an index
 /// of a slice of bytes named otherwise. The list only shrinks.
 const RAW_BYTES: &[(&str, usize, &str)] = &[
-    (
-        "protocols/ieee80211/core/security/rsn/src/crypto.rs",
-        4,
-        "a door in its home: the octet string of a number and back, RFC 8017 4.1 (I2OSP) and 4.2 (OS2IP) (tasks/403)",
-    ),
     (
         "protocols/ieee80211/core/security/rsn/src/sa_query.rs",
         1,
