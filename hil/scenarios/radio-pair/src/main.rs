@@ -131,8 +131,8 @@ const SMALL_RING: [Case; 3] = [
 ];
 
 /// The cases of the decided geometry, the receiver built with
-/// `buffers-1664`: the figures.
-const DECIDED: [Case; 9] = [
+/// `buffers-1664`: the figures and the streams.
+const DECIDED: [Case; 15] = [
     Case {
         name: "top-rate",
         run: figures::top_rate_figures,
@@ -170,7 +170,39 @@ const DECIDED: [Case; 9] = [
         name: "stream-copy",
         run: stream::copy,
     },
+    // HE's: the first asks whether a board receives the other's HE SU PPDUs.
+    Case {
+        name: "stream-he-singles",
+        run: stream::he_singles,
+    },
+    Case {
+        name: "stream-he",
+        run: stream::he_aggregated,
+    },
+    Case {
+        name: "stream-he-protected",
+        run: stream::he_protected,
+    },
+    Case {
+        name: "stream-he-fields",
+        run: stream::he_fields,
+    },
+    Case {
+        name: "stream-he-rts",
+        run: stream::he_rts,
+    },
+    Case {
+        name: "stream-he-time",
+        run: stream::he_time,
+    },
 ];
+
+/// The case of the sender built with `buffers-64`, beside a receiver of the
+/// decided geometry.
+const COUNT: [Case; 1] = [Case {
+    name: "stream-he-count",
+    run: stream::he_count,
+}];
 
 /// The case of both boards built for a channel of 40 MHz (`ht40`).
 const HT40: [Case; 1] = [Case {
@@ -326,12 +358,13 @@ const RESTORE: [Case; 1] = [Case {
     run: restore_fields::restore_fields,
 }];
 
-/// The scenario's cases by the receiver's build.
-const GROUPS: [oer_tools_hil_harness::Group; 5] = [
+/// The scenario's cases by the build they are for.
+const GROUPS: [oer_tools_hil_harness::Group; 6] = [
     oer_tools_hil_harness::Group::for_role(RECEIVER, &[], &CASES),
     oer_tools_hil_harness::Group::for_role(RECEIVER, &["small-ring"], &SMALL_RING),
     oer_tools_hil_harness::Group::for_role(RECEIVER, &["buffers-1664"], &DECIDED),
     oer_tools_hil_harness::Group::for_role(RECEIVER, &["buffers-1664", "ht40"], &HT40),
+    oer_tools_hil_harness::Group::for_role(SENDER, &["buffers-64"], &COUNT),
     oer_tools_hil_harness::Group::for_role(RECEIVER, &["restore-fields"], &RESTORE),
 ];
 

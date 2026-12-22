@@ -23,8 +23,8 @@ use oer_protocols_radio_port::ClockError;
 use crate::life::{PortBase, RadioPort};
 use crate::receive::ReceivePort;
 use crate::{
-    AmpduRate, GateOpen, Ieee80211Instant, InterfaceRole, MinimumSubframe, Protection, StationHe,
-    SupportedBlockAck, TbttEvent, TxTypes,
+    AggregateRate, GateOpen, Ieee80211Instant, InterfaceRole, MinimumSubframe, Protection,
+    SingleRate, StationHe, SupportedBlockAck, TbttEvent, TxStage, TxTypes,
 };
 
 /// The brand of one installation, invariant in `'id`.
@@ -275,10 +275,14 @@ pub use slots::{
     KeyNow, KeyPlace, LiveAgreement, LiveGroup, LiveKey, OpenGate, RuleIs, RuleNow, RuleOff,
     RulePlace, RuleSet, ShutGate, TransmitGate,
 };
+/// A single's publication: the one transmission's rate, protection and
+/// solicited response.
+pub type SinglePpdu<'id, K> = TxStage<SingleRate<'id, K>>;
+
 /// An aggregate's publication.
 pub struct AggregatePpdu<'id, K> {
     /// The aggregate's rate.
-    pub rate: AmpduRate<'id, K>,
+    pub rate: AggregateRate<'id, K>,
     /// The least octets from one subframe's start to the next's, the
     /// recipient's spacing at the aggregate's rate: the aggregate's length
     /// was counted with it, and the port sends the empty delimiters it asks
@@ -299,8 +303,6 @@ impl<K> Copy for AggregatePpdu<'_, K> {}
 
 /// A write of values: it carries no right.
 pub enum ValueCommand {
-    /// Set the BSS color.
-    SetBssColor(oer_protocols_ieee80211_wire::he::BssColor),
     /// Set the station's HE state.
     SetHe(StationHe),
 }

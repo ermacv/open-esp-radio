@@ -1043,5 +1043,8 @@ mod extensions;
 
 pub use extensions::{AmpduPhy, AmpduRate, MinimumSubframe};
 
+mod published;
+pub use published::{AggregateRate, HeSu, PpduRate, SinglePhy, SingleRate};
+
 #[cfg(test)]
 mod tests;

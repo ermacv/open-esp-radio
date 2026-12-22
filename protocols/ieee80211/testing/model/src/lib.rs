@@ -74,18 +74,19 @@ use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::data::Sealed;
 use oer_protocols_ieee80211_contracts_port::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementSlot,
-    Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, BlockAckReport, ByCategory, CHAIN_FRAMES,
-    ChainLength, Channel, ControlCommands, Delivery, EthernetAddresses, Facts, FrameSet,
-    GateClosed, GateOpen, GatePort, GroupSlot, HardwareIs, HardwareService, Ieee80211Capabilities,
-    Ieee80211Instant, IndeterminateCause, InstalledGroup, InstalledPairwise, InterfaceLayout,
-    InterfaceRole, Joins, Layout, LayoutRights, Lendable, LinkCommands, LowerMacCapabilities,
-    NoBuffer, OutsideTheUnit, PairwiseSlot, PortBase, PortKey, PortRate, PortSink, PortWake, Ppdu,
-    Protection, Publish, Published, QueueNow, RadioLayout, RadioPort, RateSupport, ReceiveOff,
-    ReceivePort, Receiving, Rest, Retired, RetuneFailure, RetunePoll, Retuning, Running, RxHead,
-    RxMeta, Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SingleResponse, Staged,
-    StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom,
-    StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, TxFacts,
-    TxOutcome, TxPort, TxStage, TxTypes, UnitsHome, ValueCommand, VifRole, Withdrawn,
+    Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, AmpduPhy, BlockAckReport, ByCategory,
+    CHAIN_FRAMES, ChainLength, Channel, ChannelWidth, ControlCommands, Delivery, EthernetAddresses,
+    Facts, FrameSet, GateClosed, GateOpen, GatePort, GroupSlot, HardwareIs, HardwareService, HeSu,
+    Ieee80211Capabilities, Ieee80211Instant, IndeterminateCause, InstalledGroup, InstalledPairwise,
+    InterfaceLayout, InterfaceRole, Joins, Layout, LayoutRights, Lendable, LinkCommands,
+    LowerMacCapabilities, NoBuffer, OutsideTheUnit, PairwiseSlot, PortBase, PortKey, PortPools,
+    PortSink, PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout, RadioPort,
+    RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel, Rest, Retired,
+    RetuneFailure, RetunePoll, Retuning, Running, RxHead, RxMeta, Sent, SentOf, Settlement, Signal,
+    SingleEnd, SingleOutcome, SinglePhy, SinglePpdu, SingleResponse, Staged, StagedPlaces,
+    StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll,
+    StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, TxFacts, TxOutcome, TxPort,
+    TxTypes, UnitsHome, ValueCommand, VifRole, Withdrawn,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
@@ -94,7 +95,8 @@ use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_protocols_radio_port::ClockError;
+use oer_protocols_radio_port::{ClockError, Mint, branded};
+use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 
 /// The longest MPDU the model carries.
 pub const MODEL_MAX_MPDU: usize = 2304;
@@ -205,7 +207,7 @@ pub type ModelRights<'id, L> = LayoutRights<'id, L>;
 
 /// A single's publication on the model: its retry plan at the model's
 /// rates.
-pub type ModelSingle<'id> = TxStage<PortRate<'id, ModelCaps>>;
+pub type ModelSingle<'id> = SinglePpdu<'id, ModelCaps>;
 /// An aggregate's publication on the model.
 pub type ModelAggregate<'id> = AggregatePpdu<'id, ModelCaps>;
 
@@ -250,6 +252,8 @@ pub struct Publication {
     pub single: Went,
     /// The rate it went at.
     pub rate: PhyRate,
+    /// The BSS color an HE PPDU carries; `None` for another format.
+    pub color: Option<BssColor>,
     /// The protection it went behind: an aggregate's, or each stage's of a
     /// single's plan.
     pub protection: Vec<Protection>,
@@ -331,8 +335,6 @@ pub enum Programmed {
     /// An interface's receive rule set with its address, changed (the same
     /// address) or ended (none).
     Receive(VifRole, Option<IndividualAddress>),
-    /// The BSS color set.
-    Color,
     /// The station's HE state set.
     He,
     /// The MAC's block reset of the stop's last resort.
@@ -355,7 +357,6 @@ impl Programmed {
             | Self::Walker(_)
             | Self::MacRuntime(_)
             | Self::Gate(_)
-            | Self::Color
             | Self::He
             | Self::BlockReset
             | Self::OwnerTaking => None,
@@ -484,8 +485,6 @@ pub struct HardwareState {
 /// back.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Values {
-    /// The BSS color.
-    pub color: Option<BssColor>,
     /// The station's HE state.
     pub he: Option<StationHe>,
 }
@@ -682,6 +681,23 @@ pub struct ModelPort<'id, L: Layout, const PLACES: usize = MODEL_PLACES, R = ()>
     record: Vec<Programmed>,
     counts: Counts,
     layout: core::marker::PhantomData<fn() -> L>,
+}
+
+/// Run `body` over the port of a fresh installation, which is not started:
+/// what the port answers of its capabilities, the rates of a publication
+/// among it, for a test or a comparison of what a chip does with one.
+/// It waits for nothing. `None` when the regulatory table does not permit
+/// channel 1 at 40 MHz.
+pub async fn with_port<R>(
+    body: impl for<'id> FnOnce(&ModelPort<'id, StationModel, MODEL_PLACES, ()>) -> R,
+) -> Option<R> {
+    let domain = RegulatoryDomain::of(Country::new(*b"DE").ok()?)?;
+    let channel = RegulatedChannel::from(Channel::ghz2_4(1, ChannelWidth::Mhz40Above).ok()?);
+    let channel = SupportedChannel::new(domain.permit(channel).ok()?)?;
+    let answered = branded(async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
+        body(&ModelPort::new(mint.into_pools().key, channel))
+    });
+    Some(answered.await)
 }
 
 impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
@@ -1076,7 +1092,7 @@ fn going(ppdu: &Ppdu<ModelSingle<'_>, ModelAggregate<'_>>) -> (Went, PhyRate, Ve
         Ppdu::Single(stage) => (Went::Single, stage.rate.get(), std::vec![stage.protection]),
         Ppdu::Aggregate(aggregate) => (
             Went::Aggregate,
-            aggregate.rate.rate().get(),
+            aggregate.rate.get(),
             std::vec![aggregate.protection],
         ),
     }
@@ -1453,6 +1469,16 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
                 .fold(ChainLength::constant::<1>(), |count, _| count.increment()),
         };
         let (single, rate, protection) = going(&ppdu);
+        let color = match ppdu {
+            Ppdu::Single(stage) => match stage.rate.phy() {
+                SinglePhy::He(HeSu { color, .. }) => Some(color),
+                SinglePhy::Legacy(_) | SinglePhy::Ht(_) => None,
+            },
+            Ppdu::Aggregate(aggregate) => match aggregate.rate.phy() {
+                AmpduPhy::He(HeSu { color, .. }) => Some(color),
+                AmpduPhy::Ht(_) => None,
+            },
+        };
         // The contention and the lifetime are asked once, as the chain
         // starts; the lifetime of the frames that went.
         let contention = publication.contention();
@@ -1466,6 +1492,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
         self.published.push(Publication {
             single,
             rate,
+            color,
             protection,
             aifsn: contention.aifsn.get(),
             backoff: contention.backoff.get(),
@@ -1707,10 +1734,6 @@ impl<'id, L: Served, const PLACES: usize, R> ControlCommands<'id> for ModelPort<
     fn set_values(&mut self, values: ValueCommand) {
         self.call();
         let programmed = match values {
-            ValueCommand::SetBssColor(color) => {
-                self.values.color = Some(color);
-                Programmed::Color
-            }
             ValueCommand::SetHe(he) => {
                 self.values.he = Some(he);
                 Programmed::He

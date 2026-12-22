@@ -140,6 +140,7 @@ access = "owned"
 
 [[layout.bytes.fields]]
 name = "BB_FORMAT"
+values = [{ name = "DSSS_CCK", value = 0 }, { name = "OFDM", value = 1 }, { name = "HT", value = 2 }, { name = "VHT", value = 3 }, { name = "HE_SU", value = 4 }, { name = "HE_MU", value = 5 }, { name = "HE_ER_SU", value = 6 }, { name = "HE_TB", value = 7 }, { name = "VHT_MU", value = 11 }]
 bits = "7:4"
 writer = "hardware"
 description = "The PPDU format (11b, 11g, HT, VHT, HE SU, HE MU, HE ER SU, HE TB, VHT MU)."

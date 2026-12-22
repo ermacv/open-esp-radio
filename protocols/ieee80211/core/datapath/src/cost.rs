@@ -13,8 +13,8 @@
 
 use oer_portable_time::Duration;
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateEnd, AggregateOutcome, Air, PhyRate, PortRate, Protection, SingleEnd, SingleOutcome,
-    TxEstimate, TxOutcome, TxResponse, TxStage,
+    AggregateEnd, AggregateOutcome, Air, PhyRate, Protection, SingleEnd, SingleOutcome, SinglePpdu,
+    TxEstimate, TxOutcome, TxResponse,
 };
 use oer_protocols_ieee80211_wire::{extensions::wmm::TxopLimit, phy::LegacyRate};
 
@@ -152,7 +152,7 @@ const fn estimate(micros: Option<u32>) -> TxEstimate {
 /// its outcome: its transmissions at the stage's rate, each with the
 /// response the stage solicits.
 pub fn single_cost<K, A, D>(
-    stage: &TxStage<PortRate<'_, K>>,
+    stage: &SinglePpdu<'_, K>,
     psdu_octets: u32,
     outcome: &SingleOutcome<A, D>,
 ) -> TxEstimate {

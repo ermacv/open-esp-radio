@@ -432,9 +432,6 @@ fn data_run<'id, H, const G: usize, const A: usize>(
     let agreements = home(agreements, "every agreement's slot is back");
     // The values the run writes are its own: the stop takes them back to
     // what they were before the start.
-    harness.port().set_values(ValueCommand::SetBssColor(
-        oer_protocols_ieee80211_wire::he::BssColor::new(5).expect("a BSS color"),
-    ));
     harness
         .port()
         .set_values(ValueCommand::SetHe(StationHe::Off));

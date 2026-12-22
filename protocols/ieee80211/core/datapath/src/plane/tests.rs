@@ -27,6 +27,7 @@ use oer_protocols_ieee80211_testing_model::{
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpHeader, CcmpKeyId};
 use oer_protocols_ieee80211_wire::data::{IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN};
+use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
     frame::{FrameControlFields, sequence_control},
@@ -90,6 +91,7 @@ fn link(protection: LinkProtection) -> DataLink<ModelCaps> {
         }),
         windows: [None; 8],
         protection: Default::default(),
+        color: BssColor::ZERO,
     }
 }
 
@@ -1940,6 +1942,50 @@ fn he_publication(link: DataLink<ModelCaps>, rate: PhyRate, frames: u8) -> Vec<P
         }
         protections
     })
+}
+
+/// Every HE PPDU of a link, a single, its retry and an aggregate, names the
+/// link's color; a PPDU of another format names none.
+#[test]
+fn an_he_ppdu_names_its_links_color() {
+    let color = BssColor::new(42).unwrap();
+    for (rate, named) in [(he(), Some(color)), (ht(), None)] {
+        for frames in [1, 3] {
+            installed(|model| {
+                let link = DataLink {
+                    color,
+                    ..he_link(None)
+                };
+                let mut world = World::at(model, link, rate);
+                if frames > 1 {
+                    world.agree(BE, 64);
+                }
+                let single = world.port.rate(rate).unwrap();
+                world.plan = Some(
+                    once(single)
+                        .then(RetryStage {
+                            rate: single,
+                            transmissions: NonZeroU8::MIN,
+                            protection: Protection::None,
+                        })
+                        .ok()
+                        .unwrap(),
+                );
+                for tag in 0..frames {
+                    world.taken(tag, BE);
+                }
+                world.publish();
+                if frames == 1 {
+                    world.answer(Air::NoAck);
+                    world.settle();
+                    world.publish();
+                }
+                let colors: Vec<_> = world.port.published().iter().map(|one| one.color).collect();
+                assert_eq!(colors.len(), if frames == 1 { 2 } else { 1 });
+                assert!(colors.iter().all(|color| *color == named));
+            });
+        }
+    }
 }
 
 #[test]

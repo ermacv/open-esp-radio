@@ -974,8 +974,13 @@ async fn window(
                     match seen {
                         Seen::Foreign => name(&mut counts, frame, len, service::UnitKind::Single),
                         Seen::Group => {}
-                        Seen::Sender { .. } | Seen::Pattern { .. } | Seen::Stream { .. } => {
+                        Seen::Sender { .. } | Seen::Pattern { .. } => {
                             rate(&mut counts, &arena.floor(&buffer).copy::<FLOOR>());
+                        }
+                        Seen::Stream { .. } => {
+                            let header = arena.floor(&buffer).copy::<FLOOR>();
+                            rate(&mut counts, &header);
+                            came(&mut counts.stream, &header);
                         }
                     }
                     tally(seen, &mut counts);
@@ -1052,6 +1057,35 @@ fn rate(counts: &mut Counts, header: &[u8; FLOOR]) {
         _ => &mut counts.rates.other,
     };
     *at = at.saturating_add(1);
+}
+
+/// How a `stream` frame came, by its receive header: kept of the first, and
+/// of a later one counted where its format or its HE-SIG-A1 is another. An
+/// HT PPDU's HT-SIG holds its length, which is each PPDU's own.
+fn came(units: &mut service::StreamUnits, header: &[u8; FLOOR]) {
+    use oer_chips_esp32s31_hal::layouts::{WifiRxControlPrefix, WifiRxControlPrefixBbFormat};
+    let Some(prefix) = header.first_chunk::<{ WifiRxControlPrefix::SIZE }>() else {
+        return;
+    };
+    let prefix = WifiRxControlPrefix::new(prefix);
+    let air = service::UnitAir {
+        format: match prefix.bb_format().bb_format() {
+            WifiRxControlPrefixBbFormat::BB_FORMAT_DSSS_CCK => service::UnitFormat::DsssCck,
+            WifiRxControlPrefixBbFormat::BB_FORMAT_OFDM => service::UnitFormat::Ofdm,
+            WifiRxControlPrefixBbFormat::BB_FORMAT_HT => service::UnitFormat::Ht,
+            WifiRxControlPrefixBbFormat::BB_FORMAT_HE_SU => service::UnitFormat::HeSu,
+            other => service::UnitFormat::Other(other),
+        },
+        sig_a1: prefix.he_siga1().value(),
+        sig_a2: prefix.he_siga2().value(),
+    };
+    let Some(first) = units.air else {
+        units.air = Some(air);
+        return;
+    };
+    let same = first.format == air.format
+        && (first.format != service::UnitFormat::HeSu || first.sig_a1 == air.sig_a1);
+    units.otherwise = units.otherwise.saturating_add(u32::from(!same));
 }
 
 /// The radio task's next entry, or `end` on its timer, whichever is first:

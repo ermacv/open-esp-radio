@@ -651,7 +651,7 @@ mod amsdu;
 #[cfg(feature = "ccmp")]
 mod ccmp;
 mod installed;
-mod program;
+mod rates;
 mod stream;
 mod transmit;
 

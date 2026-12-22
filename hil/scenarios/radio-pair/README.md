@@ -53,26 +53,38 @@ The cases of the receiver built with `buffers-1664` that send the sender's
 frames through the product's data plane, the transmit book and the port's
 device. Each row opens the receiver's agreement (an aggregating row's), then
 its window, then the stream; the agreement's window is 64 frames, the
-sender's port aggregates at most eight.
+sender's port aggregates at most eight, 64 where it is built with
+`buffers-64`.
 
 | Case | Rows | Longest aggregate |
 |---|---|---|
 | `stream-loads` | 64 frames of 100 octets, one withdrawn before it goes and one told as lost: singles at 6 Mb/s; aggregates at MCS 0 | none; 8 |
 | `stream-short` | 160 MSDUs of one octet at 20 MHz: MCS 7 short guard for a recipient without a minimum spacing; MCS 0 long guard and MCS 7 short guard for one of 16 µs | 8 |
-| `stream-txop` | 64 full frames at MCS 3: best effort; video, whose TXOP of 3 008 µs holds six of them | 8; 6 |
+| `stream-txop` | 64 full frames at MCS 3: best effort; video, whose TXOP of 3 008 µs holds six of them; voice, whose 1 504 µs hold two | 8; 6; 2 |
 | `stream-wrap` | 160 frames of 100 octets from sequence number 4 000 | 8 |
 | `stream-copy` | 200 full frames at MCS 7, open and under CCMP-128; the cycles of the plane's intake and publication are records | 8 |
 | `stream-short-ht40` | `stream-short` at 40 MHz, MCS 7: short guard without a minimum, long and short guard for 16 µs. Both boards are built for it: `--features receiver=buffers-1664 --features receiver=ht40 --features sender=ht40` | 8 |
+| `stream-he-singles` | HE SU at MCS 0 and at MCS 9, 64 S-MPDUs of 100 octets each: whether a board receives the other's HE PPDUs, with no association between them | none |
+| `stream-he` | HE aggregates at MCS 0 and 9 of MSDUs of one octet, without a minimum spacing and for 16 µs; of 1 500 octets, at MCS 0 (three fill the PPDU's 5.484 ms) and at MCS 9 for 16 µs | 8; 3 at MCS 0 of the full ones |
+| `stream-he-protected` | HE under CCMP-128: singles, aggregates of one octet and of 1 500 | none; 8; 8 |
+| `stream-he-fields` | HE aggregates at MCS 4: 2x HE-LTF at 0.8 and 1.6 µs and 4x at 3.2 µs, the BSS colour 37. 1x HE-LTF and LDPC are not among them: the receiver is the same chip, which took no frame of either, and its vendor announces the reception of neither | 8 |
+| `stream-he-rts` | singles and aggregates at MCS 3 in a BSS whose TXOP Duration RTS Threshold protects every HE PPDU | none; 8 |
+| `stream-he-time` | at MCS 0 frames of 664 octets, an HE PPDU of 5 342 µs; full frames at MCS 3 in video, whose TXOP holds seven, and in voice, whose TXOP holds three | 8; 7; 3 |
+| `stream-he-count` | 640 MSDUs of one octet at HE MCS 0, 64 an aggregate. The sender is built for it: `--features receiver=buffers-1664 --features sender=buffers-64` | 64 |
 
 A row passes when every MSDU laid ended in one way (acknowledged, lost,
 withdrawn), nine tenths of them acknowledged; no chain ended but by an
 answer or its timeout; no anomaly on either side; the longest aggregate is
-the row's; the receiver gave every acknowledged open frame with its octets,
+the row's, and a BlockAck names as many frames; the receiver gave every
+acknowledged open frame with its octets,
 and no protected one (it holds no key: its MAC acknowledges such a frame and
 gives nothing); and each BlockAck's window starts where a full-state
 recipient's does (IEEE Std 802.11-2020, 10.25.6.3): at the agreement's start,
 then 63 behind the newest frame received, through 4 095 to zero. The
-receiver's own entry stands at the last BlockAck's start.
+receiver's own entry stands at the last BlockAck's start. The open frames of
+an HE row all came in HE SU PPDUs whose HE-SIG-A1, as the receiver's MAC
+captured it, names the row's MCS, guard interval, HE-LTF and colour; and
+where the BSS asks an RTS, the receiver's MAC counted at least one a chain.
 
 The case of the receiver built with `restore-fields`
 (`cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b

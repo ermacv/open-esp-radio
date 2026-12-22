@@ -72,6 +72,8 @@ pub const PAIR: Pair<Case> = Pair {
     start: Start::RomInLibrary,
     arguments: |_| Vec::new(),
     structures: None,
+    pointers: &[],
+    answers: super::Answers::Left,
     cases: &CASES,
     models,
     run_ours,

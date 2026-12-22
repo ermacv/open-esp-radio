@@ -456,6 +456,7 @@ pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<Mode
             }),
             windows: [None; 8],
             protection: Default::default(),
+            color: oer_protocols_ieee80211_wire::he::BssColor::ZERO,
         },
         // Protected: the model counts a key written while its chain is on
         // the air.

@@ -14,6 +14,7 @@ oer-protocols-ieee80211-contracts-port = { path = "../../contracts/port" }
 oer-protocols-ieee80211-contracts-security = { path = "../../contracts/security" }
 oer-protocols-ieee80211-wire = { path = "../../wire" }
 oer-protocols-radio-port = { path = "../../../radio/port" }
+oer-protocols-radio-regulatory = { path = "../../../radio/regulatory" }
 oer-portable-time = { path = "../../../../portable/time" }
 
 [dev-dependencies]

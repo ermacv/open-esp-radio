@@ -228,9 +228,11 @@ pub enum Refusal {
     NoSuchPage,
     /// A frame's length outside [`SINGLE_LENGTHS`].
     LengthOutOfRange,
-    /// A rate the sender's port does not send: an HT MCS past 7, or 40 MHz
-    /// on a channel of 20.
+    /// A rate the sender's port does not send: an HT MCS past 7, 40 MHz on
+    /// a channel of 20, or an HE MCS past 9.
     NoSuchRate,
+    /// A BSS colour past 63.
+    NoSuchColor,
     /// A Block Ack window outside 1 to 64 frames, or a sequence number past
     /// 4 095.
     NoSuchWindow,
@@ -731,6 +733,7 @@ pub struct MacCounters {
     pub fifo_overflow: u16,
     pub last_unmatched_error: u16,
     pub ack_interrupt: u16,
+    pub rts_interrupt: u16,
 }
 
 /// The baseband's and the normal receive's decoder errors
@@ -1103,6 +1106,7 @@ pub struct Stream {
     pub category: Category,
     pub cipher: StreamCipher,
     pub ppdu: StreamPpdu,
+    pub bss: StreamBss,
     pub disturb: Disturb,
 }
 
@@ -1117,6 +1121,8 @@ pub enum Category {
     BestEffort,
     /// Video, TID 5: the standard's TXOP limit of 3 008 us.
     Video,
+    /// Voice, TID 6: the standard's TXOP limit of 1 504 us.
+    Voice,
 }
 
 impl Category {
@@ -1125,6 +1131,7 @@ impl Category {
         match self {
             Self::BestEffort => 0,
             Self::Video => 5,
+            Self::Voice => 6,
         }
     }
 }
@@ -1142,14 +1149,49 @@ pub enum StreamCipher {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum StreamPpdu {
     /// Each alone: the TID has no agreement.
-    Singles { rate: Rate },
-    /// In HT A-MPDUs under a Block Ack agreement of `window` frames, for a
-    /// recipient that asks `spacing` between two MPDUs' starts.
+    Singles { rate: SingleAir },
+    /// In A-MPDUs under a Block Ack agreement of `window` frames, for a
+    /// recipient that asks `spacing` between two MPDUs' starts. A frame
+    /// with none to join it goes alone: at 24 Mb/s in a stream of HT
+    /// aggregates, at the stream's own rate in one of HE's.
     Aggregates {
         window: u8,
         spacing: Spacing,
-        rate: HtAir,
+        rate: AmpduAir,
     },
+}
+
+/// The rate of a [`Stream`]'s singles.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum SingleAir {
+    Legacy(Rate),
+    /// Each an S-MPDU of an HE SU PPDU.
+    He(HeAir),
+}
+
+/// The rate of a [`Stream`]'s A-MPDUs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum AmpduAir {
+    Ht(HtAir),
+    He(HeAir),
+}
+
+/// What a [`Stream`]'s BSS asks of its HE PPDUs, as an access point's HE
+/// Operation element says it. An HT stream's BSS asks nothing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct StreamBss {
+    /// The BSS colour its HE PPDUs carry, 0 to 63: zero for none.
+    pub color: u8,
+    pub threshold: RtsThreshold,
+}
+
+/// The BSS's TXOP Duration RTS Threshold.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum RtsThreshold {
+    /// None: no exchange goes ahead of a PPDU.
+    Off,
+    /// The shortest: an RTS and its CTS go ahead of every HE PPDU.
+    Every,
 }
 
 /// The recipient's Minimum MPDU Start Spacing (IEEE 802.11-2020,
@@ -1167,6 +1209,22 @@ pub struct HtAir {
     pub mcs: u8,
     pub guard: Guard,
     pub width: Width,
+}
+
+/// An HE SU rate of one spatial stream at 20 MHz, BCC coded, without DCM.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct HeAir {
+    /// 0 to 9.
+    pub mcs: u8,
+    pub guard: HeGuard,
+}
+
+/// An HE SU PPDU's guard interval with its HE-LTF: those the chip receives.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum HeGuard {
+    Ltf2xNs800,
+    Ltf2xNs1600,
+    Ltf4xNs3200,
 }
 
 /// An HT guard interval.
@@ -1375,6 +1433,32 @@ pub struct StreamUnits {
     pub mismatched: u32,
     /// Protected frames, unread.
     pub protected: u32,
+    /// How the first of them all came.
+    pub air: Option<UnitAir>,
+    /// Those that came otherwise: in another format, or in an HE SU PPDU
+    /// with another HE-SIG-A1.
+    pub otherwise: u32,
+}
+
+/// How a frame came, by its receive header (`WIFI_RX_CONTROL_PREFIX`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct UnitAir {
+    pub format: UnitFormat,
+    /// HE-SIG-A1 of an HE PPDU, HT-SIG of an HT one, as the MAC captured it.
+    pub sig_a1: u32,
+    /// HE-SIG-A2 of an HE PPDU, as the MAC captured it.
+    pub sig_a2: u16,
+}
+
+/// A PPDU's format, as the baseband names it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum UnitFormat {
+    DsssCck,
+    Ofdm,
+    Ht,
+    HeSu,
+    /// Another's code: no sender of the pair sends one.
+    Other(u8),
 }
 
 /// One case's ends by the frame before it: acknowledged, ACK timeouts,

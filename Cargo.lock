@@ -1789,6 +1789,7 @@ dependencies = [
  "oer-portable-settle",
  "oer-portable-time",
  "oer-protocols-ieee80211-contracts-port",
+ "oer-protocols-ieee80211-testing-model",
  "oer-protocols-ieee80211-wire",
  "oer-tools-test-journal",
 ]
@@ -2367,6 +2368,7 @@ name = "oer-hil-scenarios-radio-pair"
 version = "0.1.0"
 dependencies = [
  "oer-hil-services-radio-pair",
+ "oer-portable-wire",
  "oer-protocols-hil-protocol",
  "oer-tools-hil-harness",
  "serde",
@@ -3946,6 +3948,7 @@ dependencies = [
  "oer-portable-time",
  "oer-protocols-ieee80211-contracts-port",
  "oer-protocols-ieee80211-wire",
+ "oer-protocols-radio-port",
  "oer-tools-analysis-journal-run",
  "oer-tools-analysis-riscv-execute",
  "oer-tools-analysis-riscv-program",

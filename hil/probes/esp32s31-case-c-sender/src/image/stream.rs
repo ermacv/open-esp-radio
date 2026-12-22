@@ -4,7 +4,7 @@
 //! aggregates, bounds and retries as in the product; the probe gives it a
 //! link, one TID's agreement and the rate the host asks, and counts.
 use super::installed::{Layout, ampdu};
-use super::program::{Caps, air};
+use super::rates::{Caps, ampdu_air, single_air};
 use super::transmit::{
     Addresses, AggregatePlan, BUFFERS, BYTES, FRAME, MOST_SUBFRAMES, ProbePort, Record, Sender,
     SinglePlan, edca, install_key, remove_key, tx_phase,
@@ -21,9 +21,9 @@ use oer_portable_settle::SettleCounter;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_port::{
     AggregateEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport, GateOpen,
-    Ieee80211Capabilities, InterfaceRole, NoBuffer, PhyRate, PortBase, PortRate, Protection,
-    Publish, Published, QueueNow, RadioPort, RetryPlan, RetryStage, Sent, SentOf, Settlement,
-    SingleEnd, Station, SupportedEdca, TxOutcome, TxPort, TxTypes, Withdrawn,
+    Ieee80211Capabilities, InterfaceRole, NoBuffer, PortBase, PortRate, Protection, Publish,
+    Published, QueueNow, RadioPort, RetryPlan, RetryStage, Sent, SentOf, Settlement, SingleEnd,
+    Station, SupportedEdca, TxOutcome, TxPort, TxTypes, Withdrawn,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
@@ -33,21 +33,21 @@ use oer_protocols_ieee80211_core_datapath::plane::{
     Publishing, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::record::NextWindow;
+use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::data::PeerQos;
+use oer_protocols_ieee80211_wire::he::{BssColor, HeTxopDurationRtsThreshold};
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
-use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtMcs, HtRate, PpduBandwidth};
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station::StaDataHeaderTemplate;
-use service::{Disturb, StreamCipher, StreamEnded, StreamPpdu, Streamed};
+use service::{AmpduAir, Disturb, SingleAir, StreamCipher, StreamEnded, StreamPpdu, Streamed};
 
 /// The time a stream's MSDU has to leave, in TU: longer than its longest
-/// aggregate (eight full frames at 6.5 Mb/s, about 15 ms) sent as often as
-/// the plane retries.
+/// aggregate (a PPDU's 5.5 ms) sent as often as the plane retries.
 const LIFETIME_TU: u16 = 200;
 /// How long a chain's settlement is awaited: its lifetime and as much again
 /// for its end to be read.
@@ -90,10 +90,7 @@ struct Seen<'s> {
 
 /// What the plane is told of an end `sent`, and the end counted: the one
 /// answer to disturb loses its oldest acknowledged frame.
-fn seen<'id>(
-    seen: &mut Seen<'_>,
-    sent: TxSent<SinglePlan<'id>, AggregatePlan<'id>>,
-) -> TxSent<SinglePlan<'id>, AggregatePlan<'id>> {
+fn seen<'id>(seen: &mut Seen<'_>, sent: TxSent<'id, Caps>) -> TxSent<'id, Caps> {
     let Seen {
         tally,
         disturb,
@@ -278,21 +275,6 @@ impl EventSink<DataEvent> for Told {
     }
 }
 
-/// The HT rate of the service's.
-fn ht(rate: service::HtAir) -> Option<HtRate> {
-    HtRate::new(
-        HtMcs::new(rate.mcs)?,
-        match rate.width {
-            service::Width::Mhz20 => PpduBandwidth::Mhz20,
-            service::Width::Mhz40 => PpduBandwidth::Mhz40,
-        },
-        match rate.guard {
-            service::Guard::Long => HtGuardInterval::Normal,
-            service::Guard::Short => HtGuardInterval::Short,
-        },
-    )
-}
-
 /// The stream's link from `to`'s transmitter to its BSSID; its TID and
 /// that TID's window.
 struct Linked {
@@ -308,6 +290,7 @@ fn linked(to: &Addresses, request: &service::Stream) -> Result<Linked, service::
     if !service::STREAM_LENGTHS.contains(&request.length) {
         return Err(service::Refusal::LengthOutOfRange);
     }
+    let color = BssColor::new(request.bss.color).ok_or(service::Refusal::NoSuchColor)?;
     let start = SequenceNumber::new(request.start).ok_or(service::Refusal::NoSuchWindow)?;
     let (window, spacing) = match request.ppdu {
         StreamPpdu::Singles { .. } => (None, MinimumMpduStartSpacing::NoRestriction),
@@ -354,7 +337,16 @@ fn linked(to: &Addresses, request: &service::Stream) -> Result<Linked, service::
                     max_length: 65_535,
                 }),
                 windows: [None; 8],
-                protection: Default::default(),
+                protection: BssProtection {
+                    he_txop_rts_threshold: match request.bss.threshold {
+                        service::RtsThreshold::Off => None,
+                        // One unit: the plane estimates no duration, and
+                        // any threshold protects every HE PPDU.
+                        service::RtsThreshold::Every => HeTxopDurationRtsThreshold::new(1),
+                    },
+                    ..BssProtection::UNPROTECTED
+                },
+                color,
             },
             tid,
             start,
@@ -423,20 +415,26 @@ impl<'id> Sender<'_, 'id> {
         request: &service::Stream,
     ) -> Result<(Linked, Rates<'id>), service::Refusal> {
         let link = linked(to, request)?;
-        // A single goes at the legacy rate, an aggregate's lone frame too.
+        // A frame of an aggregating stream with none to join it goes alone.
         let (single, aggregate) = match request.ppdu {
             StreamPpdu::Singles { rate } => (rate, None),
-            StreamPpdu::Aggregates { rate, .. } => (service::Rate::Ofdm24M, Some(rate)),
+            StreamPpdu::Aggregates { rate, .. } => (
+                match rate {
+                    AmpduAir::Ht(_) => SingleAir::Legacy(service::Rate::Ofdm24M),
+                    AmpduAir::He(rate) => SingleAir::He(rate),
+                },
+                Some(rate),
+            ),
         };
         let port = &self.radio;
-        let single = port
-            .rate(PhyRate::Legacy(air(single)))
+        let single = single_air(single)
+            .and_then(|rate| port.rate(rate))
             .ok_or(service::Refusal::NoSuchRate)?;
         let aggregate = match aggregate {
             None => None,
             Some(rate) => Some(
-                ht(rate)
-                    .and_then(|rate| port.rate(PhyRate::Ht(rate)))
+                ampdu_air(rate)
+                    .and_then(|rate| port.rate(rate))
                     .and_then(|rate| port.ampdu_rate(rate))
                     .ok_or(service::Refusal::NoSuchRate)?,
             ),

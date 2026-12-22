@@ -17,8 +17,8 @@ use oer_portable_events::{EventSink, report};
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
     AggregateEnd, AggregateOutcome, AggregatePpdu, DataPlanePort, Delivery, FrameSet,
-    Ieee80211Capabilities, PhyRate, PortBase, PortRate, Sent, SentOf, Settlement, SingleEnd,
-    SingleOutcome, SupportedEdca, TxEstimate, TxOutcome, TxPort, TxStage, Withdrawn,
+    Ieee80211Capabilities, PhyRate, PortBase, Sent, SentOf, Settlement, SingleEnd, SingleOutcome,
+    SinglePpdu, SupportedEdca, TxEstimate, TxOutcome, TxPort, Withdrawn,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::acknowledges;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
@@ -31,7 +31,7 @@ use crate::cost::{aggregate_cost, single_cost};
 
 /// The plan of a single MPDU the engine publishes: the one transmission's
 /// stage, which its retry plan gives by the frame's attempts.
-pub type SinglePlan<'id, K> = TxStage<PortRate<'id, K>>;
+pub type SinglePlan<'id, K> = SinglePpdu<'id, K>;
 
 /// The plan of an A-MPDU the engine publishes.
 pub type AggregatePlan<'id, K> = AggregatePpdu<'id, K>;

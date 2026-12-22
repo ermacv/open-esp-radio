@@ -6,6 +6,7 @@ use core::num::NonZeroU16;
 use oer_protocols_ieee80211_contracts_port::{
     IndeterminateCause, Protection, RadioPort, SingleResponse, TxResponse, TxStage,
 };
+use oer_protocols_ieee80211_wire::he::BssColor;
 
 /// TXTIME by hand, IEEE Std 802.11-2020 15.4.3 and 17.4.3: DSSS long
 /// preamble 192 us and 8 us an octet at 1 Mb/s; 6 Mb/s OFDM 20 us preamble,
@@ -57,7 +58,7 @@ fn a_publication_costs_its_own_ppdu_and_response_only() {
     installed(|model| {
         let rate = model.port.rate(legacy(LegacyRate::Ofdm24M)).unwrap();
         let plan = TxStage {
-            rate,
+            rate: rate.in_bss(BssColor::ZERO),
             protection: Protection::None,
             response: TxResponse::Ack,
         };
@@ -83,7 +84,7 @@ fn a_publication_the_model_cannot_time_is_unknown() {
         // microseconds.
         let slow = model.port.rate(legacy(LegacyRate::Dsss1M)).unwrap();
         let plan = TxStage {
-            rate: slow,
+            rate: slow.in_bss(BssColor::ZERO),
             protection: Protection::None,
             response: TxResponse::Ack,
         };
@@ -103,7 +104,7 @@ fn a_publication_that_never_reached_the_air_adds_no_cost_and_keeps_the_earlier()
     installed(|model| {
         let rate = model.port.rate(legacy(LegacyRate::Ofdm24M)).unwrap();
         let plan = TxStage {
-            rate,
+            rate: rate.in_bss(BssColor::ZERO),
             protection: Protection::None,
             response: TxResponse::Ack,
         };
@@ -182,7 +183,7 @@ fn an_aborted_publication_makes_its_attempt_s_cost_unknown() {
     installed(|model| {
         let rate = model.port.rate(legacy(LegacyRate::Ofdm24M)).unwrap();
         let plan = TxStage {
-            rate,
+            rate: rate.in_bss(BssColor::ZERO),
             protection: Protection::None,
             response: TxResponse::Ack,
         };

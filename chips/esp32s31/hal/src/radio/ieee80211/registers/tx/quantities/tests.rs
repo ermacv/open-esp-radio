@@ -30,10 +30,6 @@ fn an_aggregate_counts_its_head_and_the_rest() {
         MacTxDescriptorCount::of_head_and(Length::<63>::constant::<63>()).get(),
         64
     );
-    assert_eq!(
-        MacHeDescriptorCount::of_head_and(Length::<31>::constant::<31>()).get(),
-        32
-    );
 }
 
 #[test]
@@ -68,6 +64,25 @@ fn a_key_names_its_entry_and_the_field_holds_it() {
     assert_eq!(MacTxKey::entry(last).field().get(), MacKeyEntryIndex::MAX);
 }
 
+/// An S-MPDU is one A-MPDU subframe whose padding counts: a PSDU of 28
+/// octets is 32 of APEP, one of 25 to 27 the same.
+#[test]
+fn an_he_single_s_length_is_its_filled_psdu_and_a_delimiter() {
+    use crate::radio::ieee80211::dma::transmit::{TxMic, TxPsdu};
+    for (mpdu, apep) in [
+        (0, 8),
+        (21, 32),
+        (23, 32),
+        (24, 32),
+        (25, 36),
+        (2_304, 2_312),
+    ] {
+        let mpdu = Length::<2304>::new(mpdu).expect("the buffer holds it");
+        let psdu = TxPsdu::of(mpdu, TxMic::None);
+        assert_eq!(MacHeApepLength::of_smpdu(psdu).get(), apep, "{mpdu:?}");
+    }
+}
+
 #[test]
 fn an_ampdu_s_length_is_its_octets_up_to_the_field_s_longest() {
     for (octets, held) in [
@@ -78,5 +93,6 @@ fn an_ampdu_s_length_is_its_octets_up_to_the_field_s_longest() {
         (u32::MAX, 65_535),
     ] {
         assert_eq!(MacHtLength::of_ampdu(octets).get(), held);
+        assert_eq!(MacHeApepLength::of_ampdu(octets).get(), held);
     }
 }

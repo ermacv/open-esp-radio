@@ -527,6 +527,7 @@ pub(crate) fn counters(
             fifo_overflow: primary.fifo_overflow,
             last_unmatched_error: primary.last_unmatched_error,
             ack_interrupt: primary.ack_interrupt,
+            rts_interrupt: primary.rts_interrupt,
         },
         decode: service::DecodeCounters {
             brx_agc: decode.brx_agc,

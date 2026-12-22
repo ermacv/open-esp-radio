@@ -91,6 +91,7 @@ use oer_protocols_ieee80211_wire::data::{
     DataInterfaceRole, LLC_SNAP_HEADER_LEN, MsduHeader, PeerQos, plan_data_encapsulation,
 };
 use oer_protocols_ieee80211_wire::frame::{MacHeader, QosAckPolicy};
+use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::{LinkProtection, Spp};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -3550,7 +3551,9 @@ where
             };
             return None;
         };
-        Some(Ppdu::Single(stage))
+        // The access point's BSS is no HE BSS: it has no color, and no
+        // frame of its links goes in an HE PPDU.
+        Some(Ppdu::Single(stage.in_bss(BssColor::ZERO)))
     }
 
     fn joins(&mut self, _record: &Frame<PEERS>) -> Joins {

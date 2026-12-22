@@ -39,6 +39,8 @@ pub const PAIR: Pair<Use> = Pair {
     start: Start::InLibrary,
     arguments,
     structures: None,
+    pointers: &[],
+    answers: super::Answers::Left,
     cases: &CASES,
     models,
     run_ours,

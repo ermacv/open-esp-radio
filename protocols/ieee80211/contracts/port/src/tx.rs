@@ -446,6 +446,20 @@ pub struct TxStage<R> {
     pub response: TxResponse,
 }
 
+impl<'t, K> TxStage<crate::PortRate<'t, K>> {
+    /// The stage as a single is published at it, in a BSS of `color`.
+    pub fn in_bss(
+        self,
+        color: oer_protocols_ieee80211_wire::he::BssColor,
+    ) -> crate::SinglePpdu<'t, K> {
+        TxStage {
+            rate: self.rate.in_bss(color),
+            protection: self.protection,
+            response: self.response,
+        }
+    }
+}
+
 /// One stage of a retry plan: a rate, the transmissions at it and their
 /// protection.
 #[derive(Debug)]

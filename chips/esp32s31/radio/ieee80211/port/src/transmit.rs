@@ -17,13 +17,12 @@
 //!   the last has none, and the A-MPDU's length and its frames are counted
 //!   on the way;
 //! - a start ([`Linked::start`]): the queue's program, then ENABLE|VALID.
-//!   The PPDU's part is the image's ([`QueueProgram`]); the queue's
+//!   The PPDU's part is of the publication ([`program`]); the queue's
 //!   settings are the device's: the lifetime and the contention the
 //!   publication gave, the interface the chain's frames go as, key entry 0
-//!   and
-//!   the profile's priorities;
+//!   and the profile's priorities;
 //! - an end ([`Device::ended`]): the queue's completion, taken with the
-//!   BlockAck its program solicits; with none, the queue's timeout edge,
+//!   BlockAck its publication solicits; with none, the queue's timeout edge,
 //!   on which the vendor's abort disables the queue;
 //! - a settlement ([`Ended::settle`]): the detach of a completed queue.
 //!
@@ -32,9 +31,11 @@
 //! chain stays where it is, and gives nothing, until the MAC's reset ends
 //! it ([`TxAir::ended_by_reset`]).
 //!
-//! An aggregate goes as an HT PPDU. The least octets between two of its
-//! subframes' starts come once, from its publication: the delimiters of its
-//! frames' entries and the queue's program carry the one number.
+//! The publications are the contract's ([`SinglePpdu`], [`AggregatePpdu`])
+//! at rates of the port's capabilities: each goes in its rate's format, an
+//! HE single in the S-MPDU container. The least octets between two subframes'
+//! starts of an aggregate come once, from its publication: the delimiters of
+//! its frames' entries and the queue's program carry the one number.
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -48,7 +49,7 @@ use oer_chips_esp32s31_hal::radio::ieee80211::registers::{
     MacAckSnr, MacAifsn, MacBackoff, MacHtAmpduCompletionObservation, MacHtLength, MacInterface,
     MacKeyEntryIndex, MacMinimumMpduLength, MacPlacement, MacPti, MacTxAbortOutcome,
     MacTxCompletionObservation, MacTxCompletionStatus, MacTxDescriptorCount, MacTxEnd, MacTxKey,
-    MacTxPowerTable, MacTxProgram, MacTxPtiCount, MacTxQueueSettings, MacTxTimeout, RtsErrorDetail,
+    MacTxPowerTable, MacTxPtiCount, MacTxQueueSettings, MacTxTimeout, RtsErrorDetail,
     TxCompletionStatus, TxErrorDetail,
 };
 use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::{TxQueues, TxStopReset};
@@ -61,12 +62,17 @@ use oer_portable_bounded::{Index, Length};
 use oer_portable_memory::Occupied;
 use oer_portable_settle::SettleCounter;
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateEnd, AggregateOutcome, Air as AirTaken, BlockAckReport, CHAIN_FRAMES, Contention,
-    Ieee80211Capabilities, IndeterminateCause, InterfaceRole, PhyRate, Ppdu, RemainingLifetime,
-    Sent, SingleEnd, SingleOutcome, SingleResponse, TxOutcome, VifRole,
+    AggregateEnd, AggregateOutcome, AggregatePpdu, Air as AirTaken, BlockAckReport, CHAIN_FRAMES,
+    Contention, Ieee80211Capabilities, IndeterminateCause, InterfaceRole, PhyRate, Ppdu,
+    RemainingLifetime, Sent, SingleEnd, SingleOutcome, SinglePpdu, SingleResponse, TxOutcome,
+    TxResponse, VifRole,
 };
 use oer_protocols_ieee80211_wire::ampdu::AmpduLength;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+
+use program::Ampdu;
+
+mod program;
 
 #[cfg(test)]
 mod tests;
@@ -100,89 +106,6 @@ impl<I: InterfaceRole> TxLink<I> {
 /// The air's denial on this chip: none is observed, so it has no value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NoDenial {}
-
-/// The response a program solicits.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Solicits {
-    /// Nothing answers: a group-addressed frame.
-    Nothing,
-    /// An ACK.
-    Ack,
-    /// A BlockAck, which the MAC captures in the queue's BlockAck words: a
-    /// BlockAckReq.
-    BlockAck,
-}
-
-/// What a single's frame is to its program: the PSDU the lay made.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TxFrame<const BYTES: usize> {
-    /// The MPDU, its MIC and its FCS.
-    pub psdu: TxPsdu<BYTES>,
-}
-
-/// What an aggregate is to its program, counted as its frames were linked.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TxAmpdu {
-    /// The A-MPDU's octets, with its delimiters and padding.
-    pub length: MacHtLength,
-    /// Its frames.
-    pub count: MacTxDescriptorCount,
-    /// The least octets between two subframes' starts its delimiters were
-    /// counted with.
-    pub minimum: MacMinimumMpduLength,
-}
-
-/// A single's program and what its end is read by.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Programmed {
-    /// The queue's program. A value of the HAL's size, given back by value
-    /// from the program to the start, which writes it at once.
-    pub program: MacTxProgram,
-    /// The rate the PPDU goes at.
-    pub rate: PhyRate,
-    /// The response it solicits.
-    pub solicits: Solicits,
-}
-
-/// An aggregate's program and the rate its end is told at. An aggregate
-/// solicits a BlockAck.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ProgrammedAggregate {
-    /// The queue's program. A value of the HAL's size, given back by value
-    /// from the program to the start, which writes it at once.
-    pub program: MacTxProgram,
-    /// The rate the PPDU goes at.
-    pub rate: PhyRate,
-}
-
-/// The PPDU's program of a single's plan `S` and of an aggregate's `A`: the
-/// image's stage, which knows the plans. The device gives the queue's
-/// settings and the power table the start writes with.
-pub trait QueueProgram<S, A> {
-    /// The program of the single `plan` publishes, whose frame is `frame`,
-    /// with the queue's `settings` and the calibrated `powers`.
-    fn single<const BYTES: usize>(
-        &self,
-        plan: &S,
-        frame: TxFrame<BYTES>,
-        settings: MacTxQueueSettings,
-        powers: &MacTxPowerTable,
-    ) -> Programmed;
-
-    /// The least octets between two subframes' starts the publication `plan`
-    /// was counted with, as the MAC's fields hold them.
-    fn minimum(&self, plan: &A) -> MacMinimumMpduLength;
-
-    /// The program of the aggregate `plan` publishes, linked as `ampdu`,
-    /// with the queue's `settings` and the calibrated `powers`.
-    fn aggregate(
-        &self,
-        plan: &A,
-        ampdu: TxAmpdu,
-        settings: MacTxQueueSettings,
-        powers: &MacTxPowerTable,
-    ) -> ProgrammedAggregate;
-}
 
 /// The one that is told of an anomaly: the core that owns the port's life,
 /// which answers with its stop.
@@ -228,10 +151,12 @@ const fn once(rate: PhyRate) -> AirTaken {
     }
 }
 
-/// A chain of this device as it went, its publication `S` or `A`. Its evidence of
-/// a response is the response's signal-to-noise ratio, which the rate
-/// control reads; the rest of the completion is read here.
-pub type TxSent<S, A> = Sent<S, A, MacAckSnr, MacAckSnr, NoDenial>;
+/// A chain of this device as it went, with its publication at a rate of the
+/// capabilities `Caps`. Its evidence of a response is the response's
+/// signal-to-noise ratio, which the rate control reads; the rest of the
+/// completion is read here.
+pub type TxSent<'id, Caps> =
+    Sent<SinglePpdu<'id, Caps>, AggregatePpdu<'id, Caps>, MacAckSnr, MacAckSnr, NoDenial>;
 
 /// How a single of this device ended.
 type TxSingleOutcome = SingleOutcome<MacAckSnr, NoDenial>;
@@ -260,33 +185,18 @@ fn answered(block_ack: &MacHtAmpduCompletionObservation) -> Option<SingleRespons
         })
 }
 
-/// A single on a queue: its plan and what its end is read by, its
-/// program's rate and the response that solicits.
-#[derive(Clone, Copy)]
-struct TxSingle<S> {
-    plan: S,
-    rate: PhyRate,
-    solicits: Solicits,
-}
-
-/// An aggregate on a queue: its plan and its program's rate.
-#[derive(Clone, Copy)]
-struct TxAggregate<A> {
-    plan: A,
-    rate: PhyRate,
-}
-
-/// A chain on a queue, by its kind.
-type OnQueue<S, A> = Ppdu<TxSingle<S>, TxAggregate<A>>;
+/// The publication of a chain on a queue, by its kind. Its rate and what it
+/// solicits read the chain's end.
+type OnQueue<'id, Caps> = Ppdu<SinglePpdu<'id, Caps>, AggregatePpdu<'id, Caps>>;
 
 /// The end of `ppdu` whose fate is not known: its outcome aborted.
-fn aborted<S, A>(ppdu: OnQueue<S, A>) -> TxSent<S, A> {
+fn aborted<'id, Caps>(ppdu: OnQueue<'id, Caps>) -> TxSent<'id, Caps> {
     match ppdu {
-        Ppdu::Single(TxSingle { plan, .. }) => Sent::Single {
+        Ppdu::Single(plan) => Sent::Single {
             plan,
             outcome: TxOutcome::Indeterminate(IndeterminateCause::Aborted),
         },
-        Ppdu::Aggregate(TxAggregate { plan, .. }) => Sent::Aggregate {
+        Ppdu::Aggregate(plan) => Sent::Aggregate {
             plan,
             outcome: TxOutcome::Indeterminate(IndeterminateCause::Aborted),
         },
@@ -295,13 +205,13 @@ fn aborted<S, A>(ppdu: OnQueue<S, A>) -> TxSent<S, A> {
 
 /// The end of `ppdu` whose lifetime ran out in its queue before the air took
 /// it: contention kept it.
-fn kept_by_contention<S, A>(ppdu: OnQueue<S, A>) -> TxSent<S, A> {
+fn kept_by_contention<'id, Caps>(ppdu: OnQueue<'id, Caps>) -> TxSent<'id, Caps> {
     match ppdu {
-        Ppdu::Single(TxSingle { plan, .. }) => Sent::Single {
+        Ppdu::Single(plan) => Sent::Single {
             plan,
             outcome: TxOutcome::Ended(SingleEnd::ContentionLimit(None)),
         },
-        Ppdu::Aggregate(TxAggregate { plan, .. }) => Sent::Aggregate {
+        Ppdu::Aggregate(plan) => Sent::Aggregate {
             plan,
             outcome: TxOutcome::Ended(AggregateEnd::ContentionLimit(None)),
         },
@@ -319,20 +229,26 @@ enum EndedBy {
 }
 
 /// A queue's air: the chain value `C` the last start put on it, with its
-/// publication `S`.
-#[derive(Clone, Copy)]
-enum Air<C, S, A> {
+/// publication.
+enum Air<'id, Caps, C> {
     /// No chain.
     Free,
     /// The chain is on the queue. Its end is awaited, or the MAC holds it
     /// until the settlement.
-    Sending { chain: C, ppdu: OnQueue<S, A> },
+    Sending { chain: C, ppdu: OnQueue<'id, Caps> },
     /// The MAC's reset ended the chain, not yet settled: its queue is
     /// disabled.
-    Ended { chain: C, sent: TxSent<S, A> },
+    Ended { chain: C, sent: TxSent<'id, Caps> },
     /// The hardware holds the queue until the MAC's reset, which gives the
     /// chain its end: the one already observed, or aborted.
-    UntilReset { chain: C, sent: TxSent<S, A> },
+    UntilReset { chain: C, sent: TxSent<'id, Caps> },
+}
+
+impl<Caps, C: Copy> Copy for Air<'_, Caps, C> {}
+impl<Caps, C: Copy> Clone for Air<'_, Caps, C> {
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
 /// What a lay answers of its frame for each chain it goes in: the interface
@@ -357,15 +273,15 @@ impl<const BYTES: usize> Default for TxLaid<BYTES> {
 /// The device's place for the MAC's opening: each queue's air, the
 /// diagnostic of the last anomaly, and the queues' rights of the opening,
 /// given back at its reset ([`TxAir::retire`]).
-pub struct TxAir<C, S, A> {
-    queues: [Air<C, S, A>; TX_QUEUES],
+pub struct TxAir<'id, Caps, C> {
+    queues: [Air<'id, Caps, C>; TX_QUEUES],
     /// The last anomaly: a record for [`Self::anomaly`], which no
     /// transition reads.
     anomaly: Option<TxAnomalyRecord>,
     rights: TxQueues,
 }
 
-impl<C: Copy, S: Copy, A: Copy> TxAir<C, S, A> {
+impl<Caps, C: Copy> TxAir<'_, Caps, C> {
     /// The place, built in `place` from the opening's rights: every queue
     /// free.
     pub fn build(place: &mut MaybeUninit<Self>, rights: TxQueues) -> Occupied<'_, Self> {
@@ -412,9 +328,10 @@ impl<C: Copy, S: Copy, A: Copy> TxAir<C, S, A> {
 }
 
 /// The device, lent for one call of the book: the MAC, the installation,
-/// its place, the image's program, the power table, the counter of the
-/// abort's settle and the one told of an anomaly.
-pub struct TxDevice<'a, 'm, M, P, K, R, C, S, A, const N: usize, const BYTES: usize>
+/// its place, the power table, the counter of the abort's settle and the one
+/// told of an anomaly. Its publications are at rates of the capabilities
+/// `Caps`.
+pub struct TxDevice<'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
@@ -424,9 +341,7 @@ where
     /// The installation.
     pub installation: &'a mut TxInstallation<N, BYTES>,
     /// The device's place.
-    pub air: &'a mut TxAir<C, S, A>,
-    /// The PPDU's program.
-    pub program: &'a P,
+    pub air: &'a mut TxAir<'id, Caps, C>,
     /// The calibrated powers, given at the port's start and at a channel
     /// change by the one that holds the PHY's answer.
     pub powers: &'a MacTxPowerTable,
@@ -437,17 +352,17 @@ where
 }
 
 /// The view of one queue: the device, lent, and the queue. Two words.
-pub struct TxView<'d, 'a, 'm, M, P, K, R, C, S, A, const N: usize, const BYTES: usize>
+pub struct TxView<'d, 'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
 {
-    device: &'d mut TxDevice<'a, 'm, M, P, K, R, C, S, A, N, BYTES>,
+    device: &'d mut TxDevice<'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>,
     queue: Index<TX_QUEUES>,
 }
 
-impl<M, P, K, R, C, S, A, const N: usize, const BYTES: usize>
-    TxView<'_, '_, '_, M, P, K, R, C, S, A, N, BYTES>
+impl<'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
+    TxView<'_, '_, '_, 'id, M, Caps, K, R, C, N, BYTES>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
@@ -458,14 +373,14 @@ where
     }
 
     /// The queue's air is `air` from now on.
-    fn becomes(&mut self, air: Air<C, S, A>) {
+    fn becomes(&mut self, air: Air<'id, Caps, C>) {
         *self.queue.slot(&mut self.device.air.queues) = air;
     }
 
     /// The hardware did what it must not, as `observed`: the queue holds
     /// `chain`, whose end is `sent`, until the MAC's reset, the observation
     /// goes to the diagnostic, and the one who ends the port's life is told.
-    fn held_until_reset(&mut self, chain: C, sent: TxSent<S, A>, observed: TxAnomaly)
+    fn held_until_reset(&mut self, chain: C, sent: TxSent<'id, Caps>, observed: TxAnomaly)
     where
         R: TxIndication,
     {
@@ -479,8 +394,8 @@ where
 }
 
 /// The view of a free queue.
-pub struct TxFree<'d, 'a, 'm, M, P, K, R, C, S, A, const N: usize, const BYTES: usize>(
-    TxView<'d, 'a, 'm, M, P, K, R, C, S, A, N, BYTES>,
+pub struct TxFree<'d, 'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>(
+    TxView<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>,
 )
 where
     M: MacPlacement,
@@ -488,31 +403,31 @@ where
 
 /// A chain linked from `head` with its publication, not yet started; its
 /// frames go as `interface`.
-pub struct TxLinked<'d, 'a, 'm, M, P, K, R, C, S, A, const N: usize, const BYTES: usize>
+pub struct TxLinked<'d, 'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
 {
-    view: TxView<'d, 'a, 'm, M, P, K, R, C, S, A, N, BYTES>,
+    view: TxView<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>,
     head: Index<N>,
     interface: MacInterface,
-    linked: Ppdu<(S, TxFrame<BYTES>), (A, TxAmpdu)>,
+    linked: Ppdu<(SinglePpdu<'id, Caps>, TxPsdu<BYTES>), (AggregatePpdu<'id, Caps>, Ampdu)>,
 }
 
 /// The view of an ended chain, and who ended it. Its value and its plan lie
 /// in its queue's state, how it went in the MAC: a view let go took
 /// nothing.
-pub struct TxEnded<'d, 'a, 'm, M, P, K, R, C, S, A, const N: usize, const BYTES: usize>
+pub struct TxEnded<'d, 'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
 {
-    view: TxView<'d, 'a, 'm, M, P, K, R, C, S, A, N, BYTES>,
+    view: TxView<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>,
     by: EndedBy,
 }
 
-impl<M, P, K, R, C, S, A, const N: usize, const BYTES: usize> DeviceTypes
-    for TxDevice<'_, '_, M, P, K, R, C, S, A, N, BYTES>
+impl<M, Caps, K, R, C, const N: usize, const BYTES: usize> DeviceTypes
+    for TxDevice<'_, '_, '_, M, Caps, K, R, C, N, BYTES>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
@@ -529,8 +444,8 @@ fn queues() -> impl Iterator<Item = Index<TX_QUEUES>> {
     core::iter::successors(Some(Index::constant::<0>()), |queue| queue.next())
 }
 
-impl<M, P, K, R, C, S, A, const N: usize, const BYTES: usize>
-    TxDevice<'_, '_, M, P, K, R, C, S, A, N, BYTES>
+impl<M, Caps, K, R, C, const N: usize, const BYTES: usize>
+    TxDevice<'_, '_, '_, M, Caps, K, R, C, N, BYTES>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
@@ -561,23 +476,22 @@ where
     }
 }
 
-impl<'a, 'm, M, P, K, R, C, S, A, const N: usize, const BYTES: usize>
-    Device<N, BYTES, TX_QUEUES, C, S, A> for TxDevice<'a, 'm, M, P, K, R, C, S, A, N, BYTES>
+impl<'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
+    Device<N, BYTES, TX_QUEUES, C, SinglePpdu<'id, Caps>, AggregatePpdu<'id, Caps>>
+    for TxDevice<'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>
 where
     M: MacPlacement,
-    P: QueueProgram<S, A>,
+    Caps: Ieee80211Capabilities,
     K: SettleCounter + ?Sized,
     R: TxIndication,
     C: Copy,
-    S: Copy,
-    A: Copy,
 {
     type Free<'d>
-        = TxFree<'d, 'a, 'm, M, P, K, R, C, S, A, N, BYTES>
+        = TxFree<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>
     where
         Self: 'd;
     type Ended<'d>
-        = TxEnded<'d, 'a, 'm, M, P, K, R, C, S, A, N, BYTES>
+        = TxEnded<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>
     where
         Self: 'd;
 
@@ -632,18 +546,17 @@ const fn interface(role: VifRole) -> MacInterface {
     }
 }
 
-impl<'d, 'a, 'm, M, P, K, R, C, S, A, const N: usize, const BYTES: usize> Free<N, C, S, A>
-    for TxFree<'d, 'a, 'm, M, P, K, R, C, S, A, N, BYTES>
+impl<'d, 'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize>
+    Free<N, C, SinglePpdu<'id, Caps>, AggregatePpdu<'id, Caps>>
+    for TxFree<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>
 where
     M: MacPlacement,
-    P: QueueProgram<S, A>,
+    Caps: Ieee80211Capabilities,
     K: SettleCounter + ?Sized,
     R: TxIndication,
     C: Copy,
-    S: Copy,
-    A: Copy,
 {
-    type Linked = TxLinked<'d, 'a, 'm, M, P, K, R, C, S, A, N, BYTES>;
+    type Linked = TxLinked<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>;
     type Laid = TxLaid<BYTES>;
 
     fn rewrite(&mut self, buffer: Index<N>, write: impl FnOnce(&mut [u8])) {
@@ -654,18 +567,26 @@ where
         write(self.0.device.installation.mpdu(buffer));
     }
 
-    fn link_single(self, (first, laid): (Index<N>, TxLaid<BYTES>), plan: &S) -> Self::Linked {
+    fn link_single(
+        self,
+        (first, laid): (Index<N>, TxLaid<BYTES>),
+        plan: &SinglePpdu<'id, Caps>,
+    ) -> Self::Linked {
         let Self(view) = self;
-        // A single of a non-HE PPDU: no HE container, no delimiters.
-        view.device
-            .installation
-            .publish(first, TxPublication::default());
+        // The format's container, and no delimiters.
+        view.device.installation.publish(
+            first,
+            TxPublication {
+                container: program::container(plan.rate.phy()),
+                delimiters: TxExtraDelimiters::NONE,
+            },
+        );
         view.device.installation.link(first, None);
         TxLinked {
             view,
             head: first,
             interface: laid.interface,
-            linked: Ppdu::Single((*plan, TxFrame { psdu: laid.psdu })),
+            linked: Ppdu::Single((*plan, laid.psdu)),
         }
     }
 
@@ -673,11 +594,11 @@ where
         self,
         (first, laid): (Index<N>, TxLaid<BYTES>),
         rest: impl Iterator<Item = (Index<N>, TxLaid<BYTES>)>,
-        plan: &A,
+        plan: &AggregatePpdu<'id, Caps>,
     ) -> Self::Linked {
         let Self(view) = self;
         let device = &mut *view.device;
-        let minimum = device.program.minimum(plan);
+        let minimum = program::minimum(plan);
         let installation = &mut *device.installation;
         let mut length = AmpduLength::of_head(octets(laid.psdu));
         let mut after_head = Length::<REST>::ZERO;
@@ -705,10 +626,9 @@ where
             interface: laid.interface,
             linked: Ppdu::Aggregate((
                 *plan,
-                TxAmpdu {
-                    length: MacHtLength::of_ampdu(length.octets()),
+                Ampdu {
+                    octets: length.octets(),
                     count: MacTxDescriptorCount::of_head_and(after_head),
-                    minimum,
                 },
             )),
         }
@@ -765,19 +685,19 @@ fn settings<K: Ieee80211Capabilities>(
     }
 }
 
-impl<'d, 'a, 'm, M, P, K, R, C, S, A, const N: usize, const BYTES: usize> Linked<C>
-    for TxLinked<'d, 'a, 'm, M, P, K, R, C, S, A, N, BYTES>
+impl<'d, 'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize> Linked<C>
+    for TxLinked<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>
 where
     M: MacPlacement,
-    P: QueueProgram<S, A>,
+    Caps: Ieee80211Capabilities,
     K: SettleCounter + ?Sized,
     R: TxIndication,
     C: Copy,
 {
-    fn start<Caps: Ieee80211Capabilities>(
+    fn start<Edca: Ieee80211Capabilities>(
         self,
         chain: C,
-        contention: Contention<Caps>,
+        contention: Contention<Edca>,
         lifetime: RemainingLifetime,
     ) {
         let Self {
@@ -790,28 +710,14 @@ where
         let device = &mut *view.device;
         let settings = settings(contention, lifetime, interface);
         let (program, ppdu) = match linked {
-            Ppdu::Single((plan, frame)) => {
-                let Programmed {
-                    program,
-                    rate,
-                    solicits,
-                } = device.program.single(&plan, frame, settings, device.powers);
-                (
-                    program,
-                    Ppdu::Single(TxSingle {
-                        plan,
-                        rate,
-                        solicits,
-                    }),
-                )
-            }
-            Ppdu::Aggregate((plan, ampdu)) => {
-                let ProgrammedAggregate { program, rate } =
-                    device
-                        .program
-                        .aggregate(&plan, ampdu, settings, device.powers);
-                (program, Ppdu::Aggregate(TxAggregate { plan, rate }))
-            }
+            Ppdu::Single((plan, psdu)) => (
+                program::single(&plan, psdu, settings, device.powers),
+                Ppdu::Single(plan),
+            ),
+            Ppdu::Aggregate((plan, ampdu)) => (
+                program::aggregate(&plan, ampdu, settings, device.powers),
+                Ppdu::Aggregate(plan),
+            ),
         };
         device
             .mac
@@ -947,41 +853,35 @@ fn aggregate_outcome(
     })
 }
 
-impl<'d, 'a, 'm, M, P, K, R, C, S, A, const N: usize, const BYTES: usize> Ended<C>
-    for TxEnded<'d, 'a, 'm, M, P, K, R, C, S, A, N, BYTES>
+impl<'d, 'a, 'm, 'id, M, Caps, K, R, C, const N: usize, const BYTES: usize> Ended<C>
+    for TxEnded<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
     R: TxIndication,
     C: Copy,
-    S: Copy,
-    A: Copy,
 {
-    type Free = TxFree<'d, 'a, 'm, M, P, K, R, C, S, A, N, BYTES>;
-    type Sent = TxSent<S, A>;
+    type Free = TxFree<'d, 'a, 'm, 'id, M, Caps, K, R, C, N, BYTES>;
+    type Sent = TxSent<'id, Caps>;
 
-    fn settle(self) -> Option<Settled<Self::Free, C, TxSent<S, A>>> {
+    fn settle(self) -> Option<Settled<Self::Free, C, TxSent<'id, Caps>>> {
         let Self { mut view, by } = self;
         let queue = view.mac_queue();
         match (view.queue.entry(&view.device.air.queues), by) {
             (&Air::Sending { chain, ppdu }, EndedBy::Mac(MacTxEnd::Completed(completed))) => {
                 let mac = &mut *view.device.mac;
                 let (tx, sent) = match ppdu {
-                    Ppdu::Single(TxSingle {
-                        plan,
-                        rate,
-                        solicits,
-                    }) => {
-                        let (tx, response) = match solicits {
-                            Solicits::Nothing => (
+                    Ppdu::Single(plan) => {
+                        let (tx, response) = match plan.response {
+                            TxResponse::None => (
                                 mac.take_tx_completion(completed),
                                 Some(SingleResponse::Unsolicited),
                             ),
-                            Solicits::Ack => {
+                            TxResponse::Ack => {
                                 let tx = mac.take_tx_completion(completed);
                                 (tx, Some(SingleResponse::Ack(tx.ack_snr())))
                             }
-                            Solicits::BlockAck => {
+                            TxResponse::BlockAck => {
                                 let block_ack = mac.take_block_ack_completion(completed);
                                 (block_ack.tx(), answered(&block_ack))
                             }
@@ -989,19 +889,19 @@ where
                         let sent = match read(&tx) {
                             Read::End(is) => Some(Sent::Single {
                                 plan,
-                                outcome: outcome(is, response, rate),
+                                outcome: outcome(is, response, plan.rate.get()),
                             }),
                             Read::Anomaly => None,
                         };
                         (tx, sent)
                     }
-                    Ppdu::Aggregate(TxAggregate { plan, rate }) => {
+                    Ppdu::Aggregate(plan) => {
                         let block_ack = mac.take_block_ack_completion(completed);
                         let tx = block_ack.tx();
                         let sent = match read(&tx) {
                             Read::End(is) => Some(Sent::Aggregate {
                                 plan,
-                                outcome: aggregate_outcome(is, &block_ack, rate),
+                                outcome: aggregate_outcome(is, &block_ack, plan.rate.get()),
                             }),
                             Read::Anomaly => None,
                         };

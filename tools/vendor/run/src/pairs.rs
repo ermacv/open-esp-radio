@@ -31,7 +31,9 @@ use crate::ours::Counting;
 
 pub mod ampdu_delimiters;
 pub mod bt_tx_pwctrl;
+pub mod he_ampdu_length;
 pub mod open_i2c;
+mod rates;
 pub mod tsens;
 pub mod tsens_init;
 pub mod txdc_pwdet;
@@ -41,7 +43,7 @@ pub type Devices = PhyDevices<AsWritten>;
 
 /// One step of a side: a command of the analog bus, another access, what
 /// the code asks of time there, or, after them, an octet it left in a
-/// structure of memory the hardware reads.
+/// structure of memory the hardware reads or what it answered.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Step {
     Command(Command),
@@ -52,6 +54,8 @@ pub enum Step {
         of: &'static str,
         octet: u8,
     },
+    /// What the function answered: the vendor's `a0` at its return.
+    Answer(u32),
 }
 
 impl Step {
@@ -98,6 +102,7 @@ impl Step {
                 Time::Unplaced(mark) => format!("mark {}", report::shown(mark)),
             },
             Self::Left { of, octet } => format!("left {of} = {octet}"),
+            Self::Answer(value) => format!("answer {value}"),
         }
     }
 }
@@ -167,17 +172,17 @@ pub const STATE_POINTER: &str = "phy_param_rom";
 const STATE_BLOCK: Address<Space> = Address::new(0xfffd_0000);
 const STATE_BYTES: usize = 64;
 
-/// `image` with `phy_param_rom` pointing at a zeroed block of the pair's:
-/// what the ROM's procedure reads through it, it has written first (each
-/// pair says which fields, with its `SOURCE:`).
+/// `image` with its pointer `name`, a word of its data, at `to`.
 ///
 /// # Errors
 ///
-/// The image names no `phy_param_rom`, or the block cannot be placed.
-pub fn with_state_block(mut image: Image) -> Result<Image, String> {
+/// The image names no such pointer in its data, or its memory cannot be
+/// placed again.
+fn pointed(mut image: Image, name: &str, to: Address<Space>) -> Result<Image, String> {
     let pointer = image
-        .object(STATE_POINTER)
-        .ok_or_else(|| format!("the image has no `{STATE_POINTER}`"))?;
+        .object(name)
+        .ok_or_else(|| format!("the image has no `{name}`"))?;
+    let mut written = false;
     let segments: Vec<Segment> = image
         .memory
         .segments()
@@ -187,12 +192,11 @@ pub fn with_state_block(mut image: Image) -> Result<Image, String> {
                 .checked_sub(segment.base())
                 .and_then(|offset| usize::try_from(offset.get()).ok());
             match (segment.contents(), at) {
-                (Contents::Data(bytes), Some(offset))
-                    if offset.saturating_add(4) <= bytes.len() =>
-                {
+                (Contents::Data(bytes), Some(offset)) => {
                     let mut bytes = bytes.clone();
                     if let Some(word) = bytes.get_mut(offset..offset.saturating_add(4)) {
-                        word.copy_from_slice(&STATE_BLOCK.get().to_le_bytes());
+                        word.copy_from_slice(&to.get().to_le_bytes());
+                        written = true;
                     }
                     Segment::new(segment.base(), Contents::Data(bytes))
                 }
@@ -200,7 +204,22 @@ pub fn with_state_block(mut image: Image) -> Result<Image, String> {
             }
         })
         .collect();
+    if !written {
+        return Err(format!("`{name}` is no word of the image's data"));
+    }
     image.memory = Memory::new(segments).map_err(|error| format!("{error:?}"))?;
+    Ok(image)
+}
+
+/// `image` with `phy_param_rom` pointing at a zeroed block of the pair's:
+/// what the ROM's procedure reads through it, it has written first (each
+/// pair says which fields, with its `SOURCE:`).
+///
+/// # Errors
+///
+/// The image names no `phy_param_rom`, or the block cannot be placed.
+pub fn with_state_block(image: Image) -> Result<Image, String> {
+    let mut image = pointed(image, STATE_POINTER, STATE_BLOCK)?;
     image
         .give(Segment::new(
             STATE_BLOCK,
@@ -247,6 +266,16 @@ pub struct Structures<C> {
     pub left: fn(&Memory) -> Vec<Step>,
 }
 
+/// What of a function's answer a pair compares.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Answers {
+    /// Nothing: its steps are what it does.
+    Left,
+    /// Its `a0`, as [`Step::Answer`]: a function of its arguments and of
+    /// memory. Ours gives its own among [`Made::left`].
+    Compared,
+}
+
 /// A pair: the vendor's symbol, our procedure, the start, the cases, the
 /// models of a case, our side's run, the stated differences and the
 /// expectation computed from the vendor's steps.
@@ -263,6 +292,12 @@ pub struct Pair<C: Copy + 'static> {
     /// The structures of memory the vendor's function works over; `None`
     /// for a pair of accesses alone.
     pub structures: Option<Structures<C>>,
+    /// Each pointer of the vendor's data the function reads through, with
+    /// the object the vendor's own start leaves it at, both by symbol; the
+    /// `SOURCE:` is the pair's module's.
+    pub pointers: &'static [(&'static str, &'static str)],
+    /// Whether what the function answers is compared, after its other steps.
+    pub answers: Answers,
     pub cases: &'static [C],
     /// The models a case runs over, made fresh for each side.
     pub models: fn(C) -> Devices,
@@ -341,6 +376,24 @@ impl<C: Copy> Pair<C> {
             .filter_map(|(name, value)| image.function(name).map(|at| (at, *value)))
             .collect();
         let mut image = image.clone();
+        for (pointer, object) in self.pointers {
+            let given = image
+                .object(object)
+                .ok_or_else(|| format!("the image has no `{object}`"))
+                .and_then(|to| pointed(image.clone(), pointer, to));
+            match given {
+                Ok(given) => image = given,
+                Err(error) => {
+                    return Ran {
+                        ours_end: ours_end.and(Err(error)),
+                        ours,
+                        vendor: Vec::new(),
+                        expected: Vec::new(),
+                        vendor_end: run::Ended::Unmade,
+                    };
+                }
+            }
+        }
         if let Some(structures) = &self.structures {
             for segment in (structures.given)(case) {
                 if let Err(error) = image.give(segment) {
@@ -370,13 +423,21 @@ impl<C: Copy> Pair<C> {
             &vendor_log,
             &mut |_, _| {},
         );
-        let (vendor_end, begins, left) = match read {
-            Some(read) => (read.run.ended, read.begins, Some(read.left)),
-            None => (installed.ended, 0, None),
+        let (vendor_end, begins, left, answer) = match read {
+            Some(read) => (
+                read.run.ended,
+                read.begins,
+                Some(read.left),
+                read.run.answer,
+            ),
+            None => (installed.ended, 0, None, None),
         };
         let mut vendor = steps(vendor_log.entries().get(begins..).unwrap_or_default());
         if let (Some(structures), Some(left)) = (&self.structures, &left) {
             vendor.extend((structures.left)(left));
+        }
+        if self.answers == Answers::Compared {
+            vendor.extend(answer.map(Step::Answer));
         }
         let expected = (self.expected)(case, &vendor);
         Ran {
@@ -408,17 +469,21 @@ pub enum Paired {
     /// `ppProcTxSecFrame`'s count of an HT subframe's empty delimiters
     /// against our device's.
     AmpduDelimiters,
+    /// `rx11AXRate2AMPDULimit`'s longest HE aggregate of a rate against the
+    /// longest ours makes.
+    HeAmpduLength,
 }
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::TsensReadInit,
         Self::TxdcPwdet,
         Self::BtTxPwctrl,
         Self::AmpduDelimiters,
+        Self::HeAmpduLength,
     ];
 
     /// The pair's name.
@@ -430,6 +495,7 @@ impl Paired {
             Self::TxdcPwdet => txdc_pwdet::PAIR.name,
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.name,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.name,
+            Self::HeAmpduLength => he_ampdu_length::PAIR.name,
         }
     }
 
@@ -442,6 +508,7 @@ impl Paired {
             Self::TxdcPwdet => txdc_pwdet::PAIR.vendor,
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.vendor,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.vendor,
+            Self::HeAmpduLength => he_ampdu_length::PAIR.vendor,
         }
     }
 
@@ -454,6 +521,7 @@ impl Paired {
             Self::TxdcPwdet => txdc_pwdet::PAIR.differences.len(),
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.differences.len(),
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.differences.len(),
+            Self::HeAmpduLength => he_ampdu_length::PAIR.differences.len(),
         }
     }
 
@@ -486,6 +554,9 @@ impl Paired {
                     format!("{case:?}")
                 })
             }
+            Self::HeAmpduLength => report(&he_ampdu_length::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
         }
     }
 }

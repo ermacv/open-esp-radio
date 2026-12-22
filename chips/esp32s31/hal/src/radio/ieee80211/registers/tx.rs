@@ -12,19 +12,21 @@ use crate::types::{MacPlcpRate as PlcpRate, MacRtsRate as RtsRate};
 use oer_chips_esp32s31_pac::wifi_mac::{
     control_n::PlcpFormat, length_control::TxopListSelect, plcp1::VectorFormat,
 };
-use oer_portable_bounded::Set;
 use oer_portable_bounded::bits::U32;
+use oer_portable_bounded::{Index, Set};
 
 use crate::radio::ieee80211::registers::{
     MacHeBssColor, MacInterface, MacPlacement, MacPti, MacTxPtiCount, MacTxQueueIndex,
     WifiRadioRegisters,
 };
 
+use power_init::MacTxPowerEntry;
+
 mod quantities;
 pub use quantities::{
-    MacAifsn, MacBackoff, MacHeApepLength, MacHeDcm, MacHeDescriptorCount, MacHeSpatialReuse,
-    MacHtLength, MacLegacyLength, MacMinimumMpduLength, MacTxDescriptorCount, MacTxKey,
-    MacTxPowerCode, MacTxTimeout,
+    MacAifsn, MacBackoff, MacHeApepLength, MacHeDcm, MacHeSpatialReuse, MacHtLength,
+    MacLegacyLength, MacMinimumMpduLength, MacTxDescriptorCount, MacTxKey, MacTxPowerCode,
+    MacTxTimeout,
 };
 
 /// Read-only state of one ordinary hardware TX queue.
@@ -243,6 +245,11 @@ impl MacLegacyRate {
     /// backend's rate control and the receive descriptors carry.
     pub const fn code(self) -> U32<5> {
         self.plcp_rate().bits()
+    }
+
+    /// The power table's entry of the rate: its code's.
+    pub fn power_entry(self) -> MacTxPowerEntry {
+        MacTxPowerEntry::of_legacy(self.code())
     }
 
     /// The non-HT rate of a rate code; an unknown or HT code has none.
@@ -466,10 +473,19 @@ pub struct MacHtRate {
 }
 
 impl MacHtRate {
-    /// The rate's `PLCP1%s.RATE` code, by which the power table holds its
-    /// pair ([`MacTxPowerTable::at`]).
-    pub const fn code(self) -> U32<5> {
-        self.plcp_rate().bits()
+    /// The power table's entry of the rate, either guard interval's:
+    /// 16 + MCS ([`MacTxPowerEntry`]).
+    pub fn power_entry(self) -> MacTxPowerEntry {
+        MacTxPowerEntry::of_mcs(match self.mcs {
+            MacHtMcs::Mcs0 => Index::constant::<0>(),
+            MacHtMcs::Mcs1 => Index::constant::<1>(),
+            MacHtMcs::Mcs2 => Index::constant::<2>(),
+            MacHtMcs::Mcs3 => Index::constant::<3>(),
+            MacHtMcs::Mcs4 => Index::constant::<4>(),
+            MacHtMcs::Mcs5 => Index::constant::<5>(),
+            MacHtMcs::Mcs6 => Index::constant::<6>(),
+            MacHtMcs::Mcs7 => Index::constant::<7>(),
+        })
     }
 
     const fn plcp_rate(self) -> PlcpRate {
@@ -570,6 +586,22 @@ pub struct MacHeRate {
 }
 
 impl MacHeRate {
+    /// The power table's entry of the rate: 16 + MCS ([`MacTxPowerEntry`]).
+    pub fn power_entry(self) -> MacTxPowerEntry {
+        MacTxPowerEntry::of_mcs(match self.mcs {
+            MacHeMcs::Mcs0 => Index::constant::<0>(),
+            MacHeMcs::Mcs1 => Index::constant::<1>(),
+            MacHeMcs::Mcs2 => Index::constant::<2>(),
+            MacHeMcs::Mcs3 => Index::constant::<3>(),
+            MacHeMcs::Mcs4 => Index::constant::<4>(),
+            MacHeMcs::Mcs5 => Index::constant::<5>(),
+            MacHeMcs::Mcs6 => Index::constant::<6>(),
+            MacHeMcs::Mcs7 => Index::constant::<7>(),
+            MacHeMcs::Mcs8 => Index::constant::<8>(),
+            MacHeMcs::Mcs9 => Index::constant::<9>(),
+        })
+    }
+
     const fn plcp_rate(self) -> PlcpRate {
         match self.mcs {
             MacHeMcs::Mcs0 => crate::types::MacPlcpRate::HeMcs0,
@@ -590,14 +622,14 @@ impl MacHeRate {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MacHeTxFormat {
     Smpdu,
-    Ampdu(MacHeDescriptorCount),
+    Ampdu(MacTxDescriptorCount),
 }
 
 impl MacHeTxFormat {
     /// The descriptors of the PPDU.
-    const fn descriptor_count(self) -> MacHeDescriptorCount {
+    const fn descriptor_count(self) -> MacTxDescriptorCount {
         match self {
-            Self::Smpdu => MacHeDescriptorCount::ONE,
+            Self::Smpdu => MacTxDescriptorCount::ONE,
             Self::Ampdu(count) => count,
         }
     }
