@@ -547,16 +547,14 @@ fn check_parts(
                     )),
                 ));
             }
-            if part.shared {
-                if word.command || !word.template.shares() {
-                    return Err(context.error(
-                        &entity,
-                        ErrorKind::Shared(format!(
-                            "{} is no side-effect-free read, write-trigger strobe beside zero write-one-to-clear lanes or one field stored whole",
-                            word.identity()
-                        )),
-                    ));
-                }
+            if part.shared && (word.command || !word.template.shares()) {
+                return Err(context.error(
+                    &entity,
+                    ErrorKind::Shared(format!(
+                        "{} is no side-effect-free read, write-trigger strobe beside zero write-one-to-clear lanes or one field stored whole",
+                        word.identity()
+                    )),
+                ));
             }
         }
         observed_words.push(reads);

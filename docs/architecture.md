@@ -206,8 +206,8 @@ their word: it is set up once from the crystal or the 240 MHz reference, and
 the application entry takes the reference. The shared chip composition's `crypto` (`oer-soc-espressif-esp32s31-platform-runtime`) selects
 it and gives it to the application entry (`aes_engine`). The image's composition places the AES owner on a hart: the
 boot hart takes it from `Hardware` (Wi-Fi images), or an image that
-launches hart 1 moves `AesParts` and the crypto clocks into hart 1's launch parts and builds the
-engine there over hart 1's router (boot-smoke). Its `Silent` proof holds on
+launches hart 1 moves `AesParts` and the crypto clocks into hart 1's launch parts, and its
+task there owns the clocks and builds the engine on them over hart 1's router (boot-smoke). Its `Silent` proof holds on
 either hart: the proof checks the table's entries of every hart and that
 router's own bank, and every hart's router silences its own bank at install,
 before that hart first unmasks. The engine (`oer-soc-espressif-esp32s31-drivers-aes::AesBlocks`)
@@ -219,7 +219,7 @@ keyed run with the engine's stop, and what the stop observed stays in the
 engine's record for its holder (`last_stop`); nothing else of the failure
 outlives the keyed view, and the next key starts the accelerator as the first
 did. Its one owner is the image that takes it from the library
-(`AesPeripheral::engine`) or boot-smoke's hart-1 task. An
+(`AesAccelerator::engine`) or boot-smoke's hart-1 task. An
 operation borrows it for the length of its call (`oer_portable_crypto::rfc3394::unwrap`),
 so no operation outlives the call and no AES service, client or async
 operation exists.

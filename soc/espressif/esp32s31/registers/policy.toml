@@ -3155,11 +3155,13 @@ sources = ["BLOB_LIBBTDM_CONTROLLER_IRQ", "BLOB_S31_BLE_IRQ_RELEASE_SCOPE_202610
 [[partitions]]
 name = "CryptoClockPeripherals"
 member = "crypto_clock"
-description = "The crypto blocks' clocks: the word of every block's gate and reset and of the group's one source, and the 240 MHz reference, one of its sources. Their owner is a device of `ip/hp-sys-clkrst`, which gives each block an operation; no block writes the word."
+description = "The crypto blocks' clocks: the word of every block's gate and reset and of the group's one source, and the 240 MHz reference, one of its sources. Their owner is a device of `ip/hp-sys-clkrst`, which lends each block a view of its own gate and reset; no block writes the word."
 [[partitions.parts]]
 name = "CryptoClock"
 instance = "HP_SYS_CLKRST"
 registers = ["CRYPTO_CTRL0"]
+lent = true
+description = "Lent to AES's and to ECC's driver, which are up at once in one context: it is not for an interrupt handler, another level or the other hart."
 sources = ["ESP_IDF_4D80C1B2_S31_AES", "ESP_IDF_4D80C1B2_S31_ECC_CLOCKS"]
 [[partitions.parts]]
 name = "Reference240"
@@ -3176,9 +3178,9 @@ name = "EccEngine"
 instance = "ECC"
 division = "Engine"
 [[partitions.parts]]
-name = "EccInterrupt"
+name = "EccStatus"
 instance = "ECC"
-division = "Interrupt"
+division = "Status"
 [[partitions.parts]]
 name = "EccMemoryPower"
 instance = "HP_SYS"

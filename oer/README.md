@@ -82,9 +82,12 @@ on the application executor: the RTC watchdog feed.
 
 ## Services
 
-`AesPeripheral::engine` makes the accelerator the image's synchronous
-AES-128 engine (`AesEngine`, an `oer_portable_crypto::block::Aes128Engine`), owned by
-whoever holds it: each block waits on its `STATE` flag within its settle,
+`CryptoPeripheral::on` switches the crypto blocks' clocks on, and
+`AesPeripheral::open` proves the AES interrupt silent; both go to the task that
+uses them. There `CryptoClocksOn::lend` gives AES's clock, and
+`AesAccelerator::engine` the image's synchronous AES-128 engine on it
+(`AesEngine`, an `oer_portable_crypto::block::Aes128Engine`). It stays in that task:
+each block waits on its `STATE` flag within its settle,
 and an operation borrows the engine for the length of its call
 (`oer_portable_crypto::rfc3394::unwrap`), so no operation outlives it and nothing
 waits on another holder. The AES interrupt stays silent.

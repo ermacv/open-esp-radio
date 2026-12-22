@@ -431,18 +431,19 @@ back, because nothing left the domain.
 
 ## The ECC accelerator
 
-`Hardware::ecc` has the unit's `Accelerator` (`ip/espressif/ecc`), its
-interrupt's part (source 57) and the power of its memories (`EccMemories`).
-Its gate and its reset are operations of `Hardware::crypto_clocks`. No driver is over it.
+`Hardware::ecc` has the unit's words and its status (`ip/espressif/ecc`,
+source 57), and the power of its memories (`EccMemories`). Its gate and its
+reset are lent by `Hardware::crypto_clocks` (`EccClock`). The driver is
+`oer-soc-espressif-esp32s31-drivers-ecc`.
 
 ## Typical AES
 
 `Hardware::aes`, transferred through the root's adoption resources, owns the
 unit's `Accelerator` (`ip/espressif/aes`) and its interrupt's part. Its gate
 and its reset are operations of the crypto clocks (`Hardware::crypto_clocks`,
-a device of `ip/hp-sys-clkrst`): `into_polled` takes AES's part of them
-(`AesClock`), set up once from their source, and the router's
-`Silent<AesInterrupt>` proof: the interrupt tells the end of a transfer by DMA
+a device of `ip/hp-sys-clkrst`), set up once from their source, whose owner
+lends AES a view of its own (`AesClock`). `into_polled` takes the router's
+`Silent<AesInterrupt>` proof, and `AesPolled::on` the clock: the interrupt tells the end of a transfer by DMA
 alone, and nothing transfers by DMA.
 `oer-soc-espressif-esp32s31-drivers-aes` owns the sequence and waits.
 The atoms' sources are in `ip/espressif/aes/facts/sources.toml`.

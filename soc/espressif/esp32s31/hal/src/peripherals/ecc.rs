@@ -1,9 +1,14 @@
-//! The ECC accelerator's owners: the atoms of a calculation
-//! (`ip/espressif/ecc`), its interrupt and the power of its memories. Its gate
-//! and its reset lie in the crypto clocks (`Hardware::crypto_clocks`). Adopting the parts
-//! performs no hardware writes.
+//! The ECC accelerator's owners: its words and its status
+//! (`ip/espressif/ecc`), and the power of its memories. Its gate and its reset
+//! are lent by the crypto clocks (`Hardware::crypto_clocks`). Adopting the
+//! parts performs no hardware writes.
 
-use oer_ip_espressif_ecc_block::{Accelerator, registers::Interrupt};
+pub use oer_ip_espressif_ecc_block::{
+    Accelerator, Calculation, Done, Memory, ModBase, Number, Polled, Raising, SecurityMode,
+    VerificationResult, WorkMode,
+    registers::{Engine as EccEngine, Status as EccStatus},
+    split,
+};
 use oer_portable_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_pac::{
     efuse, hp_sys_clkrst, hp_system, instances, ownership::EccPeripherals,
@@ -14,9 +19,11 @@ pub type EccPlacement = At<instances::Ecc>;
 
 /// The accelerator, split once from Root.
 pub struct EccParts {
-    pub accelerator: Accelerator<EccPlacement>,
-    /// Source 57, the end of a calculation: its handler's part.
-    pub interrupt: Interrupt<EccPlacement>,
+    /// The driver's words.
+    pub engine: EccEngine<EccPlacement>,
+    /// The status of a calculation, source 57's: the image gives it a place,
+    /// where the driver and the interrupt's handler reach it ([`split`]).
+    pub status: EccStatus<EccPlacement>,
     pub memories: EccMemories,
     pub surroundings: EccSurroundings,
 }
@@ -34,8 +41,8 @@ pub struct EccSurroundings {
 impl EccParts {
     pub(crate) fn new(parts: EccPeripherals) -> Self {
         Self {
-            accelerator: Accelerator::new(parts.ecc_engine),
-            interrupt: parts.ecc_interrupt,
+            engine: parts.ecc_engine,
+            status: parts.ecc_status,
             memories: EccMemories(parts.ecc_memory_power),
             surroundings: EccSurroundings {
                 divider: parts.ecc_clock_divider,
