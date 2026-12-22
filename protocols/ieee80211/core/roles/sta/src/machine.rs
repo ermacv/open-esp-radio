@@ -1736,17 +1736,11 @@ fn management_frame_protection<T: StaTypes, K>(
     }
 }
 
-/// Whether the connected link carries data now: confirmed, home, awake and,
-/// on a protected link, keyed.
-fn data_link_up<T: StaTypes, K, A>(
-    connected: &Connected<T, K>,
-    absence: Option<&A>,
-    keys: &Keys,
-) -> bool {
-    connected.confirmation.is_none()
-        && absence.is_none()
-        && !connected.power.asleep()
-        && (connected.rsn.as_ref().is_none() || keys.keyed())
+/// Whether the connected link carries data now: confirmed, home and awake. A
+/// protected network's station is connected once its pairwise key is
+/// installed.
+fn data_link_up<T: StaTypes, K, A>(connected: &Connected<T, K>, absence: Option<&A>) -> bool {
+    connected.confirmation.is_none() && absence.is_none() && !connected.power.asleep()
 }
 
 /// The data plane's state of `connected`'s link, the station at `address`:
@@ -2612,7 +2606,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                 },
                 Some(connected),
             ) => {
-                let now = if data_link_up(connected, self.absence.as_ref(), &self.keys) {
+                let now = if data_link_up(connected, self.absence.as_ref()) {
                     crate::link::Carriage::Carries
                 } else {
                     crate::link::Carriage::Held
@@ -3024,9 +3018,8 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                         management.deadline(
                             if connected.transmission != Transmission::Free
                                 || self.out.holds(CONNECTED_PLACE)
-                                || !(self.absence.is_none()
-                                    && !connected.power.asleep()
-                                    && self.keys.keyed())
+                                || self.absence.is_some()
+                                || connected.power.asleep()
                             {
                                 SendRoom::Blocked
                             } else {
@@ -3035,7 +3028,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                         )
                     });
                 let room = if (connected.transmission == Transmission::Free)
-                    && data_link_up(connected, self.absence.as_ref(), &self.keys)
+                    && data_link_up(connected, self.absence.as_ref())
                     && !self.out.holds(CONNECTED_PLACE)
                 {
                     SendRoom::Free
@@ -5140,9 +5133,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         connected: &mut Connected<T, K>,
         now: Instant,
     ) -> Option<Result<Owed<'id, T, K>, StaDisconnectReason>> {
-        if connected.transmission != Transmission::Free
-            || !self.link_up(connected.power, &(*self.keys))
-        {
+        if connected.transmission != Transmission::Free || !self.link_up(connected.power) {
             return None;
         }
         let management = connected.rsn.as_mut()?.management.as_mut()?;
@@ -5175,7 +5166,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         events: &mut impl EventSink<StaEvent>,
     ) -> Option<Result<Owed<'id, T, K>, StaDisconnectReason>> {
         let room = if (connected.transmission == Transmission::Free)
-            && data_link_up(connected, self.absence.as_ref(), &(*self.keys))
+            && data_link_up(connected, self.absence.as_ref())
             && !self.out.holds(CONNECTED_PLACE)
         {
             SendRoom::Free
@@ -5329,9 +5320,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         connected: &mut Connected<T, K>,
         purpose: TxPurpose,
     ) -> Option<Result<Owed<'id, T, K>, StaDisconnectReason>> {
-        if connected.transmission != Transmission::Free
-            || !self.link_up(connected.power, &(*self.keys))
-        {
+        if connected.transmission != Transmission::Free || !self.link_up(connected.power) {
             return None;
         }
         let rsn = connected.rsn.as_mut()?;
@@ -5446,7 +5435,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 },
                 Rekey::Send(message)
                     if (connected.transmission == Transmission::Free)
-                        && self.link_up(connected.power, &(*self.keys)) =>
+                        && self.link_up(connected.power) =>
                 {
                     let message_kind = match message.frame.key_frame() {
                         Ok(frame) => frame.message(),
@@ -6146,10 +6135,9 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         })
     }
 
-    /// Whether the connected link is up: the station is home and awake,
-    /// and holds its pairwise key, itself or lent to its link.
-    fn link_up(&self, power: PowerSaveView, keys: &Keys) -> bool {
-        self.absence.is_none() && !power.asleep() && keys.keyed()
+    /// Whether the connected link is up: the station is home and awake.
+    fn link_up(&self, power: PowerSaveView) -> bool {
+        self.absence.is_none() && !power.asleep()
     }
 
     /// The Sequence Number of a station frame of the station's own space:
