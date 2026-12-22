@@ -209,7 +209,7 @@ impl<'q, Q, A, N: QueueNotify, M: QueueNotify> Answering<'q, Q, A, N, M> {
 /// without an answer, it leaves the request owed, and the next request pays
 /// it as unanswered ([`Answering::next`]).
 #[must_use = "answer the request; a dropped reply is paid as unanswered at the next request"]
-pub struct Reply<'e, 'q, Q, A, N = AtomicWaker, M = AtomicWaker> {
+pub struct Reply<'e, 'q, Q, A, N = AtomicWaker, M = N> {
     end: &'e mut Answering<'q, Q, A, N, M>,
 }
 

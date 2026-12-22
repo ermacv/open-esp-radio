@@ -97,7 +97,7 @@ proofs chain one atom to the next, each made by one HAL operation:
 | Step | Takes | Gives |
 |---|---|---|
 | `WifiOff::on` | Wi-Fi off, the registered PHY | `UnresetMac`, one per clocking |
-| `WifiOn::reset` | `UnresetMac` | `ResetMac` |
+| `WifiOn::first_reset` | `UnresetMac` | `ResetMac` |
 | `ResetMac::into_cold` | itself | `ColdMac`, `MacBlockReset` |
 | `initialize_wifi_mac` | `MacBlockReset`, `ColdMac::hal` with the walker's registers lent | `MacPrepared`, one per reset |
 | `ColdMac::prepared` | itself, `MacPrepared` | `PreparedMac` |

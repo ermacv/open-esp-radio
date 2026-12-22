@@ -1063,7 +1063,7 @@ async fn serving<'e>(
     // S4 to S10: the first reset, the cold preparation and the channel, the
     // core, the publication, the walker, the MAC's receive. The preparation's
     // channel is the bring-up's second; its time and DAC are not reported.
-    let mac = on.reset(mac, crate::radio::WIDTH);
+    let mac = on.first_reset(mac, crate::radio::WIDTH);
     let dac = crate::radio::FirstDac::default();
     let prepared = apart!(prepare(
         on,

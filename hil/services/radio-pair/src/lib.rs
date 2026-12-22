@@ -419,7 +419,7 @@ pub enum Item {
     AgcDisableGate,
 }
 
-/// Bring the radio up: the PHY's registration, coexistence, power, clocks,
+/// Bring the radio up: the PHY's registration, Wi-Fi's power and clocks,
 /// the PHY client, the tracking due, the MAC's cold start on the probe's
 /// ring, the channel and the receive.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -2105,10 +2105,10 @@ pub enum TurnKind {
     /// The PHY closes RF, wakes it and runs a tracking pass at the
     /// calibration threshold named.
     CloseWakeAndTrack(PassThreshold),
-    /// A turn of power: RF closed, Wi-Fi's clocks released, coexistence
-    /// left and Wi-Fi powered down; then Wi-Fi powered up, its clocks,
-    /// coexistence, RF woken with the registration kept, the tracking pass
-    /// when due and the MAC's first reset.
+    /// A turn of power: RF closed, Wi-Fi's clocks released and Wi-Fi powered
+    /// down; then Wi-Fi powered up, its clocks, RF woken with the
+    /// registration kept, the tracking pass when due and the MAC's first
+    /// reset.
     PowerTurn,
 }
 
@@ -2177,7 +2177,7 @@ pub enum Turned {
 }
 
 /// Take the receiver's radio down, the PHY last, and read what its take-down
-/// did: the ring stopped, Wi-Fi made cold and coexistence left, then the
+/// did: the ring stopped, Wi-Fi switched off, then the
 /// PHY's guard ended as `kind` asks. The receiver then waits for the next
 /// [`BringUp`], which registers the PHY again.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]

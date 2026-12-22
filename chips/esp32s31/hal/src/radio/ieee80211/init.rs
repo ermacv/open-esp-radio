@@ -217,7 +217,7 @@ pub async fn initialize_wifi_mac<
     config: MacColdStartConfig,
 ) -> Result<(MacColdStartOutcome, MacPrepared), MacColdStartError> {
     // The vendor lifecycle's `wifi_reset_mac()` after `wifi_clock_enable()`
-    // is Wi-Fi's level's (`WifiOn::reset` and `reset_halted`, which
+    // is Wi-Fi's level's (`WifiOn::first_reset` and `reset_halted`, which
     // `reset` proves): only it writes the shared reset word. A reset under a
     // gated MAC clock does not make a cold MAC, which is why it takes the
     // clocks' proof. The preparation consumes the proof: one reset, one

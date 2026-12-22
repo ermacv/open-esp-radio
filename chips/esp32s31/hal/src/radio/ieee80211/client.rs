@@ -196,7 +196,7 @@ impl<R: LendsRadio> WifiOn<'_, R> {
     /// The pulse is `modem_clock_module_mac_reset(PERIPH_WIFI_MODULE)`'s,
     /// through `modem_syscon_ll_reset_wifimac`; the write-back is
     /// [`SharedRadioRegisters::write_back_wifi_mac_foreign_words`](crate::radio::modem::SharedRadioRegisters::write_back_wifi_mac_foreign_words).
-    pub fn reset<M: MacPlacement>(
+    pub fn first_reset<M: MacPlacement>(
         &mut self,
         mac: UnresetMac<M>,
         width: PhyChannelWidth,
@@ -210,7 +210,7 @@ impl<R: LendsRadio> WifiOn<'_, R> {
 
     /// The reset that ends every stop, after the walker's edge and the MAC's
     /// stop request and its hold, which `halted` is: the same writes as
-    /// [`Self::reset`]. The reset, not the MAC's activity, proves that the
+    /// [`Self::first_reset`]. The reset, not the MAC's activity, proves that the
     /// hardware no longer writes: with the MAC come the proofs the receive
     /// ring's release and the transmit queues' retirement take.
     ///

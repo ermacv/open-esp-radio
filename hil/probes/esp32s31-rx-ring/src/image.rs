@@ -3326,7 +3326,7 @@ async fn brought_up<'x, 'e, 'a>(
         Ok(tuned) => tuned,
         Err(failure) => return Err(last(mac, ring, failed(id, failure))),
     };
-    let mac = on.reset(mac, crate::radio::WIDTH);
+    let mac = on.first_reset(mac, crate::radio::WIDTH);
     kept.first_words = taken_back(&mac.readings().taken_back_words());
     // The preparation's channel is the bring-up's second; its time and
     // DAC are not reported.
@@ -3690,7 +3690,7 @@ async fn powered_again<'x, 'e, 'a>(
     };
     match tracked {
         Ok(pass) => {
-            let mac = on.reset(mac, crate::radio::WIDTH);
+            let mac = on.first_reset(mac, crate::radio::WIDTH);
             let with = TurnedWith {
                 sensor,
                 rf: service::TurnedRf::PowerTurned {

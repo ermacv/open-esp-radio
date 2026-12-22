@@ -65,7 +65,7 @@ down. The body is given the MAC's part, whose type says what its block is, and
 gives it back at rest: a MAC whose core is open comes back only through its
 halt and its block's reset.
 
-The reset of the Wi-Fi MAC's block is that level's to ask (`WifiOn::reset`, and
+The reset of the Wi-Fi MAC's block is that level's to ask (`WifiOn::first_reset`, and
 `WifiOn::reset_halted` after every stop): the domain pulses `RST_WIFIMAC` in the
 shared reset word and writes back the PHY's and the shared radio's words inside
 the block. The reset MAC alone has the cold preparation's proof

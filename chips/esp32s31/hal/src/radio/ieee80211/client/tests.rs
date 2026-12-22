@@ -76,7 +76,7 @@ fn the_level_is_power_then_clocks_and_back() {
         |log| {
             over(log, |_, mut domain, wifi| {
                 let (_wifi, ()) = at_once(wifi.on(&mut domain, async |on, mac| {
-                    (on.reset(mac, WIDTH).into(), ())
+                    (on.first_reset(mac, WIDTH).into(), ())
                 }));
             });
         },
