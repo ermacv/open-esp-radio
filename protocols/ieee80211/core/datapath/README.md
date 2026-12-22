@@ -115,8 +115,15 @@ numbers.
 
 A station's receive agreements and their reorder are `upper-mac`'s owner
 (`RxBlockAckStorage`), held in the running data in the place of the
-agreements' slots, its frames the units' handles. An ADDBA Request or a
-DELBA of the access point is the agreements', read in the round; an
+agreements' slots, its frames the units' handles. An open ADDBA Request
+or originator's DELBA of the access point is the agreements', read in the
+round, on a link that does not protect its management frames. On one that
+does (`DataLink::management`, which the station's handover says) every
+Action goes to the controller, which verifies it and hands it back
+(`LinkedPeer::verified_action`): an open one there proves nothing, and a
+protected one is not parsed, since its body begins with its CCMP header. An
+ADDBA Response and a recipient's DELBA are of a transmit agreement and are
+the controller's on every link. An
 agreement is added and ended through its place's write, which answers at
 once (the data goes on); a request with other parameters ends the old
 agreement and adds the new one in one step, with no DELBA. Its
@@ -142,7 +149,7 @@ where it asks of it, at a publication, a settlement and a withdrawal.
 `DataPlane::link` takes one link's `DataLink` (header template,
 the supported EDCA set its chains contend by, whose access categories
 close admission and name each MSDU's lifetime, the aggregate retry policy, HT
-limits and each TID's `TxWindow`) into its
+limits, whether its management frames are protected and each TID's `TxWindow`) into its
 `Linkage::Linked` variant, a new generation of the link that every record
 laid under it carries; `DataPlane::stop` ends it and withdraws what the
 port holds of it on a free hardware queue (`DataLoss::LeftBehind`);

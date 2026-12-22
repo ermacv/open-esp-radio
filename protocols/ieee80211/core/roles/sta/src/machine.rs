@@ -1998,6 +1998,7 @@ fn handover_data<T: StaTypes, K: Ieee80211Capabilities>(
         ht,
         windows: [None; 8],
         protection: connected.peer.associated.protection,
+        management: management_frame_protection(connected),
         color: connected
             .peer
             .associated

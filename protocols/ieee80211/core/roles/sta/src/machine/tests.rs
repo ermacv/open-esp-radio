@@ -3047,6 +3047,7 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                     ht: None,
                     windows: [None; 8],
                     protection: Default::default(),
+ management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
                     color: oer_protocols_ieee80211_wire::he::BssColor::ZERO,
                 }, aggregates);
                 let mut send = |world: &mut World<'_>, priority: u8| -> (u8, u16) {

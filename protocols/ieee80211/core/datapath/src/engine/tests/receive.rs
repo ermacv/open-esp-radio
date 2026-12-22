@@ -1167,3 +1167,209 @@ fn architect_units_given_back_leave_the_reorders_room() {
         assert_eq!(&got[got.len() - 2..], [112, 113]);
     });
 }
+
+/// A management frame of the access point to the station: an Action of
+/// `body`, its Protected Frame subfield as `protection`.
+fn action_frame(
+    protection: oer_protocols_ieee80211_wire::frame::FrameProtection,
+    body: &[u8],
+) -> Vec<u8> {
+    use oer_protocols_ieee80211_wire::frame::FrameProtection;
+    let protected = match protection {
+        FrameProtection::Protected => 0x40,
+        FrameProtection::Unprotected => 0,
+    };
+    let mut frame = std::vec![0xd0, protected, 0, 0];
+    frame.extend_from_slice(&STATION);
+    frame.extend_from_slice(&ACCESS_POINT_ADDRESS);
+    frame.extend_from_slice(&ACCESS_POINT_ADDRESS);
+    frame.extend_from_slice(&[0, 0]);
+    frame.extend_from_slice(body);
+    frame
+}
+
+/// The access point's DELBA of TID 0's agreement, ended by `initiator`.
+fn delba(
+    initiator: oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator,
+) -> [u8; oer_protocols_ieee80211_wire::block_ack::frame::DELBA_ACTION_BODY_LEN] {
+    oer_protocols_ieee80211_wire::block_ack::frame::encode_delba(
+        Tid::constant::<0>(),
+        initiator,
+        oer_protocols_ieee80211_wire::status::ReasonCode::UNSPECIFIED,
+    )
+}
+
+/// The station's engine with its access point linked anew, an association
+/// that protects its management frames.
+fn protecting<'e, 'id>(
+    run: Running<'id, StationModel>,
+    slot: &'e mut MaybeUninit<StationEngine<'id, 8>>,
+) -> (&'e mut StationEngine<'id, 8>, Around<'id, StationModel>) {
+    let (engine, mut around) = station(run, slot, 8, 2, HOUR);
+    let mut flowing = station_flowing(&mut *engine);
+    let PeerPlace::Linked(linked) = flowing.peer(ACCESS_POINT) else {
+        panic!("the peer is linked");
+    };
+    let _ = linked.unlink(&mut around.turn());
+    let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
+        panic!("the peer is free");
+    };
+    let mut link = station_link(2, HOUR);
+    link.data.management = oer_protocols_ieee80211_wire::frame::FrameProtection::Protected;
+    let _ = free.link(link, &mut around.turn());
+    (engine, around)
+}
+
+/// Hand the engine `body`, the Action the controller verified.
+fn verified_action<'id>(
+    engine: &mut StationEngine<'id, 8>,
+    around: &mut Around<'id, StationModel>,
+    body: &[u8],
+) {
+    let action = oer_protocols_ieee80211_wire::block_ack::frame::parse_block_ack_action(body)
+        .expect("a Block Ack Action");
+    linked(engine, |peer| {
+        let _ = peer.verified_action(action, &mut around.turn());
+    });
+}
+
+/// On a link that protects its management frames an open ADDBA Request
+/// adds no agreement and owes no response: it goes to the controller.
+#[test]
+fn an_open_addba_request_on_a_protected_link_is_the_controllers() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = protecting(run, &mut slot);
+        around.port.land(&addba(100), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(
+            around.told.frames,
+            [(Some(0), addba(100))],
+            "the port's evidence proves nothing of an open frame"
+        );
+        assert_eq!(around.told.replies, 0);
+        assert_eq!(agreement_writes(&around), []);
+    });
+}
+
+/// On a link that protects its management frames an open DELBA ends no
+/// agreement: it goes to the controller, and the agreement runs on.
+#[test]
+fn an_open_delba_on_a_protected_link_ends_no_agreement() {
+    use oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator;
+    use oer_protocols_ieee80211_wire::frame::FrameProtection;
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = protecting(run, &mut slot);
+        verified_action(&mut *engine, &mut around, &addba(100)[24..]);
+        assert_eq!(agreement_writes(&around), [(0, true)]);
+        let forged = action_frame(
+            FrameProtection::Unprotected,
+            &delba(DelbaInitiator::Originator),
+        );
+        around.port.land(&forged, meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.told.frames, [(Some(0), forged)]);
+        assert_eq!(agreement_writes(&around), [(0, true)], "it runs on");
+    });
+}
+
+/// A protected Action's body begins with its CCMP header: packet number
+/// 0x0003 has the octets of a Block Ack category and an ADDBA Request, and
+/// 0x0203 those of a DELBA. On either link the frame goes whole to the
+/// controller, and no agreement reads it.
+#[test]
+fn a_protected_actions_packet_number_is_no_block_ack_category() {
+    use oer_protocols_ieee80211_wire::block_ack::frame::parse_block_ack_action;
+    use oer_protocols_ieee80211_wire::frame::FrameProtection;
+    for link in [FrameProtection::Protected, FrameProtection::Unprotected] {
+        for number in [[3, 0], [3, 2]] {
+            running::<StationModel, _>(|run| {
+                let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+                let (engine, mut around) = match link {
+                    FrameProtection::Protected => protecting(run, &mut slot),
+                    FrameProtection::Unprotected => station(run, &mut slot, 8, 2, HOUR),
+                };
+                // The CCMP header (PN0, PN1, reserved, key ID, PN2 to PN5),
+                // then ciphertext.
+                let mut body = std::vec![number[0], number[1], 0, 0x20, 0, 0, 0, 0];
+                body.extend_from_slice(&[0x5a; 17]);
+                assert!(
+                    parse_block_ack_action(&body).is_some(),
+                    "its octets read as a Block Ack Action"
+                );
+                let frame = action_frame(FrameProtection::Protected, &body);
+                around.port.land(&frame, meta());
+                let _ = engine.received(&mut around.turn());
+                assert_eq!(around.told.frames, [(Some(0), frame)]);
+                assert_eq!(around.told.replies, 0);
+                assert_eq!(agreement_writes(&around), []);
+            });
+        }
+    }
+}
+
+/// The Action the controller verified is the agreements': the request adds
+/// its agreement and owes its response, and the DELBA ends it, the frame it
+/// retained delivered in the same step.
+#[test]
+fn a_verified_action_is_taken_and_what_it_releases_is_delivered() {
+    use oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator;
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = protecting(run, &mut slot);
+        verified_action(&mut *engine, &mut around, &addba(100)[24..]);
+        assert_eq!(agreement_writes(&around), [(0, true)]);
+        assert_eq!(around.told.replies, 1, "its response is owed at once");
+        linked(&mut *engine, |peer| {
+            peer.rx_reply().expect("the response is owed").sent();
+        });
+        // 100 is missing: 101 waits in the reorder.
+        around.port.land(&qos_data(101, 1), meta());
+        let _ = engine.received(&mut around.turn());
+        assert!(tags(&around).is_empty());
+        verified_action(
+            &mut *engine,
+            &mut around,
+            &delba(DelbaInitiator::Originator),
+        );
+        assert_eq!(agreement_writes(&around), [(0, true), (0, false)]);
+        assert_eq!(tags(&around), [1], "what the agreement retained");
+    });
+}
+
+/// An ADDBA Response and a recipient's DELBA are of a transmit agreement,
+/// which the controller negotiates: also on an open link they go to it.
+#[test]
+fn an_action_of_a_transmit_agreement_is_the_controllers() {
+    use oer_protocols_ieee80211_core_upper_mac::block_ack::{AddbaResponse, AddbaStatus};
+    use oer_protocols_ieee80211_wire::block_ack::frame::{
+        BlockAckWindow, BufferSize, DelbaInitiator,
+    };
+    use oer_protocols_ieee80211_wire::frame::FrameProtection;
+    let response = AddbaResponse {
+        dialog_token: DialogToken::new(5),
+        status: AddbaStatus::Success,
+        tid: Tid::constant::<0>(),
+        window: BufferSize::Window(BlockAckWindow::constant::<8>()),
+        timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
+        amsdu: false,
+    }
+    .encode();
+    for body in [response.to_vec(), delba(DelbaInitiator::Recipient).to_vec()] {
+        running::<StationModel, _>(|run| {
+            let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+            let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+            agreed(&mut *engine, &mut around, 100);
+            let frame = action_frame(FrameProtection::Unprotected, &body);
+            around.port.land(&frame, meta());
+            let _ = engine.received(&mut around.turn());
+            assert_eq!(around.told.frames, [(Some(0), frame)]);
+            assert_eq!(
+                agreement_writes(&around),
+                [(0, true)],
+                "the receive agreement runs on"
+            );
+        });
+    }
+}
