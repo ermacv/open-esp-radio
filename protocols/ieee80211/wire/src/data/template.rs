@@ -1,82 +1,109 @@
-//! A station's data MPDU prefix, built once per association.
+//! A data MPDU's prefix, built once per link.
 
 use super::{
-    Bssid, CCMP_HEADER_LEN, DataInterfaceRole, LinkProtection, MsduHeader, OwnAddress, PeerQos,
-    QosAckPolicy, SequenceNumber, WmmUserPriority, plan_data_encapsulation,
-};
-use crate::data::{
     IEEE80211_LEGACY_DATA_HEADER_LEN, IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN,
-    RFC1042_LLC_SNAP_PREFIX,
+    MsduHeader, PeerQos, RFC1042_LLC_SNAP_PREFIX,
 };
-use crate::frame::MacHeader;
-use oer_protocols_ieee802_wire::{EtherType, Eui48};
+use crate::address::{Bssid, OwnAddress};
+use crate::ccmp::CCMP_HEADER_LEN;
+use crate::frame::{DataDirection, MacHeader, QosAckPolicy, QosControl};
+use crate::qos::WmmUserPriority;
+use crate::security::LinkProtection;
+use crate::sequence::SequenceNumber;
+use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 
-/// The prefix of every data MPDU a station sends to its access point on one
-/// association: the MAC header, the CCMP header's room on a protected link
-/// and the LLC/SNAP header. It is built once from what stays the same on the
-/// association (the station's address, the BSSID, QoS, protection);
-/// [`Self::write_before`] fills in what changes from one MPDU to the next
-/// ([`StaDataHeaderFields`]). The written prefix is the one
-/// [`StaOpenDataFrame`] and [`StaProtectedDataFrame`] encode with a zero CCMP
-/// header, which the backend fills from its key.
+/// The prefix of every data MPDU of one link: the MAC header, the CCMP
+/// header's room on a protected link and the LLC/SNAP header. It is built
+/// once from what stays the same on the link (its two addresses, its
+/// direction, QoS, protection); [`Self::write_before`] fills in what changes
+/// from one MPDU to the next ([`DataHeaderFields`]). A station's written
+/// prefix is the one [`StaOpenDataFrame`](crate::station::StaOpenDataFrame)
+/// and [`StaProtectedDataFrame`](crate::station::StaProtectedDataFrame)
+/// encode with a zero CCMP header, which the backend fills from its key.
 ///
 /// SOURCE: IEEE Std 802.11-2020, 9.3.2.1 (Data frame format: To DS set,
-/// Address 1 the BSSID, Address 2 the source, Address 3 the destination,
-/// Sequence Control, QoS Control carrying the TID), 12.5.3.2 (CCMP MPDU
-/// format: the eight-octet CCMP header follows the MAC header) and 5.1.4
-/// (RFC 1042 LLC/SNAP encapsulation).
+/// Address 1 the BSSID, Address 2 the source, Address 3 the destination;
+/// From DS set, Address 1 the destination, Address 2 the BSSID, Address 3
+/// the source; Sequence Control, QoS Control carrying the TID), 12.5.3.2
+/// (CCMP MPDU format: the eight-octet CCMP header follows the MAC header)
+/// and 5.1.4 (RFC 1042 LLC/SNAP encapsulation).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StaDataHeaderTemplate {
+pub struct DataHeaderTemplate {
     /// The MAC header with a zero Address 3, Sequence Control and TID.
     header: MacHeader,
+    end: LinkEnd,
     protection: LinkProtection,
 }
 
-/// What changes from one data MPDU of an association to the next.
+/// Which end of the link sends: it decides what Address 3 names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StaDataHeaderFields {
-    /// Address 3: the MSDU's destination.
-    pub destination: Eui48,
+enum LinkEnd {
+    Station,
+    AccessPoint,
+}
+
+/// What changes from one data MPDU of a link to the next.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DataHeaderFields {
+    /// The MSDU's addresses, of which Address 3 is the one the link's own
+    /// do not name, and the EtherType the LLC/SNAP header names.
+    pub msdu: MsduHeader,
     /// The Sequence Number of the unfragmented MPDU.
     pub sequence_number: SequenceNumber,
     /// The TID of a QoS data MPDU; unused without QoS.
     pub priority: WmmUserPriority,
-    /// The EtherType the LLC/SNAP header names.
-    pub ether_type: EtherType,
 }
 
-impl StaDataHeaderTemplate {
-    /// The template of the association of `source` with `bssid`, QoS data
-    /// when the access point negotiated QoS; `None` when the planned header
-    /// does not decode back.
-    pub fn new(
+impl DataHeaderTemplate {
+    /// What a station sends its access point: the association of `source`
+    /// with `bssid`, QoS data when the access point negotiated QoS.
+    pub const fn to_access_point(
         source: OwnAddress,
         bssid: Bssid,
         peer_qos: PeerQos,
         protection: LinkProtection,
-    ) -> Option<Self> {
-        let plan = plan_data_encapsulation(
-            DataInterfaceRole::Station,
-            bssid.get(),
-            source.get(),
-            MsduHeader {
-                destination: Eui48::ZERO,
-                source: source.get(),
-                ether_type: EtherType::new(0),
-            },
-            WmmUserPriority::UP0,
-            peer_qos,
-            QosAckPolicy::Normal,
-        );
-        let mut reader = oer_portable_wire::Reader::new(&plan.header);
-        let header = MacHeader::decode(reader.take(usize::from(plan.header_len)).ok()?)?;
-        Some(Self {
-            header: header.with_protected(protection.frame_protection()),
-            protection,
-        })
+    ) -> Self {
+        let addresses = [bssid.get(), source.get()];
+        Self::of(LinkEnd::Station, addresses, peer_qos, protection)
     }
 
-    /// Whether the access point negotiated QoS: QoS Data with a TID.
+    /// What the access point of `bssid` sends its `client`, QoS data when the
+    /// client negotiated QoS.
+    pub const fn to_client(
+        client: IndividualAddress,
+        bssid: IndividualAddress,
+        peer_qos: PeerQos,
+        protection: LinkProtection,
+    ) -> Self {
+        let addresses = [client.get(), bssid.get()];
+        Self::of(LinkEnd::AccessPoint, addresses, peer_qos, protection)
+    }
+
+    const fn of(
+        end: LinkEnd,
+        [receiver, transmitter]: [Eui48; 2],
+        peer_qos: PeerQos,
+        protection: LinkProtection,
+    ) -> Self {
+        let direction = match end {
+            LinkEnd::Station => DataDirection::ToDs,
+            LinkEnd::AccessPoint => DataDirection::FromDs,
+        };
+        let qos = match peer_qos {
+            PeerQos::Qos => {
+                Some(QosControl::from_bytes([0; 2]).with_ack_policy(QosAckPolicy::Normal.field()))
+            }
+            PeerQos::NonQos => None,
+        };
+        Self {
+            header: MacHeader::data(direction, receiver, transmitter, qos)
+                .with_protected(protection.frame_protection()),
+            end,
+            protection,
+        }
+    }
+
+    /// Whether the peer negotiated QoS: QoS Data with a TID.
     pub const fn peer_qos(&self) -> PeerQos {
         if self.header.qos().is_some() {
             PeerQos::Qos
@@ -85,33 +112,19 @@ impl StaDataHeaderTemplate {
         }
     }
 
-    /// How the association's data is protected.
+    /// How the link's data is protected.
     pub const fn protection(&self) -> LinkProtection {
         self.protection
     }
 
-    /// The BSSID the template's data goes to: Address 1.
-    pub const fn bssid(&self) -> Eui48 {
+    /// The peer the data goes to: Address 1.
+    pub const fn receiver(&self) -> Eui48 {
         self.header.address1()
     }
 
-    /// The station's own address: Address 2.
-    pub const fn source(&self) -> Eui48 {
+    /// This end's own address: Address 2.
+    pub const fn transmitter(&self) -> Eui48 {
         self.header.address2()
-    }
-
-    /// Whether this is the template of these association inputs.
-    pub fn serves(
-        &self,
-        source: OwnAddress,
-        bssid: Bssid,
-        peer_qos: PeerQos,
-        protection: LinkProtection,
-    ) -> bool {
-        self.header.address1() == bssid.get()
-            && self.header.address2() == source.get()
-            && self.peer_qos() == peer_qos
-            && self.protection == protection
     }
 
     /// The longest prefix a template writes: a QoS data header, the CCMP
@@ -134,10 +147,14 @@ impl StaDataHeaderTemplate {
     }
 
     /// The MAC header of the MPDU of `fields`.
-    fn header(&self, fields: StaDataHeaderFields) -> MacHeader {
+    fn header(&self, fields: DataHeaderFields) -> MacHeader {
+        let address3 = match self.end {
+            LinkEnd::Station => fields.msdu.destination,
+            LinkEnd::AccessPoint => fields.msdu.source,
+        };
         let header = self
             .header
-            .with_address3(fields.destination)
+            .with_address3(address3)
             .with_sequence_control(fields.sequence_number.sequence_control());
         header.map_qos(|qos| qos.with_tid(fields.priority.tid()))
     }
@@ -168,17 +185,17 @@ impl StaDataHeaderTemplate {
     /// build checks.
     ///
     /// ```compile_fail,E0080
-    /// # use oer_protocols_ieee80211_wire::station::{StaDataHeaderFields, StaDataHeaderTemplate};
-    /// fn short(template: &StaDataHeaderTemplate, fields: StaDataHeaderFields) {
-    ///     let mut headroom = [0; StaDataHeaderTemplate::MAX_PREFIX_LEN - 1];
+    /// # use oer_protocols_ieee80211_wire::data::{DataHeaderFields, DataHeaderTemplate};
+    /// fn short(template: &DataHeaderTemplate, fields: DataHeaderFields) {
+    ///     let mut headroom = [0; DataHeaderTemplate::MAX_PREFIX_LEN - 1];
     ///     let _ = template.write_before(fields, &mut headroom);
     /// }
     /// // Instantiated, so its check runs.
-    /// let _: fn(&StaDataHeaderTemplate, StaDataHeaderFields) = short;
+    /// let _: fn(&DataHeaderTemplate, DataHeaderFields) = short;
     /// ```
     pub fn write_before<const N: usize>(
         &self,
-        fields: StaDataHeaderFields,
+        fields: DataHeaderFields,
         headroom: &mut [u8; N],
     ) -> MacHeader {
         const {
@@ -189,7 +206,7 @@ impl StaDataHeaderTemplate {
         // The prefix is at most `MAX_PREFIX_LEN`, which `N` holds.
         let at = N.saturating_sub(self.prefix_len());
         let header = self.header(fields);
-        let octets = self.octets(&header, fields.ether_type);
+        let octets = self.octets(&header, fields.msdu.ether_type);
         for (place, octet) in headroom.iter_mut().skip(at).zip(octets) {
             *place = octet;
         }
@@ -200,8 +217,7 @@ impl StaDataHeaderTemplate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::station::data::{StaOpenDataFrame, StaProtectedDataFrame};
-    use oer_protocols_ieee802_wire::IndividualAddress;
+    use crate::station::{StaOpenDataFrame, StaProtectedDataFrame};
 
     const LOCAL: [u8; 6] = [2, 0, 0, 0, 0, 1];
     const BSSID: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -214,34 +230,42 @@ mod tests {
         Bssid::new(IndividualAddress::new(Eui48::new(BSSID)).unwrap()).unwrap()
     }
 
-    /// Today's full encode of the same MPDU without payload: the oracle.
+    fn msdu(destination: Eui48, ether_type: EtherType) -> MsduHeader {
+        MsduHeader {
+            destination,
+            source: Eui48::new(LOCAL),
+            ether_type,
+        }
+    }
+
+    /// The full encode of the same MPDU without payload: the oracle.
     fn encoded(
         peer_qos: PeerQos,
         protection: LinkProtection,
-        fields: StaDataHeaderFields,
+        fields: DataHeaderFields,
         output: &mut [u8],
     ) -> usize {
         match protection {
             LinkProtection::Open => StaOpenDataFrame {
                 source: source(),
                 bssid: bssid(),
-                destination: fields.destination,
+                destination: fields.msdu.destination,
                 sequence_number: fields.sequence_number,
                 priority: fields.priority,
                 peer_qos,
-                ether_type: fields.ether_type,
+                ether_type: fields.msdu.ether_type,
                 payload: &[],
             }
             .encode(output),
             LinkProtection::Ccmp => StaProtectedDataFrame {
                 source: source(),
                 bssid: bssid(),
-                destination: fields.destination,
+                destination: fields.msdu.destination,
                 sequence_number: fields.sequence_number,
                 user_priority: fields.priority,
                 peer_qos,
                 ccmp_header: [0; CCMP_HEADER_LEN],
-                ether_type: fields.ether_type,
+                ether_type: fields.msdu.ether_type,
                 payload: &[],
             }
             .encode(output),
@@ -258,18 +282,21 @@ mod tests {
 
     #[test]
     fn a_template_names_its_bssid_and_its_source() {
-        let template =
-            StaDataHeaderTemplate::new(source(), bssid(), PeerQos::Qos, LinkProtection::Open)
-                .unwrap();
-        assert_eq!(template.bssid(), Eui48::new(BSSID));
-        assert_eq!(template.source(), Eui48::new(LOCAL));
+        let template = DataHeaderTemplate::to_access_point(
+            source(),
+            bssid(),
+            PeerQos::Qos,
+            LinkProtection::Open,
+        );
+        assert_eq!(template.receiver(), Eui48::new(BSSID));
+        assert_eq!(template.transmitter(), Eui48::new(LOCAL));
     }
 
     #[test]
     fn the_template_writes_the_bytes_and_header_of_the_full_encode_in_every_mode() {
         for (peer_qos, protection) in MODES {
             let template =
-                StaDataHeaderTemplate::new(source(), bssid(), peer_qos, protection).unwrap();
+                DataHeaderTemplate::to_access_point(source(), bssid(), peer_qos, protection);
             for priority in 0..8 {
                 for sequence in [0, 1, 42, 2_048, 4_095] {
                     for (destination, ether_type) in [
@@ -278,11 +305,10 @@ mod tests {
                         ([0x33, 0x33, 0, 0, 0, 1], 0x86dd),
                         (BSSID, 0x888e),
                     ] {
-                        let fields = StaDataHeaderFields {
-                            destination: Eui48::new(destination),
+                        let fields = DataHeaderFields {
+                            msdu: msdu(Eui48::new(destination), EtherType::new(ether_type)),
                             sequence_number: SequenceNumber::new(sequence).unwrap(),
                             priority: WmmUserPriority::new(priority).unwrap(),
-                            ether_type: EtherType::new(ether_type),
                         };
                         let mut expected = [0xee; 64];
                         let length = encoded(peer_qos, protection, fields, &mut expected);
@@ -304,18 +330,16 @@ mod tests {
     fn each_write_replaces_the_sequence_tid_and_msdu_fields_of_the_last() {
         for (peer_qos, protection) in MODES {
             let template =
-                StaDataHeaderTemplate::new(source(), bssid(), peer_qos, protection).unwrap();
-            let first = StaDataHeaderFields {
-                destination: Eui48::new([2, 0, 0, 0, 0, 3]),
+                DataHeaderTemplate::to_access_point(source(), bssid(), peer_qos, protection);
+            let first = DataHeaderFields {
+                msdu: msdu(Eui48::new([2, 0, 0, 0, 0, 3]), EtherType::new(0x86dd)),
                 sequence_number: SequenceNumber::new(4_095).unwrap(),
                 priority: WmmUserPriority::UP7,
-                ether_type: EtherType::new(0x86dd),
             };
-            let second = StaDataHeaderFields {
-                destination: Eui48::new([2, 0, 0, 0, 0, 4]),
+            let second = DataHeaderFields {
+                msdu: msdu(Eui48::new([2, 0, 0, 0, 0, 4]), EtherType::new(0x0800)),
                 sequence_number: SequenceNumber::new(1).unwrap(),
                 priority: WmmUserPriority::UP2,
-                ether_type: EtherType::new(0x0800),
             };
             let mut output = [0; 64];
             template.write_before(first, &mut output);
@@ -343,14 +367,13 @@ mod tests {
     fn a_write_before_puts_the_written_prefix_flush_against_the_body_in_every_mode() {
         for (peer_qos, protection) in MODES {
             let template =
-                StaDataHeaderTemplate::new(source(), bssid(), peer_qos, protection).unwrap();
+                DataHeaderTemplate::to_access_point(source(), bssid(), peer_qos, protection);
             let length = template.prefix_len();
-            assert!(length <= StaDataHeaderTemplate::MAX_PREFIX_LEN);
-            let fields = StaDataHeaderFields {
-                destination: Eui48::new([2, 0, 0, 0, 0, 3]),
+            assert!(length <= DataHeaderTemplate::MAX_PREFIX_LEN);
+            let fields = DataHeaderFields {
+                msdu: msdu(Eui48::new([2, 0, 0, 0, 0, 3]), EtherType::new(0x0800)),
                 sequence_number: SequenceNumber::new(42).unwrap(),
                 priority: WmmUserPriority::UP5,
-                ether_type: EtherType::new(0x0800),
             };
             let mut expected = [0xee; 64];
             encoded(peer_qos, protection, fields, &mut expected);
@@ -361,26 +384,56 @@ mod tests {
             assert!(headroom[..64 - length].iter().all(|octet| *octet == 0xdd));
             assert_eq!(headroom[64 - length..], expected[..length]);
             // The shortest headroom the build admits holds every prefix.
-            let mut exact = [0xdd; StaDataHeaderTemplate::MAX_PREFIX_LEN];
+            let mut exact = [0xdd; DataHeaderTemplate::MAX_PREFIX_LEN];
             template.write_before(fields, &mut exact);
-            let at = StaDataHeaderTemplate::MAX_PREFIX_LEN - length;
+            let at = DataHeaderTemplate::MAX_PREFIX_LEN - length;
             assert_eq!(exact[at..], expected[..length]);
         }
     }
 
+    /// What an access point sends its client is the encapsulation of the
+    /// same MSDU, its addresses the other way round.
     #[test]
-    fn a_template_serves_only_the_association_inputs_it_was_built_from() {
-        let template =
-            StaDataHeaderTemplate::new(source(), bssid(), PeerQos::Qos, LinkProtection::Ccmp)
-                .unwrap();
-        assert!(template.serves(source(), bssid(), PeerQos::Qos, LinkProtection::Ccmp));
-        assert!(!template.serves(source(), bssid(), PeerQos::NonQos, LinkProtection::Ccmp));
-        assert!(!template.serves(source(), bssid(), PeerQos::Qos, LinkProtection::Open));
-        let other =
-            OwnAddress::new(IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 9])).unwrap());
-        assert!(!template.serves(other, bssid(), PeerQos::Qos, LinkProtection::Ccmp));
-        let other =
-            Bssid::new(IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 9])).unwrap()).unwrap();
-        assert!(!template.serves(source(), other, PeerQos::Qos, LinkProtection::Ccmp));
+    fn an_access_points_template_writes_its_encapsulation() {
+        use crate::data::{DataInterfaceRole, plan_data_encapsulation};
+        let bssid = IndividualAddress::new(Eui48::new(BSSID)).unwrap();
+        let client = IndividualAddress::new(Eui48::new(LOCAL)).unwrap();
+        for (peer_qos, protection) in MODES {
+            let template = DataHeaderTemplate::to_client(client, bssid, peer_qos, protection);
+            assert_eq!(template.receiver(), client.get());
+            assert_eq!(template.transmitter(), bssid.get());
+            for priority in [WmmUserPriority::UP0, WmmUserPriority::UP6] {
+                let msdu = MsduHeader {
+                    destination: client.get(),
+                    source: Eui48::new([2, 0, 0, 0, 0, 7]),
+                    ether_type: EtherType::new(0x0800),
+                };
+                let plan = plan_data_encapsulation(
+                    DataInterfaceRole::AccessPoint,
+                    bssid.get(),
+                    bssid.get(),
+                    msdu,
+                    priority,
+                    peer_qos,
+                    QosAckPolicy::Normal,
+                );
+                let sequence_number = SequenceNumber::new(42).unwrap();
+                let mut prefix = [0xee; DataHeaderTemplate::MAX_PREFIX_LEN];
+                let header = template.write_before(
+                    DataHeaderFields {
+                        msdu,
+                        sequence_number,
+                        priority,
+                    },
+                    &mut prefix,
+                );
+                let expected = MacHeader::decode(&plan.header[..usize::from(plan.header_len)])
+                    .unwrap()
+                    .with_sequence_control(sequence_number.sequence_control())
+                    .with_protected(protection.frame_protection());
+                assert_eq!(header, expected);
+                assert!(prefix.ends_with(&plan.llc_snap));
+            }
+        }
     }
 }

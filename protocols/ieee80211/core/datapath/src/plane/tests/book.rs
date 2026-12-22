@@ -378,9 +378,13 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
                 },
                 brand: PhantomData,
             };
-            let mut plane = DataPlane::new();
-            plane.link(link(LinkProtection::Open), EIGHT);
-            plane.agreement(BE, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
+            let open = link(LinkProtection::Open);
+            let mut plane = DataPlane::new(open.bss);
+            plane.link(ACCESS_POINT_PEER, open.peer, EIGHT);
+            plane.agreement(
+                QueueId::of_tid(BE),
+                Some(TxWindow::new(SequenceNumber::ZERO, 8)),
+            );
             // The link's lifetime is 100 ms (100 000 µs). The first MSDU is
             // admitted at 1 µs, the second 40 TU later; the chain starts 60 TU
             // after the first, its retry 90 TU after it.
@@ -390,10 +394,12 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
                 let now = tu(if tag == 1 { 0 } else { 40 });
                 let mut numbers =
                     TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), Some(sequences));
-                let intake = plane.intake(
+                let intake = plane.intake::<Station, _, _, _, _>(
                     &mut tx,
+                    |_| true,
                     &(),
                     Offered {
+                        peer: ACCESS_POINT_PEER,
                         frame: &ethernet(tag, PAYLOAD),
                         priority: BE,
                         now,
@@ -415,6 +421,7 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
                 plane.publish(
                     &mut tx,
                     gate,
+                    |_| true,
                     QueueSet::first,
                     Starting {
                         now: tu(60),
@@ -467,6 +474,7 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
                 plane.publish(
                     &mut tx,
                     gate,
+                    |_| true,
                     QueueSet::first,
                     Starting {
                         now: tu(90),
@@ -528,18 +536,24 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
                 },
                 brand: PhantomData,
             };
-            let mut plane = DataPlane::new();
-            plane.link(link(LinkProtection::Open), EIGHT);
-            plane.agreement(BE, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
+            let open = link(LinkProtection::Open);
+            let mut plane = DataPlane::new(open.bss);
+            plane.link(ACCESS_POINT_PEER, open.peer, EIGHT);
+            plane.agreement(
+                QueueId::of_tid(BE),
+                Some(TxWindow::new(SequenceNumber::ZERO, 8)),
+            );
             let now = Instant::from_micros(1);
             let mut sequences = [SequenceCounter::new(SequenceNumber::ZERO); 8];
-            let mut lay = |plane: &mut DataPlane<ModelCaps>, tx: &mut _, tag: u8| {
+            let mut lay = |plane: &mut DataPlane<ModelCaps, 1>, tx: &mut _, tag: u8| {
                 let mut numbers =
                     TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), Some(sequences));
-                let intake = plane.intake(
+                let intake = plane.intake::<Station, _, _, _, _>(
                     tx,
+                    |_| true,
                     &(),
                     Offered {
+                        peer: ACCESS_POINT_PEER,
                         frame: &ethernet(tag, PAYLOAD),
                         priority: BE,
                         now,
@@ -558,6 +572,7 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
                 plane.publish(
                     &mut tx,
                     gate,
+                    |_| true,
                     QueueSet::first,
                     Starting {
                         now,
@@ -589,6 +604,7 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
                 plane.publish(
                     &mut tx,
                     gate,
+                    |_| true,
                     QueueSet::first,
                     Starting {
                         now,

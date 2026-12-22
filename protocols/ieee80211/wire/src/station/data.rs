@@ -1,8 +1,8 @@
 //! Station data encapsulation into caller-owned output.
 
 use super::{
-    CCMP_HEADER_LEN, DataHeControl, DataInterfaceRole, HT_AMSDU_BASELINE_MAX_LEN, LinkProtection,
-    SequenceNumber, StationFrameError, WmmUserPriority, plan_data_encapsulation,
+    CCMP_HEADER_LEN, DataHeControl, DataInterfaceRole, HT_AMSDU_BASELINE_MAX_LEN, SequenceNumber,
+    StationFrameError, WmmUserPriority, plan_data_encapsulation,
     plan_data_encapsulation_with_he_control,
 };
 use crate::address::{Bssid, OwnAddress};
@@ -12,8 +12,6 @@ use oer_protocols_ieee802_wire::{EtherType, Eui48};
 
 mod amsdu;
 pub use amsdu::{StaProtectedAmsduFrame, sta_protected_amsdu_frame_length};
-mod template;
-pub use template::{StaDataHeaderFields, StaDataHeaderTemplate};
 
 /// One unprotected 802.11 data MPDU sent by a station through its AP.
 ///

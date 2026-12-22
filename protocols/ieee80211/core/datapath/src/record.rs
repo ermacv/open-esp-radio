@@ -221,19 +221,15 @@ pub(crate) fn expired(record: &Frame, now: Instant, lifetime: Duration) -> bool 
 /// When a chain's end is settled.
 pub(crate) enum Settling<'s, Caps> {
     /// While the data runs, at `now`: its frames' fates as the end tells
-    /// them, a missed aggregate's frame retried as `retry` says, every
-    /// frame kept until its access category's MSDU lifetime in `edca`.
+    /// them, every frame kept until its access category's MSDU lifetime in
+    /// `edca`.
     Running {
         now: Instant,
-        retry: Option<AggregateRetry>,
         edca: &'s SupportedEdca<Caps>,
     },
     /// At the radio's stop, which ended every chain on the air: each of
     /// its frames is lost with its fate unknown, and leaves.
     Resting,
-    /// While the data runs with no link: every frame is of an ended link,
-    /// and leaves as one, neither retrying nor moving a window.
-    Unlinked,
 }
 
 /// A chain's end as both forms settle it: its frames' fates, asked frame
@@ -244,7 +240,8 @@ pub(crate) struct ChainEnd<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize> 
     queue: QueueId<PEERS>,
     sent: SentPlans<'id, Caps, K, B, D>,
     settling: Settling<'a, Caps>,
-    /// Whether a record is of its queue's link that still holds.
+    /// The link's retry rule of a missed aggregate's frame, when a record is
+    /// of its queue's link that still holds.
     current: C,
     /// The transmissions a single's retry plan makes now; `None` while
     /// the policy gives the queue no plan.
@@ -388,7 +385,7 @@ impl<Caps, E, C, T, K, B, D, const PEERS: usize> Settlement<Frame>
 where
     Caps: Ieee80211Capabilities,
     E: EventSink<DataEvent>,
-    C: Fn(QueueId<PEERS>, &Frame) -> bool,
+    C: Fn(QueueId<PEERS>, &Frame) -> Option<Option<AggregateRetry>>,
     T: FnMut(QueueId<PEERS>) -> Option<u16>,
 {
     fn frame(&mut self, record: &mut Frame) -> Delivery {
@@ -406,24 +403,20 @@ where
                 Psdu::Aggregate(AmpduLength::of_head(record.psdu))
             }
         };
-        let (now, retry, edca) = match self.settling {
-            Settling::Running { now, retry, edca } => (now, retry, edca),
+        let (now, edca) = match self.settling {
+            Settling::Running { now, edca } => (now, edca),
             Settling::Resting => {
                 // The stop ended the chain on the air: what came of it is
                 // not known.
                 report(self.events, || DataEvent::DataLost(DataLoss::Indeterminate));
                 return Delivery::Leaves;
             }
-            Settling::Unlinked => {
-                tally.chain_link = ChainLink::Ended;
-                return Delivery::Leaves;
-            }
         };
-        if !(self.current)(self.queue, record) {
+        let Some(retry) = (self.current)(self.queue, record) else {
             // An ended link's frame neither retries nor moves a window.
             tally.chain_link = ChainLink::Ended;
             return Delivery::Leaves;
-        }
+        };
         // A frame goes once a publication: its count of the publication's
         // kind counts those that may have reached a receiver, this one
         // included.
@@ -612,8 +605,8 @@ pub(crate) type SentPlans<'id, Caps, K, B, D> =
     Sent<SinglePlan<'id, Caps>, AggregatePlan<'id, Caps>, K, B, D>;
 
 /// Settle the first chain the port ended, as `settling` says: its tally;
-/// `None` while no chain ended. `current` tells a record of a link that
-/// still holds; `budget` the transmissions a single's retry plan makes, as
+/// `None` while no chain ended. `current` gives the retry rule of a record's
+/// link while that still holds; `budget` the transmissions a single's retry plan makes, as
 /// the policy gives it now (the plan is asked at each publication, and its
 /// end at the settlement, so both read the plan as it is then).
 pub(crate) fn settle_one<
@@ -637,7 +630,7 @@ where
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
-    C: Fn(QueueId<PEERS>, &Frame) -> bool,
+    C: Fn(QueueId<PEERS>, &Frame) -> Option<Option<AggregateRetry>>,
     T: FnMut(QueueId<PEERS>) -> Option<u16>,
     E: EventSink<DataEvent>,
 {

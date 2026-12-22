@@ -576,6 +576,33 @@ pub struct MacHeader {
 }
 
 impl MacHeader {
+    /// A data header in `direction` between `address1`, its receiver, and
+    /// `address2`, its transmitter, with `qos` on a QoS one: Address 3, the
+    /// Duration and the Sequence Control zero, no other bit set.
+    pub(crate) const fn data(
+        direction: DataDirection,
+        address1: Eui48,
+        address2: Eui48,
+        qos: Option<QosControl>,
+    ) -> Self {
+        Self {
+            others: FrameControlFields::from_bytes([0; 2]),
+            duration: DurationId::from_bytes([0; 2]),
+            address1,
+            address2,
+            address3: Eui48::ZERO,
+            sequence_control: SequenceControl::from_bytes([0; 2]),
+            layout: match qos {
+                None => HeaderLayout::Data { direction },
+                Some(qos) => HeaderLayout::QosData {
+                    direction,
+                    qos,
+                    ht_control: None,
+                },
+            },
+        }
+    }
+
     /// Decode the header at the start of `frame`.
     pub fn decode(frame: &[u8]) -> Option<Self> {
         DecodedHeader::decode(frame).map(|decoded| decoded.header)

@@ -40,9 +40,6 @@
 #[cfg(test)]
 extern crate std;
 
-/// The length of an Ethernet header: destination, source and EtherType.
-const ETHERNET_HEADER_LEN: usize = 14;
-
 /// The protection of a link's data MPDUs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DataProtection<K> {

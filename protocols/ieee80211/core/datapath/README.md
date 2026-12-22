@@ -8,8 +8,8 @@ its own: every instant and every arena is its caller's. It holds today:
   (`Network`), the rate policy (`Rates`) and the controller's end
   (`Told`): its transmit half and its receive half (below). It is written
   once where it lives (each form's `Engine::place`, of its layout's
-  rights and the installation's gate) and holds every place for the installation's life: a station's
-  plane or an access point's lanes, the gate's place, the key places, the
+  rights and the installation's gate) and holds every place for the installation's life: the
+  data plane, the gate's place, the key places, the
   group places, the agreements' places and the rule's. The frames lie in
   the port's book (`EngineTx`), each with the engine's record (`Frame`).
   Its state is a sum: the data is `Stopped` or flowing, and a peer is free
@@ -53,7 +53,9 @@ its own: every instant and every arena is its caller's. It holds today:
   is renewed by its removal (`InstalledGroupKey::remove`) and an
   installation; two keys of different IDs receive side by side. An access
   point's group slots are held idle;
-- `plane`: the station's data transmission over the port's transmit book;
+- `plane`: an interface's data transmission over the port's transmit book,
+  a station's to its access point and an access point's to its clients by the
+  same code (`DataPlane<K, PEERS>`);
 - `numbers`: the link's transmit numbers (`TxNumbers`: each TID's QoS
   sequence space and the station's own space, which management frames and
   non-QoS data share; the pairwise key's transmit half with its CCMP packet
@@ -73,14 +75,14 @@ its own: every instant and every arena is its caller's. It holds today:
   modulation class; nothing for a transmission that never reached the air,
   unknown where a rate cannot be timed or the end is not known;
 - the A-MPDU bound (`PpduLimit`: the port's subframes, the lower of the
-  access point's Maximum A-MPDU Length and the port's length at the
+  peer's Maximum A-MPDU Length and the port's length at the
   aggregate's rate, and what its PPDU holds in its time on the air), made at
   each publication of the rate the aggregate goes at, which also gives the
   least octets of a subframe for the recipient's minimum MPDU start spacing
   (the plane counts the delimiters once, for its bound, for the device's
   chain and for the settlement's cost), and the attempts an
   aggregate's member may miss
-  (`AggregateRetry`) under the station's transmit agreements.
+  (`AggregateRetry`) under its peer's transmit agreements.
 
 The engine's receive half. Each section that touches received units
 (`Engine::received` at the ring's signal, `returned` when the network gave
@@ -225,9 +227,9 @@ The protected frames of an access point's clients are refused, `NoKey`,
 until the engine installs their keys. These checks are the only ones: the
 station's machine (`oer-protocols-ieee80211-core-roles-sta`) keeps none of its
 own, and asks for a group key's installation and removal by its key ID, as the
-engine offers them (`GroupKeyPlace`). Nothing joins the two yet: the machine
-hands its link over once it is connected, and the engine hears EAPOL and takes
-keys of a linked peer only, so the link is due from the association on.
+engine offers them (`GroupKeyPlace`). It hands its link over at the association, held
+until its keys are confirmed, since the engine hears EAPOL and takes keys of a
+linked peer only.
 
 **The receive agreements of all peers are one store of the interface**,
 `upper-mac`'s `RxBlockAckStorage`: a station's one peer is its access point,
@@ -241,7 +243,7 @@ staging places with what is lent and what waits.
 
 An open ADDBA Request or originator's DELBA of a linked peer is the
 agreements', read in the round, on a link that does not protect its
-management frames. On one that does (`DataLink::management`, which the
+management frames. On one that does (`PeerLink::management`, which the
 station's handover says) every Action goes to the controller, which verifies
 it and hands it back (`LinkedPeer::verified_action`): an open one there
 proves nothing, and a protected one is not parsed, since its body begins with
@@ -275,39 +277,46 @@ goes back undelivered; nothing of it is owed. The data's stop writes no end:
 what the reorder retains goes back, and the agreements' places rest free at
 the radio's stop.
 
-The station's data transmission over the port's transmit book
+An interface's data transmission over the port's transmit book
 (`TxPort`, bound as `EngineTx`: the port's capabilities and its book of
 `FRAMES` buffers of `BYTES` octets, a list for each queue of the engine (a
 peer and a TID, `QueueId`), the engine's `Frame` record beside each frame,
 which names neither: its list does). The plane holds no frame
 and no book of frames: the port carries each record and gives it back
 where it asks of it, at a publication, a settlement and a withdrawal.
-`DataPlane::link` takes one link's `DataLink` (header template,
-the supported EDCA set its chains contend by, whose access categories
-close admission and name each MSDU's lifetime, the aggregate retry policy, HT
-limits, whether its management frames are protected and each TID's `TxWindow`) into its
-`Linkage::Linked` variant, a new generation of the link that every record
-laid under it carries; `DataPlane::stop` ends it and withdraws what waits
+The plane keeps two things apart:
+
+| | What it holds | Whose |
+|---|---|---|
+| `BssData` | the supported EDCA set the chains contend by (its access categories close admission and name each MSDU's lifetime), the BSS's protection facts, its color; beside it each category's contention window | the interface's, once: a station's from its association (`DataPlane::join`), and until then the standard's default set; an access point's from its engine's making |
+| `PeerLink` | the header template, the aggregate retry, the HT limits, whether management frames are protected, each TID's `TxWindow` | each linked peer's |
+
+`DataPlane::link` takes a peer's `PeerLink` into its place, a new generation
+of the link that every record laid under it carries;
+`DataPlane::stop` ends it and withdraws what waits
 of it in the port (`DataLoss::LeftBehind`);
 `DataPlane::withdraw_unpublished` withdraws every frame, keeping the link,
-before a pairwise key changes. `DataPlane::edca` takes another set the
-access point announced: the chains that start from then on contend by it,
-and each category's window is held inside its new bounds. The linked
-variant holds each category's contention window (`WindowExponent`), at
-ECWmin from the link on; each settlement moves its category's window
+before a pairwise key changes. `DataPlane::edca` takes another set the BSS announced: the chains that start from then on contend by it,
+and each category's window is held inside its new bounds. Each category has one contention
+window (`WindowExponent`), whichever peer its chains go to: at ECWmin from the
+BSS's data on; each settlement moves its category's window
 (doubled after a chain that delivered nothing and kept a frame, back to
 ECWmin otherwise), and each publication's start draws its backoff in it
 from the source its caller lends (`BackoffSource`, the engine's
 `Turn::draws`). A start's lifetime is the largest remaining lifetime
 among the chain's frames, of its category in the set
-(`SupportedEdca::remaining`). The access point's engine keeps its windows
-beside its set in the same way.
+(`SupportedEdca::remaining`).
+
+An aggregate is of one queue, so of one peer and TID, by that peer's agreement,
+limits and retry; a frame given up moves that peer's window alone and owes the
+BlockAckReq to it. The rate policy is asked with the queue
+(`PpduPlan::queue`).
 
 `DataPlane::intake` lays an MSDU as one MPDU (`Offered`: the Ethernet
 frame, its priority and the instant): it copies the frame into the
 port's buffer behind the MPDU's front (the header from the template with
 the next sequence number of its TID, the CCMP header of the key's next
-packet number, LLC/SNAP), written by `StaDataHeaderTemplate::write_before`,
+packet number, LLC/SNAP), written by `DataHeaderTemplate::write_before`,
 which cannot fail; the network's memory goes home at once. One publication
 of an access category is laid behind the chain it has out, and no more: a
 TID is laid while no other queue of its category whose data goes has a frame
@@ -333,7 +342,7 @@ gives its turn to the next. The PPDU is as the caller's rate plan gives it
 dropped, or `Nothing`): the head's record names it, an A-MPDU under the TID's
 agreement when the rate policy gives it a rate and the record after the
 head joins within what that rate sends in the aggregate's time
-(`Ppdu::Aggregate`, with the access point's spacing and the protection the
+(`Ppdu::Aggregate`, with the peer's spacing and the protection the
 BSS asks), else a single MPDU (`Ppdu::Single`, one transmission at one
 stage: a rate and a protection), so the frames of a TID whose agreement ended drain one MPDU
 at a time; each next record joins while it is inside the window and within
@@ -377,8 +386,8 @@ before its MPDU leaves it as it was. A drop under an agreement moves its
 window and owes a BlockAckReq. The debt lies in the window (`TxWindow`,
 owed or settled), marked by the one function that moves a window past a
 dropped frame, which a settlement, a withdrawal at publication and a key
-change (`DataPlane::rehead`) call; the station asks it
-(`DataPlane::bar_owed`) and says it went (`DataPlane::bar_sent`). The
+change (`DataPlane::rehead`) call; the controller asks it (`LinkedPeer::bar_owed`) and says it
+went (`LinkedPeer::bar_sent`). The
 end's `RateLesson` teaches the rate selection, a single MPDU's response
 through the caller's ACK evidence, and `Ended::cost` is what the attempt
 cost.
