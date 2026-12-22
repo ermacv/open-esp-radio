@@ -1,4 +1,4 @@
-//! The DHCPv4 client of the one interface.
+//! The DHCPv4 client of the one interface; its server is [`server`].
 //!
 //! SOURCE: RFC 2131, 3.1, 3.2, 4.1 and 4.4 (client behaviour, Figure 5's
 //! states, Table 5's fields and options); RFC 2132 for the options. The
@@ -27,6 +27,8 @@ use oer_protocols_network_wire::dhcp::{
     self, DhcpMessage, Fixed, Flags, HEADER_LEN, HardwareType, MessageSize, MessageType, Op,
     OptionCode, Seconds,
 };
+
+pub(crate) mod server;
 
 use crate::interface::{Ipv4, is_unicast};
 use crate::serial::{Serial, Serials};
@@ -116,6 +118,27 @@ impl Default for Servers {
 }
 
 impl Servers {
+    /// `addresses`, in their order of preference: at most [`DNS_SERVERS`],
+    /// checked at compile time.
+    ///
+    /// ```compile_fail,E0080
+    /// use oer_protocols_network_core::Servers;
+    /// use oer_protocols_network_wire::address::Ipv4Address;
+    /// let _ = Servers::of([Ipv4Address::new([192, 0, 2, 1]); 4]);
+    /// ```
+    pub const fn of<const N: usize>(addresses: [Ipv4Address; N]) -> Self {
+        let mut all = [Ipv4Address::UNSPECIFIED; DNS_SERVERS];
+        let (mut slots, mut given) = (all.as_mut_slice(), addresses.as_slice());
+        while let ([slot, rest @ ..], [address, after @ ..]) = (slots, given) {
+            *slot = *address;
+            (slots, given) = (rest, after);
+        }
+        Self {
+            addresses: all,
+            count: Length::constant::<N>(),
+        }
+    }
+
     pub fn as_slice(&self) -> &[Ipv4Address] {
         self.count.prefix(&self.addresses)
     }

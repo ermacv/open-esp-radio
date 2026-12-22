@@ -18,7 +18,7 @@ use oer_portable_memory::AtomicWaker;
 use oer_portable_time::Instant;
 use oer_protocols_network_core::{
     Count, Declined, Ends, NetworkOwner, OpenRefused, Outcome, Payload, Remote, RetiredResults,
-    SendRefusal, SocketId, WorkId,
+    SendRefusal, Serves, SocketId, WorkId,
 };
 use oer_protocols_network_port::FramePort;
 
@@ -427,7 +427,9 @@ impl<
     const BLOCKS: usize,
     P: FramePort,
     T: Copy,
-> Owner<B, T> for NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, T>
+    S: Serves,
+> Owner<B, T>
+    for NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, T, S>
 {
     fn declare(
         &mut self,
