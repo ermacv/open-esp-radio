@@ -3,12 +3,12 @@
 //! between its edges answered, ours is the TX power's level
 //! (`BluetoothTxPowerLevel`) set up and taken down around an empty body.
 
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{
+    BluetoothTxPowerLevel, PhyTxCalibrationParameters, record::PhyRecord, within,
+};
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister as Register;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
-use oer_soc_espressif_esp32s31_radio_phy::{
-    BluetoothTxPowerLevel, PhyTxCalibrationParameters, record::PhyRecord, within,
-};
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
@@ -34,7 +34,7 @@ const CASES: [Cold; 1] = [Cold];
 pub const PAIR: Pair<Cold> = Pair {
     name: "bt-tx-pwctrl",
     vendor: "phy_bt_tx_pwctrl_init",
-    ours: "oer_soc_espressif_esp32s31_radio_phy::{BluetoothTxPowerLevel, within}",
+    ours: "oer_soc_espressif_esp32s31_drivers_radio_phy::{BluetoothTxPowerLevel, within}",
     start: Start::InLibrary,
     arguments,
     structures: None,

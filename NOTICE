@@ -74,7 +74,7 @@ ESP32-C5).
 Translated and modified by Vladislav Ermachenkov; each function names the
 vendor function it follows:
 
-- soc/espressif/esp32s31/radio/phy and the PHY modules of soc/espressif/esp32s31/hal and
+- soc/espressif/esp32s31/drivers/radio/phy and the PHY modules of soc/espressif/esp32s31/hal and
   soc/espressif/esp32s31/pac: libphy.a calibration, tracking and analog-bus
   algorithms
 - soc/espressif/family/radio/ieee80211/policy: libpp.a and libnet80211.a rate
@@ -94,7 +94,7 @@ License:   Apache-2.0 (the repository's LICENSE, which its README applies
 
 Translated and modified by Vladislav Ermachenkov: the ROM's PHY functions
 (`phy_linear_to_db`, `phy_chan_to_freq`, `phy_rxdc_est_min`,
-`phy_rxiq_cover_mg_mp` and others) in soc/espressif/esp32s31/radio/phy and the PHY modules
+`phy_rxiq_cover_mg_mp` and others) in soc/espressif/esp32s31/drivers/radio/phy and the PHY modules
 of soc/espressif/esp32s31/hal; each names the ROM function it follows.
 
 

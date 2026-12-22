@@ -63,7 +63,7 @@ protocols/radio/{coex, port, regulatory}/
 devices/ap-octal-psram/{facts, device, model}/
 devices/spi-nor-flash/{facts, device}/
 ip/espressif/{ecc, timg}/{facts, block}/
-soc/espressif/esp32s31/{app, hal, knowledge, pac}/
+soc/espressif/esp32s31/{entry, hal, knowledge, pac}/
 soc/espressif/esp32s31/drivers/{aes, brownout, cache, cpu-clock, flash, lp-clocks, psram,
     watchdog}/
 soc/espressif/esp32s31/ip/{cache, hp-alive-sys, hp-sys-clkrst, i2c-ana-mst, iomux-mspi-pin,
@@ -71,10 +71,10 @@ soc/espressif/esp32s31/ip/{cache, hp-alive-sys, hp-sys-clkrst, i2c-ana-mst, iomu
     spi1-mem-c}/block/
 soc/espressif/esp32s31/ip/{cache, memspi3, spi1-mem-c}/model/
 soc/espressif/esp32s31/platform/{board, bootstrap, layout, runtime}/
-soc/espressif/esp32s31/radio/phy/
-soc/espressif/esp32s31/radio/ieee80211/port/
+soc/espressif/esp32s31/drivers/radio/phy/
+soc/espressif/esp32s31/drivers/radio/ieee80211/port/
 soc/espressif/esp32s31/testing/models/
-soc/espressif/family/{app, boot}/
+soc/espressif/family/{boot, entry}/
 soc/espressif/family/drivers/{efuse, pmu, receive-list, regi2c, system-timer,
     usb-serial-jtag, watchdog}/
 soc/espressif/family/registers/analog-i2c/
@@ -107,7 +107,7 @@ system and client are at `legacy-wifi-2026-11-20`.
 Inside built packages, files stay as sources outside their
 crate's module tree:
 - the family application's observation counters
-  (`soc/espressif/family/app/src/observe{.rs,/}`), whose one reader is at the tag
+  (`soc/espressif/family/entry/src/observe{.rs,/}`), whose one reader is at the tag
   `legacy-unbuilt-2026-12-08`;
 - what no step of the current work reads: the wire's ESP-NOW formats
   (`extensions/espressif{.rs,/}`), NDP Announcement (`ndpa{.rs,/}`) and
@@ -171,7 +171,7 @@ only for code proved neutral.
 
 `soc/<vendor>/<soc>/hal/src/` groups its modules in `system`, `power`, `peripherals`
 and `radio`; `peripherals` there holds a block's atoms, not its driver.
-`soc/<vendor>/<soc>/radio/` holds the crates above the HAL's radio atoms: the PHY
+`soc/<vendor>/<soc>/drivers/radio/` holds the crates above the HAL's radio atoms: the PHY
 driver, and under each protocol its port (`ieee80211/port`).
 
 ## Names

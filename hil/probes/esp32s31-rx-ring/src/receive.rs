@@ -6,16 +6,16 @@ use oer_portable_hand_over::{AffineSpscQueue, AffineSpscTrySendError, Latch, Que
 use oer_portable_memory::arena::Handle;
 use oer_portable_mmio::LayoutWord;
 use oer_portable_receive_keeper::{Down, Ends, Place};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::{
+    self as port, HalRing, Indication, KeeperOutcome, KeeperParts, KeeperRecord, Orders, PortEnds,
+    RingWords,
+};
 use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{NextAt, Standing};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEnable;
 use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, TaskControl};
 use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
-use oer_soc_espressif_esp32s31_radio_ieee80211_port::{
-    self as port, HalRing, Indication, KeeperOutcome, KeeperParts, KeeperRecord, Orders, PortEnds,
-    RingWords,
-};
 use oer_soc_espressif_family_platform_executor::{LevelLine, LevelRaise, OwnLevel, Resting};
 use oer_soc_espressif_family_platform_interrupt_table::Pend;
 

@@ -17,7 +17,7 @@ unsound = "all"
 yanked = "deny"
 ignore = [
     { id = "RUSTSEC-2026-0387", reason = "open, not accepted: crypto-bigint 0.5.5 through elliptic-curve 0.13.8 and p256 0.13.2 is the product's dependency (the Wi-Fi security core, oer-protocols-ieee80211-core-security-rsn, and the software curve engine, oer-portable-curve-software), not a host tool's; removed by a p256 on crypto-bigint 0.7.6 or later" },
-    { crate = "pin-project-lite@0.2.17", reason = "open, not accepted: a yanked version, the product's dependency (oer-soc-espressif-esp32s31-radio-phy), not a host tool's; removed by `cargo update -p pin-project-lite` (0.2.19 is published)" },
+    { crate = "pin-project-lite@0.2.17", reason = "open, not accepted: a yanked version, the product's dependency (oer-soc-espressif-esp32s31-drivers-radio-phy), not a host tool's; removed by `cargo update -p pin-project-lite` (0.2.19 is published)" },
 ]
 
 # One version of a crate. Each duplicate that exists is listed by its older
@@ -32,7 +32,7 @@ skip = [
     { crate = "cpufeatures@0.2.17", reason = "aes 0.8.4, sha1 0.10.7 and sha2 0.10.9 ask it (the RustCrypto 0.10 generation), beside cpufeatures 0.3.1 of chacha20 0.10.2 (the Wi-Fi security core) and sha2 0.11.1 (espflash 4.7.0); removed when one generation remains" },
     { crate = "crypto-common@0.1.7", reason = "aead 0.5.2, cipher 0.4.4 and digest 0.10.7 ask it (the RustCrypto 0.10 generation), beside crypto-common 0.2.2 of cipher 0.5 and digest 0.11 (the Wi-Fi security core's chacha20, espflash 4.7.0, oer-tools-image-build); removed when one generation remains" },
     { crate = "digest@0.10.7", reason = "cmac, hmac, pbkdf2, sha1, sha2 0.10.9 and md-5 0.10.6 (esp-idf-part 0.6.0 of espflash 4.7.0) ask it, beside digest 0.11.3 of sha2 0.11.1 (espflash 4.7.0) and md-5 0.11.0 (espflash 4.7.0, oer-tools-image-build): the RustCrypto generations; removed when one generation remains" },
-    { crate = "embedded-hal@0.2.7", reason = "embassy-time 0.5.1 asks both 0.2.7 and 1.0.0 (oer-portable-embassy-time, oer-soc-espressif-esp32s31-app); removed by an embassy-time without embedded-hal 0.2" },
+    { crate = "embedded-hal@0.2.7", reason = "embassy-time 0.5.1 asks both 0.2.7 and 1.0.0 (oer-portable-embassy-time, oer-soc-espressif-esp32s31-entry); removed by an embassy-time without embedded-hal 0.2" },
     { crate = "inout@0.1.4", reason = "cipher 0.4.4 asks it, beside inout 0.2.5 of cipher 0.5.2 (the Wi-Fi security core's chacha20): the RustCrypto cipher generations; removed when one generation remains" },
     { crate = "md-5@0.10.6", reason = "esp-idf-part 0.6.0 asks it, taken by espflash 4.7.0, which itself asks md-5 0.11.0 as oer-tools-image-build does; removed by an espflash whose esp-idf-part is on md-5 0.11" },
     { crate = "nix@0.26.4", reason = "serialport 4.10.1 asks it (espflash 4.7.0, oer-tools-lab-board, oer-tools-os-serial), beside nix 0.31.3 of espflash 4.7.0; removed by a serialport on nix 0.31" },

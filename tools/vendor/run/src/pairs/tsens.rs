@@ -10,9 +10,11 @@
 //! `lbu a1, 22(a5)`). SOURCE: Blobray `function-records` of the five
 //! functions on `pin:esp32s31/rom`.
 
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{
+    PhyConfig, PhyState, observe_temperature_with_hal,
+};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{TemperatureRange, selected_from};
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
-use oer_soc_espressif_esp32s31_radio_phy::{PhyConfig, PhyState, observe_temperature_with_hal};
-use oer_soc_espressif_esp32s31_radio_phy::{TemperatureRange, selected_from};
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
@@ -68,7 +70,7 @@ const CASES: [Case; 12] = [
 pub const PAIR: Pair<Case> = Pair {
     name: "tsens-temp-read",
     vendor: "phy_tsens_temp_read",
-    ours: "oer_soc_espressif_esp32s31_radio_phy::observe_temperature_with_hal",
+    ours: "oer_soc_espressif_esp32s31_drivers_radio_phy::observe_temperature_with_hal",
     start: Start::RomInLibrary,
     arguments: |_| Vec::new(),
     structures: None,

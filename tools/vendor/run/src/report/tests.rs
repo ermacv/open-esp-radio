@@ -3,7 +3,7 @@
 use super::*;
 use crate::pbus_clear::CASES;
 use oer_portable_mmio::HostTooSmall;
-use oer_soc_espressif_esp32s31_radio_phy::record::PhyRecord;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::record::PhyRecord;
 use oer_tools_analysis_journal_run::planes::{Asked, Departure, Kinds, Mark, view};
 use oer_tools_analysis_riscv_execute::{Attempt, Stop};
 use oer_tools_test_journal::{Access, Direction, Entry, Region, Width};
