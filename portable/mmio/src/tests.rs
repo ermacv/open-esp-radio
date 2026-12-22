@@ -350,6 +350,27 @@ fn a_shared_store_through_a_shared_borrow_writes_only_its_word() {
     assert_eq!(memory, [1, 0x4000_0000]);
 }
 
+/// A lent block of two words.
+struct Lent;
+impl Registers for Lent {
+    type Sharing = super::sharing::Lent;
+    const WORDS: &'static [usize] = &[0, 4];
+}
+
+#[test]
+fn a_lent_change_writes_its_bits_alone_and_reads_the_others_anew() {
+    let mut memory = [0xffff_0000, 0x2222_2222];
+    let block = Block::<Host<'_>, Lent>::host(&mut memory).expect("two words");
+    let (first, second) = (&block, &block);
+    first.change_lent::<0, 0x0001_0001>(0x0000_0001);
+    // The second user keeps what the first one left, and a value past its
+    // bits writes nothing there.
+    second.change_lent::<0, 0x0000_0010>(u32::MAX);
+    assert_eq!(first.read::<0>(), 0xfffe_0011);
+    drop(block);
+    assert_eq!(memory, [0xfffe_0011, 0x2222_2222]);
+}
+
 #[test]
 fn a_shared_block_of_device_registers_is_sync() {
     struct First;

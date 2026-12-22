@@ -3,10 +3,10 @@
 //! several of them, and the one source of their clock; and the 240 MHz
 //! reference, one of its sources.
 //!
-//! No block writes the word: its owner gives each an operation, and does in it
-//! what that block needs of the rest of the word. [`CryptoClocks`] is the group
-//! as the split gives it. [`CryptoClocks::set_up`] takes the source, which is
-//! chosen once: [`CryptoClocksOn`] has no operation that selects another, and
+//! No block writes the word: its owner sets it up and lends each block a view
+//! of its own gate and reset. [`CryptoClocks`] is the group as the split gives
+//! it. [`CryptoClocks::set_up`] takes the source, which is chosen once:
+//! [`CryptoClocksOn`] has no operation that selects another, and
 //! [`CryptoClocksOn::take_down`] gives the group back.
 //!
 //! ```compile_fail,E0599
@@ -17,21 +17,35 @@
 //! }
 //! ```
 //!
-//! The AES driver holds [`AesClock`], AES's operations alone, which gives the
-//! clocks back at its end:
+//! [`CryptoClocksOn::lend`] gives [`AesClock`] and [`EccClock`], one for each
+//! driver. Neither has the other's operations, and while one lives the group
+//! is not taken down:
 //!
-//! ```compile_fail,E0599
-//! # use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::AesClock;
-//! fn others(clock: AesClock) {
-//!     // AES's holder takes nothing of the group down.
-//!     clock.take_down();
+//! ```compile_fail,E0505
+//! # use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CryptoClocksOn;
+//! fn down(mut clocks: CryptoClocksOn) {
+//!     let lent = clocks.lend();
+//!     clocks.take_down();
+//!     lent.aes.close();
 //! }
+//! ```
+//!
+//! Both are up at once in one context, as each writes the one word by a
+//! read-modify-write: a view goes to no other task, level or hart.
+//!
+//! ```compile_fail,E0277
+//! # use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::EccClock;
+//! fn movable<T: Send>() {}
+//! movable::<EccClock<'static>>();
 //! ```
 
 use oer_portable_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{ClockGate, Reset},
-    hp_sys_clkrst::{CryptoClock, Reference240 as Reference240Word, crypto_ctrl0, ref_240m_ctrl0},
+    hp_sys_clkrst::{
+        CryptoClock, CryptoClockAes, CryptoClockEcc, Reference240 as Reference240Word,
+        crypto_ctrl0, ref_240m_ctrl0,
+    },
     instances,
 };
 
@@ -101,7 +115,16 @@ impl<P: Placement> CryptoClocks<P> {
 
     /// Switch the group's clocks on from `source`: the reference's gate when
     /// it is the source, the functional and the bus clock's common gates, then
-    /// the source, each in a store of its own.
+    /// the source, each in a store of its own; and release the resets that
+    /// hold several blocks: the group's, which holds all, DS's, which holds
+    /// AES, and ECDSA's, which holds ECC.
+    ///
+    /// **A departure.** The vendor releases them with each block's own reset:
+    /// the group's and DS's at each AES key (`aes_ll_reset_register`,
+    /// `aes_ll.h:49-57`), the group's and ECDSA's at each ECC reset
+    /// (`ecc_ll_reset_register`, `ecc_ll.h:50-58`). They are the group's and no
+    /// block's, and nobody asserts them, so its owner releases them once.
+    /// Shown by the four cases of `cargo hil run aes`.
     ///
     /// SOURCE: the model's `ESP_IDF_4D80C1B2_S31_ECC_CLOCKS`
     /// (`esp_crypto_common_clk_enable`, `esp_crypto_periph_clk_enable`) and
@@ -124,6 +147,11 @@ impl<P: Placement> CryptoClocks<P> {
         });
         self.word.modify_crypto_ctrl0(|w| {
             w.set_reg_crypto_clk_src_sel(code);
+        });
+        self.word.modify_crypto_ctrl0(|w| {
+            w.clear_reg_crypto_rst_en();
+            w.clear_reg_crypto_ds_rst_en();
+            w.clear_reg_crypto_ecdsa_rst_en();
         });
         CryptoClocksOn {
             word: self.word,
@@ -150,69 +178,88 @@ impl<P: Placement> CryptoClocksOn<P> {
         (CryptoClocks { word: self.word }, self.source)
     }
 
-    /// AES's part of the clocks, for its driver to hold.
-    pub const fn into_aes(self) -> AesClock<P> {
-        AesClock { clocks: self }
+    /// Lend AES and ECC their gates and resets.
+    pub fn lend(&mut self) -> CryptoViews<'_, P> {
+        let views = self.word.lend();
+        CryptoViews {
+            aes: AesClock(views.aes),
+            ecc: EccClock {
+                view: views.ecc,
+                source: &self.source,
+            },
+        }
     }
+}
 
-    /// Open ECC's gate and run it from its reset: the gate; its reset set and
-    /// released; the group's released, then ECDSA's, which holds ECC as well.
-    /// Its memories' power is not in this word.
-    ///
-    /// SOURCE: the model's `ESP_IDF_4D80C1B2_S31_ECC_CLOCKS`
-    /// (`_ecc_ll_enable_bus_clock`, `ecc_ll_reset_register`).
-    pub fn run_ecc_from_reset(&mut self) {
-        self.word.set_ecc_block_clock(ClockGate::Enabled);
-        self.word.set_ecc_block_reset(Reset::Asserted);
-        self.word.set_ecc_block_reset(Reset::Released);
-        self.word.modify_crypto_ctrl0(|w| {
-            w.clear_reg_crypto_rst_en();
-        });
-        self.word.modify_crypto_ctrl0(|w| {
-            w.clear_reg_crypto_ecdsa_rst_en();
-        });
-    }
+/// The views of the crypto clocks that are on, one a driver.
+pub struct CryptoViews<'a, P: Placement = At<instances::HpSysClkrst>> {
+    pub aes: AesClock<'a, P>,
+    pub ecc: EccClock<'a, P>,
 }
 
 /// AES's gate and reset, on the crypto clocks that are on.
-#[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct AesClock<P: Placement = At<instances::HpSysClkrst>> {
-    clocks: CryptoClocksOn<P>,
-}
+pub struct AesClock<'a, P: Placement = At<instances::HpSysClkrst>>(CryptoClockAes<'a, P>);
 
-impl<P: Placement> AesClock<P> {
-    /// Open AES's gate and run it from its reset: the gate; its reset set and
-    /// released; the group's and DS's released in one store, as either holds
-    /// AES in reset.
+impl<P: Placement> AesClock<'_, P> {
+    /// Open AES's gate and run it from its reset, set and released.
     ///
     /// The driver does so at each key. The reset erases the output words,
     /// which are read-only by the manual, and it is the way out of a block
     /// that stuck.
     ///
     /// SOURCE: the model's `ESP_IDF_4D80C1B2_S31_AES`
-    /// (`aes_ll_enable_bus_clock`, `aes_ll_reset_register`).
-    pub fn run_from_reset(&mut self) {
-        self.clocks.word.set_aes_block_clock(ClockGate::Enabled);
+    /// (`aes_ll_enable_bus_clock`, `aes_ll_reset_register`), but the parents'
+    /// resets, which [`CryptoClocks::set_up`] releases.
+    pub fn run_from_reset(&self) {
+        self.0.set_block_clock(ClockGate::Enabled);
         self.reset();
-        self.clocks.word.modify_crypto_ctrl0(|w| {
-            w.clear_reg_crypto_rst_en();
-            w.clear_reg_crypto_ds_rst_en();
-        });
     }
 
     /// AES's reset set and released, its gate open.
-    pub fn reset(&mut self) {
-        self.clocks.word.set_aes_block_reset(Reset::Asserted);
-        self.clocks.word.set_aes_block_reset(Reset::Released);
+    pub fn reset(&self) {
+        self.0.set_block_reset(Reset::Asserted);
+        self.0.set_block_reset(Reset::Released);
     }
 
     /// Close AES's gate.
-    pub fn close(&mut self) {
-        self.clocks.word.set_aes_block_clock(ClockGate::Disabled);
+    pub fn close(&self) {
+        self.0.set_block_clock(ClockGate::Disabled);
+    }
+}
+
+/// ECC's gate and reset, on the crypto clocks that are on.
+pub struct EccClock<'a, P: Placement = At<instances::HpSysClkrst>> {
+    view: CryptoClockEcc<'a, P>,
+    source: &'a CryptoSource<P>,
+}
+
+impl<P: Placement> EccClock<'_, P> {
+    /// What the block runs on: its calculations' times stand on it.
+    pub const fn source(&self) -> &CryptoSource<P> {
+        self.source
     }
 
-    /// The clocks whole again.
-    pub fn into_clocks(self) -> CryptoClocksOn<P> {
-        self.clocks
+    /// Open ECC's gate and run it from its reset, set and released. Its
+    /// memories' power is not in this word.
+    ///
+    /// SOURCE: the model's `ESP_IDF_4D80C1B2_S31_ECC_CLOCKS`
+    /// (`_ecc_ll_enable_bus_clock`, `ecc_ll_reset_register`), but the parents'
+    /// resets, which [`CryptoClocks::set_up`] releases.
+    pub fn run_from_reset(&self) {
+        self.view.set_block_clock(ClockGate::Enabled);
+        self.reset();
+    }
+
+    /// ECC's reset set and released, its gate open: the one way to end a
+    /// calculation that runs (`ip/espressif/ecc/facts/sources.toml`,
+    /// `HW718_S31_ECC_20261222`). It leaves the memories as they are.
+    pub fn reset(&self) {
+        self.view.set_block_reset(Reset::Asserted);
+        self.view.set_block_reset(Reset::Released);
+    }
+
+    /// Close ECC's gate.
+    pub fn close(&self) {
+        self.view.set_block_clock(ClockGate::Disabled);
     }
 }

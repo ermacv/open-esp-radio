@@ -14,6 +14,8 @@ description = "The ESP32-S31 side of an image's platform over the Espressif stag
 oer-portable-clock = { path = "../../../../../portable/clock" }
 oer-portable-diagnostics = { path = "../../../../../portable/diagnostics" }
 oer-soc-espressif-esp32s31-drivers-aes = { path = "../../drivers/aes" }
+oer-soc-espressif-esp32s31-drivers-ecc = { path = "../../drivers/ecc" }
+embassy-futures = "0.1.2"
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../drivers/watchdog" }
 oer-portable-embassy-time = { path = "../../../../../portable/embassy/time" }
 oer-portable-time = { path = "../../../../../portable/time" }

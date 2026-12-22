@@ -326,6 +326,54 @@ fn a_role_is_asked_for_once() {
 }
 
 #[test]
+fn a_shared_division_is_reached_through_a_shared_borrow() {
+    let counter = "registers = [\"CONTROL\", \"RESTART\"]\n";
+    let shared = format!("{counter}shared = true\n");
+    let fs = files(&[(counter, &shared)]);
+    let rust = Unit::load(&fs, Path::new(DIRECTORY))
+        .expect("strobes and one field stored whole may be shared")
+        .render()
+        .expect("the unit renders");
+    let words = rust
+        .split_once("Registers for CounterWords {")
+        .expect("the division's words")
+        .1;
+    assert!(words.contains("sharing::Shared;"), "{words}");
+    assert!(
+        rust.contains("pub fn trigger_restart_a_rst(&self)"),
+        "{rust}"
+    );
+    // The others are held alone.
+    assert!(!rust.contains("FirstInterruptWords {\ntype Sharing"));
+}
+
+#[test]
+fn a_shared_division_holds_no_word_whose_write_reads_and_splits_none() {
+    let counter = "registers = [\"CONTROL\", \"RESTART\"]\n";
+    let shared = format!("{counter}shared = true\n");
+    let fs = files(&[(counter, &shared)]);
+    // A second field of `CONTROL`: a store of one would lose the other's.
+    let one = "name = \"COUNT\"\nbits = \"7:0\"\nclass = \"plain\"\n";
+    let two = format!(
+        "{one}\n[[registers.fields]]\nname = \"MODE\"\nbits = \"9:8\"\nclass = \"plain\"\n"
+    );
+    fs.put(
+        &Path::new(DIRECTORY).join("facts/type.toml"),
+        TYPE.replacen(one, &two, 1).as_bytes(),
+    )
+    .expect("the file system in memory takes it");
+    let error = Unit::load(&fs, Path::new(DIRECTORY)).expect_err("the unit is refused");
+    assert_eq!(error.entity, "PULSE.Counter");
+    assert!(error.reason.contains("CONTROL"), "{error}");
+    let error = refusal(&[(
+        "interrupt = \"SECOND\"\n",
+        "interrupt = \"SECOND\"\nshared = true\n",
+    )]);
+    assert_eq!(error.entity, "PULSE.SecondInterrupt");
+    assert!(error.reason.contains("splits none"), "{error}");
+}
+
+#[test]
 fn one_block_divides_into_one_set_of_divisions() {
     // The restarts split between two divisions that share no word with the
     // interrupts': two sets.

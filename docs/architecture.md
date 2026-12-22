@@ -206,8 +206,8 @@ their word: it is set up once from the crystal or the 240 MHz reference, and
 the application entry takes the reference. The shared chip composition's `crypto` (`oer-soc-espressif-esp32s31-platform-runtime`) selects
 it and gives it to the application entry (`aes_engine`). The image's composition places the AES owner on a hart: the
 boot hart takes it from `Hardware` (Wi-Fi images), or an image that
-launches hart 1 moves `AesParts` and the crypto clocks into hart 1's launch parts and builds the
-engine there over hart 1's router (boot-smoke). Its `Silent` proof holds on
+launches hart 1 moves `AesParts` and the crypto clocks into hart 1's launch parts, and its
+task there owns the clocks and builds the engine on them over hart 1's router (boot-smoke). Its `Silent` proof holds on
 either hart: the proof checks the table's entries of every hart and that
 router's own bank, and every hart's router silences its own bank at install,
 before that hart first unmasks. The engine (`oer-soc-espressif-esp32s31-drivers-aes::AesBlocks`)
@@ -219,7 +219,7 @@ keyed run with the engine's stop, and what the stop observed stays in the
 engine's record for its holder (`last_stop`); nothing else of the failure
 outlives the keyed view, and the next key starts the accelerator as the first
 did. Its one owner is the image that takes it from the library
-(`AesPeripheral::engine`) or boot-smoke's hart-1 task. An
+(`AesAccelerator::engine`) or boot-smoke's hart-1 task. An
 operation borrows it for the length of its call (`oer_portable_crypto::rfc3394::unwrap`),
 so no operation outlives the call and no AES service, client or async
 operation exists.
@@ -244,6 +244,12 @@ arithmetic modulo the prime, and takes the crate for a test's second opinion
 alone. The map and the point of an x are procedures over an engine's one
 multiplication (`oer_portable_crypto::curve::procedure`), the same for a block
 and for software.
+The S31's block has its driver in `soc/espressif/esp32s31/drivers/ecc`, over the
+unit's atoms (`ip/espressif/ecc`): an operation is started, and awaited to its
+end by the task that owns the engine. The end of a product, a sum and a check
+is the block's interrupt; between the turns of a procedure the driver lets
+its executor's other tasks run. The engine is a guard on the crypto clocks
+that its task's owner of them lends, beside AES's view of its own.
 
 Protocol cores are **sans-IO**: frames, completed operations and the current
 time enter as values; actions and the next deadline leave as values. They

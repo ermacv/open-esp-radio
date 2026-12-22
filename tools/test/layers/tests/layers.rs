@@ -1271,6 +1271,8 @@ enum Role {
     /// the writes to that block's words over the PAC and the journal; like
     /// test support, a product package takes it only as a dev-dependency.
     BlockModel,
+    /// The host model of a unit, which names no chip (`ip/<vendor>/<unit>/model`).
+    UnitModel,
     /// `soc/<vendor>/<soc>/testing/models`: a chip's device models over the
     /// register journal, read by the tests of more than one crate. Like
     /// test support, a product package takes it only as a dev-dependency or
@@ -1326,12 +1328,14 @@ const ROLES: &[(&str, Role)] = &[
         Role::ChipAdapter,
     ),
     ("soc/espressif/esp32s31/drivers/aes", Role::HardwareDriver),
+    ("soc/espressif/esp32s31/drivers/ecc", Role::IpDriver),
     ("soc/espressif/esp32s31/ip/cache/block", Role::Ip),
     ("soc/espressif/esp32s31/ip/hp-sys-clkrst/block", Role::Ip),
     ("soc/espressif/esp32s31/ip/lp-aon-clkrst/block", Role::Ip),
     ("soc/espressif/esp32s31/ip/hp-alive-sys/block", Role::Ip),
     ("soc/espressif/esp32s31/ip/pmu/block", Role::Ip),
     ("soc/espressif/esp32s31/ip/i2c-ana-mst/block", Role::Ip),
+    ("soc/espressif/esp32s31/ip/hp-sys/block", Role::Ip),
     ("soc/espressif/esp32s31/ip/lp-ana/block", Role::Ip),
     ("soc/espressif/esp32s31/ip/lp-wdt/block", Role::Ip),
     ("soc/espressif/esp32s31/ip/memspi2/block", Role::Ip),
@@ -1425,6 +1429,7 @@ fn role(path: &str) -> Option<Role> {
         ["devices", _, "model"] => return Some(Role::DeviceModel),
         ["soc", _, _, "ip", _, "model"] => return Some(Role::BlockModel),
         ["ip", _, _, "block"] => return Some(Role::Unit),
+        ["ip", _, _, "model"] => return Some(Role::UnitModel),
         _ => {}
     }
     if let Some(role) = ROLES
@@ -1570,6 +1575,7 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 | Role::Device
                 | Role::DeviceModel
                 | Role::BlockModel
+                | Role::UnitModel
                 | Role::Portable
                 | Role::HardwareAccess
                 | Role::TestSupport
@@ -1581,6 +1587,11 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         Role::BlockModel => matches!(
             to,
             Role::Pac | Role::Ip | Role::Portable | Role::HardwareAccess | Role::TestSupport
+        ),
+        // A unit's model has its unit's accessors, no chip and no PAC.
+        Role::UnitModel => matches!(
+            to,
+            Role::Unit | Role::Portable | Role::HardwareAccess | Role::TestSupport
         ),
         // A device stands on values and transports' interfaces alone: no
         // chip, no register access.
@@ -3057,10 +3068,12 @@ fn external_crate_allowed(path: &str, role: Role, dependency: &str) -> bool {
         // engine alone; a host tool may take it as its reference.
         "aes" => path == "portable/aes-software" || role == Role::Tool,
         // P-256 is the software curve engine's alone. The security core's
-        // tests take it for a second computation, and the ECC facts probe
-        // measures it beside the accelerator.
+        // tests take it for a second computation, the accelerator's host
+        // model computes by it, and the ECC facts probe measures it beside
+        // the accelerator.
         "p256" => {
             path == "portable/curve-software"
+                || path == "ip/espressif/ecc/model"
                 || path == "hil/probes/esp32s31-ecc-facts"
                 || role == Role::Tool
         }
@@ -3522,6 +3535,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
     // take none of it.
     for path in [
         "portable/curve-software",
+        "ip/espressif/ecc/model",
         "hil/probes/esp32s31-ecc-facts",
         "tools/lab/fixture-helpers",
     ] {
@@ -3535,7 +3549,8 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         "protocols/ieee80211/core/roles/ap",
         "protocols/ieee80211/core/roles/sta",
         "protocols/ieee80211/wire",
-        "soc/espressif/esp32s31/drivers/aes",
+        "soc/espressif/esp32s31/drivers/ecc",
+        "ip/espressif/ecc/block",
         "hil/probes/esp32s31-timer-facts",
         "portable/crypto",
     ] {
@@ -4489,10 +4504,22 @@ fn test_support_breaches(
         // dependency (`tools/vendor/run` runs the HAL's models).
         if !matches!(
             role_of_package(package),
-            Some(Role::TestSupport | Role::ChipModels | Role::DeviceModel | Role::BlockModel)
+            Some(
+                Role::TestSupport
+                    | Role::ChipModels
+                    | Role::DeviceModel
+                    | Role::BlockModel
+                    | Role::UnitModel
+            )
         ) || matches!(
             role(path),
-            Some(Role::Tool | Role::ChipModels | Role::DeviceModel | Role::BlockModel)
+            Some(
+                Role::Tool
+                    | Role::ChipModels
+                    | Role::DeviceModel
+                    | Role::BlockModel
+                    | Role::UnitModel
+            )
         ) {
             continue;
         }
@@ -4522,6 +4549,7 @@ fn test_support_breaches(
                 | Role::ChipModels
                 | Role::DeviceModel
                 | Role::BlockModel
+                | Role::UnitModel
         )
     ) {
         return breaches;
@@ -7375,6 +7403,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("soc/espressif/family/boot", BY_UNOWNED_ROWS),
     ("soc/espressif/family/drivers/", BY_UNOWNED_ROWS),
     ("soc/espressif/esp32s31/drivers/aes", BY_UNOWNED_ROWS),
+    ("soc/espressif/esp32s31/drivers/ecc", BY_UNOWNED_ROWS),
     ("soc/espressif/esp32s31/drivers/cpu-clock", BY_UNOWNED_ROWS),
     ("soc/espressif/esp32s31/drivers/psram", BY_UNOWNED_ROWS),
     ("soc/espressif/esp32s31/drivers/brownout", BY_UNOWNED_ROWS),
@@ -12563,6 +12592,7 @@ mod pac_authority {
     /// The flash's driver: its tests place the command port's partition
     /// over host memory (a dev-dependency; its code names no PAC item).
     const FLASH: &str = "soc/espressif/esp32s31/drivers/flash";
+    const ECC: &str = "soc/espressif/esp32s31/drivers/ecc";
     const PAC: &str = "oer-soc-espressif-esp32s31-pac";
 
     fn inspect(
@@ -12600,7 +12630,7 @@ mod pac_authority {
                         Some(super::Role::Ip | super::Role::ChipModels | super::Role::BlockModel)
                     ) || (matches!(
                         owner,
-                        CPU_CLOCK | BROWNOUT | LP_CLOCKS | CACHE | WATCHDOG | PSRAM | FLASH
+                        CPU_CLOCK | BROWNOUT | LP_CLOCKS | CACHE | WATCHDOG | PSRAM | FLASH | ECC
                     ) && key == "dev-dependencies");
                     if name == PAC && !admitted {
                         found.push(format!("{owner}: direct PAC dependency"));
@@ -12742,6 +12772,7 @@ fn a_model_is_the_model_component_of_its_unit_s_directory() {
         role("soc/espressif/esp32s31/ip/memspi3/model"),
         Some(Role::BlockModel)
     );
+    assert_eq!(role("ip/another/unit/model"), Some(Role::UnitModel));
     assert_eq!(
         role("soc/espressif/esp32s31/ip/memspi3/block"),
         Some(Role::Ip)
@@ -12798,6 +12829,18 @@ fn the_models_edges_keep_a_device_s_model_off_the_chip() {
         Role::DeviceModel,
         "devices/d/model"
     ));
+    assert!(role_allows(Role::UnitModel, Role::Unit, "ip/v/u/block"));
+    assert!(role_allows(
+        Role::UnitModel,
+        Role::TestSupport,
+        "tools/test/journal"
+    ));
+    assert!(!role_allows(
+        Role::UnitModel,
+        Role::Pac,
+        "soc/espressif/esp32s31/pac"
+    ));
+    assert!(!role_allows(Role::Unit, Role::UnitModel, "ip/v/u/model"));
     assert!(role_allows(
         Role::ChipModels,
         Role::DeviceModel,

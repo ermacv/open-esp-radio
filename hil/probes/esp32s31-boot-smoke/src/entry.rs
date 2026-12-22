@@ -11,8 +11,8 @@ use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
 use oer_soc_espressif_esp32s31_platform_runtime::crypto::AesEngine;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every};
 use oer_soc_espressif_esp32s31_hal::system::cores::Cores;
-use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesInterrupt, AesParts};
-use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, CryptoSource, Reference240};
+use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesInterrupt, AesParts, AesPolled};
+use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, CryptoClocksOn, CryptoSource, Reference240};
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag;
 use oer_soc_espressif_esp32s31_hal::peripherals::{
     software_interrupt::{FromCpu0Irq, FromCpu1Irq},
@@ -63,9 +63,17 @@ oer_soc_espressif_family_platform_executor::tasks! {
     /// Hart 1's tasks.
     pub Hart1Tasks: InterruptExecutor<Esp32s31, 1> {
         respond(server: Server, hart: u16) = respond;
-        unwrap(server: AesServer, engine: AesEngine, hart: u16) = serve_aes;
+        unwrap(server: AesServer, aes: Hart1Aes, hart: u16) = serve_aes;
         beat(responder: LivenessResponder) = answer_beats;
     }
+}
+
+/// What hart 1's AES task makes its engine of, in its own place: the
+/// accelerator and the crypto clocks, which it owns.
+pub struct Hart1Aes {
+    accelerator: AesPolled,
+    clocks: CryptoClocksOn,
+    cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
 }
 
 /// One request to hart 1 and its answer, exchanged in place.
@@ -358,7 +366,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
 
 /// Hart 1's main, on its own stacks with its interrupt stack and exception
 /// path installed: make its own interrupt context, route its executor's
-/// timer, build the AES engine over its silent interrupt, start its executor
+/// timer, prove the AES interrupt silent, start its executor
 /// on `FROM_CPU1` with its tasks, enable its interrupts and wait for them.
 fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
     let Hart1Parts {
@@ -386,19 +394,17 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
     let Ok(silent) = router.silent::<AesInterrupt>() else {
         fail(oer_portable_diagnostics::name!("hart1-aes-silent"; 32));
     };
-    let engine = oer_soc_espressif_esp32s31_platform_runtime::crypto::aes_engine(
-        aes,
-        clocks,
-        CryptoSource::Reference240(reference_240),
-        silent,
+    let aes = Hart1Aes {
+        accelerator: aes.into_polled(silent),
+        clocks: clocks.set_up(CryptoSource::Reference240(reference_240)),
         cycles,
-    );
+    };
     let spawner = executor
         .start::<Hart1Tasks, _, _, 1, _>(hart, router, token, irq)
         .unwrap_or_else(|failure| failure.reset());
     let id = u16::from(hart.id());
     if Hart1Tasks::respond(&spawner, exchange, id).is_err()
-        || Hart1Tasks::unwrap(&spawner, unwrap, engine, id).is_err()
+        || Hart1Tasks::unwrap(&spawner, unwrap, aes, id).is_err()
         || Hart1Tasks::beat(&spawner, liveness).is_err()
     {
         fail(oer_portable_diagnostics::name!("hart1-task-start"; 32));
@@ -429,7 +435,12 @@ async fn respond(mut server: Server, hart: u16) {
 /// Hart 1's AES task: take each unwrap request, wait [`HART1_TIMER`] on
 /// hart 1's timer, run the request on hart 1's AES engine (whose block waits
 /// are hart 1's timers too) and hand the response back in the next exchange.
-async fn serve_aes(mut server: AesServer, mut engine: AesEngine, hart: u16) {
+async fn serve_aes(mut server: AesServer, mut aes: Hart1Aes, hart: u16) {
+    let mut engine: AesEngine<'_> = oer_soc_espressif_esp32s31_platform_runtime::crypto::aes_engine(
+        &mut aes.accelerator,
+        aes.clocks.lend().aes,
+        aes.cycles,
+    );
     loop {
         let mut request = None;
         if server

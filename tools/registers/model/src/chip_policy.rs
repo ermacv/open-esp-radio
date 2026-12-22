@@ -224,6 +224,7 @@ fn resolve_divisions(
                 || !part.interrupt.is_empty()
                 || part.isr_side
                 || part.shared
+                || part.lent
                 || part.hart_proof.is_some()
                 || part.read_only
                 || part.copy

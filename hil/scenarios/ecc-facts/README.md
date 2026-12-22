@@ -12,8 +12,9 @@ with the `aes` crate. The operands are random, the same each run.
 | `borders` | scalars around zero and n, equal and opposite points, infinity, points off the curve, a division by zero | answered |
 | `software` | the `p256` crate on the hart | every result the host's |
 | `root-by-multiplications` | a root by 260 modular multiplications, an inverse by one division | every result the host's |
-| `cut-in-the-middle` | a multiplication cut at ten places by the clock word's reset, and by its start cleared: when its start clears, and a known one started at once | the known one right after the clock word's reset |
-| `interrupt` | each calculation with its interrupt | one interrupt each, the start clear by then |
+| `driver` | 64 each of the contract's five operations by the driver, from both sources | every result the host's; a map by the crate's own map of RFC 9380 |
+| `driver-borders` | a point added to itself and to its opposite, coordinates off the curve, an x from p on | each the contract's answer |
+| `driver-let-go` | a product and a map let go at seven places, a known product after each | the known one right |
 | `aes` | 256 AES-128 blocks from both sources | the last block the host's |
 
 Every answer is a measure of the results file. Times are the hart's cycles;

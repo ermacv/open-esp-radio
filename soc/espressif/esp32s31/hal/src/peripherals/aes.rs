@@ -44,7 +44,7 @@ pub trait Registers {
 /// hart keeps it in `Hardware`, or the image moves it to a secondary hart
 /// through that hart's launch parts, whose router then gives the polling engine
 /// its `Silent` proof. Its gate and its reset are the crypto clocks'
-/// (`Hardware::crypto_clocks`), which go with it.
+/// (`Hardware::crypto_clocks`), whose owner goes with it and lends them there.
 pub struct AesParts {
     accelerator: Accelerator<AesPlacement>,
     interrupt: AesInterrupt,
@@ -60,14 +60,32 @@ impl AesParts {
         }
     }
 
-    /// Retain the unbound interrupt capability while polling Typical AES,
-    /// with AES's part of the crypto clocks.
-    pub fn into_polled(self, clock: AesClock, silent: Silent<AesInterrupt>) -> AesRegisters {
-        AesRegisters {
+    /// The accelerator for an owner that polls it: its interrupt is proven
+    /// silent and stays unbound.
+    pub fn into_polled(self, silent: Silent<AesInterrupt>) -> AesPolled {
+        AesPolled {
             accelerator: self.accelerator,
+            _interrupt: self.interrupt,
+            _silent: silent,
+        }
+    }
+}
+
+/// The accelerator with the proof that no CPU line receives its interrupt,
+/// before the crypto clocks are lent to it. It may go to the task that owns
+/// them.
+pub struct AesPolled {
+    accelerator: Accelerator<AesPlacement>,
+    _interrupt: AesInterrupt,
+    _silent: Silent<AesInterrupt>,
+}
+
+impl AesPolled {
+    /// The accelerator on its clock.
+    pub const fn on<'a>(&'a mut self, clock: AesClock<'a>) -> AesRegisters<'a> {
+        AesRegisters {
+            accelerator: &mut self.accelerator,
             clock,
-            interrupt: self.interrupt,
-            silent,
         }
     }
 }
@@ -84,30 +102,13 @@ impl InterruptSource for AesInterrupt {
         <Interrupt<AesPlacement> as InterruptSource>::SOURCE;
 }
 
-/// The sole owner of the accelerator, retaining proof that no CPU line receives AES IRQ.
-pub struct AesRegisters {
-    accelerator: Accelerator<AesPlacement>,
-    clock: AesClock,
-    interrupt: AesInterrupt,
-    silent: Silent<AesInterrupt>,
+/// The accelerator on its clock, in the context that lends both.
+pub struct AesRegisters<'a> {
+    accelerator: &'a mut Accelerator<AesPlacement>,
+    clock: AesClock<'a>,
 }
 
-impl AesRegisters {
-    /// The accelerator, its part of the crypto clocks and the proof of its
-    /// silence, as [`AesParts::into_polled`] took them.
-    pub fn into_parts(self) -> (AesParts, AesClock, Silent<AesInterrupt>) {
-        (
-            AesParts {
-                accelerator: self.accelerator,
-                interrupt: self.interrupt,
-            },
-            self.clock,
-            self.silent,
-        )
-    }
-}
-
-impl Registers for AesRegisters {
+impl Registers for AesRegisters<'_> {
     fn run_from_reset(&mut self) {
         self.clock.run_from_reset();
     }
@@ -155,13 +156,13 @@ impl Registers for AesRegisters {
 #[cfg(test)]
 mod tests {
     /// The image's composition places AES on a hart: the parts move by value
-    /// through a secondary hart's launch mailbox, and the polled owner and
-    /// its silence proof into that hart's task.
+    /// through a secondary hart's launch mailbox, and the polled accelerator
+    /// with its silence proof into that hart's task.
     #[test]
     fn aes_owners_move_to_the_hart_the_composition_places_them_on() {
         fn movable<T: Send>() {}
         movable::<super::AesParts>();
-        movable::<super::AesRegisters>();
+        movable::<super::AesPolled>();
         movable::<super::AesInterrupt>();
     }
 }

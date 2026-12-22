@@ -8,10 +8,17 @@
 //! several instances share (`[[shared-controls]]`) gets one setter named
 //! after the shared control, never one per user, so no user's name hides
 //! that the bit is also another's. Mux links get none.
+//!
+//! A `lent` part gives them to no one but the instances: a view for each,
+//! with its links' setters through `&self`, all of them made at once from
+//! the part's one borrow (`lend`).
 
 use oer_portable_address_space::Offset;
 use oer_portable_bounded::Index;
-use std::{collections::BTreeSet, fmt::Write as _};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+};
 
 use oer_tools_registers_shape::{
     Error,
@@ -28,6 +35,9 @@ use crate::chip_model::{ChipModel, ControlKind, ExpandedControl};
 /// One generated control: its method, the field it sets and its sources.
 struct Control<'m> {
     method: String,
+    /// The instance the link is of and the setter's name without it; none
+    /// for a control several instances share.
+    of: Option<(&'m str, String)>,
     what: String,
     kind: ControlKind,
     field: &'m str,
@@ -49,6 +59,7 @@ struct Control<'m> {
 /// `plain` field without named values is refused.
 pub(super) fn render(
     body: &mut String,
+    output: &mut String,
     plan: &TypePlan<'_>,
     owner: &Owner<'_>,
     mode: Mode,
@@ -58,6 +69,8 @@ pub(super) fn render(
     if mode != Mode::Owned {
         return Ok(());
     }
+    // The views of a lent part, by instance.
+    let mut views: BTreeMap<&str, String> = BTreeMap::new();
     for control in controls(model) {
         // A control outside the owner's instance is another owner's.
         let Some(offset) = control
@@ -110,6 +123,25 @@ pub(super) fn render(
             ControlKind::Reset => ("reset", "Assert or release"),
             ControlKind::Mux => continue,
         };
+        if owner.part.lent {
+            // A field of several instances is no role's: the owner writes it.
+            if let Some((instance, method)) = &control.of {
+                let _ = writeln!(
+                    views.entry(instance).or_default(),
+                    "/// {verb} the {} (`{}`): one read-modify-write; every other bit keeps\n\
+                     /// the value read.\n///\n/// SOURCE: {}.\n\
+                     #[inline]\npub fn {method}(&self, {parameter}: {}) {{\n\
+                     self.0.change_lent::<0x{offset:x}, 0x{:08x}>({});\n}}\n",
+                    control.what,
+                    control.field,
+                    control.sources.join(", "),
+                    field.write_type(Some(&template.module())),
+                    field.mask(),
+                    field.positioned_of(parameter),
+                );
+            }
+            continue;
+        }
         let _ = writeln!(
             body,
             "/// {verb} the {} (`{}`); every other bit keeps the value read.\n\
@@ -124,6 +156,59 @@ pub(super) fn render(
             field.method(),
         );
     }
+    if owner.part.lent {
+        render_views(body, output, owner, &views)?;
+    }
+    Ok(())
+}
+
+/// The views of a lent part: a type for each instance with its setters, the
+/// set of them, and the borrow that makes it.
+fn render_views(
+    body: &mut String,
+    output: &mut String,
+    owner: &Owner<'_>,
+    views: &BTreeMap<&str, String>,
+) -> Result<(), Error> {
+    let name = owner.name();
+    if views.len() < 2 {
+        return Err(Error::new(
+            &format!("{}.{name}", owner.partition),
+            format!(
+                "a lent part has the clock or reset links of several instances in its words, not of {}",
+                views.len()
+            ),
+        ));
+    }
+    let (mut fields, mut made) = (String::new(), String::new());
+    for (instance, setters) in views {
+        let (view, member) = (
+            format!("{name}{}", names::camel(instance)),
+            names::snake(instance),
+        );
+        let _ = writeln!(
+            output,
+            "/// `{instance}`'s operations on the words [`{name}`] lends, and no other's.\n\
+             /// It stays in the context of the part's owner: it is neither `Send` nor\n\
+             /// `Sync`.\n\
+             pub struct {view}<'a, P: oer_portable_mmio::Placement>(&'a oer_portable_mmio::Block<P, {name}Words>);\n\n\
+             impl<P: oer_portable_mmio::Placement> {view}<'_, P> {{\n{setters}}}\n"
+        );
+        let _ = writeln!(fields, "pub {member}: {view}<'a, P>,");
+        let _ = writeln!(made, "{member}: {view}(block),");
+    }
+    let _ = writeln!(
+        output,
+        "/// The views of [`{name}`], one an instance.\n\
+         pub struct {name}Views<'a, P: oer_portable_mmio::Placement> {{\n{fields}}}\n"
+    );
+    let _ = writeln!(
+        body,
+        "/// Lend the words to the instances they gate and reset. While a view lives,\n\
+         /// the owner writes none of them.\n\
+         #[inline]\npub fn lend(&mut self) -> {name}Views<'_, P> {{\nlet block = &self.0;\n\
+         {name}Views {{\n{made}}}\n}}\n"
+    );
     Ok(())
 }
 
@@ -150,6 +235,10 @@ fn controls(model: &ChipModel) -> Vec<Control<'_>> {
         .iter()
         .filter(|link| gate(link) && !shared.contains(link.field.identity.as_str()))
         .map(|link| Control {
+            of: Some((
+                link.instance.as_str(),
+                format!("set_{}_{}", names::snake(&link.role), suffix(link.kind)),
+            )),
             method: format!(
                 "set_{}_{}_{}",
                 names::snake(&link.instance),
@@ -181,6 +270,7 @@ fn controls(model: &ChipModel) -> Vec<Control<'_>> {
             continue;
         };
         controls.push(Control {
+            of: None,
             method: format!("set_{}_{}", names::snake(&shared.name), suffix(link.kind)),
             what: format!(
                 "shared {} `{}` of {}",

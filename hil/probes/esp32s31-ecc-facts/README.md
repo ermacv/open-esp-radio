@@ -2,14 +2,16 @@
 
 The facts of the ESP32-S31's ECC accelerator on the stand: how long each
 calculation on P-256 takes from the crystal and from the 240 MHz reference,
-what it answers, what cuts it, and its interrupt; beside it the `p256` crate
-on the hart and one AES block, so that their times come from one session.
+what it answers; beside it the `p256` crate
+on the hart, the driver, and one AES block, so that their times come from one session.
 
 The image is a staged boot with the boot hart's thread executor and the HIL
 console and agent. It runs one calculation a request, with the operands the
 host sends, and answers with what the hardware showed. A calculation is
-started with the hart's interrupts masked and polled by `CONF.START`; its time
-is the hart's cycles from the start's store to the read that saw it clear.
+started with the hart's interrupts masked and polled by its raw status; its
+time is the hart's cycles from the start's store to the read that saw the end.
+An operation of the contract goes through the product's driver instead
+(`soc/espressif/esp32s31/drivers/ecc`), which is set up for it and taken down.
 The host program holds the expected results and the verdict
 ([`ecc-facts`](../../scenarios/ecc-facts/README.md)).
 
@@ -31,10 +33,13 @@ The software curve is the `p256` crate itself (`src/software.rs` says why not
 |---|---|
 | `ecc-facts/find` | the words around the accelerator before the image's first write to them |
 | `ecc-facts/calculate` | one calculation: its time, the verdict, the memories |
-| `ecc-facts/cut` | a calculation cut in the middle by the clock word's reset or by its start cleared; when the start clears, or a multiplication started at once |
-| `ecc-facts/interrupted` | a calculation whose end is the interrupt |
+| `ecc-facts/operate` | one operation by the driver, with its interrupt; to its end, or let go in the middle |
 | `ecc-facts/chain` | a root modulo p by the accelerator's multiplications |
 | `ecc-facts/compute` | the same operations by `p256` |
 | `ecc-facts/encrypt` | AES blocks, one after another |
 
 Run it with `cargo hil run ecc-facts --board <board>` under a lease.
+
+What cuts a calculation (a cleared start does not, the clock word's reset does)
+and when `CONF.START` clears was measured by this probe at `a7c74b1f0`
+(`ip/espressif/ecc/facts/sources.toml`, `HW718_S31_ECC_20261222`).

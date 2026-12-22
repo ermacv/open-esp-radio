@@ -13,7 +13,8 @@ static WRITER: ConstStaticCell<Writer> = ConstStaticCell::new(Writer::new());
 oer::entry!(boot);
 
 fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
-    let engine = p.aes.engine(&mut boot)?;
+    let mut aes = p.aes.open(&mut boot)?;
+    let mut crypto = p.crypto.on();
     let console = Console::open(p.console, &mut boot)?;
     let evidence = boot.evidence();
     let records = Records {
@@ -25,8 +26,9 @@ fn boot(p: Peripherals, mut boot: Boot) -> Result<impl Started, Error> {
     Ok(boot.run(move || async move {
         // The AES service is commands alone: nothing observes, and the
         // engine commands, each unwrap to completion on the library's
-        // synchronous AES engine.
-        let mut commander = Engine::new(engine, |engine: &oer::AesEngine| {
+        // synchronous AES engine, made here on the clocks this task owns.
+        let engine = aes.engine(crypto.lend().aes);
+        let mut commander = Engine::new(engine, |engine: &oer::AesEngine<'_>| {
             engine.last_stop().map(|stop| match stop {
                 oer::AesStop::Timeout { observation } => {
                     oer_hil_services_aes::EngineObservation::Timeout { observation }

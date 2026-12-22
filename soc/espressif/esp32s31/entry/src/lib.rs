@@ -71,7 +71,7 @@ const fn executor_observer<const SLOT: usize>() -> oer_portable_trace::Noop {
 }
 
 mod aes;
-pub use aes::{AesEngine, AesStop};
+pub use aes::{AesAccelerator, AesClock, AesEngine, AesStop, CryptoClocksOn, CryptoViews};
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, Reference240};
 
 #[cfg(feature = "console")]
@@ -113,9 +113,11 @@ oer_soc_espressif_family_platform_executor::time_driver!(Esp32s31);
 
 /// The peripherals an application may take, each once.
 pub struct Peripherals {
-    /// The AES accelerator: [`AesPeripheral::engine`] makes it the image's
+    /// The AES accelerator: [`AesPeripheral::open`] gives it for the image's
     /// synchronous AES engine.
     pub aes: AesPeripheral,
+    /// The clocks of the crypto blocks, which an engine is made on.
+    pub crypto: CryptoPeripheral,
     /// The USB Serial/JTAG console: [`Console::open`] takes it.
     #[cfg(feature = "console")]
     pub console: ConsolePeripheral,
@@ -123,9 +125,12 @@ pub struct Peripherals {
     pub cpu: cpu::Cpu0,
 }
 
-/// The AES accelerator's owner, with the clocks it runs on.
-pub struct AesPeripheral {
-    pub(crate) parts: AesParts,
+/// The AES accelerator's owner.
+pub struct AesPeripheral(pub(crate) AesParts);
+
+/// The crypto blocks' clocks: [`CryptoPeripheral::on`] switches them on for
+/// the task that makes the engines.
+pub struct CryptoPeripheral {
     pub(crate) clocks: CryptoClocks,
     pub(crate) reference_240: Reference240,
 }
@@ -576,8 +581,8 @@ pub fn start<S: Started, H: GroupStarted>(
                     reset_cause: causes
                         .of(oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART),
                     entropy: hardware.entropy,
-                    aes: AesPeripheral {
-                        parts: hardware.aes,
+                    aes: AesPeripheral(hardware.aes),
+                    crypto: CryptoPeripheral {
                         clocks: hardware.crypto_clocks,
                         reference_240: hardware.reference_240,
                     },
@@ -618,6 +623,7 @@ pub fn start<S: Started, H: GroupStarted>(
     };
     let peripherals = Peripherals {
         aes: hardware.aes,
+        crypto: hardware.crypto,
         #[cfg(feature = "console")]
         console: ConsolePeripheral(interrupts.console_usb),
         cpu: cpu::Cpu0::new(hardware.cache_counters),
@@ -757,6 +763,7 @@ struct Owned {
     reset_cause: ResetCause,
     entropy: EntropyRegisters,
     aes: AesPeripheral,
+    crypto: CryptoPeripheral,
     system_timer: SystemTimer,
     software: SoftwareInterrupts,
     watchdog: ArmedRtcWatchdog,

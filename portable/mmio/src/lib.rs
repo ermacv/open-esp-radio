@@ -33,6 +33,11 @@
 //!   strobes and one-field registers stored whole) is written through
 //!   `&self` with [`Block::write_shared`]; at an instance ([`At`]) it is
 //!   `Sync`, so one owner in a `static` serves every execution context.
+//! - **Who may lend a block.** A block whose words list [`LentRegisters`] is
+//!   written through `&self` with [`Block::change_lent`], one
+//!   read-modify-write of named bits with no code of a caller between the
+//!   read and the write. It is not `Sync`, so whoever borrows it is on its
+//!   owner's context, and no other write falls between the two.
 //! - **Field values** are the PAC's own type (`Bits` of the generated
 //!   root): a value is cut to a field only there.
 
@@ -406,10 +411,16 @@ pub mod sharing {
     /// Whole-word stores and side-effect-free reads may be shared.
     pub struct Shared;
 
+    /// Read-modify-writes of named bits may go through shared borrows of one
+    /// context: the block is not `Sync`.
+    pub struct Lent(PhantomData<Cell<()>>);
+
     impl super::sealed::Sharing for Owned {}
     impl super::sealed::Sharing for Shared {}
+    impl super::sealed::Sharing for Lent {}
     impl super::Sharing for Owned {}
     impl super::Sharing for Shared {}
+    impl super::Sharing for Lent {}
 }
 
 /// The words of a block that every execution context may reach at once:
@@ -437,6 +448,29 @@ pub mod sharing {
 pub trait SharedRegisters: Registers<Sharing = sharing::Shared> {}
 
 impl<R: Registers<Sharing = sharing::Shared>> SharedRegisters for R {}
+
+/// The words of a block whose owner lends it to several users of one
+/// context: a word that has a field for each of them, where every write reads
+/// the other users' fields and writes them back. A handler, another interrupt
+/// level or the other hart would lose such a write, so the block is not
+/// `Sync`, and a borrow of it leaves its context by no safe way:
+///
+/// ```compile_fail,E0277
+/// # struct Words;
+/// # impl oer_portable_mmio::Registers for Words {
+/// #     type Sharing = oer_portable_mmio::sharing::Lent;
+/// #     const WORDS: &'static [usize] = &[0];
+/// # }
+/// # struct Block0;
+/// # impl oer_portable_mmio::Instance for Block0 {
+/// #     const BASE: usize = 0x1000;
+/// # }
+/// fn send<T: Send>() {}
+/// send::<&oer_portable_mmio::Block<oer_portable_mmio::At<Block0>, Words>>();
+/// ```
+pub trait LentRegisters: Registers<Sharing = sharing::Lent> {}
+
+impl<R: Registers<Sharing = sharing::Lent>> LentRegisters for R {}
 
 /// The number of a source of a chip's interrupt matrix. Which numbers the
 /// matrix has is the chip's, checked where a source is routed.
@@ -1112,6 +1146,22 @@ impl<P: Placement, R: SharedRegisters> Block<P, R> {
         };
         self.place
             .store_byte(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())), value)
+    }
+}
+
+impl<P: Placement, R: LentRegisters> Block<P, R> {
+    /// One read-modify-write of the word at byte `OFFSET`, through a shared
+    /// borrow: its bits `BITS` become `value`'s, and every other keeps the
+    /// value read.
+    #[inline(always)]
+    pub fn change_lent<const OFFSET: usize, const BITS: u32>(&self, value: u32) {
+        const {
+            if !(listed(R::WORDS, OFFSET)) {
+                panic!("the block lists the word");
+            }
+        };
+        let kept = self.place.load(OFFSET) & !BITS;
+        self.place.store(OFFSET, kept | (value & BITS))
     }
 }
 
