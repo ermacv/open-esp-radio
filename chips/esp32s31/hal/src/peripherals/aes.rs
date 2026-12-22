@@ -1,13 +1,11 @@
 //! CPU Typical AES atoms. Sequencing, completion waits and error policy are
-//! the chip crypto driver's responsibility. The polling owner enables no DMA
-//! and no AES IRQ; an [`InterruptingAes`] owner, whose interrupt part a
-//! handler holds, may enable the IRQ and run DMA-AES transfers over the
-//! AES's AXI-DMA channel ([`super::aes_dma`]).
+//! the chip crypto driver's responsibility. The owner polls: it enables no
+//! AES IRQ and no transfer by DMA.
 //! SOURCE: ESP_IDF_4D80C1B2_S31_AES and TRM_S31_V01_AES in registers/evidence.
 
 use oer_chips_esp32s31_pac::{
     aes, hp_sys_clkrst,
-    ownership::{AesPeripherals, AxiDmaPeripherals, CryptoClockPeripherals},
+    ownership::{AesPeripherals, CryptoClockPeripherals},
 };
 use oer_chips_family_platform_interrupt_table::Silent;
 use oer_portable_mmio::InterruptSource;
@@ -15,11 +13,6 @@ use oer_portable_mmio::InterruptSource;
 mod ops;
 #[cfg(test)]
 mod ops_tests;
-
-use super::aes_dma::{AesDma, AesDmaChannel, DmaLengthError};
-
-/// The block modes of a DMA-AES transfer.
-pub use oer_chips_esp32s31_pac::aes::block_mode::BlockMode as DmaBlockMode;
 
 /// The generated Typical/DMA status names; a code without one is no state
 /// the driver accepts.
@@ -59,65 +52,37 @@ pub struct AesParts {
     program: aes::AesProgram,
     clock: hp_sys_clkrst::CryptoClock,
     interrupt: AesInterrupt,
-    dma: AesDmaChannel,
 }
 
 impl AesParts {
-    pub(crate) fn new(
-        aes: AesPeripherals,
-        clock: CryptoClockPeripherals,
-        dma: AxiDmaPeripherals,
-    ) -> Self {
+    pub(crate) fn new(aes: AesPeripherals, clock: CryptoClockPeripherals) -> Self {
         Self {
             program: aes.aes_program,
             clock: clock.crypto_clock,
             interrupt: AesInterrupt {
-                part: aes.aes_interrupt,
+                _part: aes.aes_interrupt,
             },
-            dma: AesDmaChannel::new(dma),
         }
     }
 
-    /// The program owner and the interrupt part apart: the image's router
-    /// binds the part to a handler, which clears it ([`AesInterrupt::clear`]),
-    /// and the owner may enable the interrupt
-    /// ([`InterruptingAes::enable_interrupt`]).
-    pub fn into_interrupting(self) -> (InterruptingAes, AesInterrupt) {
-        (
-            InterruptingAes {
-                program: self.program,
-                clock: self.clock,
-                dma: self.dma,
-            },
-            self.interrupt,
-        )
-    }
-
-    /// Retain the unbound DMA interrupt capability and the unused DMA
-    /// channel while polling Typical AES.
+    /// Retain the unbound interrupt capability while polling Typical AES.
     pub fn into_polled(self, silent: Silent<AesInterrupt>) -> AesRegisters {
         AesRegisters {
             program: self.program,
             clock: self.clock,
             _interrupt: self.interrupt,
             _silent: silent,
-            _dma: self.dma,
         }
     }
 }
 
-/// The AES interrupt (DMA completion, TRM_S31_V01_AES): a polling owner keeps
-/// it unbound; an interrupting owner's handler holds it.
+/// The AES interrupt, the end of a transfer by DMA (TRM_S31_V01_AES): the
+/// polling owner keeps it unbound, and a composition proves by it that the
+/// source is silent.
 pub struct AesInterrupt {
-    part: aes::AesInterrupt,
+    _part: aes::AesInterrupt,
 }
 
-impl AesInterrupt {
-    /// Acknowledge the interrupt (`INT_CLEAR`).
-    pub fn clear(&mut self) {
-        ops::clear_interrupt(&mut self.part);
-    }
-}
 impl InterruptSource for AesInterrupt {
     const SOURCE: oer_portable_mmio::SourceNumber = <aes::AesInterrupt as InterruptSource>::SOURCE;
 }
@@ -128,7 +93,6 @@ pub struct AesRegisters {
     clock: hp_sys_clkrst::CryptoClock,
     _interrupt: AesInterrupt,
     _silent: Silent<AesInterrupt>,
-    _dma: AesDmaChannel,
 }
 
 impl AesRegisters {
@@ -139,120 +103,56 @@ impl AesRegisters {
     }
 }
 
-/// The sole program owner whose interrupt part a handler holds: it may
-/// enable the AES interrupt.
-pub struct InterruptingAes {
-    program: aes::AesProgram,
-    clock: hp_sys_clkrst::CryptoClock,
-    dma: AesDmaChannel,
-}
-
-impl InterruptingAes {
-    /// Enable the AES interrupt (`INT_ENA`).
-    pub fn enable_interrupt(&mut self) {
-        ops::enable_interrupt(&mut self.program);
+impl Registers for AesRegisters {
+    fn enable_clock(&mut self) {
+        ops::enable_clock(&mut self.clock);
     }
-
-    /// Clock and reset the AES's AXI-DMA, open its access ranges and connect
-    /// channel 0 to the AES.
-    pub fn prepare_dma(&mut self) {
-        self.dma.prepare();
+    fn disable_clock(&mut self) {
+        ops::disable_clock(&mut self.clock);
     }
-
-    /// Write the IV (CBC) or initial counter block (CTR), as little-endian
-    /// words of its bytes.
-    pub fn write_iv(&mut self, words: &BlockWords) {
-        ops::write_iv(&mut self.program, words);
+    fn assert_reset(&mut self) {
+        ops::assert_reset(&mut self.clock);
     }
-
-    /// Start a transfer of the input `storage` holds through the AES in
-    /// `mode` (CTR increments the counter's last 32 bits) into its output
-    /// buffer, under the loaded key and encryption mode.
-    ///
-    /// # Errors
-    /// [`DmaLengthError`] when `storage` holds no input; nothing is started.
-    pub fn start_dma(
-        &mut self,
-        storage: &AesDma,
-        mode: DmaBlockMode,
-    ) -> Result<(), DmaLengthError> {
-        let length = storage.arm().ok_or(DmaLengthError(0))?;
-        let (input, output) = storage.links();
-        self.dma.start(input, output);
-        ops::start_dma(&mut self.program, mode, length);
-        Ok(())
+    fn release_reset(&mut self) {
+        ops::release_reset(&mut self.clock);
     }
-
-    /// Whether the started transfer is complete: `STATE` reads `DONE` and
-    /// the DMA handed the output descriptor back.
-    pub fn dma_done(&self, storage: &AesDma) -> bool {
-        ops::is_done(&self.program) && storage.output_returned()
+    fn release_parent_resets(&mut self) {
+        ops::release_parent_resets(&mut self.clock);
     }
-
-    /// End the complete transfer: `DMA_EXIT`, then `DMA_ENABLE` cleared.
-    pub fn finish_dma(&mut self) {
-        ops::finish_dma(&mut self.program);
+    fn disable_interrupt(&mut self) {
+        ops::disable_interrupt(&mut self.program);
+    }
+    fn disable_dma(&mut self) {
+        ops::disable_dma(&mut self.program);
+    }
+    fn decrypt128(&mut self) {
+        ops::decrypt128(&mut self.program);
+    }
+    fn encrypt128(&mut self) {
+        ops::encrypt128(&mut self.program);
+    }
+    fn disable_pseudo_rounds(&mut self) {
+        ops::disable_pseudo_rounds(&mut self.program);
+    }
+    fn hold(&mut self) {
+        ops::hold(&mut self.program);
+    }
+    fn write_key(&mut self, words: &KeyWords) {
+        ops::write_key(&mut self.program, words);
+    }
+    fn write_block(&mut self, words: &BlockWords) {
+        ops::write_block(&mut self.program, words);
+    }
+    fn start(&mut self) {
+        ops::start(&mut self.program);
+    }
+    fn state(&self) -> AesStateField {
+        ops::state(&self.program)
+    }
+    fn read_block(&self) -> BlockWords {
+        ops::read_block(&self.program)
     }
 }
-
-/// The atoms over an owner's program and clock words, for each owner.
-macro_rules! typical_atoms {
-    ($owner:ty) => {
-        impl Registers for $owner {
-            fn enable_clock(&mut self) {
-                ops::enable_clock(&mut self.clock);
-            }
-            fn disable_clock(&mut self) {
-                ops::disable_clock(&mut self.clock);
-            }
-            fn assert_reset(&mut self) {
-                ops::assert_reset(&mut self.clock);
-            }
-            fn release_reset(&mut self) {
-                ops::release_reset(&mut self.clock);
-            }
-            fn release_parent_resets(&mut self) {
-                ops::release_parent_resets(&mut self.clock);
-            }
-            fn disable_interrupt(&mut self) {
-                ops::disable_interrupt(&mut self.program);
-            }
-            fn disable_dma(&mut self) {
-                ops::disable_dma(&mut self.program);
-            }
-            fn decrypt128(&mut self) {
-                ops::decrypt128(&mut self.program);
-            }
-            fn encrypt128(&mut self) {
-                ops::encrypt128(&mut self.program);
-            }
-            fn disable_pseudo_rounds(&mut self) {
-                ops::disable_pseudo_rounds(&mut self.program);
-            }
-            fn hold(&mut self) {
-                ops::hold(&mut self.program);
-            }
-            fn write_key(&mut self, words: &KeyWords) {
-                ops::write_key(&mut self.program, words);
-            }
-            fn write_block(&mut self, words: &BlockWords) {
-                ops::write_block(&mut self.program, words);
-            }
-            fn start(&mut self) {
-                ops::start(&mut self.program);
-            }
-            fn state(&self) -> AesStateField {
-                ops::state(&self.program)
-            }
-            fn read_block(&self) -> BlockWords {
-                ops::read_block(&self.program)
-            }
-        }
-    };
-}
-
-typical_atoms!(AesRegisters);
-typical_atoms!(InterruptingAes);
 
 #[cfg(test)]
 mod tests {
@@ -264,7 +164,6 @@ mod tests {
         fn movable<T: Send>() {}
         movable::<super::AesParts>();
         movable::<super::AesRegisters>();
-        movable::<super::InterruptingAes>();
         movable::<super::AesInterrupt>();
     }
 }

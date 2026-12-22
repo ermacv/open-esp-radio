@@ -563,12 +563,11 @@ Each chip's HAL has one module that makes typed DMA addresses,
 `DmaRef` constructors of `oer-portable-memory`, which the PAC's generated `layouts`
 bind to the chip's DMA window (clippy `disallowed-methods` refuses them
 elsewhere). Consuming constructors select the base exclusively through sealed
-Wi-Fi/native or controller address spaces. Only a `cfg(test)` constructor
+Wi-Fi address spaces. Only a `cfg(test)` constructor
 accepts a synthetic base argument. A single HAL placement projection retains
-CPU and DMA geometry without borrowing the retained owner. Its safe `link`,
-`table`, `slots` and `region` methods check full extents and alignment before
-calling `placed`/`placed_link`; private table/slot/region constructors take
-typed starting addresses. Fixed type geometry is checked in const blocks;
+CPU and DMA geometry without borrowing the retained owner. Its safe `link`
+and `table` methods check full extents and alignment before calling
+`placed_link`; the private table constructor takes a typed starting address. Fixed type geometry is checked in const blocks;
 dynamic refusal is `ProjectionError`.
 
 Its `memory::dma_static` module holds the placement constructor:

@@ -261,7 +261,6 @@ impl Root {
             aes,
             ecc,
             crypto_clock,
-            axi_dma,
             secondary_launch,
             cache_counters,
             sleep,
@@ -332,7 +331,7 @@ impl Root {
                 super_watchdog: oer_chips_esp32s31_ip_lp_wdt_block::SuperWatchdog::new(lp_wdt_swd),
             },
             resources: RuntimeResources {
-                aes: crate::peripherals::aes::AesParts::new(aes, crypto_clock, axi_dma),
+                aes: crate::peripherals::aes::AesParts::new(aes, crypto_clock),
                 ecc: crate::peripherals::ecc::EccParts::new(ecc),
                 system_timer: SystemTimer::new(system_timer),
                 timg0_alarm: Timg0AlarmParts::new(timer_group0),

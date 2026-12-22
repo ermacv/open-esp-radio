@@ -50,23 +50,6 @@ impl DmaSpace for ChipDma {
     }
 }
 
-/// The CPU identity space, selected internally by the 802.15.4 constructor.
-/// Chip pointers have the DMA address width; native models record low CPU
-/// identities and never dereference their DMA representation.
-pub(crate) enum NativeDma {}
-impl sealed::Sealed for NativeDma {}
-impl DmaSpace for NativeDma {
-    fn address<A: ?Sized, F: ?Sized>(_: &A, field: *const F) -> Option<u32> {
-        #[cfg(target_arch = "riscv32")]
-        const {
-            if !(size_of::<usize>() == size_of::<u32>()) {
-                panic!("build-time check: size_of::<usize>() == size_of::<u32>()")
-            };
-        }
-        Some(field.addr() as u32)
-    }
-}
-
 /// A host model's address space: [`HOST_ARENA_BASE`] plus the field's
 /// offset in its arena. The arena's alignment carries over to its fields'
 /// synthetic addresses.

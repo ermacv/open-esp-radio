@@ -5895,7 +5895,7 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
         368,
         TX_INSTALLATION_ATOMS,
     ),
-    ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
+    ("radio/ieee80211/dma/space.rs", 69, WIFI_DMA),
     ("radio/phy/i2c.rs", 206, PHY_DRIVER),
     ("radio/phy/i2c/commands.rs", 522, PHY_DRIVER),
 ];
@@ -9476,12 +9476,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/esp32s31/hal/src/peripherals/aes_dma.rs",
-        "unsafe_code",
-        1,
-        "DMA storage is placed through the HAL macro",
-    ),
-    (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/receive.rs",
         "unsafe_code",
         3,
@@ -9514,8 +9508,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/esp32s31/hal/src/system/memory/dma_address.rs",
         "unsafe_code",
-        8,
-        "a byte of a placed region / a checked layout within the consumed Placed / an address recorded from a typed one / an element of a placed table / host model addresses are recorded, never dereferenced / the checked subrange of the consumed Placed / the placed source of typed DMA addresses",
+        6,
+        "a checked layout within the consumed Placed / an address recorded from a typed one / an element of a placed table / host model addresses are recorded, never dereferenced / the placed source of typed DMA addresses",
     ),
     (
         "chips/esp32s31/hal/src/system/memory/dma_static.rs",
