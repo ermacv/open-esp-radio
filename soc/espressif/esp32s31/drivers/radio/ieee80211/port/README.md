@@ -58,6 +58,9 @@ ring, its transmit device (`transmit`) and the MAC's run (`run`).
   level below: its MAC, a channel, the halted MAC's reset, and the MAC sent home.
   Each question is an exchange of its own. The session's one indication, that a
   stop is needed, is a latch the port empties when it asks for its MAC.
+- **The receive header** (`received`) is the port's to read: how a frame was
+  carried in its PPDU, as the port contract's evidence, and none for a format no
+  run showed.
 - **The ring's state** is the keeper's to read: the port asks with its one
   permit (`oer_portable_hand_over::Question`) and takes the one answer, which
   gives the permit back.

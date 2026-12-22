@@ -1482,10 +1482,21 @@ pub struct StreamUnits {
     /// Those that came otherwise: in another format, or in an HE SU PPDU
     /// with another HE-SIG-A1.
     pub otherwise: u32,
-    /// Those of an HT PPDU whose HT-SIG says an aggregate.
-    pub aggregated: u32,
-    /// Those the receive header says are their A-MPDU's sole MPDU.
+    /// How the port says they were carried.
+    pub carried: Carried,
+}
+
+/// Frames by the evidence the port gives of their aggregate.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Carried {
+    /// In no A-MPDU.
+    pub single: u32,
+    /// In an A-MPDU, not its sole MPDU.
+    pub ampdu: u32,
+    /// The sole MPDU of an A-MPDU.
     pub sole: u32,
+    /// Without evidence.
+    pub untold: u32,
 }
 
 /// How a frame came, by its receive header (`WIFI_RX_CONTROL_PREFIX`).

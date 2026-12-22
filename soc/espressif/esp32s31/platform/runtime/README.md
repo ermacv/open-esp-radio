@@ -4,8 +4,7 @@
 Images choose their interrupt table, task set, credentials and terminal policy.
 
 `platform` owns chip-specific runtime preparation, the factory identity and
-entropy owner, paired P2/P1 timer installation, interrupt part types, the trace
-clock and the unanswered-request reset binding. Its methods consume the actual
+entropy owner, paired P2/P1 timer installation, the trace clock and the unanswered-request reset binding. Its methods consume the actual
 owned partitions; they do not claim replacement hardware or hide a fallback.
 
 `exception::capture` is the exception hook every S31 image passes to

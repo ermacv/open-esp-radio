@@ -2,29 +2,7 @@
 //! The image selects entries, priorities, tasks and terminal policy.
 use crate::Esp32s31;
 use oer_soc_espressif_esp32s31_hal::{peripherals as hw, system::root};
-use oer_soc_espressif_family_platform_interrupt_table::{
-    Controller, Entry, InterruptSource, Router, Table,
-};
-use oer_soc_espressif_family_platform_port::AlarmPart;
-
-/// Associated interrupt parts are supplied by the same platform that owns
-/// their construction and service, rather than named by an image's HAL edge.
-pub trait InterruptTypes {
-    type AppWake: InterruptSource;
-    type RadioWake: InterruptSource;
-    type AppAlarm: AlarmPart;
-    type RadioAlarm: AlarmPart;
-    type Phy: InterruptSource;
-    type Console: InterruptSource;
-}
-impl InterruptTypes for Esp32s31 {
-    type AppWake = hw::software_interrupt::FromCpu0Irq;
-    type RadioWake = hw::software_interrupt::FromCpu2Irq;
-    type AppAlarm = hw::system_timer::SystimerAlarm1;
-    type RadioAlarm = hw::system_timer::SystimerAlarm0;
-    type Phy = hw::timg0_alarm::Timg0AlarmInterrupt;
-    type Console = hw::usb_serial_jtag::ConsoleInterrupt;
-}
+use oer_soc_espressif_family_platform_interrupt_table::{Controller, Entry, Router, Table};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PrepareError {
