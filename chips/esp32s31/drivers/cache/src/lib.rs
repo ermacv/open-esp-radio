@@ -55,7 +55,6 @@ pub use oer_chips_esp32s31_ip_cache_block::{
 };
 use oer_chips_family_boot::{
     WaitFailure,
-    cache::PublishedCode,
     wait::{BootDeadline, BootWait},
 };
 use oer_portable_clock::Clock;
@@ -174,7 +173,7 @@ pub fn publish<P: Placement, C: Clock + ?Sized>(
     lines: Lines,
     wait: BootWait,
     deadline: &BootDeadline<'_, C>,
-) -> Result<PublishedCode, WaitFailure> {
+) -> Result<(), WaitFailure> {
     for (command, caches) in [
         (Command::Writeback, Caches::Data),
         (Command::Writeback, Caches::Data),
@@ -184,7 +183,7 @@ pub fn publish<P: Placement, C: Clock + ?Sized>(
         let running = deadline.carry(wait, idle, |idle| idle.start(command, caches, lines))?;
         let _ended = deadline.carry(wait, running, |running| running.ended())?;
     }
-    Ok(PublishedCode::after_sync(lines.start(), lines.bytes()))
+    Ok(())
 }
 
 /// Open the second core's instruction bus to its cache, by that cache's

@@ -783,8 +783,9 @@ needs:
   boundaries. The safe `stage`
   uses slice offsets, checked ranges and volatile borrowed probe/CRC accesses,
   returning typed errors.
-  Its `Staged` result retains the exclusive payload loan through publication
-  and handoff. The bootstrap checks the physical PSRAM base before the probe
+  Its `Staged` result retains the exclusive payload loan through its own
+  publication, which alone makes the `Published` image the handoff enters.
+  The bootstrap checks the physical PSRAM base before the probe
   and its flash source immediately after the probe, before header/CRC reads.
   Payload copying iterates over the checked equal-length source and destination.
   The tuning's reference is its driver's own local. The sweep and its

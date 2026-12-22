@@ -203,6 +203,39 @@ fn stage_copies_payload_clears_only_bss_and_reports_in_order() {
 }
 
 #[test]
+fn a_staged_image_is_published_once_by_its_own_range_and_stays_the_image_to_enter() {
+    let payload = image();
+    let mut words = [0x5a5a_5a5a_u32; 256];
+    let psram: &mut [u8] = bytemuck::cast_slice_mut(&mut words);
+    let start = psram.as_ptr() as usize + 512;
+    let staged = staged_in_time(&LAYOUT, &payload, psram, |_| {}).expect("valid image");
+    let entry = staged.entry();
+    let mut asked = Vec::new();
+    let published = staged
+        .publish(|start, bytes| {
+            asked.push((start, bytes));
+            Ok::<_, WaitFailure>(())
+        })
+        .expect("the publication ended");
+    assert_eq!(asked, [(start, payload.len())]);
+    let image = published.image();
+    assert_eq!((image.load_address(), image.entry()), (start, entry));
+    assert_eq!(image.payload, payload);
+}
+
+#[test]
+fn a_failed_publication_is_its_own_failure_and_leaves_no_image_to_enter() {
+    let payload = image();
+    let mut words = [0x5a5a_5a5a_u32; 256];
+    let psram: &mut [u8] = bytemuck::cast_slice_mut(&mut words);
+    let staged = staged_in_time(&LAYOUT, &payload, psram, |_| {}).expect("valid image");
+    let failure = staged
+        .publish(|_, _| Err(WaitFailure::TimedOut("cache-sync")))
+        .expect_err("nothing to enter");
+    assert_eq!(failure, WaitFailure::TimedOut("cache-sync"));
+}
+
+#[test]
 fn truncated_payloads_return_typed_errors_without_touching_the_destination() {
     let payload = image();
     for (length, expected) in [

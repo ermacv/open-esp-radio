@@ -159,8 +159,7 @@ fn code_is_written_back_twice_then_dropped_from_the_instruction_caches() {
         let clock = Ticking(log.time());
         let deadline = BootDeadline::start(&clock, BUDGET);
         let lines = Lines::cover(0x4000_0010, 0x100).expect("a range of lines");
-        let published = publish(&mut cache, lines, SYNC, &deadline).expect("each command ends");
-        assert_eq!((published.start(), published.bytes()), (0x4000_0000, 0x140));
+        publish(&mut cache, lines, SYNC, &deadline).expect("each command ends");
         let started = log.answers().started.borrow();
         assert_eq!(
             started

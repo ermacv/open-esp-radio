@@ -228,7 +228,8 @@ impl StageError {
     }
 }
 
-/// A checked image, retaining its exclusive payload loan until handoff.
+/// A checked image, retaining its exclusive payload loan until handoff. It
+/// is entered only once [published](Self::publish).
 #[derive(Debug)]
 #[must_use = "the checked image must be published before handoff"]
 pub struct Staged<'a> {
@@ -236,7 +237,7 @@ pub struct Staged<'a> {
     entry: usize,
 }
 
-impl Staged<'_> {
+impl<'a> Staged<'a> {
     pub fn entry(&self) -> usize {
         self.entry
     }
@@ -248,6 +249,35 @@ impl Staged<'_> {
 
     pub fn payload_len(&self) -> usize {
         self.payload.len()
+    }
+
+    /// Publish the image to instruction fetch by `publish`, the chip's
+    /// publication, called once with the address of the copied bytes and
+    /// their number.
+    ///
+    /// # Errors
+    ///
+    /// The publication's failure: the image is gone, and nothing is left to
+    /// enter.
+    pub fn publish<E>(
+        self,
+        publish: impl FnOnce(usize, usize) -> Result<(), E>,
+    ) -> Result<Published<'a>, E> {
+        publish(self.load_address(), self.payload_len())?;
+        Ok(Published(self))
+    }
+}
+
+/// An image published to instruction fetch, the only one [`hand_off`]
+/// enters: [`Staged::publish`] alone makes it.
+#[derive(Debug)]
+#[must_use = "the published image is what the handoff enters"]
+pub struct Published<'a>(Staged<'a>);
+
+impl<'a> Published<'a> {
+    /// The image as it was staged.
+    pub const fn image(&self) -> &Staged<'a> {
+        &self.0
     }
 }
 
@@ -363,12 +393,11 @@ fn stage_in_blocks<'a, const BLOCK: usize>(
     })
 }
 
-/// Accept the cache publication of the staged code, report
-/// `PASS handoff=stage2`, run the final boot writes and enter stage two
-/// with interrupts disabled. Never returns.
+/// Report `PASS handoff=stage2`, run the final boot writes and enter the
+/// published stage two with interrupts disabled. Never returns.
 ///
 /// `finish_boot` disables the RTC watchdog immediately before the jump;
-/// publication and all fallible boot work must already have completed.
+/// all fallible boot work must already have completed.
 ///
 /// `ENTRY` is the stage-two entry the bootstrap's build knows (the entry word
 /// of the payload it carries, see [`runtime_entry`]). The jump goes to
@@ -376,17 +405,12 @@ fn stage_in_blocks<'a, const BLOCK: usize>(
 /// ends; the header's own entry must equal it or the bootstrap halts with an
 /// error instead of jumping.
 #[cfg(target_arch = "riscv32")]
-#[expect(unsafe_code, reason = "publishes and enters the stage-two image")]
+#[expect(unsafe_code, reason = "enters the stage-two image")]
 pub fn hand_off<C: EarlyText, const ENTRY: usize>(
-    staged: Staged<'_>,
-    published: oer_chips_family_boot::cache::PublishedCode,
+    published: Published<'_>,
     finish_boot: impl FnOnce(),
 ) -> ! {
-    if published.start() as usize != staged.load_address()
-        || (published.bytes() as usize) < staged.payload_len()
-    {
-        fail::<C>("OER_BOOT bootstrap=FAIL reason=psram-code-range\r\n");
-    }
+    let staged = published.image();
     let payload_end = staged.load_address().checked_add(staged.payload_len());
     if staged.entry != ENTRY
         || !payload_end.is_some_and(|end| (staged.load_address()..end).contains(&ENTRY))

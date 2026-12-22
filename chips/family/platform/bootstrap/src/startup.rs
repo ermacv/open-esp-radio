@@ -2,7 +2,6 @@
 //! adapters; images supply only their payload and flash-tuning resources.
 use oer_chips_family_boot::{
     BootFailure,
-    cache::PublishedCode,
     drivers::{access_control, cores, entropy},
     flash::{FlashStart, FlashTiming},
     mmu,
@@ -168,7 +167,7 @@ pub trait BootProfile: Sized {
         start: u32,
         bytes: u32,
         deadline: &BootDeadline<'_, Self::Monotonic>,
-    ) -> Result<PublishedCode, BootFailure>;
+    ) -> Result<(), BootFailure>;
     /// Open the instruction bus of each secondary hart in `harts` with the
     /// chip's cache driver; a hart not in it keeps its bus as it is.
     ///
@@ -407,14 +406,12 @@ pub fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     ));
     crate::flash_tuned::<B::Port>(timing);
     crate::reached::<B::Port>(BootStage::FlashTuned);
-    let published = checked::<B, _>(B::publish(
-        &mut caches,
-        image.load_address() as u32,
-        image.payload_len() as u32,
-        &deadline,
-    ));
+    let image =
+        checked::<B, _>(image.publish(|start, bytes| {
+            B::publish(&mut caches, start as u32, bytes as u32, &deadline)
+        }));
     checked::<B, _>(B::open_secondary_fetch(&mut caches, HARTS, &deadline));
-    crate::hand_off::<B::Port, ENTRY>(image, published, || B::hand_off_watchdogs(watchdogs))
+    crate::hand_off::<B::Port, ENTRY>(image, || B::hand_off_watchdogs(watchdogs))
 }
 
 #[cfg(target_arch = "riscv32")]
