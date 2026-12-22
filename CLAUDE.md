@@ -524,7 +524,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   `soc/` the hardware layers of a chip (`soc/<vendor>/<soc>` one chip,
   `soc/<vendor>/family` what every chip of the vendor's family shares,
   `soc/<vendor>/<soc>/ip` the chip's own blocks, whose fields name other
-  blocks of it, `soc/<vendor>/<soc>/app` its application entry), `oer/` the
+  blocks of it, `soc/<vendor>/<soc>/entry` its application entry), `oer/` the
   application entry an image uses, `examples/` examples on it, `hil/` checks
   on hardware (`agent`, `services`, `images` on the entry, `probes` below
   it, `scenarios` their host programs). A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. Executables only in `examples/`, `hil/`,

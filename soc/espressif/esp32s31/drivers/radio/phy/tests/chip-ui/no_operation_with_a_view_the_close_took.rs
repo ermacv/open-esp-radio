@@ -1,0 +1,17 @@
+#![no_std]
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{RfOpen, wait::WaitTally};
+
+pub fn after_close<T>(open: RfOpen<'_, '_, T>, sensor: &PoweredTemperature<'_>)
+where
+    T: oer_portable_clock::Timer
+        + oer_portable_settle::SettleCounter
+        + oer_portable_clock::Clock
+        + WaitTally,
+{
+    let Ok(_closed) = open.close(sensor) else {
+        return;
+    };
+    #[cfg(ui_reject)]
+    let _ = open.state(); // ui-error: E0382
+}

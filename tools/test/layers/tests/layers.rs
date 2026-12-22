@@ -43,8 +43,8 @@ fn the_name_follows_the_path() {
             "oer-protocols-ieee80211-core-roles-sta",
         ),
         (
-            "soc/espressif/esp32s31/radio/ieee80211/port",
-            "oer-soc-espressif-esp32s31-radio-ieee80211-port",
+            "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
+            "oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port",
         ),
         (
             "hil/probes/esp32s31-boot-smoke",
@@ -143,8 +143,8 @@ fn the_boundary_is_named_by_package_or_domain() {
         assert!(below_the_boundary(package), "{package}");
     }
     for package in [
-        "soc/espressif/esp32s31/radio/ieee80211/port",
-        "soc/espressif/esp32s31/radio/phy",
+        "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
+        "soc/espressif/esp32s31/drivers/radio/phy",
         "portable/trace",
         "portable/embassy/net",
         "portable/embassy/time",
@@ -1235,9 +1235,12 @@ const ROLES: &[(&str, Role)] = &[
         Role::HardwareDriver,
     ),
     ("soc/espressif/family/drivers/pmu", Role::HardwareDriver),
-    ("soc/espressif/esp32s31/radio/phy", Role::HardwareDriver),
     (
-        "soc/espressif/esp32s31/radio/ieee80211/port",
+        "soc/espressif/esp32s31/drivers/radio/phy",
+        Role::HardwareDriver,
+    ),
+    (
+        "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
         Role::ChipAdapter,
     ),
     ("soc/espressif/esp32s31/drivers/aes", Role::HardwareDriver),
@@ -1286,8 +1289,8 @@ const ROLES: &[(&str, Role)] = &[
     ("soc/espressif/esp32s31/platform/layout", Role::Platform),
     ("soc/espressif/esp32s31/platform/runtime", Role::Composition),
     ("oer", Role::Sdk),
-    ("soc/espressif/family/app", Role::Sdk),
-    ("soc/espressif/esp32s31/app", Role::Sdk),
+    ("soc/espressif/family/entry", Role::Sdk),
+    ("soc/espressif/esp32s31/entry", Role::Sdk),
     ("protocols/hil/protocol", Role::HilProtocol),
     ("protocols/hil/agent", Role::HilAgent),
     ("hil/agent", Role::HilSdkAgent),
@@ -1950,7 +1953,6 @@ fn may_settle(path: &str) -> bool {
         || path == "soc/espressif/family/boot"
         || role(path) == Some(Role::Ip)
         || path.starts_with("soc/espressif/esp32s31/drivers/")
-        || path.starts_with("soc/espressif/esp32s31/radio/")
         || path.starts_with("soc/espressif/family/drivers/")
         || path.starts_with("soc/espressif/family/radio/")
         || path.starts_with("hil/probes/")
@@ -2008,7 +2010,7 @@ pause = { package = "oer-portable-settle", version = "1", optional = true }
     for hardware in [
         "soc/espressif/esp32s31/hal",
         "soc/espressif/esp32s31/drivers/aes",
-        "soc/espressif/esp32s31/radio/phy",
+        "soc/espressif/esp32s31/drivers/radio/phy",
         "soc/espressif/esp32s31/drivers/watchdog",
         "soc/espressif/family/radio/power",
         "hil/probes/esp32s31-case-c-sender",
@@ -2022,7 +2024,7 @@ pause = { package = "oer-portable-settle", version = "1", optional = true }
         "protocols/network/runtime",
         "protocols/radio/port",
         "soc/espressif/family/platform/executor",
-        "soc/espressif/esp32s31/app",
+        "soc/espressif/esp32s31/entry",
         "soc/espressif/esp32s31/platform/runtime",
         "portable/memory",
         "hil/images/aes",
@@ -2962,7 +2964,7 @@ fn external_crate_allowed(path: &str, role: Role, dependency: &str) -> bool {
         "embassy-time" => {
             path == "portable/embassy/time"
                 // The application entry re-exports the executors' clock.
-                || path == "soc/espressif/esp32s31/app"
+                || path == "soc/espressif/esp32s31/entry"
         }
         "embassy-time-driver" => path == "soc/espressif/family/platform/executor",
         "trouble-host" => path == "portable/embassy/trouble" || image_path(path),
@@ -3346,8 +3348,8 @@ serde = "1"
     let port = Member {
         dependencies,
         ..member(
-            "soc/espressif/esp32s31/radio/ieee80211/port",
-            "oer-soc-espressif-esp32s31-radio-ieee80211-port",
+            "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
+            "oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port",
             Built::Library,
             &[],
         )
@@ -4523,8 +4525,8 @@ below = { path = "b", features = ["test-support"] }
 "#;
     assert!(breaches(hal, kept).is_empty());
     assert_eq!(
-        breaches("soc/espressif/esp32s31/radio/phy", kept),
-        ["soc/espressif/esp32s31/radio/phy: only the HAL takes support"]
+        breaches("soc/espressif/esp32s31/drivers/radio/phy", kept),
+        ["soc/espressif/esp32s31/drivers/radio/phy: only the HAL takes support"]
     );
     // A host tool takes test support as a normal dependency, with a
     // dependency's test-support; a package that is not one may not.
@@ -4535,12 +4537,12 @@ below = { path = "b", features = ["test-support"] }
 "#;
     assert!(breaches("tools/vendor/run", tool).is_empty());
     assert_eq!(
-        breaches("soc/espressif/esp32s31/radio/phy", tool),
+        breaches("soc/espressif/esp32s31/drivers/radio/phy", tool),
         [
-            "soc/espressif/esp32s31/radio/phy: only the HAL takes support",
-            "soc/espressif/esp32s31/radio/phy: support is not optional",
-            "soc/espressif/esp32s31/radio/phy: test-support does not name dep:support",
-            "soc/espressif/esp32s31/radio/phy: below is taken with test-support",
+            "soc/espressif/esp32s31/drivers/radio/phy: only the HAL takes support",
+            "soc/espressif/esp32s31/drivers/radio/phy: support is not optional",
+            "soc/espressif/esp32s31/drivers/radio/phy: test-support does not name dep:support",
+            "soc/espressif/esp32s31/drivers/radio/phy: below is taken with test-support",
         ]
     );
     assert_eq!(
@@ -4717,12 +4719,12 @@ fn the_hal_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
             (Role::HardwareDriver, "soc/espressif/family/boot", true),
             (
                 Role::HardwareDriver,
-                "soc/espressif/esp32s31/radio/phy",
+                "soc/espressif/esp32s31/drivers/radio/phy",
                 false,
             ),
             (
                 Role::ChipAdapter,
-                "soc/espressif/esp32s31/radio/ieee80211/port",
+                "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
                 false,
             ),
             (
@@ -4786,7 +4788,7 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
     assert!(role_allows(
         Role::ChipAdapter,
         Role::ChipAdapter,
-        "soc/espressif/esp32s31/radio/ieee80211/port"
+        "soc/espressif/esp32s31/drivers/radio/ieee80211/port"
     ));
 }
 
@@ -4811,13 +4813,13 @@ fn core_side_policy_stays_with_the_cores_and_the_platform_reaches_no_chip_hal() 
             (Role::HardwareDriver, "soc/espressif/family/boot", true),
             (
                 Role::HardwareDriver,
-                "soc/espressif/esp32s31/radio/phy",
+                "soc/espressif/esp32s31/drivers/radio/phy",
                 false,
             ),
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
             (
                 Role::ChipAdapter,
-                "soc/espressif/esp32s31/radio/ieee80211/port",
+                "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
                 false,
             ),
             (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
@@ -4834,7 +4836,7 @@ fn only_a_composition_assembles_runtimes_and_backends() {
             (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", true),
             (
                 Role::ChipAdapter,
-                "soc/espressif/esp32s31/radio/ieee80211/port",
+                "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
                 true,
             ),
             (
@@ -4900,7 +4902,7 @@ fn an_observation_contract_names_values_and_no_owner() {
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
             (
                 Role::ChipAdapter,
-                "soc/espressif/esp32s31/radio/ieee80211/port",
+                "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
                 false,
             ),
             (
@@ -4931,7 +4933,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
             (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
             (
                 Role::ChipAdapter,
-                "soc/espressif/esp32s31/radio/ieee80211/port",
+                "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
                 false,
             ),
             (Role::HardwareAccess, "portable/mmio", false),
@@ -4970,7 +4972,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
             (
                 Role::ChipAdapter,
-                "soc/espressif/esp32s31/radio/ieee80211/port",
+                "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
                 false,
             ),
         ],
@@ -5001,12 +5003,12 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
             (Role::Pac, "soc/espressif/esp32s31/pac", false),
             (
                 Role::HardwareDriver,
-                "soc/espressif/esp32s31/radio/phy",
+                "soc/espressif/esp32s31/drivers/radio/phy",
                 false,
             ),
             (
                 Role::ChipAdapter,
-                "soc/espressif/esp32s31/radio/ieee80211/port",
+                "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
                 false,
             ),
             (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", false),
@@ -5171,9 +5173,9 @@ fn the_role_rule_judges_listed_packages_by_their_optional_target_and_aliased_edg
 [dependencies]
 pac = { package = "oer-soc-espressif-esp32s31-pac", version = "1" }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-phy = { package = "oer-soc-espressif-esp32s31-radio-phy", version = "1", optional = true }
+phy = { package = "oer-soc-espressif-esp32s31-drivers-radio-phy", version = "1", optional = true }
 [dev-dependencies]
-adapter = { package = "oer-soc-espressif-esp32s31-radio-ieee80211-port", version = "1" }
+adapter = { package = "oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port", version = "1" }
 "#,
             ),
             ..member(
@@ -5190,8 +5192,8 @@ adapter = { package = "oer-soc-espressif-esp32s31-radio-ieee80211-port", version
             &[],
         ),
         member(
-            "soc/espressif/esp32s31/radio/phy",
-            "oer-soc-espressif-esp32s31-radio-phy",
+            "soc/espressif/esp32s31/drivers/radio/phy",
+            "oer-soc-espressif-esp32s31-drivers-radio-phy",
             Built::Library,
             &[],
         ),
@@ -5222,7 +5224,7 @@ adapter = { package = "oer-soc-espressif-esp32s31-radio-ieee80211-port", version
         BTreeSet::from([
             edge(
                 "soc/espressif/esp32s31/hal",
-                "soc/espressif/esp32s31/radio/phy"
+                "soc/espressif/esp32s31/drivers/radio/phy"
             ),
             edge("hil/images/aes", "soc/espressif/esp32s31/hal"),
         ])
@@ -6869,7 +6871,7 @@ fn enum_at(tokens: &[TokenTree], at: usize) -> Option<(String, Vec<String>)> {
 
 /// S1: the packages of the claims: the entry.
 fn claims_scope(path: &str) -> bool {
-    ["soc/espressif/esp32s31/app"].contains(&path)
+    ["soc/espressif/esp32s31/entry"].contains(&path)
 }
 
 /// S1: a place claimed at run time: `try_take`, `try_init`, `try_uninit`
@@ -7226,7 +7228,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
         BY_UNOWNED_ROWS,
     ),
     ("soc/espressif/esp32s31/hal", BY_UNOWNED_ROWS),
-    ("soc/espressif/esp32s31/radio/phy", BY_PHY_PROGRAMS),
+    ("soc/espressif/esp32s31/drivers/radio/phy", BY_PHY_PROGRAMS),
     ("soc/espressif/family/radio/phy", BY_PHY_PROGRAMS),
     ("protocols/radio/port", BY_PHY_OWNER),
     ("soc/espressif/family/radio/coex", BY_RECEIVE),
@@ -7254,8 +7256,8 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("soc/espressif/esp32s31/ip/", BY_UNOWNED_ROWS),
     ("hil/scenarios/aes", BY_UNOWNED_ROWS),
     ("soc/espressif/esp32s31/knowledge", BY_UNOWNED_ROWS),
-    ("soc/espressif/esp32s31/app", BY_PUMP),
-    ("soc/espressif/family/app", BY_PUMP),
+    ("soc/espressif/esp32s31/entry", BY_PUMP),
+    ("soc/espressif/family/entry", BY_PUMP),
     ("oer/", BY_PUMP),
     ("protocols/network/runtime", BY_PUMP),
     ("protocols/network/testing", BY_PUMP),
@@ -7325,14 +7327,14 @@ const NO_STEP: &str = "no step: name it in the plan";
 /// S1: places claimed at run time in the entry (`try_take`,
 /// `try_init`, `try_uninit`, an option's `take()` answered by a refusal), by
 /// file with their count. The list only shrinks.
-const CLAIMS: &[(&str, usize, &str)] = &[("soc/espressif/esp32s31/app/src/lib.rs", 1, BY_PUMP)];
+const CLAIMS: &[(&str, usize, &str)] = &[("soc/espressif/esp32s31/entry/src/lib.rs", 1, BY_PUMP)];
 /// S3: error types that name the caller's state (an enum named `…Error`,
 /// `…Refused`, `…Refusal`, `…Failure`, `…Fault` or `…Unavailable` with a
 /// variant `Already…`, `Not…` of a state, `Running`, `Stopped`, `Closed`,
 /// `Open` or `Active`), by file with their count of such variants. The list
 /// only shrinks.
 const ERROR_STATES: &[(&str, usize, &str)] = &[
-    ("soc/espressif/esp32s31/app/src/lib.rs", 1, BY_PUMP),
+    ("soc/espressif/esp32s31/entry/src/lib.rs", 1, BY_PUMP),
     ("soc/espressif/esp32s31/hal/src/system/cores.rs", 2, BY_PUMP),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs",
@@ -7405,8 +7407,12 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
 /// result names the step that writes its code last; a correct binding says
 /// what it holds. The list only shrinks.
 const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
-    ("soc/espressif/esp32s31/app/src/lib.rs::_hart1", 1, BY_PUMP),
-    ("soc/espressif/esp32s31/app/src/lib.rs::_note", 1, BY_PUMP),
+    (
+        "soc/espressif/esp32s31/entry/src/lib.rs::_hart1",
+        1,
+        BY_PUMP,
+    ),
+    ("soc/espressif/esp32s31/entry/src/lib.rs::_note", 1, BY_PUMP),
     (
         "soc/espressif/esp32s31/hal/src/radio/ieee80211/registers/he/ofdma.rs::_initial",
         1,
@@ -7694,16 +7700,16 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
 /// `#[deprecated]`, a renamed re-export `pub use … as …`), by file with
 /// their count. The list only shrinks.
 const COMPATIBILITY: &[(&str, usize, &str)] = &[
-    ("soc/espressif/esp32s31/app/src/console.rs", 1, BY_PUMP),
-    ("soc/espressif/esp32s31/app/src/cpu.rs", 1, BY_PUMP),
-    ("soc/espressif/esp32s31/app/src/lib.rs", 2, BY_PUMP),
+    ("soc/espressif/esp32s31/entry/src/console.rs", 1, BY_PUMP),
+    ("soc/espressif/esp32s31/entry/src/cpu.rs", 1, BY_PUMP),
+    ("soc/espressif/esp32s31/entry/src/lib.rs", 2, BY_PUMP),
     (
-        "soc/espressif/esp32s31/radio/phy/src/lib.rs",
+        "soc/espressif/esp32s31/drivers/radio/phy/src/lib.rs",
         1,
         BY_PHY_PROGRAMS,
     ),
     (
-        "soc/espressif/esp32s31/radio/phy/src/tracking.rs",
+        "soc/espressif/esp32s31/drivers/radio/phy/src/tracking.rs",
         1,
         BY_PHY_PROGRAMS,
     ),
@@ -8028,8 +8034,8 @@ fn t8c_print() {
 /// entries and `oer`, but testing packages and models.
 fn state_code(path: &str) -> bool {
     let wifi = path.starts_with("soc/") && path.contains("/radio/ieee80211");
-    let app = path.starts_with("soc/") && path.ends_with("/app");
-    (path.starts_with("protocols/") || wifi || app || path == "oer")
+    let entry = path.starts_with("soc/") && path.ends_with("/entry");
+    (path.starts_with("protocols/") || wifi || entry || path == "oer")
         && !path.split('/').any(|part| part == "testing")
         && !path.ends_with("/model")
 }
@@ -8533,8 +8539,24 @@ fn wifi_path(path: &str) -> bool {
     path.starts_with("protocols/ieee80211/")
         || path.contains("radio/ieee80211")
         || path == "oer"
-        || path == "soc/espressif/family/app"
-        || (path.starts_with("soc/") && path.ends_with("/app"))
+        || (path.starts_with("soc/") && path.ends_with("/entry"))
+}
+
+/// The two rules that know the applications' entries by the end of their path
+/// find them, the chip's and the family's: a rename of the folder that the
+/// rules did not follow would end them silently.
+#[test]
+fn the_rules_of_the_entries_find_them() {
+    let entries = ["soc/espressif/esp32s31/entry", "soc/espressif/family/entry"];
+    let packages = packages(&root());
+    for rule in [state_code as fn(&str) -> bool, wifi_path] {
+        let found: Vec<_> = packages
+            .keys()
+            .map(String::as_str)
+            .filter(|path| path.starts_with("soc/") && !path.contains("/radio/") && rule(path))
+            .collect();
+        assert_eq!(found, entries);
+    }
 }
 
 /// The packages outside the Wi-Fi path and the tools not yet clean of the
@@ -8554,7 +8576,12 @@ const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
         1,
         BY_EXCEPTION_PATH,
     ),
-    ("soc/espressif/esp32s31/radio/phy", 6, 28, BY_PHY_PROGRAMS),
+    (
+        "soc/espressif/esp32s31/drivers/radio/phy",
+        6,
+        28,
+        BY_PHY_PROGRAMS,
+    ),
     ("soc/espressif/family/boot", 0, 12, BY_UNOWNED_ROWS),
     ("soc/espressif/family/drivers/pmu", 1, 1, BY_UNOWNED_ROWS),
     (
@@ -9037,20 +9064,23 @@ const HIDDEN_BOOL_PARAMETERS: &[(&str, usize, &str)] = &[];
 /// `Option` wrapped in a newtype). The list only shrinks.
 const OPTION_SLOTS: &[(&str, &str)] = &[
     (
-        "soc/espressif/esp32s31/app/src/lib.rs::Boot.app_alarm",
+        "soc/espressif/esp32s31/entry/src/lib.rs::Boot.app_alarm",
         BY_PUMP,
     ),
     (
-        "soc/espressif/esp32s31/app/src/lib.rs::Boot.entropy",
-        BY_PUMP,
-    ),
-    ("soc/espressif/esp32s31/app/src/lib.rs::Boot.timer", BY_PUMP),
-    (
-        "soc/espressif/esp32s31/app/src/lib.rs::Boot.timers",
+        "soc/espressif/esp32s31/entry/src/lib.rs::Boot.entropy",
         BY_PUMP,
     ),
     (
-        "soc/espressif/esp32s31/radio/ieee80211/port/src/transmit.rs::TxAir.anomaly",
+        "soc/espressif/esp32s31/entry/src/lib.rs::Boot.timer",
+        BY_PUMP,
+    ),
+    (
+        "soc/espressif/esp32s31/entry/src/lib.rs::Boot.timers",
+        BY_PUMP,
+    ),
+    (
+        "soc/espressif/esp32s31/drivers/radio/ieee80211/port/src/transmit.rs::TxAir.anomaly",
         "correct: the diagnostic of the last anomaly, absent before the first; assigned, never taken, and no transition reads it (tasks/712)",
     ),
     (
@@ -9561,19 +9591,19 @@ fn a_silencing_attribute_is_found_in_each_of_its_forms() {
 /// tests: file, lint, count, reason.
 const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
-        "soc/espressif/esp32s31/app/src/lib.rs",
+        "soc/espressif/esp32s31/entry/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         BY_PUMP,
     ),
     (
-        "soc/espressif/esp32s31/app/src/lib.rs",
+        "soc/espressif/esp32s31/entry/src/lib.rs",
         "dead_code",
         1,
         "only a trace build asks a task set for its observer",
     ),
     (
-        "soc/espressif/esp32s31/app/src/lib.rs",
+        "soc/espressif/esp32s31/entry/src/lib.rs",
         "unused_variables",
         1,
         "unknown, to read",
@@ -9783,7 +9813,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the one home of a table's read by its index: reduced below the table's length",
     ),
     (
-        "soc/espressif/family/app/src/lib.rs",
+        "soc/espressif/family/entry/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_PUMP,

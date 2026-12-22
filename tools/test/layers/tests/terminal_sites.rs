@@ -842,7 +842,7 @@ fn admitted_owner(id: &str) -> Option<&str> {
         "soc/espressif/family/platform/runtime",
         "soc/espressif/family/platform/bootstrap",
         "soc/espressif/family/platform/executor",
-        "soc/espressif/esp32s31/app",
+        "soc/espressif/esp32s31/entry",
     ]
     .contains(&home)
         || image_file(home)

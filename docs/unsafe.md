@@ -815,7 +815,7 @@ into the PAC, never reconstructed with local masks in a HAL or adapter.
 
 The MAC bank's fatal assertion (RAW bit 21) is the receive port's handler's
 to keep: it keeps the first RAW word in a queue of depth one and
-acknowledges the RAW sample (`soc/espressif/esp32s31/radio/ieee80211/port`). No
+acknowledges the RAW sample (`soc/espressif/esp32s31/drivers/radio/ieee80211/port`). No
 retained record and no reset follow it.
 BB watchdog reset-enable remains an independent hardware action: initialization
 sets it as the ROM does, preserves interrupt-enable, and its reset extent is

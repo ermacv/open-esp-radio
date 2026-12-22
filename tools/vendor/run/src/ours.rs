@@ -5,7 +5,7 @@
 use core::cell::{Cell, RefCell};
 
 use oer_portable_settle::{SettleCounter, SettleLimit};
-use oer_soc_espressif_esp32s31_radio_phy::wait::{
+use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
     Departure, Edge, Kinds, Polled, Seen, Span, WaitTally, Waited,
 };
 use oer_tools_test_journal::{Answers, JournalLog};

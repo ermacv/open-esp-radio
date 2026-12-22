@@ -527,9 +527,9 @@
      ]
     },
     "types": {
-     "((oer_soc_espressif_esp32s31_radio_phy::owner::RfOpen<oer_soc_espressif_esp32s31_radio_phy::target_port::owner::PhyParts<oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter, &oer_hil_probes_esp32s31_rx_ring::radio::WaitBook>, oer_soc_espressif_esp32s31_radio_phy::target_executor::RomShortDelay>>, u32, u32, u32, core::option::Option<u8>), oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess, oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::WifiClocksOn, oer_portable_memory::occupied::Occupied<oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::RxRing<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters<oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip>>>, oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::WalkerEnabled, oer_hil_probes_esp32s31_rx_ring::radio::Sources, oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacColdStartConfig, oer_protocols_ieee80211_wire::channel::Ghz2_4Channel, oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEnable, oer_soc_espressif_esp32s31_hal::system::owner::MacPowerInterruptRegisters, [u8; 6], oer_hil_probes_esp32s31_rx_ring::radio::Held)": 504,
+     "((oer_soc_espressif_esp32s31_drivers_radio_phy::owner::RfOpen<oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::owner::PhyParts<oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter, &oer_hil_probes_esp32s31_rx_ring::radio::WaitBook>, oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay>>, u32, u32, u32, core::option::Option<u8>), oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess, oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::WifiClocksOn, oer_portable_memory::occupied::Occupied<oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::RxRing<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters<oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip>>>, oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::WalkerEnabled, oer_hil_probes_esp32s31_rx_ring::radio::Sources, oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacColdStartConfig, oer_protocols_ieee80211_wire::channel::Ghz2_4Channel, oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEnable, oer_soc_espressif_esp32s31_hal::system::owner::MacPowerInterruptRegisters, [u8; 6], oer_hil_probes_esp32s31_rx_ring::radio::Held)": 504,
      "(heapless::vec::VecInner<oer_hil_services_radio_pair::Reading, usize, heapless::vec::storage::VecStorageInner<[core::mem::maybe_uninit::MaybeUninit<oer_hil_services_radio_pair::Reading>; 32]>>, heapless::vec::VecInner<oer_hil_services_radio_pair::Reading, usize, heapless::vec::storage::VecStorageInner<[core::mem::maybe_uninit::MaybeUninit<oer_hil_services_radio_pair::Reading>; 32]>>)": 776,
-     "(oer_soc_espressif_esp32s31_radio_phy::owner::RfOpen<oer_soc_espressif_esp32s31_radio_phy::target_port::owner::PhyParts<oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter, &oer_hil_probes_esp32s31_rx_ring::radio::WaitBook>, oer_soc_espressif_esp32s31_radio_phy::target_executor::RomShortDelay>>, u32, u32, heapless::vec::VecInner<oer_hil_services_radio_pair::Reading, usize, heapless::vec::storage::VecStorageInner<[core::mem::maybe_uninit::MaybeUninit<oer_hil_services_radio_pair::Reading>; 32]>>)": 412
+     "(oer_soc_espressif_esp32s31_drivers_radio_phy::owner::RfOpen<oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::owner::PhyParts<oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter, &oer_hil_probes_esp32s31_rx_ring::radio::WaitBook>, oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay>>, u32, u32, heapless::vec::VecInner<oer_hil_services_radio_pair::Reading, usize, heapless::vec::storage::VecStorageInner<[core::mem::maybe_uninit::MaybeUninit<oer_hil_services_radio_pair::Reading>; 32]>>)": 412
     },
     "resources": {
      "work_units": 67642500,
@@ -784,7 +784,7 @@
         "at_least": true,
         "functions": [
          {
-          "function": "oer_soc_espressif_esp32s31_radio_phy::executor::wait::poll::poll_ended::<oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter, &oer_hil_probes_esp32s31_rx_ri",
+          "function": "oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::poll::poll_ended::<oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter, &oer_hil_probes_esp32s31_rx_ri",
           "own": 48184,
           "entered": 1268
          },
@@ -794,12 +794,12 @@
           "entered": 501
          },
          {
-          "function": "oer_soc_espressif_esp32s31_hal::peripherals::analog_bus::write::<oer_portable_mmio::Fixed<537982976>, oer_soc_espressif_esp32s31_radio_phy::executor::wait::poll::Observed<oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyCl",
+          "function": "oer_soc_espressif_esp32s31_hal::peripherals::analog_bus::write::<oer_portable_mmio::Fixed<537982976>, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::poll::Observed<oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyCl",
           "own": 28782,
           "entered": 351
          },
          {
-          "function": "oer_soc_espressif_esp32s31_hal::peripherals::analog_bus::read::<oer_portable_mmio::Fixed<537982976>, oer_soc_espressif_esp32s31_radio_phy::executor::wait::poll::Observed<oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClo",
+          "function": "oer_soc_espressif_esp32s31_hal::peripherals::analog_bus::read::<oer_portable_mmio::Fixed<537982976>, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::poll::Observed<oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClo",
           "own": 18711,
           "entered": 297
          }
@@ -811,12 +811,12 @@
           "calls": true
          },
          {
-          "head": "oer_soc_espressif_esp32s31_radio_phy::tx::dc_offset::tx_dc::<oer_soc_espressif_esp32s31_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32s31_hal::system::cy",
+          "head": "oer_soc_espressif_esp32s31_drivers_radio_phy::tx::dc_offset::tx_dc::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32s31_hal::system::cy",
           "instructions": 271,
           "calls": true
          },
          {
-          "head": "<oer_soc_espressif_esp32s31_radio_phy::rx::gain::Search<oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter, &oer_hil_probes_esp32s31_rx_ring::radio::WaitBo",
+          "head": "<oer_soc_espressif_esp32s31_drivers_radio_phy::rx::gain::Search<oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter, &oer_hil_probes_esp32s31_rx_ring::radio::WaitBo",
           "instructions": 250,
           "calls": true
          },
@@ -842,7 +842,7 @@
           "entered": 6
          },
          {
-          "function": "oer_soc_espressif_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+          "function": "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
           "own": 480,
           "entered": 1
          },
@@ -852,19 +852,19 @@
           "entered": 1
          },
          {
-          "function": "oer_soc_espressif_esp32s31_radio_ieee80211_port::answer::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperT",
+          "function": "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::answer::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperT",
           "own": 156,
           "entered": 1
          }
         ],
         "loops": [
          {
-          "head": "oer_soc_espressif_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+          "head": "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
           "instructions": 322,
           "calls": true
          },
          {
-          "head": "oer_soc_espressif_esp32s31_radio_ieee80211_port::answer::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperT",
+          "head": "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::answer::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperT",
           "instructions": 16,
           "calls": false
          },
@@ -874,7 +874,7 @@
           "calls": false
          },
          {
-          "head": "oer_soc_espressif_esp32s31_radio_ieee80211_port::answer::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperT",
+          "head": "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::answer::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperT",
           "instructions": 8,
           "calls": false
          }
@@ -895,14 +895,14 @@
           "entered": 1
          },
          {
-          "function": "<oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_soc_espressif_esp32s31_radio_ieee80211_port::mac::MacEvents>::seen",
+          "function": "<oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::mac::MacEvents>::seen",
           "own": 57,
           "entered": 1
          }
         ],
         "loops": [
          {
-          "head": "<oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_soc_espressif_esp32s31_radio_ieee80211_port::mac::MacEvents>::seen+0x74",
+          "head": "<oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::mac::MacEvents>::seen+0x74",
           "instructions": 9,
           "calls": false
          },
@@ -912,7 +912,7 @@
           "calls": false
          },
          {
-          "head": "<oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_soc_espressif_esp32s31_radio_ieee80211_port::mac::MacEvents>::seen+0x38",
+          "head": "<oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::mac::MacEvents>::seen+0x38",
           "instructions": 6,
           "calls": false
          },
@@ -1603,7 +1603,7 @@
           "recursion": false
          },
          {
-          "function": "<oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_soc_espressif_esp32s31_radio_ieee80211_port::mac::MacEvents>::seen",
+          "function": "<oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::mac::MacEvents>::seen",
           "address": 788577768,
           "frame": 16,
           "entry": 32,
@@ -1619,7 +1619,7 @@
          "cost": 32
         },
         {
-         "function": "<oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_soc_espressif_esp32s31_radio_ieee80211_port::mac::MacEvents>::seen",
+         "function": "<oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::mac::MacEvents>::seen",
          "address": 788577768,
          "frame": 16,
          "cost": 16
@@ -1629,7 +1629,7 @@
         {
          "avoided": "__oer_interrupt_h0_l19",
          "unavoidable": [
-          "<oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_soc_espressif_esp32s31_radio_ieee80211_port::mac::MacEvents>::seen"
+          "<oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::mac::MacEvents>::seen"
          ],
          "chain": null
         }
@@ -1667,7 +1667,7 @@
      "interrupt_data": {
       "functions": [
        [
-        "oer_soc_espressif_esp32s31_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
+        "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
         42
        ],
        [
@@ -1690,7 +1690,7 @@
        "place": "psram",
        "function": "<oer_soc_espressif_family_drivers_receive_list::Walk<16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter>>>::c",
        "chain": [
-        "oer_soc_espressif_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+        "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
         "<oer_soc_espressif_family_drivers_receive_list::Walk<16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter>>>::c"
        ]
       },
@@ -1698,7 +1698,7 @@
        "place": "psram",
        "function": "<oer_soc_espressif_family_drivers_receive_list::Walk<16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter>>>::l",
        "chain": [
-        "oer_soc_espressif_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+        "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
         "<oer_soc_espressif_family_drivers_receive_list::Walk<16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter>>>::l"
        ]
       },
@@ -1706,7 +1706,7 @@
        "place": "psram",
        "function": "<oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter> as oer_soc_espressif_family_drivers_receive_list::Port<16>>:",
        "chain": [
-        "oer_soc_espressif_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+        "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
         "<oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter> as oer_soc_espressif_family_drivers_receive_list::Port<16>>:"
        ]
       },
@@ -1714,7 +1714,7 @@
        "place": "psram",
        "function": "<oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter> as oer_soc_espressif_family_drivers_receive_list::Port<16>>:",
        "chain": [
-        "oer_soc_espressif_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+        "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
         "<oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter> as oer_soc_espressif_family_drivers_receive_list::Port<16>>:"
        ]
       }
@@ -1730,7 +1730,7 @@
         10
        ],
        [
-        "oer_soc_espressif_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+        "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
         5
        ],
        [
@@ -1864,7 +1864,7 @@
       "float": [],
       "panics": [
        {
-        "caller": "oer_soc_espressif_esp32s31_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
+        "caller": "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
         "callee": "core::panicking::panic_const::panic_const_async_fn_resumed"
        },
        {
@@ -1872,19 +1872,19 @@
         "callee": "core::panicking::panic_const::panic_const_async_fn_resumed"
        },
        {
-        "caller": "oer_hil_probes_esp32s31_rx_ring::radio::poll_apart::<oer_soc_espressif_esp32s31_radio_phy::target_port::owner::select_channel<oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32s31_hal::system:",
+        "caller": "oer_hil_probes_esp32s31_rx_ring::radio::poll_apart::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::owner::select_channel<oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32s31_hal::system:",
         "callee": "core::panicking::panic_const::panic_const_async_fn_resumed"
        },
        {
-        "caller": "oer_hil_probes_esp32s31_rx_ring::radio::poll_apart::<oer_soc_espressif_esp32s31_radio_phy::target_port::owner::wake<oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32s31_hal::system::cycles::C",
+        "caller": "oer_hil_probes_esp32s31_rx_ring::radio::poll_apart::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::owner::wake<oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32s31_hal::system::cycles::C",
         "callee": "core::panicking::panic_const::panic_const_async_fn_resumed"
        }
       ],
       "cached": [
-       "oer_soc_espressif_esp32s31_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
-       "oer_soc_espressif_esp32s31_radio_ieee80211_port::answer::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperT",
-       "<oer_soc_espressif_esp32s31_radio_phy::rx::gain::Search<oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter, &oer_hil_probes_esp32s31_rx_ring::radio::WaitBo",
-       "<oer_soc_espressif_family_platform_executor::level::place::LevelPlace<oer_soc_espressif_esp32s31_radio_ieee80211_port::KeeperStart<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_interrupt_table::pend::Pend<oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ri"
+       "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
+       "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::answer::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperT",
+       "<oer_soc_espressif_esp32s31_drivers_radio_phy::rx::gain::Search<oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter, &oer_hil_probes_esp32s31_rx_ring::radio::WaitBo",
+       "<oer_soc_espressif_family_platform_executor::level::place::LevelPlace<oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::KeeperStart<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_interrupt_table::pend::Pend<oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ri"
       ]
      },
      "code": {
@@ -2033,7 +2033,7 @@
           ],
           [
            16,
-           "<oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_soc_espressif_esp32s31_radio_ieee80211_port::mac::MacEvents>::seen"
+           "<oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::mac::MacEvents>::seen"
           ]
          ],
          "unresolved": []
@@ -2209,13 +2209,13 @@
        "role": "task"
       },
       {
-       "name": "oer_soc_espressif_esp32s31_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
+       "name": "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
        "address": 1342266024,
        "size": 10880,
        "levels": [
         "hart 0 P2"
        ],
-       "krate": "oer_soc_espressif_esp32s31_radio_phy",
+       "krate": "oer_soc_espressif_esp32s31_drivers_radio_phy",
        "role": "task"
       },
       {
@@ -2264,28 +2264,28 @@
      "cached_paths": [],
      "references": [
       {
-       "name": "oer_soc_espressif_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+       "name": "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
        "function": 788579392,
        "site": 788581512,
        "target": 1342436308,
        "object": null
       },
       {
-       "name": "oer_soc_espressif_esp32s31_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
+       "name": "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
        "function": 788579392,
        "site": 788581516,
        "target": 1342436308,
        "object": null
       },
       {
-       "name": "oer_soc_espressif_esp32s31_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
+       "name": "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
        "function": 1342266024,
        "site": 1342266060,
        "target": 1342436208,
        "object": null
       },
       {
-       "name": "oer_soc_espressif_esp32s31_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
+       "name": "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
        "function": 1342266024,
        "site": 1342266064,
        "target": 1342436208,
@@ -3344,7 +3344,7 @@
         },
         {
          "site": 1342351830,
-         "function": "<oer_soc_espressif_esp32s31_radio_ieee80211_port::port::Receive<oer_soc_espressif_family_platform_executor::level::LevelLine<oer_hil_probes_esp32s31_rx_ring::receive::KeeperLevel, oer_soc_espressif_esp32s31_hal::system::platform::interrupt_controller::TaskControl<0>>, oer_portable_memory::arena::Handle<oer_hil_probes_esp32",
+         "function": "<oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::port::Receive<oer_soc_espressif_family_platform_executor::level::LevelLine<oer_hil_probes_esp32s31_rx_ring::receive::KeeperLevel, oer_soc_espressif_esp32s31_hal::system::platform::interrupt_controller::TaskControl<0>>, oer_portable_memory::arena::Handle<oer_hil_probes_esp32",
          "offset": 550,
          "targets": 3,
          "facts": [
@@ -3648,7 +3648,7 @@
      "sites": [
       {
        "class": "compiler-async-fn-resumed",
-       "caller": "oer_soc_espressif_esp32s31_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
+       "caller": "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
        "site": 1342266610,
        "entry": "core::panicking::panic_const::panic_const_async_fn_resumed",
        "roots": [
@@ -3658,7 +3658,7 @@
       },
       {
        "class": "compiler-async-fn-resumed",
-       "caller": "oer_soc_espressif_esp32s31_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
+       "caller": "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
        "site": 1342266648,
        "entry": "core::panicking::panic_const::panic_const_async_fn_resumed",
        "roots": [
@@ -3668,7 +3668,7 @@
       },
       {
        "class": "compiler-async-fn-resumed",
-       "caller": "oer_soc_espressif_esp32s31_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
+       "caller": "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
        "site": 1342276754,
        "entry": "core::panicking::panic_const::panic_const_async_fn_resumed",
        "roots": [
@@ -3678,7 +3678,7 @@
       },
       {
        "class": "compiler-async-fn-resumed",
-       "caller": "oer_soc_espressif_esp32s31_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
+       "caller": "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
        "site": 1342276770,
        "entry": "core::panicking::panic_const::panic_const_async_fn_resumed",
        "roots": [
