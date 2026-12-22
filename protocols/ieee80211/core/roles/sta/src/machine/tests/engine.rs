@@ -18,6 +18,7 @@ use oer_protocols_ieee80211_core_datapath::events::DataEvent;
 use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, DataLink, PpduPlan, RateLesson,
 };
+use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_testing_model::{
@@ -27,7 +28,7 @@ use oer_protocols_ieee80211_testing_model::{
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use std::collections::VecDeque;
 
-type Port<'m> = ModelPort<'m, StationModel, MODEL_PLACES, Frame<1>>;
+type Port<'m> = ModelPort<'m, StationModel, MODEL_PLACES, Frame, QueueId<1>>;
 type StationEngine<'m> = Engine<
     'm,
     Port<'m>,

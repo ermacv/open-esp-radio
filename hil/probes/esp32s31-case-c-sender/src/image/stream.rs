@@ -17,18 +17,19 @@ use oer_portable_events::EventSink;
 use oer_portable_settle::SettleCounter;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport, Ieee80211Capabilities,
-    InterfaceRole, NoBuffer, OpenGate, PortBase, PortRate, Protection, Publish, Published,
-    QueueNow, RadioPort, RetryPlan, RetryStage, Sent, SentOf, Settlement, SingleEnd, Station,
-    SupportedEdca, TxOutcome, TxPort, TxTypes, Withdrawn,
+    AggregateEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport, HardwareIs,
+    Ieee80211Capabilities, InterfaceRole, NoBuffer, OpenGate, PortBase, PortRate, Protection,
+    Publish, Published, QueueNow, RadioPort, RetryPlan, RetryStage, Sent, SentOf, Settlement,
+    SingleEnd, Station, SupportedEdca, TxOutcome, TxPort, TxTypes,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
 use oer_protocols_ieee80211_core_datapath::numbers::{PacketNumbersSpent, TxKey, TxNumbers};
 use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, DataLink, DataPlane, HtLimits, Intake, Offered, PlanRates, PpduPlan,
-    Publishing, TxWindow,
+    Publishing, Starting, TxWindow,
 };
+use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_core_datapath::record::NextWindow;
 use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
@@ -76,8 +77,9 @@ pub(super) fn msdu() -> Result<&'static mut Msdu, Failure> {
     MSDU.try_take().ok_or((tx_phase::PLACE, 4))
 }
 
-/// The frame of a disturbed stream that is withdrawn: the third laid.
-const WITHDRAWN: u16 = 3;
+/// The most frames of a disturbed stream's first chain: the other buffers
+/// are for what waits behind it, of which one is withdrawn.
+const FIRST_CHAIN: u16 = 3;
 
 /// What the plane's transmit side saw of the chains' ends.
 struct Seen<'s> {
@@ -176,12 +178,12 @@ impl<K: SettleCounter> TxTypes for Transmit<'_, '_, '_, '_, '_, '_, K> {
 }
 
 impl<'id, K: SettleCounter>
-    TxPort<WmmAccessCategory, Record, SinglePlan<'id>, AggregatePlan<'id>, BYTES, BUFFERS>
+    TxPort<QueueId<1>, Record, SinglePlan<'id>, AggregatePlan<'id>, BYTES, BUFFERS>
     for Transmit<'_, '_, '_, '_, '_, 'id, K>
 {
     fn lay<I: InterfaceRole>(
         &mut self,
-        queue: WmmAccessCategory,
+        queue: QueueId<1>,
         link: &TxLink<I>,
         record: Record,
         write: impl FnOnce(&mut [u8]) -> Length<BYTES>,
@@ -191,7 +193,7 @@ impl<'id, K: SettleCounter>
 
     fn publish<C: Ieee80211Capabilities>(
         &mut self,
-        queue: WmmAccessCategory,
+        queue: QueueId<1>,
         publication: &mut impl Publish<Record, SinglePlan<'id>, AggregatePlan<'id>, C>,
     ) -> Published {
         self.port.publish(queue, publication)
@@ -199,23 +201,36 @@ impl<'id, K: SettleCounter>
 
     fn settle<T: Settlement<Record>>(
         &mut self,
-        ended: impl FnOnce(WmmAccessCategory, SentOf<Self, SinglePlan<'id>, AggregatePlan<'id>>) -> T,
+        ended: impl FnOnce(QueueId<1>, SentOf<Self, SinglePlan<'id>, AggregatePlan<'id>>) -> T,
     ) -> Option<T> {
         let Self { port, seen: at, .. } = self;
         port.settle(|queue, sent| ended(queue, seen(at, sent)))
     }
 
-    fn queue(&self, queue: WmmAccessCategory) -> QueueNow<BUFFERS> {
+    fn queue(&self, queue: QueueId<1>) -> QueueNow<BUFFERS> {
         self.port.queue(queue)
     }
 
-    fn withdraw(
-        &mut self,
-        queue: WmmAccessCategory,
-        chosen: impl FnMut(&Record) -> bool,
-    ) -> Withdrawn<Record> {
-        self.port.withdraw(queue, chosen)
+    fn air(&self, category: WmmAccessCategory) -> HardwareIs {
+        self.port.air(category)
     }
+
+    fn withdraw(&mut self, queue: QueueId<1>) -> Option<Record> {
+        self.port.withdraw(queue)
+    }
+}
+
+/// What a stream's MSDUs are laid with: the plane that takes them, the
+/// link they go on and its numbers.
+struct Laying<'f> {
+    plane: DataPlane<Caps>,
+    /// Every MSDU of the stream, one and the same.
+    frame: &'f [u8],
+    tid: WmmUserPriority,
+    link: &'static TxLink<Station>,
+    numbers: TxNumbers,
+    key: Option<PacketNumbers>,
+    cycles: &'f mut service::CycleSpans,
 }
 
 /// The stream's rates: one of each kind.
@@ -476,7 +491,7 @@ impl<'id> Sender<'_, 'id> {
             start,
             window,
         } = link;
-        let category = tid.access_category();
+        let queue = QueueId::of_tid(tid);
         // The MSDU, every one the same octets: to the receiver, from the
         // transmitter, each octet after the header its offset's low byte.
         let header = [to.receiver, to.transmitter]
@@ -493,15 +508,11 @@ impl<'id> Sender<'_, 'id> {
         let frame = msdu
             .get(..ETHERNET.saturating_add(usize::from(request.length)))
             .ok_or((tx_phase::STREAM, 1))?;
-        let (tx_link, mut key) = match request.cipher {
+        let (tx_link, key) = match request.cipher {
             StreamCipher::Open => (&TxLink::<Station>::OPEN, None),
             StreamCipher::Ccmp128 => (&TxLink::<Station>::CCMP128, Some(PacketNumbers(0))),
         };
         let counter = SequenceCounter::new(start);
-        let mut numbers = TxNumbers::new(counter, Some([counter; 8]));
-        let mut plane = DataPlane::<Caps>::new();
-        plane.link(link, ampdu(MOST_SUBFRAMES));
-        plane.agreement(tid, window);
         let Streamed {
             tally,
             intake,
@@ -514,59 +525,70 @@ impl<'id> Sender<'_, 'id> {
             disturb: request.disturb,
             block_ack: None,
         };
+        let mut laying = Laying {
+            plane: DataPlane::new(),
+            frame,
+            tid,
+            link: tx_link,
+            numbers: TxNumbers::new(counter, Some([counter; 8])),
+            key,
+            cycles: intake,
+        };
+        laying.plane.link(link, ampdu(MOST_SUBFRAMES));
+        laying.plane.agreement(tid, window);
+        // Whether the disturbed stream's withdrawal is still to come.
+        let mut disturb = request.disturb;
         loop {
-            let before = seen.tally.laid;
-            while seen.tally.laid < request.frames {
-                let now = timer.now();
-                let (took, cycles) = self.with_transmit(access, timer, &mut seen, |tx| {
-                    let began = timer.sample();
-                    let offered = Offered {
-                        frame,
-                        priority: tid,
-                        now,
-                    };
-                    let took = plane.intake(tx, tx_link, offered, &mut numbers, key.as_mut());
-                    (took, timer.sample().wrapping_sub(began))
-                });
-                match took {
-                    Intake::Taken(_) => {}
-                    // It is offered again after the next chain's end.
-                    Intake::Wait(_) => break,
-                    Intake::Refused(_) => return Err((tx_phase::STREAM, 2)),
-                }
-                intake.add(cycles);
-                seen.tally.laid = seen.tally.laid.saturating_add(1);
-                if seen.tally.laid == WITHDRAWN && request.disturb == Disturb::WithdrawAndKeep {
-                    self.withdraw_newest(access, timer, &mut seen, category)?;
-                }
-            }
+            let most = match disturb {
+                Disturb::WithdrawAndKeep => request.frames.min(FIRST_CHAIN),
+                Disturb::Nothing => request.frames,
+            };
+            self.lay(access, timer, &mut seen, &mut laying, most)?;
             let waiting = self.with_transmit(access, timer, &mut seen, |tx| {
-                tx.queue(category).waiting().get()
+                tx.queue(queue).waiting().get()
             });
             if waiting == 0 {
                 if seen.tally.laid >= request.frames {
                     return Ok(());
                 }
-                if seen.tally.laid == before {
-                    return Err((tx_phase::STREAM, 5));
-                }
-                // The one laid was withdrawn: the next is taken now.
-                continue;
+                return Err((tx_phase::STREAM, 5));
             }
-            let head = plane.window(tid).map(|window| window.head);
+            let head = laying.plane.window(tid).map(|window| window.head);
+            let newest = start.wrapping_add(seen.tally.laid.saturating_sub(1));
             let mut told = Told::default();
             let now = timer.now();
             let (went, cycles) = self.with_transmit(access, timer, &mut seen, |tx| {
                 let began = timer.sample();
-                let went = plane.publish(tx, gate, now, &mut rates, &mut told, &mut NoBackoff);
+                let went = laying.plane.publish(
+                    tx,
+                    gate,
+                    QueueSet::first,
+                    Starting {
+                        now,
+                        rates: &mut rates,
+                        draws: &mut NoBackoff,
+                    },
+                    &mut told,
+                );
                 (went, timer.sample().wrapping_sub(began))
             });
             seen.tally.lost = seen.tally.lost.saturating_add(told.lost);
             match went {
                 Publishing::Went => publication.add(cycles),
                 // Every frame that waited had outlived its lifetime.
-                Publishing::Nothing if told.lost != 0 => continue,
+                Publishing::Dropped => continue,
                 Publishing::Nothing => return Err((tx_phase::STREAM, 4)),
+            }
+            if disturb == Disturb::WithdrawAndKeep {
+                // Its chain is on the air, or just ended. What waits behind
+                // an aggregate fills the buffers, so the next frame is laid
+                // into the one the withdrawal gave.
+                self.lay(access, timer, &mut seen, &mut laying, request.frames)?;
+                self.with_transmit(access, timer, &mut seen, |tx| tx.withdraw(queue))
+                    .ok_or((tx_phase::STREAM, 3))?;
+                seen.tally.withdrawn = seen.tally.withdrawn.saturating_add(1);
+                self.lay(access, timer, &mut seen, &mut laying, request.frames)?;
+                disturb = Disturb::Nothing;
             }
             let end = now
                 .checked_add(Duration::from_millis(BOUND_MS))
@@ -575,7 +597,8 @@ impl<'id> Sender<'_, 'id> {
             let window = loop {
                 let now = timer.now();
                 let ended = self.with_transmit(access, timer, &mut seen, |tx| {
-                    plane
+                    laying
+                        .plane
                         .completed(tx, now, &mut rates, &mut told)
                         .map(|ended| ended.window)
                 });
@@ -601,7 +624,6 @@ impl<'id> Sender<'_, 'id> {
                 .acknowledged
                 .saturating_add(u16::from(settled.acknowledged));
             tally.kept = tally.kept.saturating_add(u16::from(settled.retried));
-            let newest = start.wrapping_add(seen.tally.laid.saturating_sub(1));
             if let Some((report, head)) = seen.block_ack.zip(head) {
                 // The stream's first ones are named; the rest are counted.
                 let _full = block_acks.push(service::BlockAckSeen {
@@ -615,30 +637,42 @@ impl<'id> Sender<'_, 'id> {
         }
     }
 
-    /// The newest frame laid, taken back before it goes.
-    fn withdraw_newest(
+    /// Lay MSDUs as the plane takes them, `most` of the stream in all.
+    fn lay(
         &mut self,
         access: &mut RadioAccess,
         timer: &(impl Timer + SettleCounter),
         seen: &mut Seen<'_>,
-        category: WmmAccessCategory,
+        laying: &mut Laying<'_>,
+        most: u16,
     ) -> Result<(), Failure> {
-        let taken = self.with_transmit(access, timer, seen, |tx| {
-            // The records are asked from the oldest.
-            let mut older = tx.queue(category).waiting().get().saturating_sub(1);
-            let newest = |_: &Record| {
-                let last = older == 0;
-                older = older.saturating_sub(1);
-                last
-            };
-            tx.withdraw(category, newest)
-        });
-        match taken {
-            Withdrawn::Taken(_) => {
-                seen.tally.withdrawn = seen.tally.withdrawn.saturating_add(1);
-                Ok(())
+        while seen.tally.laid < most {
+            let now = timer.now();
+            let (took, cycles) = self.with_transmit(access, timer, seen, |tx| {
+                let began = timer.sample();
+                let offered = Offered {
+                    frame: laying.frame,
+                    priority: laying.tid,
+                    now,
+                };
+                let took = laying.plane.intake(
+                    tx,
+                    laying.link,
+                    offered,
+                    &mut laying.numbers,
+                    laying.key.as_mut(),
+                );
+                (took, timer.sample().wrapping_sub(began))
+            });
+            match took {
+                Intake::Taken(_) => {}
+                // It is offered again after the next chain's end.
+                Intake::Wait(_) => break,
+                Intake::Refused(_) => return Err((tx_phase::STREAM, 2)),
             }
-            Withdrawn::None | Withdrawn::Busy => Err((tx_phase::STREAM, 3)),
+            laying.cycles.add(cycles);
+            seen.tally.laid = seen.tally.laid.saturating_add(1);
         }
+        Ok(())
     }
 }

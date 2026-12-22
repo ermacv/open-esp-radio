@@ -5,7 +5,7 @@ use super::*;
 use core::num::NonZeroU16;
 use oer_protocols_ieee80211_contracts_port::{
     AggregateEnd, AggregateOutcome, Air, BlockAckReport, PhyRate, SingleEnd, SingleResponse,
-    Station, TxOutcome,
+    Station, TxOutcome, TxQueue,
 };
 use oer_protocols_ieee80211_testing_conformance::transmit::{
     Contended, SuiteCaps as Caps, a_contention, a_lifetime,
@@ -16,9 +16,70 @@ use std::collections::VecDeque;
 use std::vec::Vec;
 
 const BYTES: usize = 8;
-/// The two access categories the tests lay in.
-const A: WmmAccessCategory = WmmAccessCategory::BestEffort;
-const B: WmmAccessCategory = WmmAccessCategory::Voice;
+/// The engine's queues in the tests: two of each access category.
+const QUEUES: usize = 8;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Queue {
+    category: WmmAccessCategory,
+    of: Of,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Of {
+    One,
+    Another,
+}
+
+impl Queue {
+    fn all() -> impl Iterator<Item = Self> {
+        WmmAccessCategory::ALL.into_iter().flat_map(|category| {
+            [Of::One, Of::Another]
+                .into_iter()
+                .map(move |of| Self { category, of })
+        })
+    }
+}
+
+impl TxQueue for Queue {
+    fn category(self) -> WmmAccessCategory {
+        self.category
+    }
+}
+
+impl TxQueuePlace<QUEUES> for Queue {
+    fn place(self) -> Index<QUEUES> {
+        Index::residue(self.category.place().get() * 2 + self.of as usize)
+    }
+}
+
+/// A queue, one of another category, and another of the first's.
+const A: Queue = Queue {
+    category: WmmAccessCategory::BestEffort,
+    of: Of::One,
+};
+const B: Queue = Queue {
+    category: WmmAccessCategory::Voice,
+    of: Of::One,
+};
+const C: Queue = Queue {
+    category: WmmAccessCategory::BestEffort,
+    of: Of::Another,
+};
+
+/// A value a queue.
+#[derive(Default)]
+struct ByQueue<T>([T; QUEUES]);
+
+impl<T> ByQueue<T> {
+    fn at(&self, queue: Queue) -> &T {
+        queue.place().entry(&self.0)
+    }
+
+    fn at_mut(&mut self, queue: Queue) -> &mut T {
+        queue.place().slot(&mut self.0)
+    }
+}
 /// The byte of the model's Retry bit.
 const RETRY: usize = 2;
 
@@ -454,7 +515,7 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Ended<C> for EndedVi
 }
 
 /// The device of the tests: it carries the book's chain value.
-type M<const N: usize, const H: usize> = Model<N, H, Chain>;
+type M<const N: usize, const H: usize> = Model<N, H, Chain<Queue>>;
 
 /// The engine's producer: the MSDU in the first two bytes, then the byte
 /// of the model's Retry bit, clear.
@@ -473,20 +534,17 @@ fn all_on<const H: usize>(on: Index<H>) -> ByCategory<Index<H>> {
     ByCategory::from_fn(|_| on)
 }
 
-/// The engine's next MSDU a category, and its lays.
+/// The engine's next MSDU a queue, and its lays.
 #[derive(Default)]
 struct Engine {
-    next: ByCategory<u16>,
+    next: ByQueue<u16>,
 }
 
 impl Engine {
-    fn lay<
-        const N: usize,
-        P: TxPort<WmmAccessCategory, Rec, u8, u8, BYTES, N, Link<Station> = ()>,
-    >(
+    fn lay<const N: usize, P: TxPort<Queue, Rec, u8, u8, BYTES, N, Link<Station> = ()>>(
         &mut self,
         port: &mut P,
-        queue: WmmAccessCategory,
+        queue: Queue,
     ) -> Option<u16> {
         let msdu = *self.next.at(queue);
         port.lay::<Station>(queue, &(), Rec::laid(msdu), frame(msdu))
@@ -564,7 +622,7 @@ impl Publish<Rec, u8, u8, Caps> for Publication {
 /// The engine's settlement: it decides each frame from the chain as it
 /// went, by the frame's position in the chain.
 struct ByPosition {
-    queue: WmmAccessCategory,
+    queue: Queue,
     acked: u64,
     position: u32,
     left: Vec<u16>,
@@ -601,12 +659,12 @@ fn reported(outcome: &AggregateOutcome<(), ()>) -> u64 {
 /// The peer acknowledges the positions of `acked`; the settlement answers
 /// its chain's category and the MSDUs that left, or `None`.
 fn settle_with<const N: usize, const H: usize>(
-    port: &mut Port<'_, Rec, M<N, H>, N, H>,
+    port: &mut Port<'_, Rec, M<N, H>, N, H, QUEUES>,
     acked: u64,
-) -> Option<(WmmAccessCategory, Vec<u16>)> {
+) -> Option<(Queue, Vec<u16>)> {
     port.device.acked = [Acked::positions(acked); H];
     let settled = port.settle(
-        |queue, sent: SentOf<Port<'_, Rec, M<N, H>, N, H>, u8, u8>| {
+        |queue, sent: SentOf<Port<'_, Rec, M<N, H>, N, H, QUEUES>, u8, u8>| {
             let acked = match sent {
                 Sent::Single { outcome, .. } => u64::from(outcome.is_delivered()),
                 Sent::Aggregate { outcome, .. } => reported(&outcome),
@@ -623,20 +681,20 @@ fn settle_with<const N: usize, const H: usize>(
 }
 
 fn records<const N: usize, const H: usize>(
-    book: &Book<Rec, Stamp, N, H>,
-    queue: WmmAccessCategory,
+    book: &Book<Rec, Stamp, N, H, QUEUES>,
+    queue: Queue,
 ) -> Vec<u16> {
-    book.frames(queue).map(|(_, r)| r.msdu).collect()
+    book.frames(queue.place()).map(|(_, r)| r.msdu).collect()
 }
 
 fn walk<const N: usize, const H: usize>(
-    book: &Book<Rec, Stamp, N, H>,
+    book: &Book<Rec, Stamp, N, H, QUEUES>,
     list: List<N>,
 ) -> Vec<Index<N>> {
     let mut at = list.head;
-    (0..list.length.get())
+    (0..list.length)
         .map(|_| {
-            let here = at;
+            let here = at.at();
             at = here.read(&book.links);
             here
         })
@@ -645,10 +703,10 @@ fn walk<const N: usize, const H: usize>(
 
 /// Every buffer in exactly one list; each category's length.
 fn each_in_one_list<const N: usize, const H: usize>(
-    book: &Book<Rec, Stamp, N, H>,
-) -> ByCategory<usize> {
+    book: &Book<Rec, Stamp, N, H, QUEUES>,
+) -> ByQueue<usize> {
     let mut seen = [0_u8; N];
-    let lengths = book.queues.map(|_, list| {
+    let lengths = book.queues.map(|list| {
         let buffers = walk(book, list);
         for at in &buffers {
             *at.slot(&mut seen) += 1;
@@ -659,7 +717,7 @@ fn each_in_one_list<const N: usize, const H: usize>(
         *at.slot(&mut seen) += 1;
     }
     assert_eq!(seen, [1; N], "every buffer is in exactly one list");
-    lengths
+    ByQueue(lengths)
 }
 
 const ONE: Index<1> = Index::FIRST;
@@ -668,7 +726,7 @@ const ALL: u64 = u64::MAX;
 #[test]
 fn a_lay_takes_a_free_buffer_and_answers_no_buffer_when_none_is_free() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, Stamp, 3, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 3, 1, QUEUES>::place(&mut place, all_on(ONE));
     let mut model = M::<3, 1>::new();
     let mut port = Port {
         book: &mut *book,
@@ -690,7 +748,7 @@ fn a_lay_takes_a_free_buffer_and_answers_no_buffer_when_none_is_free() {
 #[test]
 fn a_publication_is_asked_of_the_head_and_of_each_next_frame_in_order() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, Stamp, 6, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 6, 1, QUEUES>::place(&mut place, all_on(ONE));
     let mut model = M::<6, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -734,7 +792,7 @@ fn a_publication_is_asked_of_the_head_and_of_each_next_frame_in_order() {
 #[test]
 fn kept_frames_stay_in_front_in_the_order_they_went_with_their_retry_set() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, Stamp, 6, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 6, 1, QUEUES>::place(&mut place, all_on(ONE));
     let mut model = M::<6, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -767,11 +825,11 @@ fn kept_frames_stay_in_front_in_the_order_they_went_with_their_retry_set() {
 /// Two neighbours kept and the next leaving: the frame that leaves is
 /// unlinked behind the second kept one, so both kept frames stay at the
 /// front in the order they went, and the frame after the chain follows.
-/// The next publication and a withdrawal read that order.
+/// The next publication reads that order, and a withdrawal takes the oldest.
 #[test]
 fn two_neighbours_kept_and_the_next_leaving_keep_their_order() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, Stamp, 6, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 6, 1, QUEUES>::place(&mut place, all_on(ONE));
     let mut model = M::<6, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -803,30 +861,22 @@ fn two_neighbours_kept_and_the_next_leaving_keep_their_order() {
     port.device.finish(ONE);
     // Nothing acknowledged: all three stay, in the same order.
     assert_eq!(settle_with(&mut port, 0), Some((A, std::vec![])));
-    let mut asked = std::vec::Vec::new();
+    assert_eq!(records(port.book, A), [0, 1, 3]);
     assert_eq!(
-        port.withdraw(A, |r| {
-            asked.push(r.msdu);
-            false
-        }),
-        Withdrawn::None
-    );
-    assert_eq!(asked, [0, 1, 3], "a withdrawal asks in the list's order");
-    assert_eq!(
-        port.withdraw(A, |r| r.msdu == 1),
-        Withdrawn::Taken(Rec {
-            msdu: 1,
+        port.withdraw(A),
+        Some(Rec {
+            msdu: 0,
             attempts: 2
         })
     );
-    assert_eq!(records(book, A), [0, 3]);
+    assert_eq!(records(book, A), [1, 3]);
     each_in_one_list(book);
 }
 
 #[test]
 fn a_head_alone_in_its_queue_is_shown_with_no_next_record() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, Stamp, 6, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 6, 1, QUEUES>::place(&mut place, all_on(ONE));
     let mut model = M::<6, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -844,7 +894,7 @@ fn a_head_alone_in_its_queue_is_shown_with_no_next_record() {
 #[test]
 fn a_kept_frame_rests_with_what_its_settlements_wrote() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, Stamp, 6, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 6, 1, QUEUES>::place(&mut place, all_on(ONE));
     let mut model = M::<6, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -868,60 +918,64 @@ fn a_kept_frame_rests_with_what_its_settlements_wrote() {
     // The kept frame's record holds both attempts; the frames that left
     // went each with the attempts it had.
     assert_eq!(
-        port.withdraw(A, |record| record.msdu == 1),
-        Withdrawn::Taken(Rec {
+        port.withdraw(A),
+        Some(Rec {
             msdu: 1,
             attempts: 2
         })
     );
-    assert_eq!(
-        port.withdraw(A, |record| record.msdu == 3),
-        Withdrawn::Taken(Rec::laid(3))
-    );
+    assert_eq!(port.withdraw(A), Some(Rec::laid(3)));
 }
 
 #[test]
 fn a_queue_that_cannot_go_holds_no_other() {
+    // Neither one of another category nor another of its own.
+    for other in [B, C] {
+        holds_no_other(other);
+    }
+}
+
+fn holds_no_other(other: Queue) {
     const N: usize = 6;
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, Stamp, N, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, N, 1, QUEUES>::place(&mut place, all_on(ONE));
     let mut model = M::<N, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
         book: &mut *book,
         device: &mut model,
     };
-    // Category A: two frames, the first sent and kept; A is never sent
+    // Queue A: two frames, the first sent and kept; A is never sent
     // again.
     assert_eq!(engine.lay(&mut port, A), Some(0));
     assert_eq!(engine.lay(&mut port, A), Some(1));
     assert_eq!(port.publish(A, &mut Publication::single()), Published::Sent);
     port.device.finish(ONE);
     assert_eq!(settle_with(&mut port, 0), Some((A, Vec::new())));
-    // Category B: every other buffer, laid, published and settled, more
+    // The other: every other buffer, laid, published and settled, more
     // rounds than there are buffers.
     let mut delivered = Vec::new();
     for _ in 0..3 * N {
-        while engine.lay(&mut port, B).is_some() {}
+        while engine.lay(&mut port, other).is_some() {}
         assert_eq!(
-            port.publish(B, &mut Publication::aggregate(N)),
+            port.publish(other, &mut Publication::aggregate(N)),
             Published::Sent
         );
         port.device.finish(ONE);
         let (queue, done) = settle_with(&mut port, ALL).expect("the chain ended");
-        assert_eq!(queue, B);
+        assert_eq!(queue, other);
         delivered.extend(done);
     }
     assert_eq!(delivered, (0..(3 * N * (N - 2)) as u16).collect::<Vec<_>>());
     assert_eq!(records(book, A), [0, 1]);
-    assert!(records(book, B).is_empty());
+    assert!(records(book, other).is_empty());
     each_in_one_list(book);
 }
 
 #[test]
-fn a_chain_out_refuses_a_send_and_a_withdrawal_and_settles_only_when_it_ended_and_let_go() {
+fn a_chain_out_refuses_a_send_and_settles_only_when_it_ended_and_let_go() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, Stamp, 6, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 6, 1, QUEUES>::place(&mut place, all_on(ONE));
     let mut model = M::<6, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -937,7 +991,7 @@ fn a_chain_out_refuses_a_send_and_a_withdrawal_and_settles_only_when_it_ended_an
         Published::Sent
     );
     assert_eq!(port.publish(B, &mut Publication::single()), Published::Busy);
-    assert_eq!(port.withdraw(A, |r| r.msdu == 2), Withdrawn::Busy);
+    assert_eq!(port.withdraw(A), None, "every frame of it is on the air");
     assert_eq!(settle_with(&mut port, ALL), None, "on the air");
     port.device.finish(ONE);
     port.device.detach = [Detach::Holds];
@@ -960,9 +1014,9 @@ fn a_held_chain_does_not_hide_another_that_ended() {
     const H: usize = 2;
     let second: Index<H> = Index::constant::<1>();
     let mut hardware = all_on(Index::FIRST);
-    *hardware.at_mut(B) = second;
+    *hardware.at_mut(B.category) = second;
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, Stamp, 6, H>::place(&mut place, hardware);
+    let book = Book::<Rec, Stamp, 6, H, QUEUES>::place(&mut place, hardware);
     let mut model = M::<6, H>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -986,7 +1040,7 @@ fn a_held_chain_does_not_hide_another_that_ended() {
 #[test]
 fn a_settlement_of_a_shared_hardware_queue_answers_the_chains_own_category() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, Stamp, 6, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 6, 1, QUEUES>::place(&mut place, all_on(ONE));
     let mut model = M::<6, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -1009,26 +1063,48 @@ fn a_settlement_of_a_shared_hardware_queue_answers_the_chains_own_category() {
     each_in_one_list(book);
 }
 
+/// The frames behind a chain out are withdrawn while it is on the air, the
+/// tail among them, and their buffers are laid again: the chain's bytes stay
+/// as they went, and it settles as it was.
 #[test]
-fn a_withdrawal_takes_a_waiting_frame_and_keeps_the_tail() {
+fn a_withdrawal_takes_the_oldest_that_waits_whatever_is_on_the_air() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, Stamp, 6, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 6, 1, QUEUES>::place(&mut place, all_on(ONE));
     let mut model = M::<6, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
         book: &mut *book,
         device: &mut model,
     };
-    for _ in 0..5 {
+    assert_eq!(port.withdraw(A), None, "an empty queue");
+    for _ in 0..4 {
         assert!(engine.lay(&mut port, A).is_some());
     }
+    assert!(engine.lay(&mut port, C).is_some());
     assert_eq!(
-        port.withdraw(A, |r| r.msdu == 4),
-        Withdrawn::Taken(Rec::laid(4))
+        port.publish(A, &mut Publication::aggregate(1)),
+        Published::Sent
     );
-    assert_eq!(port.withdraw(A, |r| r.msdu == 9), Withdrawn::None);
-    assert_eq!(engine.lay(&mut port, A), Some(5));
-    assert_eq!(records(book, A), [0, 1, 2, 3, 5]);
+    // Another queue of the category, whose chain is not out.
+    assert_eq!(port.withdraw(C), Some(Rec::laid(0)));
+    assert_eq!(port.withdraw(A), Some(Rec::laid(2)));
+    assert_eq!(port.withdraw(A), Some(Rec::laid(3)), "the tail");
+    assert_eq!(port.withdraw(A), None, "the chain's stay");
+    for _ in 0..4 {
+        assert!(engine.lay(&mut port, A).is_some(), "their buffers are free");
+    }
+    assert_eq!(records(port.book, A), [0, 1, 4, 5, 6, 7]);
+    port.device.finish(ONE);
+    assert_eq!(settle_with(&mut port, 0b01), Some((A, std::vec![0])));
+    assert_eq!(records(port.book, A), [1, 4, 5, 6, 7]);
+    // With nothing out, the oldest of all.
+    assert_eq!(
+        port.withdraw(A),
+        Some(Rec {
+            msdu: 1,
+            attempts: 1
+        })
+    );
     each_in_one_list(book);
 }
 
@@ -1038,10 +1114,10 @@ fn two_categories_of_two_hardware_queues_have_chains_out_at_once_and_settle_in_a
     let one: Index<H> = Index::constant::<1>();
     let three: Index<H> = Index::constant::<3>();
     let mut hardware = all_on(Index::FIRST);
-    *hardware.at_mut(A) = one;
-    *hardware.at_mut(B) = three;
+    *hardware.at_mut(A.category) = one;
+    *hardware.at_mut(B.category) = three;
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, Stamp, 8, H>::place(&mut place, hardware);
+    let book = Book::<Rec, Stamp, 8, H, QUEUES>::place(&mut place, hardware);
     let mut model = M::<8, H>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -1059,12 +1135,12 @@ fn two_categories_of_two_hardware_queues_have_chains_out_at_once_and_settle_in_a
         port.publish(B, &mut Publication::aggregate(1)),
         Published::Sent
     );
-    // Both chains are out; a lay goes on while they are, a publication and
-    // a withdrawal of either category wait.
+    // Both chains are out; a lay and a withdrawal go on while they are, a
+    // publication of either waits.
     assert!(matches!(port.device.airs[1], ModelAir::OnAir(_)));
     assert!(matches!(port.device.airs[3], ModelAir::OnAir(_)));
     assert_eq!(engine.lay(&mut port, B), Some(3));
-    assert_eq!(port.withdraw(B, |r| r.msdu == 3), Withdrawn::Busy);
+    assert_eq!(port.withdraw(B), Some(Rec::laid(2)));
     assert_eq!(settle_with(&mut port, ALL), None, "neither ended");
     // B's chain ends first: its settlement comes while A's is on the air.
     port.device.finish(three);
@@ -1074,12 +1150,8 @@ fn two_categories_of_two_hardware_queues_have_chains_out_at_once_and_settle_in_a
     // queue's free view.
     port.device.finish(one);
     assert_eq!(settle_with(&mut port, 0), Some((A, Vec::new())));
-    assert_eq!(
-        port.withdraw(B, |r| r.msdu == 3),
-        Withdrawn::Taken(Rec::laid(3))
-    );
     assert_eq!(records(book, A), [0, 1, 2]);
-    assert_eq!(records(book, B), [1, 2]);
+    assert_eq!(records(book, B), [1, 3]);
     assert_eq!(
         model.went,
         [
@@ -1128,29 +1200,30 @@ impl Peer {
 /// hardware queue.
 #[derive(Clone, Copy, Debug)]
 enum Step {
-    Lay(WmmAccessCategory),
-    Single(WmmAccessCategory),
-    Aggregate(WmmAccessCategory),
+    Lay(Queue),
+    Single(Queue),
+    Aggregate(Queue),
     Finish(usize),
     Settle(Peer),
-    Withdraw(WmmAccessCategory),
+    Withdraw(Queue),
     Hold(usize),
 }
 
-/// The steps over one hardware queue that both categories share.
+/// The steps over one hardware queue that two queues of one
+/// category share.
 const STEPS_ONE: [Step; 13] = [
     Step::Lay(A),
-    Step::Lay(B),
+    Step::Lay(C),
     Step::Single(A),
-    Step::Single(B),
+    Step::Single(C),
     Step::Aggregate(A),
-    Step::Aggregate(B),
+    Step::Aggregate(C),
     Step::Finish(0),
     Step::Settle(Peer::All),
     Step::Settle(Peer::None),
     Step::Settle(Peer::AllButFirst),
     Step::Withdraw(A),
-    Step::Withdraw(B),
+    Step::Withdraw(C),
     Step::Hold(0),
 ];
 
@@ -1186,7 +1259,7 @@ enum Kind {
 /// whether it ended.
 #[derive(Clone, Copy, Debug)]
 struct Expected {
-    queue: WmmAccessCategory,
+    queue: Queue,
     count: usize,
     ended: bool,
 }
@@ -1194,19 +1267,19 @@ struct Expected {
 /// The enumeration's world: the book and its device, and what the frames
 /// should be, kept apart from the book.
 struct World<'b, const H: usize> {
-    book: &'b mut Book<Rec, Stamp, E, H>,
+    book: &'b mut Book<Rec, Stamp, E, H, QUEUES>,
     model: M<E, H>,
     engine: Engine,
     hardware: ByCategory<Index<H>>,
-    expected: ByCategory<VecDeque<u16>>,
+    expected: ByQueue<VecDeque<u16>>,
     out: [Option<Expected>; H],
     held: [bool; H],
-    left: ByCategory<Vec<u16>>,
+    left: ByQueue<Vec<u16>>,
 }
 
 impl<'b, const H: usize> World<'b, H> {
     fn new(
-        place: &'b mut MaybeUninit<Book<Rec, Stamp, E, H>>,
+        place: &'b mut MaybeUninit<Book<Rec, Stamp, E, H, QUEUES>>,
         hardware: ByCategory<Index<H>>,
     ) -> Self {
         Self {
@@ -1214,28 +1287,28 @@ impl<'b, const H: usize> World<'b, H> {
             model: Model::new(),
             engine: Engine::default(),
             hardware,
-            expected: ByCategory::default(),
+            expected: ByQueue::default(),
             out: [None; H],
             held: [false; H],
-            left: ByCategory::default(),
+            left: ByQueue::default(),
         }
     }
 
-    fn port(&mut self) -> Port<'_, Rec, M<E, H>, E, H> {
+    fn port(&mut self) -> Port<'_, Rec, M<E, H>, E, H, QUEUES> {
         Port {
             book: &mut *self.book,
             device: &mut self.model,
         }
     }
 
-    fn publish(&mut self, queue: WmmAccessCategory, kind: Kind) {
+    fn publish(&mut self, queue: Queue, kind: Kind) {
         // The engine lets three frames go as an aggregate, one as a single.
         let (mut publication, most) = match kind {
             Kind::Aggregate => (Publication::aggregate(2), 3),
             Kind::Single => (Publication::single(), 1),
         };
         let published = self.port().publish(queue, &mut publication);
-        let hardware = *self.hardware.at(queue);
+        let hardware = *self.hardware.at(queue.category);
         let frames = self.expected.at(queue);
         match (published, hardware.read(&self.out)) {
             (Published::Busy, Some(_)) => {}
@@ -1320,22 +1393,14 @@ impl<'b, const H: usize> World<'b, H> {
             }
             Step::Settle(peer) => self.settle(peer),
             Step::Withdraw(queue) => {
-                let taken = self.port().withdraw(queue, |r| r.msdu % 2 == 1);
-                let out = self.hardware.at(queue).read(&self.out);
-                let frames = self.expected.at_mut(queue);
-                match (taken, out) {
-                    (Withdrawn::Busy, Some(_)) => {}
-                    (Withdrawn::Taken(record), None) => {
-                        let at = frames
-                            .iter()
-                            .position(|m| m % 2 == 1)
-                            .expect("an odd frame");
-                        assert_eq!(frames.remove(at), Some(record.msdu));
-                        self.left.at_mut(queue).push(record.msdu);
-                    }
-                    (Withdrawn::None, None) => assert!(frames.iter().all(|m| m % 2 == 0)),
-                    (taken, out) => panic!("{taken:?} with {out:?}"),
-                }
+                let taken = self.port().withdraw(queue);
+                let out = match self.hardware.at(queue.category).read(&self.out) {
+                    Some(chain) if chain.queue == queue => chain.count,
+                    _ => 0,
+                };
+                let oldest = self.expected.at_mut(queue).remove(out);
+                assert_eq!(taken.map(|record| record.msdu), oldest);
+                self.left.at_mut(queue).extend(oldest);
             }
             Step::Hold(hardware) => {
                 let hardware = Index::<H>::residue(hardware);
@@ -1349,7 +1414,7 @@ impl<'b, const H: usize> World<'b, H> {
     /// in exactly one list.
     fn check(&self) {
         let lengths = each_in_one_list(self.book);
-        for queue in WmmAccessCategory::ALL {
+        for queue in Queue::all() {
             let frames: Vec<u16> = self.expected.at(queue).iter().copied().collect();
             assert_eq!(records(self.book, queue), frames);
             assert_eq!(*lengths.at(queue), frames.len());
@@ -1371,14 +1436,18 @@ fn every_order<const H: usize>(hardware: ByCategory<Index<H>>, steps: &[Step], d
         for _ in 0..depth {
             world.step(steps[rest % steps.len()]);
             rest /= steps.len();
-            world.check();
+            // The orders that begin alike are at one world here: it is
+            // checked in the first of them, whose other steps are zero.
+            if rest == 0 {
+                world.check();
+            }
         }
         orders += 1;
     }
     orders
 }
 
-/// Every order of the steps over two categories on one hardware queue.
+/// Every order of the steps over two queues of one category.
 #[test]
 fn every_order_of_operations_over_one_hardware_queue_keeps_every_frame_and_each_order() {
     let orders = every_order::<1>(all_on(ONE), &STEPS_ONE, 6);
@@ -1390,22 +1459,19 @@ fn every_order_of_operations_over_one_hardware_queue_keeps_every_frame_and_each_
 #[test]
 fn every_order_over_two_hardware_queues_keeps_every_frame_and_each_order() {
     let mut hardware = all_on(Index::<2>::FIRST);
-    *hardware.at_mut(B) = Index::constant::<1>();
+    *hardware.at_mut(B.category) = Index::constant::<1>();
     let orders = every_order::<2>(hardware, &STEPS_TWO, 6);
     assert_eq!(orders, 11_390_625);
 }
 
+/// A buffer costs its record, what its lay answered and an octet; a queue of
+/// the engine's three octets: 408 for an access point of sixteen clients
+/// and its group, of eight TIDs each.
 #[test]
-fn a_buffer_and_a_category_cost_three_words_and_a_record() {
+fn a_queue_costs_three_octets() {
     use core::mem::size_of;
-    // A buffer: its record and its link (one word).
-    assert_eq!(size_of::<Index<32>>(), size_of::<usize>());
-    // A category: its list (three words) and its hardware queue (one).
-    assert_eq!(size_of::<List<32>>(), 3 * size_of::<usize>());
-    assert_eq!(size_of::<Index<4>>(), size_of::<usize>());
-    // A chain out, as the device carries it: its count (one word), its
-    // category and the publication, here of a byte each kind.
-    assert_eq!(size_of::<Chain>(), 2 * size_of::<usize>());
+    assert_eq!(size_of::<Place<32>>(), 1);
+    assert_eq!(size_of::<[List<32>; 17 * 8]>(), 408);
 }
 
 /// A stop ends the chain on the air as aborted and leaves every frame in
@@ -1415,7 +1481,7 @@ fn a_buffer_and_a_category_cost_three_words_and_a_record() {
 fn the_stop_ends_the_air_and_leaves_every_frame_in_its_list() {
     const N: usize = 5;
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, Stamp, N, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, N, 1, QUEUES>::place(&mut place, all_on(ONE));
     let mut model = M::<N, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -1430,15 +1496,16 @@ fn the_stop_ends_the_air_and_leaves_every_frame_in_its_list() {
         Published::Sent
     );
     port.device.stop();
-    let laid = |port: &Port<'_, Rec, M<N, 1>, N, 1>, queue| {
-        let now = port.queue(queue);
-        (now.laid.get(), now.hardware)
+    let laid = |port: &Port<'_, Rec, M<N, 1>, N, 1, QUEUES>, queue| {
+        let now = TxPort::<Queue, Rec, u8, u8, BYTES, N>::queue(port, queue);
+        let air = TxPort::<Queue, Rec, u8, u8, BYTES, N>::air(port, queue.category);
+        (now.laid.get(), air)
     };
     assert_eq!(laid(&port, A), (3, HardwareIs::Ended));
     assert_eq!(laid(&port, B), (2, HardwareIs::Ended), "B shares the queue");
     let mut outcome = None;
     let settled = port.settle(
-        |queue, sent: SentOf<Port<'_, Rec, M<N, 1>, N, 1>, u8, u8>| {
+        |queue, sent: SentOf<Port<'_, Rec, M<N, 1>, N, 1, QUEUES>, u8, u8>| {
             if let Sent::Aggregate { outcome: ended, .. } = sent {
                 outcome = Some(ended);
             }
@@ -1463,11 +1530,11 @@ fn the_stop_ends_the_air_and_leaves_every_frame_in_its_list() {
     );
     assert_eq!(laid(&port, A), (0, HardwareIs::Free), "its frames left");
     assert_eq!(
-        port.withdraw(B, |_| true),
-        Withdrawn::Taken(Rec::laid(0)),
+        port.withdraw(B),
+        Some(Rec::laid(0)),
         "what rests is where it lay"
     );
-    assert_eq!(port.withdraw(B, |_| true), Withdrawn::Taken(Rec::laid(1)));
+    assert_eq!(port.withdraw(B), Some(Rec::laid(1)));
     each_in_one_list(port.book);
     for _ in 0..N {
         assert!(
@@ -1491,7 +1558,8 @@ mod suite {
     const SUITE_BUFFERS: usize = 8;
     const SUITE_BYTES: usize = 64;
 
-    type SuiteModel<const H: usize> = Model<SUITE_BUFFERS, H, Chain, SUITE_BYTES>;
+    type SuiteModel<const H: usize> =
+        Model<SUITE_BUFFERS, H, Chain<WmmAccessCategory>, SUITE_BYTES>;
 
     /// Every frame of a chain.
     const EVERY: FrameSet = FrameSet::from_bits(ALL);
@@ -1506,7 +1574,7 @@ mod suite {
     /// The book and the device under the suite: the air of each hardware
     /// queue ends its chain as soon as the port is reached again.
     struct BookTx<'a, const H: usize> {
-        port: Port<'a, Record, SuiteModel<H>, SUITE_BUFFERS, H>,
+        port: Port<'a, Record, SuiteModel<H>, SUITE_BUFFERS, H, 4>,
         hardware: ByCategory<Index<H>>,
         airs: [SuiteAir; H],
         /// The frames the next chain to end acknowledges, if the suite
@@ -1516,7 +1584,7 @@ mod suite {
     }
 
     impl<'a, const H: usize> TxHarness<SUITE_BYTES, SUITE_BUFFERS> for BookTx<'a, H> {
-        type Port = Port<'a, Record, SuiteModel<H>, SUITE_BUFFERS, H>;
+        type Port = Port<'a, Record, SuiteModel<H>, SUITE_BUFFERS, H, 4>;
         type Single = u8;
         type Aggregate = u8;
         type Caps = Caps;
@@ -1599,7 +1667,7 @@ mod suite {
     /// Every transmit case of the suite over the book of `hardware`.
     fn every_case<const H: usize>(hardware: ByCategory<Index<H>>) {
         let mut place = MaybeUninit::uninit();
-        let book = Book::<Record, Stamp, SUITE_BUFFERS, H>::place(&mut place, hardware);
+        let book = Book::<Record, Stamp, SUITE_BUFFERS, H, 4>::place(&mut place, hardware);
         let mut model = SuiteModel::<H>::new();
         model.retry = RetryRule::Unchecked;
         let mut tx = BookTx {

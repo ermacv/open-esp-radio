@@ -14,7 +14,7 @@ use oer_protocols_ieee80211_contracts_port::{
     AggregateEnd, BackoffDraw, BlockAckReport, Contention, Delivery, EdcaParameterSet, FrameSet,
     HardwareIs, Ieee80211Capabilities, IndeterminateCause, Joins, NoBuffer, Ppdu, Publish,
     Published, QueueNow, RemainingLifetime, Sent, Settlement, Station, SupportedEdca, TxOutcome,
-    TxPort, TxTypes, Withdrawn,
+    TxPort, TxTypes,
 };
 use oer_protocols_ieee80211_wire::frame::{sequence_control, write_sequence_control};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
@@ -417,16 +417,14 @@ fn settle_all<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAME
     settled
 }
 
-/// Withdraw every frame of `category`, whose hardware queue is free.
+/// Withdraw every frame of `category` that waits.
 fn drain<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
     harness: &mut H,
     category: WmmAccessCategory,
 ) {
     for _ in 0..=FRAMES {
-        match harness.port().withdraw(category, |_| true) {
-            Withdrawn::Taken(_) => {}
-            Withdrawn::None => return,
-            Withdrawn::Busy => panic!("the queue is free"),
+        if harness.port().withdraw(category).is_none() {
+            return;
         }
     }
     panic!("a withdrawal takes one frame of a bounded queue");
@@ -614,8 +612,9 @@ pub fn a_publication_asks_the_head_then_each_next<
 }
 
 /// **A busy queue gives nothing**: while a chain of a category is on the
-/// air, its publication and its withdrawal answer busy; a category of
-/// another hardware queue publishes; the hardware queue carries one chain.
+/// air, its publication answers busy; a category of another hardware queue
+/// publishes; the hardware queue carries one chain. A withdrawal takes the
+/// frames behind the chain, whose own stay.
 pub fn a_busy_queue_gives_nothing<
     const BYTES: usize,
     const FRAMES: usize,
@@ -642,9 +641,14 @@ pub fn a_busy_queue_gives_nothing<
     assert!(again.asked.is_empty(), "a busy queue asks nothing");
     assert_eq!(again.contended, 0, "a busy queue asks no contention");
     assert_eq!(
-        harness.port().withdraw(Ac::Voice, |_| true),
-        Withdrawn::Busy,
-        "a busy queue withdraws nothing"
+        harness.port().withdraw(Ac::Voice),
+        Some(Record::laid(2)),
+        "the frame behind the chain is withdrawn while it is on the air"
+    );
+    assert_eq!(
+        harness.port().withdraw(Ac::Voice),
+        None,
+        "the chain's frame stays"
     );
     assert!(
         harness.port().settle(Settle::of(&[])).is_none(),
@@ -870,10 +874,10 @@ pub fn a_kept_frame_stays_at_the_front_as_rewritten<
     );
 }
 
-/// **A withdrawal takes the chosen frame**: of a queue whose hardware
-/// queue is free, the oldest frame the caller chooses comes back by its
-/// record; the others stay in their order; nothing chosen, nothing taken.
-pub fn a_withdrawal_takes_the_chosen_frame<
+/// **A withdrawal takes the oldest that waits**: the frame at the queue's
+/// front comes back by its record, and the others stay in their order; an
+/// empty queue gives none.
+pub fn a_withdrawal_takes_the_oldest_that_waits<
     const BYTES: usize,
     const FRAMES: usize,
     H: TxHarness<BYTES, FRAMES>,
@@ -881,31 +885,21 @@ pub fn a_withdrawal_takes_the_chosen_frame<
     harness: &mut H,
 ) {
     use WmmAccessCategory as Ac;
-    harness.answer(Ac::Background, Answer::Ack);
     for tag in 1..=3 {
         lay(harness, Ac::Background, tag, 24).expect("a buffer is free");
     }
-    assert_eq!(
-        harness
-            .port()
-            .withdraw(Ac::Background, |record| record.tag == 2),
-        Withdrawn::Taken(Record::laid(2))
-    );
-    assert_eq!(
-        harness
-            .port()
-            .withdraw(Ac::Background, |record| record.tag == 9),
-        Withdrawn::None
-    );
-    let aggregate = harness.aggregate();
-    let mut choice = Choice::new(Some(Ppdu::Aggregate(aggregate)), &[3], harness.contention());
-    let _ = harness.port().publish(Ac::Background, &mut choice);
-    assert_eq!(
-        harness.went(),
-        [[mpdu(1, 24), mpdu(3, 24)]],
-        "the others went in order"
-    );
-    drop(settle_all(harness, &[]));
+    for tag in 1..=3 {
+        assert_eq!(
+            harness.port().withdraw(Ac::Background),
+            Some(Record::laid(tag)),
+            "the oldest of those that wait"
+        );
+        assert_eq!(
+            now(harness, Ac::Background),
+            (3 - usize::from(tag), 0, HardwareIs::Free)
+        );
+    }
+    assert_eq!(harness.port().withdraw(Ac::Background), None);
 }
 
 /// The read of `category`: the frames it holds, those of its chain out
@@ -914,11 +908,8 @@ fn now<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
     harness: &mut H,
     category: WmmAccessCategory,
 ) -> (usize, usize, HardwareIs) {
-    let QueueNow {
-        laid,
-        out,
-        hardware,
-    } = harness.port().queue(category);
+    let QueueNow { laid, out } = harness.port().queue(category);
+    let hardware = harness.port().air(category);
     (laid.get(), out.get(), hardware)
 }
 
@@ -1040,8 +1031,8 @@ pub fn a_stop_ends_the_air_and_drops_nothing<
     for (category, tags) in [(Ac::Voice, &[2_u8, 3][..]), (Ac::Video, &[4][..])] {
         for &tag in tags {
             assert_eq!(
-                harness.port().withdraw(category, |_| true),
-                Withdrawn::Taken(Record::laid(tag)),
+                harness.port().withdraw(category),
+                Some(Record::laid(tag)),
                 "what rests after the stop is withdrawn in its order"
             );
         }
@@ -1094,7 +1085,7 @@ pub fn every_case<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, F
     each_ended_chain_settles_once(harness);
     two_chains_out_each_settle_with_their_own_plan(harness);
     a_kept_frame_stays_at_the_front_as_rewritten(harness);
-    a_withdrawal_takes_the_chosen_frame(harness);
+    a_withdrawal_takes_the_oldest_that_waits(harness);
     an_unanswered_chain_acknowledges_nothing(harness);
     a_read_counts_the_frames_and_names_the_air(harness);
     a_stop_ends_the_air_and_drops_nothing(harness);

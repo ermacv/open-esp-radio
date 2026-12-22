@@ -2558,9 +2558,6 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         match self.link {
             LinkCustody::Made(data) => {
                 let epoch = self.epoch?;
-                if let Some(tx) = self.config.tx_block_ack.as_mut() {
-                    tx.mark_changed();
-                }
                 let qos = data.header.peer_qos() == PeerQos::Qos;
                 let numbers = TxNumbers::new(self.sequence, qos.then_some(QOS_SEQUENCES));
                 self.link = LinkCustody::Lent {

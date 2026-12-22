@@ -1523,7 +1523,9 @@ its model and conformance case.
   publication names it from the records, one chain a hardware queue; a
   settlement gives each frame's record back, one that leaves to the
   engine and one kept at its queue's front, marked Retry; a withdrawal
-  takes the oldest frame the engine names. The radio's stop ends each
+  takes the oldest frame of a queue that waits, whatever is on the air. A
+  logical queue is a peer's TID: a frame waits behind its own peer's of its
+  own TID alone. The radio's stop ends each
   chain on the air and drops no frame. Receive is a
   round that services the ring once and returns, at its close, every unit
   not taken.

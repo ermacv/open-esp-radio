@@ -15,8 +15,8 @@
 //! it. An MSDU the pool cannot take stays in the network's queue.
 
 use oer_portable_bounded::Index;
-use oer_protocols_ieee80211_contracts_port::TxEstimate;
-use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+use oer_protocols_ieee80211_contracts_port::{TxEstimate, TxQueue, TxQueuePlace};
+use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 
 use crate::engine::Peer;
 
@@ -66,6 +66,17 @@ impl<const PEERS: usize> QueueId<PEERS> {
         self.tid
     }
 
+    /// `peer`'s queues of `category`.
+    pub fn of_category(
+        peer: Peer<PEERS>,
+        category: WmmAccessCategory,
+    ) -> impl Iterator<Item = Self> {
+        WmmUserPriority::ALL
+            .into_iter()
+            .filter(move |tid| tid.access_category() == category)
+            .map(move |tid| Self { peer, tid })
+    }
+
     /// The TID as an index of a peer's queues.
     fn tid_index(self) -> Index<TIDS> {
         Index::residue(usize::from(self.tid.value()))
@@ -106,6 +117,54 @@ impl<const PEERS: usize> QueueId<PEERS> {
             peer: Peer::of_index(Index::residue(position.wrapping_shr(TID_BITS))),
             tid: Index::<TIDS>::residue(position).read(&WmmUserPriority::ALL),
         }
+    }
+}
+
+/// The port's lists are the engine's queues: a frame waits behind its peer's
+/// of its TID alone.
+impl<const PEERS: usize> TxQueue for QueueId<PEERS> {
+    fn category(self) -> WmmAccessCategory {
+        self.tid.access_category()
+    }
+}
+
+impl<const PEERS: usize, const QUEUES: usize> TxQueuePlace<QUEUES> for QueueId<PEERS> {
+    fn place(self) -> Index<QUEUES> {
+        const {
+            if QUEUES != PEERS * TIDS {
+                panic!("a list a peer and TID");
+            }
+        };
+        Index::residue(
+            usize::from(self.peer.to_u8())
+                .wrapping_mul(TIDS)
+                .wrapping_add(self.tid_index().get()),
+        )
+    }
+}
+
+/// A set of queues.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct QueueSet<const PEERS: usize>(u128);
+
+impl<const PEERS: usize> QueueSet<PEERS> {
+    pub const EMPTY: Self = Self(0);
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn insert(&mut self, queue: QueueId<PEERS>) {
+        self.0 |= queue.bit();
+    }
+
+    pub fn remove(&mut self, queue: QueueId<PEERS>) {
+        self.0 &= !queue.bit();
+    }
+
+    /// The first of them by peer and TID.
+    pub fn first(self) -> Option<QueueId<PEERS>> {
+        (!self.is_empty()).then(|| QueueId::of_bit(Index::trailing_zeros(self.0)))
     }
 }
 
@@ -330,12 +389,18 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
         if let Some(hold) = hold {
             ready &= !hold.bit();
         }
-        if ready == 0 {
-            return None;
-        }
-        // Only one: no comparison.
-        if ready.is_power_of_two() {
-            return Some(QueueId::of_bit(Index::trailing_zeros(ready)));
+        self.least_air(QueueSet(ready))
+    }
+
+    /// Of `among` the queue the next transmission starts from, whether it
+    /// holds an MSDU here or a frame in the port: of the highest access
+    /// category there the peer that had the least air, and of its queues the
+    /// one that had the least.
+    pub fn least_air(&self, among: QueueSet<PEERS>) -> Option<QueueId<PEERS>> {
+        let QueueSet(ready) = among;
+        // None, or only one: no comparison.
+        if ready == 0 || ready.is_power_of_two() {
+            return among.first();
         }
         // The highest category any ready queue holds.
         let rank = Peer::<PEERS>::every()
@@ -402,6 +467,11 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
                 *served >>= 1;
             }
         }
+    }
+
+    /// Whether any of `peer`'s queues holds an MSDU.
+    pub fn holds(&self, peer: Peer<PEERS>) -> bool {
+        self.active & Self::peer_mask(peer) != 0
     }
 
     /// The oldest MSDU of any of `peer`'s queues: for an association that
@@ -519,7 +589,7 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
 
 /// An access category's precedence: voice first, then video, best effort,
 /// background.
-const fn rank(tid: WmmUserPriority) -> u8 {
+pub(crate) const fn rank(tid: WmmUserPriority) -> u8 {
     use oer_protocols_ieee80211_wire::qos::WmmAccessCategory as Ac;
     match tid.access_category() {
         Ac::Voice => 3,

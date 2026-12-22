@@ -11,7 +11,7 @@ use oer_portable_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_port::{
     Air as AirOfEnd, BlockAckReport, ByCategory, Contention, HardwareIs, Ieee80211Capabilities,
     InterfaceRole, NoBuffer, PortBase, Ppdu, Publish, Published, QueueNow, Sent, SentOf,
-    Settlement, SingleEnd, TxOutcome, TxPort, TxTypes, Withdrawn,
+    Settlement, SingleEnd, TxOutcome, TxPort, TxTypes,
 };
 use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
@@ -22,6 +22,8 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
 /// The book's buffers, of `BYTES` octets each.
 const BUFFERS: usize = 8;
 const BYTES: usize = 256;
+/// The engine's queues: a TID each.
+const TIDS: usize = 8;
 /// A hardware queue an access category.
 const QUEUES: usize = 4;
 
@@ -249,7 +251,7 @@ type Plans<'id> = (SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>);
 /// The device's model carrying the book's value of a chain of the plane's
 /// plans.
 type Chips<'id> = Model<
-    oer_soc_espressif_family_radio_ieee80211_transmit_book::Chain,
+    oer_soc_espressif_family_radio_ieee80211_transmit_book::Chain<QueueId<1>>,
     SinglePlan<'id, ModelCaps>,
     AggregatePlan<'id, ModelCaps>,
 >;
@@ -257,7 +259,7 @@ type Chips<'id> = Model<
 /// The plane's transmit side: the book and the device lent together, with
 /// the capabilities and the layout of the model's installation.
 struct Transmit<'a, 'id> {
-    book: BookPort<'a, Frame<1>, Chips<'id>, BUFFERS, QUEUES>,
+    book: BookPort<'a, Frame, Chips<'id>, BUFFERS, QUEUES, TIDS>,
     brand: PhantomData<Plans<'id>>,
 }
 
@@ -275,8 +277,8 @@ impl TxTypes for Transmit<'_, '_> {
 
 impl<'id>
     TxPort<
-        WmmAccessCategory,
-        Frame<1>,
+        QueueId<1>,
+        Frame,
         SinglePlan<'id, ModelCaps>,
         AggregatePlan<'id, ModelCaps>,
         BYTES,
@@ -285,9 +287,9 @@ impl<'id>
 {
     fn lay<I: InterfaceRole>(
         &mut self,
-        queue: WmmAccessCategory,
+        queue: QueueId<1>,
         link: &(),
-        record: Frame<1>,
+        record: Frame,
         write: impl FnOnce(&mut [u8]) -> Length<BYTES>,
     ) -> Result<(), NoBuffer> {
         TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::lay::<I>(
@@ -301,9 +303,9 @@ impl<'id>
 
     fn publish<K: Ieee80211Capabilities>(
         &mut self,
-        queue: WmmAccessCategory,
+        queue: QueueId<1>,
         publication: &mut impl Publish<
-            Frame<1>,
+            Frame,
             SinglePlan<'id, ModelCaps>,
             AggregatePlan<'id, ModelCaps>,
             K,
@@ -312,32 +314,38 @@ impl<'id>
         self.book.publish(queue, publication)
     }
 
-    fn settle<T: Settlement<Frame<1>>>(
+    fn settle<T: Settlement<Frame>>(
         &mut self,
         ended: impl FnOnce(
-            WmmAccessCategory,
+            QueueId<1>,
             SentOf<Self, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>>,
         ) -> T,
     ) -> Option<T> {
         self.book.settle(ended)
     }
 
-    fn queue(&self, queue: WmmAccessCategory) -> QueueNow<BUFFERS> {
+    fn queue(&self, queue: QueueId<1>) -> QueueNow<BUFFERS> {
         TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::queue(
             &self.book,
             queue,
         )
     }
 
-    fn withdraw(
-        &mut self,
-        queue: WmmAccessCategory,
-        chosen: impl FnMut(&Frame<1>) -> bool,
-    ) -> Withdrawn<Frame<1>> {
+    fn air(&self, category: WmmAccessCategory) -> HardwareIs {
+        TxPort::<
+            QueueId<1>,
+            _,
+            SinglePlan<'id, ModelCaps>,
+            AggregatePlan<'id, ModelCaps>,
+            BYTES,
+            BUFFERS,
+        >::air(&self.book, category)
+    }
+
+    fn withdraw(&mut self, queue: QueueId<1>) -> Option<Frame> {
         TxPort::<_, _, SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>, BYTES, BUFFERS>::withdraw(
             &mut self.book,
             queue,
-            chosen,
         )
     }
 }
@@ -358,7 +366,7 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
             let aggregate = model.ampdu_rate(model.rate(ht()).unwrap()).unwrap();
             let mut rates = World::rates(single, aggregate);
             let mut place = MaybeUninit::uninit();
-            let book = Book::<Frame<1>, (), BUFFERS, QUEUES>::place(
+            let book = Book::<Frame, (), BUFFERS, QUEUES, TIDS>::place(
                 &mut place,
                 ByCategory::from_fn(queue_of),
             );
@@ -396,21 +404,28 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
                 assert_eq!(intake, Intake::Taken(BE));
                 sequences = numbers.into_parts().1.unwrap();
             }
-            assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 2, "the book holds both");
+            assert_eq!(
+                tx.queue(QueueId::of_tid(BE)).laid.get(),
+                2,
+                "the book holds both"
+            );
 
             let gate = &open_view(&mut gate);
             assert_eq!(
                 plane.publish(
                     &mut tx,
                     gate,
-                    tu(60),
-                    &mut rates,
+                    QueueSet::first,
+                    Starting {
+                        now: tu(60),
+                        rates: &mut rates,
+                        draws: &mut crate::model::FixedDraws,
+                    },
                     &mut (),
-                    &mut crate::model::FixedDraws
                 ),
                 Publishing::Went
             );
-            assert_eq!(tx.queue(BEST_EFFORT).hardware, HardwareIs::Sending);
+            assert_eq!(tx.air(BEST_EFFORT), HardwareIs::Sending);
             let chain = tx.book.device.sent.last().unwrap().clone();
             assert_eq!(chain.len(), 2, "one aggregate of both");
             assert_eq!(
@@ -434,24 +449,31 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
             let settled = plane
                 .completed(&mut tx, tu(60), &mut rates, &mut told)
                 .unwrap();
-            assert_eq!(settled.of.map(|(_, tid)| tid), Some(BE));
+            assert_eq!(settled.queue.tid(), BE);
             assert_eq!(
                 told.settled
                     .map(|settled| (settled.acknowledged, settled.retried)),
                 Some((1, 1))
             );
-            assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 1, "the kept frame waits");
-            assert_eq!(tx.queue(BEST_EFFORT).hardware, HardwareIs::Free);
+            assert_eq!(
+                tx.queue(QueueId::of_tid(BE)).laid.get(),
+                1,
+                "the kept frame waits"
+            );
+            assert_eq!(tx.air(BEST_EFFORT), HardwareIs::Free);
 
             // It goes again alone, marked Retry, under its own number.
             assert_eq!(
                 plane.publish(
                     &mut tx,
                     gate,
-                    tu(90),
-                    &mut rates,
+                    QueueSet::first,
+                    Starting {
+                        now: tu(90),
+                        rates: &mut rates,
+                        draws: &mut crate::model::FixedDraws,
+                    },
                     &mut (),
-                    &mut crate::model::FixedDraws
                 ),
                 Publishing::Went
             );
@@ -470,7 +492,11 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
             let _ = plane
                 .completed(&mut tx, tu(90), &mut rates, &mut Told::default())
                 .unwrap();
-            assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 0, "the book is empty");
+            assert_eq!(
+                tx.queue(QueueId::of_tid(BE)).laid.get(),
+                0,
+                "the book is empty"
+            );
         },
     );
 }
@@ -490,7 +516,7 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
             let aggregate = model.ampdu_rate(model.rate(ht()).unwrap()).unwrap();
             let mut rates = World::rates(single, aggregate);
             let mut place = MaybeUninit::uninit();
-            let book = Book::<Frame<1>, (), BUFFERS, QUEUES>::place(
+            let book = Book::<Frame, (), BUFFERS, QUEUES, TIDS>::place(
                 &mut place,
                 ByCategory::from_fn(queue_of),
             );
@@ -532,10 +558,13 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
                 plane.publish(
                     &mut tx,
                     gate,
-                    now,
-                    &mut rates,
+                    QueueSet::first,
+                    Starting {
+                        now,
+                        rates: &mut rates,
+                        draws: &mut crate::model::FixedDraws,
+                    },
                     &mut (),
-                    &mut crate::model::FixedDraws
                 ),
                 Publishing::Went
             );
@@ -554,16 +583,19 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
                 Some((1, 2))
             );
             lay(&mut plane, &mut tx, 4);
-            assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 3);
+            assert_eq!(tx.queue(QueueId::of_tid(BE)).laid.get(), 3);
 
             assert_eq!(
                 plane.publish(
                     &mut tx,
                     gate,
-                    now,
-                    &mut rates,
+                    QueueSet::first,
+                    Starting {
+                        now,
+                        rates: &mut rates,
+                        draws: &mut crate::model::FixedDraws,
+                    },
                     &mut (),
-                    &mut crate::model::FixedDraws
                 ),
                 Publishing::Went
             );
@@ -582,7 +614,11 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
             let _ = plane
                 .completed(&mut tx, now, &mut rates, &mut Told::default())
                 .unwrap();
-            assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 0, "the book is empty");
+            assert_eq!(
+                tx.queue(QueueId::of_tid(BE)).laid.get(),
+                0,
+                "the book is empty"
+            );
         },
     );
 }

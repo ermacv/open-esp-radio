@@ -3,22 +3,24 @@
 The port holds every transmit buffer for the installation's life; this
 crate is the order kept over them, as `receive-list` is for the receive
 ring. Its state is plain data: the engine's record a buffer and the
-device's answer to its lay (both carried, never read), a link a buffer, a list an access category (the engine's
-logical queue) and the free list. An access category has one of the
+device's answer to its lay (both carried, never read), a link a buffer, a list for each logical queue
+of the engine (a type of its own that names its place, `TxQueuePlace`, and its
+access category) and the free list. An access category has one of the
 device's hardware queues, fixed where the book is placed; several
-categories may share one.
+categories may share one, and the queues of a category share its. A list costs
+three octets.
 
 The book implements the engine's side of the port contract
 ([`TxPort`](../../../../../../protocols/ieee80211/contracts/port/README.md)):
 
 - **lay** takes the free list's head, lets the producer write the frame
   through the device (with its interface's link) and links it at its
-  category's tail; what the device answers of the lay stays with the
+  queue's tail; what the device answers of the lay stays with the
   frame, which goes to the device with it at each link;
 - **publish** asks the engine's publication of the head's record which
   PPDU it begins and, for an aggregate, of each next record whether it
   joins; the device links the frames by index as they come and starts the
-  chain with the book's value of it (`Chain`: its category and its count),
+  chain with the book's value of it (`Chain`: its queue and its count),
   which it carries as a generic parameter it cannot make, and with the contention and the lifetime the publication gives
   once before the start (`Publish::contention`, `Publish::lifetime` of
   the frames the device linked);
@@ -27,17 +29,18 @@ The book implements the engine's side of the port contract
   the device gives the chain's value back with the
   publication it was linked with and its end, of one kind by type (`Sent`:
   a single's end, or an aggregate's with its BlockAck's report), and the
-  book answers the engine's settlement with the category and the
+  book answers the engine's settlement with the queue and the
   chain as it went, then asks it of each frame: one that leaves goes to
   the free list, one kept is marked Retry where it lies;
-- **withdraw** takes the oldest frame of a category the engine names,
-  asking the records oldest first until it names one, while its hardware
-  queue has no chain out.
-- **queue** reads a category at once and changes nothing: the frames in
-  its list (the list keeps its length as it links and unlinks a buffer),
+- **withdraw** takes the oldest frame of a queue that waits: the first behind
+  the chain out of it, else its head. A chain's frames are the front of its
+  list and none is unlinked before its settlement, so a withdrawal and a lay
+  into the buffer it gave touch no descriptor the hardware reads;
+- **queue** reads a queue at once and changes nothing: the frames in
+  its list (the list keeps its length as it links and unlinks a buffer) and
   the frames of the chain out of it, zero when its hardware queue's chain
-  is another category's, and its hardware queue's air (free, sending,
-  ended).
+  is another queue's; **air** reads a category's hardware queue (free,
+  sending, ended).
 
 The book reaches the hardware only through a `Device` of the chip's atoms,
 which keeps what the hardware holds: a hardware queue free, sending a
@@ -56,9 +59,9 @@ settles those chains and withdraws what rests, so every buffer is free
 again before the next start.
 
 The tests run the book over a model of the device: every order of the
-operations to depth six over one hardware queue shared by two categories
-and over two hardware queues, each checking that every buffer is in
-exactly one list, that no frame is lost or doubled, that each category's
+operations to depth six over one hardware queue that two queues of one
+category share and over two hardware queues, each checking that every buffer is in
+exactly one list, that no frame is lost or doubled, that each queue's
 order holds and that no byte changes on the air.
 
 The crate is sans-IO: no `unsafe`, no panic path.

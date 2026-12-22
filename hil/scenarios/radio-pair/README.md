@@ -62,7 +62,7 @@ sender's port aggregates at most eight, 64 where it is built with
 
 | Case | Rows | Longest aggregate |
 |---|---|---|
-| `stream-loads` | 64 frames of 100 octets, one withdrawn before it goes and one told as lost: singles at 6 Mb/s; aggregates at MCS 0 | none; 8 |
+| `stream-loads` | 64 frames of 100 octets, one withdrawn from behind the first chain while that is out, another laid after it, and one told as lost: singles at 6 Mb/s; aggregates at MCS 0 | none; 8 |
 | `stream-short` | 160 MSDUs of one octet at 20 MHz: MCS 7 short guard for a recipient without a minimum spacing; MCS 0 long guard and MCS 7 short guard for one of 16 µs | 8 |
 | `stream-txop` | 64 full frames at MCS 3: best effort; video, whose TXOP of 3 008 µs holds six of them; voice, whose 1 504 µs hold two | 8; 6; 2 |
 | `stream-wrap` | 160 frames of 100 octets from sequence number 4 000 | 8 |

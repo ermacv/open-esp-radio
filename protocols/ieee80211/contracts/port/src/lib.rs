@@ -190,5 +190,5 @@ pub use receive::{
 };
 pub use transmit::{
     Delivery, HardwareIs, Joins, NoBuffer, Ppdu, Publish, Published, QueueNow, Sent, SentOf,
-    Settlement, TxPort, TxTypes, Withdrawn,
+    Settlement, TxPort, TxQueue, TxQueuePlace, TxTypes,
 };

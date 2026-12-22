@@ -12,9 +12,42 @@
 //! it back with the chain's end, so that the engine keeps nothing of what
 //! is on the air.
 
-use oer_portable_bounded::Length;
+use oer_portable_bounded::{Index, Length};
+use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
 use crate::{AggregateOutcome, ChainLength, InterfaceRole, SingleOutcome};
+
+/// A logical queue of the engine: the frames of one lie in one list, in the
+/// order they were laid, and wait for no other queue's.
+pub trait TxQueue: Copy + Eq {
+    /// The access category its frames contend in, which names its hardware
+    /// queue.
+    fn category(self) -> WmmAccessCategory;
+}
+
+/// A logical queue as one of `QUEUES`: what a port keeps its lists by.
+pub trait TxQueuePlace<const QUEUES: usize>: TxQueue {
+    /// Its place, which no other queue has.
+    fn place(self) -> Index<QUEUES>;
+}
+
+/// An engine with one queue an access category.
+impl TxQueue for WmmAccessCategory {
+    fn category(self) -> WmmAccessCategory {
+        self
+    }
+}
+
+impl TxQueuePlace<4> for WmmAccessCategory {
+    fn place(self) -> Index<4> {
+        match self {
+            Self::BestEffort => Index::constant::<0>(),
+            Self::Background => Index::constant::<1>(),
+            Self::Video => Index::constant::<2>(),
+            Self::Voice => Index::constant::<3>(),
+        }
+    }
+}
 
 /// No buffer is free: nothing was laid.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -127,18 +160,6 @@ pub trait Settlement<R> {
     fn retry(&mut self, record: &R, mpdu: &mut [u8]);
 }
 
-/// What a withdrawal answered.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Withdrawn<R> {
-    /// The frame left the queue: its record.
-    Taken(R),
-    /// No frame of the queue was chosen.
-    None,
-    /// The queue's hardware queue has a chain out: the acceptance point is
-    /// the next free queue, after the settlement.
-    Busy,
-}
-
 /// A hardware queue's air, as a read of it answers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HardwareIs {
@@ -150,8 +171,8 @@ pub enum HardwareIs {
     Ended,
 }
 
-/// A logical queue now, read at once: the frames laid in its list, the
-/// chain out of them, and its hardware queue's air.
+/// A logical queue now, read at once: the frames laid in its list and the
+/// chain out of them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct QueueNow<const FRAMES: usize> {
     /// The frames in the queue's list, the chain out's among them.
@@ -160,8 +181,6 @@ pub struct QueueNow<const FRAMES: usize> {
     /// its settlement; zero while no chain is out or the chain out is
     /// another queue's.
     pub out: ChainLength,
-    /// Its hardware queue's air.
-    pub hardware: HardwareIs,
 }
 
 impl<const FRAMES: usize> QueueNow<FRAMES> {
@@ -199,7 +218,7 @@ pub type SentOf<P, S, A> =
 /// [`Aborted`](crate::IndeterminateCause::Aborted), and drops no frame: the
 /// engine settles those chains and withdraws what rests, and so accounts
 /// for every frame it laid.
-pub trait TxPort<Q: Copy, R: Copy, S: Copy, A: Copy, const BYTES: usize, const FRAMES: usize>:
+pub trait TxPort<Q: TxQueue, R: Copy, S: Copy, A: Copy, const BYTES: usize, const FRAMES: usize>:
     TxTypes
 {
     /// Lay a frame of `link` at the tail of `queue`: `write` writes its
@@ -238,11 +257,16 @@ pub trait TxPort<Q: Copy, R: Copy, S: Copy, A: Copy, const BYTES: usize, const F
         ended: impl FnOnce(Q, SentOf<Self, S, A>) -> T,
     ) -> Option<T>;
 
-    /// The frames `queue` holds, the frames of its chain out and its
-    /// hardware queue's air, at once and changing nothing.
+    /// The frames `queue` holds and those of its chain out, at once and
+    /// changing nothing.
     fn queue(&self, queue: Q) -> QueueNow<FRAMES>;
 
-    /// Withdraw the oldest frame of `queue` that `chosen` names: `chosen`
-    /// is asked of the frames oldest first, until it names one.
-    fn withdraw(&mut self, queue: Q, chosen: impl FnMut(&R) -> bool) -> Withdrawn<R>;
+    /// The air of `category`'s hardware queue, whichever queue of the
+    /// category its chain is of, changing nothing.
+    fn air(&self, category: WmmAccessCategory) -> HardwareIs;
+
+    /// Withdraw the oldest frame of `queue` that waits: its record. `None`:
+    /// none waits. What the hardware reads is not touched, the frames of a
+    /// chain out: so it is never refused, also while one is on the air.
+    fn withdraw(&mut self, queue: Q) -> Option<R>;
 }

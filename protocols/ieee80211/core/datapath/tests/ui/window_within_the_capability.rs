@@ -1,4 +1,5 @@
 #![no_std]
+use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_datapath::engine::{Aggregating, Engine, EngineAgreements};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::RxBlockAckStorage;
@@ -6,7 +7,7 @@ use oer_protocols_ieee80211_testing_model::{MODEL_AGREEMENTS, MODEL_PLACES, MODE
 
 pub type Station<const WINDOW: usize> = Engine<
     'static,
-    ModelPort<'static, StationModel, MODEL_PLACES, Frame<1>>,
+    ModelPort<'static, StationModel, MODEL_PLACES, Frame, QueueId<1>>,
     Aggregating,
     (),
     1,

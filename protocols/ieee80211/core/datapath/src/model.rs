@@ -8,31 +8,32 @@ use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
     Channel, ChannelWidth, GateNow, LiveRunning, PortPools, RadioPort, RegulatedChannel,
     Running as RadioRunning, StartPoll, StopFrom, StopPoll, StopRight, Stopped, SupportedChannel,
-    TransmitGate,
+    TransmitGate, TxQueue,
 };
 use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, MODEL_PLACES, ModelCaps, ModelPort, ModelRights, Served, StationModel,
 };
 use oer_protocols_radio_port::{Mint, branded};
 
+use crate::queues::QueueId;
 use crate::record::Frame;
 
 /// A station's model port, carrying the engine's records.
 pub(crate) type StationPort<'id, const P: usize = MODEL_PLACES> =
-    ModelPort<'id, StationModel, P, Frame<1>>;
+    ModelPort<'id, StationModel, P, Frame, QueueId<1>>;
 
-/// A layout's records: the engine's frames of its peers.
-pub(crate) trait Records: Served {
-    /// The record the engine lays for each frame.
-    type Record;
+/// A layout's queues: the engine's, of its peers.
+pub(crate) trait Queues: Served {
+    /// The engine's logical queues over the layout.
+    type Queue: TxQueue + core::fmt::Debug;
 }
 
-impl Records for StationModel {
-    type Record = Frame<1>;
+impl Queues for StationModel {
+    type Queue = QueueId<1>;
 }
 
-impl<const PEERS: usize> Records for AccessPointModel<PEERS> {
-    type Record = Frame<PEERS>;
+impl<const PEERS: usize> Queues for AccessPointModel<PEERS> {
+    type Queue = QueueId<PEERS>;
 }
 
 /// A model installation, its radio running and its gate open.
@@ -82,8 +83,8 @@ pub(crate) fn installed<R>(body: impl for<'id> FnOnce(Installed<'id>) -> R) -> R
 
 /// A model installation of the layout `L`, its radio running and its gate
 /// shut, its port carrying the layout's records.
-pub(crate) struct Running<'id, L: Records, const P: usize = MODEL_PLACES> {
-    pub port: ModelPort<'id, L, P, L::Record>,
+pub(crate) struct Running<'id, L: Queues, const P: usize = MODEL_PLACES> {
+    pub port: ModelPort<'id, L, P, Frame, L::Queue>,
     pub data: ModelRights<'id, L>,
     pub gate: TransmitGate<'id>,
     /// The radio runs: the machine's half and the controller's.
@@ -97,11 +98,11 @@ pub(crate) struct Running<'id, L: Records, const P: usize = MODEL_PLACES> {
 /// `Stopped` lent, then started again: the running radio, as an
 /// installation's stop and its next run make it, and the controller's half
 /// of the new run.
-pub(crate) fn cycle<'id, L: Served, R, const P: usize>(
-    port: &mut ModelPort<'id, L, P, R>,
+pub(crate) fn cycle<'id, L: Queues, const P: usize>(
+    port: &mut ModelPort<'id, L, P, Frame, L::Queue>,
     running: RadioRunning<'id>,
     right: &mut StopRight<'id>,
-    rest: impl FnOnce(&mut ModelPort<'id, L, P, R>, &Stopped<'id>),
+    rest: impl FnOnce(&mut ModelPort<'id, L, P, Frame, L::Queue>, &Stopped<'id>),
 ) -> (RadioRunning<'id>, LiveRunning<'id>) {
     let mut cx = Context::from_waker(Waker::noop());
     let mut stopping = port.stop(right, StopFrom::Running(running));
@@ -122,17 +123,17 @@ pub(crate) fn cycle<'id, L: Served, R, const P: usize>(
 
 /// Run `body` over a fresh model installation of the layout `L`, running,
 /// its gate shut.
-pub(crate) fn running<L: Records, T>(body: impl for<'id> FnOnce(Running<'id, L>) -> T) -> T {
+pub(crate) fn running<L: Queues, T>(body: impl for<'id> FnOnce(Running<'id, L>) -> T) -> T {
     running_on::<L, MODEL_PLACES, T>(body)
 }
 
 /// The same over a model port of `P` staging places.
-pub(crate) fn running_on<L: Records, const P: usize, T>(
+pub(crate) fn running_on<L: Queues, const P: usize, T>(
     body: impl for<'id> FnOnce(Running<'id, L, P>) -> T,
 ) -> T {
     let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<L>>, _grant| {
         let install = mint.into_pools();
-        let mut port = ModelPort::<'_, L, P, L::Record>::new(install.key, channel(1));
+        let mut port = ModelPort::<'_, L, P, Frame, L::Queue>::new(install.key, channel(1));
         let mut cx = Context::from_waker(Waker::noop());
         let starting = port.start(install.stopped, channel(6), Instant::EPOCH);
         let Ok(StartPoll::Running(running, live)) =
