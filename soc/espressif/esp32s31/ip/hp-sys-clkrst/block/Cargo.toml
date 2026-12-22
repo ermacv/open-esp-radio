@@ -1,0 +1,21 @@
+[package]
+name = "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+description = "ESP32-S31 IP block: the boot clock words of HP_SYS_CLKRST: the CPU root and dividers, the clock update, the CPU PLL's calibration, the flash and PSRAM clocks, the memory PLL's references, the frequency counter's target, the timer groups' clock and reset words, and the crypto blocks' clocks"
+
+[dependencies]
+oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
+oer-portable-bounded = { path = "../../../../../../portable/bounded" }
+oer-portable-mmio = { path = "../../../../../../portable/mmio" }
+
+[dev-dependencies]
+oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
+oer-portable-address-space = { path = "../../../../../../portable/address-space" }
+oer-tools-test-journal = { path = "../../../../../../tools/test/journal" }
+
+[lints]
+workspace = true

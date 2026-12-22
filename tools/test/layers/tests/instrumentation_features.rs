@@ -4,7 +4,7 @@
 //! shared library is on for every image built with it. Observation is
 //! switched by the image's `oer_trace`, `oer_debug_control` and
 //! `oer_fault_injection` cfgs (`docs/architecture.md`, Instrumentation and probes), so no library
-//! below `chips/`, `protocols/` or `portable/` declares a feature, explicit or
+//! below `soc/`, `protocols/` or `portable/` declares a feature, explicit or
 //! implied by an optional dependency, whose name carries an instrumentation
 //! word.
 #![cfg_attr(
@@ -22,7 +22,7 @@ use std::{
 };
 
 /// The trees of libraries; images and tools build programs, not shared code.
-const LIBRARY_TREES: [&str; 3] = ["chips/", "protocols/", "portable/"];
+const LIBRARY_TREES: [&str; 3] = ["soc/", "protocols/", "portable/"];
 
 /// Words of a feature name, split at `-` and `_`, that name observation,
 /// cost measurement, forcing knobs or their storage.
@@ -194,14 +194,19 @@ health-fixture = "1"
     );
     let image = manifest("[features]\ndiagnostic-phy = []\n");
     let found = instrumentation_features([
-        ("chips/esp32s31/example", &library),
+        ("soc/espressif/esp32s31/example", &library),
         ("firmware/hil/example", &image),
         ("tools/example", &image),
     ]);
     let pairs = |names: &[&str]| {
         names
             .iter()
-            .map(|feature| ("chips/esp32s31/example".to_owned(), (*feature).to_owned()))
+            .map(|feature| {
+                (
+                    "soc/espressif/esp32s31/example".to_owned(),
+                    (*feature).to_owned(),
+                )
+            })
             .collect::<BTreeSet<_>>()
     };
     // `traces` is not the word `trace`; `with-probe` names its optional

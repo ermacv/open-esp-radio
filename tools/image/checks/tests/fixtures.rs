@@ -104,7 +104,7 @@ fn inlined_section(directory: &Path) -> PathBuf {
         rustc(directory)
             .args([
                 "--crate-type=lib",
-                "--crate-name=oer_chips_family_platform_runtime",
+                "--crate-name=oer_soc_espressif_family_platform_runtime",
             ])
             .args(["--emit=obj", "-Copt-level=3", "-o"])
             .arg(&object)

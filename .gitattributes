@@ -1,2 +1,2 @@
 # The machine-written registry of the vendor functions' fingerprints.
-chips/*/vendor/facts/provenance.toml linguist-generated=true
+soc/*/*/vendor/facts/provenance.toml linguist-generated=true

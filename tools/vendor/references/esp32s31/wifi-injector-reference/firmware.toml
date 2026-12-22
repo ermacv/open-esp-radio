@@ -9,5 +9,5 @@ pins = "esp32s31"
 # build recipe.
 shared = [
     "../../../../lab/peers/esp32c5-wifi-injector/main/injector.c",
-    "../../../../../chips/esp32s31/vendor/esp-idf/partitions/applications.csv",
+    "../../../../../soc/espressif/esp32s31/vendor/esp-idf/partitions/applications.csv",
 ]

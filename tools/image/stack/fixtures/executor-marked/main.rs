@@ -1,7 +1,7 @@
 
 #![no_std]
 #![no_main]
-use oer_chips_family_platform_executor::task::{Body, poll};
+use oer_soc_espressif_family_platform_executor::task::{Body, poll};
 struct First;
 struct Second;
 struct Third;

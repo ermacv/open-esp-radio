@@ -56,7 +56,7 @@ vendor:
 - `HeTxopRtsBudget`: how many HE SU APEP octets fit below a TXOP duration
   threshold.
 
-[`oer-chips-family-radio-ieee80211-policy`](../../../../chips/family/radio/ieee80211/policy/README.md)
+[`oer-soc-espressif-family-radio-ieee80211-policy`](../../../../soc/espressif/family/radio/ieee80211/policy/README.md)
 supplies the Espressif values recovered from the vendor stack.
 
 Control-rate selection starts from the first eligible advertised basic rate.

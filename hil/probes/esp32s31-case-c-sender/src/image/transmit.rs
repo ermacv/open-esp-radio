@@ -17,23 +17,6 @@ use super::rates::{Caps, air};
 use super::{Duration, Failure, Timer, service, wait_micros};
 use crate::radio::Sources;
 use core::mem::MaybeUninit;
-use oer_chips_esp32s31_hal::radio::ieee80211::dma::space::ChipDma;
-use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::{
-    TX_ENTRY_BYTES, TX_TAIL_BYTES, TxBufferBytes, TxInstallation, TxPlace,
-};
-use oer_chips_esp32s31_hal::radio::ieee80211::init::query_tx_power_table;
-use oer_chips_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
-use oer_chips_esp32s31_hal::radio::ieee80211::registers::Chip;
-use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::{TxQueues, TxStopReset};
-use oer_chips_esp32s31_hal::system::owner::RadioAccess;
-use oer_chips_esp32s31_hal::types::{
-    MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode, MacTxPowerTable,
-    MacTxQueueIndex,
-};
-use oer_chips_esp32s31_radio_ieee80211_port::transmit::{
-    NoDenial, TX_QUEUES, TxAir, TxAnomaly, TxDevice, TxIndication, TxLaid, TxLink, TxSent,
-};
-use oer_chips_family_radio_ieee80211_transmit_book::{Book, Chain, Port};
 use oer_portable_bounded::Index;
 use oer_portable_bounded::Length;
 use oer_portable_bounded::bits::U8;
@@ -52,6 +35,23 @@ use oer_protocols_ieee80211_wire::frame::set_retry_bit;
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::space::ChipDma;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
+    TX_ENTRY_BYTES, TX_TAIL_BYTES, TxBufferBytes, TxInstallation, TxPlace,
+};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::query_tx_power_table;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::{TxQueues, TxStopReset};
+use oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess;
+use oer_soc_espressif_esp32s31_hal::types::{
+    MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode, MacTxPowerTable,
+    MacTxQueueIndex,
+};
+use oer_soc_espressif_esp32s31_radio_ieee80211_port::transmit::{
+    NoDenial, TX_QUEUES, TxAir, TxAnomaly, TxDevice, TxIndication, TxLaid, TxLink, TxSent,
+};
+use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain, Port};
 use service::Rate;
 
 /// Case C's longest frame (`tasks/154`, `159`): the provenance series' 1 500.
@@ -192,7 +192,7 @@ type Device<'a, 'm, 'id, K> = TxDevice<'a, 'm, 'id, Chip, Caps, K, Raised, Chain
 pub(super) type ProbePort<'p, 'a, 'm, 'id, K> =
     Port<'p, Record, Device<'a, 'm, 'id, K>, BUFFERS, TX_QUEUES>;
 
-oer_chips_esp32s31_hal::dma_static! {
+oer_soc_espressif_esp32s31_hal::dma_static! {
     static TX_PLACE: TxPlace<BUFFERS, BYTES> = zeroed in block "case_c_sender_tx";
 }
 static INSTALLATION_PLACE: static_cell::StaticCell<MaybeUninit<Installation>> =
@@ -1054,7 +1054,7 @@ impl<'id> Sender<'_, 'id> {
 
 /// The ordinary queue as the MAC holds it now, in the service's words.
 pub(super) fn queue_state(access: &mut RadioAccess) -> service::QueueState {
-    use oer_chips_esp32s31_hal::types::MacTxQueueOwnership;
+    use oer_soc_espressif_esp32s31_hal::types::MacTxQueueOwnership;
     let snapshot = access.wifi_mac_hal().ordinary_tx_queue_snapshot(QUEUE);
     service::QueueState {
         ownership: match snapshot.ownership {

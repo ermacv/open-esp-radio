@@ -78,11 +78,11 @@ pub use register_evidence::{RegisterEvidenceCatalog, RegisterEvidenceRange, Regi
 pub use review_defaults::ReviewMetadata;
 
 /// One chip's register model as the repository holds it:
-/// `chips/<chip>/registers/` with its root `chip.toml`, the block types and
+/// `soc/<vendor>/<soc>/registers/` with its root `chip.toml`, the block types and
 /// layouts it includes, every evidence catalog of `evidence/` and the
 /// ownership policy `policy.toml`.
 pub struct Chip {
-    /// `chips/<chip>/registers` below the checkout.
+    /// `soc/<vendor>/<soc>/registers` below the checkout.
     pub directory: PathBuf,
     pub evidence: RegisterEvidenceSet,
     pub model: chip_model::ChipModel,

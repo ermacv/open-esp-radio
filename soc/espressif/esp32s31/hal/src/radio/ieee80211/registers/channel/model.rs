@@ -1,0 +1,86 @@
+//! The MAC's activity as a device model for the journal of register
+//! accesses: `CONTROL`'s activity field reads busy from the MAC's stop
+//! request until a time the test gives, over `rest`, the answers of every
+//! other word.
+//!
+//! The model is made up for the tests: how long the MAC stays busy is the
+//! test's lever. It does not come from a run.
+
+use core::cell::Cell;
+
+use oer_portable_time::Duration;
+use oer_soc_espressif_esp32s31_pac::wifi_mac::control;
+use oer_soc_espressif_esp32s31_testing_models::regions;
+use oer_tools_test_journal::{Answers, Read, RunInstant, Write, offset};
+
+/// How long the MAC stays busy after its stop request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BusyFor {
+    /// Until this long after the request.
+    Time(Duration),
+    /// For good.
+    Ever,
+}
+
+/// The MAC's activity over `rest`.
+#[derive(Debug)]
+pub struct MacActivityModel<A> {
+    busy: BusyFor,
+    requested: Cell<Option<RunInstant>>,
+    /// The answers of the words the model does not own.
+    pub rest: A,
+}
+
+impl<A> MacActivityModel<A> {
+    /// A MAC busy for `busy` after each request.
+    pub const fn new(busy: BusyFor, rest: A) -> Self {
+        Self {
+            busy,
+            requested: Cell::new(None),
+            rest,
+        }
+    }
+
+    fn is_control(region: oer_tools_test_journal::Region, at: u32) -> bool {
+        region == regions::wifi_mac::REGION && at / 4 == offset!(control::OFFSET).get() / 4
+    }
+
+    fn is_busy(&self, now: RunInstant) -> bool {
+        self.requested.get().is_some_and(|at| match self.busy {
+            BusyFor::Ever => true,
+            BusyFor::Time(span) => now
+                .checked_duration_since(at)
+                .is_some_and(|passed| passed.as_micros() < span.as_micros()),
+        })
+    }
+}
+
+impl<A: Answers> Answers for MacActivityModel<A> {
+    fn kept(&self, write: &Write) -> u32 {
+        self.rest.kept(write)
+    }
+
+    fn written(&self, write: &Write) {
+        if Self::is_control(write.region, write.offset.get()) {
+            let asked = write.word & control::NO_RETENTION_STOP_REQUEST_MASK != 0;
+            self.requested.set(match self.requested.get() {
+                Some(at) if asked => Some(at),
+                _ => asked.then_some(write.now),
+            });
+        }
+        self.rest.written(write);
+    }
+
+    fn answer(&self, read: &Read) -> u32 {
+        let word = self.rest.answer(read);
+        if !Self::is_control(read.region, read.offset.get()) {
+            return word;
+        }
+        let idle = word & !control::ACTIVE_STATE_MASK;
+        if self.is_busy(read.now) {
+            idle | control::ACTIVE_STATE_MASK
+        } else {
+            idle
+        }
+    }
+}

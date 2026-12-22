@@ -2,7 +2,7 @@
 
 This directory owns the network and its contracts with the radio; chip radio
 execution belongs to
-[`exec`](../../chips/family/platform/executor/README.md). The network core is
+[`exec`](../../soc/espressif/family/platform/executor/README.md). The network core is
 the one network. No image composes it today ([network](../../docs/network.md)).
 
 | Path | Responsibility |

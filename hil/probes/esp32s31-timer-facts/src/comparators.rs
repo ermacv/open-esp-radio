@@ -7,13 +7,13 @@
 //! through [`One`], [`Two`] and [`Ticks`], whose operations touch only the
 //! words their row of the table below names.
 
-use oer_chips_esp32s31_pac::systimer::{
+use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::{U32, ValueError};
+use oer_soc_espressif_esp32s31_pac::systimer::{
     Systimer, SystimerClaim, SystimerCounter, SystimerCounterClaim,
     dictionaries::{ComparatorInterrupt, ComparatorWork},
 };
-use oer_chips_family_drivers_system_timer::{CounterLatch, Unverified};
-use oer_portable_bounded::Index;
-use oer_portable_bounded::bits::{U32, ValueError};
+use oer_soc_espressif_family_drivers_system_timer::{CounterLatch, Unverified};
 
 /// The counter's range: a target is a value below it.
 const RANGE: u64 = 1 << oer_hil_services_timer_facts::COUNTER_BITS;
@@ -74,10 +74,12 @@ pub(crate) fn claim() -> (One, Two, Ticks) {
     let mut one = Systimer::new(one);
     for index in [ONE, TWO] {
         one.modify_target_conf(index, |conf| {
-            conf.set_period_mode(oer_chips_esp32s31_pac::systimer::target_conf::PeriodMode::Target)
-                .set_timer_unit_sel(
-                    oer_chips_esp32s31_pac::systimer::target_conf::TimerUnitSel::Unit0,
-                );
+            conf.set_period_mode(
+                oer_soc_espressif_esp32s31_pac::systimer::target_conf::PeriodMode::Target,
+            )
+            .set_timer_unit_sel(
+                oer_soc_espressif_esp32s31_pac::systimer::target_conf::TimerUnitSel::Unit0,
+            );
         });
     }
     one.modify_conf(|conf| {
@@ -209,6 +211,6 @@ impl CounterLatch for Ticks {
 impl Ticks {
     /// The counter, in ticks, read whole.
     pub(crate) fn now(&self) -> Result<u64, Unverified> {
-        oer_chips_family_drivers_system_timer::read(self)
+        oer_soc_espressif_family_drivers_system_timer::read(self)
     }
 }

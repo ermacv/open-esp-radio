@@ -13,7 +13,7 @@ espflash = { version = "4.7.0", default-features = false, features = ["serialpor
 oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-tools-chip-facts = { path = "../../chip/facts" }
 oer-tools-vendor-boot-chain = { path = "../../vendor/boot-chain" }
-oer-chips-family-platform-layout = { path = "../../../chips/family/platform/layout" }
+oer-soc-espressif-family-platform-layout = { path = "../../../soc/espressif/family/platform/layout" }
 oer-tools-lab-model = { path = "../model" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-image-bundle = { path = "../../image/bundle" }

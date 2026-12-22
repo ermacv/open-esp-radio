@@ -1,0 +1,343 @@
+//! The measurement over the register journal: timer group zero's
+//! frequency counter answered by a model of its count, the target's word
+//! as written. Each test reads the order of the stores from the journal.
+
+use core::cell::Cell;
+use std::vec::Vec;
+
+use oer_ip_espressif_timg_block::registers::{Calibration, rtccalicfg, rtccalicfg1, rtccalicfg2};
+use oer_portable_address_space::Offset;
+use oer_portable_mmio::Block;
+use oer_portable_settle::SettleCounter;
+use oer_portable_time::{Duration, Instant};
+use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::{
+    HpSysClkrstTimg0Calibration, timergrp0_tgrt_ctrl0,
+};
+use oer_soc_espressif_esp32s31_testing_models::regions;
+use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
+use oer_tools_test_journal::{Answers, Direction, JournalLog, Read, Unmarked, Write, offset};
+
+/// The counter's three words and the target's word, as the journal's offsets.
+const CONFIGURATION: Offset = offset!(rtccalicfg::OFFSET);
+const VALUE: Offset = offset!(rtccalicfg1::OFFSET);
+const TIMEOUT: Offset = offset!(rtccalicfg2::OFFSET);
+const TARGET: Offset = offset!(timergrp0_tgrt_ctrl0::OFFSET);
+
+use super::*;
+
+/// The S31's profile: 1024 cycles against 40 MHz, a 1 ms and a 27 ms wait.
+const PROFILE: Profile = Profile::new(
+    match Hertz::new(40_000_000) {
+        Some(rate) => rate,
+        None => panic!("the crystal runs"),
+    },
+    U32::constant::<1024>(),
+    match BootWait::new("rc-slow-end-periodic", Duration::from_millis(1)) {
+        Ok(wait) => wait,
+        Err(_) => panic!("nonzero bound"),
+    },
+    match BootWait::new("rc-slow-count", Duration::from_millis(27)) {
+        Ok(wait) => wait,
+        Err(_) => panic!("nonzero bound"),
+    },
+);
+
+/// How a count started by the rising edge of the start ends.
+#[derive(Clone, Copy)]
+enum Ends {
+    /// Ready at the `n`th sample, with the crystal cycles counted.
+    Ready(u32, u32),
+    /// The counter's own timeout at the `n`th sample.
+    TimedOut(u32),
+    /// Never.
+    Never,
+}
+
+/// The periodic calculation as the earlier stage left it.
+#[derive(Clone, Copy, PartialEq)]
+enum Periodic {
+    /// None runs.
+    Off,
+    /// One runs and ends at the next sample after the threshold of one.
+    Ends,
+    /// One runs and never ends.
+    Never,
+}
+
+/// A model of timer group zero's count: the periodic calculation as
+/// `periodic` says, and a started count that ends as `ends` says.
+struct Counter {
+    cycling: Cell<bool>,
+    ending: Cell<bool>,
+    periodic: Periodic,
+    started: Cell<bool>,
+    samples: Cell<u32>,
+    ends: Ends,
+}
+
+impl Counter {
+    fn new(periodic: Periodic, ends: Ends) -> Self {
+        Self {
+            cycling: Cell::new(periodic != Periodic::Off),
+            ending: Cell::new(false),
+            periodic,
+            started: Cell::new(false),
+            samples: Cell::new(0),
+            ends,
+        }
+    }
+
+    fn ready(&self) -> Option<u32> {
+        match self.ends {
+            Ends::Ready(at, cycles) if self.started.get() && self.samples.get() >= at => {
+                Some(cycles)
+            }
+            _ => None,
+        }
+    }
+
+    fn timed_out(&self) -> bool {
+        let count = matches!(self.ends, Ends::TimedOut(at)
+            if self.started.get() && self.samples.get() >= at);
+        let periodic = self.ending.get() && self.periodic == Periodic::Ends && !self.started.get();
+        count || periodic
+    }
+}
+
+/// Whether the configuration's word holds the periodic calculation's bit.
+const fn cycling(word: u32) -> bool {
+    use rtccalicfg::{RTC_CALI_START_CYCLING_START, RTC_CALI_START_CYCLING_WIDTH};
+    U32::<RTC_CALI_START_CYCLING_WIDTH>::field::<RTC_CALI_START_CYCLING_START>(word).get() != 0
+}
+
+/// Whether the configuration's word holds the start bit.
+const fn started(word: u32) -> bool {
+    use rtccalicfg::{RTC_CALI_START_START, RTC_CALI_START_WIDTH};
+    U32::<RTC_CALI_START_WIDTH>::field::<RTC_CALI_START_START>(word).get() != 0
+}
+
+/// The timeout's threshold in its word.
+const fn threshold(word: u32) -> u32 {
+    use rtccalicfg2::{RTC_CALI_TIMEOUT_THRES_START, RTC_CALI_TIMEOUT_THRES_WIDTH};
+    U32::<RTC_CALI_TIMEOUT_THRES_WIDTH>::field::<RTC_CALI_TIMEOUT_THRES_START>(word).get()
+}
+
+impl Answers for Counter {
+    fn written(&self, write: &Write) {
+        if write.region != regions::timg0::REGION {
+            return;
+        }
+        if write.offset == CONFIGURATION {
+            self.cycling.set(cycling(write.word));
+            let start = started(write.word);
+            if start && !self.started.get() {
+                self.samples.set(0);
+            }
+            self.started.set(start);
+        } else if write.offset == TIMEOUT {
+            if threshold(write.word) == 1 && self.cycling.get() {
+                self.ending.set(true);
+            }
+        } else {
+            // The value word is the counter's own: a store there holds nothing.
+        }
+    }
+
+    fn answer(&self, read: &Read) -> u32 {
+        if read.region != regions::timg0::REGION {
+            return read.written();
+        }
+        if read.offset == CONFIGURATION {
+            if self.started.get() {
+                self.samples.set(self.samples.get() + 1);
+            }
+            use rtccalicfg::{
+                RTC_CALI_RDY_START, RTC_CALI_RDY_WIDTH, RTC_CALI_START_CYCLING_START,
+                RTC_CALI_START_CYCLING_WIDTH,
+            };
+            let word = if self.cycling.get() {
+                U32::<RTC_CALI_START_CYCLING_WIDTH>::ONES
+            } else {
+                U32::<RTC_CALI_START_CYCLING_WIDTH>::ZERO
+            }
+            .place::<RTC_CALI_START_CYCLING_START>(read.written());
+            if self.ready().is_some() {
+                U32::<RTC_CALI_RDY_WIDTH>::ONES
+            } else {
+                U32::<RTC_CALI_RDY_WIDTH>::ZERO
+            }
+            .place::<RTC_CALI_RDY_START>(word)
+        } else if read.offset == VALUE {
+            use rtccalicfg1::{RTC_CALI_VALUE_START, RTC_CALI_VALUE_WIDTH};
+            // The counted cycles' low bits that the field holds, in a word
+            // of nothing else.
+            U32::<RTC_CALI_VALUE_WIDTH>::field::<0>(self.ready().unwrap_or(0))
+                .place::<RTC_CALI_VALUE_START>(0)
+        } else if read.offset == TIMEOUT {
+            use rtccalicfg2::{RTC_CALI_TIMEOUT_START, RTC_CALI_TIMEOUT_WIDTH};
+            if self.timed_out() {
+                U32::<RTC_CALI_TIMEOUT_WIDTH>::ONES
+            } else {
+                U32::<RTC_CALI_TIMEOUT_WIDTH>::ZERO
+            }
+            .place::<RTC_CALI_TIMEOUT_START>(read.written())
+        } else {
+            read.written()
+        }
+    }
+}
+
+/// The boot's clock over the run's time: each reading one microsecond on.
+struct Ticking<'t>(&'t oer_portable_time_virtual::VirtualCounter);
+
+impl Clock for Ticking<'_> {
+    fn now(&self) -> Instant {
+        Instant::from_micros(u64::from(self.0.sample()))
+    }
+}
+
+type Log = JournalLog<Counter, Unmarked>;
+
+/// The measurement on a journal answered by `counter`, the target's word
+/// filled with `target`.
+fn run(counter: Counter, target: u32) -> (Log, Result<SlowClockRate, MeasureFailure>) {
+    let mut log = JournalLog::new(counter);
+    let timg0 = log.block(regions::timg0::REGION, 0);
+    let clkrst = log.block(regions::hp_sys_clkrst::REGION, target);
+    let outcome = {
+        let log = &log;
+        let (Ok(timg0), Ok(clkrst)) = (Block::hooked(log, timg0), Block::hooked(log, clkrst))
+        else {
+            panic!("the memories hold their blocks");
+        };
+        let mut counter = FrequencyCounter::new(Calibration::new(timg0));
+        let mut clock = CalibrationClock::new(HpSysClkrstTimg0Calibration::new(clkrst));
+        let ticking = Ticking(log.time());
+        let budget = BootBudget::below(Duration::from_secs(1), Duration::from_secs(9))
+            .expect("the budget lies below the watchdog");
+        let deadline = BootDeadline::start(&ticking, budget);
+        measure(&mut counter, &mut clock, &PROFILE, &deadline)
+    };
+    (log, outcome)
+}
+
+/// The stores the journal shows, by word: what the fake of the family's
+/// tests logged.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Step {
+    /// A store of the target's word.
+    Target,
+    /// A store of the count's configuration, its start bit as stored.
+    Configuration { start: bool },
+    /// A store of the counter's timeout, its threshold as stored.
+    Threshold(u32),
+}
+
+fn steps(log: &Log) -> Vec<Step> {
+    log.accesses()
+        .into_iter()
+        .filter(|access| access.direction == Direction::Write)
+        .map(|access| {
+            if access.region == regions::hp_sys_clkrst::REGION {
+                assert_eq!(access.offset, TARGET);
+                return Step::Target;
+            }
+            if access.offset == CONFIGURATION {
+                Step::Configuration {
+                    start: started(access.value),
+                }
+            } else if access.offset == TIMEOUT {
+                Step::Threshold(threshold(access.value))
+            } else {
+                panic!("a store of no word of the count: {:?}", access.offset)
+            }
+        })
+        .collect()
+}
+
+/// A periodic calculation's end: the threshold of one.
+const END_PERIODIC: Step = Step::Threshold(1);
+
+/// The stores of a count from its selection to its take-down: the target
+/// and the divider; the periodic bit, the cycles, the timeout, the start's
+/// rising edge; the start cleared; the divider and the target.
+const COUNT: [Step; 10] = [
+    Step::Target,
+    Step::Target,
+    Step::Configuration { start: false },
+    Step::Configuration { start: false },
+    Step::Threshold(1024 << 10),
+    Step::Configuration { start: false },
+    Step::Configuration { start: true },
+    Step::Configuration { start: false },
+    Step::Target,
+    Step::Target,
+];
+
+#[test]
+fn a_ready_count_is_the_rate_of_the_crystal_cycles_it_counted() {
+    // 1024 cycles of a 136 kHz clock: 301 176 crystal cycles.
+    let (log, outcome) = run(Counter::new(Periodic::Off, Ends::Ready(3, 301_176)), 0);
+    let rate = outcome.expect("a rate");
+    assert_eq!(rate.rate().get(), 136_000);
+    assert_eq!(rate.slow_cycles(), 1024);
+    assert_eq!(rate.crystal_cycles(), 301_176);
+    assert_eq!(steps(&log), COUNT);
+}
+
+#[test]
+fn a_running_periodic_calculation_ends_before_the_clock_is_selected() {
+    let (log, outcome) = run(Counter::new(Periodic::Ends, Ends::Ready(1, 301_176)), 0);
+    assert!(outcome.is_ok());
+    let steps = steps(&log);
+    assert_eq!(steps.first(), Some(&END_PERIODIC));
+    assert_eq!(steps.get(1..), Some(&COUNT[..]));
+}
+
+#[test]
+fn a_periodic_calculation_that_never_ends_is_refused_before_any_count() {
+    // The target's word is left as found: a code no source names.
+    let (log, outcome) = run(Counter::new(Periodic::Never, Ends::Never), u32::MAX);
+    assert_eq!(
+        outcome,
+        Err(MeasureFailure::Wait(WaitFailure::TimedOut(
+            "rc-slow-end-periodic"
+        )))
+    );
+    assert_eq!(steps(&log), [END_PERIODIC]);
+}
+
+#[test]
+fn every_end_of_a_count_takes_the_count_then_the_selection_down() {
+    for (ends, failure) in [
+        (
+            Ends::TimedOut(2),
+            MeasureFailure::Count(SlowClockFailure::Timeout),
+        ),
+        (
+            Ends::Never,
+            MeasureFailure::Wait(WaitFailure::TimedOut("rc-slow-count")),
+        ),
+        (
+            Ends::Ready(1, 0),
+            MeasureFailure::Count(SlowClockFailure::NoCount),
+        ),
+    ] {
+        let (log, outcome) = run(Counter::new(Periodic::Off, ends), 0);
+        assert_eq!(outcome, Err(failure));
+        assert_eq!(steps(&log), COUNT);
+    }
+}
+
+#[test]
+fn the_profile_s_timeout_is_its_cycles_shifted_by_ten() {
+    assert_eq!(PROFILE.cycles().get(), 1024);
+    assert_eq!(PROFILE.timeout().get(), 1024 << 10);
+    let most = Profile::new(
+        PROFILE.crystal,
+        U32::constant::<{ (1 << 15) - 1 }>(),
+        PROFILE.end_periodic,
+        PROFILE.count,
+    );
+    assert_eq!(most.timeout().get(), ((1 << 15) - 1) << 10);
+}

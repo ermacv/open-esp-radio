@@ -574,7 +574,7 @@ fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
     );
     let source = crate::source::Source {
         tree: "0123abcd".to_owned(),
-        dirty: vec!["chips/x.rs".to_owned()],
+        dirty: vec!["soc/espressif/x.rs".to_owned()],
     };
     let file = run::results(
         &source,
@@ -587,7 +587,7 @@ fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
     let text = serde_json::to_string_pretty(&file).expect("the file renders");
     assert!(
         text.starts_with(
-            "{\n  \"tree\": \"0123abcd\",\n  \"dirty\": [\n    \"chips/x.rs\"\n  ],\n"
+            "{\n  \"tree\": \"0123abcd\",\n  \"dirty\": [\n    \"soc/espressif/x.rs\"\n  ],\n"
         ),
         "{text}"
     );

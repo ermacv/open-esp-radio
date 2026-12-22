@@ -102,7 +102,7 @@ returns `false`; a fatal note still reaches the host.
 | A boot step fails after a binding or a claimed storage | bound owners stay bound, claimed storage stays claimed | `Error`, which the library records and resets on |
 | `boot` returns `Err`, or the application's future returns `Err` | all owners stay where they are | record and reset |
 | The entropy source fails its health check when the library draws the boot's identity | all owners stay where they are | record and reset |
-| A CPU exception | all owners stay where they are | the runtime records the trap frame before it stops the other hart, the library's hook (`oer-chips-esp32s31-platform-runtime::exception`) what the interrupt controller showed after the stop; reset. The next boot prints both and serves them in `Boot::evidence` (`previous_exception`) |
+| A CPU exception | all owners stay where they are | the runtime records the trap frame before it stops the other hart, the library's hook (`oer-soc-espressif-esp32s31-platform-runtime::exception`) what the interrupt controller showed after the stop; reset. The next boot prints both and serves them in `Boot::evidence` (`previous_exception`) |
 | A channel's refusal | unchanged | handled `Result` |
 
 ## Cancellation
@@ -124,7 +124,7 @@ polls it (`!Send`).
 
 ## A hart's counters (`oer::cpu`)
 
-The family's observation counters (`chips/family/app/src/observe`) are
+The family's observation counters (`soc/espressif/family/app/src/observe`) are
 outside the build; their files stay as sources, and their one reader is at
 the tag `legacy-unbuilt-2026-12-08`. What a hart counts of its own work is in `oer::cpu`, in
 every build: it hooks no poll and no frame. The entry hands

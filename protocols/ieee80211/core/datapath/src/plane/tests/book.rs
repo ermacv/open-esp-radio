@@ -7,10 +7,6 @@
 use super::*;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
-use oer_chips_family_radio_ieee80211_transmit_book::{
-    AirIs, Book, Device, DeviceTypes, Ended as ChainEnded, Free, Linked, Port as BookPort,
-    Settled as ChainSettled,
-};
 use oer_portable_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_port::{
     Air as AirOfEnd, BlockAckReport, ByCategory, Contention, HardwareIs, Ieee80211Capabilities,
@@ -18,6 +14,10 @@ use oer_protocols_ieee80211_contracts_port::{
     Settlement, SingleEnd, TxOutcome, TxPort, TxTypes, Withdrawn,
 };
 use oer_protocols_ieee80211_testing_model::StationModel;
+use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
+    AirIs, Book, Device, DeviceTypes, Ended as ChainEnded, Free, Linked, Port as BookPort,
+    Settled as ChainSettled,
+};
 
 /// The book's buffers, of `BYTES` octets each.
 const BUFFERS: usize = 8;
@@ -249,7 +249,7 @@ type Plans<'id> = (SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>);
 /// The device's model carrying the book's value of a chain of the plane's
 /// plans.
 type Chips<'id> = Model<
-    oer_chips_family_radio_ieee80211_transmit_book::Chain,
+    oer_soc_espressif_family_radio_ieee80211_transmit_book::Chain,
     SinglePlan<'id, ModelCaps>,
     AggregatePlan<'id, ModelCaps>,
 >;

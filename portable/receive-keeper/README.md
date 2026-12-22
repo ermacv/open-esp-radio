@@ -2,7 +2,7 @@
 
 What is done with each unit a receive walk offers, and the queues the units,
 the spares and the long places cross on. The walk is a receive list's
-service, given by its order (`oer-chips-family-drivers-receive-list` on the
+service, given by its order (`oer-soc-espressif-family-drivers-receive-list` on the
 ESP32-S31), which implements this crate's `Walk`; the keeper names no chip.
 
 Its policy, unit by unit in the walk's order:

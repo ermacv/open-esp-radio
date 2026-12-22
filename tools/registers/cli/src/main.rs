@@ -18,7 +18,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Load a chip's register model and ownership policy
-    /// (`chips/<chip>/registers/`) and check every rule.
+    /// (`soc/<vendor>/<soc>/registers/`) and check every rule.
     Validate {
         #[arg(long)]
         chip: String,

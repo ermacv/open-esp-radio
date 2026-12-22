@@ -1,0 +1,29 @@
+[package]
+name = "oer-soc-espressif-esp32s31-drivers-watchdog"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+description = "ESP32-S31 watchdogs: the bootstrap's take-over, its RTC watchdog's arming and end, the runtime's arming and the RTC watchdog's feed, over the timer groups', the LP watchdog block's and the clock keeper's IP blocks"
+
+[dependencies]
+oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
+oer-soc-espressif-esp32s31-ip-lp-wdt-block = { path = "../../ip/lp-wdt/block" }
+oer-soc-espressif-family-boot = { path = "../../../family/boot" }
+oer-ip-espressif-timg-block = { path = "../../../../../ip/espressif/timg/block" }
+oer-portable-clock = { path = "../../../../../portable/clock" }
+oer-portable-mmio = { path = "../../../../../portable/mmio" }
+oer-portable-time = { path = "../../../../../portable/time" }
+
+[dev-dependencies]
+oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
+oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
+oer-portable-address-space = { path = "../../../../../portable/address-space" }
+oer-portable-bounded = { path = "../../../../../portable/bounded" }
+oer-portable-mmio = { path = "../../../../../portable/mmio", features = ["test-support"] }
+oer-portable-time-virtual = { path = "../../../../../portable/time-virtual" }
+oer-tools-test-journal = { path = "../../../../../tools/test/journal" }
+
+[lints]
+workspace = true

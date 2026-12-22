@@ -1,5 +1,0 @@
-schema = 1
-
-[[sources]]
-id = "HW23_S31_P2_ARBITRATION_20261027"
-description = "SOURCE: s31-a rev0, hw23-20261027-timg-arbitration-01 selections195..196, probee4016ef7: both T0/source 25 and FROM_CPU2/source 67 positively pending at P2/MNLBITS3. Swapping assignments between16/17 still enters17 then16; handlers disable only their CPU lines. Qualifies highest-line tie-break for this hart0/P2 pair; other pairs, levels, harts and sustained fairness remain unmeasured. Details: oer-notes/evidence/chips-notes/chips/esp32s31/registers/evidence/hw-timg-arbitration.toml (source HW23_S31_P2_ARBITRATION_20261027)."

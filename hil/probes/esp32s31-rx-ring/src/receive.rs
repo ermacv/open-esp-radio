@@ -2,22 +2,22 @@
 //! of line 20 (P3), the queues and latches between it and the radio task,
 //! and the types the port crate's operations run over.
 
-use oer_chips_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
-use oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::{NextAt, Standing};
-use oer_chips_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
-use oer_chips_esp32s31_hal::system::owner::MacInterruptEnable;
-use oer_chips_esp32s31_hal::system::platform::{LinePend, TaskControl};
-use oer_chips_esp32s31_platform_runtime::Esp32s31;
-use oer_chips_esp32s31_radio_ieee80211_port::{
-    self as port, HalRing, Indication, KeeperOutcome, KeeperParts, KeeperRecord, Orders, PortEnds,
-    RingWords,
-};
-use oer_chips_family_platform_executor::{LevelLine, LevelRaise, OwnLevel, Resting};
-use oer_chips_family_platform_interrupt_table::Pend;
 use oer_portable_hand_over::{AffineSpscQueue, AffineSpscTrySendError, Latch, Question};
 use oer_portable_memory::arena::Handle;
 use oer_portable_mmio::LayoutWord;
 use oer_portable_receive_keeper::{Down, Ends, Place};
+use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{NextAt, Standing};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
+use oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEnable;
+use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, TaskControl};
+use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
+use oer_soc_espressif_esp32s31_radio_ieee80211_port::{
+    self as port, HalRing, Indication, KeeperOutcome, KeeperParts, KeeperRecord, Orders, PortEnds,
+    RingWords,
+};
+use oer_soc_espressif_family_platform_executor::{LevelLine, LevelRaise, OwnLevel, Resting};
+use oer_soc_espressif_family_platform_interrupt_table::Pend;
 
 use crate::image::{BYTES, COPY, KeeperTask, RING, RadioTask, RingRx, SPARES, WakeToken, WifiIrq};
 
@@ -49,7 +49,7 @@ pub(crate) type KeeperEnd =
 
 pub(crate) type KeeperRun = impl core::future::Future<Output = KeeperEnd>;
 
-oer_chips_family_platform_executor::level_task! {
+oer_soc_espressif_family_platform_executor::level_task! {
     pub(crate) KeeperLevel: KeeperTask, Esp32s31 {
         start: KeeperStart, future: KeeperRun, output: KeeperEnd,
     } = keeper_future;
@@ -88,7 +88,7 @@ impl Stamped {
         self,
     ) -> oer_portable_memory::Occupied<
         'static,
-        oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::RxRing<
+        oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::RxRing<
             RingRx,
             BYTES,
             RING,
@@ -490,8 +490,8 @@ pub(crate) fn record_of(
     record: &KeeperRecord,
     outcome: KeeperOutcome<WifiRxDmaDescriptorControl>,
 ) -> oer_hil_services_radio_pair::KeeperRecord {
-    use oer_chips_family_drivers_receive_list::Anomaly;
     use oer_hil_services_radio_pair::AnomalySeen;
+    use oer_soc_espressif_family_drivers_receive_list::Anomaly;
     oer_hil_services_radio_pair::KeeperRecord {
         entries: record.entries,
         rebound: record.rebound,

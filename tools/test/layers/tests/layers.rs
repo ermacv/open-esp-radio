@@ -43,8 +43,8 @@ fn the_name_follows_the_path() {
             "oer-protocols-ieee80211-core-roles-sta",
         ),
         (
-            "chips/esp32s31/radio/ieee80211/port",
-            "oer-chips-esp32s31-radio-ieee80211-port",
+            "soc/espressif/esp32s31/radio/ieee80211/port",
+            "oer-soc-espressif-esp32s31-radio-ieee80211-port",
         ),
         (
             "hil/probes/esp32s31-boot-smoke",
@@ -103,23 +103,23 @@ fn compiler_imports_stay_in_the_reporter_and_its_private_bridge() {
 /// stand, and the bootstrap and probe images. Every other package forbids
 /// unsafe code.
 const BELOW_THE_BOUNDARY: &[&str] = &[
-    "chips/esp32s31/pac",
-    "chips/esp32s31/hal",
-    "chips/esp32s31/platform/board",
-    "chips/family/platform/bootstrap",
-    "chips/family/platform/layout",
-    "chips/family/platform/runtime",
-    "chips/family/platform/executor",
+    "soc/espressif/esp32s31/pac",
+    "soc/espressif/esp32s31/hal",
+    "soc/espressif/esp32s31/platform/board",
+    "soc/espressif/family/platform/bootstrap",
+    "soc/espressif/family/platform/layout",
+    "soc/espressif/family/platform/runtime",
+    "soc/espressif/family/platform/executor",
     "portable/hand-over",
     "portable/memory",
     "portable/mmio",
     "portable/riscv",
     "portable/waker",
-    "chips/family/platform/interrupt-table",
+    "soc/espressif/family/platform/interrupt-table",
     "tools/os/process",
     "tools/os/serial",
-    "chips/esp32s31/platform/bootstrap",
-    "chips/esp32s31/drivers/psram",
+    "soc/espressif/esp32s31/platform/bootstrap",
+    "soc/espressif/esp32s31/drivers/psram",
     "hil/probes/",
 ];
 
@@ -135,16 +135,16 @@ fn below_the_boundary(package: &str) -> bool {
 #[test]
 fn the_boundary_is_named_by_package_or_domain() {
     for package in [
-        "chips/esp32s31/hal",
-        "chips/family/platform/runtime",
+        "soc/espressif/esp32s31/hal",
+        "soc/espressif/family/platform/runtime",
         "tools/os/serial",
         "hil/probes/esp32s31-case-c-sender",
     ] {
         assert!(below_the_boundary(package), "{package}");
     }
     for package in [
-        "chips/esp32s31/radio/ieee80211/port",
-        "chips/esp32s31/radio/phy",
+        "soc/espressif/esp32s31/radio/ieee80211/port",
+        "soc/espressif/esp32s31/radio/phy",
         "portable/trace",
         "portable/embassy/net",
         "portable/embassy/time",
@@ -735,9 +735,9 @@ fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_r
     );
     // The other parts still refuse.
     for name in [
-        "oer-chips-esp32s31-hal",
+        "oer-soc-espressif-esp32s31-hal",
         "oer-portable-mmio",
-        "oer-chips-family-fatal",
+        "oer-soc-espressif-family-fatal",
     ] {
         assert!(forbidden_dependency(name), "{name}");
     }
@@ -1120,7 +1120,7 @@ enum Role {
     Pac,
     /// Owners, partitions, typestate and single hardware atoms over the PAC.
     Hal,
-    /// `chips/<chip>/ip/*/block`: one IP block's devices and their atoms, each
+    /// `soc/<vendor>/<soc>/ip/*/block`: one IP block's devices and their atoms, each
     /// device over one PAC partition. It names no other block.
     Ip,
     /// `ip/<vendor>/<unit>/block`: a block inside a SoC bound to no chip, its
@@ -1189,11 +1189,11 @@ enum Role {
     /// on its device and `portable/` alone; like test support, a product
     /// package takes it only as a dev-dependency.
     DeviceModel,
-    /// `chips/<chip>/ip/<block>/model`: a block's host model, which answers
+    /// `soc/<vendor>/<soc>/ip/<block>/model`: a block's host model, which answers
     /// the writes to that block's words over the PAC and the journal; like
     /// test support, a product package takes it only as a dev-dependency.
     BlockModel,
-    /// `chips/<chip>/testing/models`: a chip's device models over the
+    /// `soc/<vendor>/<soc>/testing/models`: a chip's device models over the
     /// register journal, read by the tests of more than one crate. Like
     /// test support, a product package takes it only as a dev-dependency or
     /// the HAL under its `test-support` feature ([`test_support_breaches`]).
@@ -1202,71 +1202,92 @@ enum Role {
     Tool,
 }
 
-/// The role of every chip and HIL package. A package under `chips/`,
+/// The role of every chip and HIL package. A package under `soc/`,
 /// `protocols/hil/` or `hil/` (but `hil/probes/`), or a `hil` leaf, is listed here.
 const ROLES: &[(&str, Role)] = &[
-    ("chips/family/drivers/efuse", Role::Facts),
-    ("chips/esp32s31/knowledge", Role::Facts),
-    ("chips/esp32s31/pac", Role::Pac),
-    ("chips/esp32s31/hal", Role::Hal),
-    ("chips/family/registers/analog-i2c", Role::Facts),
-    ("chips/family/drivers/receive-list", Role::HardwareDriver),
+    ("soc/espressif/family/drivers/efuse", Role::Facts),
+    ("soc/espressif/esp32s31/knowledge", Role::Facts),
+    ("soc/espressif/esp32s31/pac", Role::Pac),
+    ("soc/espressif/esp32s31/hal", Role::Hal),
+    ("soc/espressif/family/registers/analog-i2c", Role::Facts),
     (
-        "chips/family/radio/ieee80211/transmit-book",
+        "soc/espressif/family/drivers/receive-list",
         Role::HardwareDriver,
     ),
-    ("chips/family/boot", Role::HardwareDriver),
-    ("chips/family/radio/coex", Role::HardwareDriver),
-    ("chips/family/radio/modem-clock", Role::HardwareDriver),
-    ("chips/family/radio/power", Role::HardwareDriver),
-    ("chips/family/radio/phy", Role::HardwareDriver),
-    ("chips/family/drivers/usb-serial-jtag", Role::HardwareDriver),
-    ("chips/family/drivers/system-timer", Role::HardwareDriver),
-    ("chips/family/drivers/pmu", Role::HardwareDriver),
-    ("chips/esp32s31/radio/phy", Role::HardwareDriver),
-    ("chips/esp32s31/radio/ieee80211/port", Role::ChipAdapter),
-    ("chips/esp32s31/drivers/aes", Role::HardwareDriver),
-    ("chips/esp32s31/ip/cache/block", Role::Ip),
-    ("chips/esp32s31/ip/hp-sys-clkrst/block", Role::Ip),
-    ("chips/esp32s31/ip/lp-aon-clkrst/block", Role::Ip),
-    ("chips/esp32s31/ip/hp-alive-sys/block", Role::Ip),
-    ("chips/esp32s31/ip/pmu/block", Role::Ip),
-    ("chips/esp32s31/ip/i2c-ana-mst/block", Role::Ip),
-    ("chips/esp32s31/ip/lp-ana/block", Role::Ip),
-    ("chips/esp32s31/ip/lp-wdt/block", Role::Ip),
-    ("chips/esp32s31/ip/memspi2/block", Role::Ip),
-    ("chips/esp32s31/ip/memspi3/block", Role::Ip),
-    ("chips/esp32s31/ip/spi-mem-c/block", Role::Ip),
-    ("chips/esp32s31/ip/spi1-mem-c/block", Role::Ip),
-    ("chips/esp32s31/ip/iomux-mspi-pin/block", Role::Ip),
-    ("chips/esp32s31/testing/models", Role::ChipModels),
-    ("chips/esp32s31/drivers/cpu-clock", Role::IpDriver),
-    ("chips/esp32s31/drivers/psram", Role::IpDriver),
-    ("chips/esp32s31/drivers/flash", Role::IpDriver),
-    ("chips/esp32s31/drivers/brownout", Role::IpDriver),
-    ("chips/esp32s31/drivers/cache", Role::IpDriver),
-    ("chips/esp32s31/drivers/lp-clocks", Role::IpDriver),
-    ("chips/esp32s31/drivers/watchdog", Role::IpDriver),
+    (
+        "soc/espressif/family/radio/ieee80211/transmit-book",
+        Role::HardwareDriver,
+    ),
+    ("soc/espressif/family/boot", Role::HardwareDriver),
+    ("soc/espressif/family/radio/coex", Role::HardwareDriver),
+    (
+        "soc/espressif/family/radio/modem-clock",
+        Role::HardwareDriver,
+    ),
+    ("soc/espressif/family/radio/power", Role::HardwareDriver),
+    ("soc/espressif/family/radio/phy", Role::HardwareDriver),
+    (
+        "soc/espressif/family/drivers/usb-serial-jtag",
+        Role::HardwareDriver,
+    ),
+    (
+        "soc/espressif/family/drivers/system-timer",
+        Role::HardwareDriver,
+    ),
+    ("soc/espressif/family/drivers/pmu", Role::HardwareDriver),
+    ("soc/espressif/esp32s31/radio/phy", Role::HardwareDriver),
+    (
+        "soc/espressif/esp32s31/radio/ieee80211/port",
+        Role::ChipAdapter,
+    ),
+    ("soc/espressif/esp32s31/drivers/aes", Role::HardwareDriver),
+    ("soc/espressif/esp32s31/ip/cache/block", Role::Ip),
+    ("soc/espressif/esp32s31/ip/hp-sys-clkrst/block", Role::Ip),
+    ("soc/espressif/esp32s31/ip/lp-aon-clkrst/block", Role::Ip),
+    ("soc/espressif/esp32s31/ip/hp-alive-sys/block", Role::Ip),
+    ("soc/espressif/esp32s31/ip/pmu/block", Role::Ip),
+    ("soc/espressif/esp32s31/ip/i2c-ana-mst/block", Role::Ip),
+    ("soc/espressif/esp32s31/ip/lp-ana/block", Role::Ip),
+    ("soc/espressif/esp32s31/ip/lp-wdt/block", Role::Ip),
+    ("soc/espressif/esp32s31/ip/memspi2/block", Role::Ip),
+    ("soc/espressif/esp32s31/ip/memspi3/block", Role::Ip),
+    ("soc/espressif/esp32s31/ip/spi-mem-c/block", Role::Ip),
+    ("soc/espressif/esp32s31/ip/spi1-mem-c/block", Role::Ip),
+    ("soc/espressif/esp32s31/ip/iomux-mspi-pin/block", Role::Ip),
+    ("soc/espressif/esp32s31/testing/models", Role::ChipModels),
+    ("soc/espressif/esp32s31/drivers/cpu-clock", Role::IpDriver),
+    ("soc/espressif/esp32s31/drivers/psram", Role::IpDriver),
+    ("soc/espressif/esp32s31/drivers/flash", Role::IpDriver),
+    ("soc/espressif/esp32s31/drivers/brownout", Role::IpDriver),
+    ("soc/espressif/esp32s31/drivers/cache", Role::IpDriver),
+    ("soc/espressif/esp32s31/drivers/lp-clocks", Role::IpDriver),
+    ("soc/espressif/esp32s31/drivers/watchdog", Role::IpDriver),
     // docs/repository-layout.md: "Wi-Fi upper-MAC and the family policy
     // select each attempt's rate and protection" places this family policy
     // above the backend with the cores.
-    ("chips/family/radio/ieee80211/policy", Role::CoreSidePolicy),
     (
-        "chips/family/platform/interrupt-table",
+        "soc/espressif/family/radio/ieee80211/policy",
+        Role::CoreSidePolicy,
+    ),
+    (
+        "soc/espressif/family/platform/interrupt-table",
         Role::PlatformContract,
     ),
-    ("chips/family/platform/port", Role::PlatformContract),
-    ("chips/family/platform/layout", Role::PlatformContract),
-    ("chips/family/platform/executor", Role::Platform),
-    ("chips/family/platform/bootstrap", Role::Platform),
-    ("chips/family/platform/runtime", Role::Platform),
-    ("chips/esp32s31/platform/board", Role::Platform),
-    ("chips/esp32s31/platform/bootstrap", Role::Image),
-    ("chips/esp32s31/platform/layout", Role::Platform),
-    ("chips/esp32s31/platform/runtime", Role::Composition),
+    ("soc/espressif/family/platform/port", Role::PlatformContract),
+    (
+        "soc/espressif/family/platform/layout",
+        Role::PlatformContract,
+    ),
+    ("soc/espressif/family/platform/executor", Role::Platform),
+    ("soc/espressif/family/platform/bootstrap", Role::Platform),
+    ("soc/espressif/family/platform/runtime", Role::Platform),
+    ("soc/espressif/esp32s31/platform/board", Role::Platform),
+    ("soc/espressif/esp32s31/platform/bootstrap", Role::Image),
+    ("soc/espressif/esp32s31/platform/layout", Role::Platform),
+    ("soc/espressif/esp32s31/platform/runtime", Role::Composition),
     ("oer", Role::Sdk),
-    ("chips/family/app", Role::Sdk),
-    ("chips/esp32s31/app", Role::Sdk),
+    ("soc/espressif/family/app", Role::Sdk),
+    ("soc/espressif/esp32s31/app", Role::Sdk),
     ("protocols/hil/protocol", Role::HilProtocol),
     ("protocols/hil/agent", Role::HilAgent),
     ("hil/agent", Role::HilSdkAgent),
@@ -1295,7 +1316,7 @@ const AWAITED_ROLES: &[(&str, Role, &str)] = &[];
 
 /// Whether `path` is a package that [`ROLES`] must name.
 fn listed_role_required(path: &str) -> bool {
-    path.starts_with("chips/")
+    path.starts_with("soc/")
         || path.starts_with("protocols/hil/")
         || (path.starts_with("hil/") && !path.starts_with("hil/probes/"))
         || path.rsplit('/').next() == Some("hil")
@@ -1307,8 +1328,8 @@ fn image_path(path: &str) -> bool {
     ["examples/", "hil/images/", "hil/probes/"]
         .iter()
         .any(|root| path.starts_with(root))
-        || (path.starts_with("chips/")
-            && !path.starts_with("chips/family/")
+        || (path.starts_with("soc/")
+            && !path.starts_with("soc/espressif/family/")
             && path.ends_with("/bootstrap"))
 }
 
@@ -1350,11 +1371,11 @@ fn role(path: &str) -> Option<Role> {
 }
 
 /// Whether a package of role `from` may take a direct normal dependency on
-/// the workspace package at `to_path` of role `to`. Roles outside `chips/`
+/// the workspace package at `to_path` of role `to`. Roles outside `soc/`
 /// and HIL keep their own rules and are not limited here.
 fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
     use ProtocolRole::{Cipher, Contract, Core, Port, Runtime, Wire};
-    let family_driver = to == Role::HardwareDriver && to_path.starts_with("chips/family/");
+    let family_driver = to == Role::HardwareDriver && to_path.starts_with("soc/espressif/family/");
     // What a driver or an adapter stands on.
     let below_a_driver = matches!(
         to,
@@ -1696,7 +1717,7 @@ fn protocol_roles_and_the_explicit_chip_roles_follow_the_layout() {
         "protocols/network/wire",
         "protocols/bridges/ieee80211-ethernet",
         "portable/wire",
-        "chips/esp32s31/hal",
+        "soc/espressif/esp32s31/hal",
     ] {
         assert_eq!(protocol_role(path), None, "{path}");
     }
@@ -1714,13 +1735,16 @@ fn protocol_roles_and_the_explicit_chip_roles_follow_the_layout() {
         ("portable/riscv", Some(Role::HardwareAccess)),
         ("portable/embassy/net", Some(Role::EmbassyAdapter)),
         (
-            "chips/family/radio/ieee80211/policy",
+            "soc/espressif/family/radio/ieee80211/policy",
             Some(Role::CoreSidePolicy),
         ),
-        ("chips/esp32s31/platform/runtime", Some(Role::Composition)),
+        (
+            "soc/espressif/esp32s31/platform/runtime",
+            Some(Role::Composition),
+        ),
         // A new chip package has no role until it is listed, whatever its
         // directory says.
-        ("chips/esp32s31/new/driver", None),
+        ("soc/espressif/esp32s31/new/driver", None),
         ("hil/images/aes", Some(Role::HilImage)),
         ("hil/new", None),
         ("hil/probes/esp32s31-boot-smoke", Some(Role::Image)),
@@ -1924,13 +1948,13 @@ fn workspace_dependency_graph() -> BTreeMap<String, BTreeSet<String>> {
 /// wait is a device's wait), drivers and radio crates, the probes, and
 /// virtual time for its counter.
 fn may_settle(path: &str) -> bool {
-    path == "chips/esp32s31/hal"
-        || path == "chips/family/boot"
+    path == "soc/espressif/esp32s31/hal"
+        || path == "soc/espressif/family/boot"
         || role(path) == Some(Role::Ip)
-        || path.starts_with("chips/esp32s31/drivers/")
-        || path.starts_with("chips/esp32s31/radio/")
-        || path.starts_with("chips/family/drivers/")
-        || path.starts_with("chips/family/radio/")
+        || path.starts_with("soc/espressif/esp32s31/drivers/")
+        || path.starts_with("soc/espressif/esp32s31/radio/")
+        || path.starts_with("soc/espressif/family/drivers/")
+        || path.starts_with("soc/espressif/family/radio/")
         || path.starts_with("hil/probes/")
         || path == "portable/time-virtual"
         // A host tool lends a settle counter to the hardware code it runs on
@@ -1984,11 +2008,11 @@ pause = { package = "oer-portable-settle", version = "1", optional = true }
         settling(&packages, &workspace)
     };
     for hardware in [
-        "chips/esp32s31/hal",
-        "chips/esp32s31/drivers/aes",
-        "chips/esp32s31/radio/phy",
-        "chips/esp32s31/drivers/watchdog",
-        "chips/family/radio/power",
+        "soc/espressif/esp32s31/hal",
+        "soc/espressif/esp32s31/drivers/aes",
+        "soc/espressif/esp32s31/radio/phy",
+        "soc/espressif/esp32s31/drivers/watchdog",
+        "soc/espressif/family/radio/power",
         "hil/probes/esp32s31-case-c-sender",
         "portable/time-virtual",
         "tools/vendor/run",
@@ -1999,9 +2023,9 @@ pause = { package = "oer-portable-settle", version = "1", optional = true }
         "protocols/ieee80211/wire",
         "protocols/network/runtime",
         "protocols/radio/port",
-        "chips/family/platform/executor",
-        "chips/esp32s31/app",
-        "chips/esp32s31/platform/runtime",
+        "soc/espressif/family/platform/executor",
+        "soc/espressif/esp32s31/app",
+        "soc/espressif/esp32s31/platform/runtime",
         "portable/memory",
         "hil/images/aes",
         "oer",
@@ -2076,7 +2100,10 @@ test-clock = { package = "oer-portable-clock", version = "1" }
         ),
         ("protocols/network/core".to_owned(), tests_only),
         ("protocols/network/runtime".to_owned(), manifest.clone()),
-        ("chips/esp32s31/drivers/watchdog".to_owned(), manifest),
+        (
+            "soc/espressif/esp32s31/drivers/watchdog".to_owned(),
+            manifest,
+        ),
     ]);
     let core = |name: &str| {
         (
@@ -2282,7 +2309,10 @@ fn ieee80211_layer_table_rejects_cores_chips_and_a_cipher_on_the_port() {
             "protocols/radio/port".into(),
         ),
         ("oer-portable-wire".into(), "portable/wire".into()),
-        ("oer-chips-esp32s31-hal".into(), "chips/esp32s31/hal".into()),
+        (
+            "oer-soc-espressif-esp32s31-hal".into(),
+            "soc/espressif/esp32s31/hal".into(),
+        ),
     ]);
     let manifest: toml::Value = toml::from_str(
         r#"
@@ -2293,7 +2323,7 @@ port = { package = "oer-protocols-ieee80211-contracts-port", version = "1" }
 support = { package = "oer-portable-wire", version = "1" }
 aes = "0.8"
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-hal = { package = "oer-chips-esp32s31-hal", version = "1", optional = true }
+hal = { package = "oer-soc-espressif-esp32s31-hal", version = "1", optional = true }
 [dev-dependencies]
 station = { package = "oer-protocols-ieee80211-core-roles-sta", version = "1" }
 "#,
@@ -2306,7 +2336,7 @@ station = { package = "oer-protocols-ieee80211-core-roles-sta", version = "1" }
             ieee80211_layer_allows("oer-protocols-ieee80211-core-security-cipher", name, path)
         }),
         [
-            "oer-chips-esp32s31-hal (chips/esp32s31/hal)",
+            "oer-soc-espressif-esp32s31-hal (soc/espressif/esp32s31/hal)",
             "oer-protocols-ieee80211-contracts-port (protocols/ieee80211/contracts/port)",
         ]
     );
@@ -2328,9 +2358,7 @@ station = { package = "oer-protocols-ieee80211-core-roles-sta", version = "1" }
 /// HALs, drivers and executor binding among them), an executor and Embassy
 /// time. It binds no executor and takes time from `oer-portable-time`.
 fn below_the_ieee80211_runtime(paths: &BTreeMap<String, String>, name: &str) -> bool {
-    paths
-        .get(name)
-        .is_some_and(|path| path.starts_with("chips/"))
+    paths.get(name).is_some_and(|path| path.starts_with("soc/"))
         || ["embassy-time", "embassy-executor"].contains(&name)
 }
 
@@ -2373,8 +2401,8 @@ fn the_ieee80211_runtime_takes_neither_formats_cipher_chips_nor_an_executor() {
 #[test]
 fn the_ieee80211_runtime_rule_rejects_formats_and_transitive_chip_and_time_paths() {
     let paths = BTreeMap::from([(
-        "oer-chips-family-platform-executor".into(),
-        "chips/family/platform/executor".into(),
+        "oer-soc-espressif-family-platform-executor".into(),
+        "soc/espressif/family/platform/executor".into(),
     )]);
     let manifest: toml::Value = toml::from_str(
         r#"
@@ -2385,7 +2413,7 @@ station = { package = "oer-protocols-ieee80211-core-roles-sta", version = "1" }
 clock = { package = "embassy-time", version = "0.5", optional = true }
 [dev-dependencies]
 protect = { package = "oer-protocols-ieee80211-core-security-cipher", version = "1" }
-policy = { package = "oer-chips-family-radio-ieee80211-policy", version = "1" }
+policy = { package = "oer-soc-espressif-family-radio-ieee80211-policy", version = "1" }
 "#,
     )
     .expect("manifest");
@@ -2403,7 +2431,7 @@ policy = { package = "oer-chips-family-radio-ieee80211-policy", version = "1" }
         ),
         (
             "helper".into(),
-            BTreeSet::from(["oer-chips-family-platform-executor".into()]),
+            BTreeSet::from(["oer-soc-espressif-family-platform-executor".into()]),
         ),
     ]);
     assert_eq!(
@@ -2412,7 +2440,7 @@ policy = { package = "oer-chips-family-radio-ieee80211-policy", version = "1" }
         }),
         [
             "oer-protocols-ieee80211-runtime -> embassy-time",
-            "oer-protocols-ieee80211-runtime -> oer-protocols-ieee80211-core-roles-sta -> helper -> oer-chips-family-platform-executor",
+            "oer-protocols-ieee80211-runtime -> oer-protocols-ieee80211-core-roles-sta -> helper -> oer-soc-espressif-family-platform-executor",
         ]
     );
 }
@@ -2764,7 +2792,7 @@ fn every_protocol_package_but_runtimes_ports_models_and_tests_must_not_wait() {
         "protocols/network/testing/model",
         "protocols/radio/port",
         "portable/time",
-        "chips/esp32s31/hal",
+        "soc/espressif/esp32s31/hal",
     ] {
         assert!(!must_not_wait(other), "{other}");
     }
@@ -2936,9 +2964,9 @@ fn external_crate_allowed(path: &str, role: Role, dependency: &str) -> bool {
         "embassy-time" => {
             path == "portable/embassy/time"
                 // The application entry re-exports the executors' clock.
-                || path == "chips/esp32s31/app"
+                || path == "soc/espressif/esp32s31/app"
         }
-        "embassy-time-driver" => path == "chips/family/platform/executor",
+        "embassy-time-driver" => path == "soc/espressif/family/platform/executor",
         "trouble-host" => path == "portable/embassy/trouble" || image_path(path),
         "bt-hci" => false,
         // The RustCrypto cipher is a product dependency of the software AES
@@ -3322,8 +3350,8 @@ serde = "1"
     let port = Member {
         dependencies,
         ..member(
-            "chips/esp32s31/radio/ieee80211/port",
-            "oer-chips-esp32s31-radio-ieee80211-port",
+            "soc/espressif/esp32s31/radio/ieee80211/port",
+            "oer-soc-espressif-esp32s31-radio-ieee80211-port",
             Built::Library,
             &[],
         )
@@ -3350,7 +3378,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("embassy-time", vec!["portable/embassy/time"]),
         (
             "embassy-time-driver",
-            vec!["chips/family/platform/executor"],
+            vec!["soc/espressif/family/platform/executor"],
         ),
         (
             "trouble-host",
@@ -3370,7 +3398,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         for path in [
             "portable/embassy/other",
             "protocols/ieee80211/runtime",
-            "chips/esp32s31/hal",
+            "soc/espressif/esp32s31/hal",
             "tools/lab/fixture-helpers",
         ] {
             assert!(
@@ -3396,7 +3424,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         "protocols/ieee80211/core/security/cipher",
         "protocols/ieee80211/core/security/rsn",
         "protocols/ieee80211/core/roles/ap",
-        "chips/esp32s31/drivers/aes",
+        "soc/espressif/esp32s31/drivers/aes",
         "hil/services/aes",
         "hil/probes/esp32s31-case-c-sender",
         "portable/crypto",
@@ -3424,7 +3452,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         "protocols/ieee80211/core/roles/ap",
         "protocols/ieee80211/core/roles/sta",
         "protocols/ieee80211/wire",
-        "chips/esp32s31/drivers/aes",
+        "soc/espressif/esp32s31/drivers/aes",
         "hil/probes/esp32s31-timer-facts",
         "portable/crypto",
     ] {
@@ -3437,10 +3465,10 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("protocols/ieee80211/wire", false),
         ("protocols/ieee80211/core/security/cipher", false),
         ("protocols/ieee80211/core/upper-mac", false),
-        ("chips/family/radio/ieee80211/policy", false),
-        ("chips/family/drivers/efuse", false),
-        ("chips/esp32s31/pac", false),
-        ("chips/esp32s31/hal", false),
+        ("soc/espressif/family/radio/ieee80211/policy", false),
+        ("soc/espressif/family/drivers/efuse", false),
+        ("soc/espressif/esp32s31/pac", false),
+        ("soc/espressif/esp32s31/hal", false),
         ("protocols/ieee80211/runtime", true),
         ("protocols/ieee80211/contracts/port", true),
         ("protocols/network/testing/model", true),
@@ -3695,15 +3723,15 @@ fn image_or_program(_: &Member, to: &Member) -> bool {
 }
 
 fn family_reaches_a_chip(from: &Member, to: &Member) -> bool {
-    from.path.starts_with("chips/family/")
-        && to.path.starts_with("chips/")
-        && !to.path.starts_with("chips/family/")
+    from.path.starts_with("soc/espressif/family/")
+        && to.path.starts_with("soc/")
+        && !to.path.starts_with("soc/espressif/family/")
 }
 
 fn portable_reaches_a_protocol_or_a_chip(from: &Member, to: &Member) -> bool {
     let embassy = from.path.starts_with("portable/embassy/");
     from.path.starts_with("portable/")
-        && ((!embassy && to.path.starts_with("protocols/")) || to.path.starts_with("chips/"))
+        && ((!embassy && to.path.starts_with("protocols/")) || to.path.starts_with("soc/"))
 }
 
 /// A package that is no host tool depends on no host tool (role `Tool`,
@@ -3718,7 +3746,7 @@ fn product_reaches_a_tool(from: &Member, to: &Member) -> bool {
 /// binary target) through a normal dependency.
 const NO_EDGE_ON_AN_IMAGE_OR_PROGRAM: &[Deviation] = &[];
 
-/// `chips/family` depends on no chip, through a normal or a build
+/// `soc/espressif/family` depends on no chip, through a normal or a build
 /// dependency: it is the family below them.
 const FAMILY_BELOW_THE_CHIPS: &[Deviation] = &[];
 
@@ -3746,7 +3774,7 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
         member(tool, &["tools/test/journal", "tools/analysis/elf"]),
         member("tools/analysis/elf", &[]),
         member("hil/scenarios/aes", &["tools/analysis/elf"]),
-        member("chips/esp32s31/hal", &["tools/test/journal", tool]),
+        member("soc/espressif/esp32s31/hal", &["tools/test/journal", tool]),
         member("portable/time", &["tools/analysis/elf"]),
         member("tools/test/journal", &["tools/analysis/elf"]),
         member("examples/example", &["hil/scenarios/aes"]),
@@ -3755,7 +3783,7 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
         forbidden_edges(&members, product_reaches_a_tool),
         BTreeSet::from(
             [
-                ("chips/esp32s31/hal", tool),
+                ("soc/espressif/esp32s31/hal", tool),
                 ("portable/time", "tools/analysis/elf"),
                 ("tools/test/journal", "tools/analysis/elf"),
                 ("examples/example", "hil/scenarios/aes"),
@@ -3769,7 +3797,7 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
 /// chip or is part of an image's sources. `portable/` libraries are outside:
 /// a tool may build on them.
 fn compiled_for_a_product(path: &str) -> bool {
-    ["chips/", "protocols/", "hil/", "examples/"]
+    ["soc/", "protocols/", "hil/", "examples/"]
         .iter()
         .any(|root| path.starts_with(root))
         || path == "oer"
@@ -3809,7 +3837,7 @@ fn recipes_compiling_a_product(members: &[Member]) -> BTreeSet<Edge> {
 }
 
 /// A crate's code and its build recipe are two things: no recipe compiles
-/// the code of a crate of `chips/`, `protocols/`, `oer/`, `hil/` or
+/// the code of a crate of `soc/`, `protocols/`, `oer/`, `hil/` or
 /// `examples/` for the host (CLAUDE.md, "Where code goes").
 #[test]
 fn no_build_recipe_compiles_a_product_crate() {
@@ -3829,23 +3857,31 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
     let members = [
         // A recipe on a tool alone, whose closure is tools and portable/.
         member(
-            "chips/esp32s31/platform/layout",
-            &["chips/family/platform/layout"],
+            "soc/espressif/esp32s31/platform/layout",
+            &["soc/espressif/family/platform/layout"],
             &["tools/chip/render"],
         ),
         member("tools/chip/render", &["tools/chip/facts"], &[]),
         member("tools/chip/facts", &["portable/riscv-isa"], &[]),
         member("portable/riscv-isa", &[], &[]),
         // A tool that reaches a product's code: every recipe on it does.
-        member("tools/link/script", &["chips/family/platform/layout"], &[]),
-        member("chips/family/platform/layout", &["portable/memory"], &[]),
+        member(
+            "tools/link/script",
+            &["soc/espressif/family/platform/layout"],
+            &[],
+        ),
+        member(
+            "soc/espressif/family/platform/layout",
+            &["portable/memory"],
+            &[],
+        ),
         member("portable/memory", &[], &[]),
         member("hil/probes/rx-ring", &[], &["tools/link/script"]),
         // A recipe on a product crate directly, and on the entry.
         member(
-            "chips/esp32s31/hal",
+            "soc/espressif/esp32s31/hal",
             &[],
-            &["chips/esp32s31/platform/layout"],
+            &["soc/espressif/esp32s31/platform/layout"],
         ),
         member("examples/blink", &[], &["oer"]),
         member("oer", &["portable/memory"], &[]),
@@ -3856,9 +3892,15 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
         recipes_compiling_a_product(&members),
         BTreeSet::from(
             [
-                ("hil/probes/rx-ring", "chips/family/platform/layout"),
-                ("chips/esp32s31/hal", "chips/esp32s31/platform/layout"),
-                ("chips/esp32s31/hal", "chips/family/platform/layout"),
+                ("hil/probes/rx-ring", "soc/espressif/family/platform/layout"),
+                (
+                    "soc/espressif/esp32s31/hal",
+                    "soc/espressif/esp32s31/platform/layout"
+                ),
+                (
+                    "soc/espressif/esp32s31/hal",
+                    "soc/espressif/family/platform/layout"
+                ),
                 ("examples/blink", "oer"),
                 ("tools/image/build", "hil/probes/rx-ring"),
             ]
@@ -3927,7 +3969,10 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
         ("oer-tools-os-durable", "tools/os/durable"),
         ("oer-tools-test-journal", "tools/test/journal"),
         ("oer-tools-test-layers", "tools/test/layers"),
-        ("oer-chips-esp32s31-hal", "chips/esp32s31/hal"),
+        (
+            "oer-soc-espressif-esp32s31-hal",
+            "soc/espressif/esp32s31/hal",
+        ),
         ("oer-tools-chip-facts", "tools/chip/facts"),
         ("oer-tools-pins-artifacts", "tools/pins/artifacts"),
         ("oer-tools-vendor-run", "tools/vendor/run"),
@@ -3961,7 +4006,7 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
     for table in ["dependencies", "build-dependencies", "dev-dependencies"] {
         assert!(of("tools/analysis/riscv-execute", manifest(table, &own)).is_empty());
         for refused in [
-            "oer-chips-esp32s31-hal",
+            "oer-soc-espressif-esp32s31-hal",
             "oer-tools-chip-facts",
             "oer-tools-pins-artifacts",
             "oer-tools-vendor-run",
@@ -3989,7 +4034,7 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
     assert!(
         of(
             "tools/vendor/run",
-            manifest("dependencies", &["oer-chips-esp32s31-hal"])
+            manifest("dependencies", &["oer-soc-espressif-esp32s31-hal"])
         )
         .is_empty()
     );
@@ -4028,8 +4073,8 @@ fn the_edge_rules_see_optional_target_and_aliased_dependencies_and_judge_by_path
     };
     let members = [
         member(
-            "chips/family/drivers/receive-list",
-            "oer-chips-family-drivers-receive-list",
+            "soc/espressif/family/drivers/receive-list",
+            "oer-soc-espressif-family-drivers-receive-list",
             Built::Library,
             &[],
         ),
@@ -4037,7 +4082,7 @@ fn the_edge_rules_see_optional_target_and_aliased_dependencies_and_judge_by_path
             dependencies: manifest(
                 r#"
 [dependencies]
-hal = { package = "oer-chips-esp32s31-hal", version = "1", optional = true }
+hal = { package = "oer-soc-espressif-esp32s31-hal", version = "1", optional = true }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 app = { package = "oer-hil-probes-esp32s31-peer-overdue", version = "1" }
 [dev-dependencies]
@@ -4045,15 +4090,15 @@ tool = { package = "oer-tool-pins", version = "1" }
 "#,
             ),
             ..member(
-                "chips/family/platform/executor",
-                "oer-chips-family-platform-executor",
+                "soc/espressif/family/platform/executor",
+                "oer-soc-espressif-family-platform-executor",
                 Built::Library,
                 &[],
             )
         },
         member(
-            "chips/esp32s31/hal",
-            "oer-chips-esp32s31-hal",
+            "soc/espressif/esp32s31/hal",
+            "oer-soc-espressif-esp32s31-hal",
             Built::Library,
             &[],
         ),
@@ -4080,7 +4125,10 @@ tool = { package = "oer-tool-pins", version = "1" }
             "portable/time",
             "oer-portable-time",
             Built::Library,
-            &["oer-protocols-ieee80211-wire", "oer-chips-esp32s31-hal"],
+            &[
+                "oer-protocols-ieee80211-wire",
+                "oer-soc-espressif-esp32s31-hal",
+            ],
         ),
         member(
             "protocols/ieee80211/wire",
@@ -4094,7 +4142,7 @@ tool = { package = "oer-tool-pins", version = "1" }
         forbidden_edges(&members, image_or_program),
         BTreeSet::from([
             edge(
-                "chips/family/platform/executor",
+                "soc/espressif/family/platform/executor",
                 "hil/probes/esp32s31-peer-overdue"
             ),
             edge("tools/image/checks", "tools/pins"),
@@ -4102,13 +4150,16 @@ tool = { package = "oer-tool-pins", version = "1" }
     );
     assert_eq!(
         forbidden_edges(&members, family_reaches_a_chip),
-        BTreeSet::from([edge("chips/family/platform/executor", "chips/esp32s31/hal")])
+        BTreeSet::from([edge(
+            "soc/espressif/family/platform/executor",
+            "soc/espressif/esp32s31/hal"
+        )])
     );
     assert_eq!(
         forbidden_edges(&members, portable_reaches_a_protocol_or_a_chip),
         BTreeSet::from([
             edge("portable/time", "protocols/ieee80211/wire"),
-            edge("portable/time", "chips/esp32s31/hal"),
+            edge("portable/time", "soc/espressif/esp32s31/hal"),
         ])
     );
 }
@@ -4118,13 +4169,13 @@ fn the_family_rule_sees_build_dependencies_and_ignores_dev_dependencies() {
     let manifest: toml::Value = toml::from_str(
         r#"
 [dependencies]
-port = { package = "oer-chips-family-platform-port", version = "1" }
+port = { package = "oer-soc-espressif-family-platform-port", version = "1" }
 [build-dependencies]
 facts = { package = "oer-tools-chip-facts", version = "1" }
 [target.'cfg(unix)'.build-dependencies]
-layout = { package = "oer-chips-esp32s31-platform-layout", version = "1", optional = true }
+layout = { package = "oer-soc-espressif-esp32s31-platform-layout", version = "1", optional = true }
 [dev-dependencies]
-hal = { package = "oer-chips-esp32s31-hal", version = "1" }
+hal = { package = "oer-soc-espressif-esp32s31-hal", version = "1" }
 "#,
     )
     .expect("manifest");
@@ -4134,15 +4185,15 @@ hal = { package = "oer-chips-esp32s31-hal", version = "1" }
             dependencies: normal_dependencies(&manifest, &workspace),
             build_dependencies: scoped_dependencies(&manifest, &workspace, "build-dependencies"),
             ..member(
-                "chips/family/platform/runtime",
-                "oer-chips-family-platform-runtime",
+                "soc/espressif/family/platform/runtime",
+                "oer-soc-espressif-family-platform-runtime",
                 Built::Library,
                 &[],
             )
         },
         member(
-            "chips/family/platform/port",
-            "oer-chips-family-platform-port",
+            "soc/espressif/family/platform/port",
+            "oer-soc-espressif-family-platform-port",
             Built::Library,
             &[],
         ),
@@ -4153,14 +4204,14 @@ hal = { package = "oer-chips-esp32s31-hal", version = "1" }
             &[],
         ),
         member(
-            "chips/esp32s31/platform/layout",
-            "oer-chips-esp32s31-platform-layout",
+            "soc/espressif/esp32s31/platform/layout",
+            "oer-soc-espressif-esp32s31-platform-layout",
             Built::Library,
             &[],
         ),
         member(
-            "chips/esp32s31/hal",
-            "oer-chips-esp32s31-hal",
+            "soc/espressif/esp32s31/hal",
+            "oer-soc-espressif-esp32s31-hal",
             Built::Library,
             &[],
         ),
@@ -4169,8 +4220,8 @@ hal = { package = "oer-chips-esp32s31-hal", version = "1" }
     assert_eq!(
         forbidden_edges(&with_build_edges(members), family_reaches_a_chip),
         BTreeSet::from([(
-            "chips/family/platform/runtime".to_owned(),
-            "chips/esp32s31/platform/layout".to_owned()
+            "soc/espressif/family/platform/runtime".to_owned(),
+            "soc/espressif/esp32s31/platform/layout".to_owned()
         )])
     );
 }
@@ -4200,7 +4251,7 @@ fn outside_its_role(from: &Member, to: &Member) -> bool {
 
 /// Direct normal edges against [`role_allows`], with what removes each.
 const OUTSIDE_THE_ROLES: &[Deviation] = &[(
-    "chips/esp32s31/hal",
+    "soc/espressif/esp32s31/hal",
     "protocols/radio/coex",
     "the port in the radio's task; receive: radio/coex merges into the HAL",
 )];
@@ -4455,7 +4506,7 @@ fn only_the_hal_takes_test_support() {
     assert!(!role_allows(
         Role::TestSupport,
         Role::Hal,
-        "chips/esp32s31/hal"
+        "soc/espressif/esp32s31/hal"
     ));
 }
 
@@ -4463,7 +4514,7 @@ fn only_the_hal_takes_test_support() {
 fn a_test_support_edge_or_feature_outside_tests_is_refused() {
     let workspace = toml::Value::Table(toml::Table::new());
     let role_of = |name: &str| (name == "support").then_some(Role::TestSupport);
-    let hal = "chips/esp32s31/hal";
+    let hal = "soc/espressif/esp32s31/hal";
     let breaches = |path: &str, source: &str| {
         let manifest: toml::Value = toml::from_str(source).expect("manifest");
         test_support_breaches(path, &manifest, &workspace, role_of)
@@ -4479,8 +4530,8 @@ below = { path = "b", features = ["test-support"] }
 "#;
     assert!(breaches(hal, kept).is_empty());
     assert_eq!(
-        breaches("chips/esp32s31/radio/phy", kept),
-        ["chips/esp32s31/radio/phy: only the HAL takes support"]
+        breaches("soc/espressif/esp32s31/radio/phy", kept),
+        ["soc/espressif/esp32s31/radio/phy: only the HAL takes support"]
     );
     // A host tool takes test support as a normal dependency, with a
     // dependency's test-support; a package that is not one may not.
@@ -4491,12 +4542,12 @@ below = { path = "b", features = ["test-support"] }
 "#;
     assert!(breaches("tools/vendor/run", tool).is_empty());
     assert_eq!(
-        breaches("chips/esp32s31/radio/phy", tool),
+        breaches("soc/espressif/esp32s31/radio/phy", tool),
         [
-            "chips/esp32s31/radio/phy: only the HAL takes support",
-            "chips/esp32s31/radio/phy: support is not optional",
-            "chips/esp32s31/radio/phy: test-support does not name dep:support",
-            "chips/esp32s31/radio/phy: below is taken with test-support",
+            "soc/espressif/esp32s31/radio/phy: only the HAL takes support",
+            "soc/espressif/esp32s31/radio/phy: support is not optional",
+            "soc/espressif/esp32s31/radio/phy: test-support does not name dep:support",
+            "soc/espressif/esp32s31/radio/phy: below is taken with test-support",
         ]
     );
     assert_eq!(
@@ -4510,8 +4561,8 @@ support = { path = "s" }
 "#
         ),
         [
-            "chips/esp32s31/hal: support is not optional",
-            "chips/esp32s31/hal: test-support does not name dep:support"
+            "soc/espressif/esp32s31/hal: support is not optional",
+            "soc/espressif/esp32s31/hal: test-support does not name dep:support"
         ]
     );
     assert_eq!(
@@ -4525,7 +4576,7 @@ journal = ["support?/record"]
 support = { path = "s", optional = true }
 "#
         ),
-        ["chips/esp32s31/hal: feature journal names support"]
+        ["soc/espressif/esp32s31/hal: feature journal names support"]
     );
     assert_eq!(
         breaches(
@@ -4535,7 +4586,7 @@ support = { path = "s", optional = true }
 below = { path = "b", features = ["test-support"] }
 "#
         ),
-        ["chips/esp32s31/hal: below is taken with test-support"]
+        ["soc/espressif/esp32s31/hal: below is taken with test-support"]
     );
     assert_eq!(
         breaches(
@@ -4550,8 +4601,8 @@ below = { path = "b" }
 "#
         ),
         [
-            "chips/esp32s31/hal: default contains test-support",
-            "chips/esp32s31/hal: feature host enables below/test-support"
+            "soc/espressif/esp32s31/hal: default contains test-support",
+            "soc/espressif/esp32s31/hal: feature host enables below/test-support"
         ]
     );
     let inherited = toml::Value::Table(
@@ -4562,7 +4613,7 @@ below = { path = "b" }
         toml::from_str("[build-dependencies]\nbelow = { workspace = true }").expect("manifest");
     assert_eq!(
         test_support_breaches(hal, &manifest, &inherited, role_of),
-        ["chips/esp32s31/hal: below is taken with test-support"]
+        ["soc/espressif/esp32s31/hal: below is taken with test-support"]
     );
     // A host tool and a test-support package take a dependency's
     // test-support; a product package with the same entry does not.
@@ -4583,7 +4634,7 @@ below = { path = "b", features = ["test-support"] }
     assert!(breaches("tools/test/journal", takes).is_empty());
     assert_eq!(
         breaches(hal, takes),
-        ["chips/esp32s31/hal: below is taken with test-support"]
+        ["soc/espressif/esp32s31/hal: below is taken with test-support"]
     );
     assert_eq!(
         breaches("portable/mmio", takes),
@@ -4615,13 +4666,13 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
     assert_role_cases(
         Role::Facts,
         &[
-            (Role::Facts, "chips/family/drivers/efuse", true),
+            (Role::Facts, "soc/espressif/family/drivers/efuse", true),
             (Role::SharedVocabulary, "protocols/radio/regulatory", true),
             (Role::Portable, "portable/memory", true),
-            (Role::Hal, "chips/esp32s31/hal", false),
+            (Role::Hal, "soc/espressif/esp32s31/hal", false),
             (
                 Role::HardwareDriver,
-                "chips/family/drivers/receive-list",
+                "soc/espressif/family/drivers/receive-list",
                 false,
             ),
             (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
@@ -4631,22 +4682,30 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
         Role::Pac,
         &[
             (Role::HardwareAccess, "portable/mmio", true),
-            (Role::Facts, "chips/esp32s31/knowledge", true),
+            (Role::Facts, "soc/espressif/esp32s31/knowledge", true),
             (
                 Role::HardwareDriver,
-                "chips/family/drivers/receive-list",
+                "soc/espressif/family/drivers/receive-list",
                 false,
             ),
-            (Role::Hal, "chips/esp32s31/hal", false),
+            (Role::Hal, "soc/espressif/esp32s31/hal", false),
         ],
     );
     assert_role_cases(
         Role::PlatformContract,
         &[
             (Role::HardwareAccess, "portable/riscv", true),
-            (Role::PlatformContract, "chips/family/platform/layout", true),
-            (Role::Platform, "chips/family/platform/runtime", false),
-            (Role::Hal, "chips/esp32s31/hal", false),
+            (
+                Role::PlatformContract,
+                "soc/espressif/family/platform/layout",
+                true,
+            ),
+            (
+                Role::Platform,
+                "soc/espressif/family/platform/runtime",
+                false,
+            ),
+            (Role::Hal, "soc/espressif/esp32s31/hal", false),
         ],
     );
 }
@@ -4656,16 +4715,28 @@ fn the_hal_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
     assert_role_cases(
         Role::Hal,
         &[
-            (Role::Pac, "chips/esp32s31/pac", true),
-            (Role::PlatformContract, "chips/family/platform/port", true),
-            (Role::HardwareDriver, "chips/family/boot", true),
-            (Role::HardwareDriver, "chips/esp32s31/radio/phy", false),
+            (Role::Pac, "soc/espressif/esp32s31/pac", true),
             (
-                Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/port",
+                Role::PlatformContract,
+                "soc/espressif/family/platform/port",
+                true,
+            ),
+            (Role::HardwareDriver, "soc/espressif/family/boot", true),
+            (
+                Role::HardwareDriver,
+                "soc/espressif/esp32s31/radio/phy",
                 false,
             ),
-            (Role::Platform, "chips/family/platform/runtime", false),
+            (
+                Role::ChipAdapter,
+                "soc/espressif/esp32s31/radio/ieee80211/port",
+                false,
+            ),
+            (
+                Role::Platform,
+                "soc/espressif/family/platform/runtime",
+                false,
+            ),
             (Role::SharedVocabulary, "protocols/radio/coex", false),
             (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
         ],
@@ -4675,15 +4746,15 @@ fn the_hal_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
 #[test]
 fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
     let below = [
-        (Role::Hal, "chips/esp32s31/hal", true),
+        (Role::Hal, "soc/espressif/esp32s31/hal", true),
         (
             Role::HardwareDriver,
-            "chips/family/drivers/receive-list",
+            "soc/espressif/family/drivers/receive-list",
             true,
         ),
         (
             Role::PlatformContract,
-            "chips/family/platform/interrupt-table",
+            "soc/espressif/family/platform/interrupt-table",
             true,
         ),
         (
@@ -4697,13 +4768,21 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
         (PROTOCOL_RUNTIME, "protocols/ieee80211/runtime", false),
         (
             Role::CoreSidePolicy,
-            "chips/family/radio/ieee80211/policy",
+            "soc/espressif/family/radio/ieee80211/policy",
             false,
         ),
-        (Role::Pac, "chips/esp32s31/pac", false),
+        (Role::Pac, "soc/espressif/esp32s31/pac", false),
         (Role::HardwareAccess, "portable/mmio", false),
-        (Role::Platform, "chips/family/platform/runtime", false),
-        (Role::Composition, "chips/esp32s31/platform/runtime", false),
+        (
+            Role::Platform,
+            "soc/espressif/family/platform/runtime",
+            false,
+        ),
+        (
+            Role::Composition,
+            "soc/espressif/esp32s31/platform/runtime",
+            false,
+        ),
         (Role::HilAgent, "protocols/hil/agent", false),
     ];
     for from in [Role::HardwareDriver, Role::ChipAdapter] {
@@ -4714,7 +4793,7 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
     assert!(role_allows(
         Role::ChipAdapter,
         Role::ChipAdapter,
-        "chips/esp32s31/radio/ieee80211/port"
+        "soc/espressif/esp32s31/radio/ieee80211/port"
     ));
 }
 
@@ -4725,19 +4804,27 @@ fn core_side_policy_stays_with_the_cores_and_the_platform_reaches_no_chip_hal() 
         &[
             (PROTOCOL_CORE, "protocols/ieee80211/core/upper-mac", true),
             (PROTOCOL_RUNTIME, "protocols/ieee80211/runtime", false),
-            (Role::Hal, "chips/esp32s31/hal", false),
+            (Role::Hal, "soc/espressif/esp32s31/hal", false),
         ],
     );
     assert_role_cases(
         Role::Platform,
         &[
-            (Role::PlatformContract, "chips/family/platform/port", true),
-            (Role::HardwareDriver, "chips/family/boot", true),
-            (Role::HardwareDriver, "chips/esp32s31/radio/phy", false),
-            (Role::Hal, "chips/esp32s31/hal", false),
+            (
+                Role::PlatformContract,
+                "soc/espressif/family/platform/port",
+                true,
+            ),
+            (Role::HardwareDriver, "soc/espressif/family/boot", true),
+            (
+                Role::HardwareDriver,
+                "soc/espressif/esp32s31/radio/phy",
+                false,
+            ),
+            (Role::Hal, "soc/espressif/esp32s31/hal", false),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/port",
+                "soc/espressif/esp32s31/radio/ieee80211/port",
                 false,
             ),
             (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
@@ -4754,11 +4841,15 @@ fn only_a_composition_assembles_runtimes_and_backends() {
             (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", true),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/port",
+                "soc/espressif/esp32s31/radio/ieee80211/port",
                 true,
             ),
-            (Role::Platform, "chips/family/platform/executor", true),
-            (Role::Pac, "chips/esp32s31/pac", false),
+            (
+                Role::Platform,
+                "soc/espressif/family/platform/executor",
+                true,
+            ),
+            (Role::Pac, "soc/espressif/esp32s31/pac", false),
             (Role::HilAgent, "protocols/hil/agent", false),
             (Role::HilImage, "hil/images/aes", false),
             (Role::Image, "hil/probes/esp32s31-peer-overdue", false),
@@ -4813,13 +4904,17 @@ fn an_observation_contract_names_values_and_no_owner() {
             (PROTOCOL_WIRE, "protocols/ieee80211/wire", true),
             (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", false),
             (PROTOCOL_RUNTIME, "protocols/ieee80211/runtime", false),
-            (Role::Hal, "chips/esp32s31/hal", false),
+            (Role::Hal, "soc/espressif/esp32s31/hal", false),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/port",
+                "soc/espressif/esp32s31/radio/ieee80211/port",
                 false,
             ),
-            (Role::Platform, "chips/family/platform/runtime", false),
+            (
+                Role::Platform,
+                "soc/espressif/family/platform/runtime",
+                false,
+            ),
         ],
     );
 }
@@ -4832,7 +4927,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
             (Role::Portable, "portable/memory", true),
             (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
             (Role::EmbassyAdapter, "portable/embassy/net", false),
-            (Role::Hal, "chips/esp32s31/hal", false),
+            (Role::Hal, "soc/espressif/esp32s31/hal", false),
         ],
     );
     assert_role_cases(
@@ -4843,7 +4938,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
             (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/port",
+                "soc/espressif/esp32s31/radio/ieee80211/port",
                 false,
             ),
             (Role::HardwareAccess, "portable/mmio", false),
@@ -4854,12 +4949,20 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
         &[
             (Role::Sdk, "oer", true),
             (Role::HilAgent, "protocols/hil/agent", true),
-            (Role::Composition, "chips/esp32s31/platform/runtime", true),
-            (Role::Platform, "chips/family/platform/runtime", true),
+            (
+                Role::Composition,
+                "soc/espressif/esp32s31/platform/runtime",
+                true,
+            ),
+            (
+                Role::Platform,
+                "soc/espressif/family/platform/runtime",
+                true,
+            ),
             (Role::HardwareAccess, "portable/riscv", true),
             (Role::HardwareAccess, "portable/mmio", false),
             (Role::HilBinding, "hil/services/example", false),
-            (Role::Hal, "chips/esp32s31/hal", false),
+            (Role::Hal, "soc/espressif/esp32s31/hal", false),
         ],
     );
     assert_role_cases(
@@ -4871,10 +4974,10 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
             (Role::Portable, "portable/time", true),
             (Role::Portable, "portable/clock", false),
             (Role::EmbassyAdapter, "portable/embassy/time", false),
-            (Role::Hal, "chips/esp32s31/hal", false),
+            (Role::Hal, "soc/espressif/esp32s31/hal", false),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/port",
+                "soc/espressif/esp32s31/radio/ieee80211/port",
                 false,
             ),
         ],
@@ -4886,19 +4989,31 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
             (Role::HilBinding, "protocols/ieee80211/hil", true),
             (Role::HilSdkAgent, "hil/agent", true),
             (Role::EmbassyAdapter, "portable/embassy/net", true),
-            (Role::Composition, "chips/esp32s31/platform/runtime", false),
-            (Role::Platform, "chips/family/platform/executor", false),
+            (
+                Role::Composition,
+                "soc/espressif/esp32s31/platform/runtime",
+                false,
+            ),
+            (
+                Role::Platform,
+                "soc/espressif/family/platform/executor",
+                false,
+            ),
             (
                 Role::ObservationContract,
                 "protocols/radio/instrumentation",
                 false,
             ),
-            (Role::Hal, "chips/esp32s31/hal", false),
-            (Role::Pac, "chips/esp32s31/pac", false),
-            (Role::HardwareDriver, "chips/esp32s31/radio/phy", false),
+            (Role::Hal, "soc/espressif/esp32s31/hal", false),
+            (Role::Pac, "soc/espressif/esp32s31/pac", false),
+            (
+                Role::HardwareDriver,
+                "soc/espressif/esp32s31/radio/phy",
+                false,
+            ),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/port",
+                "soc/espressif/esp32s31/radio/ieee80211/port",
                 false,
             ),
             (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", false),
@@ -4970,18 +5085,18 @@ fn an_image_beside_the_application_entry_is_judged_and_one_without_it_is_not() {
             "hil/images/aes",
             "image",
             Built::Executable,
-            &["oer", "oer-chips-esp32s31-platform-runtime"],
+            &["oer", "oer-soc-espressif-esp32s31-platform-runtime"],
         ),
         member(
             "hil/probes/esp32s31-boot-smoke",
             "hand-built",
             Built::Executable,
-            &["oer-chips-esp32s31-platform-runtime"],
+            &["oer-soc-espressif-esp32s31-platform-runtime"],
         ),
         member("oer", "oer", Built::Library, &[]),
         member(
-            "chips/esp32s31/platform/runtime",
-            "oer-chips-esp32s31-platform-runtime",
+            "soc/espressif/esp32s31/platform/runtime",
+            "oer-soc-espressif-esp32s31-platform-runtime",
             Built::Library,
             &[],
         ),
@@ -4990,7 +5105,7 @@ fn an_image_beside_the_application_entry_is_judged_and_one_without_it_is_not() {
         outside_the_entry(&members),
         BTreeSet::from([(
             "hil/images/aes".to_owned(),
-            "chips/esp32s31/platform/runtime".to_owned(),
+            "soc/espressif/esp32s31/platform/runtime".to_owned(),
         )])
     );
 }
@@ -5027,18 +5142,18 @@ fn a_hil_image_without_the_entry_is_named_and_another_image_is_not() {
             "hil/images/aes",
             "hand-built",
             Built::Executable,
-            &["oer-chips-esp32s31-platform-runtime"],
+            &["oer-soc-espressif-esp32s31-platform-runtime"],
         ),
         member(
             "hil/probes/esp32s31-peer-overdue",
             "radio-root",
             Built::Executable,
-            &["oer-chips-esp32s31-platform-runtime"],
+            &["oer-soc-espressif-esp32s31-platform-runtime"],
         ),
         member("oer", "oer", Built::Library, &[]),
         member(
-            "chips/esp32s31/platform/runtime",
-            "oer-chips-esp32s31-platform-runtime",
+            "soc/espressif/esp32s31/platform/runtime",
+            "oer-soc-espressif-esp32s31-platform-runtime",
             Built::Library,
             &[],
         ),
@@ -5061,29 +5176,29 @@ fn the_role_rule_judges_listed_packages_by_their_optional_target_and_aliased_edg
             dependencies: manifest(
                 r#"
 [dependencies]
-pac = { package = "oer-chips-esp32s31-pac", version = "1" }
+pac = { package = "oer-soc-espressif-esp32s31-pac", version = "1" }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-phy = { package = "oer-chips-esp32s31-radio-phy", version = "1", optional = true }
+phy = { package = "oer-soc-espressif-esp32s31-radio-phy", version = "1", optional = true }
 [dev-dependencies]
-adapter = { package = "oer-chips-esp32s31-radio-ieee80211-port", version = "1" }
+adapter = { package = "oer-soc-espressif-esp32s31-radio-ieee80211-port", version = "1" }
 "#,
             ),
             ..member(
-                "chips/esp32s31/hal",
-                "oer-chips-esp32s31-hal",
+                "soc/espressif/esp32s31/hal",
+                "oer-soc-espressif-esp32s31-hal",
                 Built::Library,
                 &[],
             )
         },
         member(
-            "chips/esp32s31/pac",
-            "oer-chips-esp32s31-pac",
+            "soc/espressif/esp32s31/pac",
+            "oer-soc-espressif-esp32s31-pac",
             Built::Library,
             &[],
         ),
         member(
-            "chips/esp32s31/radio/phy",
-            "oer-chips-esp32s31-radio-phy",
+            "soc/espressif/esp32s31/radio/phy",
+            "oer-soc-espressif-esp32s31-radio-phy",
             Built::Library,
             &[],
         ),
@@ -5097,12 +5212,12 @@ adapter = { package = "oer-chips-esp32s31-radio-ieee80211-port", version = "1" }
             "hil/images/aes",
             "oer-firmware-hil-esp32s31",
             Built::Executable,
-            &["oer-chips-esp32s31-hal"],
+            &["oer-soc-espressif-esp32s31-hal"],
         ),
         // A package without a listed role is the completeness rule's failure,
         // not an allowed edge.
         member(
-            "chips/esp32s31/unlisted",
+            "soc/espressif/esp32s31/unlisted",
             "oer-esp32s31-unlisted",
             Built::Library,
             &["oer-protocols-ieee80211-runtime"],
@@ -5112,8 +5227,11 @@ adapter = { package = "oer-chips-esp32s31-radio-ieee80211-port", version = "1" }
     assert_eq!(
         forbidden_edges(&members, outside_its_role),
         BTreeSet::from([
-            edge("chips/esp32s31/hal", "chips/esp32s31/radio/phy"),
-            edge("hil/images/aes", "chips/esp32s31/hal"),
+            edge(
+                "soc/espressif/esp32s31/hal",
+                "soc/espressif/esp32s31/radio/phy"
+            ),
+            edge("hil/images/aes", "soc/espressif/esp32s31/hal"),
         ])
     );
 }
@@ -5275,16 +5393,16 @@ fn hal_sequence_marker(word: &str) -> bool {
 /// marker counts. The list only shrinks: a lower count lowers its entry, and
 /// a file without markers leaves it. No new file belongs here.
 const HAL_SEQUENCES: &[(&str, usize)] = &[
-    ("chips/esp32s31/hal/src/system/boot.rs", 4),
-    ("chips/esp32s31/hal/src/radio/ieee80211/init.rs", 5),
+    ("soc/espressif/esp32s31/hal/src/system/boot.rs", 4),
+    ("soc/espressif/esp32s31/hal/src/radio/ieee80211/init.rs", 5),
     (
-        "chips/esp32s31/hal/src/radio/ieee80211/init/cold/handshake.rs",
+        "soc/espressif/esp32s31/hal/src/radio/ieee80211/init/cold/handshake.rs",
         8,
     ),
 ];
 
 /// The change that moves the driver code out of each HAL module, by path
-/// prefix below `chips/esp32s31/hal/src/`.
+/// prefix below `soc/espressif/esp32s31/hal/src/`.
 const HAL_SEQUENCE_REMOVAL: &[(&str, &str)] = &[
     (
         "system/boot",
@@ -5305,22 +5423,22 @@ const HAL_SEQUENCE_REMOVAL: &[(&str, &str)] = &[
 /// fails like a sequence; a new file never joins without that review.
 const HAL_MARKERS_IN_ATOMS: &[(&str, usize, &str)] = &[
     (
-        "chips/esp32s31/hal/src/system/cores.rs",
+        "soc/espressif/esp32s31/hal/src/system/cores.rs",
         4,
         "a terminal halt after the fatal path requested reset",
     ),
     (
-        "chips/esp32s31/hal/src/radio/phy/registers.rs",
+        "soc/espressif/esp32s31/hal/src/radio/phy/registers.rs",
         1,
         "the SDM deadline counter register, sampled",
     ),
     (
-        "chips/esp32s31/hal/src/radio/phy/sequence.rs",
+        "soc/espressif/esp32s31/hal/src/radio/phy/sequence.rs",
         1,
         "the SDM deadline counter register, sampled",
     ),
     (
-        "chips/esp32s31/hal/src/radio/ieee80211/client.rs",
+        "soc/espressif/esp32s31/hal/src/radio/ieee80211/client.rs",
         2,
         "the scope of Wi-Fi's level: it awaits its caller's body and waits for nothing itself",
     ),
@@ -5519,7 +5637,7 @@ fn features_reaching(
 /// ([`reaches_the_image`]).
 #[test]
 fn the_hals_host_constructors_are_reached_only_by_tests() {
-    const HAL: &str = "oer-chips-esp32s31-hal";
+    const HAL: &str = "oer-soc-espressif-esp32s31-hal";
     const FEATURE: &str = "test-support";
     let root = root();
     let image = ImageTarget::of(&root);
@@ -5631,12 +5749,12 @@ struct ImageTarget {
 }
 
 impl ImageTarget {
-    /// SOURCE: `chips/esp32s31/facts/chip.toml` (`rust-target`)
+    /// SOURCE: `soc/espressif/esp32s31/facts/chip.toml` (`rust-target`)
     /// and `rustc --print cfg --target riscv32imafc-unknown-none-elf` of the
     /// pinned toolchain (the image's `cfg`, `debug_assertions` left out: a
     /// release image has none).
     fn of(root: &Path) -> Self {
-        let chip = read_toml(&root.join("chips/esp32s31/facts/chip.toml"));
+        let chip = read_toml(&root.join("soc/espressif/esp32s31/facts/chip.toml"));
         let name = chip["rust-target"]
             .as_str()
             .expect("the chip names its Rust target")
@@ -5835,7 +5953,7 @@ fn count_differences(found: &BTreeMap<String, usize>, known: &[(&str, usize)]) -
 #[test]
 fn hal_production_code_gains_no_waits_or_sequences() {
     let root = root();
-    let package = "chips/esp32s31/hal";
+    let package = "soc/espressif/esp32s31/hal";
     let manifest = packages(&root)
         .remove(package)
         .expect("the HAL is a workspace member");
@@ -5866,7 +5984,7 @@ fn hal_production_code_gains_no_waits_or_sequences() {
         .map(|(file, _)| *file)
         .filter(|file| {
             !HAL_SEQUENCE_REMOVAL.iter().any(|(prefix, _)| {
-                file.strip_prefix("chips/esp32s31/hal/src/")
+                file.strip_prefix("soc/espressif/esp32s31/hal/src/")
                     .is_some_and(|below| below.starts_with(prefix))
             })
         })
@@ -5888,7 +6006,7 @@ const PHY_DRIVER: &str = "the PHY under one owner: to the PHY driver, with the P
 
 /// HAL production code that decides (state machines, error policy,
 /// quarantine) beside its owners and atoms, by path below
-/// `chips/esp32s31/hal/src/`: a file, or a directory (`…/`) whose production
+/// `soc/espressif/esp32s31/hal/src/`: a file, or a directory (`…/`) whose production
 /// files count together, each with its lines and the change that removes
 /// it. The list only shrinks; under [`HAL_DECISION_FILE_ROOTS`] every
 /// production file has an entry of its own, so no new file joins there.
@@ -5966,7 +6084,7 @@ fn decision_lines(
 #[test]
 fn hal_code_that_decides_is_listed_and_only_shrinks() {
     let root = root();
-    let package = "chips/esp32s31/hal";
+    let package = "soc/espressif/esp32s31/hal";
     let manifest = packages(&root)
         .remove(package)
         .expect("the HAL is a workspace member");
@@ -5977,7 +6095,7 @@ fn hal_code_that_decides_is_listed_and_only_shrinks() {
     let found = decision_lines(
         &Host,
         &root,
-        "chips/esp32s31/hal/src/",
+        "soc/espressif/esp32s31/hal/src/",
         &files,
         HAL_DECISIONS,
         HAL_DECISION_FILE_ROOTS,
@@ -6027,13 +6145,13 @@ fn the_decision_list_takes_directories_whole_and_refuses_a_new_file_under_a_file
 
 /// Whether a package's production sources are library code an image may
 /// reach, for the `dyn` scan: every package under `portable/`,
-/// `protocols/`, `chips/`, `hil/images`, `hil/services` and `hil/agent`, and
+/// `protocols/`, `soc/`, `hil/images`, `hil/services` and `hil/agent`, and
 /// the entry `oer`.
 fn reaches_images(path: &str) -> bool {
     [
         "portable/",
         "protocols/",
-        "chips/",
+        "soc/",
         "hil/images/",
         "hil/services/",
     ]
@@ -6052,9 +6170,9 @@ fn trait_object(word: &str) -> bool {
 const TRAIT_OBJECTS: &[(&str, usize, &str)] = &[
     // Product code: each goes with a generic parameter or an enum.
     (
-        "chips/esp32s31/platform/runtime/src/sampler.rs",
+        "soc/espressif/esp32s31/platform/runtime/src/sampler.rs",
         1,
-        "chips/esp32s31/hal: `&mut dyn FnMut()` of the masked section, removed by the pump, the entry and the images",
+        "soc/espressif/esp32s31/hal: `&mut dyn FnMut()` of the masked section, removed by the pump, the entry and the images",
     ),
 ];
 
@@ -6063,7 +6181,7 @@ fn the_trait_object_scan_takes_library_packages_and_skips_tests_and_tools() {
     for library in [
         "portable/time",
         "protocols/network/core",
-        "chips/esp32s31/hal",
+        "soc/espressif/esp32s31/hal",
         "oer",
         "hil/agent",
         "hil/images/example",
@@ -6194,7 +6312,7 @@ fn bool_methods(name: &str, body: TokenStream, found: &mut BTreeSet<String>) {
     }
 }
 
-/// The methods of a trait in production code of `protocols/` and `chips/`
+/// The methods of a trait in production code of `protocols/` and `soc/`
 /// that answer a bare `bool`, each a predicate of one fact (which stays) or
 /// a decision with the package that removes it. The list only shrinks.
 /// A register or hardware port's sampled bit: a predicate of one fact.
@@ -6287,7 +6405,7 @@ fn contracts_answer_no_bare_yes_or_no() {
     let mut found = BTreeSet::new();
     for (path, manifest) in packages(&root)
         .into_iter()
-        .filter(|(path, _)| path.starts_with("protocols/") || path.starts_with("chips/"))
+        .filter(|(path, _)| path.starts_with("protocols/") || path.starts_with("soc/"))
     {
         for crate_root in crate_roots(&root.join(&path), &manifest) {
             for file in production_files(&root, &crate_root) {
@@ -6712,10 +6830,10 @@ fn path_owner(tokens: &[TokenTree], at: usize) -> Option<String> {
     (punct_at(tokens, at - 2, ':') && punct_at(tokens, at - 1, ':')).then_some(owner)
 }
 
-/// The packages of the scans of production code: `protocols/`, `chips/`,
+/// The packages of the scans of production code: `protocols/`, `soc/`,
 /// `portable/` and the entry, but testing packages and models.
 fn product_code(path: &str) -> bool {
-    (["protocols/", "chips/", "portable/"]
+    (["protocols/", "soc/", "portable/"]
         .iter()
         .any(|prefix| path.starts_with(prefix))
         || path == "oer")
@@ -6758,7 +6876,7 @@ fn enum_at(tokens: &[TokenTree], at: usize) -> Option<(String, Vec<String>)> {
 
 /// S1: the packages of the claims: the entry.
 fn claims_scope(path: &str) -> bool {
-    ["chips/esp32s31/app"].contains(&path)
+    ["soc/espressif/esp32s31/app"].contains(&path)
 }
 
 /// S1: a place claimed at run time: `try_take`, `try_init`, `try_uninit`
@@ -7079,60 +7197,72 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("protocols/network/core/src/owner.rs", BY_PUMP),
     ("portable/memory/src/waking_spsc", CORRECT),
     (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/receive",
+        "soc/espressif/esp32s31/hal/src/radio/ieee80211/dma/receive",
         BY_RECEIVE,
     ),
     (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/coex",
+        "soc/espressif/esp32s31/hal/src/radio/ieee80211/registers/coex",
         BY_RECEIVE,
     ),
     (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/interrupt",
+        "soc/espressif/esp32s31/hal/src/radio/ieee80211/registers/interrupt",
         BY_RECEIVE,
     ),
-    ("chips/esp32s31/hal/src/radio/coex", BY_RECEIVE),
-    ("chips/esp32s31/hal/src/radio/ieee80211/dma/", BY_TRANSMIT),
+    ("soc/espressif/esp32s31/hal/src/radio/coex", BY_RECEIVE),
     (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/",
+        "soc/espressif/esp32s31/hal/src/radio/ieee80211/dma/",
         BY_TRANSMIT,
     ),
-    ("chips/esp32s31/hal/src/radio/ieee80211/init", BY_RADIO_LIFE),
-    ("chips/esp32s31/hal/src/radio/domain", BY_PHY_OWNER),
-    ("chips/esp32s31/hal/src/radio/phy/", BY_PHY_OWNER),
     (
-        "chips/esp32s31/hal/src/system/platform/interrupt_controller",
+        "soc/espressif/esp32s31/hal/src/radio/ieee80211/registers/",
+        BY_TRANSMIT,
+    ),
+    (
+        "soc/espressif/esp32s31/hal/src/radio/ieee80211/init",
+        BY_RADIO_LIFE,
+    ),
+    ("soc/espressif/esp32s31/hal/src/radio/domain", BY_PHY_OWNER),
+    ("soc/espressif/esp32s31/hal/src/radio/phy/", BY_PHY_OWNER),
+    (
+        "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller",
         BY_PUMP,
     ),
-    ("chips/esp32s31/hal/src/system/cores", BY_PUMP),
-    ("chips/esp32s31/hal/src/system/boot", BY_UNOWNED_ROWS),
-    ("chips/esp32s31/hal", BY_UNOWNED_ROWS),
-    ("chips/esp32s31/radio/phy", BY_PHY_PROGRAMS),
-    ("chips/family/radio/phy", BY_PHY_PROGRAMS),
+    ("soc/espressif/esp32s31/hal/src/system/cores", BY_PUMP),
+    (
+        "soc/espressif/esp32s31/hal/src/system/boot",
+        BY_UNOWNED_ROWS,
+    ),
+    ("soc/espressif/esp32s31/hal", BY_UNOWNED_ROWS),
+    ("soc/espressif/esp32s31/radio/phy", BY_PHY_PROGRAMS),
+    ("soc/espressif/family/radio/phy", BY_PHY_PROGRAMS),
     ("protocols/radio/port", BY_PHY_OWNER),
-    ("chips/family/radio/coex", BY_RECEIVE),
+    ("soc/espressif/family/radio/coex", BY_RECEIVE),
     ("protocols/radio/coex", BY_RECEIVE),
-    ("chips/family/platform/interrupt-table", BY_PUMP),
-    ("chips/family/platform/executor", BY_PUMP),
-    ("chips/family/platform/runtime", BY_EXCEPTION_PATH),
-    ("chips/esp32s31/platform/runtime/src/sampler", BY_PUMP),
-    ("chips/esp32s31/platform/runtime", BY_EXCEPTION_PATH),
-    ("chips/family/platform/bootstrap", BY_UNOWNED_ROWS),
-    ("chips/esp32s31/platform/bootstrap", BY_UNOWNED_ROWS),
-    ("chips/family/platform/layout", BY_UNOWNED_ROWS),
-    ("chips/esp32s31/platform/layout", BY_UNOWNED_ROWS),
-    ("chips/family/boot", BY_UNOWNED_ROWS),
-    ("chips/family/drivers/", BY_UNOWNED_ROWS),
-    ("chips/esp32s31/drivers/aes", BY_UNOWNED_ROWS),
-    ("chips/esp32s31/drivers/cpu-clock", BY_UNOWNED_ROWS),
-    ("chips/esp32s31/drivers/psram", BY_UNOWNED_ROWS),
-    ("chips/esp32s31/drivers/brownout", BY_UNOWNED_ROWS),
-    ("chips/esp32s31/drivers/cache", BY_UNOWNED_ROWS),
-    ("chips/esp32s31/drivers/lp-clocks", BY_UNOWNED_ROWS),
-    ("chips/esp32s31/ip/", BY_UNOWNED_ROWS),
+    ("soc/espressif/family/platform/interrupt-table", BY_PUMP),
+    ("soc/espressif/family/platform/executor", BY_PUMP),
+    ("soc/espressif/family/platform/runtime", BY_EXCEPTION_PATH),
+    (
+        "soc/espressif/esp32s31/platform/runtime/src/sampler",
+        BY_PUMP,
+    ),
+    ("soc/espressif/esp32s31/platform/runtime", BY_EXCEPTION_PATH),
+    ("soc/espressif/family/platform/bootstrap", BY_UNOWNED_ROWS),
+    ("soc/espressif/esp32s31/platform/bootstrap", BY_UNOWNED_ROWS),
+    ("soc/espressif/family/platform/layout", BY_UNOWNED_ROWS),
+    ("soc/espressif/esp32s31/platform/layout", BY_UNOWNED_ROWS),
+    ("soc/espressif/family/boot", BY_UNOWNED_ROWS),
+    ("soc/espressif/family/drivers/", BY_UNOWNED_ROWS),
+    ("soc/espressif/esp32s31/drivers/aes", BY_UNOWNED_ROWS),
+    ("soc/espressif/esp32s31/drivers/cpu-clock", BY_UNOWNED_ROWS),
+    ("soc/espressif/esp32s31/drivers/psram", BY_UNOWNED_ROWS),
+    ("soc/espressif/esp32s31/drivers/brownout", BY_UNOWNED_ROWS),
+    ("soc/espressif/esp32s31/drivers/cache", BY_UNOWNED_ROWS),
+    ("soc/espressif/esp32s31/drivers/lp-clocks", BY_UNOWNED_ROWS),
+    ("soc/espressif/esp32s31/ip/", BY_UNOWNED_ROWS),
     ("hil/scenarios/aes", BY_UNOWNED_ROWS),
-    ("chips/esp32s31/knowledge", BY_UNOWNED_ROWS),
-    ("chips/esp32s31/app", BY_PUMP),
-    ("chips/family/app", BY_PUMP),
+    ("soc/espressif/esp32s31/knowledge", BY_UNOWNED_ROWS),
+    ("soc/espressif/esp32s31/app", BY_PUMP),
+    ("soc/espressif/family/app", BY_PUMP),
     ("oer/", BY_PUMP),
     ("protocols/network/runtime", BY_PUMP),
     ("protocols/network/testing", BY_PUMP),
@@ -7157,7 +7287,10 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("protocols/network/core/", BY_FINAL_CRATES),
     ("protocols/network/port/", BY_FINAL_CRATES),
     ("protocols/hil/", BY_FINAL_CRATES),
-    ("chips/family/radio/ieee80211/policy/", BY_FINAL_CRATES),
+    (
+        "soc/espressif/family/radio/ieee80211/policy/",
+        BY_FINAL_CRATES,
+    ),
     ("tools/chip/facts/", BY_FINAL_CRATES),
 ];
 
@@ -7199,15 +7332,15 @@ const NO_STEP: &str = "no step: name it in the plan";
 /// S1: places claimed at run time in the entry (`try_take`,
 /// `try_init`, `try_uninit`, an option's `take()` answered by a refusal), by
 /// file with their count. The list only shrinks.
-const CLAIMS: &[(&str, usize, &str)] = &[("chips/esp32s31/app/src/lib.rs", 1, BY_PUMP)];
+const CLAIMS: &[(&str, usize, &str)] = &[("soc/espressif/esp32s31/app/src/lib.rs", 1, BY_PUMP)];
 /// S3: error types that name the caller's state (an enum named `…Error`,
 /// `…Refused`, `…Refusal`, `…Failure`, `…Fault` or `…Unavailable` with a
 /// variant `Already…`, `Not…` of a state, `Running`, `Stopped`, `Closed`,
 /// `Open` or `Active`), by file with their count of such variants. The list
 /// only shrinks.
 const ERROR_STATES: &[(&str, usize, &str)] = &[
-    ("chips/esp32s31/app/src/lib.rs", 1, BY_PUMP),
-    ("chips/esp32s31/hal/src/system/cores.rs", 2, BY_PUMP),
+    ("soc/espressif/esp32s31/app/src/lib.rs", 1, BY_PUMP),
+    ("soc/espressif/esp32s31/hal/src/system/cores.rs", 2, BY_PUMP),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs",
         1,
@@ -7228,7 +7361,7 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
 /// count of failure variants. The list only shrinks.
 const STATUS_FAILURES: &[(&str, usize, &str)] = &[
     (
-        "chips/family/platform/executor/src/observation/timer.rs",
+        "soc/espressif/family/platform/executor/src/observation/timer.rs",
         1,
         BY_PUMP,
     ),
@@ -7248,18 +7381,22 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
 /// count. The list only shrinks; each site is read by the inventory.
 const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
     (
-        "chips/esp32s31/platform/runtime/src/exception.rs",
+        "soc/espressif/esp32s31/platform/runtime/src/exception.rs",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/family/platform/bootstrap/src/startup.rs",
+        "soc/espressif/family/platform/bootstrap/src/startup.rs",
         3,
         BY_UNOWNED_ROWS,
     ),
-    ("chips/family/platform/executor/src/executor.rs", 2, BY_PUMP),
     (
-        "chips/family/platform/runtime/src/panic.rs",
+        "soc/espressif/family/platform/executor/src/executor.rs",
+        2,
+        BY_PUMP,
+    ),
+    (
+        "soc/espressif/family/platform/runtime/src/panic.rs",
         2,
         BY_EXCEPTION_PATH,
     ),
@@ -7275,136 +7412,140 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
 /// result names the step that writes its code last; a correct binding says
 /// what it holds. The list only shrinks.
 const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
-    ("chips/esp32s31/app/src/lib.rs::_hart1", 1, BY_PUMP),
-    ("chips/esp32s31/app/src/lib.rs::_note", 1, BY_PUMP),
+    ("soc/espressif/esp32s31/app/src/lib.rs::_hart1", 1, BY_PUMP),
+    ("soc/espressif/esp32s31/app/src/lib.rs::_note", 1, BY_PUMP),
     (
-        "chips/esp32s31/hal/src/radio/ieee80211/registers/he/ofdma.rs::_initial",
+        "soc/espressif/esp32s31/hal/src/radio/ieee80211/registers/he/ofdma.rs::_initial",
         1,
         "correct: the vendor's separate first read of the word, kept for its effect (the method's SOURCE)",
     ),
-    ("chips/esp32s31/hal/src/system/cores.rs::_clock", 1, BY_PUMP),
     (
-        "chips/esp32s31/hal/src/system/cores.rs::_held_or_written",
+        "soc/espressif/esp32s31/hal/src/system/cores.rs::_clock",
         1,
         BY_PUMP,
     ),
     (
-        "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs::_index",
+        "soc/espressif/esp32s31/hal/src/system/cores.rs::_held_or_written",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs::_index",
         1,
         "correct: evaluates the const proof that the line's byte lies in the CLIC",
     ),
     (
-        "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs::_installed",
+        "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs::_installed",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs::_published",
+        "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs::_published",
         1,
         BY_PUMP,
     ),
     (
-        "chips/esp32s31/hal/src/system/platform/port.rs::_unmade",
+        "soc/espressif/esp32s31/hal/src/system/platform/port.rs::_unmade",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/esp32s31/platform/runtime/src/exception.rs::_committed",
+        "soc/espressif/esp32s31/platform/runtime/src/exception.rs::_committed",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/esp32s31/platform/runtime/src/exception.rs::_observed",
+        "soc/espressif/esp32s31/platform/runtime/src/exception.rs::_observed",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/esp32s31/platform/runtime/src/exception.rs::_reported",
+        "soc/espressif/esp32s31/platform/runtime/src/exception.rs::_reported",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/esp32s31/platform/runtime/src/exception.rs::_written",
+        "soc/espressif/esp32s31/platform/runtime/src/exception.rs::_written",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/esp32s31/platform/runtime/src/reset_causes.rs::_reported",
+        "soc/espressif/esp32s31/platform/runtime/src/reset_causes.rs::_reported",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/esp32s31/platform/runtime/src/sampler.rs::_stale",
+        "soc/espressif/esp32s31/platform/runtime/src/sampler.rs::_stale",
         1,
         "correct: the observation of an interrupt from before the timer's program: acknowledging it is the effect",
     ),
     (
-        "chips/family/drivers/usb-serial-jtag/src/ownership.rs::_dropped",
+        "soc/espressif/family/drivers/usb-serial-jtag/src/ownership.rs::_dropped",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/family/platform/executor/src/doorbell.rs::_bound",
+        "soc/espressif/family/platform/executor/src/doorbell.rs::_bound",
         1,
         BY_PUMP,
     ),
     (
-        "chips/family/platform/executor/src/peer.rs::_pended",
+        "soc/espressif/family/platform/executor/src/peer.rs::_pended",
         2,
         "correct: whether this raise pended: a fact raised already is pended already, so the wake holds either way",
     ),
     (
-        "chips/family/platform/executor/src/peer/liveness.rs::_changed",
+        "soc/espressif/family/platform/executor/src/peer/liveness.rs::_changed",
         1,
         "correct: the mark is cleared before the scan, which reads every seat whether it was set or not",
     ),
     (
-        "chips/family/platform/executor/src/peer/obligation.rs::_held",
+        "soc/espressif/family/platform/executor/src/peer/obligation.rs::_held",
         1,
         BY_PUMP,
     ),
     (
-        "chips/family/platform/interrupt-table/src/router.rs::_consumed",
+        "soc/espressif/family/platform/interrupt-table/src/router.rs::_consumed",
         1,
         BY_PUMP,
     ),
     (
-        "chips/family/platform/interrupt-table/src/signal.rs::_pended",
+        "soc/espressif/family/platform/interrupt-table/src/signal.rs::_pended",
         1,
         "correct: whether this raise pended: a fact raised already is pended already, so the wake holds either way",
     ),
     (
-        "chips/family/platform/interrupt-table/src/signal.rs::_registered",
+        "soc/espressif/family/platform/interrupt-table/src/signal.rs::_registered",
         1,
         BY_PUMP,
     ),
     (
-        "chips/family/platform/runtime/src/fatal.rs::_committed",
+        "soc/espressif/family/platform/runtime/src/fatal.rs::_committed",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/family/platform/runtime/src/panic.rs::_committed",
+        "soc/espressif/family/platform/runtime/src/panic.rs::_committed",
         3,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/family/platform/runtime/src/panic.rs::_reported",
+        "soc/espressif/family/platform/runtime/src/panic.rs::_reported",
         2,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/family/platform/runtime/src/secondary.rs::_never",
+        "soc/espressif/family/platform/runtime/src/secondary.rs::_never",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/family/platform/runtime/src/trap.rs::_committed",
+        "soc/espressif/family/platform/runtime/src/trap.rs::_committed",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/family/radio/ieee80211/policy/src/rate_selection.rs::_unavailable",
+        "soc/espressif/family/radio/ieee80211/policy/src/rate_selection.rs::_unavailable",
         1,
         BY_CONTROLLER,
     ),
@@ -7505,41 +7646,53 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
 /// `Quarantin…`, `ResetRequired…`, `Unfinished…`), mentions by file. The
 /// list only shrinks.
 const KEPT_OUT: &[(&str, usize, &str)] = &[
-    ("chips/family/platform/executor/src/executor.rs", 2, BY_PUMP),
-    ("chips/family/platform/executor/src/fault.rs", 4, BY_PUMP),
-    ("chips/family/platform/executor/src/task.rs", 5, BY_PUMP),
     (
-        "chips/family/platform/executor/src/time_driver.rs",
+        "soc/espressif/family/platform/executor/src/executor.rs",
+        2,
+        BY_PUMP,
+    ),
+    (
+        "soc/espressif/family/platform/executor/src/fault.rs",
         4,
         BY_PUMP,
     ),
     (
-        "chips/family/platform/interrupt-table/src/binding.rs",
+        "soc/espressif/family/platform/executor/src/task.rs",
+        5,
+        BY_PUMP,
+    ),
+    (
+        "soc/espressif/family/platform/executor/src/time_driver.rs",
+        4,
+        BY_PUMP,
+    ),
+    (
+        "soc/espressif/family/platform/interrupt-table/src/binding.rs",
         9,
         BY_PUMP,
     ),
     (
-        "chips/family/platform/interrupt-table/src/lib.rs",
+        "soc/espressif/family/platform/interrupt-table/src/lib.rs",
         1,
         BY_PUMP,
     ),
     (
-        "chips/family/platform/interrupt-table/src/router.rs",
+        "soc/espressif/family/platform/interrupt-table/src/router.rs",
         4,
         BY_PUMP,
     ),
     (
-        "chips/family/platform/interrupt-table/src/signal.rs",
+        "soc/espressif/family/platform/interrupt-table/src/signal.rs",
         7,
         BY_PUMP,
     ),
     (
-        "chips/family/platform/runtime/src/interrupts.rs",
+        "soc/espressif/family/platform/runtime/src/interrupts.rs",
         2,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/family/platform/runtime/src/retained_fault.rs",
+        "soc/espressif/family/platform/runtime/src/retained_fault.rs",
         1,
         BY_EXCEPTION_PATH,
     ),
@@ -7548,18 +7701,26 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
 /// `#[deprecated]`, a renamed re-export `pub use … as …`), by file with
 /// their count. The list only shrinks.
 const COMPATIBILITY: &[(&str, usize, &str)] = &[
-    ("chips/esp32s31/app/src/console.rs", 1, BY_PUMP),
-    ("chips/esp32s31/app/src/cpu.rs", 1, BY_PUMP),
-    ("chips/esp32s31/app/src/lib.rs", 2, BY_PUMP),
-    ("chips/esp32s31/radio/phy/src/lib.rs", 1, BY_PHY_PROGRAMS),
+    ("soc/espressif/esp32s31/app/src/console.rs", 1, BY_PUMP),
+    ("soc/espressif/esp32s31/app/src/cpu.rs", 1, BY_PUMP),
+    ("soc/espressif/esp32s31/app/src/lib.rs", 2, BY_PUMP),
     (
-        "chips/esp32s31/radio/phy/src/tracking.rs",
+        "soc/espressif/esp32s31/radio/phy/src/lib.rs",
         1,
         BY_PHY_PROGRAMS,
     ),
-    ("chips/family/platform/executor/src/lib.rs", 1, BY_PUMP),
     (
-        "chips/family/platform/runtime/src/lib.rs",
+        "soc/espressif/esp32s31/radio/phy/src/tracking.rs",
+        1,
+        BY_PHY_PROGRAMS,
+    ),
+    (
+        "soc/espressif/family/platform/executor/src/lib.rs",
+        1,
+        BY_PUMP,
+    ),
+    (
+        "soc/espressif/family/platform/runtime/src/lib.rs",
         4,
         BY_EXCEPTION_PATH,
     ),
@@ -7771,7 +7932,7 @@ pub enum StartError { AlreadyRunning, NotStarted, Device }
 pub enum PollStep { Done, Failed }
 pub enum Quiet { Running }
 pub use inner::Thing as Other;
-pub use oer_chips_esp32s31_pac::wifi_mac::dictionaries::Interface as MacInterface;
+pub use oer_soc_espressif_esp32s31_pac::wifi_mac::dictionaries::Interface as MacInterface;
 #[serde(default)]
 pub struct Config { #[deprecated] old: u8 }
 fn f(cell: &mut Option<u8>, r: Result<u8, ()>) -> Result<u8, ()> {
@@ -7873,8 +8034,8 @@ fn t8c_print() {
 /// K0's packages: the protocols, the Wi-Fi radio crates, the applications'
 /// entries and `oer`, but testing packages and models.
 fn state_code(path: &str) -> bool {
-    let wifi = path.starts_with("chips/") && path.contains("/radio/ieee80211");
-    let app = path.starts_with("chips/") && path.ends_with("/app");
+    let wifi = path.starts_with("soc/") && path.contains("/radio/ieee80211");
+    let app = path.starts_with("soc/") && path.ends_with("/app");
     (path.starts_with("protocols/") || wifi || app || path == "oer")
         && !path.split('/').any(|part| part == "testing")
         && !path.ends_with("/model")
@@ -8298,12 +8459,12 @@ fn silences_a_bool_lint(source: &str) -> bool {
 /// caller fails here; the developer's tools are aside.
 const RECORD_WORD_CALLERS: &[&str] = &[
     // The active state's clock power word, for the PHY's power records.
-    "chips/esp32s31/ip/pmu/block/src/active.rs",
-    "chips/esp32s31/hal/src/power/platform.rs",
-    "chips/esp32s31/hal/src/radio/phy/power_words.rs",
+    "soc/espressif/esp32s31/ip/pmu/block/src/active.rs",
+    "soc/espressif/esp32s31/hal/src/power/platform.rs",
+    "soc/espressif/esp32s31/hal/src/radio/phy/power_words.rs",
     // The sensor's SAR power word for the pair's snapshots.
-    "chips/esp32s31/hal/src/peripherals/temperature_sensor.rs",
-    "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs",
+    "soc/espressif/esp32s31/hal/src/peripherals/temperature_sensor.rs",
+    "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs",
     // The radio pair's cold snapshot keeps the console's words as received
     // (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`).
     "hil/probes/esp32s31-case-c-sender/src/pair.rs",
@@ -8379,8 +8540,8 @@ fn wifi_path(path: &str) -> bool {
     path.starts_with("protocols/ieee80211/")
         || path.contains("radio/ieee80211")
         || path == "oer"
-        || path == "chips/family/app"
-        || (path.starts_with("chips/") && path.ends_with("/app"))
+        || path == "soc/espressif/family/app"
+        || (path.starts_with("soc/") && path.ends_with("/app"))
 }
 
 /// The packages outside the Wi-Fi path and the tools not yet clean of the
@@ -8393,21 +8554,36 @@ fn wifi_path(path: &str) -> bool {
 /// its package; none is added. The list is emptied after the stand
 /// campaign.
 const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
-    ("chips/esp32s31/hal", 14, 6, BY_FIELD_KINDS),
-    ("chips/esp32s31/platform/runtime", 0, 1, BY_EXCEPTION_PATH),
-    ("chips/esp32s31/radio/phy", 6, 28, BY_PHY_PROGRAMS),
-    ("chips/family/boot", 0, 12, BY_UNOWNED_ROWS),
-    ("chips/family/drivers/pmu", 1, 1, BY_UNOWNED_ROWS),
+    ("soc/espressif/esp32s31/hal", 14, 6, BY_FIELD_KINDS),
     (
-        "chips/family/drivers/usb-serial-jtag",
+        "soc/espressif/esp32s31/platform/runtime",
+        0,
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    ("soc/espressif/esp32s31/radio/phy", 6, 28, BY_PHY_PROGRAMS),
+    ("soc/espressif/family/boot", 0, 12, BY_UNOWNED_ROWS),
+    ("soc/espressif/family/drivers/pmu", 1, 1, BY_UNOWNED_ROWS),
+    (
+        "soc/espressif/family/drivers/usb-serial-jtag",
         1,
         0,
         BY_UNOWNED_ROWS,
     ),
-    ("chips/family/platform/executor", 0, 0, BY_PUMP),
-    ("chips/family/platform/interrupt-table", 0, 1, BY_PUMP),
-    ("chips/family/platform/runtime", 0, 1, BY_EXCEPTION_PATH),
-    ("chips/family/radio/phy", 0, 7, BY_PHY_PROGRAMS),
+    ("soc/espressif/family/platform/executor", 0, 0, BY_PUMP),
+    (
+        "soc/espressif/family/platform/interrupt-table",
+        0,
+        1,
+        BY_PUMP,
+    ),
+    (
+        "soc/espressif/family/platform/runtime",
+        0,
+        1,
+        BY_EXCEPTION_PATH,
+    ),
+    ("soc/espressif/family/radio/phy", 0, 7, BY_PHY_PROGRAMS),
 ];
 
 /// The packages whose one `bool` parameter is a bit's value: the PAC and the
@@ -8498,34 +8674,34 @@ fn only_a_crate_root_may_expect_a_bool_lint_and_only_for_its_reason() {
     let allow = |lint: &str| std::format!("#![allow(clippy::{lint})]");
     // A deferred package's root expects either lint.
     assert!(may_expect_a_bool_lint(
-        "chips/family/boot/src/lib.rs",
+        "soc/espressif/family/boot/src/lib.rs",
         &expect(&structs)
     ));
     assert!(may_expect_a_bool_lint(
-        "chips/family/boot/src/lib.rs",
+        "soc/espressif/family/boot/src/lib.rs",
         &expect(&parameters)
     ));
     // Never by `allow`, and never below the root.
     assert!(!may_expect_a_bool_lint(
-        "chips/family/boot/src/lib.rs",
+        "soc/espressif/family/boot/src/lib.rs",
         &allow(&structs)
     ));
     assert!(!may_expect_a_bool_lint(
-        "chips/family/boot/src/model.rs",
+        "soc/espressif/family/boot/src/model.rs",
         &expect(&structs)
     ));
     // A package whose parameters are bits expects that lint alone.
     assert!(may_expect_a_bool_lint(
-        "chips/esp32s31/pac/src/lib.rs",
+        "soc/espressif/esp32s31/pac/src/lib.rs",
         &expect(&parameters)
     ));
     assert!(!may_expect_a_bool_lint(
-        "chips/esp32s31/pac/src/lib.rs",
+        "soc/espressif/esp32s31/pac/src/lib.rs",
         &expect(&structs)
     ));
     // A HAL or a driver is no exception: its parameters are not bits.
     assert!(!may_expect_a_bool_lint(
-        "chips/family/drivers/receive-list/src/lib.rs",
+        "soc/espressif/family/drivers/receive-list/src/lib.rs",
         &expect(&parameters)
     ));
     // A package neither deferred nor of bits expects neither.
@@ -8867,20 +9043,29 @@ const HIDDEN_BOOL_PARAMETERS: &[(&str, usize, &str)] = &[];
 /// through a method of the field's own type that takes `&mut self` (an
 /// `Option` wrapped in a newtype). The list only shrinks.
 const OPTION_SLOTS: &[(&str, &str)] = &[
-    ("chips/esp32s31/app/src/lib.rs::Boot.app_alarm", BY_PUMP),
-    ("chips/esp32s31/app/src/lib.rs::Boot.entropy", BY_PUMP),
-    ("chips/esp32s31/app/src/lib.rs::Boot.timer", BY_PUMP),
-    ("chips/esp32s31/app/src/lib.rs::Boot.timers", BY_PUMP),
     (
-        "chips/esp32s31/radio/ieee80211/port/src/transmit.rs::TxAir.anomaly",
+        "soc/espressif/esp32s31/app/src/lib.rs::Boot.app_alarm",
+        BY_PUMP,
+    ),
+    (
+        "soc/espressif/esp32s31/app/src/lib.rs::Boot.entropy",
+        BY_PUMP,
+    ),
+    ("soc/espressif/esp32s31/app/src/lib.rs::Boot.timer", BY_PUMP),
+    (
+        "soc/espressif/esp32s31/app/src/lib.rs::Boot.timers",
+        BY_PUMP,
+    ),
+    (
+        "soc/espressif/esp32s31/radio/ieee80211/port/src/transmit.rs::TxAir.anomaly",
         "correct: the diagnostic of the last anomaly, absent before the first; assigned, never taken, and no transition reads it (tasks/712)",
     ),
     (
-        "chips/family/radio/ieee80211/policy/src/rate_control.rs::StaRateControlAssociation.ampdu_runtime",
+        "soc/espressif/family/radio/ieee80211/policy/src/rate_control.rs::StaRateControlAssociation.ampdu_runtime",
         "correct: the A-MPDU walk of an HT or HE link, which no other link has (tasks/432)",
     ),
     (
-        "chips/family/radio/ieee80211/policy/src/rate_selection.rs::EspressifRateSelection.control",
+        "soc/espressif/family/radio/ieee80211/policy/src/rate_selection.rs::EspressifRateSelection.control",
         BY_CONTROLLER,
     ),
     (
@@ -9395,145 +9580,145 @@ fn a_silencing_attribute_is_found_in_each_of_its_forms() {
 /// tests: file, lint, count, reason.
 const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
-        "chips/esp32s31/app/src/lib.rs",
+        "soc/espressif/esp32s31/app/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         BY_PUMP,
     ),
     (
-        "chips/esp32s31/app/src/lib.rs",
+        "soc/espressif/esp32s31/app/src/lib.rs",
         "dead_code",
         1,
         "only a trace build asks a task set for its observer",
     ),
     (
-        "chips/esp32s31/app/src/lib.rs",
+        "soc/espressif/esp32s31/app/src/lib.rs",
         "unused_variables",
         1,
         "unknown, to read",
     ),
     (
-        "chips/esp32s31/drivers/psram/src/sequence.rs",
+        "soc/espressif/esp32s31/drivers/psram/src/sequence.rs",
         "unsafe_code",
         1,
         "the PSRAM's driver lends the bytes it mapped, once",
     ),
     (
-        "chips/esp32s31/hal/src/lib.rs",
+        "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/esp32s31/hal/src/lib.rs",
+        "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::cast_possible_wrap",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/esp32s31/hal/src/lib.rs",
+        "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/esp32s31/hal/src/lib.rs",
+        "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/esp32s31/hal/src/lib.rs",
+        "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/esp32s31/hal/src/lib.rs",
+        "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/esp32s31/hal/src/lib.rs",
+        "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/esp32s31/hal/src/lib.rs",
+        "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::panic",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/esp32s31/hal/src/lib.rs",
+        "soc/espressif/esp32s31/hal/src/lib.rs",
         "clippy::struct_excessive_bools",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/receive.rs",
+        "soc/espressif/esp32s31/hal/src/radio/ieee80211/dma/receive.rs",
         "unsafe_code",
         3,
         "the receive ring's borrowed release: a completed unit / the receive ring's release proof: a completed unit / the receive ring's release proof: the block's reset",
     ),
     (
-        "chips/esp32s31/hal/src/radio/phy/registers.rs",
+        "soc/espressif/esp32s31/hal/src/radio/phy/registers.rs",
         "dead_code",
         11,
         "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition",
     ),
     (
-        "chips/esp32s31/hal/src/system/cores.rs",
+        "soc/espressif/esp32s31/hal/src/system/cores.rs",
         "clippy::disallowed_methods",
         2,
         "the host has no WFI; this fatal path is terminal / the host has no WFI; this reset path is terminal",
     ),
     (
-        "chips/esp32s31/hal/src/system/cores.rs",
+        "soc/espressif/esp32s31/hal/src/system/cores.rs",
         "clippy::infinite_loop",
         2,
         "after the reset trigger the hart waits for the reset; the path that cannot reset returns `AwaitWatchdog` / the terminal wait: it returns `Infallible`, the type the fatal path's halt parameter takes",
     ),
     (
-        "chips/esp32s31/hal/src/system/memory/dma_address.rs",
+        "soc/espressif/esp32s31/hal/src/system/memory/dma_address.rs",
         "clippy::disallowed_methods",
         1,
         "the one module that makes typed DMA addresses",
     ),
     (
-        "chips/esp32s31/hal/src/system/memory/dma_address.rs",
+        "soc/espressif/esp32s31/hal/src/system/memory/dma_address.rs",
         "unsafe_code",
         6,
         "a checked layout within the consumed Placed / an address recorded from a typed one / an element of a placed table / host model addresses are recorded, never dereferenced / the placed source of typed DMA addresses",
     ),
     (
-        "chips/esp32s31/hal/src/system/memory/dma_static.rs",
+        "soc/espressif/esp32s31/hal/src/system/memory/dma_static.rs",
         "unsafe_code",
         3,
         "the caller promises the placement / the placed source of the claimed value's address / the placement constructor's claim: a DMA static gives its value once, with its address",
     ),
     (
-        "chips/esp32s31/hal/src/system/root.rs",
+        "soc/espressif/esp32s31/hal/src/system/root.rs",
         "clippy::disallowed_methods",
         1,
         "a host-test root claims the typed blocks of its fictitious chip",
     ),
     (
-        "chips/esp32s31/hal/src/system/root.rs",
+        "soc/espressif/esp32s31/hal/src/system/root.rs",
         "unsafe_code",
         1,
         "a host-test root claims the typed blocks of its fictitious chip",
     ),
     (
-        "chips/esp32s31/pac/src/lib.rs",
+        "soc/espressif/esp32s31/pac/src/lib.rs",
         "clippy::disallowed_methods",
         1,
         "the PAC root takes its one claim",
     ),
     (
-        "chips/esp32s31/pac/src/lib.rs",
+        "soc/espressif/esp32s31/pac/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
         "generated, for good: the value form of a one-bit field (`assign_`, `retain_…_if`, `with_…_assigned`, `store_assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument",
@@ -9545,49 +9730,49 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument",
     ),
     (
-        "chips/esp32s31/pac/src/lib.rs",
+        "soc/espressif/esp32s31/pac/src/lib.rs",
         "unsafe_code",
         1,
         "the PAC root takes its one claim",
     ),
     (
-        "chips/esp32s31/platform/board/src/lib.rs",
+        "soc/espressif/esp32s31/platform/board/src/lib.rs",
         "unsafe_code",
         1,
         "adopting the bootstrap's PSRAM mapping",
     ),
     (
-        "chips/esp32s31/platform/bootstrap/src/main.rs",
+        "soc/espressif/esp32s31/platform/bootstrap/src/main.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/esp32s31/platform/bootstrap/src/main.rs",
+        "soc/espressif/esp32s31/platform/bootstrap/src/main.rs",
         "dead_code",
         1,
         "unknown, to read",
     ),
     (
-        "chips/esp32s31/platform/runtime/src/exception.rs",
+        "soc/espressif/esp32s31/platform/runtime/src/exception.rs",
         "clippy::disallowed_macros",
         1,
         "bytemuck's derive asserts the layout at build time",
     ),
     (
-        "chips/esp32s31/platform/runtime/src/lib.rs",
+        "soc/espressif/esp32s31/platform/runtime/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/esp32s31/platform/runtime/src/lib.rs",
+        "soc/espressif/esp32s31/platform/runtime/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/esp32s31/platform/runtime/src/sampler.rs",
+        "soc/espressif/esp32s31/platform/runtime/src/sampler.rs",
         "unused_variables",
         1,
         "only a trace build reports samples",
@@ -9605,169 +9790,169 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the one home of a table's read by its index: reduced below the table's length",
     ),
     (
-        "chips/family/app/src/lib.rs",
+        "soc/espressif/family/app/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_PUMP,
     ),
     (
-        "chips/family/boot/src/lib.rs",
+        "soc/espressif/family/boot/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/family/boot/src/lib.rs",
+        "soc/espressif/family/boot/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/family/drivers/pmu/src/lib.rs",
+        "soc/espressif/family/drivers/pmu/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/family/drivers/pmu/src/lib.rs",
+        "soc/espressif/family/drivers/pmu/src/lib.rs",
         "clippy::struct_excessive_bools",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/family/drivers/usb-serial-jtag/src/lib.rs",
+        "soc/espressif/family/drivers/usb-serial-jtag/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/family/drivers/usb-serial-jtag/src/lib.rs",
+        "soc/espressif/family/drivers/usb-serial-jtag/src/lib.rs",
         "clippy::struct_excessive_bools",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/family/platform/bootstrap/src/app_descriptor.rs",
+        "soc/espressif/family/platform/bootstrap/src/app_descriptor.rs",
         "unsafe_code",
         1,
         "application descriptor export and linker placement",
     ),
     (
-        "chips/family/platform/bootstrap/src/lib.rs",
+        "soc/espressif/family/platform/bootstrap/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/family/platform/bootstrap/src/lib.rs",
+        "soc/espressif/family/platform/bootstrap/src/lib.rs",
         "unsafe_code",
         1,
         "reset entry before the Rust stack exists",
     ),
     (
-        "chips/family/platform/bootstrap/src/lib.rs",
+        "soc/espressif/family/platform/bootstrap/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/family/platform/bootstrap/src/lib.rs",
+        "soc/espressif/family/platform/bootstrap/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/family/platform/bootstrap/src/runtime.rs",
+        "soc/espressif/family/platform/bootstrap/src/runtime.rs",
         "unsafe_code",
         1,
         "publishes and enters the stage-two image",
     ),
     (
-        "chips/family/platform/executor/src/binding.rs",
+        "soc/espressif/family/platform/executor/src/binding.rs",
         "clippy::new_without_default",
         2,
         "the one driver is a static, built in a const context / the one storage is a static, built in a const context",
     ),
     (
-        "chips/family/platform/executor/src/executor.rs",
+        "soc/espressif/family/platform/executor/src/executor.rs",
         "clippy::infinite_loop",
         1,
         "the executor runs for good once set up; its `Result<Infallible, Failure>` is the set-up's refusal",
     ),
     (
-        "chips/family/platform/executor/src/executor.rs",
+        "soc/espressif/family/platform/executor/src/executor.rs",
         "clippy::too_many_arguments",
         1,
         "each is one capability the run consumes",
     ),
     (
-        "chips/family/platform/executor/src/executor.rs",
+        "soc/espressif/family/platform/executor/src/executor.rs",
         "unsafe_code",
         6,
         "the executor's core state lies in critical SRAM, where its interrupt context reads it / the executor's signal context contract / zero wake flags are zero bytes",
     ),
     (
-        "chips/family/platform/executor/src/fault.rs",
+        "soc/espressif/family/platform/executor/src/fault.rs",
         "clippy::disallowed_types",
         3,
         "kept owners: removed by step 17",
     ),
     (
-        "chips/family/platform/executor/src/lib.rs",
+        "soc/espressif/family/platform/executor/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_PUMP,
     ),
     (
-        "chips/family/platform/executor/src/lib.rs",
+        "soc/espressif/family/platform/executor/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         BY_PUMP,
     ),
     (
-        "chips/family/platform/executor/src/lib.rs",
+        "soc/espressif/family/platform/executor/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
         BY_PUMP,
     ),
     (
-        "chips/family/platform/executor/src/lib.rs",
+        "soc/espressif/family/platform/executor/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         BY_PUMP,
     ),
     (
-        "chips/family/platform/executor/src/software_line.rs",
+        "soc/espressif/family/platform/executor/src/software_line.rs",
         "dead_code",
         1,
         "the chip's executor and doorbell raise",
     ),
     (
-        "chips/family/platform/executor/src/task.rs",
+        "soc/espressif/family/platform/executor/src/task.rs",
         "clippy::disallowed_types",
         3,
         "a union's field with drop glue is `ManuallyDrop` by the language's rule: the stage forgets no guard, its start is taken out before its future is written",
     ),
     (
-        "chips/family/platform/executor/src/task.rs",
+        "soc/espressif/family/platform/executor/src/task.rs",
         "unsafe_code",
         1,
         "task slots hold their futures in static storage polled in place, and the executor's one waker vtable",
     ),
     (
-        "chips/family/platform/executor/src/level/place.rs",
+        "soc/espressif/family/platform/executor/src/level/place.rs",
         "unsafe_code",
         1,
         "a level task's place is a static that its line's entry and its owner enter at disjoint times",
     ),
     (
-        "chips/family/platform/executor/src/static_ref.rs",
+        "soc/espressif/family/platform/executor/src/static_ref.rs",
         "unsafe_code",
         1,
         "an atomic pointer is the lock-free form of a static reference",
     ),
     (
-        "chips/family/platform/interrupt-table/src/binding.rs",
+        "soc/espressif/family/platform/interrupt-table/src/binding.rs",
         "clippy::disallowed_types",
         4,
         "kept binding: removed by step 17",
@@ -9779,181 +9964,181 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the directives it prints are the build script's output to Cargo",
     ),
     (
-        "chips/family/platform/runtime/src/hart.rs",
+        "soc/espressif/family/platform/runtime/src/hart.rs",
         "unsafe_code",
         1,
         "the hand-off's identity of the hart is the promise `assume` asks",
     ),
     (
-        "chips/family/platform/executor/src/level.rs",
+        "soc/espressif/family/platform/executor/src/level.rs",
         "unsafe_code",
         1,
         "a level task's place holds its future in static storage entered by its line's entry and its owner at disjoint times, and the one vtable's level kind dereferences the place's wake slot",
     ),
     (
-        "chips/family/platform/executor/src/task.rs",
+        "soc/espressif/family/platform/executor/src/task.rs",
         "unused_doc_comments",
         1,
         "a task's attributes go on its poll branch for its `cfg`; its doc comment has no item there, and a set whose tasks carry none would leave an expectation unfulfilled",
     ),
     (
-        "chips/family/platform/executor/src/time_driver.rs",
+        "soc/espressif/family/platform/executor/src/time_driver.rs",
         "unsafe_code",
         1,
         "the slot access proof replaces its Sync promise",
     ),
     (
-        "chips/family/platform/interrupt-table/src/here.rs",
+        "soc/espressif/family/platform/interrupt-table/src/here.rs",
         "unsafe_code",
         1,
         "the promise of an entry's vector, which runs on its hart by construction",
     ),
     (
-        "chips/family/platform/interrupt-table/src/lib.rs",
+        "soc/espressif/family/platform/interrupt-table/src/lib.rs",
         "clippy::disallowed_methods",
         5,
         "the entry's vector is its entry point's one caller / the table owns its handler and cell mapping / the table's once gate admits one token per entry and image",
     ),
     (
-        "chips/family/platform/interrupt-table/src/lib.rs",
+        "soc/espressif/family/platform/interrupt-table/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
         BY_PUMP,
     ),
     (
-        "chips/family/platform/interrupt-table/src/lib.rs",
+        "soc/espressif/family/platform/interrupt-table/src/lib.rs",
         "dead_code",
         3,
         "an image without bindings takes no token / no build binds the absent part",
     ),
     (
-        "chips/family/platform/interrupt-table/src/lib.rs",
+        "soc/espressif/family/platform/interrupt-table/src/lib.rs",
         "non_upper_case_globals",
         1,
         "image contexts are named by role",
     ),
     (
-        "chips/family/platform/interrupt-table/src/lib.rs",
+        "soc/espressif/family/platform/interrupt-table/src/lib.rs",
         "unsafe_code",
         2,
         "the interrupt table owns its existing table ABIs / the interrupt table owns its existing vector ABI",
     ),
     (
-        "chips/family/platform/interrupt-table/src/lib.rs",
+        "soc/espressif/family/platform/interrupt-table/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         BY_PUMP,
     ),
     (
-        "chips/family/platform/layout/src/handoff.rs",
+        "soc/espressif/family/platform/layout/src/handoff.rs",
         "unsafe_code",
         3,
         "minting the entry is the runtime's generated-entry promise / minting the proof is the runtime entry's promise / the trait carries the board's adoption promise",
     ),
     (
-        "chips/family/platform/layout/src/lib.rs",
+        "soc/espressif/family/platform/layout/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/family/platform/layout/src/lib.rs",
+        "soc/espressif/family/platform/layout/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/family/platform/runtime/src/default_handlers.rs",
+        "soc/espressif/family/platform/runtime/src/default_handlers.rs",
         "clippy::panic",
         1,
         "fail-stop: an interrupt without a handler is an image defect; the panic handler records it",
     ),
     (
-        "chips/family/platform/runtime/src/interrupts.rs",
+        "soc/espressif/family/platform/runtime/src/interrupts.rs",
         "clippy::disallowed_types",
         1,
         "kept binding: removed by step 17",
     ),
     (
-        "chips/family/platform/runtime/src/layout.rs",
+        "soc/espressif/family/platform/runtime/src/layout.rs",
         "unsafe_code",
         1,
         "the linker script symbols",
     ),
     (
-        "chips/family/platform/runtime/src/lib.rs",
+        "soc/espressif/family/platform/runtime/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/family/platform/runtime/src/lib.rs",
+        "soc/espressif/family/platform/runtime/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/family/platform/runtime/src/lib.rs",
+        "soc/espressif/family/platform/runtime/src/lib.rs",
         "dead_code",
         1,
         "the host builds the chip-independent parts for their tests",
     ),
     (
-        "chips/family/platform/runtime/src/lib.rs",
+        "soc/espressif/family/platform/runtime/src/lib.rs",
         "unsafe_code",
         6,
         "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the critical-section implementation contract / the default trap handlers export linker-visible symbols / the stage-two reset entry is assembly / volatile reads of the installed vector table",
     ),
     (
-        "chips/family/platform/runtime/src/lib.rs",
+        "soc/espressif/family/platform/runtime/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/family/platform/runtime/src/secondary.rs",
+        "soc/espressif/family/platform/runtime/src/secondary.rs",
         "clippy::new_without_default",
         1,
         "the one mailbox is a static, built in a const context",
     ),
     (
-        "chips/family/platform/runtime/src/secondary.rs",
+        "soc/espressif/family/platform/runtime/src/secondary.rs",
         "clippy::too_many_arguments",
         1,
         "the launch's ordered steps",
     ),
     (
-        "chips/family/platform/runtime/src/retained_fault.rs",
+        "soc/espressif/family/platform/runtime/src/retained_fault.rs",
         "clippy::mem_forget",
         1,
         "the record keeps the cell's claim, so that no later commit of this boot overwrites it; the CPU exception path as one module",
     ),
     (
-        "chips/family/platform/runtime/src/secondary.rs",
+        "soc/espressif/family/platform/runtime/src/secondary.rs",
         "dead_code",
         3,
         "the chip's launch hands over / the hart's code alone reports",
     ),
     (
-        "chips/family/platform/runtime/src/secondary.rs",
+        "soc/espressif/family/platform/runtime/src/secondary.rs",
         "unsafe_code",
         1,
         "the handshake is placed in internal SRAM",
     ),
     (
-        "chips/family/platform/runtime/src/stacks.rs",
+        "soc/espressif/family/platform/runtime/src/stacks.rs",
         "clippy::panic",
         1,
         "fail-stop on a corrupt `mhartid` read before the interrupt stack exists; no caller input",
     ),
     (
-        "chips/family/platform/runtime/src/stacks.rs",
+        "soc/espressif/family/platform/runtime/src/stacks.rs",
         "dead_code",
         3,
         "the hart's code alone guards / the hart's code alone paints / the hart's vectors alone take the shift",
     ),
     (
-        "chips/family/radio/phy/src/lib.rs",
+        "soc/espressif/family/radio/phy/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
         BY_PHY_PROGRAMS,
@@ -10259,7 +10444,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "an unavailable context admits no cell access / checked execution entry proves cell access / execution owners establish memory exclusion / non-shareable cells stay on their creating thread",
     ),
     (
-        "chips/family/platform/interrupt-table/src/handler_cell.rs",
+        "soc/espressif/family/platform/interrupt-table/src/handler_cell.rs",
         "unsafe_code",
         3,
         "the cell carries a reference to its value / the cell lends its value to one call at a time / the winning exchange lends the only reference",
@@ -10277,7 +10462,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_TRANSMIT,
     ),
     (
-        "chips/family/platform/interrupt-table/src/link.rs",
+        "soc/espressif/family/platform/interrupt-table/src/link.rs",
         "unsafe_code",
         1,
         "slot owners attest symbol names, kinds and exact ABI types",
@@ -12234,29 +12419,29 @@ mod pac_authority {
     const SENDER: &str = "hil/probes/esp32s31-case-c-sender";
     /// The CPU clock driver: its tests place its blocks' partitions over the
     /// register journal (a dev-dependency; its code names no PAC item).
-    const CPU_CLOCK: &str = "chips/esp32s31/drivers/cpu-clock";
+    const CPU_CLOCK: &str = "soc/espressif/esp32s31/drivers/cpu-clock";
     /// The brownout driver: its tests place the detector's and the bus's
     /// partitions over the register journal (a dev-dependency; its code
     /// names no PAC item).
-    const BROWNOUT: &str = "chips/esp32s31/drivers/brownout";
+    const BROWNOUT: &str = "soc/espressif/esp32s31/drivers/brownout";
     /// The low-power clocks' driver: its tests place the counter's, its
     /// target word's and LP-fast's selector's partitions over the register
     /// journal (a dev-dependency; its code names no PAC item).
-    const LP_CLOCKS: &str = "chips/esp32s31/drivers/lp-clocks";
+    const LP_CLOCKS: &str = "soc/espressif/esp32s31/drivers/lp-clocks";
     /// The caches' driver: its tests place the caches' partition over the
     /// register journal (a dev-dependency; its code names no PAC item).
-    const CACHE: &str = "chips/esp32s31/drivers/cache";
+    const CACHE: &str = "soc/espressif/esp32s31/drivers/cache";
     /// The watchdogs' driver: its tests place the watchdogs' and the group
     /// clocks' partitions over the register journal (a dev-dependency; its
     /// code names no PAC item).
-    const WATCHDOG: &str = "chips/esp32s31/drivers/watchdog";
+    const WATCHDOG: &str = "soc/espressif/esp32s31/drivers/watchdog";
     /// The PSRAM's driver: its tests place its blocks' partitions over the
     /// register journal (a dev-dependency; its code names no PAC item).
-    const PSRAM: &str = "chips/esp32s31/drivers/psram";
+    const PSRAM: &str = "soc/espressif/esp32s31/drivers/psram";
     /// The flash's driver: its tests place the command port's partition
     /// over host memory (a dev-dependency; its code names no PAC item).
-    const FLASH: &str = "chips/esp32s31/drivers/flash";
-    const PAC: &str = "oer-chips-esp32s31-pac";
+    const FLASH: &str = "soc/espressif/esp32s31/drivers/flash";
+    const PAC: &str = "oer-soc-espressif-esp32s31-pac";
 
     fn inspect(
         owner: &str,
@@ -12285,20 +12470,16 @@ mod pac_authority {
                         .get("package")
                         .and_then(toml::Value::as_str)
                         .unwrap_or(alias);
-                    let admitted =
-                        matches!(owner, "chips/esp32s31/hal" | TIMER_FACTS | RX_RING | SENDER)
-                            || matches!(
-                                super::role(owner),
-                                Some(
-                                    super::Role::Ip
-                                        | super::Role::ChipModels
-                                        | super::Role::BlockModel
-                                )
-                            )
-                            || (matches!(
-                                owner,
-                                CPU_CLOCK | BROWNOUT | LP_CLOCKS | CACHE | WATCHDOG | PSRAM | FLASH
-                            ) && key == "dev-dependencies");
+                    let admitted = matches!(
+                        owner,
+                        "soc/espressif/esp32s31/hal" | TIMER_FACTS | RX_RING | SENDER
+                    ) || matches!(
+                        super::role(owner),
+                        Some(super::Role::Ip | super::Role::ChipModels | super::Role::BlockModel)
+                    ) || (matches!(
+                        owner,
+                        CPU_CLOCK | BROWNOUT | LP_CLOCKS | CACHE | WATCHDOG | PSRAM | FLASH
+                    ) && key == "dev-dependencies");
                     if name == PAC && !admitted {
                         found.push(format!("{owner}: direct PAC dependency"));
                     }
@@ -12333,13 +12514,13 @@ mod pac_authority {
 
     #[test]
     fn aliases_targets_and_other_facts_suffixes_do_not_expand_the_exception() {
-        let spec: toml::Value = toml::from_str("[target.'cfg(test)'.dependencies]\nrenamed = { package = 'oer-chips-esp32s31-pac', path = 'pac' }\n").unwrap();
+        let spec: toml::Value = toml::from_str("[target.'cfg(test)'.dependencies]\nrenamed = { package = 'oer-soc-espressif-esp32s31-pac', path = 'pac' }\n").unwrap();
         for owner in [
             TIMER_FACTS,
             RX_RING,
             SENDER,
-            "chips/esp32s31/hal",
-            "chips/esp32s31/ip/pmu/block",
+            "soc/espressif/esp32s31/hal",
+            "soc/espressif/esp32s31/ip/pmu/block",
         ] {
             let mut found = Vec::new();
             inspect(owner, &spec, None, &mut found);
@@ -12350,7 +12531,7 @@ mod pac_authority {
             "hil/probes/other-facts",
             "hil/probes/esp32s31-rx-ring-2",
             "examples/x",
-            "chips/esp32s31/ip/unlisted",
+            "soc/espressif/esp32s31/ip/unlisted",
             CPU_CLOCK,
             CACHE,
         ] {
@@ -12362,9 +12543,10 @@ mod pac_authority {
 
     #[test]
     fn workspace_aliases_are_resolved_at_the_actual_consumer() {
-        let workspace: toml::Value =
-            toml::from_str("renamed = { package = 'oer-chips-esp32s31-pac', path = 'pac' }")
-                .unwrap();
+        let workspace: toml::Value = toml::from_str(
+            "renamed = { package = 'oer-soc-espressif-esp32s31-pac', path = 'pac' }",
+        )
+        .unwrap();
         let consumer: toml::Value =
             toml::from_str("[dependencies]\nrenamed = { workspace = true }").unwrap();
         let mut found = Vec::new();
@@ -12416,11 +12598,11 @@ fn a_unit_is_bound_to_no_chip_and_the_chip_stands_on_it() {
     ));
     assert!(role_allows(Role::Unit, Role::Portable, "portable/bounded"));
     for (to, path) in [
-        (Role::Pac, "chips/esp32s31/pac"),
-        (Role::Hal, "chips/esp32s31/hal"),
-        (Role::Ip, "chips/esp32s31/ip/pmu/block"),
+        (Role::Pac, "soc/espressif/esp32s31/pac"),
+        (Role::Hal, "soc/espressif/esp32s31/hal"),
+        (Role::Ip, "soc/espressif/esp32s31/ip/pmu/block"),
         (Role::Unit, unit),
-        (Role::Facts, "chips/esp32s31/knowledge"),
+        (Role::Facts, "soc/espressif/esp32s31/knowledge"),
         (Role::Device, "devices/d/device"),
     ] {
         assert!(!role_allows(Role::Unit, to, path), "{path}");
@@ -12435,13 +12617,16 @@ fn a_unit_is_bound_to_no_chip_and_the_chip_stands_on_it() {
 fn a_model_is_the_model_component_of_its_unit_s_directory() {
     assert_eq!(role("devices/another-die/model"), Some(Role::DeviceModel));
     assert_eq!(
-        role("chips/esp32s31/ip/memspi3/model"),
+        role("soc/espressif/esp32s31/ip/memspi3/model"),
         Some(Role::BlockModel)
     );
-    assert_eq!(role("chips/esp32s31/ip/memspi3/block"), Some(Role::Ip));
-    assert_eq!(role("chips/esp32s31/ip/memspi3"), None);
     assert_eq!(
-        role("chips/esp32s31/testing/models"),
+        role("soc/espressif/esp32s31/ip/memspi3/block"),
+        Some(Role::Ip)
+    );
+    assert_eq!(role("soc/espressif/esp32s31/ip/memspi3"), None);
+    assert_eq!(
+        role("soc/espressif/esp32s31/testing/models"),
         Some(Role::ChipModels)
     );
     assert_eq!(role("devices/another-die/model/extra"), None);
@@ -12459,12 +12644,12 @@ fn the_models_edges_keep_a_device_s_model_off_the_chip() {
     assert!(!role_allows(
         Role::DeviceModel,
         Role::Pac,
-        "chips/esp32s31/pac"
+        "soc/espressif/esp32s31/pac"
     ));
     assert!(!role_allows(
         Role::DeviceModel,
         Role::BlockModel,
-        "chips/esp32s31/ip/b/model"
+        "soc/espressif/esp32s31/ip/b/model"
     ));
     assert!(!role_allows(
         Role::DeviceModel,
@@ -12474,7 +12659,7 @@ fn the_models_edges_keep_a_device_s_model_off_the_chip() {
     assert!(role_allows(
         Role::BlockModel,
         Role::Pac,
-        "chips/esp32s31/pac"
+        "soc/espressif/esp32s31/pac"
     ));
     assert!(role_allows(
         Role::BlockModel,
@@ -12499,12 +12684,12 @@ fn the_models_edges_keep_a_device_s_model_off_the_chip() {
     assert!(role_allows(
         Role::ChipModels,
         Role::BlockModel,
-        "chips/esp32s31/ip/b/model"
+        "soc/espressif/esp32s31/ip/b/model"
     ));
     assert!(!role_allows(
         Role::Ip,
         Role::BlockModel,
-        "chips/esp32s31/ip/b/model"
+        "soc/espressif/esp32s31/ip/b/model"
     ));
     assert!(!role_allows(
         Role::IpDriver,

@@ -1,7 +1,7 @@
 
 #![no_std]
 #![no_main]
-use oer_chips_family_platform_executor::task::{Body, poll};
+use oer_soc_espressif_family_platform_executor::task::{Body, poll};
 struct First;
 struct Second;
 struct Third;
@@ -22,5 +22,5 @@ fn unpolled() { poll::<Third>(); }
 #[unsafe(no_mangle)] pub extern "C" fn _start() -> ! {
     loop { polls(core::hint::black_box(0)); polls(core::hint::black_box(1)); }
 }
-#[unsafe(no_mangle)] pub fn keep() { core::hint::black_box(oer_chips_family_platform_executor::task::poll_task::<Third> as fn(oer_chips_family_platform_executor::task::PollBoundary) -> bool); }
+#[unsafe(no_mangle)] pub fn keep() { core::hint::black_box(oer_soc_espressif_family_platform_executor::task::poll_task::<Third> as fn(oer_soc_espressif_family_platform_executor::task::PollBoundary) -> bool); }
 #[panic_handler] fn panic(_: &core::panic::PanicInfo) -> ! { loop {} }

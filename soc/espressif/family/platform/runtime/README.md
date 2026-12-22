@@ -1,0 +1,179 @@
+# Espressif staged runtime
+
+`oer-soc-espressif-family-platform-runtime` owns stage-two entry, SRAM initialization,
+traps, vector tables, hart-local critical sections, interrupt stacks and
+retained panic/fatal reporting. Chip access uses the platform port selected
+by the image's `entry!` parameter. Build-time chip facts generate the
+vectors, stack symbols and default handlers. The line entries, the vector
+tables' words and the secondary entries are generated only for the harts the
+image runs: the image pipeline passes its used-hart word as
+`OPEN_RADIO_USED_HARTS` (absent, every hart of the chip), `_runtime_mtvt`
+holds a table for each hart up to the highest of them, and `launch` of a hart
+the image does not declare does not compile.
+
+`_runtime_start` initializes application data and SRAM interrupt/DMA sections,
+selects the boot hart's PSRAM task stack and calls the image's `runtime_main`.
+
+An image that declares a secondary hart starts it during boot, before any
+executor, with `secondary::launch` over the platform's `SecondaryStart`: the
+hart's linked stacks and a fresh SRAM handshake are checked, the platform
+releases the hart into its generated `_runtime_start_h<N>`, the boot hart
+waits for ENTERED (`secondary-entered`), retires the boot word, moves the
+hart's interrupt grant and the image's parts for it into the hart's
+`Mailbox`, fences, publishes ACK and waits for READY (`secondary-ready`)
+under the image's deadline. The entry (`entry.rs`, generated per secondary
+from the facts) masks interrupts first, installs a stack-free fault stub,
+checks PMP, programs the facts' PMA chain with read-back, installs `gp`, its
+PSRAM task stack and the FPU and tail-calls `runtime_secondary_main_h<N>`,
+the root the image declares with `secondary_entry!` beside its mailbox (in
+SRAM). The root checks its hart, takes the mailbox once, mints the hart's one
+`SecondaryHandoff`, installs the hart's interrupt stack and the common
+exception path, reports READY and calls the image's hart main. A fault
+before READY stores its kind and observations; `LaunchFailure::reset`
+records any failure (`SecondaryLaunch` or `SecondaryEarlyFault`) and resets.
+Only an image that launches a hart links its entry.
+
+The hart main makes the hart's own interrupt context:
+`SecondaryHandoff::adopt` makes the hart's controller from its grant on the
+hart itself (its CLIC is reachable only from it, `HW1_S31_CLIC_20261026`),
+installs a router over it that silences the hart's bank and disables its
+lines, and returns the hart's `Adopted<C, H>`. Like the boot hart's, it
+lends the router with `Hart<H>` for executor startup, and
+`enable_interrupts` checks the hart's vectors, routes and lines, consumes
+pre-admission authority and returns the router with `Hart<H>`. Each hart has
+one grant, so one controller and one router. `SecondaryHandoff::idle`
+leaves a hart masked with its grant unused.
+`entry!` supplies that entry, the image's single panic handler and the common
+CPU-exception handler. The image
+passes the HAL reset root's unstarted runtime partition to `adoption::run`,
+with its composition binding, interrupt table, board mapping adapter and
+previous-fault reporter. The runner calls `oer-soc-espressif-family-boot::adoption::initialize`
+for CPU-rate/clock adoption, console/core/debug installation, runtime watchdog
+arming and interrupt-owner publication. Isolated verifiers call that same driver
+without linking the runtime. The HAL split performs no startup effects.
+
+The image's ownership projection callback runs after console installation and
+watchdog arming, before mapping/context adoption. It consumes the reset-cause
+owner once, reports raw causes for every hart, reports image retained records,
+and forwards the owners needed by the image. HIL also keeps the reset-cause
+value snapshot for later boot evidence. The runner reports the runtime's named,
+boot and CPU-exception records, then calls the family mapping-adoption API and
+installs the interrupt context. Only a successful arm/adopt path constructs
+`adoption::Runtime`; its constructor and fields are private. `into_parts`
+returns the projected hardware, mapping and interrupt context together.
+`prepare` exposes the initialized phase as an opaque `Prepared`; its owners stay
+private until `Prepared::adopt` invokes the projection and completes adoption.
+HIL reports reset/retained evidence there and emits its startup banner and
+layout checks after successful adoption. `run` uses the same preparation and
+completion implementation.
+Adoption writes no CPU clock, PSRAM, cache or MMU register and repeats no cold boot.
+
+Adoption makes the boot hart's controller from its grant
+(`adoption::Binding::controller`, on the boot hart), installs the SRAM
+interrupt stack and vectors, silences sources and disables lines through
+that controller. Geometry and level-bit
+mismatches return `BootError`. The returned `Adopted` lends its router and
+affine hart token for executor setup. `enable_interrupts` checks vectors,
+routes and lines, consumes pre-admission authority and returns the router
+with that same hart. [Interrupt-table](../interrupt-table/README.md) owns
+binding and its `Bound`/`Silent` event authority.
+
+Stage-two code, ordinary data and task stacks use PSRAM. Interrupt entries,
+hot code, critical state, DMA and interrupt stacks use internal SRAM; image
+checks enforce placement. Each interrupt stack is painted on first install.
+`stacks::current_hart_interrupt_stack_free_bytes` accepts only initialized
+thread-mode calls, masks local interrupts for the bounded scan and restores
+their state. Observed writes do not establish maximum possible depth.
+
+In a `cfg(oer_trace)` build each interrupt entry, right after it saved the
+interrupted registers, stores the interrupted `ra` into its hart's word of
+an SRAM record (`.critical.bss.interrupted_ra`, exported as
+`_runtime_interrupted_ra`, whose aligned word stores the stack analysis'
+entry check allows). `stacks::interrupted_ra` reads the current hart's
+word: the `ra` of the code the most recent entry on this hart interrupted,
+meaningful in a handler at the hart's highest bound level, such as a PC
+sampler. Without the cfg the entries assemble unchanged and the record
+does not exist.
+
+The panic handler records bounded binary details in retained memory without
+formatting. Interrupt-context records omit text and location metadata that
+may be cached; task-context records can retain them. An optional hook receives
+`PanicDetails` and the winning terminal claim after capture with the local hart
+masked and the others stopped, or the stop failure. Hooks and their callees/data
+stay in SRAM or retained memory and take no locks. The image resets.
+
+The exception entry captures `mcause`, `mepc` and `mtval` in the existing
+96-byte frame before Rust/platform work. It commits that frame before peer stop
+and optional image observations, then resets. Reentry preserves the first
+committed minimum and skips the recorder. One reset-attempt gate bounds the
+handler nesting; a fault in reset reaches the architectural halt and preserved
+watchdog. The exported bound of three exception frames participates in IRQ stack
+sums. These guarantees require intact SRAM, trap entry and local mask code;
+capture and retention remain best effort.
+
+The hart's debug triggers (`debug-triggers` in the chip facts, 4 on the S31)
+are the platform's in part: trigger 0 watches the guard below the hart's
+task stack, trigger 2 the guard below its interrupt stack, and
+trigger 1 stays free; both used triggers are checked against the count at
+compile time. A trigger a connected debugger owns (`tdata1.dmode`) stays its
+own and watches nothing for the runtime. Armed (`mcontrol` M-mode, store,
+NAPOT, action 0, timing 0), a store into a watched region raises a
+breakpoint exception (`mcause` 3) at the storing instruction. The
+trap enters the common exception entry on the interrupt stack below the
+current `sp`; the entry clears `tcontrol.mte`, so its own frame inside the
+guard does not trigger again, and the guard holds that frame when the
+exception bound plus the largest reached frame fits it (the guard table of
+`interrupt-stack.txt`). The handler (`trap::handle`) commits `mcause`,
+`mepc` and `mtval` as the retained CPU-exception record (`Domain::CpuException`)
+and resets through the platform's reset (`fatal::reset_claimed`); the next
+boot's `adoption::run` reports the record. What
+`mtval` holds for a trigger hit on this core is not established. A store
+that lowers `sp` past the guard in one frame, or a write that skips it, is
+not caught.
+
+An image may decline its interrupt stacks' guards (`isr-stack-guard =
+"declined"`); the build script then leaves `isr_stack_guard` unset and the
+runtime compiles no arming code, and the linker places no guard bytes. Such
+an image loses that watch and nothing else: an overflow of hart 0's
+interrupt stack runs below the SRAM's start, one of hart 1's into the top of
+hart 0's stack, and neither is reported. The task stacks' guards are the
+image's choice the same way (`stack-guard = "declined"`: the build
+script leaves `stack_guard` unset, and no guard bytes and no arming of
+trigger 0 remain); an overflow of a task stack then runs into what lies
+below it. Over a proven bound an overflow is not a case: the guards are
+reported, never a gate.
+
+`retained_fault` owns a boot-initialized SRAM election. `claim` returns an
+exclusive terminal claim or typed `Reentered`, without waiting. The winning
+claim and every slot it commits remain held until reset. The same terminal
+may commit supplemental hook observations in separate slots of the same format.
+A losing terminal requests reset without invoking another recorder.
+
+Every staged fault slot uses `oer-portable-diagnostics::fault::Record`, layout version 1:
+eight numeric header words (completion, version, payload length, registry class,
+domain, reason, captured hart or an unavailable sentinel, and context), 280
+payload bytes and a checksum, 316 bytes in total. Commit publishes completion last; unsupported versions, oversized payloads and corrupt
+records return typed errors. There is no previous-layout decoder.
+
+`panic::peek_previous` only reads: it returns a retained panic and writes or
+clears nothing. Every other retained fault is reported by `adoption::run`
+after the console's parts are installed. The diagnostics renderers clear an
+ordinary panic only after whole output of its exact snapshot; named faults and
+image reporters likewise clear only after their complete output went out whole
+(`oer_portable_diagnostics::Written::Whole`: the FIFO took every byte and sending
+started, the host's receipt is not observed). A dropped, refused or partly
+written report keeps the record for a later boot.
+The HIL console serves the panic and the exception the boot read before its
+report printed and cleared them. Output refusal retains diagnostic bytes. A new boot's
+first terminal may replace an unreported older record. Retention is best effort;
+checksums are not a power-loss or `ResetRtc` retention guarantee.
+
+Chip composition owns PHY and Wi-Fi fault records (`oer-soc-espressif-esp32s31-platform-runtime`).
+The runtime's generic `fatal::reset_recording` performs their final reset;
+protocol cores do not acquire that policy. The
+[bootstrap](../bootstrap/README.md) owns cold initialization and
+[staged layout](../layout/README.md) owns the image boundary.
+
+`layout::payload_crc32` reads the image's identity from its own stage-two
+header: the payload CRC-32 the host packer wrote after the link (the linker
+script names the word `__runtime_payload_crc32`) and the bootstrap checked.

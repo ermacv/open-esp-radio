@@ -4,10 +4,10 @@
 
 use core::cell::{Cell, RefCell};
 
-use oer_chips_esp32s31_radio_phy::wait::{
+use oer_portable_settle::{SettleCounter, SettleLimit};
+use oer_soc_espressif_esp32s31_radio_phy::wait::{
     Departure, Edge, Kinds, Polled, Seen, Span, WaitTally, Waited,
 };
-use oer_portable_settle::{SettleCounter, SettleLimit};
 use oer_tools_test_journal::{Answers, JournalLog};
 
 use oer_tools_analysis_journal_run::planes::{self, Asked, Mark};
@@ -149,9 +149,9 @@ pub fn to_end<F: Future>(future: F, polls: u32) -> Option<F::Output> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_chips_esp32s31_hal::radio::phy::i2c::analog_i2c;
-    use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
     use oer_portable_time::Duration;
+    use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
+    use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
     use oer_tools_test_journal::Entry;
 
     fn limit(micros: u64) -> SettleLimit {

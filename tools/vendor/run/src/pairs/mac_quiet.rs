@@ -4,12 +4,12 @@
 //! The way back, `ic_mac_init` against `WifiMacHal::resume`, is the vendor's
 //! exactly and has no pair.
 
-use oer_chips_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
-use oer_chips_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
-use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
-use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_chips_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
+use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
 use oer_tools_analysis_journal_run::planes::Mark;
 use oer_tools_test_journal::{AsWritten, Direction, JournalLog};
 
@@ -25,7 +25,7 @@ const CASES: [Idle; 1] = [Idle];
 pub const PAIR: Pair<Idle> = Pair {
     name: "mac-quiet",
     vendor: "hal_mac_deinit",
-    ours: "oer_chips_esp32s31_hal::radio::ieee80211::mac::WifiMacHal::quiet",
+    ours: "oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::WifiMacHal::quiet",
     start: Start::Mac,
     arguments: |_| Vec::new(),
     structures: None,

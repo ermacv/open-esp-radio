@@ -190,7 +190,7 @@ pub fn bootstrap_sram(memory: &Memory, rom: Option<&Rom>, stage: &SecondStage) -
 }
 
 /// The address of the boot's stage word
-/// (`oer_chips_family_platform_layout::boot_stage`), one word of the ISA
+/// (`oer_soc_espressif_family_platform_layout::boot_stage`), one word of the ISA
 /// ([`Widths::WORD_BYTES`]): the last word of the
 /// chip's retained memory below `stage`'s reserved tail.
 pub fn boot_stage_word(memory: &Memory, stage: &SecondStage) -> Result<u32> {

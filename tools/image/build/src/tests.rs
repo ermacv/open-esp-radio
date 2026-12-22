@@ -379,17 +379,17 @@ fn repository_files() -> impl Iterator<Item = (&'static str, &'static str)> {
         .copied()
         .chain([
             (
-                "chips/esp32c5/facts/peer.toml",
-                include_str!("../../../../chips/esp32c5/facts/peer.toml"),
+                "soc/espressif/esp32c5/facts/peer.toml",
+                include_str!("../../../../soc/espressif/esp32c5/facts/peer.toml"),
             ),
             (
-                "chips/esp32c5/vendor/esp-idf/second-stage.toml",
-                include_str!("../../../../chips/esp32c5/vendor/esp-idf/second-stage.toml"),
+                "soc/espressif/esp32c5/vendor/esp-idf/second-stage.toml",
+                include_str!("../../../../soc/espressif/esp32c5/vendor/esp-idf/second-stage.toml"),
             ),
             (
-                "chips/esp32c5/vendor/esp-idf/partitions/applications.csv",
+                "soc/espressif/esp32c5/vendor/esp-idf/partitions/applications.csv",
                 include_str!(
-                    "../../../../chips/esp32c5/vendor/esp-idf/partitions/applications.csv"
+                    "../../../../soc/espressif/esp32c5/vendor/esp-idf/partitions/applications.csv"
                 ),
             ),
             (

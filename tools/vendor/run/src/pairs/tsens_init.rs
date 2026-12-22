@@ -8,18 +8,18 @@
 //! expectation writes it out from the override's source, as one named item
 //! (`idf_tsens_power_on`).
 
-use oer_chips_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_temperature_device;
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::words;
-use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
-use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
-use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
-use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
-use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
-use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_portable_address_space::Offset;
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_temperature_device;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::words;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
+use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
+use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_tools_analysis_journal_run::planes::{Asked, Mark, Time};
 use oer_tools_analysis_riscv_execute::Reg;
 use oer_tools_test_journal::{Access, AsWritten, Direction, JournalLog, Region, Width};
@@ -36,7 +36,7 @@ const CASES: [Cold; 1] = [Cold];
 pub const PAIR: Pair<Cold> = Pair {
     name: "tsens-read-init",
     vendor: "phy_tsens_read_init",
-    ours: "oer_chips_esp32s31_hal::peripherals::temperature_sensor::TemperatureDevice::power_on_for_registration",
+    ours: "oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureDevice::power_on_for_registration",
     start: Start::InLibrary,
     arguments,
     structures: None,
@@ -83,7 +83,7 @@ fn run_ours<'c>(
 ) -> Result<super::Made, String> {
     with_temperature_device(log, memories, |device| {
         let _powered = device.power_on_for_registration(|| {
-            oer_chips_esp32s31_radio_phy::wait::short_settle(counter, SAR_I2C_RESET_SETTLE);
+            oer_soc_espressif_esp32s31_radio_phy::wait::short_settle(counter, SAR_I2C_RESET_SETTLE);
         });
         super::Made::accesses(log)
     })

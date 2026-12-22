@@ -29,34 +29,34 @@ class Edits(unittest.TestCase):
 
     def test_generated_files_are_regenerated_not_edited(self):
         for tool, path, command in [
-            ("Edit", "/w/chips/esp32s31/vendor/facts/provenance.toml", "re-deriving"),
+            ("Edit", "/w/soc/espressif/esp32s31/vendor/facts/provenance.toml", "re-deriving"),
         ]:
             self.assert_blocked(tool, path, command)
 
     def test_handwritten_neighbours_stay_editable(self):
         for path in [
-            "/w/chips/esp32s31/pac/src/lib.rs",
-            "/w/chips/esp32s31/registers/chip.toml",
-            "/w/chips/esp32s31/registers/types/uart.toml",
-            "/w/chips/esp32s31/registers/layouts/wifi-rx-dma-descriptor.toml",
-            "/w/chips/esp32s31/registers/policy.toml",
-            "/w/chips/esp32s31/vendor/artifacts.toml",
+            "/w/soc/espressif/esp32s31/pac/src/lib.rs",
+            "/w/soc/espressif/esp32s31/registers/chip.toml",
+            "/w/soc/espressif/esp32s31/registers/types/uart.toml",
+            "/w/soc/espressif/esp32s31/registers/layouts/wifi-rx-dma-descriptor.toml",
+            "/w/soc/espressif/esp32s31/registers/policy.toml",
+            "/w/soc/espressif/esp32s31/vendor/artifacts.toml",
             "/w/.claude/hooks/pre_tool_use.py",
-            "/w/chips/esp32s31/platform/layout/build.rs",
-            "/w/chips/family/facts/layers/family.toml",
+            "/w/soc/espressif/esp32s31/platform/layout/build.rs",
+            "/w/soc/espressif/family/facts/layers/family.toml",
         ]:
             self.assertEqual(run("Edit", file_path=path), (0, ""), path)
 
 
 class Reads(unittest.TestCase):
     def test_a_generated_file_is_never_read_whole(self):
-        status, stderr = run("Read", file_path="/w/chips/esp32s31/vendor/facts/provenance.toml")
+        status, stderr = run("Read", file_path="/w/soc/espressif/esp32s31/vendor/facts/provenance.toml")
         self.assertEqual(status, 2)
         self.assertIn("grep it with an explicit path", stderr)
         for command in [
-            "head -n 50 chips/esp32s31/vendor/facts/provenance.toml",
-            "cd x && cat chips/esp32s31/vendor/facts/provenance.toml",
-            "git show HEAD:chips/esp32s31/vendor/facts/provenance.toml",
+            "head -n 50 soc/espressif/esp32s31/vendor/facts/provenance.toml",
+            "cd x && cat soc/espressif/esp32s31/vendor/facts/provenance.toml",
+            "git show HEAD:soc/espressif/esp32s31/vendor/facts/provenance.toml",
         ]:
             status, stderr = run("Bash", command=command)
             self.assertEqual(status, 2, command)
@@ -69,8 +69,8 @@ class Reads(unittest.TestCase):
             "cargo build -p oer-xtask",
             "pkill -f cargo",
             "sleep 30",
-            "grep -n x chips/esp32s31/vendor/facts/provenance.toml",
-            "cat chips/esp32s31/platform/layout/build.rs",
+            "grep -n x soc/espressif/esp32s31/vendor/facts/provenance.toml",
+            "cat soc/espressif/esp32s31/platform/layout/build.rs",
         ]:
             self.assertEqual(run("Bash", command=command), (0, ""), command)
 

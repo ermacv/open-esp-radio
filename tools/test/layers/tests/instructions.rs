@@ -14,9 +14,9 @@ use proc_macro2::{TokenStream, TokenTree};
 
 // Only these crates/files may own assembly outside the instruction API.
 const ABI_ASSEMBLY: &[(&str, &[&str])] = &[
-    ("chips/family/platform/bootstrap", &["src/entry.rs"]),
+    ("soc/espressif/family/platform/bootstrap", &["src/entry.rs"]),
     (
-        "chips/family/platform/runtime",
+        "soc/espressif/family/platform/runtime",
         &["src/entry.rs", "src/stacks.rs"],
     ),
 ];
@@ -88,7 +88,7 @@ fn allowed(package: &str, file: &str, instruction: &str) -> bool {
     ABI_ASSEMBLY
         .iter()
         .any(|(owner, files)| package == *owner && files.contains(&file))
-        || package == "chips/esp32s31/platform/bootstrap"
+        || package == "soc/espressif/esp32s31/platform/bootstrap"
         || package.starts_with("hil/probes/")
 }
 
@@ -264,23 +264,23 @@ fn abi_exceptions_do_not_allow_inline_operations_or_other_files() {
     assert!(allowed("portable/riscv", "src/instructions.rs", "asm"));
     for instruction in ["asm", "global_asm", "naked_asm"] {
         assert!(!allowed(
-            "chips/family/platform/bootstrap",
+            "soc/espressif/family/platform/bootstrap",
             "src/runtime.rs",
             instruction
         ));
     }
     assert!(allowed(
-        "chips/family/platform/runtime",
+        "soc/espressif/family/platform/runtime",
         "src/stacks.rs",
         "global_asm"
     ));
     assert!(!allowed(
-        "chips/family/platform/runtime",
+        "soc/espressif/family/platform/runtime",
         "src/stacks.rs",
         "asm"
     ));
     assert!(!allowed(
-        "chips/family/platform/runtime",
+        "soc/espressif/family/platform/runtime",
         "src/other.rs",
         "naked_asm"
     ));

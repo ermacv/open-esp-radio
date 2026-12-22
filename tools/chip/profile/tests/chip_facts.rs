@@ -11,19 +11,22 @@
 //! facts and the chip's stack policy; the linker scripts and the bootstrap
 //! read it; its bootstrap SRAM is the vendor SDK's second stage's,
 //! `oer-tools-vendor-boot-chain`), and the zeroed sections of
-//! `oer-chips-family-platform-layout`. The stage-two header is compared
+//! `oer-soc-espressif-family-platform-layout`. The stage-two header is compared
 //! with the facts at compile time, in the chip's layout crate.
 
 use std::collections::BTreeSet;
 
-use oer_chips_family_platform_layout::{
+use oer_soc_espressif_family_platform_layout::{
     Layout, Region as LayoutRegion, zeroed::RUNTIME_ZEROED_REGIONS,
 };
 use oer_tools_chip_facts::{Facts, Region, RegionName};
 use oer_tools_chip_profile::Profile;
 use oer_tools_vendor_boot_chain::second_stage::{self, SecondStage};
 
-const CHIPS: [(&str, Layout); 1] = [("esp32s31", oer_chips_esp32s31_platform_layout::LAYOUT)];
+const CHIPS: [(&str, Layout); 1] = [(
+    "esp32s31",
+    oer_soc_espressif_esp32s31_platform_layout::LAYOUT,
+)];
 
 fn profile(id: &str) -> Facts {
     Profile::tracked(id).unwrap().facts

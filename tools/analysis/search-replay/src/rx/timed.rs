@@ -31,7 +31,7 @@ use super::{Attempt, Bank, Ended, Stage, estimates};
 /// The CPU's rate the attempts' cycles count at: the runtime's default
 /// clock profile.
 ///
-/// SOURCE: `chips/esp32s31/hal/src/system/boot.rs` (`ClockProfile::DEFAULT`
+/// SOURCE: `soc/espressif/esp32s31/hal/src/system/boot.rs` (`ClockProfile::DEFAULT`
 /// is `Mhz320`, the vendor's `ESP_DEFAULT_CPU_FREQ_MHZ`).
 pub const CYCLES_PER_MICROSECOND: u32 = 320;
 /// The shift's step in the fit, µs.

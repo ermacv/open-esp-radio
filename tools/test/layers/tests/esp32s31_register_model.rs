@@ -1,4 +1,4 @@
-//! The ESP32-S31 chip root and its block types (`chips/esp32s31/registers/
+//! The ESP32-S31 chip root and its block types (`soc/espressif/esp32s31/registers/
 //! {chip.toml,types/,layouts/}`) load through the block-type loader with
 //! every evidence catalog beside them: the vendor blocks the import spec
 //! names, the curated blocks no vendor header describes, the analog-I2C
@@ -70,7 +70,7 @@ fn the_model_names_every_place_it_is_read_from() {
     let (fs, root, files) = carried();
     let chip = Chip::load(&fs, &root, "esp32s31").expect("the model loads from the carried files");
     for file in files.iter().filter(|file| {
-        file.starts_with("chips/esp32s31/registers")
+        file.starts_with("soc/espressif/esp32s31/registers")
             || file.starts_with("ip")
             || file.starts_with("devices")
     }) {
@@ -90,7 +90,7 @@ fn the_model_names_every_place_it_is_read_from() {
 #[test]
 fn a_model_that_disagrees_with_its_facts_does_not_load() {
     let (fs, root, _) = carried();
-    let path = root.join("chips/esp32s31/facts/chip.toml");
+    let path = root.join("soc/espressif/esp32s31/facts/chip.toml");
     let facts = String::from_utf8(fs.read(&path).expect("the facts")).expect("text");
     let named = "power-on = \"CHIP_POWER_ON\"";
     assert_eq!(facts.matches(named).count(), 1);

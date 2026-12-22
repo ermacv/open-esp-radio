@@ -1,14 +1,14 @@
 //! The words around the accelerator as they lie, and the clocks one command
 //! runs on.
 
-use oer_chips_esp32s31_hal::peripherals::aes::{AesInterrupt, AesParts, AesRegisters};
-use oer_chips_esp32s31_hal::peripherals::crypto_clocks::{
-    ClockGate, CryptoClocks, CryptoClocksOn, CryptoSource, Reference240, Reset,
-};
-use oer_chips_esp32s31_hal::peripherals::ecc::{EccMemories, EccSurroundings};
-use oer_chips_family_platform_interrupt_table::Silent;
 use oer_hil_services_ecc_facts::{Clocks, Level, Reference, Source};
 use oer_portable_diagnostics::name;
+use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesInterrupt, AesParts, AesRegisters};
+use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{
+    ClockGate, CryptoClocks, CryptoClocksOn, CryptoSource, Reference240, Reset,
+};
+use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{EccMemories, EccSurroundings};
+use oer_soc_espressif_family_platform_interrupt_table::Silent;
 
 /// The words as they lie.
 pub(crate) fn read(

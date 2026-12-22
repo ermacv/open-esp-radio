@@ -164,7 +164,8 @@ fn a_record_not_analysed_shows_why_and_its_memory() {
 
 #[test]
 fn a_name_is_short_for_the_eye_and_whole_in_its_hover() {
-    let name = "oer_chips_family_platform_executor::task::poll_task::<oer_hil_probes_x::A<u8>, B>";
+    let name =
+        "oer_soc_espressif_family_platform_executor::task::poll_task::<oer_hil_probes_x::A<u8>, B>";
     assert_eq!(
         short(name, 80),
         "family_platform_executor::task::poll_task::<…>"

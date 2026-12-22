@@ -1,5 +1,5 @@
 //! `cargo pins`: fetch and verify a chip's pinned vendor artifacts
-//! (`chips/<chip>/vendor/artifacts.toml`) into the host-wide store that
+//! (`soc/<vendor>/<soc>/vendor/artifacts.toml`) into the host-wide store that
 //! every checkout's `target/vendor` links to. This program parses the command
 //! line and calls `oer-tools-pins-artifacts`.
 

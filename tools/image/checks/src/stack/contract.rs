@@ -74,7 +74,7 @@ pub(crate) fn tracked_margin(id: &str) -> u32 {
 
 #[cfg(any(test, feature = "test-support"))]
 fn tracked_policy(id: &str) -> oer_tools_chip_profile::policy::StackPolicy {
-    let text = oer_tools_chip_facts::tracked::text(&format!("chips/{id}/facts/stack.toml"))
+    let text = oer_tools_chip_facts::tracked::text(&format!("soc/espressif/{id}/facts/stack.toml"))
         .expect("a tracked stack policy");
     toml::from_str(text).expect("a stack policy")
 }

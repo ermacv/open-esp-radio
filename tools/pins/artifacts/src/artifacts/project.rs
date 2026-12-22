@@ -2,7 +2,7 @@
 //!
 //! The supported chips are those with a profile
 //! ([`oer_tools_chip_profile::Profile`]); a chip has a vendor verification project
-//! when its pins `chips/<chip>/vendor/artifacts.toml` also exist. Its verification
+//! when its pins `soc/<vendor>/<soc>/vendor/artifacts.toml` also exist. Its verification
 //! files live at fixed paths below that directory, so no task keeps its own
 //! list of chips.
 use crate::artifacts::Result;
@@ -110,11 +110,11 @@ mod tests {
             let chip = Project(name.to_owned());
             assert_eq!(
                 chip.artifacts(),
-                format!("chips/{name}/vendor/artifacts.toml")
+                format!("soc/espressif/{name}/vendor/artifacts.toml")
             );
             assert_eq!(
                 chip.provenance_registry(),
-                format!("chips/{name}/vendor/facts/provenance.toml")
+                format!("soc/espressif/{name}/vendor/facts/provenance.toml")
             );
         }
     }

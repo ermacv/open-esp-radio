@@ -14,8 +14,8 @@ oer-protocols-hil-agent = { path = "../../protocols/hil/agent", default-features
 
 # The console and the boot evidence run on the chip target only.
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-oer-chips-esp32s31-platform-runtime = { path = "../../chips/esp32s31/platform/runtime" }
-oer-chips-family-platform-runtime = { path = "../../chips/family/platform/runtime" }
+oer-soc-espressif-esp32s31-platform-runtime = { path = "../../soc/espressif/esp32s31/platform/runtime" }
+oer-soc-espressif-family-platform-runtime = { path = "../../soc/espressif/family/platform/runtime" }
 oer-portable-riscv = { path = "../../portable/riscv" }
 embedded-io-async = "0.7.0"
 

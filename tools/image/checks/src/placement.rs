@@ -44,7 +44,7 @@ pub fn bootstrap(sram: Region, flash: Region, elf: &[u8]) -> Result<BootstrapPla
         // The S31 loader needs two mapped image records, not flash code:
         // payload and tuning reference are separate read-only sources.
         // SOURCE: ESP-IDF 9a97f6c5 bootloader_utility.c:800-849;
-        // chips/esp32s31/vendor/esp-idf/second-stage.toml. The staged encoder
+        // soc/espressif/esp32s31/vendor/esp-idf/second-stage.toml. The staged encoder
         // audits the actual ESP segment count after adjacent sections merge.
         let allowed_flash = flash.contains_range(section.address, end)
             && !section.executable

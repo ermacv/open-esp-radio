@@ -2,13 +2,6 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use oer_chips_esp32s31_hal::peripherals::aes::{
-    AesInterrupt, AesParts, AesRegisters, AesState, KeyWords, Registers as _,
-};
-use oer_chips_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, Reference240};
-use oer_chips_esp32s31_hal::peripherals::ecc::{EccParts, EccPlacement};
-use oer_chips_esp32s31_hal::system::cycles::CycleCounter;
-use oer_chips_family_platform_interrupt_table::Silent;
 use oer_hil_services_ecc_facts::{
     self as service, By, Calculate, Calculated, Chain, Chained, Clocks, Cut, Delivered, Encrypt,
     Encrypted, End, Found, MOST_MICROS, Next, Number, Operands, Start, Then, WasCut, Work,
@@ -19,10 +12,17 @@ use oer_ip_espressif_ecc_block::{
 };
 use oer_portable_riscv::interrupt_free;
 use oer_portable_settle::SettleCounter as _;
+use oer_soc_espressif_esp32s31_hal::peripherals::aes::{
+    AesInterrupt, AesParts, AesRegisters, AesState, KeyWords, Registers as _,
+};
+use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, Reference240};
+use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{EccParts, EccPlacement};
+use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
+use oer_soc_espressif_family_platform_interrupt_table::Silent;
 
 use crate::clocks::{self, Group};
 
-oer_chips_family_platform_runtime::placed_static! {
+oer_soc_espressif_family_platform_runtime::placed_static! {
     /// The runs of the accelerator's handler since the task last took them.
     static RUNS: AtomicU32 = AtomicU32::new(0), in critical_data "ecc_facts";
 }

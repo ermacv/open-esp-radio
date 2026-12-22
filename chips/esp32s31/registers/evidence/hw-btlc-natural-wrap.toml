@@ -1,6 +1,0 @@
-# Natural-period PAC-only observation; no RF.
-schema = 1
-
-[[sources]]
-id = "HW27_S31_BTLC_NATURAL_20261027"
-description = "SOURCE: s31-a, hw27-20261027-btlc-natural-01 selection 230 after readiness231, 230-natural.json/analysis.json:38-minute PAC-only observation, CLOCK_SHIFT3, CONFIG24=0, CONTROL0=1, nominal40MHz, no VALUE write/TIMER_ARM, CPU IRQs off. One natural wrap bracket2147.476077875..2147.486089350s agrees with2MHz; primary bank1=2/source 124 retained102.519s then affine ack clears, NRT/source 133 zero. No multi-wrap counts, ISR/production continuity, universal rate equation or oscillator calibration. Details: oer-notes/evidence/chips-notes/chips/esp32s31/registers/evidence/hw-btlc-natural-wrap.toml (source HW27_S31_BTLC_NATURAL_20261027)."

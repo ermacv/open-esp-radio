@@ -4,7 +4,7 @@
 //! the ROM, the chip's first stage (`oer_tools_chip_facts::RomBoot`): no
 //! type joins them, and a reader takes the one it needs.
 //!
-//! A chip's files lie in `chips/<chip>/vendor/esp-idf/` ([`directory`]):
+//! A chip's files lie in `soc/<vendor>/<soc>/vendor/esp-idf/` ([`directory`]):
 //! `second-stage.toml` and `partitions/applications.csv`. Nothing here
 //! touches the file system: a [`Source`] reads the files, the tracked one
 //! ([`tracked`]) for the build scripts.
@@ -36,5 +36,5 @@ pub mod tracked;
 /// The directory of chip `chip`'s boot chain after the ROM, relative to the
 /// root: its SDK's, ESP-IDF's.
 pub fn directory(chip: &str) -> String {
-    format!("chips/{chip}/vendor/esp-idf")
+    format!("soc/espressif/{chip}/vendor/esp-idf")
 }

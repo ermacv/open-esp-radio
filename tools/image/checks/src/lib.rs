@@ -766,7 +766,7 @@ impl Gates {
         let profile = &image_profile;
         let chip = |table: &str| {
             format!(
-                "chips/{}/facts/chip.toml names no {table}",
+                "soc/espressif/{}/facts/chip.toml names no {table}",
                 profile.facts.id
             )
         };
@@ -1047,7 +1047,7 @@ impl Gates {
         }
         if input.profile.facts.rom.is_none() {
             let missing = CheckResult::MissingContract(format!(
-                "chips/{}/facts names no ROM layer with a [rom] ELF",
+                "soc/espressif/{}/facts names no ROM layer with a [rom] ELF",
                 input.profile.facts.id
             ));
             for name in self.requested(CheckedElf::Bootstrap) {

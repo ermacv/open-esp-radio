@@ -11,13 +11,13 @@
 //! `function-records` of both on `pin:esp32s31/rom` and
 //! `pin:esp32s31/libpp`.
 
-use oer_chips_esp32s31_hal::radio::ieee80211::registers::MacHeApepLength;
-use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
-use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_chips_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
 use oer_protocols_ieee80211_wire::phy::{
     Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, PhyRate, PpduBandwidth, SpatialStreams,
 };
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacHeApepLength;
+use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
+use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
 use oer_tools_analysis_journal_run::planes::Mark;
 use oer_tools_analysis_riscv_execute::Reg;
 use oer_tools_test_journal::{AsWritten, JournalLog};
@@ -145,7 +145,7 @@ fn run_ours<'c>(
     case: Case,
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    _memories: oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
+    _memories: oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
 ) -> Result<Made, String> {
     let rate = HeMcs::new(case.mcs)
         .zip(SpatialStreams::new(1))
