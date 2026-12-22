@@ -1,4 +1,5 @@
 use super::*;
+use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId};
 
 fn pn(value: u64) -> CcmpPacketNumber {
     CcmpPacketNumber::new(value).unwrap()

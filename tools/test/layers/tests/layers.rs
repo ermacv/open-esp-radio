@@ -9166,10 +9166,6 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
         BY_CONTROLLER,
     ),
     (
-        "protocols/ieee80211/core/roles/sta/src/link.rs::RxLink.replay",
-        BY_CONTROLLER,
-    ),
-    (
         "protocols/ieee80211/core/datapath/src/numbers.rs::TxNumbers.tids",
         BY_CONTROLLER,
     ),
@@ -9207,10 +9203,6 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::ConnectedRsn.management",
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::ConnectedRsn.replay",
         BY_CONTROLLER,
     ),
     (
@@ -9279,10 +9271,6 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::TransitionContext.profile",
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine/group_keys.rs::GroupKeys.current",
         BY_CONTROLLER,
     ),
     (
@@ -10641,16 +10629,10 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_CONTROLLER,
     ),
     (
-        "protocols/ieee80211/core/roles/sta/src/link.rs",
-        "clippy::large_enum_variant",
-        1,
-        "the link moves by value from the station to its holder once per connection; the station has no allocator",
-    ),
-    (
         "protocols/ieee80211/core/roles/sta/src/machine.rs",
         "clippy::large_enum_variant",
-        5,
-        "one bounded EAPOL response is owned in place; the station has no allocator / phase payloads stay resident and are never passed through transitions by value / sub-limit variant initializers stay affine without an allocator / the key-unwrap request owns its bounded buffer by value; the station has no allocator / an SAE exchange changes in the join's place, sized for it; the station has no allocator",
+        4,
+        "one bounded EAPOL response is owned in place; the station has no allocator / phase payloads stay resident and are never passed through transitions by value / a message of the handshake waits in its step; the station has no allocator / an SAE exchange changes in the join's place, sized for it; the station has no allocator",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs",
