@@ -4,6 +4,8 @@
 use oer_portable_bounded::Index;
 use oer_portable_time::Duration;
 use oer_protocols_ieee80211_core_security_rsn::authenticator::RSN_AP_REPLAY_WINDOW;
+use oer_protocols_ieee80211_core_security_rsn::sa_query::SaQueryNumbers;
+use oer_protocols_ieee80211_core_security_rsn::sae::responder::SaePolicy;
 
 /// The values of an [`ApPolicy`], before their check.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,6 +24,11 @@ pub struct ApPolicyValues {
     pub handshake_repeats: Index<RSN_AP_REPLAY_WINDOW>,
     /// How long an authorized client may stay unheard.
     pub inactivity: Duration,
+    /// The numbers of the SAE exchanges of a WPA3 network.
+    pub sae: SaePolicy,
+    /// The numbers of the SA Query a WPA3 network asks its client by, when
+    /// an association request comes in the client's name.
+    pub sa_query: SaQueryNumbers,
 }
 
 /// The application's numbers, checked: every time is nonzero.
@@ -43,6 +50,9 @@ impl ApPolicy {
             || values.handshake_first.as_micros() == 0
             || values.handshake_later.as_micros() == 0
             || values.inactivity.as_micros() == 0
+            || values.sae.kept.as_micros() == 0
+            || values.sa_query.retry.as_micros() == 0
+            || values.sa_query.timeout.as_micros() == 0
         {
             return Err(ApPolicyZeroTime);
         }
@@ -58,6 +68,7 @@ impl ApPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_protocols_ieee80211_core_security_rsn::sae::anti_clogging::SaeTokenPeriod;
 
     #[test]
     fn a_policy_has_no_zero_time() {
@@ -67,6 +78,16 @@ mod tests {
             handshake_later: Duration::from_millis(2),
             handshake_repeats: Index::constant::<3>(),
             inactivity: Duration::from_secs(2),
+            sae: SaePolicy {
+                open: 0,
+                kept: Duration::from_secs(3),
+                token_period: SaeTokenPeriod::new(Duration::from_secs(60)).unwrap(),
+            },
+            sa_query: SaQueryNumbers {
+                retry: Duration::from_millis(1),
+                timeout: Duration::from_millis(2),
+                requests: core::num::NonZeroU8::MIN,
+            },
         };
         assert_eq!(
             ApPolicy::new(values).map(|policy| *policy.values()),
@@ -87,6 +108,27 @@ mod tests {
             },
             ApPolicyValues {
                 inactivity: Duration::ZERO,
+                ..values
+            },
+            ApPolicyValues {
+                sae: SaePolicy {
+                    kept: Duration::ZERO,
+                    ..values.sae
+                },
+                ..values
+            },
+            ApPolicyValues {
+                sa_query: SaQueryNumbers {
+                    retry: Duration::ZERO,
+                    ..values.sa_query
+                },
+                ..values
+            },
+            ApPolicyValues {
+                sa_query: SaQueryNumbers {
+                    timeout: Duration::ZERO,
+                    ..values.sa_query
+                },
                 ..values
             },
         ] {

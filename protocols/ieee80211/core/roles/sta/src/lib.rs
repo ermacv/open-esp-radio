@@ -65,7 +65,6 @@ mod pool;
 pub mod power_save;
 pub mod receive;
 pub mod request;
-pub mod sa_query;
 pub mod station;
 pub mod time;
 pub mod twt;

@@ -523,6 +523,32 @@ oer_portable_wire::bitfield! {
         pub value, with_value: {u32} = 0..32;
     }
 }
+
+/// The Timeout Interval Type of an association comeback time.
+///
+/// SOURCE: IEEE Std 802.11-2020, 9.4.2.48 (Timeout Interval element).
+pub(crate) const TIMEOUT_INTERVAL_ASSOCIATION_COMEBACK: u8 = 3;
+
+/// The octets of a Timeout Interval element.
+pub(crate) const TIMEOUT_INTERVAL_ELEMENT_LEN: usize = 7;
+
+/// The element that asks a station to come back after `time`.
+pub(crate) fn association_comeback_element(
+    time: crate::tsf::ComebackTime,
+) -> [u8; TIMEOUT_INTERVAL_ELEMENT_LEN] {
+    let [a, b, c, d] = TimeoutIntervalValue::from_bytes([0; 4])
+        .with_value(time.get())
+        .to_bytes();
+    [
+        ElementId::TIMEOUT_INTERVAL.value(),
+        crate::encoding::octet::<{ TIMEOUT_INTERVAL_ELEMENT_LEN - 2 }>(),
+        TIMEOUT_INTERVAL_ASSOCIATION_COMEBACK,
+        a,
+        b,
+        c,
+        d,
+    ]
+}
 oer_portable_wire::bitfield! {
     /// The PMKID Count of an RSN element's PMKID List.
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.24.1 (RSNE: general, Figure

@@ -20,6 +20,8 @@ oer-protocols-ieee80211-wire = { path = "../../../wire" }
 
 [dev-dependencies]
 oer-portable-aes-software = { path = "../../../../../portable/aes-software" }
+oer-portable-curve-software = { path = "../../../../../portable/curve-software" }
+oer-protocols-ieee80211-core-security-cipher = { path = "../../security/cipher" }
 
 [lints]
 workspace = true

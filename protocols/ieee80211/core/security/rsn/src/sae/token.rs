@@ -22,6 +22,11 @@ impl SaeNetworkToken {
     pub(super) const fn point(&self) -> &Point {
         &self.0
     }
+
+    /// A second zeroizing owner of the same token.
+    pub(super) const fn duplicate(&self) -> Self {
+        Self(self.0.duplicate())
+    }
 }
 
 impl core::fmt::Debug for SaeNetworkToken {

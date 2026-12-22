@@ -52,7 +52,7 @@ fn message3_plain() -> RsnPlainKeyData<64> {
         oer_protocols_ieee80211_wire::eapol::GtkTx::ReceiveOnly,
         &[0x5a; 16],
     );
-    RsnPlainKeyData::<64>::build(rsn.as_bytes(), &gtk, None).unwrap()
+    RsnPlainKeyData::<64>::build(rsn.as_bytes(), &[], &gtk, None).unwrap()
 }
 
 /// The installation `request` leaves once both its keys are installed.
@@ -1085,7 +1085,7 @@ fn retained_authenticator_ies_fail_locally_during_connected_key_install() {
         oer_protocols_ieee80211_wire::eapol::GtkTx::ReceiveOnly,
         &[0x5a; 16],
     );
-    let plain = RsnPlainKeyData::<64>::build(rsn.as_bytes(), &gtk, None).unwrap();
+    let plain = RsnPlainKeyData::<64>::build(rsn.as_bytes(), &[], &gtk, None).unwrap();
     let message3 = encrypted_message3(&ptk, [0; 8], plain.as_bytes());
     let retry = resign_eapol_key_variant(&message3, &ptk, Mic::Resigned, |bytes| bytes[16] = 3);
     let RsnConnectedAction::GroupKeyData(waiting) =
@@ -1309,7 +1309,7 @@ fn a_refused_message4_mic_ends_the_handshake() {
         oer_protocols_ieee80211_wire::eapol::GtkTx::ReceiveOnly,
         &[0x5a; 16],
     );
-    let plain = RsnPlainKeyData::<64>::build(rsn_ie.as_bytes(), &gtk, None).unwrap();
+    let plain = RsnPlainKeyData::<64>::build(rsn_ie.as_bytes(), &[], &gtk, None).unwrap();
     let wrapped = software_wrap(ptk.kek().as_bytes(), plain.as_bytes()).unwrap();
     let message3 = RsnTxFrame::<512>::message3(
         crate::Akm::PskSha256,

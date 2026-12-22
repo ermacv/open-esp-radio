@@ -107,6 +107,13 @@ impl ComebackTime {
         Self(units)
     }
 
+    /// The least time that covers `span`, and never none: a zero asks for
+    /// nothing. The longest a field holds, for a longer one.
+    pub fn covering<D>(span: DomainDuration<D>) -> Self {
+        let units = NonZeroU64::new(span.as_micros()).map_or(1, |span| span.div_ceil(MICROS).get());
+        Self(u32::try_from(units).unwrap_or(u32::MAX))
+    }
+
     /// The count of time units.
     pub const fn get(self) -> u32 {
         self.0
@@ -162,6 +169,23 @@ mod tests {
             u64::from(u32::MAX) * 1024
         );
         assert_eq!(ComebackTime::new(3).get(), 3);
+    }
+
+    #[test]
+    fn a_comeback_covers_its_span_and_is_never_none() {
+        for (span, units) in [
+            (0, 1),
+            (1, 1),
+            (1_024, 1),
+            (1_025, 2),
+            (1_024_000, 1_000),
+            (u64::MAX, u32::MAX),
+        ] {
+            assert_eq!(
+                ComebackTime::covering(TsfDuration::from_micros(span)),
+                ComebackTime::new(units)
+            );
+        }
     }
 
     /// The intervals over a span are rounded up, to the end of time.

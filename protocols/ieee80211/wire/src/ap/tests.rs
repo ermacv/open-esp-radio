@@ -41,10 +41,32 @@ fn body(response: &ApAssociationResponse<'_>) -> std::vec::Vec<u8> {
     length.prefix(&frame)[MANAGEMENT_HEADER_LEN..].to_vec()
 }
 
+/// The refusal for now is the longest response, and a station reads its
+/// time.
+#[test]
+fn a_refusal_for_now_names_its_comeback_time() {
+    use crate::tsf::ComebackTime;
+    let time = ComebackTime::new(1_000);
+    let mut frame = [0; AP_ASSOCIATION_RESPONSE_LEN];
+    let length = response(ApAssociationAnswer::Refused(
+        ApAssociationRefusal::ComeBack(time),
+    ))
+    .write(&mut frame);
+    assert_eq!(length.get(), AP_ASSOCIATION_RESPONSE_LEN);
+    let read = crate::station::association::parse_association_response(
+        &frame,
+        Eui48::new([2, 0, 0, 0, 0, 2]),
+        Eui48::new([2, 0, 0, 0, 0, 1]),
+    )
+    .unwrap();
+    assert_eq!(read.status_code, StatusCode::REFUSED_TEMPORARILY);
+    assert_eq!(read.association_comeback, Some(time));
+}
+
 #[test]
 fn association_response_owns_status_aid_and_ht_channel_capability() {
     let refused = body(&response(ApAssociationAnswer::Refused(
-        StatusCode::DENIED_NO_MORE_STAS,
+        ApAssociationRefusal::Status(StatusCode::DENIED_NO_MORE_STAS),
     )));
     assert_eq!(&refused[2..4], &17_u16.to_le_bytes());
     assert_eq!(&refused[4..6], &[0, 0]);
@@ -161,21 +183,15 @@ fn ap_action_frame_and_parser_preserve_per_peer_addba_identity() {
     let access_point = [2, 0, 0, 0, 0, 1];
     let peer = [2, 0, 0, 0, 0, 2];
     let body = [3, 1, 7, 0, 0, 0x02, 0x08, 0, 0];
-    let mut frame = [0_u8; 40];
-    let length = ApManagementFrame {
-        subtype: ApManagementSubtype::Action,
-        access_point: Eui48::new(access_point),
-        peer: Eui48::new(peer),
-        sequence_number: seq(9),
-        body: &body,
-    }
-    .encode(&mut frame)
-    .unwrap();
-    // Reverse direction for the peer-originated response parsed by AP.
+    let mut frame = [0_u8; 33];
+    frame[0] = 0xd0;
+    frame[16..22].copy_from_slice(&access_point);
+    frame[22..24].copy_from_slice(&0x0090_u16.to_le_bytes());
+    frame[24..].copy_from_slice(&body);
     frame[4..10].copy_from_slice(&access_point);
     frame[10..16].copy_from_slice(&peer);
     assert!(matches!(
-        parse_ap_management_request(&TEST_ADVERTISEMENT, &frame[..length], Eui48::new(access_point)),
+        parse_ap_management_request(&TEST_ADVERTISEMENT, &frame, Eui48::new(access_point)),
         Some(ApManagementRequest::BlockAck {
             peer: parsed_peer,
             action: BlockAckAction::AddbaResponse {
@@ -300,10 +316,10 @@ fn sae_authentication_frames_cross_between_station_and_access_point() {
         Eui48::new(peer),
         crate::management::AuthenticationTransaction::new(2),
         crate::status::StatusCode::SUCCESS,
-        &confirm,
+        (&confirm, Length::constant::<3>()),
         seq(2),
     )
-    .unwrap();
+    .get();
     let parsed =
         parse_sae_authentication(&response[..len], Eui48::new(peer), Eui48::new(access_point))
             .unwrap();
@@ -313,18 +329,6 @@ fn sae_authentication_frames_cross_between_station_and_access_point() {
     );
     assert_eq!(parsed.status_code, crate::status::StatusCode::SUCCESS);
     assert_eq!(parsed.body, confirm);
-    assert_eq!(
-        write_sae_authentication(
-            &mut response[..32],
-            Eui48::new(access_point),
-            Eui48::new(peer),
-            crate::management::AuthenticationTransaction::new(2),
-            crate::status::StatusCode::SUCCESS,
-            &confirm,
-            seq(2)
-        ),
-        Err(ApAssociationResponseError::OutputTooSmall { required: 33 })
-    );
 }
 
 #[test]
@@ -500,7 +504,7 @@ fn protected_management_codecs_keep_the_body_after_the_ccmp_header() {
         body: &query,
     }
     .encode(&mut frame)
-    .unwrap();
+    .get();
     assert_eq!(frame[1] & 0x40, 0x40);
     assert_eq!(&frame[24..32], &ccmp);
     assert_eq!(&frame[32..length], &query);
@@ -530,7 +534,7 @@ fn protected_management_codecs_keep_the_body_after_the_ccmp_header() {
             body: &[3, 0],
         }
         .encode(&mut frame)
-        .unwrap();
+        .get();
         frame[4..10].copy_from_slice(&ap);
         frame[10..16].copy_from_slice(&peer);
         let request =
@@ -550,57 +554,6 @@ fn protected_management_codecs_keep_the_body_after_the_ccmp_header() {
             parse_ap_management_request(&TEST_ADVERTISEMENT, &frame[..31], Eui48::new(ap))
                 .is_none()
         );
-    }
-}
-
-#[test]
-fn ap_management_encoders_admit_complete_capacity_before_writing() {
-    let access_point = [2, 0, 0, 0, 0, 1];
-    let peer = [2, 0, 0, 0, 0, 2];
-    let sequence_number = seq(0);
-    let plain = ApManagementFrame {
-        access_point: Eui48::new(access_point),
-        peer: Eui48::new(peer),
-        sequence_number,
-        subtype: ApManagementSubtype::Action,
-        body: &[3, 1, 0],
-    };
-    let protected = ApProtectedManagementFrame {
-        access_point: Eui48::new(access_point),
-        peer: Eui48::new(peer),
-        sequence_number,
-        subtype: ApManagementSubtype::Action,
-        ccmp_header: [0; CCMP_HEADER_LEN],
-        body: &[3, 1, 0],
-    };
-    type Encoder<'a> = dyn Fn(&mut [u8]) -> Result<usize, ApAssociationResponseError> + 'a;
-    let encoders: [&Encoder<'_>; 3] = [
-        &|out| plain.encode(out),
-        &|out| protected.encode(out),
-        &|out| {
-            write_sae_authentication(
-                out,
-                Eui48::new(access_point),
-                Eui48::new(peer),
-                crate::management::AuthenticationTransaction::new(1),
-                crate::status::StatusCode::SUCCESS,
-                &[1, 2, 3],
-                sequence_number,
-            )
-        },
-    ];
-    for encode in encoders {
-        let mut complete = [0xa5; 128];
-        let required = encode(&mut complete).unwrap();
-        for capacity in 0..required {
-            let mut short = [0xa5; 128];
-            assert_eq!(
-                encode(&mut short[..capacity]),
-                Err(ApAssociationResponseError::OutputTooSmall { required })
-            );
-            assert_eq!(short, [0xa5; 128]);
-        }
-        assert!(complete[required..].iter().all(|byte| *byte == 0xa5));
     }
 }
 
@@ -865,7 +818,9 @@ fn a_reassociation_request_is_an_association_after_its_current_access_point() {
     ] {
         ApAssociationResponse {
             kind,
-            ..response(ApAssociationAnswer::Refused(StatusCode::INVALID_PMKID))
+            ..response(ApAssociationAnswer::Refused(ApAssociationRefusal::Status(
+                StatusCode::INVALID_PMKID,
+            )))
         }
         .write(&mut frame);
         assert_eq!(frame[..2], [control, 0]);

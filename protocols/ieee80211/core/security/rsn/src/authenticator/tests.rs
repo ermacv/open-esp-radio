@@ -90,7 +90,7 @@ fn key_data() -> RsnPlainKeyData {
         oer_protocols_ieee80211_wire::eapol::GtkTx::TransmitAndReceive,
         &[0x55; 16],
     );
-    RsnPlainKeyData::build(&AP_RSN, &gtk, None).unwrap()
+    RsnPlainKeyData::build(&AP_RSN, &[], &gtk, None).unwrap()
 }
 
 fn material(key_data: &RsnPlainKeyData, packet_number: u64) -> Message3Material<'_, 128> {
@@ -104,7 +104,7 @@ fn material(key_data: &RsnPlainKeyData, packet_number: u64) -> Message3Material<
 /// Message 1.
 fn started(association_rsn: &[u8]) -> RsnApHandshake {
     RsnApHandshake::new(
-        Akm::Psk,
+        RsnApSuite::Psk,
         Eui48::new(AP),
         Eui48::new(PEER),
         ANONCE,
@@ -371,11 +371,47 @@ fn a_forged_message2_is_ignored_and_the_genuine_one_keys() {
     assert_eq!(receive(&mut handshake, &genuine), Ok(RsnApEapol::Keyed));
 }
 
+/// An SAE association's Message 1 names its PMK, each repeat too; a PSK's
+/// carries nothing.
+#[test]
+fn message1_of_an_sae_association_carries_its_pmkid() {
+    let pmkid = Pmkid::from_octets([0x77; 16]);
+    let key_data = |suite| {
+        let mut handshake = RsnApHandshake::new(
+            suite,
+            Eui48::new(AP),
+            Eui48::new(PEER),
+            ANONCE,
+            pmk().bind_association_security_ies(&STATION_RSN),
+        )
+        .unwrap();
+        let mut last = std::vec::Vec::new();
+        for _ in 0..2 {
+            let RsnApMessage::Message1(message) = handshake.message() else {
+                panic!("Message 1 is the message of an unkeyed handshake");
+            };
+            let frame = message.build::<256>();
+            let key = frame.key_frame().unwrap();
+            assert_eq!(key.message(), EapolKeyMessage::PairwiseMessage1);
+            assert_eq!(
+                key.key_info().descriptor_version(),
+                suite.akm().key_descriptor_version()
+            );
+            last = key.key_data().to_vec();
+        }
+        last
+    };
+    assert!(key_data(RsnApSuite::Psk).is_empty());
+    let mut kde = std::vec![0xdd, 20, 0x00, 0x0f, 0xac, 4];
+    kde.extend([0x77; 16]);
+    assert_eq!(key_data(RsnApSuite::Sae(pmkid)), kde);
+}
+
 #[test]
 fn a_zero_nonce_starts_no_handshake() {
     assert_eq!(
         RsnApHandshake::new(
-            Akm::Psk,
+            RsnApSuite::Psk,
             Eui48::new(AP),
             Eui48::new(PEER),
             Nonce::ZERO,

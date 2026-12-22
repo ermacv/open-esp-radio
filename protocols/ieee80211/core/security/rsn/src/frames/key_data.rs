@@ -17,6 +17,7 @@ use oer_protocols_ieee80211_wire::eapol::{
 };
 use oer_protocols_ieee80211_wire::element::ElementId;
 use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
+use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 #[derive(Zeroize, ZeroizeOnDrop)]
@@ -98,9 +99,9 @@ impl Igtk {
         Self::copy_from(self.0.as_bytes())
     }
 
-    /// Whether `other` holds the same key.
+    /// Whether `other` holds the same key, by the same steps for every pair.
     pub(crate) fn same_as(&self, other: &Self) -> bool {
-        self.as_bytes() == other.as_bytes()
+        self.as_bytes().ct_eq(other.as_bytes()).into()
     }
 }
 
@@ -127,6 +128,18 @@ impl RsnIgtk {
             packet_number,
             key: Igtk::copy_from(key),
         }
+    }
+
+    /// A fresh IGTK of `random`, none of whose packet numbers was used; what
+    /// the draw passed through is erased.
+    ///
+    /// # Errors
+    ///
+    /// The source refused the draw.
+    pub fn draw<R: RandomSource>(key_id: IgtkKeyId, random: &mut R) -> Result<Self, RandomRefused> {
+        let mut octets = Zeroizing::new([0; RSN_IGTK_LEN]);
+        random.fill(octets.as_mut_slice())?;
+        Ok(Self::new(key_id, [0; RSN_IPN_LEN], &octets))
     }
 
     /// The same IGTK announced with another IPN: a second owner of its key.
@@ -175,13 +188,17 @@ impl<const N: usize> RsnPlainKeyData<N> {
     /// frames are protected, the IGTK KDE, padded as IEEE 802.11 12.7.2
     /// requires.
     pub fn build(
-        authenticator_elements: &[u8],
+        rsne: &[u8],
+        rsnxe: &[u8],
         gtk: &RsnGtk,
         igtk: Option<&RsnIgtk>,
     ) -> Result<Self, RsnFrameError> {
         let igtk_len = if igtk.is_some() { IGTK_KDE_LEN } else { 0 };
-        let unpadded_len = authenticator_elements
+        let elements_len = rsne
             .len()
+            .checked_add(rsnxe.len())
+            .ok_or(RsnFrameError::CapacityExceeded)?;
+        let unpadded_len = elements_len
             .checked_add(GTK_KDE_LEN)
             .and_then(|len| len.checked_add(igtk_len))
             .ok_or(RsnFrameError::CapacityExceeded)?;
@@ -195,9 +212,9 @@ impl<const N: usize> RsnPlainKeyData<N> {
             .map_err(|_| RsnFrameError::CapacityExceeded)?;
         let (elements, rest) = bytes
             .as_mut_slice()
-            .split_at_mut_checked(authenticator_elements.len())
+            .split_at_mut_checked(elements_len)
             .ok_or(RsnFrameError::CapacityExceeded)?;
-        for (target, source) in elements.iter_mut().zip(authenticator_elements) {
+        for (target, source) in elements.iter_mut().zip(rsne.iter().chain(rsnxe)) {
             *target = *source;
         }
         let (gtk_kde, rest) = rest

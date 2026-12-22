@@ -1,10 +1,17 @@
 //! PMF state owned by one association, separate from data replay frontiers.
 
-use oer_portable_time::Instant;
+use core::num::NonZeroU8;
+
+use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_rsn::{
-    bip::BipReceiver, frames::RsnIgtk, management_ccmp::ManagementCcmpReceiver,
+    bip::BipReceiver,
+    frames::RsnIgtk,
+    management_ccmp::ManagementCcmpReceiver,
+    sa_query::{
+        RunningSaQuery, SaQueryDeadlineOverflow, SaQueryMatch, SaQueryNumbers, SaQueryStep,
+    },
 };
 use oer_protocols_ieee80211_wire::bip::MANAGEMENT_MIC_ELEMENT_LEN;
 use oer_protocols_ieee80211_wire::management::ReasonCodeField;
@@ -16,7 +23,26 @@ use oer_protocols_ieee80211_wire::{
     management_protection::SaQuery,
 };
 
-use crate::sa_query::{SaQueryStep, StationSaQuery};
+/// The station's SA Query: the vendor's 200 ms retry timer, its one-shot
+/// 1024 ms timeout, and the ten Requests after which a retry ends the
+/// association; with these timers the timeout comes first.
+///
+/// SOURCE(esp32s31): complete pinned `libnet80211.a[ieee80211_sta.o]::
+/// sta_try_sa_query_process` and `sta_sa_query_process_timeout`.
+const SA_QUERY: SaQueryNumbers = SaQueryNumbers {
+    retry: Duration::from_millis(200),
+    timeout: Duration::from_millis(1_024),
+    requests: match NonZeroU8::new(10) {
+        Some(requests) => requests,
+        None => panic!("ten is not zero"),
+    },
+};
+
+/// Whether the station asks its access point about the association.
+enum Query {
+    Idle,
+    Running(RunningSaQuery),
+}
 
 /// All management events returned here were authenticated for this BSS.
 pub(super) enum ManagementEvent {
@@ -29,7 +55,7 @@ pub(super) struct ManagementProtection {
     individual: ManagementCcmpReceiver,
     // The IGTK becomes usable at the corresponding group-install terminal.
     group: Option<BipReceiver>,
-    query: StationSaQuery,
+    query: Query,
     request: Option<oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction>,
     response: Option<oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction>,
 }
@@ -39,7 +65,7 @@ impl ManagementProtection {
         Self {
             individual: ManagementCcmpReceiver::new(temporal_key),
             group: None,
-            query: StationSaQuery::new(),
+            query: Query::Idle,
             request: None,
             response: None,
         }
@@ -121,10 +147,14 @@ impl ManagementProtection {
         &mut self,
         now: Instant,
         nonce: impl FnOnce() -> [u8; 32],
-    ) -> Result<(), crate::sa_query::SaQueryDeadlineOverflow> {
-        if !self.query.is_active() {
+    ) -> Result<(), SaQueryDeadlineOverflow> {
+        // A disconnect during a running procedure is ignored, as the vendor
+        // ignores it.
+        if let Query::Idle = self.query {
             let [a, b, c, d, ..] = nonce();
-            self.request = self.query.start(now, u32::from_le_bytes([a, b, c, d]))?;
+            let query = RunningSaQuery::begin(now, [a, b, c, d], &SA_QUERY)?;
+            self.request = Some(query.transaction());
+            self.query = Query::Running(query);
         }
         Ok(())
     }
@@ -137,7 +167,10 @@ impl ManagementProtection {
                 self.response.get_or_insert(transaction);
             }
             SaQuery::Response { transaction } => {
-                if self.query.response(transaction) {
+                if let Query::Running(query) = &self.query
+                    && query.matches(transaction) == SaQueryMatch::Answered
+                {
+                    self.query = Query::Idle;
                     self.request = None;
                 }
             }
@@ -145,14 +178,21 @@ impl ManagementProtection {
     }
 
     pub(super) fn timed_out(&self, now: Instant) -> bool {
-        self.query.timed_out(now)
+        match &self.query {
+            Query::Idle => false,
+            Query::Running(query) => now >= query.timeout(),
+        }
     }
 
     pub(super) fn pending(&mut self, now: Instant) -> Option<SaQuery> {
         if self.request.is_none()
-            && let SaQueryStep::Request(transaction) = self.query.step(now)
+            && let Query::Running(query) = &mut self.query
         {
-            self.request = Some(transaction);
+            match query.step(now, &SA_QUERY) {
+                SaQueryStep::Wait => {}
+                SaQueryStep::Request(transaction) => self.request = Some(transaction),
+                SaQueryStep::Unanswered => self.query = Query::Idle,
+            }
         }
         self.response
             .map(|transaction| SaQuery::Response { transaction })
@@ -170,12 +210,17 @@ impl ManagementProtection {
     }
 
     pub(super) fn deadline(&self, room: super::SendRoom) -> Option<Instant> {
+        let Query::Running(query) = &self.query else {
+            return None;
+        };
         // A pending request waits for its frame's end. Its absolute timeout
         // still runs; an elapsed retry must not keep the service ready-spinning.
-        if self.request.is_some() || room == super::SendRoom::Blocked {
-            self.query.timeout()
-        } else {
-            self.query.next_deadline()
-        }
+        Some(
+            if self.request.is_some() || room == super::SendRoom::Blocked {
+                query.timeout()
+            } else {
+                query.next_deadline()
+            },
+        )
     }
 }

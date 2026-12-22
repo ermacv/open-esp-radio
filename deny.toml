@@ -16,7 +16,7 @@ unmaintained = "all"
 unsound = "all"
 yanked = "deny"
 ignore = [
-    { id = "RUSTSEC-2026-0387", reason = "open, not accepted: crypto-bigint 0.5.5 through elliptic-curve 0.13.8 and p256 0.13.2 is the product's dependency (the Wi-Fi security core, oer-protocols-ieee80211-core-security-rsn), not a host tool's; removed by a p256 on crypto-bigint 0.7.6 or later" },
+    { id = "RUSTSEC-2026-0387", reason = "open, not accepted: crypto-bigint 0.5.5 through elliptic-curve 0.13.8 and p256 0.13.2 is the product's dependency (the Wi-Fi security core, oer-protocols-ieee80211-core-security-rsn, and the software curve engine, oer-portable-curve-software), not a host tool's; removed by a p256 on crypto-bigint 0.7.6 or later" },
     { crate = "pin-project-lite@0.2.17", reason = "open, not accepted: a yanked version, the product's dependency (oer-chips-esp32s31-radio-phy), not a host tool's; removed by `cargo update -p pin-project-lite` (0.2.19 is published)" },
 ]
 

@@ -11,7 +11,9 @@ use crate::element::ElementId;
 use crate::frame::{
     ControlSubtype, FrameControlFields, FrameType, ManagementSubtype, QosAckPolicy,
 };
-use crate::management::{AidField, AssociationId};
+use crate::management::{
+    AidField, AssociationId, TIMEOUT_INTERVAL_ELEMENT_LEN, association_comeback_element,
+};
 use crate::management::{AuthenticationAlgorithm, AuthenticationTransaction};
 use crate::phy::{DsssPreamble, LegacyRate};
 use crate::status::{ReasonCode, StatusCode};
@@ -42,15 +44,11 @@ pub const AP_ASSOCIATION_RESPONSE_BODY_LEN: usize =
     AP_LEGACY_ASSOCIATION_RESPONSE_BODY_LEN + HT_CAPABILITY_IE_LEN + HT_OPERATION_IE_LEN;
 pub const AP_AUTHENTICATION_RESPONSE_LEN: usize = 30;
 pub const AP_PEER_DISCONNECT_LEN: usize = MANAGEMENT_HEADER_LEN + 2;
-pub const AP_ASSOCIATION_RESPONSE_LEN: usize = 24 + AP_ASSOCIATION_RESPONSE_BODY_LEN;
+/// The longest association response: one that names a comeback time.
+pub const AP_ASSOCIATION_RESPONSE_LEN: usize =
+    24 + AP_ASSOCIATION_RESPONSE_BODY_LEN + TIMEOUT_INTERVAL_ELEMENT_LEN;
 
 const MANAGEMENT_HEADER_LEN: usize = 24;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ApAssociationResponseError {
-    LengthOverflow,
-    OutputTooSmall { required: usize },
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApPeerDisconnectKind {
@@ -186,8 +184,18 @@ pub enum ApAssociationKind {
 pub enum ApAssociationAnswer {
     /// The association is accepted under this identifier.
     Accepted(AssociationId),
-    /// It is refused with this status, which is not success.
-    Refused(StatusCode),
+    Refused(ApAssociationRefusal),
+}
+
+/// Why an access point refuses an association's request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ApAssociationRefusal {
+    /// With this status, which is not success.
+    Status(StatusCode),
+    /// For now, status 30: the station asks again after this time (IEEE Std
+    /// 802.11-2020, 11.3.5.3, and the association comeback time of
+    /// 9.4.2.48).
+    ComeBack(crate::tsf::ComebackTime),
 }
 
 /// Exact on-air security facts from one Association Request.
@@ -454,53 +462,44 @@ impl ApManagementSubtype {
     }
 }
 
-/// One unprotected AP-originated management frame.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ApManagementFrame<'a> {
-    pub subtype: ApManagementSubtype,
-    pub access_point: Eui48,
-    pub peer: Eui48,
-    pub sequence_number: SequenceNumber,
-    pub body: &'a [u8],
-}
-
-impl ApManagementFrame<'_> {
-    pub fn encode(self, output: &mut [u8]) -> Result<usize, ApAssociationResponseError> {
-        let header = management_header(
-            self.subtype.frame_control(),
-            self.access_point,
-            self.peer,
-            self.sequence_number,
-        );
-        crate::encoding::FrameParts([header.as_slice(), self.body])
-            .write(output)
-            .map_err(|required| ApAssociationResponseError::OutputTooSmall { required })
-    }
-}
-
 /// A pairwise-protected AP management MPDU. The lower MAC encrypts the
 /// body and appends the CCMP MIC; it receives an explicit key selector.
+///
+/// An array that cannot hold the frame does not build:
+///
+/// ```compile_fail,E0080
+/// use oer_protocols_ieee80211_wire::ap::ApProtectedManagementFrame;
+/// fn short(frame: ApProtectedManagementFrame<'_, 4>) {
+///     let _length = frame.encode(&mut [0; 35]);
+/// }
+/// # let _built: fn(ApProtectedManagementFrame<'_, 4>) = short;
+/// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ApProtectedManagementFrame<'a> {
+pub struct ApProtectedManagementFrame<'a, const B: usize> {
     pub subtype: ApManagementSubtype,
     pub access_point: Eui48,
     pub peer: Eui48,
     pub sequence_number: SequenceNumber,
     pub ccmp_header: [u8; CCMP_HEADER_LEN],
-    pub body: &'a [u8],
+    pub body: &'a [u8; B],
 }
 
-impl ApProtectedManagementFrame<'_> {
-    pub fn encode(self, output: &mut [u8]) -> Result<usize, ApAssociationResponseError> {
+impl<const B: usize> ApProtectedManagementFrame<'_, B> {
+    /// Write the frame, without the MIC: its length.
+    pub fn encode<const N: usize>(self, output: &mut [u8; N]) -> Length<N> {
+        const {
+            match (MANAGEMENT_HEADER_LEN + CCMP_HEADER_LEN).checked_add(B) {
+                Some(length) if length <= N => {}
+                _ => panic!("the protected management frame fits its array"),
+            }
+        }
         let header = management_header(
             self.subtype.frame_control().with_protected(true),
             self.access_point,
             self.peer,
             self.sequence_number,
         );
-        crate::encoding::FrameParts([header.as_slice(), &self.ccmp_header, self.body])
-            .write(output)
-            .map_err(|required| ApAssociationResponseError::OutputTooSmall { required })
+        crate::encoding::FrameParts([header.as_slice(), &self.ccmp_header, self.body]).fit(output)
     }
 }
 
@@ -628,16 +627,42 @@ pub fn write_open_authentication_response<const N: usize>(
 }
 
 /// Encode one SAE Authentication frame to `peer`: a Commit or Confirm, or
-/// the refusal of one, whose `body` follows the status.
-pub fn write_sae_authentication(
-    output: &mut [u8],
+/// the refusal of one, whose `body`, its place and its length there, follows
+/// the status. Its length; an array that cannot hold the longest does not
+/// build:
+///
+/// ```compile_fail,E0080
+/// use oer_protocols_ieee80211_wire::{ap, management, sequence, status};
+/// use oer_protocols_ieee802_wire::Eui48;
+/// fn short(body: (&[u8; 98], oer_portable_bounded::Length<98>)) {
+///     let _length = ap::write_sae_authentication(
+///         &mut [0; 127],
+///         Eui48::BROADCAST,
+///         Eui48::BROADCAST,
+///         management::AuthenticationTransaction::SAE_COMMIT,
+///         status::StatusCode::SUCCESS,
+///         body,
+///         sequence::SequenceNumber::ZERO,
+///     );
+/// }
+/// # let _built: fn((&[u8; 98], oer_portable_bounded::Length<98>)) = short;
+/// ```
+pub fn write_sae_authentication<const N: usize, const B: usize>(
+    output: &mut [u8; N],
     access_point: Eui48,
     peer: Eui48,
     transaction: AuthenticationTransaction,
     status: StatusCode,
-    body: &[u8],
+    body: (&[u8; B], Length<B>),
     management_sequence: SequenceNumber,
-) -> Result<usize, ApAssociationResponseError> {
+) -> Length<N> {
+    const {
+        match AP_AUTHENTICATION_RESPONSE_LEN.checked_add(B) {
+            Some(longest) if longest <= N => {}
+            _ => panic!("the longest SAE Authentication frame fits its array"),
+        }
+    }
+    let (body, length) = body;
     let header = management_header(
         AUTHENTICATION_FRAME_CONTROL,
         access_point,
@@ -652,10 +677,9 @@ pub fn write_sae_authentication(
             status,
         )
         .to_bytes(),
-        body,
+        length.prefix(body),
     ])
-    .write(output)
-    .map_err(|required| ApAssociationResponseError::OutputTooSmall { required })
+    .fit(output)
 }
 
 /// What an access point answers one association request.
@@ -677,9 +701,9 @@ pub struct ApAssociationResponse<'a> {
 }
 
 impl ApAssociationResponse<'_> {
-    /// Write the frame: its length, which is [`AP_ASSOCIATION_RESPONSE_LEN`]
-    /// in the 2.4 GHz band and shorter in the 5 GHz band, where the BSS has
-    /// no ERP element.
+    /// Write the frame: its length, at most [`AP_ASSOCIATION_RESPONSE_LEN`].
+    /// In the 5 GHz band the BSS has no ERP element, and only a refusal for
+    /// now carries a comeback time.
     pub fn write<const N: usize>(&self, output: &mut [u8; N]) -> Length<N> {
         const {
             if N < AP_ASSOCIATION_RESPONSE_LEN {
@@ -700,7 +724,20 @@ impl ApAssociationResponse<'_> {
         // 9.4.1.8).
         let (status, association_id) = match self.answer {
             ApAssociationAnswer::Accepted(id) => (StatusCode::SUCCESS, id.field()),
-            ApAssociationAnswer::Refused(status) => (status, AidField::from_bytes([0; 2])),
+            ApAssociationAnswer::Refused(refusal) => (
+                match refusal {
+                    ApAssociationRefusal::Status(status) => status,
+                    ApAssociationRefusal::ComeBack(_) => StatusCode::REFUSED_TEMPORARILY,
+                },
+                AidField::from_bytes([0; 2]),
+            ),
+        };
+        let comeback = match self.answer {
+            ApAssociationAnswer::Refused(ApAssociationRefusal::ComeBack(time)) => {
+                Some(association_comeback_element(time))
+            }
+            ApAssociationAnswer::Accepted(_)
+            | ApAssociationAnswer::Refused(ApAssociationRefusal::Status(_)) => None,
         };
         let rates = &self.advertisement.legacy_rates;
         let erp = [ElementId::ERP.value(), 1, self.protection.erp_information()];
@@ -724,6 +761,7 @@ impl ApAssociationResponse<'_> {
             } else {
                 &[]
             },
+            comeback.as_ref().map_or(&[], <[u8; _]>::as_slice),
             &self.advertisement.wmm.element(),
             &ht_capability_ie_for_peer(self.advertisement.ht, self.channel, self.peer_ht),
             &ht_operation_ie(self.channel, self.protection.ht),

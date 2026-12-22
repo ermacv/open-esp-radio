@@ -18,6 +18,24 @@ fn entry(last: u8) -> Pmksa<[u8; 6]> {
 }
 
 #[test]
+fn a_peer_s_present_association_is_found_without_a_pmkid() {
+    let mut cache = ApCache::new();
+    cache.insert(entry(1));
+    cache.insert(entry(2));
+    let of = |cache: &ApCache, last| cache.of([2, 0, 0, 0, 0, last]).map(Pmksa::pmkid);
+    assert_eq!(of(&cache, 1), Some(Pmkid::from_octets([1; 16])));
+    assert_eq!(of(&cache, 3), None);
+    let newer = Pmkid::from_octets([7; 16]);
+    cache.insert(Pmksa::new(
+        [2, 0, 0, 0, 0, 1],
+        (),
+        Pmk::from_bytes([7; 32]),
+        newer,
+    ));
+    assert_eq!(of(&cache, 1), Some(newer));
+}
+
+#[test]
 fn a_station_resumes_only_with_its_own_pmkid() {
     let mut cache = ApCache::new();
     cache.insert(entry(1));

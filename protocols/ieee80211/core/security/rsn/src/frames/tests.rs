@@ -46,7 +46,7 @@ fn gtk_key_data_round_trips_with_key_wrap_padding() {
         oer_protocols_ieee80211_wire::eapol::GtkTx::ReceiveOnly,
         &[0x5a; 16],
     );
-    let data = RsnPlainKeyData::<64>::build(rsn.as_bytes(), &gtk, None).unwrap();
+    let data = RsnPlainKeyData::<64>::build(rsn.as_bytes(), &[], &gtk, None).unwrap();
     assert_eq!(data.as_bytes().len() % 8, 0);
     let parsed = parse_gtk_key_data(data.as_bytes(), rsn.as_bytes(), &[], None)
         .map(|keys| keys.gtk)
@@ -60,9 +60,6 @@ fn gtk_key_data_round_trips_with_key_wrap_padding() {
 fn protected_key_data_carries_the_rsnxe_and_an_igtk_the_station_reads() {
     let rsn = rsn_ie();
     let rsnxe = [ElementId::RSNX.value(), 1, 0x20];
-    let mut elements = [0_u8; 25];
-    elements[..22].copy_from_slice(rsn.as_bytes());
-    elements[22..].copy_from_slice(&rsnxe);
     let gtk = RsnGtk::new(
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap(),
         oer_protocols_ieee80211_wire::eapol::GtkTx::ReceiveOnly,
@@ -73,7 +70,7 @@ fn protected_key_data_carries_the_rsnxe_and_an_igtk_the_station_reads() {
         [1, 0, 0, 0, 0, 0],
         &[0x6b; 16],
     );
-    let data = RsnPlainKeyData::<96>::build(&elements, &gtk, Some(&igtk)).unwrap();
+    let data = RsnPlainKeyData::<96>::build(rsn.as_bytes(), &rsnxe, &gtk, Some(&igtk)).unwrap();
     assert_eq!(data.as_bytes().len() % 8, 0);
     let keys = parse_gtk_key_data(data.as_bytes(), rsn.as_bytes(), &rsnxe, BIP).unwrap();
     assert_eq!(keys.gtk.key().as_bytes(), &[0x5a; 16]);
@@ -185,7 +182,7 @@ fn parser_rejects_changed_rsn_ie_and_duplicate_gtk() {
         oer_protocols_ieee80211_wire::eapol::GtkTx::ReceiveOnly,
         &[7; 16],
     );
-    let data = RsnPlainKeyData::<64>::build(rsn.as_bytes(), &gtk, None).unwrap();
+    let data = RsnPlainKeyData::<64>::build(rsn.as_bytes(), &[], &gtk, None).unwrap();
     let mut other = [0; 22];
     other[0] = ElementId::RSN.value();
     other[1] = 20;
@@ -217,7 +214,7 @@ fn parser_validates_authenticator_rsnxe_without_ignoring_unknown_elements() {
         oer_protocols_ieee80211_wire::eapol::GtkTx::ReceiveOnly,
         &[7; 16],
     );
-    let data = RsnPlainKeyData::<64>::build(rsn.as_bytes(), &gtk, None).unwrap();
+    let data = RsnPlainKeyData::<64>::build(rsn.as_bytes(), &[], &gtk, None).unwrap();
     let rsnxe = [ElementId::RSNX.value(), 2, 0x20, 0x00];
     let mut with_rsnxe = [0; 64];
     let source = data.as_bytes();
@@ -274,7 +271,7 @@ fn protected_management_requires_exactly_one_igtk_beside_the_gtk() {
         &[0x55; 16],
     );
     let rsn = rsn_ie();
-    let data = RsnPlainKeyData::<96>::build(rsn.as_bytes(), &gtk, None).unwrap();
+    let data = RsnPlainKeyData::<96>::build(rsn.as_bytes(), &[], &gtk, None).unwrap();
     let mut with_igtk = std::vec::Vec::from(&data.as_bytes()[..rsn.as_bytes().len() + 24]);
     with_igtk.extend_from_slice(&igtk_kde(4));
 

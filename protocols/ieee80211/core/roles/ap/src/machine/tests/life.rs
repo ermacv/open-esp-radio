@@ -3,7 +3,9 @@
 
 use super::*;
 use ApFrameEnd::{Acknowledged, NotSent, Unacknowledged};
-use oer_protocols_ieee80211_core_security_rsn::frames::parse_gtk_key_data;
+use oer_protocols_ieee80211_core_security_rsn::{
+    authenticator::RsnApHandshake, frames::parse_gtk_key_data,
+};
 use oer_protocols_ieee80211_wire::ap::profile::ApChannelError;
 
 #[test]
@@ -15,12 +17,12 @@ fn a_network_is_given_before_it_starts_and_not_changed_while_it_serves() {
         Err(ApStartRefused::NoNetwork)
     );
     assert_eq!(bench.ap.stop(), Err(ApNotServing));
-    // A network on a channel the advertisement cannot be sent on is refused
-    // with its profile, and the last one is gone.
-    bench.ap.set_profile(profile(wpa2(), 2)).unwrap();
+    // A network on a channel the advertisement cannot be sent on is refused,
+    // and the last one is gone.
+    bench.ap.set_profile(&profile(wpa2(), 2)).unwrap();
     let refused = bench
         .ap
-        .set_profile(ApProfile {
+        .set_profile(&ApProfile {
             channel: oer_protocols_ieee80211_wire::channel::Channel::ghz2_4(
                 14,
                 ChannelWidth::Mhz20,
@@ -30,15 +32,14 @@ fn a_network_is_given_before_it_starts_and_not_changed_while_it_serves() {
         })
         .unwrap_err();
     assert_eq!(
-        refused.reason,
+        refused,
         ApProfileError::Channel(ApChannelError::InvalidPrimaryChannel)
     );
-    assert_eq!(refused.profile.limit.get(), 1);
     assert_eq!(
         bench.ap.start(&mut bench.random),
         Err(ApStartRefused::NoNetwork)
     );
-    bench.ap.set_profile(profile(wpa2(), 1)).unwrap();
+    bench.ap.set_profile(&profile(wpa2(), 1)).unwrap();
     // Without a group key nothing starts, and the next draw may.
     assert_eq!(
         bench.ap.start(&mut Random::Spent),
@@ -50,8 +51,8 @@ fn a_network_is_given_before_it_starts_and_not_changed_while_it_serves() {
         bench.ap.start(&mut bench.random),
         Err(ApStartRefused::Serving)
     );
-    let refused = bench.ap.set_profile(profile(wpa2(), 1)).unwrap_err();
-    assert_eq!(refused.reason, ApProfileError::Serving);
+    let refused = bench.ap.set_profile(&profile(wpa2(), 1)).unwrap_err();
+    assert_eq!(refused, ApProfileError::Serving);
 }
 
 #[test]
@@ -62,7 +63,7 @@ fn nobody_is_heard_before_the_group_key_is_written() {
     let dropped = ApReceived::Dropped(ApDrop::NotServing);
     let request = client.authentication();
     assert_eq!(bench.take(&request, Integrity::Unverified), dropped);
-    bench.ap.set_profile(profile(wpa2(), 1)).unwrap();
+    bench.ap.set_profile(&profile(wpa2(), 1)).unwrap();
     bench.ap.start(&mut bench.random).unwrap();
     assert_eq!(bench.steps(), "install group key");
     assert_eq!(bench.take(&request, Integrity::Unverified), dropped);
@@ -165,7 +166,10 @@ fn message3_takes_the_first_window_even_acknowledged_and_a_later_answer_to_it_co
     assert_eq!(bench.key_ended(0), "");
     bench.group_number = 5;
     assert_eq!(bench.ended(Acknowledged), "0: m3 #2");
-    assert_eq!(bench.number, ApFrameNumber::Link);
+    assert_eq!(
+        bench.number,
+        ApFrameNumber::Link(FrameProtection::Unprotected)
+    );
     let first = message(&bench.frame);
     bench.ended(Acknowledged);
     bench.group_number = 9;
@@ -452,7 +456,7 @@ fn run(bench: &mut Bench<'_>) -> Vec<String> {
 fn a_stop_takes_everything_down_and_the_next_run_is_as_the_first() {
     let mut slot = MaybeUninit::uninit();
     let mut bench = Bench::idle(&mut slot);
-    bench.ap.set_profile(profile(wpa2(), CLIENTS)).unwrap();
+    bench.ap.set_profile(&profile(wpa2(), CLIENTS)).unwrap();
     let first = run(&mut bench);
     assert_eq!(
         first,
@@ -470,14 +474,14 @@ fn a_stop_takes_everything_down_and_the_next_run_is_as_the_first() {
     // It draws another group key: `admit` reads its handshake with it.
     assert_eq!(run(&mut bench), first);
     // Idle again: another network may be given.
-    bench.ap.set_profile(profile(ApSecurity::Open, 1)).unwrap();
+    bench.ap.set_profile(&profile(ApSecurity::Open, 1)).unwrap();
 }
 
 #[test]
 fn a_stop_during_the_group_key_s_write_waits_for_it() {
     let mut slot = MaybeUninit::uninit();
     let mut bench = Bench::idle(&mut slot);
-    bench.ap.set_profile(profile(wpa2(), CLIENTS)).unwrap();
+    bench.ap.set_profile(&profile(wpa2(), CLIENTS)).unwrap();
     bench.ap.start(&mut bench.random).unwrap();
     // Not asked yet: nothing to take down.
     bench.ap.stop().unwrap();
@@ -603,9 +607,15 @@ fn the_machine_numbers_its_own_frames_in_one_space_and_a_link_its_client_s() {
     assert_eq!(number(&bench), (ApFrameNumber::Written, 0));
     bench.ended(Acknowledged);
     bench.hear(&client.association());
-    assert_eq!(number(&bench), (ApFrameNumber::Link, 0));
+    assert_eq!(
+        number(&bench),
+        (ApFrameNumber::Link(FrameProtection::Unprotected), 0)
+    );
     bench.ended(Acknowledged);
-    assert_eq!(number(&bench), (ApFrameNumber::Link, 0));
+    assert_eq!(
+        number(&bench),
+        (ApFrameNumber::Link(FrameProtection::Unprotected), 0)
+    );
     bench.ended(Acknowledged);
     bench.hear(&Client::new(2).association());
     assert_eq!(number(&bench), (ApFrameNumber::Written, 1));
@@ -661,12 +671,12 @@ fn a_client_s_place_is_its_handshake_and_holds_no_frame_and_no_network_key() {
     std::println!(
         "place {place}, handshake {}, machine of 15 {}, of one {}",
         size_of::<RsnApHandshake>(),
-        size_of::<AccessPoint<15>>(),
-        size_of::<AccessPoint<1>>(),
+        size_of::<AccessPoint<15, 4>>(),
+        size_of::<AccessPoint<1, 4>>(),
     );
-    assert!(place <= size_of::<RsnApHandshake>() + 72, "{place}");
+    assert!(place <= size_of::<RsnApHandshake>() + 88, "{place}");
     assert_eq!(
-        size_of::<AccessPoint<15>>() - size_of::<AccessPoint<1>>(),
+        size_of::<AccessPoint<15, 4>>() - size_of::<AccessPoint<1, 4>>(),
         14 * place
     );
 }

@@ -3,6 +3,7 @@
 
 use oer_portable_bounded::Length;
 use oer_protocols_ieee80211_core_security_rsn::Pmk;
+use oer_protocols_ieee80211_core_security_rsn::sae::computation::SaeCredential;
 use oer_protocols_ieee80211_wire::ap::profile::ApChannelError;
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::channel::Channel;
@@ -14,7 +15,13 @@ use crate::security_policy::ApSecurityPolicy;
 /// How the network protects its links. Secrets erase themselves on drop.
 pub enum ApSecurity {
     Open,
-    Wpa2Personal { pmk: Pmk },
+    Wpa2Personal {
+        pmk: Pmk,
+    },
+    /// The password and its token for the network's name, derived with it.
+    Wpa3Personal {
+        credential: SaeCredential,
+    },
 }
 
 impl ApSecurity {
@@ -23,6 +30,7 @@ impl ApSecurity {
         match self {
             Self::Open => ApSecurityPolicy::Open,
             Self::Wpa2Personal { .. } => ApSecurityPolicy::Wpa2Personal,
+            Self::Wpa3Personal { .. } => ApSecurityPolicy::Wpa3Personal,
         }
     }
 }
@@ -89,15 +97,6 @@ pub enum ApProfileError {
     Serving,
     /// The access point's advertisement cannot be sent on the channel.
     Channel(ApChannelError),
-}
-
-/// A profile the access point did not take: the same profile, which erases
-/// its secrets when dropped, and why. Unless it serves, the access point has
-/// no network then.
-#[derive(Debug)]
-pub struct ApProfileRefused<const CLIENTS: usize> {
-    pub profile: ApProfile<CLIENTS>,
-    pub reason: ApProfileError,
 }
 
 #[cfg(test)]

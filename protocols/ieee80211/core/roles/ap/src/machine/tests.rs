@@ -8,11 +8,25 @@ use std::{format, vec};
 
 use oer_portable_aes_software::SoftwareAes128;
 use oer_portable_crypto::block::EngineStopped;
+use oer_portable_crypto::random::RandomRefused;
 use oer_portable_time::Duration;
+use oer_protocols_ieee80211_core_security_cipher::ccmp_mpdu::CcmpAssociation;
 use oer_protocols_ieee80211_core_security_rsn::{
-    OwnedEapolFrame, Ptk, PtkContext,
+    OwnedEapolFrame, Pmk, Ptk, PtkContext,
     frames::{OwnedAssociationSecurityIes, OwnedRsnIe},
+    sa_query::SaQueryNumbers,
+    sae::{
+        SaeCommit, SaeCommitSecret, SaeKeys, SaePassword, SaePasswordElement, SaePasswordToken,
+        anti_clogging::SaeTokenPeriod,
+        computation::SaeCredential,
+        responder::SaePolicy,
+        token::{SaeTokenDerivation, SaeTokenProgress},
+    },
 };
+use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId};
+use oer_protocols_ieee80211_wire::eapol::Nonce;
+use oer_protocols_ieee80211_wire::sae::SaeCommitValues;
+use oer_protocols_ieee80211_wire::security::{Spp, rsn::Akm};
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 
 use super::*;
@@ -28,6 +42,7 @@ mod beacons;
 mod golden;
 mod life;
 mod table;
+mod wpa3;
 
 /// An advertisement of one-stream HT with the ordinary legacy rates.
 const ADVERTISEMENT: Advertisement = match Advertisement::new(
@@ -69,6 +84,17 @@ const RSN: [u8; 22] = [
     0x30, 20, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 2, 0, 0,
 ];
 const CLIENTS: usize = 3;
+const EXCHANGES: usize = 4;
+/// The same of a WPA3 client: SAE, able to protect its management frames.
+const RSN3: [u8; 28] = [
+    0x30, 26, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 8, 0x80, 0, 0,
+    0, 0, 0x0f, 0xac, 6,
+];
+/// Its RSNXE: hash to element.
+const RSNXE3: [u8; 3] = [244, 1, 0x20];
+const PASSWORD: &[u8] = b"mekmitasdigoat";
+
+type Ap = AccessPoint<CLIENTS, EXCHANGES>;
 
 const POLICY: ApPolicyValues = ApPolicyValues {
     association: Duration::from_secs(15),
@@ -76,6 +102,16 @@ const POLICY: ApPolicyValues = ApPolicyValues {
     handshake_later: Duration::from_secs(1),
     handshake_repeats: Index::constant::<3>(),
     inactivity: Duration::from_secs(300),
+    sae: SaePolicy {
+        open: 2,
+        kept: Duration::from_secs(15),
+        token_period: SaeTokenPeriod::new(Duration::from_secs(60)).unwrap(),
+    },
+    sa_query: SaQueryNumbers {
+        retry: Duration::from_millis(200),
+        timeout: Duration::from_millis(1_024),
+        requests: core::num::NonZeroU8::new(10).unwrap(),
+    },
 };
 
 const fn at(micros: u64) -> Instant {
@@ -123,7 +159,7 @@ impl Aes128Engine for Stopped {
 
 /// The access point, its surroundings and what it did, in words.
 struct Bench<'p> {
-    ap: Occupied<'p, AccessPoint<CLIENTS>>,
+    ap: Occupied<'p, Ap>,
     random: Random,
     now: u64,
     /// The last packet number of the group key.
@@ -137,6 +173,15 @@ struct Bench<'p> {
     /// The last frame handed out and its number's writer.
     frame: Vec<u8>,
     number: ApFrameNumber,
+    curve: CurveEngine,
+}
+
+/// The curve engine beside the machine.
+enum CurveEngine {
+    /// Each operation ends at once.
+    Runs,
+    /// Each ends when the test hands its completion in.
+    Holds(Vec<Completion<ResponderAsker>>),
 }
 
 const fn config() -> ApConfig {
@@ -165,6 +210,22 @@ fn profile(security: ApSecurity, limit: usize) -> ApProfile<CLIENTS> {
     }
 }
 
+/// A WPA3 network: its password and the token of its name.
+fn wpa3() -> ApSecurity {
+    let password = SaePassword::new(PASSWORD).unwrap();
+    let mut derivation = SaeTokenDerivation::new(SSID, &password, None);
+    let token = loop {
+        let operation = derivation.operation().unwrap();
+        let completion = oer_portable_curve_software::run(operation);
+        if let SaeTokenProgress::Derived(token) = derivation.completed(completion).unwrap() {
+            break token;
+        }
+    };
+    ApSecurity::Wpa3Personal {
+        credential: SaeCredential { password, token },
+    }
+}
+
 const fn wpa2() -> ApSecurity {
     ApSecurity::Wpa2Personal {
         pmk: Pmk::from_bytes(PMK),
@@ -173,7 +234,7 @@ const fn wpa2() -> ApSecurity {
 
 impl<'p> Bench<'p> {
     /// An idle access point without a network.
-    fn idle(place: &'p mut MaybeUninit<AccessPoint<CLIENTS>>) -> Self {
+    fn idle(place: &'p mut MaybeUninit<Ap>) -> Self {
         Self {
             ap: AccessPoint::build(place, config()),
             random: Random::Next(0),
@@ -185,18 +246,15 @@ impl<'p> Bench<'p> {
             did: Vec::new(),
             frame: Vec::new(),
             number: ApFrameNumber::Written,
+            curve: CurveEngine::Runs,
         }
     }
 
     /// An access point that serves `security` to at most `limit` clients.
-    fn serving(
-        place: &'p mut MaybeUninit<AccessPoint<CLIENTS>>,
-        security: ApSecurity,
-        limit: usize,
-    ) -> Self {
+    fn serving(place: &'p mut MaybeUninit<Ap>, security: ApSecurity, limit: usize) -> Self {
         let mut bench = Self::idle(place);
         let open = matches!(security, ApSecurity::Open);
-        bench.ap.set_profile(profile(security, limit)).unwrap();
+        bench.ap.set_profile(&profile(security, limit)).unwrap();
         bench.ap.start(&mut bench.random).unwrap();
         if open {
             assert_eq!(bench.steps(), "started");
@@ -238,6 +296,19 @@ impl<'p> Bench<'p> {
                 }
             };
             let Some(action) = action else { continue };
+            if let ApAction::Compute(operation) = action {
+                let completion = oer_portable_curve_software::run(operation);
+                match &mut self.curve {
+                    CurveEngine::Runs => {
+                        self.ap.computed(completion, now, &mut self.random);
+                    }
+                    CurveEngine::Holds(held) => {
+                        held.push(completion);
+                        self.did.push("compute".to_string());
+                    }
+                }
+                continue;
+            }
             let word = match action {
                 ApAction::Transmit(transmit) => {
                     self.frame = transmit.bytes.to_vec();
@@ -258,6 +329,7 @@ impl<'p> Bench<'p> {
                 ApAction::InstallGroupKey { .. } => "install group key".to_string(),
                 ApAction::RemoveGroupKey => "remove group key".to_string(),
                 ApAction::Group(carriage) => format!("group {carriage:?}"),
+                ApAction::Compute(_) => unreachable!("computed above"),
                 ApAction::GroupAfterBeacon => "group after beacon".to_string(),
                 ApAction::Notify(notice) => match notice {
                     ApNotice::Started => "started".to_string(),
@@ -308,6 +380,11 @@ impl<'p> Bench<'p> {
             .frame_ended(ApTxTag::Reply, ApFrameEnd::Acknowledged, at(self.now));
     }
 
+    fn sae_ended(&mut self) {
+        self.ap
+            .frame_ended(ApTxTag::Sae, ApFrameEnd::Acknowledged, at(self.now));
+    }
+
     fn key_ended(&mut self, client: usize) -> String {
         self.ap.pairwise_key_ended(place(client));
         self.steps()
@@ -316,8 +393,12 @@ impl<'p> Bench<'p> {
     /// Bring `client` to an authorized one of place `at_place`.
     fn admit(&mut self, client: &mut Client, at_place: usize) {
         use ApFrameEnd::Acknowledged;
-        self.hear(&client.authentication());
-        self.end_of(at_place, Acknowledged);
+        if client.akm == Akm::Sae {
+            client.prove(self);
+        } else {
+            self.hear(&client.authentication());
+            self.end_of(at_place, Acknowledged);
+        }
         self.hear(&client.association());
         self.end_of(at_place, Acknowledged);
         client.learn(&self.frame);
@@ -359,10 +440,37 @@ fn words(transmit: &ApTransmit<'_, CLIENTS>) -> String {
     let to = match transmit.tag {
         ApTxTag::Client(client) => format!("{}: ", client.get()),
         ApTxTag::Reply => "reply: ".to_string(),
+        ApTxTag::Sae => "sae: ".to_string(),
         ApTxTag::Beacon | ApTxTag::ProbeResponse => String::new(),
     };
     assert_eq!(bytes[4..10], transmit.receiver.octets());
+    let protected = bytes[1] & 0x40 != 0;
+    assert_eq!(
+        protected,
+        transmit.number == ApFrameNumber::Link(FrameProtection::Protected)
+    );
+    if protected {
+        // Room for the CCMP header, which the link's holder fills.
+        assert_eq!(bytes[24..32], [0; 8]);
+        let what = match (bytes[0], &bytes[32..]) {
+            (0xa0, [reason, 0]) => format!("disassociation {reason}"),
+            (0xc0, [reason, 0]) => format!("deauthentication {reason}"),
+            (0xd0, [8, 0, first, second]) => {
+                format!("query {}", u16::from_le_bytes([*first, *second]))
+            }
+            (0xd0, [8, 1, first, second]) => {
+                format!("answer {}", u16::from_le_bytes([*first, *second]))
+            }
+            other => panic!("an unexpected protected frame {other:?}"),
+        };
+        return format!("{to}protected {what}");
+    }
     let what = match bytes[0] {
+        0xb0 if word(24) == 3 => format!(
+            "{} {}",
+            if word(26) == 1 { "commit" } else { "confirm" },
+            word(28)
+        ),
         0x80 => "beacon".to_string(),
         0x50 => "probe response".to_string(),
         0xb0 => format!("authentication {}", word(28)),
@@ -397,8 +505,17 @@ struct Client {
     anonce: Option<Nonce>,
     /// The counter of the message it answers.
     replay: u64,
-    pmk: [u8; 32],
+    pmk: Pmk,
     rsn: Vec<u8>,
+    rsnxe: Vec<u8>,
+    akm: Akm,
+    /// Its SAE exchanges until now, each with other random numbers.
+    exchanges: u8,
+    method: SaePwe,
+    /// The PMKID of its last SAE exchange.
+    pmkid: [u8; 16],
+    /// The packet number of its last protected management frame.
+    packet: u64,
 }
 
 impl Client {
@@ -409,9 +526,112 @@ impl Client {
             nonce: [last; 32],
             anonce: None,
             replay: 0,
-            pmk: PMK,
+            pmk: Pmk::from_bytes(PMK),
             rsn: RSN.to_vec(),
+            rsnxe: Vec::new(),
+            akm: Akm::Psk,
+            exchanges: 0,
+            method: SaePwe::HashToElement,
+            pmkid: [0; 16],
+            packet: 0,
         }
+    }
+
+    /// A client of a WPA3 network.
+    fn wpa3(last: u8) -> Self {
+        Self {
+            pmk: Pmk::from_bytes([0; 32]),
+            rsn: RSN3.to_vec(),
+            rsnxe: RSNXE3.to_vec(),
+            akm: Akm::Sae,
+            ..Self::new(last)
+        }
+    }
+
+    /// An SAE Authentication frame.
+    fn sae(&mut self, transaction: u8, status: u8, body: &[u8]) -> Vec<u8> {
+        let mut frame = vec![3, 0, transaction, 0, status, 0];
+        frame.extend_from_slice(body);
+        self.management(11, &frame)
+    }
+
+    /// Its Commit frame, of random numbers it has not used.
+    fn commit(&mut self) -> (SaeCommit, Vec<u8>) {
+        self.exchanges += 1;
+        let (local, peer) = (Eui48::new(self.address), Eui48::new(AP));
+        let element = match self.method {
+            SaePwe::HashToElement => SaePasswordToken::derive(SSID, PASSWORD, None)
+                .unwrap()
+                .password_element(local, peer),
+            SaePwe::HuntingAndPecking => {
+                SaePasswordElement::hunting_and_pecking(PASSWORD, local, peer).unwrap()
+            }
+        };
+        let secret =
+            |octet: u8| SaeCommitSecret::new([octet ^ self.address[5] ^ self.exchanges << 3; 32]);
+        let commit = SaeCommit::new(&element, &secret(0x40), &secret(0x60)).unwrap();
+        let mut body = [0; 98];
+        let length = commit
+            .values()
+            .encode(None, self.method, &mut body)
+            .unwrap();
+        let status = match self.method {
+            SaePwe::HashToElement => 126,
+            SaePwe::HuntingAndPecking => 0,
+        };
+        let frame = self.sae(1, status, &body[..length]);
+        (commit, frame)
+    }
+
+    /// The keys of `commit` and the access point's Commit `frame`.
+    fn keys(&self, commit: &SaeCommit, frame: &[u8]) -> SaeKeys {
+        commit
+            .process(SaeCommitValues::parse(&frame[30..], self.method).unwrap())
+            .unwrap()
+    }
+
+    /// Prove itself by SAE: what the machine did, the access point's Confirm
+    /// the last.
+    fn prove(&mut self, bench: &mut Bench<'_>) -> String {
+        let (commit, frame) = self.commit();
+        let mut did = bench.hear(&frame);
+        let keys = self.keys(&commit, &bench.frame);
+        bench.sae_ended();
+        let confirm = self.sae(2, 0, &keys.own_confirm(1));
+        did = format!("{did}, {}", bench.hear(&confirm));
+        if did.ends_with("confirm 0") {
+            assert_eq!(keys.verify_peer_confirm(&bench.frame[30..]), Ok(1));
+            self.pmk = keys.pmk().duplicate();
+            self.pmkid = *keys.pmkid().octets();
+        }
+        bench.sae_ended();
+        did
+    }
+
+    /// A management frame of `subtype` under its pairwise key and the next
+    /// packet number.
+    fn protected(&mut self, subtype: u8, body: &[u8]) -> Vec<u8> {
+        self.packet += 1;
+        self.protected_at(self.packet, subtype, body)
+    }
+
+    fn protected_at(&mut self, packet: u64, subtype: u8, body: &[u8]) -> Vec<u8> {
+        let header = CcmpHeader::new(CcmpPacketNumber::new(packet).unwrap(), CcmpKeyId::PAIRWISE);
+        let mut inner = header.encode().to_vec();
+        inner.extend_from_slice(body);
+        inner.extend_from_slice(&[0; 8]);
+        let mut frame = self.management(subtype, &inner);
+        frame[1] |= 0x40;
+        CcmpAssociation::new(Spp::NotNegotiated)
+            .seal(&mut SoftwareAes128, &self.ptk().install_key(), &mut frame)
+            .unwrap();
+        frame
+    }
+
+    /// Its SA Query Request, or its Response to `identifier`.
+    fn sa_query(&mut self, action: u8, identifier: u16) -> Vec<u8> {
+        let [first, second] = identifier.to_le_bytes();
+        self.protected(13, &[8, action, first, second])
     }
 
     fn individual(&self) -> IndividualAddress {
@@ -427,8 +647,8 @@ impl Client {
     }
 
     fn ptk(&self) -> Ptk {
-        Pmk::from_bytes(self.pmk).derive_ptk(
-            Akm::Psk,
+        self.pmk.derive_ptk(
+            self.akm,
             PtkContext {
                 authenticator_address: Eui48::new(AP),
                 supplicant_address: Eui48::new(self.address),
@@ -466,7 +686,10 @@ impl Client {
 
     /// An Association Request with `elements`, its Privacy bit as they say.
     fn association_with(&mut self, elements: &[u8]) -> Vec<u8> {
-        let privacy = if elements.windows(2).any(|e| e == [0x30, 20]) {
+        let privacy = if elements
+            .windows(2)
+            .any(|e| e == [0x30, 20] || e == [0x30, 26] || e == [0x30, 42])
+        {
             0x10
         } else {
             0
@@ -477,13 +700,13 @@ impl Client {
     }
 
     fn association(&mut self) -> Vec<u8> {
-        self.association_with(&Self::elements(&self.rsn.clone()))
+        self.association_with(&Self::elements(&[&self.rsn[..], &self.rsnxe].concat()))
     }
 
     fn reassociation(&mut self) -> Vec<u8> {
         let mut body = vec![0x31, 0x04, 10, 0];
         body.extend_from_slice(&AP);
-        body.extend_from_slice(&Self::elements(&self.rsn.clone()));
+        body.extend_from_slice(&Self::elements(&[&self.rsn[..], &self.rsnxe].concat()));
         self.management(2, &body)
     }
 
@@ -510,11 +733,11 @@ impl Client {
     fn message2_naming(&self, rsn: &[u8]) -> Vec<u8> {
         let ies = OwnedAssociationSecurityIes::<128>::try_copy(
             &OwnedRsnIe::<64>::try_copy(rsn).unwrap(),
-            &[],
+            &self.rsnxe,
         )
         .unwrap();
         self.eapol(RsnTxFrame::message2_with_security_ies(
-            Akm::Psk,
+            self.akm,
             Eui48::new(AP),
             oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(self.replay),
             Nonce::new(self.nonce),
@@ -533,7 +756,7 @@ impl Client {
 
     fn message4_to(&self, counter: u64) -> Vec<u8> {
         self.eapol(RsnTxFrame::message4(
-            Akm::Psk,
+            self.akm,
             Eui48::new(AP),
             oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(counter),
         ))

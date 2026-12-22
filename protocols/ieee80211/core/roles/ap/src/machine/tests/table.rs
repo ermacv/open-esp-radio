@@ -19,13 +19,17 @@ const STATES: [&str; 8] = [
 /// Bring `client` to `state` in place 0. In `associating`, `keying` and
 /// `leaving` the frame or the key's write is on its way; in the others
 /// nothing is.
-fn bring(bench: &mut Bench<'_>, client: &mut Client, state: &str) {
+pub(super) fn bring(bench: &mut Bench<'_>, client: &mut Client, state: &str) {
     use ApFrameEnd::Acknowledged;
     let position = STATES.iter().position(|name| *name == state).unwrap();
     let last = position.min(6);
     if last >= 1 {
-        assert_eq!(bench.hear(&client.authentication()), "0: authentication 0");
-        assert_eq!(bench.ended(Acknowledged), "");
+        if client.akm == Akm::Sae {
+            assert_eq!(client.prove(bench), "sae: commit 126, sae: confirm 0");
+        } else {
+            assert_eq!(bench.hear(&client.authentication()), "0: authentication 0");
+            assert_eq!(bench.ended(Acknowledged), "");
+        }
     }
     if last >= 2 {
         assert_eq!(
@@ -53,19 +57,37 @@ fn bring(bench: &mut Bench<'_>, client: &mut Client, state: &str) {
     }
     if position == 7 {
         bench.ap.remove(client.individual()).unwrap();
-        assert_eq!(bench.steps(), "0: link ended, 0: deauthentication 2");
+        assert_eq!(
+            bench.steps(),
+            if client.akm == Akm::Sae {
+                "0: protected deauthentication 2"
+            } else {
+                "0: link ended, 0: deauthentication 2"
+            }
+        );
     }
     assert_eq!(bench.state(0), state);
 }
 
-/// Run `input` in each state: what the machine did and where the client is
-/// then. `=` is nothing done and the state kept.
+/// Run `input` in each state of a client of a WPA2 network: what the machine
+/// did and where the client is then. `=` is nothing done and the state kept.
 fn check(input: &str, expected: [&str; 8], run: impl Fn(&mut Bench<'_>, &mut Client) -> String) {
+    check_on(wpa2, Client::new, input, expected, run);
+}
+
+/// The same of the `client` of a network of `security`.
+pub(super) fn check_on(
+    security: impl Fn() -> ApSecurity,
+    client: impl Fn(u8) -> Client,
+    input: &str,
+    expected: [&str; 8],
+    run: impl Fn(&mut Bench<'_>, &mut Client) -> String,
+) {
     let mut wrong = Vec::new();
     for (state, expected) in STATES.into_iter().zip(expected) {
         let mut slot = MaybeUninit::uninit();
-        let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
-        let mut client = Client::new(1);
+        let mut bench = Bench::serving(&mut slot, security(), CLIENTS);
+        let mut client = client(1);
         bring(&mut bench, &mut client, state);
         let did = run(&mut bench, &mut client);
         let after = bench.state(0);
@@ -86,7 +108,7 @@ fn check(input: &str, expected: [&str; 8], run: impl Fn(&mut Bench<'_>, &mut Cli
 
 /// The nonce a Message 2 and a Message 4 need in a state that heard no
 /// Message 1.
-fn known(client: &mut Client) {
+pub(super) fn known(client: &mut Client) {
     client.anonce.get_or_insert(Nonce::new([9; 32]));
 }
 
@@ -261,7 +283,7 @@ fn message2_is_taken_while_message1_is_awaited_alone() {
         ["="; 8],
         |bench, client| {
             known(client);
-            client.pmk = [0x44; 32];
+            client.pmk = Pmk::from_bytes([0x44; 32]);
             bench.hear(&client.message2())
         },
     );

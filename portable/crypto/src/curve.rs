@@ -14,8 +14,16 @@
 //! the one maker of its completion ([`Asked`]): typed by the asker and by the
 //! kind of the operation, not copied, and spent by the answer or by the
 //! engine's stop. A completion has no other constructor. So neither an engine
-//! nor what carries a completion can bring one of another kind, for another
-//! asker, or that nobody asked for.
+//! nor what carries a completion can bring one of another kind, one of another
+//! asker's type, or one that nobody asked for.
+//!
+//! The type names the asker's kind, not one value of it: two computations of
+//! one type at a time, two networks' password tokens for one, could be given
+//! each other's completions, and a wrong answer of the right kind passes. What
+//! holds is **one computation of an asker's type at a time**, and the
+//! composition keeps it: it has one value of an access point's exchanges, and
+//! it begins a second derivation of a token once the first one ended and
+//! nothing of it is out.
 //!
 //! # One operation at a time is an asker's promise, not the engine's
 //!

@@ -31,6 +31,7 @@ use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData;
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::eapol::{Nonce, ReplayCounter};
+use oer_protocols_ieee80211_wire::security::Pmkid;
 
 /// How many built transmissions of one handshake message stay awaited.
 ///
@@ -140,9 +141,28 @@ pub enum RsnApEapol {
     SecurityIesMismatch,
 }
 
+/// What an association's PMK is made by.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RsnApSuite {
+    /// The network's passphrase.
+    Psk,
+    /// The station's SAE exchange: the PMKID names the PMK.
+    Sae(Pmkid),
+}
+
+impl RsnApSuite {
+    /// Its authentication and key management suite.
+    pub const fn akm(self) -> Akm {
+        match self {
+            Self::Psk => Akm::Psk,
+            Self::Sae(_) => Akm::Sae,
+        }
+    }
+}
+
 /// One station's four-way handshake.
 pub struct RsnApHandshake {
-    akm: Akm,
+    suite: RsnApSuite,
     authenticator: Eui48,
     supplicant: Eui48,
     authenticator_nonce: Nonce,
@@ -193,7 +213,7 @@ impl RsnApHandshake {
     ///
     /// [`RsnStateError::ZeroNonce`]: the ANonce is no nonce.
     pub fn new(
-        akm: Akm,
+        suite: RsnApSuite,
         authenticator: Eui48,
         supplicant: Eui48,
         authenticator_nonce: Nonce,
@@ -203,7 +223,7 @@ impl RsnApHandshake {
             return Err(RsnStateError::ZeroNonce);
         }
         Ok(Self {
-            akm,
+            suite,
             authenticator,
             supplicant,
             authenticator_nonce,
@@ -214,7 +234,7 @@ impl RsnApHandshake {
     }
 
     pub const fn akm(&self) -> Akm {
-        self.akm
+        self.suite.akm()
     }
 
     /// The PTK of the verified Message 2.
@@ -229,7 +249,7 @@ impl RsnApHandshake {
     /// verifies, Message 3 after it.
     pub fn message(&mut self) -> RsnApMessage<'_> {
         let Self {
-            akm,
+            suite,
             supplicant,
             authenticator_nonce,
             last_counter,
@@ -241,7 +261,7 @@ impl RsnApHandshake {
             return RsnApMessage::Message1(Message1 { handshake: self });
         };
         RsnApMessage::Message3(Message3 {
-            akm: *akm,
+            akm: suite.akm(),
             supplicant: *supplicant,
             authenticator_nonce: *authenticator_nonce,
             last_counter,
@@ -273,7 +293,7 @@ impl RsnApHandshake {
             return Err(RsnApError::Rejected(RsnStateError::WrongPeer));
         }
         let key = frame.key_frame()?;
-        if key.key_info().descriptor_version() != self.akm.key_descriptor_version() {
+        if key.key_info().descriptor_version() != self.akm().key_descriptor_version() {
             return Err(RsnApError::Rejected(
                 RsnStateError::UnsupportedDescriptorVersion,
             ));
@@ -306,7 +326,7 @@ impl RsnApHandshake {
             return Err(RsnApError::Rejected(RsnStateError::ZeroNonce));
         }
         let ptk = pmk.derive_ptk(
-            self.akm,
+            self.akm(),
             PtkContext {
                 authenticator_address: self.authenticator,
                 supplicant_address: self.supplicant,
@@ -366,7 +386,7 @@ impl Message1<'_> {
         let Self { handshake } = self;
         let counter = take_counter(&mut handshake.last_counter);
         let frame = RsnTxFrame::authenticator_message1(
-            handshake.akm,
+            handshake.suite,
             handshake.supplicant,
             counter,
             handshake.authenticator_nonce,
