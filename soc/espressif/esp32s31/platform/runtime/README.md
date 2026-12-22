@@ -68,7 +68,10 @@ session's `Account` (`Sampler::ended`) counts it as missed: it falls into the bu
 stretches, so a reader with many missed gives no shares. A tick that finds a
 stop sends none, stops the timer and hands the session back. The right to
 start is a value (`Idle`), which a start takes and the end gives back, so one
-session runs at a time. The start runs
+session runs at a time. A start gives `Runs`, with which the session is
+stopped and its account asked for. A stop names its session: one that comes
+after its session ran out by itself waits for a tick of the next and stops
+nothing, and beside it there is room for the next one's own. The start runs
 with the hart's interrupts masked, so that the first tick finds the session.
 Idle, the timer stands still.
 

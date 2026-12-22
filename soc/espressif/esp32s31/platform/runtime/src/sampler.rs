@@ -18,7 +18,8 @@
 //! - the **session**, which is the timer's program with the schedule and the
 //!   account: to the handler at the start, and back at its end. There is one,
 //!   and a queue of one holds it;
-//! - the **stop**, which the handler finds at its next tick;
+//! - the **stop**, which names its session and which the handler finds at its
+//!   next tick;
 //! - the **samples**, of which the task takes what waits. One that finds the
 //!   queue full is left out and counted: it is not left out at random, as a
 //!   full queue means a busy hart, so an account with many missed gives no
@@ -170,6 +171,7 @@ pub struct Account {
 /// The timer's program with the schedule and the account.
 pub struct Session<A> {
     alarm: A,
+    number: SessionNumber,
     period: Period,
     /// The running tick's target.
     due: Duration,
@@ -178,14 +180,23 @@ pub struct Session<A> {
     end: End,
 }
 
-/// The stop of the session that runs.
+/// The number that tells a session from the ones before it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct SessionNumber(u32);
+
+/// The stop of a session, by its number.
 #[derive(Clone, Copy, Debug)]
-pub struct Stop;
+struct Stop(SessionNumber);
+
+/// The stops that can wait at once: one of a session that ran out by itself
+/// as it was asked, which no tick has read, and one of the session after it.
+/// Every tick reads all that wait.
+const STOPS: usize = 2;
 
 /// What the handler and the task hand over, for `N` samples.
 pub struct Queues<A, const N: usize> {
     sessions: AffineSpscQueue<Session<A>, 1>,
-    stops: AffineSpscQueue<Stop, 1>,
+    stops: AffineSpscQueue<Stop, STOPS>,
     ended: AffineSpscQueue<Session<A>, 1>,
     samples: AffineSpscQueue<Sample, N>,
 }
@@ -217,7 +228,10 @@ impl<A: Alarm, const N: usize> Queues<A, N> {
                 ended,
                 samples,
             },
-            Idle(alarm),
+            Idle {
+                alarm,
+                number: SessionNumber(0),
+            },
             Handler {
                 running: Running::No,
                 sessions: started,
@@ -236,8 +250,8 @@ impl<A: Alarm, const N: usize> Default for Queues<A, N> {
 }
 
 /// Lay `value` in a queue that has a cell for every value that can enter it:
-/// there is one session, and one stop a session.
-fn put<T>(queue: &AffineSpscSender<'_, T, 1>, value: T) {
+/// there is one session, and there are [`STOPS`] stops.
+fn put<T, const DEPTH: usize>(queue: &AffineSpscSender<'_, T, DEPTH>, value: T) {
     match queue.try_send(value) {
         Ok(()) | Err(_) => {}
     }
@@ -252,7 +266,7 @@ enum Running<A> {
 pub struct Handler<'q, A, const N: usize> {
     running: Running<A>,
     sessions: AffineSpscReceiver<'q, Session<A>, 1>,
-    stops: AffineSpscReceiver<'q, Stop, 1>,
+    stops: AffineSpscReceiver<'q, Stop, STOPS>,
     ended: AffineSpscSender<'q, Session<A>, 1>,
     samples: AffineSpscSender<'q, Sample, N>,
 }
@@ -263,15 +277,18 @@ impl<A: Alarm, const N: usize> Handler<'_, A, N> {
     /// stop the timer and hand the session back.
     pub fn tick(&mut self, at: Interrupted) {
         if let (Running::No, Ok(session)) = (&self.running, self.sessions.try_receive()) {
-            // A stop that still waits was the last session's, which ended by
-            // itself.
-            while self.stops.try_receive().is_ok() {}
             self.running = Running::Session(session);
         }
         let Running::Session(session) = &mut self.running else {
             return;
         };
-        if self.stops.try_receive().is_err() {
+        // One of an earlier session, which ran out as it was asked, is read
+        // here and stops nothing.
+        let mut asked = false;
+        while let Ok(Stop(number)) = self.stops.try_receive() {
+            asked |= number == session.number;
+        }
+        if !asked {
             if session.report(at, &self.samples).is_ok() {
                 return;
             }
@@ -285,9 +302,10 @@ impl<A: Alarm, const N: usize> Handler<'_, A, N> {
 }
 
 impl<A: Alarm> Session<A> {
-    const fn new(alarm: A, period: Period) -> Self {
+    const fn new(alarm: A, number: SessionNumber, period: Period) -> Self {
         Self {
             alarm,
+            number,
             period,
             due: period.duration(),
             ticks: 0,
@@ -330,12 +348,31 @@ impl<A: Alarm> Session<A> {
 /// The timer while no session runs: the right to start one. A start takes it
 /// and the session's end gives it back, so there is one session at a time.
 #[must_use = "a session is started with it"]
-pub struct Idle<A>(A);
+pub struct Idle<A> {
+    alarm: A,
+    /// The next session's.
+    number: SessionNumber,
+}
+
+/// A session that was started: the right to stop it once, and to its account.
+#[must_use = "a session's account is asked for with it"]
+#[derive(Debug)]
+pub struct Runs {
+    number: SessionNumber,
+    stop: StopAsked,
+}
+
+/// Whether a session's stop was sent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StopAsked {
+    No,
+    Yes,
+}
 
 /// The task's end.
 pub struct Sampler<'q, A, const N: usize> {
     sessions: AffineSpscSender<'q, Session<A>, 1>,
-    stops: AffineSpscSender<'q, Stop, 1>,
+    stops: AffineSpscSender<'q, Stop, STOPS>,
     ended: AffineSpscReceiver<'q, Session<A>, 1>,
     samples: AffineSpscReceiver<'q, Sample, N>,
 }
@@ -346,9 +383,10 @@ impl<A: Alarm, const N: usize> Sampler<'_, A, N> {
     /// # Errors
     ///
     /// The timer takes no such period: the right to start comes back.
-    pub fn start(&mut self, Idle(alarm): Idle<A>, period: Period) -> Result<(), Idle<A>> {
+    pub fn start(&mut self, idle: Idle<A>, period: Period) -> Result<Runs, Idle<A>> {
+        let Idle { alarm, number } = idle;
         while self.samples.try_receive().is_ok() {}
-        let mut session = Session::new(alarm, period);
+        let mut session = Session::new(alarm, number, period);
         // The first tick finds the session: no interrupt falls between the
         // timer's start and the queue.
         let refused = A::masked(|| match session.alarm.start(session.due) {
@@ -359,10 +397,16 @@ impl<A: Alarm, const N: usize> Sampler<'_, A, N> {
             Err(TargetRefused) => Some(session),
         });
         match refused {
-            None => Ok(()),
+            None => Ok(Runs {
+                number,
+                stop: StopAsked::No,
+            }),
             Some(mut session) => {
                 session.alarm.disarm();
-                Err(Idle(session.alarm))
+                Err(Idle {
+                    alarm: session.alarm,
+                    number,
+                })
             }
         }
     }
@@ -372,19 +416,36 @@ impl<A: Alarm, const N: usize> Sampler<'_, A, N> {
         self.samples.try_receive().ok()
     }
 
-    /// Ask the session that runs to stop: the handler finds it at the next
-    /// tick, a period away at most. One that ran out by itself, or does so
-    /// now, leaves the stop to the next session's first tick, which lets it
-    /// go.
-    pub fn stop(&mut self) {
-        put(&self.stops, Stop);
+    /// Ask a session to stop: the handler finds it at the next tick, a period
+    /// away at most. One that ran out by itself, or does so now, leaves the
+    /// stop to a tick of the next session, whose it is not. Asked again, it
+    /// sends nothing.
+    pub fn stop(&mut self, runs: Runs) -> Runs {
+        if runs.stop == StopAsked::No {
+            put(&self.stops, Stop(runs.number));
+        }
+        Runs {
+            stop: StopAsked::Yes,
+            ..runs
+        }
     }
 
     /// The account of a session that ended, with the right to start the next.
     /// The samples that wait stay for [`Self::sample`].
-    pub fn ended(&mut self) -> Option<(Account, Idle<A>)> {
-        let session = self.ended.try_receive().ok()?;
-        Some((session.account(), Idle(session.alarm)))
+    ///
+    /// # Errors
+    ///
+    /// It runs still.
+    pub fn ended(&mut self, runs: Runs) -> Result<(Account, Idle<A>), Runs> {
+        let Ok(session) = self.ended.try_receive() else {
+            return Err(runs);
+        };
+        let account = session.account();
+        let idle = Idle {
+            alarm: session.alarm,
+            number: SessionNumber(session.number.0.wrapping_add(1)),
+        };
+        Ok((account, idle))
     }
 }
 

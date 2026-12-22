@@ -59,19 +59,35 @@ fn at(pc: u32) -> Interrupted {
     }
 }
 
+/// A session on `idle`, which the timer takes.
+fn start<'a>(sampler: &mut Sampler<'_, Fake<'a>, N>, idle: Idle<Fake<'a>>, micros: u64) -> Runs {
+    let Ok(runs) = sampler.start(idle, period(micros)) else {
+        panic!("the timer takes the period");
+    };
+    runs
+}
+
+/// The account of a session that ended, and the right to start the next.
+fn ended<'a>(sampler: &mut Sampler<'_, Fake<'a>, N>, runs: Runs) -> (Account, Idle<Fake<'a>>) {
+    let Ok(ended) = sampler.ended(runs) else {
+        panic!("the session ended");
+    };
+    ended
+}
+
 /// Asks a session that runs to stop, whose next tick is `tick`: its account
 /// and the right to start the next.
 fn stop<'a>(
     sampler: &mut Sampler<'_, Fake<'a>, N>,
+    runs: Runs,
     tick: impl FnOnce(),
 ) -> (Account, Idle<Fake<'a>>) {
-    sampler.stop();
-    assert!(
-        sampler.ended().is_none(),
-        "it runs until a tick finds the stop"
-    );
+    let runs = sampler.stop(runs);
+    let Err(runs) = sampler.ended(runs) else {
+        panic!("it runs until a tick finds the stop");
+    };
     tick();
-    sampler.ended().expect("the tick ends it")
+    ended(sampler, runs)
 }
 
 fn samples(sampler: &mut Sampler<'_, Fake<'_>, N>) -> Vec<(u32, u32)> {
@@ -88,7 +104,7 @@ fn every_tick_is_due_a_whole_period_after_the_last_whatever_the_latency() {
         calls: &calls,
         ends: u64::MAX,
     });
-    assert!(sampler.start(idle, period(1000)).is_ok());
+    let _runs = start(&mut sampler, idle, 1000);
     for pc in 0..3 {
         handler.tick(at(0x4000_0000 + pc));
     }
@@ -134,9 +150,9 @@ fn a_stop_takes_no_sample_and_the_next_session_counts_from_zero() {
         ends: u64::MAX,
     });
     for _ in 0..2 {
-        assert!(sampler.start(idle, period(500)).is_ok());
+        let runs = start(&mut sampler, idle, 500);
         handler.tick(at(7));
-        let (account, next) = stop(&mut sampler, || handler.tick(at(8)));
+        let (account, next) = stop(&mut sampler, runs, || handler.tick(at(8)));
         idle = next;
         assert_eq!(
             account,
@@ -159,14 +175,14 @@ fn a_sample_that_finds_the_queue_full_is_counted_and_the_schedule_goes_on() {
         calls: &calls,
         ends: u64::MAX,
     });
-    assert!(sampler.start(idle, period(100)).is_ok());
+    let runs = start(&mut sampler, idle, 100);
     for pc in 0..6 {
         handler.tick(at(pc));
     }
     assert_eq!(samples(&mut sampler), [(0, 0), (1, 1), (2, 2), (3, 3)]);
     handler.tick(at(6));
     assert_eq!(samples(&mut sampler), [(6, 6)], "the ticks tell the gap");
-    let (account, _) = stop(&mut sampler, || handler.tick(at(0)));
+    let (account, _) = stop(&mut sampler, runs, || handler.tick(at(0)));
     assert_eq!(
         account,
         Account {
@@ -185,12 +201,12 @@ fn a_session_that_ran_out_waits_for_its_stop_and_the_next_one_runs() {
         calls: &calls,
         ends: 3000,
     });
-    assert!(sampler.start(idle, period(1000)).is_ok());
+    let runs = start(&mut sampler, idle, 1000);
     handler.tick(at(1));
     handler.tick(at(2));
     assert_eq!(calls.borrow().last(), Some(&Call::Disarm));
-    sampler.stop();
-    let (account, idle) = sampler.ended().expect("it ran out");
+    let runs = sampler.stop(runs);
+    let (account, idle) = ended(&mut sampler, runs);
     assert_eq!(
         account,
         Account {
@@ -199,11 +215,59 @@ fn a_session_that_ran_out_waits_for_its_stop_and_the_next_one_runs() {
             end: End::RanOut,
         }
     );
-    assert!(sampler.ended().is_none(), "an account is told once");
     // The stop it did not need is not the next session's.
-    assert!(sampler.start(idle, period(1000)).is_ok());
+    let _runs = start(&mut sampler, idle, 1000);
     handler.tick(at(5));
     assert_eq!(samples(&mut sampler), [(0, 5)]);
+}
+
+/// A command may end before its session's first tick: the stop asked by then is
+/// this session's, and the first tick ends it without a sample.
+#[test]
+fn a_stop_before_the_first_tick_ends_the_session() {
+    let calls = RefCell::new(Vec::new());
+    let mut queues = Q::new();
+    let (mut sampler, idle, mut handler) = queues.split(Fake {
+        calls: &calls,
+        ends: u64::MAX,
+    });
+    let runs = start(&mut sampler, idle, 1000);
+    let (account, idle) = stop(&mut sampler, runs, || handler.tick(at(1)));
+    assert_eq!(
+        account,
+        Account {
+            ticks: 0,
+            missed: 0,
+            end: End::Stopped
+        }
+    );
+    assert_eq!(samples(&mut sampler), []);
+    // The next session runs.
+    let _runs = start(&mut sampler, idle, 1000);
+    handler.tick(at(5));
+    assert_eq!(samples(&mut sampler), [(0, 5)]);
+}
+
+/// The stop of a session that ran out waits, and beside it the next session's,
+/// asked before its first tick: each is its own session's.
+#[test]
+fn two_sessions_stops_wait_at_once_and_each_names_its_own() {
+    let calls = RefCell::new(Vec::new());
+    let mut queues = Q::new();
+    let (mut sampler, idle, mut handler) = queues.split(Fake {
+        calls: &calls,
+        ends: 2000,
+    });
+    let runs = start(&mut sampler, idle, 1000);
+    handler.tick(at(1));
+    // Asked twice, it sends one: the next session's has its place.
+    let runs = sampler.stop(runs);
+    let runs = sampler.stop(runs);
+    let (account, idle) = ended(&mut sampler, runs);
+    assert_eq!((account.ticks, account.end), (1, End::RanOut));
+    let runs = start(&mut sampler, idle, 1000);
+    let (account, _) = stop(&mut sampler, runs, || handler.tick(at(2)));
+    assert_eq!((account.ticks, account.end), (0, End::Stopped));
 }
 
 #[test]
@@ -220,7 +284,7 @@ fn a_refused_first_target_leaves_the_sampler_idle() {
     assert_eq!(calls.borrow().last(), Some(&Call::Disarm));
     handler.tick(at(1));
     assert_eq!(samples(&mut sampler), []);
-    assert!(sampler.start(idle, period(500)).is_ok());
+    let _runs = start(&mut sampler, idle, 500);
 }
 
 #[test]
