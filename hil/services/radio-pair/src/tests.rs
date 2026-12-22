@@ -461,6 +461,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
                     },
                     count: u16::MAX,
                 },
+                trial: [u16::MAX; 9],
             }),
         ),
         (

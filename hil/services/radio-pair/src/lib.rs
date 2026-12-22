@@ -525,6 +525,8 @@ pub enum Searches {
     Read {
         vertices: Vertices,
         rx_dc: RxDcSearches,
+        /// TRIAL (measure/714, not merged): the stand run's words.
+        trial: [u16; 9],
     },
     Refused(Refusal),
 }

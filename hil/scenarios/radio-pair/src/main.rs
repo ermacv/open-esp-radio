@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 17] = [
+const CASES: [Case; 19] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -120,6 +120,14 @@ const CASES: [Case; 17] = [
     Case {
         name: "queues",
         run: queues::queues,
+    },
+    Case {
+        name: "t714-caps",
+        run: take_down::t714_caps,
+    },
+    Case {
+        name: "t714-mark-17",
+        run: take_down::t714_mark_17,
     },
 ];
 

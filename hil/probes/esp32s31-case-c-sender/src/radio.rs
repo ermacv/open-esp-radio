@@ -253,6 +253,7 @@ pub(crate) fn searches_of(record: &PhyRecord) -> service::Searches {
                 count: count.get(),
             },
         },
+        trial: record.trial(),
     }
 }
 

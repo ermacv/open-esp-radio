@@ -655,3 +655,42 @@ mod tests {
         assert!((0..MOMENTS).all(|at| moment(0, at) == 1));
     }
 }
+
+/// TRIAL (measure/714): the record's words after a bring-up of `role`.
+fn t714_words(cx: &mut Cx<'_>, role: &str) -> Result<service::Searches, Failure> {
+    match cx.device(role)?.call(BringUp, BRING_UP)? {
+        BroughtUp::Up { .. } => {}
+        other => return Err(Failure::Fail(format!("{role}: bring-up: {other:?}"))),
+    }
+    cx.device(role)?.call(service::PhySearches, STEP)
+}
+
+/// TRIAL (measure/714): eight fresh boots of each board, each brought up.
+pub(crate) fn t714_caps(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for role in [RECEIVER, SENDER] {
+        let mut boots = Vec::new();
+        for _ in 0..8 {
+            cx.device(role)?.reset()?;
+            boots.push(t714_words(cx, role)?);
+        }
+        keep(cx, role, "t714-caps", &boots);
+    }
+    Ok(())
+}
+
+/// TRIAL (measure/714): forty registrations of the receiver in one boot,
+/// each second without the four DCO force tests.
+pub(crate) fn t714_mark_17(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    cx.device(RECEIVER)?.reset()?;
+    let mut registrations = Vec::new();
+    for _ in 0..40 {
+        registrations.push(t714_words(cx, RECEIVER)?);
+        let kind = TakeDownKind::FromOpen;
+        match cx.device(RECEIVER)?.call(TakeDown { kind }, BRING_UP)? {
+            TakenDown::Down { .. } => {}
+            other => return Err(Failure::Fail(format!("take-down: {other:?}"))),
+        }
+    }
+    keep(cx, RECEIVER, "t714-mark-17", &registrations);
+    Ok(())
+}

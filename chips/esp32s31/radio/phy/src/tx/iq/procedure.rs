@@ -637,13 +637,18 @@ fn in_environment<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
                         // E). Not known: whether a force test of the value
                         // it holds acts as a strobe; no record shows it, so
                         // the tests stay.
-                        crate::tx::calibration::force_dco(
-                            counter,
-                            registers,
-                            request.environment,
-                            record,
-                            WaitSite::TxIq,
-                        )?;
+                        // TRIAL (measure/714): every second registration
+                        // without them.
+                        if crate::record::trial_with_force_tests() {
+                            crate::tx::calibration::force_dco(
+                                counter,
+                                registers,
+                                request.environment,
+                                record,
+                                WaitSite::TxIq,
+                            )?;
+                            record.note_trial(5, 1);
+                        }
                         measure::<K>(counter, registers, request, record)
                     },
                 )
@@ -843,6 +848,10 @@ pub(crate) fn tx_iq_init<
         ),
         record,
     )?;
+    // TRIAL (measure/714).
+    record.note_trial(6, initial.coefficient);
+    record.note_trial(7, loopback.coefficient);
+    record.note_trial(8, u16::from_le_bytes(temperature.temperature.to_le_bytes()));
     *place = PhyTxIqInitOutcome {
         coefficient: [initial.coefficient, loopback.coefficient],
         external_dcode,

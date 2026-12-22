@@ -200,6 +200,8 @@ pub(crate) fn channel_frequency_init<K: SettleCounter + crate::wait::WaitTally +
     record: &mut PhyRecord,
 ) -> Result<PhyChannelFrequencyInitOutcome, PhyFault> {
     const SITE: WaitSite = WaitSite::ChannelFrequencyInit;
+    // TRIAL (measure/714).
+    crate::record::trial_registration();
     frequency::initialize_registers(registers);
     let calibration = {
         write_byte(counter, registers, CAP_LOW, 0xc8, record, SITE)?;
@@ -228,6 +230,16 @@ pub(crate) fn channel_frequency_init<K: SettleCounter + crate::wait::WaitTally +
         let low_frequency_cap = read_calibrated_cap(counter, registers, record, SITE)?;
         let high = set_frequency::<_>(counter, registers, point(0x9a0), record, SITE)?;
         let high_frequency_cap = read_calibrated_cap(counter, registers, record, SITE)?;
+        // TRIAL (measure/714): the selections beside the calibrated
+        // capacitors, and the table's entry 72 of them.
+        record.note_trial(0, low.final_cap);
+        record.note_trial(1, low_frequency_cap);
+        record.note_trial(2, high.final_cap);
+        record.note_trial(3, high_frequency_cap);
+        record.note_trial(
+            4,
+            crate::analog::frequency::interpolated_cap(low_frequency_cap, high_frequency_cap, 72),
+        );
         let sdm_register_six = read_byte(counter, registers, SDM_REGISTER_SIX, record, SITE)?;
         let table = frequency_table(
             registers,

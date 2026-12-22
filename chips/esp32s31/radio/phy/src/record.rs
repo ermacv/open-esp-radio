@@ -324,6 +324,35 @@ pub struct PhyRecord {
     waits: Waits,
     vertices: Vertices,
     rx_dc: RxDcSearches,
+    trial: Trial,
+}
+
+/// TRIAL (measure/714, not merged): words a stand run reads, outside the
+/// record's equality.
+#[derive(Clone, Copy, Debug)]
+pub struct Trial(pub [u16; 9]);
+
+impl PartialEq for Trial {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Trial {}
+
+/// TRIAL: the registrations of this boot; an odd one leaves out the four DCO
+/// force tests of mark 17.
+static REGISTRATIONS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// TRIAL: a registration's frequency init begins.
+pub(crate) fn trial_registration() {
+    REGISTRATIONS.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+}
+
+/// TRIAL: whether this registration makes the force tests: the first, the
+/// third and so on.
+pub(crate) fn trial_with_force_tests() -> bool {
+    REGISTRATIONS.load(core::sync::atomic::Ordering::SeqCst) % 2 == 1
 }
 
 impl PhyRecord {
@@ -332,7 +361,20 @@ impl PhyRecord {
         waits: Waits::Clean,
         vertices: Vertices::Found,
         rx_dc: RxDcSearches::Converged,
+        trial: Trial([0; 9]),
     };
+
+    /// TRIAL: the stand run's words.
+    pub const fn trial(&self) -> [u16; 9] {
+        self.trial.0
+    }
+
+    /// TRIAL: word `at` set, when it lies in the record.
+    pub(crate) fn note_trial(&mut self, at: usize, value: u16) {
+        if let Some(word) = self.trial.0.get_mut(at) {
+            *word = value;
+        }
+    }
 
     /// The waits that ran out, saturating.
     pub const fn count(&self) -> u16 {
