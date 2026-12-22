@@ -105,21 +105,6 @@ pub struct Input {
 }
 
 impl Input {
-    fn taken(
-        &self,
-        chunk: Result<Vec<u8>, mpsc::TryRecvError>,
-    ) -> Result<Vec<u8>, mpsc::TryRecvError> {
-        if chunk.is_ok() {
-            self.outbox.push(&Reply::Credit { id: self.operation });
-        }
-        chunk
-    }
-
-    /// The next chunk if one waits.
-    pub fn try_recv(&self) -> Result<Vec<u8>, mpsc::TryRecvError> {
-        self.taken(self.receiver.try_recv())
-    }
-
     /// The next chunk, waiting for it; an error once the input ended.
     pub fn recv(&self) -> Result<Vec<u8>, mpsc::RecvError> {
         let chunk = self.receiver.recv();

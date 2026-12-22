@@ -171,6 +171,15 @@ impl Port {
         Ok(self.serial.set_timeout(timeout)?)
     }
 
+    /// The open port once more: what one of the two reads the other writes
+    /// meanwhile. It reads with this one's timeout.
+    pub fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self {
+            path: self.path.clone(),
+            serial: self.serial.try_clone_native()?,
+        })
+    }
+
     /// The serial port itself, for espflash's connection.
     pub fn into_native(self) -> serialport::TTYPort {
         self.serial
