@@ -1496,6 +1496,8 @@ const ROLES: &[(&str, Role)] = &[
     // `test-support` names it for the device models it gives its own and
     // the radio crates' tests.
     ("tools/test/journal", Role::TestSupport),
+    // Virtual time, which every layer's tests read.
+    ("tools/test/time-virtual", Role::TestSupport),
 ];
 
 /// Roles fixed before their package exists, with what creates it. When the
@@ -1506,7 +1508,9 @@ const AWAITED_ROLES: &[(&str, Role, &str)] = &[];
 fn listed_role_required(path: &str) -> bool {
     path.starts_with("soc/")
         || path.starts_with("protocols/hil/")
-        || (path.starts_with("hil/") && !path.starts_with("hil/probes/"))
+        || (path.starts_with("hil/")
+            && !path.starts_with("hil/probes/")
+            && !path.starts_with("hil/host/"))
         || path.rsplit('/').next() == Some("hil")
 }
 
@@ -1550,7 +1554,9 @@ fn role(path: &str) -> Option<Role> {
         (Some("portable"), Some("embassy")) => Role::EmbassyAdapter,
         (Some("portable"), _) => Role::Portable,
         (Some("examples"), _) | (Some("hil"), Some("probes")) => Role::Image,
-        (Some("tools" | "analysis" | "board"), _) => Role::Tool,
+        (Some("tools" | "analysis" | "board" | "lab"), _) | (Some("hil"), Some("host")) => {
+            Role::Tool
+        }
         _ => return None,
     })
 }
@@ -1655,7 +1661,11 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 )
         }
         // Test support records what hooked placements load and store.
-        Role::TestSupport => matches!(to, Role::HardwareAccess | Role::Portable),
+        // Its time is the tests' virtual one.
+        Role::TestSupport => {
+            matches!(to, Role::HardwareAccess | Role::Portable)
+                || to_path == "tools/test/time-virtual"
+        }
         // A chip's models answer the journal over the PAC's words, and
         // read the commands of a unit beside the SoC as the unit builds them.
         // The chip's composition of its units' host models.
@@ -1745,8 +1755,7 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                     | Role::ObservationContract
                     | Role::SharedVocabulary
                     | Role::Protocol(Wire | Port | Runtime)
-            ) || (to == Role::Portable
-                && !["portable/clock", "tools/test/time-virtual"].contains(&to_path))
+            ) || (to == Role::Portable && to_path != "portable/clock")
         }
         // A HIL image is an application of the entry: besides it, only the
         // HIL agent on the entry, the HIL protocol and agent and its
@@ -4095,7 +4104,7 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
 
 /// Whether `path` lies in a root of the developer's machine alone.
 fn on_the_developers_machine(path: &str) -> bool {
-    ["tools/", "analysis/", "board/"]
+    ["tools/", "analysis/", "board/", "lab/", "hil/host/"]
         .iter()
         .any(|root| path.starts_with(root))
 }
@@ -4230,9 +4239,12 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
 }
 
 /// Whether a package under `board/` may depend on the workspace package at
-/// `path`: anything of the host's but the laboratory.
+/// `path`: anything of the host's but the laboratory and what stands on it.
 fn board_may_take(path: &str) -> bool {
-    path.starts_with("portable/") || (on_the_developers_machine(path) && !path.starts_with("lab/"))
+    path.starts_with("portable/")
+        || (on_the_developers_machine(path)
+            && !path.starts_with("lab/")
+            && !path.starts_with("hil/host/"))
 }
 
 /// Who has a board and no laboratory needs nothing of `lab/`: no package
@@ -4250,7 +4262,11 @@ fn a_board_needs_no_laboratory() {
     );
     assert!(found.is_empty(), "{found:?}");
     assert!(board_may_take("tools/image/bundle") && board_may_take("board/identity"));
-    for refused in ["lab/model", "soc/espressif/esp32s31/hal", "oer"] {
+    for refused in ["lab/model", "hil/host/link"] {
+        assert!(on_the_developers_machine(refused), "{refused}");
+        assert!(!board_may_take(refused), "{refused}");
+    }
+    for refused in ["soc/espressif/esp32s31/hal", "oer", "hil/agent"] {
         assert!(!board_may_take(refused), "{refused}");
     }
 }
@@ -4593,7 +4609,13 @@ fn test_support_breaches(
             Some(Role::TestSupport | Role::ChipModels | Role::BlockModel | Role::UnitModel)
         ) || matches!(
             role(path),
-            Some(Role::Tool | Role::ChipModels | Role::BlockModel | Role::UnitModel)
+            Some(
+                Role::Tool
+                    | Role::TestSupport
+                    | Role::ChipModels
+                    | Role::BlockModel
+                    | Role::UnitModel
+            )
         ) {
             continue;
         }
@@ -5540,6 +5562,8 @@ fn no_package_outside_firmware_includes_an_image_source() {
         "tools",
         "analysis",
         "board",
+        "lab",
+        "hil/host",
         "oer",
     ] {
         firmware_inclusions(&Host, &root, &root.join(directory), &mut found)

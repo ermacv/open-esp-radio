@@ -2,7 +2,8 @@
 
 What runs on the developer's machine, by domain; the analyzer of binaries is a
 root of its own, [`analysis/`](../analysis/blobray-README.md), and so are the operations on one
-attached board, [`board/`](../board/README.md). A domain holds
+attached board, [`board/`](../board/README.md), and the shared stand, [`lab/`](../lab/README.md);
+what the HIL scenarios share on the host is in [`hil/host/`](../hil/README.md). A domain holds
 its libraries and its program; the layout and its rules are
 [docs/repository-layout.md](../docs/repository-layout.md).
 
@@ -13,20 +14,14 @@ tools/
               toolchain's programs, the command tree every tool prints
   test/       the layer test (names, unsafe boundary), the compile-fail test support and
               the register journal (journal/): memories behind portable/mmio's hooked
-              placement, the record, the device models' contract, the comparison of two runs
+              placement, the record, the device models' contract, the comparison of two runs;
+              the tests' virtual time (time-virtual/)
   chip/       the chip facts' model, its renders and links, and the chips' profiles and stack policy
   pins/       the vendor pins: artifacts/ reads and fetches them, cli/ is `cargo pins`
   regulatory/ `cargo regdb`: the regulatory domains' data against wireless-regdb, and its render
   registers/  the register model and its generation; cli/ is `cargo registers`
   image/      the image pipeline: bundle format, build, checks, stack analysis, ESP-IDF; cli/ is `cargo fw`,
               linker/ the image linker rustc runs
-  lab/        the stand: board/ what it adds to a board (its hub port, power, ladder of
-              resets), router/ the lab router and its SSH, leases, fixtures, records/ the
-              records the stand's programs exchange and store; cli/ is `cargo stand`,
-              fixture/ the Linux fixture contract (a library), fixture-helpers/ the
-              Linux helper programs, linux-net/ their provider
-  hil/        link/ the host end of the HIL core, harness/ a scenario program's run,
-              cli/ is `cargo hil` (scenarios: hil/scenarios/)
   vendor/     the ROM and library copies, lineage, provenance and the PHY archive audit; cli/ is
               `cargo vendor-check`, run/ is `cargo vendor-run` (a vendor's functions run
               against our procedures) over journal-run/ (a function of an image

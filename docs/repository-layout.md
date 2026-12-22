@@ -8,16 +8,17 @@ README or its crate documentation covers its API.
 
 | Root | Contents |
 | --- | --- |
-| `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). A product crate's build recipe (`build.rs`, `[build-dependencies]`) depends on tools alone and compiles no crate of `soc/`, `protocols/`, `oer/`, `hil/` or `examples/` for the host; its code (`[dependencies]`) depends on no other tool. Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)). |
+| `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). A product crate's build recipe (`build.rs`, `[build-dependencies]`) depends on tools alone and compiles no crate of `soc/`, `protocols/`, `oer/`, `hil/` or `examples/` for the host; its code (`[dependencies]`) depends on no other tool. Of them only the test support, `tools/test/journal` (the register journal) and `tools/test/time-virtual` (virtual time), is a dependency of a product package, for its tests; the journal is also a normal one: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)). |
 | `analysis/` | What does this binary do: a general-purpose analyzer, ELF, RV32 decoding, lifting, value analysis and Blobray's command line over them. It names no vendor, no chip and nothing of this repository but `portable/`; what is specific to a vendor or to this repository lives in `tools/vendor/`, `cargo blobray` (`tools/vendor/blobray`) among it |
 | `board/` | How does one speak with a board that is plugged into this computer: its identity (`identity`), and its port, console, resets and flash (`device`); see [board](../board/README.md). It knows of no stand file, lease or hub: those are `lab/`'s, which stands on it |
+| `lab/` | How is a shared stand run: its model and leases, the service that owns its boards, its router, its fixtures and the ESP-IDF peers they run; see [lab](../lab/README.md). It stands on `board/` for one board |
 | `portable/` | Libraries bound to no chip, no vendor, no radio and no image: values and time, formats and records, the architecture's instructions and volatile access, memory and the hand-over |
 | `protocols/` | Radio and network formats, ports, cores, runtimes, host models and the HIL protocol and agent |
 | `ip/` | The pieces of hardware that name no chip. Each `ip/<vendor>/<unit>` is a unit that holds its parts: `facts/`, its facts, hand-written (its registers and commands with their access forms, how its words divide among owners, what it asks of what carries it, and the sources they cite); `block/`, its devices and operations, whose recipe renders the facts; and `model/`, its host model. A unit is a block inside a SoC, whose instances, their bindings and the owners of their divisions are the chip's, or a part that a package, a module or a board carries beside the SoC (its type says `space = "byte-registers"`), whose operations are sans-IO over a transport's interface of `portable/` and whose driver, which joins it to a chip's blocks, is the chip's. The vendor is who defines the registers or commands, the maker or the body of the standard it follows, and the unit is named after its type, never after an instance |
 | `soc/` | The hardware layers of a chip: `<vendor>/family/` what every chip of the vendor's family shares, `<vendor>/<soc>/` one chip's register model, PAC, HAL, PHY, drivers, its own blocks and those with no facts of their own yet (`ip`), compositions, bootstrap and application entry (`app`) |
 | `oer/` | The application entry an image uses (`oer`), its chip selected by the build |
 | `examples/` | Examples on the application entry |
-| `hil/` | Checks on hardware: images on the entry (`images/`), probes below it (`probes/`), test-only service vocabularies (`services/`), the HIL agent that probes and images mount (`agent/`) and one host program per scenario (`scenarios/`). A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. |
+| `hil/` | Checks on hardware: images on the entry (`images/`), probes below it (`probes/`), test-only service vocabularies (`services/`), the HIL agent that probes and images mount (`agent/`), one host program per scenario (`scenarios/`) and what they share on the host (`host/`): the link to a device, the harness and the command line. A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. |
 | `docs/` | Cross-cutting documents; see the [index](README.md) |
 
 ## Workspace packages
@@ -43,12 +44,11 @@ tools/pins/{artifacts, cli}/
 tools/registers/{cli, contracts, generate, model, shape}/
 tools/repository/{checkout, command-tree, toolchain}/
 tools/regulatory/generate/
-tools/test/{journal, layers, ui-cases}/
+tools/test/{journal, layers, time-virtual, ui-cases}/
 tools/vendor/{blobray, cli, journal-run, lineage, provenance, run}/
 portable/{address-space, aes-software, bounded, byte-registers, clock,
     command-port, crypto, curve-software, diagnostics, events, hand-over, hot, memory,
-    mmio, receive-keeper, riscv, riscv-isa, settle, sync, time, time-virtual, trace,
-    waker, wire}/
+    mmio, receive-keeper, riscv, riscv-isa, settle, sync, time, trace, waker, wire}/
 portable/embassy/time/
 protocols/bridges/ieee80211-ethernet/
 protocols/hil/{agent, protocol}/

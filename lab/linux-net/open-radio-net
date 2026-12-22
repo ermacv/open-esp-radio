@@ -10,7 +10,7 @@ export LC_ALL
 # leases lie in the operator's runtime directory
 # (`oer_lab_fixture::linux_net` names the same places).
 SELF=$(/usr/bin/readlink -f "$0")
-ROOT=${SELF%/tools/lab/linux-net/open-radio-net}
+ROOT=${SELF%/lab/linux-net/open-radio-net}
 # CAP_NET_BIND_SERVICE (10), CAP_NET_ADMIN (12) and CAP_NET_RAW (13).
 AMBIENT=0x3400
 HOSTAPD="$ROOT/target/hil/hostapd/hostapd"

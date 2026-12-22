@@ -341,7 +341,7 @@ mod tests {
     fn a_directory_removed_since_it_was_listed_is_none_and_any_other_failure_is_kept() {
         use oer_tools_os_durable::{Errno, Fault, Operation};
         let fs = Memory::new();
-        let peers = Path::new("/r/tools/lab/peers");
+        let peers = Path::new("/r/lab/peers");
         for name in ["a", "b"] {
             fs.put(&peers.join(name).join(MANIFEST), b"").unwrap();
         }

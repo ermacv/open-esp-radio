@@ -15,6 +15,7 @@ A probe differs from a scenario only in what it is allowed to use. A probe may u
 | `services/` | Test-only service vocabularies: requests, responses and, where it is generic, the handler over a product contract. A product contract's vocabulary lives beside the contract. |
 | [`agent`](agent/README.md) | The HIL agent: what a probe or an image on the `oer` entry serves besides its handlers, below the entry. |
 | `scenarios/<scenario>/` | One host program per scenario: its cases, its independent reference and its verdict, over `oer-hil-host-harness`. |
+| `host/` | What the scenarios share on the host: the link to a device ([`link`](host/link/README.md)), a scenario's run ([`harness`](host/harness/README.md)) and `cargo hil` ([`cli`](host/cli)). |
 
 | Image | Services |
 | --- | --- |

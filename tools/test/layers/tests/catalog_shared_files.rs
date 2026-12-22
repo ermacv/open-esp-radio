@@ -224,9 +224,9 @@ fn checked(
 #[test]
 fn the_outside_check_follows_sources_and_sdkconfig_references() {
     let root = Path::new("/r");
-    let project = Path::new("/r/tools/lab/peers/peer");
+    let project = Path::new("/r/lab/peers/peer");
     let table = "/r/soc/espressif/chip-a/vendor/esp-idf/partitions/applications.csv";
-    let reference = "../../../../soc/espressif/chip-a/vendor/esp-idf/partitions/applications.csv";
+    let reference = "../../../soc/espressif/chip-a/vendor/esp-idf/partitions/applications.csv";
     let check = |shared: &[&str], cmake: &str, main: &str, extra: &[(&str, &str)]| {
         let files = [
             (
@@ -260,7 +260,7 @@ fn the_outside_check_follows_sources_and_sdkconfig_references() {
     );
     assert!(check(&[reference], "", "", &[]).is_empty());
     // A source outside the project, named or not.
-    let source = [("/r/tools/lab/peers/other/main/x.c", "x")];
+    let source = [("/r/lab/peers/other/main/x.c", "x")];
     let main = "idf_component_register(SRCS \"../../other/main/x.c\")\n";
     assert_eq!(check(&[reference], "", main, &source).len(), 1);
     let both = [reference, "../other/main/x.c"];
@@ -269,10 +269,7 @@ fn the_outside_check_follows_sources_and_sdkconfig_references() {
     let defaults = format!("CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"{reference}\"\n");
     let other = [
         source.first().copied().expect("a source"),
-        (
-            "/r/tools/lab/peers/other/sdkconfig.defaults",
-            defaults.as_str(),
-        ),
+        ("/r/lab/peers/other/sdkconfig.defaults", defaults.as_str()),
     ];
     let cmake =
         "set(SDKCONFIG_DEFAULTS \"${CMAKE_CURRENT_LIST_DIR}/../other/sdkconfig.defaults\")\n";

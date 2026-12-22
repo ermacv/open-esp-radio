@@ -510,7 +510,8 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   `tools/<domain>/` the developer's machine, `analysis/` the analyzer of
   binaries, which names no vendor, no chip and nothing of this repository
   but `portable/`, `board/` what the host does with one board plugged into
-  it, which knows of no laboratory, `portable/` libraries bound to
+  it, which knows of no laboratory, `lab/` how a shared stand is run,
+  `portable/` libraries bound to
   no chip, no vendor, no radio and no image: values and time, formats and
   records, the architecture's instructions and volatile access, memory and
   the hand-over, `protocols/` sans-IO protocols,
@@ -530,8 +531,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   blocks of it, `soc/<vendor>/<soc>/entry` its application entry), `oer/` the
   application entry an image uses, `examples/` examples on it, `hil/` checks
   on hardware (`agent`, `services`, `images` on the entry, `probes` below
-  it, `scenarios` their host programs). A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. Executables only in `examples/`, `hil/`,
-  `tools/`, `analysis/` and a chip's `bootstrap`. A crate's code and its build recipe
+  it, `scenarios` their host programs, `host` what those share on the
+  host). A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. Executables only in `examples/`, `hil/`,
+  `lab/`, `tools/`, `analysis/` and a chip's `bootstrap`. A crate's code and its build recipe
   are two things. The code (`src/`, `[dependencies]`) runs on the chip;
   the recipe (`build.rs`, `[build-dependencies]`) runs on the host, is a
   thin line that calls a tool of `tools/`, and depends on tools alone, so
