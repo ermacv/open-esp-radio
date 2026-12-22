@@ -3597,7 +3597,7 @@
        "budget": 15
       },
       {
-       "name": "chips",
+       "name": "soc",
        "sites": 0,
        "budget": 310
       },
@@ -3615,7 +3615,7 @@
      "resumed": 87,
      "warnings": [
       "runtime reaches 0 panic sites in the hal layer, under its budget of 15: lower `panic-budget.runtime.hal` to 0",
-      "runtime reaches 0 panic sites in the chips layer, under its budget of 310: lower `panic-budget.runtime.chips` to 0",
+      "runtime reaches 0 panic sites in the soc layer, under its budget of 310: lower `panic-budget.runtime.soc` to 0",
       "runtime reaches 0 panic sites in the portable layer, under its budget of 1: lower `panic-budget.runtime.portable` to 0",
       "runtime reaches 0 panic sites in the firmware layer, under its budget of 23: lower `panic-budget.runtime.firmware` to 0"
      ],
@@ -4118,7 +4118,7 @@
        "budget": 0
       },
       {
-       "name": "chips",
+       "name": "soc",
        "sites": 0,
        "budget": 0
       },

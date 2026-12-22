@@ -60,7 +60,10 @@ pub fn text(path: &str) -> Option<&'static str> {
 pub fn ids() -> Vec<&'static str> {
     let mut ids: Vec<_> = FILES
         .iter()
-        .filter_map(|(path, _)| path.strip_prefix("soc/")?.strip_suffix("/facts/chip.toml"))
+        .filter_map(|(path, _)| {
+            path.strip_prefix("soc/espressif/")?
+                .strip_suffix("/facts/chip.toml")
+        })
         .collect();
     ids.sort_unstable();
     ids
@@ -130,10 +133,10 @@ mod tests {
     #[test]
     fn the_tracked_files_are_every_layer_of_the_tree() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let chips = root.join("chips");
+        let chips = root.join("soc/espressif");
         let mut found = Vec::new();
         toml_files(&chips.join("family/facts/layers"), &mut found);
-        for entry in std::fs::read_dir(&chips).expect("soc/ is readable") {
+        for entry in std::fs::read_dir(&chips).expect("soc/espressif/ is readable") {
             let entry = entry.expect("a readable entry").path();
             let facts = entry.join("facts");
             if facts.join("chip.toml").is_file() {

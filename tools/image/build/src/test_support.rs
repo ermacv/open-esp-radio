@@ -74,8 +74,8 @@ mod tests {
         assert_eq!(
             super::forbidden_packages(tree),
             [
-                "oer-soc-espressif-esp32s31-hal v0.1.0",
-                "oer-protocols-ieee80211-contracts-port v0.1.0"
+                "oer-protocols-ieee80211-contracts-port v0.1.0",
+                "oer-soc-espressif-esp32s31-hal v0.1.0"
             ]
         );
     }
@@ -85,8 +85,8 @@ mod tests {
         assert_eq!(
             super::packages(tree),
             [
-                "oer-soc-espressif-esp32s31-hal v0.1.0",
-                "oer-portable-memory v0.1.0"
+                "oer-portable-memory v0.1.0",
+                "oer-soc-espressif-esp32s31-hal v0.1.0"
             ]
         );
         assert!(super::packages("a v1|derive\n").is_empty());

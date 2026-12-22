@@ -170,7 +170,7 @@ fn files_below(fs: &dyn FileSystem, directory: &Path, files: &mut BTreeMap<PathB
 /// the chips' facts below `root` of the tree `fs` holds.
 fn readable(fs: &dyn FileSystem, root: &Path) -> BTreeMap<PathBuf, String> {
     let mut files = BTreeMap::new();
-    for tree in ["tools/lab/peers", "tools/vendor/references", "chips"] {
+    for tree in ["tools/lab/peers", "tools/vendor/references", "soc"] {
         files_below(fs, &root.join(tree), &mut files);
     }
     files

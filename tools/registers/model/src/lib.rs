@@ -120,7 +120,7 @@ pub enum ChipError {
 impl Chip {
     /// The register directory of `chip` below the checkout `root`.
     pub fn directory(root: &Path, chip: &str) -> PathBuf {
-        root.join("chips").join(chip).join("registers")
+        root.join("soc/espressif").join(chip).join("registers")
     }
 
     /// Load `chip`'s root and every evidence catalog below the checkout

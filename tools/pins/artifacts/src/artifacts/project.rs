@@ -10,7 +10,7 @@ use oer_tools_os_durable::{FileSystem, Host};
 use std::path::Path;
 
 /// Directory of every chip, relative to the root.
-const CHIPS: &str = "chips";
+const CHIPS: &str = "soc/espressif";
 
 /// Every supported chip, sorted: the chips with a profile.
 pub fn supported(root: &Path) -> Result<Vec<String>> {

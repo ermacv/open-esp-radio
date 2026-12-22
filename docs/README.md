@@ -28,4 +28,4 @@ Cross-cutting documents. A component's own details live beside it, in its
   image checks.
 
 Recovered hardware facts and research notes are in each chip's `notes/` and
-`vendor/` below [chips](../soc/).
+`vendor/` below [soc](../soc/).
