@@ -111,7 +111,7 @@ struct ReceivedManagementHeader {
 /// status, or the Association Response capability, status and AID) and the
 /// rest; `None` when the frame is shorter than both.
 fn split_received_management(frame: &[u8]) -> Option<(ReceivedManagementHeader, [u8; 6], &[u8])> {
-    let mut reader = oer_portable_wire::Reader::new(frame);
+    let mut reader = oer_portable_values_wire::Reader::new(frame);
     let frame_control = crate::frame::FrameControlFields::from_bytes(reader.read().ok()?);
     let _duration: [u8; 2] = reader.read().ok()?;
     let receiver = Eui48::read(&mut reader).ok()?;

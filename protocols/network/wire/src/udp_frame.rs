@@ -10,7 +10,7 @@
 //! header); RFC 1071 (the sum).
 
 use crate::ip::IpProtocol;
-use oer_portable_bounded::Length;
+use oer_portable_values_bounded::Length;
 
 use crate::checksum::{Checksum, ChecksumField, ipv4_pseudo_header, udp_field};
 use crate::ethernet::{self, EthernetHeader};

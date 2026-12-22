@@ -71,7 +71,7 @@ pub struct HeNdpa<'a> {
 
 impl<'a> HeNdpa<'a> {
     pub fn parse(mpdu: &'a [u8]) -> Result<Self, HeNdpaError> {
-        let mut reader = oer_portable_wire::Reader::new(mpdu);
+        let mut reader = oer_portable_values_wire::Reader::new(mpdu);
         let too_short = |_| HeNdpaError::TooShort;
         let frame_control = FrameControlFields::from_bytes(reader.read().map_err(too_short)?);
         let duration = crate::frame::DurationId::from_bytes(reader.read().map_err(too_short)?);
@@ -233,7 +233,7 @@ impl HeNdpaEncoding<'_> {
         for (out, byte) in head.iter_mut().zip(header.into_iter().flatten()) {
             *out = *byte;
         }
-        let mut writer = oer_portable_wire::Writer::new(body);
+        let mut writer = oer_portable_values_wire::Writer::new(body);
         for station in self.stations {
             if station.resource_unit_start_index() > station.resource_unit_end_index() {
                 return Err(HeNdpaEncodingError::ReversedResourceUnitRange);
@@ -255,7 +255,7 @@ impl Iterator for HeNdpaStationIterator<'_> {
     type Item = HeNdpaStationInfo;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let mut reader = oer_portable_wire::Reader::new(self.remaining);
+        let mut reader = oer_portable_values_wire::Reader::new(self.remaining);
         let word = reader.array::<HE_STA_INFO_SIZE>().ok()?;
         let rest = reader.remaining();
         self.remaining = rest;
@@ -293,12 +293,12 @@ impl<'a> HeCompressedBeamformingReport<'a> {
     }
 
     pub fn parse(mpdu: &'a [u8]) -> Result<Self, HeCompressedBeamformingReportError> {
-        let mut reader = oer_portable_wire::Reader::new(mpdu);
+        let mut reader = oer_portable_values_wire::Reader::new(mpdu);
         let fixed = reader
             .array::<REPORT_FIXED_SIZE>()
             .map_err(|_| HeCompressedBeamformingReportError::TooShort)?;
         let rest = reader.remaining();
-        let mut reader = oer_portable_wire::Reader::new(fixed);
+        let mut reader = oer_portable_values_wire::Reader::new(fixed);
         let header = reader
             .array::<MANAGEMENT_HEADER_SIZE>()
             .map_err(|_| HeCompressedBeamformingReportError::TooShort)?;
@@ -308,7 +308,7 @@ impl<'a> HeCompressedBeamformingReport<'a> {
         {
             return Err(HeCompressedBeamformingReportError::NotActionNoAck);
         }
-        let mut reader = oer_portable_wire::Reader::new(action);
+        let mut reader = oer_portable_values_wire::Reader::new(action);
         let &[category, action] = reader
             .array::<2>()
             .map_err(|_| HeCompressedBeamformingReportError::TooShort)?;
@@ -321,7 +321,7 @@ impl<'a> HeCompressedBeamformingReport<'a> {
             return Err(HeCompressedBeamformingReportError::NotHeCompressedBeamformingAndCqi);
         }
         let average_snr_len = usize::from(mimo_control.columns()).saturating_add(1);
-        let mut reader = oer_portable_wire::Reader::new(rest);
+        let mut reader = oer_portable_values_wire::Reader::new(rest);
         let average_snr = reader
             .take(average_snr_len)
             .map_err(|_| HeCompressedBeamformingReportError::MissingAverageSnr)?;
@@ -408,7 +408,7 @@ impl<'a> HeCompressedBeamformingReport<'a> {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.19 (NDP Announcement frame).
     pub struct NdpaStationFields[4] (little) {
         pub association_id, with_association_id: u16 = 0..11;
@@ -420,14 +420,14 @@ oer_portable_wire::bitfield! {
         pub nc_encoding, with_nc_encoding: u8 = 29..32;
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.19 (Sounding Dialog Token field).
     pub struct NdpaToken[1] (little) {
         pub he, with_he: bool = 1..2;
         pub token, with_token: u8 = 2..8;
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11ax-2021, 9.4.1.64 (HE MIMO Control field).
     pub struct MimoControlFields[5] (little) {
         pub columns, with_columns: u8 = 0..3;

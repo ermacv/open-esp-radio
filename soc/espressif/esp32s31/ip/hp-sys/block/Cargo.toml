@@ -9,10 +9,10 @@ description = "ESP32-S31 IP block: the power of the ECC accelerator's memories, 
 
 [dependencies]
 oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
-oer-portable-mmio = { path = "../../../../../../portable/mmio" }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 
 [dev-dependencies]
-oer-portable-mmio = { path = "../../../../../../portable/mmio", features = ["test-support"] }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
 
 [lints]
 workspace = true

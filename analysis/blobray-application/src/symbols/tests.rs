@@ -1,6 +1,6 @@
 use super::{MIN_STRING, matches, string_at, strings};
 use oer_analysis_riscv_model::Work;
-use oer_portable_address_space::Offset;
+use oer_portable_values_address_space::Offset;
 
 #[test]
 fn a_pattern_without_a_star_matches_a_substring_and_a_star_globs_the_whole_name() {

@@ -65,7 +65,7 @@ spare (`exchange`, the proof the rebind atom takes, or what blocks it); a
 chain answers whether it fits a place of `L` bytes (`fit`, whose `join`
 cannot refuse, or what refuses), or is discarded (`discard`); a unit let go
 stays, ending the walk. The order's walk is the walk the keeper
-(`oer-portable-receive-keeper`) serves. The walker writes the tail too, with frames
+(`oer-soc-espressif-family-drivers-receive-keeper`) serves. The walker writes the tail too, with frames
 nobody acknowledges (`HW_RX_UNACKNOWLEDGED_TAIL_WRITTEN_20261127`), and then
 stands at LAST with NEXT zero; LAST's unit is given only after a cursor read
 of the service showed NEXT off zero (`HW_RX_WITHHELD_LAST_LEAVES_ZERO_20261127`).

@@ -16,9 +16,9 @@
 //! table does not outlive a reboot (see [`Link`]).
 
 use heapless::Vec;
-use oer_portable_bounded::{Index, Length};
-use oer_portable_time::{Duration, Instant};
-use oer_portable_wire::{Error, Writer};
+use oer_portable_values_bounded::{Index, Length};
+use oer_portable_values_time::{Duration, Instant};
+use oer_portable_values_wire::{Error, Writer};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::dhcp::{
@@ -261,7 +261,7 @@ impl Identity {
     /// `client`, copied: the frame it was read from goes back to its port.
     fn of(client: &Client<'_>) -> Self {
         let mut octets = [0; IDENTIFIER];
-        let copied = oer_portable_bounded::copy(&mut octets, client.name);
+        let copied = oer_portable_values_bounded::copy(&mut octets, client.name);
         Self {
             by: client.by,
             octets,
@@ -404,7 +404,7 @@ struct Stray {
 /// address, and the replies owed.
 ///
 /// ```
-/// use oer_portable_time::Duration;
+/// use oer_portable_values_time::Duration;
 /// use oer_protocols_network_core::{
 ///     Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Probe, Servers, Serving, Terms,
 /// };
@@ -1331,7 +1331,7 @@ pub(crate) mod sealed {
         Cast, Due, DueFrame, Eui48, Instant, Ipv4, LeaseTable, NoServer, Probe, ProbeStep, Reply,
         Serial, Serials, Server, ServerEvent, ServerReply, Way,
     };
-    use oer_portable_wire::{Error, Writer};
+    use oer_portable_values_wire::{Error, Writer};
     use oer_protocols_network_wire::address::Ipv4Address;
 
     /// What the core asks of its server. The names in it are public in

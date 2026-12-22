@@ -1,7 +1,7 @@
 //! Zcmt: the table jumps, recognised and not decoded (they need the `jvt`
 //! CSR's table). Decoding them is a change of this file.
 use crate::extensions::Classified;
-use oer_portable_bounded::bits::U8;
+use oer_portable_values_bounded::bits::U8;
 
 /// A Zcmt table jump: `cm.jt` or `cm.jalt`, a jump or a call through the
 /// table whose base the CSR `jvt` holds. This crate names it and decodes

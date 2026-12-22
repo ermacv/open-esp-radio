@@ -1,7 +1,7 @@
 //! TSF transactions serialized by the single Wi-Fi register owner.
 
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::modem_pwr::{WifiMacTsfLoad, sta_tsf_control::StaTsfMode};
 
 use super::{MacPlacement, WifiRadioRegisters};
@@ -114,7 +114,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         load.modify_tsf_load_control(|w| {
             w.set_load_station_tsf();
         });
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 
     /// Enable the station TSF scheduler.
@@ -130,7 +130,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         control.modify_sta_tsf_control(|w| {
             w.set_sta_tsf_mode(StaTsfMode::Enabled);
         });
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 
     /// Stop the station TSF scheduler.
@@ -146,7 +146,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         control.modify_sta_tsf_control(|w| {
             w.set_sta_tsf_mode(StaTsfMode::Disabled);
         });
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 
     /// Program the station TBTT schedule and enable its interrupt.
@@ -196,7 +196,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             .modify_wakeup_signal_clear(|w| {
                 w.set_clear();
             });
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 
     /// Stop the station TBTT.
@@ -211,7 +211,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                     oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::Run::Stopped,
                 );
             });
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 
     /// Replace the station TBTT lead and the light-sleep wake lead beside it.

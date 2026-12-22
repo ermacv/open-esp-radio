@@ -1,0 +1,188 @@
+//! A table that is not empty, whose length is not in its type.
+
+use core::iter::once;
+use core::num::NonZeroUsize;
+
+/// A table of one entry at least, lent for `'a`, of the same type whatever its
+/// length: code over it is built once for tables of all sizes.
+///
+/// It is read by a [`RowIndex`], which it gives with an entry. The index is
+/// reduced below the length where it is used, so there is always an entry and
+/// nothing to refuse: whoever gives an index out keeps to one table.
+#[derive(Debug)]
+pub struct Row<'a, T> {
+    first: &'a mut T,
+    rest: &'a mut [T],
+}
+
+/// The place of an entry in a [`Row`].
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct RowIndex(usize);
+
+impl<'a, T> Row<'a, T> {
+    /// Over `table`. An empty one refuses to build:
+    ///
+    /// ```compile_fail,E0277
+    /// let mut table = [0_u8; 0];
+    /// let row = oer_portable_values_bounded::Row::new(&mut table);
+    /// ```
+    ///
+    /// ```
+    /// let mut table = [0_u8; 1];
+    /// let row = oer_portable_values_bounded::Row::new(&mut table);
+    /// ```
+    pub fn new<const N: usize>(table: &'a mut [T; N]) -> Self
+    where
+        Entries<N>: Filled<N>,
+    {
+        let (first, rest) = Entries::<N>::first_and_rest(table);
+        Self { first, rest }
+    }
+
+    /// How many entries there are.
+    #[must_use]
+    pub const fn len(&self) -> NonZeroUsize {
+        // The first and `rest`, whose octets are less than the address space.
+        NonZeroUsize::MIN.saturating_add(self.rest.len())
+    }
+
+    /// The entry at `index`.
+    #[must_use]
+    pub fn entry(&self, index: RowIndex) -> &T {
+        match index.behind_first(self.len()) {
+            Some(at) => self.rest.get(at).unwrap_or(self.first),
+            None => self.first,
+        }
+    }
+
+    /// The entry at `index`, to change.
+    pub fn slot(&mut self, index: RowIndex) -> &mut T {
+        match index.behind_first(self.len()) {
+            Some(at) => self.rest.get_mut(at).unwrap_or(self.first),
+            None => self.first,
+        }
+    }
+
+    /// The entry `at` places from the first, if there are so many.
+    #[must_use]
+    pub fn get(&self, at: usize) -> Option<&T> {
+        match at.checked_sub(1) {
+            Some(at) => self.rest.get(at),
+            None => Some(self.first),
+        }
+    }
+
+    /// The same, to change.
+    pub fn get_mut(&mut self, at: usize) -> Option<&mut T> {
+        match at.checked_sub(1) {
+            Some(at) => self.rest.get_mut(at),
+            None => Some(self.first),
+        }
+    }
+
+    /// Every entry, in order.
+    pub fn iter(&self) -> impl Iterator<Item = &T> {
+        once(&*self.first).chain(&*self.rest)
+    }
+
+    /// Every entry, in order, to change.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        once(&mut *self.first).chain(&mut *self.rest)
+    }
+
+    /// Every entry with its index, in order.
+    pub fn indexed(&self) -> impl Iterator<Item = (RowIndex, &T)> {
+        (0..).map(RowIndex).zip(self.iter())
+    }
+
+    /// Every entry with its index, in order, to change.
+    pub fn indexed_mut(&mut self) -> impl Iterator<Item = (RowIndex, &mut T)> {
+        (0..).map(RowIndex).zip(self.iter_mut())
+    }
+}
+
+impl RowIndex {
+    /// Below `length`: `None` for the first, or the place behind it.
+    fn behind_first(self, length: NonZeroUsize) -> Option<usize> {
+        (self.0 % length).checked_sub(1)
+    }
+}
+
+/// The number of a table's entries, as a type.
+#[derive(Debug)]
+pub enum Entries<const N: usize> {}
+
+/// That a table of `N` entries is not empty, for 1 to 64 of them: known of the
+/// type, so nothing asks for the first entry.
+#[diagnostic::on_unimplemented(message = "a row has 1 to 64 entries, not {N}")]
+pub trait Filled<const N: usize> {
+    /// The first entry of `table` and the others.
+    fn first_and_rest<T>(table: &mut [T; N]) -> (&mut T, &mut [T]);
+}
+
+macro_rules! filled {
+    ($($length:literal)*) => {$(
+        impl Filled<$length> for Entries<$length> {
+            fn first_and_rest<T>(table: &mut [T; $length]) -> (&mut T, &mut [T]) {
+                let [first, rest @ ..] = table;
+                (first, rest)
+            }
+        }
+    )*};
+}
+
+filled! {
+    1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16
+    17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32
+    33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48
+    49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Row;
+
+    #[test]
+    fn every_index_reads_its_entry() {
+        let mut table = [3, 5, 7];
+        let mut row = Row::new(&mut table);
+        assert_eq!(row.len().get(), 3);
+        assert!(row.iter().eq(&[3, 5, 7]));
+        for (at, (index, entry)) in row.indexed().enumerate() {
+            assert!(core::ptr::eq(row.entry(index), entry));
+            assert!(core::ptr::eq(row.get(at).unwrap(), entry));
+        }
+        assert_eq!(row.get(3), None);
+        assert_eq!(row.get_mut(3), None);
+        assert_eq!(row.get_mut(2), Some(&mut 7));
+        assert_eq!(row.get_mut(0), Some(&mut 3));
+        let [_, second, _] = [(); 3].map({
+            let mut all = row.indexed();
+            move |()| all.next().unwrap().0
+        });
+        *row.slot(second) = 6;
+        for (_, entry) in row.indexed_mut() {
+            *entry += 1;
+        }
+        for entry in row.iter_mut() {
+            *entry += 1;
+        }
+        assert_eq!(table, [5, 8, 9]);
+    }
+
+    /// An index of a longer row reads some entry of this one.
+    #[test]
+    fn an_index_of_another_row_reads_an_entry() {
+        let mut long = [0; 7];
+        let long = Row::new(&mut long);
+        let mut short = [1, 2, 3];
+        let mut short = Row::new(&mut short);
+        for (at, (index, _)) in long.indexed().enumerate() {
+            assert_eq!(*short.entry(index), 1 + at % 3);
+            assert_eq!(*short.slot(index), 1 + at % 3);
+        }
+        let mut one = [9];
+        let one = Row::new(&mut one);
+        assert!(long.indexed().all(|(index, _)| *one.entry(index) == 9));
+    }
+}

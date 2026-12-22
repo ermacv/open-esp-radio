@@ -18,11 +18,11 @@
 
 use std::time::Duration;
 
+use oer_hil_host_harness::{Case, Cx, Failure, Group, Permille, Scenario, Table, check};
 use oer_hil_services_profile_shares::{
     HANDLER_MICROS, Request, Spin, Spun, THREAD_MICROS, TURN_MICROS,
 };
 use oer_protocols_hil_protocol::Service as _;
-use oer_tools_hil_harness::{Case, Cx, Failure, Group, Permille, Scenario, Table, check};
 use serde_json::json;
 
 /// The sampler's period, which the turns' own is no multiple of: ticks that
@@ -56,8 +56,8 @@ const CASES: [Case; 2] = [
     },
 ];
 
-fn main() -> oer_tools_hil_harness::Main {
-    oer_tools_hil_harness::main(&SCENARIO, &[Group::any(&CASES)])
+fn main() -> oer_hil_host_harness::Main {
+    oer_hil_host_harness::main(&SCENARIO, &[Group::any(&CASES)])
 }
 
 /// The share of the function whose name ends with `name`, at one level alone,

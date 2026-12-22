@@ -1,7 +1,7 @@
 //! The PBUS table's operations on the journal of register accesses, each
 //! against the PAC's accessors with literal values on a second journal.
 
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
 
 use super::{
@@ -177,7 +177,7 @@ fn gain_entry(hardware: &mut Hardware<'_, '_>, [data_0, data_1, data_2]: [u32; 3
         w.set_value(data_2);
     });
     memory.modify_memory_command(|w| {
-        w.set_bits_0_10_opaque(oer_portable_bounded::bits::U32::constant::<0>())
+        w.set_bits_0_10_opaque(oer_portable_values_bounded::bits::U32::constant::<0>())
             .set_memory_index(index)
             .set_gain_write_or_pbus_command_bit_8();
     });

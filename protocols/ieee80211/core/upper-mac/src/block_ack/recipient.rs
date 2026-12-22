@@ -6,7 +6,7 @@
 use super::{RxReorderBuffer, RxReorderError, RxReorderMpdu, RxReorderRelease};
 use crate::sequence::SequenceSpace;
 use core::num::NonZeroU64;
-use oer_portable_time::{Duration, Instant};
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{
@@ -583,7 +583,7 @@ fn gap_deadline(now: Instant, timeout: Duration) -> Result<NonZeroU64, RxBlockAc
 /// The inactivity timeout on the station's own clock: the recipient counts
 /// it on the image's monotonic time (IEEE Std 802.11-2020 10.25.6.4).
 fn inactivity_duration(timeout: TimeUnits) -> Duration {
-    timeout.span::<oer_portable_time::Monotonic>()
+    timeout.span::<oer_portable_values_time::Monotonic>()
 }
 
 #[cfg(test)]

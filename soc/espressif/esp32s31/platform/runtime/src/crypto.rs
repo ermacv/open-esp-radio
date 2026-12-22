@@ -4,9 +4,9 @@
 //! station, the library's user or boot-smoke's hart-1 task makes in its own place
 //! and lends to each synchronous operation. Each block waits synchronously on the
 //! accelerator's `STATE` flag.
-use oer_portable_clock::{Clock, Timer};
 use oer_portable_embassy_time::EmbassyClock;
-use oer_portable_time::Instant;
+use oer_portable_ports_clock::{Clock, Timer};
+use oer_portable_values_time::Instant;
 use oer_soc_espressif_esp32s31_drivers_ecc::{Places, Waits};
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesPolled, AesRegisters};
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{AesClock, CryptoClocksPlacement};
@@ -36,7 +36,7 @@ pub const fn aes_engine<'a>(
 }
 
 /// The curve's engine: the ECC accelerator, on. An operation on it is one of
-/// `oer_portable_crypto::curve`'s.
+/// `oer_portable_crypto_engine::curve`'s.
 pub type EccEngine<'h, 's, E> =
     oer_soc_espressif_esp32s31_drivers_ecc::EccCurve<'h, 's, OnChip, EccWaits<E>, CycleCounter>;
 

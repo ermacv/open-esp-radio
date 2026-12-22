@@ -6,8 +6,8 @@ use crate::serial::Serials;
 use core::marker::PhantomData;
 use core::mem::replace;
 
-use oer_portable_bounded::Length;
-use oer_portable_wire::Writer;
+use oer_portable_values_bounded::Length;
+use oer_portable_values_wire::Writer;
 
 /// Who a value belongs to: a brand no other network shares. Invariant, so no
 /// subtyping between two brands carries a value from one to the other.

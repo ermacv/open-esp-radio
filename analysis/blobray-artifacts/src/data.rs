@@ -1,7 +1,7 @@
 //! Borrowed data slices from the same prepared ELF owner as function views.
 use super::*;
 use oer_analysis_riscv_program::rv32::Field;
-use oer_portable_address_space::{Address, Offset};
+use oer_portable_values_address_space::{Address, Offset};
 pub struct DataView<'a> {
     pub span: DataSpan,
     pub bytes: &'a [u8],

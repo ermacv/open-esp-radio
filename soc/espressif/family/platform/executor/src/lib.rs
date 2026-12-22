@@ -86,7 +86,7 @@ pub static IDLE: [IdleAccount; oer_soc_espressif_family_platform_port::HARTS] =
     [const { IdleAccount::new() }; oer_soc_espressif_family_platform_port::HARTS];
 
 #[doc(hidden)]
-pub use oer_portable_trace as __trace;
+pub use oer_portable_records_trace as __trace;
 
 #[cfg(feature = "chip")]
 mod binding;

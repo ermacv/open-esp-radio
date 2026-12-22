@@ -28,7 +28,7 @@
 //! No edge waits: a gate takes effect with its write.
 
 use crate::radio::phy::power_words::ModemBus;
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::HpSysClkrstPll160, instances, modem_lpcon::ModemLpconChipClocks,
     modem_syscon::clk_conf::ClkI2cMstSel160m, ownership::ChipClockPeripherals,
@@ -110,12 +110,14 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
 }
 
 #[cfg(test)]
-impl<'a, 'b> PlatformClocks<oer_portable_mmio::Host<'a>, oer_portable_mmio::Host<'b>> {
+impl<'a, 'b>
+    PlatformClocks<oer_portable_machine_mmio::Host<'a>, oer_portable_machine_mmio::Host<'b>>
+{
     /// The words over host memory from each instance's base.
     pub(crate) fn host(
         modem_lpcon: &'a mut [u32],
         hp_sys_clkrst: &'b mut [u32],
-    ) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         Ok(Self {
             lpcon: ModemLpconChipClocks::host(modem_lpcon)?,
             pll_f160m: HpSysClkrstPll160::host(hp_sys_clkrst)?,

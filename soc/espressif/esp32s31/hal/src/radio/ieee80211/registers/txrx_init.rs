@@ -1,7 +1,7 @@
 //! The direct `mac_txrx_init` transactions.
 
-use oer_portable_bounded::Index;
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::bits::U32;
 
 use super::{MacPlacement, WifiRadioRegisters, WifiRxDmaRegisters, element};
 

@@ -15,8 +15,8 @@ oer-hil-services-radio-pair = { path = "../../services/radio-pair" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol", default-features = false }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics"] }
-oer-portable-riscv = { path = "../../../portable/riscv" }
-oer-portable-diagnostics = { path = "../../../portable/diagnostics" }
+oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
+oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 heapless = "0.9.3"
 static_cell = { workspace = true }
 oer-soc-espressif-esp32s31-platform-board = { path = "../../../soc/espressif/esp32s31/platform/board" }
@@ -27,11 +27,11 @@ oer-soc-espressif-family-platform-port = { path = "../../../soc/espressif/family
 oer-soc-espressif-family-drivers-usb-serial-jtag.workspace = true
 embedded-io-async = "0.7.0"
 oer-portable-embassy-time = { path = "../../../portable/embassy/time" }
-oer-portable-time = { path = "../../../portable/time" }
-oer-portable-settle = { path = "../../../portable/settle" }
-oer-portable-trace = { path = "../../../portable/trace" }
+oer-portable-values-time = { path = "../../../portable/values/time" }
+oer-portable-ports-settle = { path = "../../../portable/ports/settle" }
+oer-portable-records-trace = { path = "../../../portable/records/trace" }
 oer-soc-espressif-family-platform-interrupt-table = { path = "../../../soc/espressif/family/platform/interrupt-table" }
-oer-portable-hand-over = { path = "../../../portable/hand-over" }
+oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-memory-dma = { path = "../../../portable/memory/dma" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-soc-espressif-esp32s31-drivers-radio-session = { path = "../../../soc/espressif/esp32s31/drivers/radio/session" }
@@ -39,7 +39,7 @@ oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../soc/espressif/e
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../../soc/espressif/esp32s31/ip/i2c-ana-mst/block" }
 oer-soc-espressif-esp32s31-pac = { path = "../../../soc/espressif/esp32s31/pac" }
-oer-portable-mmio = { path = "../../../portable/mmio" }
+oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
 oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../../../soc/espressif/esp32s31/drivers/radio/phy" }
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port = { path = "../../../soc/espressif/esp32s31/drivers/radio/ieee80211/port" }
 oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../soc/espressif/family/radio/ieee80211/transmit-book" }
@@ -50,17 +50,17 @@ oer-protocols-ieee80211-core-datapath = { path = "../../../protocols/ieee80211/c
 oer-protocols-ieee80211-core-upper-mac = { path = "../../../protocols/ieee80211/core/upper-mac" }
 oer-protocols-radio-port = { path = "../../../protocols/radio/port" }
 oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
-oer-portable-events = { path = "../../../portable/events" }
-oer-portable-aes-software = { path = "../../../portable/aes-software" }
+oer-portable-records-events = { path = "../../../portable/records/events" }
+oer-portable-crypto-software-aes = { path = "../../../portable/crypto/software/aes" }
 oer-protocols-ieee80211-contracts-security = { path = "../../../protocols/ieee80211/contracts/security" }
 oer-protocols-radio-regulatory = { path = "../../../protocols/radio/regulatory" }
 
 [dev-dependencies]
 oer-hil-services-radio-pair = { path = "../../services/radio-pair" }
-oer-portable-diagnostics = { path = "../../../portable/diagnostics" }
+oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 
 [build-dependencies]
-oer-tools-chip-render = { path = "../../../tools/chip/render" }
+oer-build-chip-render = { path = "../../../build/chip/render" }
 
 [features]
 # Cell E of `tasks/161`: case C's QoS cases protected under CCMP, sealed in
@@ -90,5 +90,5 @@ runtime = {}
 bootstrap = {}
 
 [dependencies]
-oer-portable-bounded = { path = "../../../portable/bounded" }
-oer-portable-clock = { path = "../../../portable/clock" }
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
+oer-portable-ports-clock = { path = "../../../portable/ports/clock" }

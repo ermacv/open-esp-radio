@@ -9,7 +9,7 @@
 //! one level; the correction mode) are levels run by [`within`]: every
 //! one is taken down on every way out, in the reverse of its set-up.
 
-use oer_portable_settle::SettleCounter;
+use oer_portable_ports_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::{
     system::owner::{SharedPhyAccess, SharedPhyContext},
     types::PhyClockPair,
@@ -65,24 +65,24 @@ const FREQUENCY: crate::analog::rfpll::TableFrequency =
 /// The longest one estimate spins: the estimator's two settles and its
 /// readiness poll.
 #[cfg(test)]
-pub(crate) const RX_IQ_ESTIMATE_BOUND: oer_portable_time::Duration =
+pub(crate) const RX_IQ_ESTIMATE_BOUND: oer_portable_values_time::Duration =
     crate::calibration::estimator::DC_IQ_BOUND;
 
 /// The longest [`rx_iq_cover`] spins: an estimate a pass.
 #[cfg(test)]
-pub(crate) const RX_IQ_COVER_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const RX_IQ_COVER_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         COVER_PASSES as u64 * RX_IQ_ESTIMATE_BOUND.as_micros(),
     );
 
 /// The longest [`rx_iq_rf_calibration`] spins: its cover.
 #[cfg(test)]
-pub(crate) const RX_IQ_RF_CALIBRATION_BOUND: oer_portable_time::Duration = RX_IQ_COVER_BOUND;
+pub(crate) const RX_IQ_RF_CALIBRATION_BOUND: oer_portable_values_time::Duration = RX_IQ_COVER_BOUND;
 
 /// The longest [`rx_iq_data`] spins: every attempt's RF calibration.
 #[cfg(test)]
-pub(crate) const RX_IQ_DATA_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const RX_IQ_DATA_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         DATA_ATTEMPTS as u64 * RX_IQ_RF_CALIBRATION_BOUND.as_micros(),
     );
 
@@ -90,8 +90,8 @@ pub(crate) const RX_IQ_DATA_BOUND: oer_portable_time::Duration =
 /// offset and its power estimate; the first's two D-code writes; the
 /// data.
 #[cfg(test)]
-pub(crate) const RX_IQ_GAIN_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const RX_IQ_GAIN_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         GAIN_PASSES as u64
             * (9 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
                 + crate::rx::dc_offset::RX_DCO_BOUND.as_micros()
@@ -104,8 +104,8 @@ pub(crate) const RX_IQ_GAIN_BOUND: oer_portable_time::Duration =
 /// write, the root's twelve forces, the loopback's two ends, the gain and
 /// the work mode's two settles.
 #[cfg(test)]
-pub(crate) const RX_IQ_INIT_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const RX_IQ_INIT_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
             + crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS
             + (crate::rx::gain_calibration::RX_ON.len() + ROOT_TX_OFF.len()) as u64

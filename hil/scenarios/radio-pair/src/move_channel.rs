@@ -3,11 +3,11 @@
 //! the MAC running again. Then one turn, and the words of the MAC's block that
 //! the vendor's stop takes back and ours leaves to the block's reset.
 
+use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
     Burst, Move, Moved, Rate, Record, ResetWords, ResetWordsRead, To, Turn, TurnKind, Turned,
     Window, Windowed,
 };
-use oer_tools_hil_harness::{Cx, Failure};
 
 use crate::first_frame::{fresh_sender, target};
 use crate::ring_full::burst_bound;

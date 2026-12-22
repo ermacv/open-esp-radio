@@ -3,7 +3,7 @@
 
 extern crate std;
 
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 use oer_tools_test_journal::{AsWritten, Direction, JournalLog, Unmarked, compare_runs};
 
 use super::{MAC_STOP_HOLD, WifiMacHal};

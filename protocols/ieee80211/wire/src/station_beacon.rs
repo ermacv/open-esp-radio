@@ -101,7 +101,7 @@ pub fn parse_sta_beacon(
     expected_bssid: Eui48,
     association_id: AidField,
 ) -> Result<StaBeaconFrame<'_>, StaBeaconError> {
-    let mut reader = oer_portable_wire::Reader::new(mpdu);
+    let mut reader = oer_portable_values_wire::Reader::new(mpdu);
     let header = reader
         .array::<FIXED_BEACON_LENGTH>()
         .map_err(|_| StaBeaconError::Truncated)?;
@@ -165,7 +165,7 @@ pub fn parse_sta_beacon(
     let mut remaining = elements;
     while !remaining.is_empty() {
         let element = remaining;
-        let mut reader = oer_portable_wire::Reader::new(remaining);
+        let mut reader = oer_portable_values_wire::Reader::new(remaining);
         let &[id, length] = reader
             .array::<2>()
             .map_err(|_| StaBeaconError::MalformedInformationElement)?;
@@ -175,9 +175,11 @@ pub fn parse_sta_beacon(
         remaining = reader.remaining();
         let id = ElementId::new(id);
         if id == ElementId::VENDOR_SPECIFIC
-            && let Some(element) = usize::from(length)
-                .checked_add(2)
-                .and_then(|whole| oer_portable_wire::Reader::new(element).take(whole).ok())
+            && let Some(element) = usize::from(length).checked_add(2).and_then(|whole| {
+                oer_portable_values_wire::Reader::new(element)
+                    .take(whole)
+                    .ok()
+            })
             && let Some(parameters) = crate::extensions::wmm::parse_wmm_parameter_element(element)
         {
             edca = Some(parameters);

@@ -3,7 +3,7 @@
 What the host does with a board that is plugged into this computer. Nobody
 needs more to write one's own board and read its console: nothing here knows
 of a stand file, a lease or a hub. Who uses which board of a laboratory, and
-how its power is switched, is `tools/lab`'s, which stands on these crates.
+how its power is switched, is `lab`'s, which stands on these crates.
 
 | Package | Holds |
 | --- | --- |

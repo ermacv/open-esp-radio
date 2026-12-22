@@ -1,6 +1,6 @@
 //! The pads' atom over the journal, read back through the PAC's view.
 
-use oer_portable_mmio::Block;
+use oer_portable_machine_mmio::Block;
 use oer_soc_espressif_esp32s31_pac::iomux_mspi_pin::IomuxMspiPsramPins;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_tools_test_journal::{AsWritten, Direction, JournalLog};

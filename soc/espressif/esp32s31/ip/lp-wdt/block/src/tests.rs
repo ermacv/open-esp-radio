@@ -5,8 +5,8 @@
 use core::cell::Cell;
 use std::vec::Vec;
 
-use oer_portable_address_space::Offset;
-use oer_portable_mmio::Block;
+use oer_portable_machine_mmio::Block;
+use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_pac::rtc_wdt::{
     LpWdt, LpWdtSwd, config0, config1, feed, swd_config, swd_wprotect, wprotect,
 };
@@ -106,7 +106,7 @@ fn journal(fill: u32) -> (Log, JournalBlock) {
     (log, memory)
 }
 
-fn rtc(log: &Log, memory: JournalBlock) -> LpWdt<oer_portable_mmio::hook::Hooked<'_, Log>> {
+fn rtc(log: &Log, memory: JournalBlock) -> LpWdt<oer_portable_machine_mmio::hook::Hooked<'_, Log>> {
     LpWdt::new(Block::hooked(log, memory).expect("the words"))
 }
 
@@ -142,7 +142,7 @@ fn steps(log: &Log) -> Vec<Step> {
                     WDT_EN_START, WDT_EN_WIDTH, WDT_FLASHBOOT_MOD_EN_START,
                     WDT_FLASHBOOT_MOD_EN_WIDTH, WDT_STG0_START, WDT_STG0_WIDTH,
                 };
-                use oer_portable_bounded::bits::U32;
+                use oer_portable_values_bounded::bits::U32;
                 Step::Config {
                     stage0: U32::<WDT_STG0_WIDTH>::field::<WDT_STG0_START>(word).get(),
                     enabled: U32::<WDT_EN_WIDTH>::field::<WDT_EN_START>(word).get() != 0,
@@ -157,7 +157,7 @@ fn steps(log: &Log) -> Vec<Step> {
             } else if access.offset == SWD_KEY {
                 Step::SuperKey(word)
             } else if access.offset == SWD_CONFIG {
-                use oer_portable_bounded::bits::U32;
+                use oer_portable_values_bounded::bits::U32;
                 use swd_config::{SWD_AUTO_FEED_EN_START, SWD_AUTO_FEED_EN_WIDTH};
                 Step::AutoFeed(
                     U32::<SWD_AUTO_FEED_EN_WIDTH>::field::<SWD_AUTO_FEED_EN_START>(word).get() != 0,

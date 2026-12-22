@@ -9,8 +9,8 @@ publish = false
 description = "Blobray operations over captured executables inside the calling process"
 
 [dependencies]
-oer-portable-bounded = { path = "../../portable/bounded" }
-oer-portable-address-space = { path = "../../portable/address-space" }
+oer-portable-values-bounded = { path = "../../portable/values/bounded" }
+oer-portable-values-address-space = { path = "../../portable/values/address-space" }
 oer-analysis-riscv-decode = { path = "../riscv-decode" }
 toml = { workspace = true }
 oer-analysis-elf = { path = "../elf" }

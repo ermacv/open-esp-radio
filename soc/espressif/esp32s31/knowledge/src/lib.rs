@@ -42,7 +42,7 @@ pub mod memory {
 /// and the mode the boot reads the flash in, rendered from the chip facts
 /// by the build recipe.
 pub mod devices {
-    use oer_portable_command_port::{ChipSelectLine, SpiMode};
+    use oer_portable_ports_command_port::{ChipSelectLine, SpiMode};
 
     include!(concat!(env!("OUT_DIR"), "/devices.rs"));
 }

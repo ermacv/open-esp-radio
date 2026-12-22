@@ -6,8 +6,8 @@ use oer_protocols_network_wire::ip::IpProtocol;
 use std::vec;
 use std::vec::Vec;
 
-use oer_portable_events::EventSink;
-use oer_portable_time::{Duration, Instant};
+use oer_portable_records_events::EventSink;
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header, udp_field};
 use oer_protocols_network_wire::ethernet::EthernetHeader;

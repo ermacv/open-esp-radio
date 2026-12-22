@@ -14,12 +14,12 @@ use core::future::Future as _;
 use core::mem::MaybeUninit;
 use core::task::Poll;
 use oer_hil_services_radio_pair::{self as service, Refusal, SenderCommand, SenderRequest};
-use oer_portable_clock::{Clock, Timer};
-use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
+use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::arena::{Arena, Handle};
-use oer_portable_mmio::LayoutWord;
-use oer_portable_time::Duration;
+use oer_portable_ports_clock::{Clock, Timer};
+use oer_portable_records_diagnostics::{Name, name};
+use oer_portable_values_time::Duration;
 use oer_protocols_ieee80211_contracts_port::GateNow;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::link::{Link, PortLink, SessionLink};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyPlace, wait::PhyTimer};
@@ -318,7 +318,7 @@ fn main(
     let notify = || RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let (Some(link), Some(release)) = (
         LINK.try_init(Link::new(notify)),
-        RELEASE.try_init(oer_portable_hand_over::exchange::Exchange::new()),
+        RELEASE.try_init(oer_portable_memory_hand_over::exchange::Exchange::new()),
     ) else {
         fail(name!("radio-link"; 32));
     };
@@ -397,7 +397,7 @@ fn fail<const B: usize>(reason: Name<B>) -> ! {
         oer_soc_espressif_esp32s31_hal::system::platform::Port,
     >(reason.as_str(), || {
         let _ = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
-            &oer_portable_diagnostics::Note::runtime_fail(reason),
+            &oer_portable_records_diagnostics::Note::runtime_fail(reason),
         );
     })
 }
@@ -572,7 +572,7 @@ pub(crate) struct Owner {
     /// pend and its control.
     pend: RadioPend,
     /// The proof that the owner runs on hart 0, the radio level's.
-    hart: oer_portable_riscv::OnHart<0>,
+    hart: oer_portable_machine_riscv::OnHart<0>,
 }
 
 /// What the radio level's task gives for a command through the hand-over:
@@ -696,14 +696,15 @@ mod transmit;
 /// The link of the port and the session, for the image's life.
 static LINK: static_cell::StaticCell<Link<RadioNotify>> = static_cell::StaticCell::new();
 /// The application's question for the radio back.
-static RELEASE: static_cell::StaticCell<oer_portable_hand_over::exchange::Exchange<Release, ()>> =
-    static_cell::StaticCell::new();
+static RELEASE: static_cell::StaticCell<
+    oer_portable_memory_hand_over::exchange::Exchange<Release, ()>,
+> = static_cell::StaticCell::new();
 
 /// What the session's task is started with.
 pub(crate) struct Session {
     parts: SessionParts,
     link: SessionLink<RadioNotify>,
-    released: oer_portable_hand_over::exchange::Answering<'static, Release, ()>,
+    released: oer_portable_memory_hand_over::exchange::Answering<'static, Release, ()>,
 }
 
 /// The radio's session, the product's whole: a task of its own that never ends.
@@ -1125,7 +1126,7 @@ async fn serving<'e, 'id>(
             }
             SenderCommand::QueueWords(request) => {
                 inbox = answer(id, || {
-                    match oer_portable_bounded::Index::new(usize::from(request.queue)) {
+                    match oer_portable_values_bounded::Index::new(usize::from(request.queue)) {
                         Ok(queue) => {
                             let (bank, shared) = queues::words(queue);
                             service::QueueBank::Read { bank, shared }

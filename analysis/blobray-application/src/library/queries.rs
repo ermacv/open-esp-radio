@@ -2,7 +2,7 @@
 use super::*;
 use crate::{call_arguments, field, parameter_origins, references};
 use oer_analysis_riscv_decode::Width;
-use oer_portable_address_space::{Address, Offset};
+use oer_portable_values_address_space::{Address, Offset};
 
 type Emit<'e, T> = dyn FnMut(&T, &mut Work) -> Result<()> + 'e;
 
@@ -77,7 +77,7 @@ fn query(
 pub fn field_accesses(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
-    offset: oer_portable_address_space::Displacement,
+    offset: oer_portable_values_address_space::Displacement,
     width: Option<Width>,
     decoders: &dyn crate::sets::Decoders,
     control: &mut Work,

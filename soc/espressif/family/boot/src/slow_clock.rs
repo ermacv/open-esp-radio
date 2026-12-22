@@ -4,7 +4,7 @@
 
 use core::num::NonZeroU32;
 
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 
 /// A frequency in hertz.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]

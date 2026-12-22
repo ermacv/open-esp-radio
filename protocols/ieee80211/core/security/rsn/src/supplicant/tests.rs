@@ -8,7 +8,7 @@ use crate::{
     frames::{RsnGtk, RsnPlainKeyData},
     keys::RsnKeyKind,
 };
-use oer_portable_aes_software::SoftwareAes128;
+use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_protocols_ieee80211_core_security_cipher::key_data::RSN_KEY_DATA_CAPACITY;
 
 const LOCAL: [u8; 6] = [1; 6];
@@ -61,9 +61,11 @@ fn installed(request: RsnStaKeyInstallRequest) -> RsnStaInstalled {
     group.installed()
 }
 
-const REFUSED: oer_portable_crypto::rfc3394::KeyUnwrapError<
-    oer_portable_crypto::block::EngineStopped,
-> = oer_portable_crypto::rfc3394::KeyUnwrapError::Engine(oer_portable_crypto::block::EngineStopped);
+const REFUSED: oer_portable_crypto_engine::rfc3394::KeyUnwrapError<
+    oer_portable_crypto_engine::block::EngineStopped,
+> = oer_portable_crypto_engine::rfc3394::KeyUnwrapError::Engine(
+    oer_portable_crypto_engine::block::EngineStopped,
+);
 
 fn owned(frame: &RsnTxFrame<512>) -> crate::OwnedEapolFrame<512> {
     crate::OwnedEapolFrame::try_copy(RsnInterface::Station, Eui48::new(AP), frame.as_bytes())
@@ -701,7 +703,7 @@ fn connected_group_rekey_rejects_bad_mic_and_stale_replay() {
 
 #[test]
 fn response_deadlines_expire_exactly_at_their_total_wait() {
-    use oer_portable_time::{Duration, Instant};
+    use oer_portable_values_time::{Duration, Instant};
 
     let started = Instant::from_micros(500);
     for (wait, timeout) in [
@@ -729,7 +731,7 @@ fn response_deadlines_expire_exactly_at_their_total_wait() {
 
 #[test]
 fn a_response_deadline_past_the_time_range_is_refused() {
-    let late = oer_portable_time::Instant::from_micros(u64::MAX);
+    let late = oer_portable_values_time::Instant::from_micros(u64::MAX);
     assert_eq!(
         RsnStaResponseDeadline::start(RsnStaResponseWait::Message1, late),
         None
@@ -1022,7 +1024,7 @@ fn failed_group_key_data_unwrap_returns_the_error_and_releases_the_supplicant() 
     assert!(matches!(
         connected.prepare_group_key_install(waiting, &mut SoftwareAes128),
         Err(RsnConnectedProcessError::KeyUnwrap(
-            oer_portable_crypto::rfc3394::KeyUnwrapError::IntegrityCheckFailed
+            oer_portable_crypto_engine::rfc3394::KeyUnwrapError::IntegrityCheckFailed
         ))
     ));
 
@@ -1139,12 +1141,12 @@ impl KeyBytes {
 fn software_wrap(
     kek: &[u8; 16],
     plaintext: &[u8],
-) -> Result<KeyBytes, oer_portable_crypto::rfc3394::KeyWrapError<Infallible>> {
+) -> Result<KeyBytes, oer_portable_crypto_engine::rfc3394::KeyWrapError<Infallible>> {
     let mut buffer = oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData::new();
     let buffer = buffer.plaintext(plaintext).unwrap();
-    oer_portable_crypto::rfc3394::wrap(
-        &mut oer_portable_aes_software::SoftwareAes128,
-        &oer_portable_crypto::Aes128Key::copy_from(kek),
+    oer_portable_crypto_engine::rfc3394::wrap(
+        &mut oer_portable_crypto_software_aes::SoftwareAes128,
+        &oer_portable_crypto_engine::Aes128Key::copy_from(kek),
         buffer,
     )?;
     Ok(KeyBytes(buffer.to_vec()))

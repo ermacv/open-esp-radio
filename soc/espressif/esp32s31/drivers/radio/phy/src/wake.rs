@@ -101,7 +101,7 @@ impl<'r, 'k, K: ?Sized, R> ForcedTxRx<'r, 'k, K, R> {
 
 impl<K, R> Level for ForcedTxRx<'_, '_, K, R>
 where
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,
 {
     type SetUpFault = Infallible;
@@ -235,8 +235,8 @@ pub fn configure_i2c_master_registers<R: SharedPhyAccess>(
 /// cleared.
 pub(crate) fn restore_channel_frequency<R: SharedPhyAccess>(
     calibrating: &mut BbpllCalibrating<'_, R>,
-    counter: &(impl oer_portable_settle::SettleCounter + ?Sized),
-    index: oer_portable_bounded::Index<256>,
+    counter: &(impl oer_portable_ports_settle::SettleCounter + ?Sized),
+    index: oer_portable_values_bounded::Index<256>,
 ) {
     oer_soc_espressif_esp32s31_hal::radio::phy::frequency::start_channel_switch(
         calibrating.registers,
@@ -270,7 +270,7 @@ pub(crate) fn frequency_ready<R: SharedPhyAccess>(
 /// The bus's transactions of the wake, each inside the calibration, each
 /// a fault of its own wait that the record keeps at `site`.
 pub(crate) mod bus {
-    use oer_portable_settle::SettleCounter;
+    use oer_portable_ports_settle::SettleCounter;
     use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::{
         PhyAdcRate, PhyI2cConfigurationOperation,
     };

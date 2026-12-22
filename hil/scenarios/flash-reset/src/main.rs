@@ -28,6 +28,8 @@
 
 use std::time::Duration;
 
+use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
+use oer_hil_host_link::CallError;
 use oer_hil_services_flash_reset::{
     Bus, Controller, FlashRead, Found, MMU_CHUNK, MmuEntries, Opening, PageRead, Pulse, Pulsed,
     Read, ReadFlash, ReadMmu, ReadPage, ReadRecord, ReadShut, ReadShutRecord, ReadWords,
@@ -36,8 +38,6 @@ use oer_hil_services_flash_reset::{
     words::{CACHE_SIDE, COMMAND_PORT, WordName},
 };
 use oer_protocols_hil_protocol::{Endpoint, Service as _};
-use oer_tools_hil_harness::{Case, Cx, Failure, Scenario};
-use oer_tools_hil_link::CallError;
 
 const SCENARIO: Scenario = Scenario::new("flash-reset", "esp32s31-flash-reset", &[Request::KEYS]);
 
@@ -85,8 +85,8 @@ const CASES: &[Case] = &[
     },
 ];
 
-fn main() -> oer_tools_hil_harness::Main {
-    oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(CASES)])
+fn main() -> oer_hil_host_harness::Main {
+    oer_hil_host_harness::main(&SCENARIO, &[oer_hil_host_harness::Group::any(CASES)])
 }
 
 /// The steps of the case, each the name of its verdict when its answer does

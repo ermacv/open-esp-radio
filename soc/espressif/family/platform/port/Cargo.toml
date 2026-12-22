@@ -17,13 +17,13 @@ links = "oer_soc_espressif_family_platform_port"
 esp32s31 = []
 
 [dependencies]
-oer-portable-bounded = { path = "../../../../../portable/bounded" }
-oer-portable-mmio = { path = "../../../../../portable/mmio" }
+oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
+oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-soc-espressif-family-platform-layout.workspace = true
 
 [build-dependencies]
-oer-tools-chip-facts = { path = "../../../../../tools/chip/facts" }
-oer-tools-chip-render = { path = "../../../../../tools/chip/render" }
+oer-build-chip-facts = { path = "../../../../../build/chip/facts" }
+oer-build-chip-render = { path = "../../../../../build/chip/render" }
 
 [lints]
 workspace = true

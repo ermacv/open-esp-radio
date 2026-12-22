@@ -57,7 +57,7 @@ cargo fw build esp32s31-boot-smoke
 cargo fw run esp32s31-boot-smoke --board s31-c
 ```
 
-The USB console carries [typed diagnostic records](../../../portable/diagnostics/README.md).
+The USB console carries [typed diagnostic records](../../../portable/records/diagnostics/README.md).
 `cargo fw run` and `cargo fw monitor` render them on the host:
 
 ```text

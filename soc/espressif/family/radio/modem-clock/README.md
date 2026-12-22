@@ -25,7 +25,7 @@ Nothing found before a publication is kept.
 A chip binding supplies:
 
 - a `ModemClockTable`: its modules and its dependencies as two enums made
-  set members by `oer_portable_bounded::members!` (the dependencies in the
+  set members by `oer_portable_values_bounded::members!` (the dependencies in the
   vendor device order; each place proven its position at build time), and
   each module's dependency `Set`;
 - the physical action of each edge, through `execution`'s `RegisterPort`:

@@ -22,7 +22,7 @@ pub const LINES: oer_soc_espressif_family_platform_interrupt_table::Lines = crat
 ///
 /// Each entry names the token field, the token type, the interrupt part its
 /// handler holds (its type names the source:
-/// [`oer_portable_mmio::InterruptSource`]), the handler (`fn(&mut Part)`), the CPU
+/// [`oer_portable_machine_mmio::InterruptSource`]), the handler (`fn(&mut Part)`), the CPU
 /// line ([`LINES`]: 16 to 47), a named context, the hart and the handler's class
 /// (`oer_soc_espressif_family_platform_interrupt_table::Class`: `Hardware`, `Executor` or
 /// `Task`), which the image gate checks. The macro

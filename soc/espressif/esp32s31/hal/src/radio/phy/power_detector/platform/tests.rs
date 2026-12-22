@@ -43,7 +43,7 @@ fn public_api_exposes_only_rom_evidenced_encodings() {
 fn each_circuit_mode_is_one_fresh_read_of_its_field() {
     // SOURCE: ROM_REV0_PHY_POWER_DETECTOR: mode four for initialization,
     // two for TX-calibration debug.
-    use oer_portable_bounded::bits::U32;
+    use oer_portable_values_bounded::bits::U32;
 
     use crate::{
         phy_blocks_mut,

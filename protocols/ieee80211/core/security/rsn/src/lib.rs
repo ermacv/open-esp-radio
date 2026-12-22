@@ -61,14 +61,14 @@ pub(crate) fn test_unwrap_bytes(
     wrapped: &[u8],
 ) -> Result<
     std::vec::Vec<u8>,
-    oer_portable_crypto::rfc3394::KeyUnwrapError<core::convert::Infallible>,
+    oer_portable_crypto_engine::rfc3394::KeyUnwrapError<core::convert::Infallible>,
 > {
     let mut buffer = oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData::new();
     let wrapped = buffer
         .wrapped(wrapped)
-        .map_err(|_| oer_portable_crypto::rfc3394::KeyUnwrapError::InvalidLength)?;
-    oer_portable_crypto::rfc3394::unwrap(
-        &mut oer_portable_aes_software::SoftwareAes128,
+        .map_err(|_| oer_portable_crypto_engine::rfc3394::KeyUnwrapError::InvalidLength)?;
+    oer_portable_crypto_engine::rfc3394::unwrap(
+        &mut oer_portable_crypto_software_aes::SoftwareAes128,
         kek.aes_key(),
         wrapped,
     )

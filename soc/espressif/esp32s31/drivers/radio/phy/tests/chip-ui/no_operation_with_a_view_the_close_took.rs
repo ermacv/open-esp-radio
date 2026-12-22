@@ -4,9 +4,9 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{RfOpen, wait::WaitTally};
 
 pub fn after_close<T>(open: RfOpen<'_, '_, T>, sensor: &PoweredTemperature<'_>)
 where
-    T: oer_portable_clock::Timer
-        + oer_portable_settle::SettleCounter
-        + oer_portable_clock::Clock
+    T: oer_portable_ports_clock::Timer
+        + oer_portable_ports_settle::SettleCounter
+        + oer_portable_ports_clock::Clock
         + WaitTally,
 {
     let Ok(_closed) = open.close(sensor) else {

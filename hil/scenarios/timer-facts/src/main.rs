@@ -23,13 +23,13 @@
 
 use std::time::Duration;
 
+use oer_hil_host_harness::{Case, Cx, Failure, Scenario, check};
 use oer_hil_services_timer_facts::{
     Apart, Attempt, COUNTER_BITS, Calibrate, Calibrated, Case as Load, Concurrent, Far, Looped,
     MOST_ATTEMPTS, MOST_TRIALS, Mixed, New, Order, Ran, Reached, Request, Run, SWEEP_NEW, Short,
     Shot, Spread, Standing, Sweep, Swept, TOLERANCE, Tally, Timed, Words, WordsRead,
 };
 use oer_protocols_hil_protocol::Service as _;
-use oer_tools_hil_harness::{Case, Cx, Failure, Scenario, check};
 
 const SCENARIO: Scenario = Scenario::new("timer-facts", "esp32s31-timer-facts", &[Request::KEYS]);
 
@@ -81,8 +81,8 @@ const ATTEMPTS: u8 = 8;
 /// One command's answer: a run of the most trials takes about 0.1 s.
 const ANSWER: Duration = Duration::from_secs(5);
 
-fn main() -> oer_tools_hil_harness::Main {
-    oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(&CASES)])
+fn main() -> oer_hil_host_harness::Main {
+    oer_hil_host_harness::main(&SCENARIO, &[oer_hil_host_harness::Group::any(&CASES)])
 }
 
 /// The image's rate: the cycles of `ticks`.

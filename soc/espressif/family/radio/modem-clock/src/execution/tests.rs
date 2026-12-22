@@ -1,8 +1,8 @@
 use super::*;
-use oer_portable_bounded::Set;
+use oer_portable_values_bounded::Set;
 use std::vec::Vec;
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Dependency {
         Source,
@@ -11,7 +11,7 @@ oer_portable_bounded::members! {
     }
 }
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// A module that lists every dependency, and one that lists the gate alone.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Module {

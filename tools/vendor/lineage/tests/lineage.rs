@@ -24,7 +24,7 @@ use oer_analysis_function_identity::{
     fingerprint::Function,
 };
 use oer_analysis_riscv_program::code::{Code, Reference, Site};
-use oer_portable_address_space::Offset;
+use oer_portable_values_address_space::Offset;
 use oer_tools_vendor_lineage::{
     archive::{Revision, read_archive},
     lineage::{NameClass, trace},

@@ -23,8 +23,8 @@ use oer_soc_espressif_esp32s31_hal::system::owner::{PhyInitializationAccess, Sha
 /// The light pass's longest stretch: the RFPLL's correction, the band's
 /// two writes and the TX power, each at its bound; no calibration branch.
 #[cfg(test)]
-pub(crate) const PASS_LIGHT_STRETCH: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const PASS_LIGHT_STRETCH: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         super::tracking::RFPLL_BOUND.as_micros()
             + crate::tracking::i2c::WIFI_I2C_BAND_BOUND.as_micros()
             + super::tracking::TX_POWER_TRACKING_BOUND.as_micros(),
@@ -32,22 +32,22 @@ pub(crate) const PASS_LIGHT_STRETCH: oer_portable_time::Duration =
 
 /// The pass's longest stretch with the common branch alone.
 #[cfg(test)]
-pub(crate) const PASS_COMMON_STRETCH: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const PASS_COMMON_STRETCH: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         PASS_LIGHT_STRETCH.as_micros() + super::tracking::COMMON_BRANCH_BOUND.as_micros(),
     );
 
 /// The pass's longest stretch with the transmit branch alone.
 #[cfg(test)]
-pub(crate) const PASS_TRANSMIT_STRETCH: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const PASS_TRANSMIT_STRETCH: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         PASS_LIGHT_STRETCH.as_micros() + super::tracking::TRANSMIT_BRANCH_BOUND.as_micros(),
     );
 
 /// The pass's longest stretch, both branches due: the longest of all.
 #[cfg(test)]
-pub(crate) const PASS_LONGEST_STRETCH: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const PASS_LONGEST_STRETCH: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         PASS_COMMON_STRETCH.as_micros() + super::tracking::TRANSMIT_BRANCH_BOUND.as_micros(),
     );
 
@@ -67,11 +67,13 @@ pub fn measure<T, R, O>(
     observer: &mut O,
 ) -> Result<crate::tracking::decision::Measured, super::PhyFault>
 where
-    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    T: oer_portable_ports_clock::Clock
+        + oer_portable_ports_settle::SettleCounter
+        + crate::wait::WaitTally,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess + SharedPhyAccess,
     O: PhyObserver,
 {
-    let started = oer_portable_clock::Clock::now(timer);
+    let started = oer_portable_ports_clock::Clock::now(timer);
     let temperature = crate::analog::temperature::temperature(
         timer,
         registers,
@@ -81,7 +83,7 @@ where
     state.apply_observed_temperature_outcome(
         temperature,
         started,
-        oer_portable_clock::Clock::now(timer),
+        oer_portable_ports_clock::Clock::now(timer),
     );
     observer.temperature_completed(temperature);
     Ok(crate::tracking::decision::Measured::new(
@@ -110,7 +112,9 @@ pub fn pass<T, R, G, O>(
     decided: Decided,
 ) -> Result<PhyParamTrackingOutcome, crate::fault::PhyFault>
 where
-    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    T: oer_portable_ports_clock::Clock
+        + oer_portable_ports_settle::SettleCounter
+        + crate::wait::WaitTally,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess
         + SharedPhyAccess
         + PhyInitializationAccess,

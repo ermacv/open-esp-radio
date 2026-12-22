@@ -14,11 +14,11 @@
 //! ([`Candidate::or`]) and read after the last of them. Only when none found a
 //! point, a chance of about 2^-40 the method itself has, more rounds follow.
 
-use oer_portable_crypto::block::EngineStopped;
-use oer_portable_crypto::curve::{
+use oer_portable_crypto_engine::block::EngineStopped;
+use oer_portable_crypto_engine::curve::{
     self, Add, Candidate, Check, Completion, Decompress, Multiply, Operation, Point, Request, Step,
 };
-use oer_portable_crypto::random::{RandomSource, draw};
+use oer_portable_crypto_engine::random::{RandomSource, draw};
 use oer_protocols_ieee80211_wire::security::SaePwe;
 
 use super::numbers::{Round, above_one, commit_scalar, token_multiplier};

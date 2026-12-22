@@ -76,7 +76,7 @@ fn the_suffix_from_ones_clears_the_link_table_cts_and_translation() {
     let owners = words.owners();
     let registers = &owners.registers;
     let links = &registers.mac.wifi_mac_he_init_suffix;
-    for index in oer_portable_bounded::Index::<
+    for index in oer_portable_values_bounded::Index::<
         { oer_soc_espressif_esp32s31_pac::wifi_mac::he_scratch::COUNT },
     >::every()
     {

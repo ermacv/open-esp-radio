@@ -9,10 +9,10 @@ description = "Allocation-free Ethernet, VLAN, IP and transport header fields"
 readme = "README.md"
 
 [dependencies]
-oer-portable-bounded = { path = "../../../portable/bounded" }
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
-oer-portable-wire = { path = "../../../portable/wire" }
-oer-portable-time = { path = "../../../portable/time" }
+oer-portable-values-wire = { path = "../../../portable/values/wire" }
+oer-portable-values-time = { path = "../../../portable/values/time" }
 
 [lints]
 workspace = true

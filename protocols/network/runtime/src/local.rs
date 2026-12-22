@@ -12,8 +12,8 @@
 use core::future::poll_fn;
 use core::task::{Context, Poll};
 
-use oer_portable_events::{EventSink, report};
-use oer_portable_time::Instant;
+use oer_portable_records_events::{EventSink, report};
+use oer_portable_values_time::Instant;
 use oer_protocols_network_core::{
     Count, Declined, Ends, NetworkOwner, OpenRefused, Outcome, Payload, Remote, RetiredResults,
     SendRefusal, Serves, SocketId, Streams, TagState, Undelivered, WorkId,

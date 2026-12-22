@@ -101,7 +101,7 @@ pub use router::{
 
 pub mod signal;
 
-pub use oer_portable_mmio::{InterruptSource, InterruptSources, SourceNumber};
+pub use oer_portable_machine_mmio::{InterruptSource, InterruptSources, SourceNumber};
 
 /// What an entry's handler may do. The image gate checks each interrupt
 /// context's code by the classes of its entries; [`interrupt_table!`] checks
@@ -808,9 +808,9 @@ macro_rules! interrupt_table {
             /// in the image: reads of an immutable static are folded into their
             /// uses, which would leave the tools no symbol to find it by.
             // USED-BY: the image linker's interrupt tables
-            // (`tools/image/stack/src/interrupts.rs`, `slice`) and the image
-            // checks (`tools/image/checks/src/interrupts.rs`,
-            // `tools/image/checks/src/placement.rs`) read it from the ELF.
+            // (`build/image/stack/src/interrupts.rs`, `slice`) and the image
+            // checks (`build/image/checks/src/interrupts.rs`,
+            // `build/image/checks/src/placement.rs`) read it from the ELF.
             #[used]
             pub static INTERRUPT_TABLE: &[$crate::Binding] = &__OER_BINDINGS;
         }
@@ -957,7 +957,7 @@ macro_rules! __class {
 pub mod __private {
     use crate::{Binding, Class, HandlerCell, Lines, SourceNumber};
 
-    pub use oer_portable_riscv::{OnHart, clic};
+    pub use oer_portable_machine_riscv::{OnHart, clic};
     pub use static_cell::StaticCell;
 
     /// The one entry point of every entry's vector: lend the entry's part
@@ -1708,7 +1708,7 @@ macro_rules! __fake_pend {
         pub static PENDS: ::core::sync::atomic::AtomicU32 = ::core::sync::atomic::AtomicU32::new(0);
         impl $crate::PendLine<0> for FakePendLine {
             const LINE: u8 = $line;
-            fn pend(&self, _hart: &oer_portable_riscv::OnHart<0>) {
+            fn pend(&self, _hart: &oer_portable_machine_riscv::OnHart<0>) {
                 // ORDERING: Relaxed: a test's count of pends, read after the
                 // calls on the same thread; it publishes nothing.
                 PENDS.fetch_add(1, ::core::sync::atomic::Ordering::Relaxed);

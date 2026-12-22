@@ -9,9 +9,9 @@ use crate::layouts::{
 };
 use crate::radio::phy::frequency::PhyChannelWidth;
 use crate::radio::phy::registers::{FrequencyRegisters, PhyPlacement};
-use oer_portable_bounded::Index;
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
+use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::bits::U32;
 
 /// Capture admission and the exact fields changed by ownership and read selection.
 pub fn capture_read_configuration<P: PhyPlacement>(
@@ -240,7 +240,7 @@ impl FrequencyMemoryAddress {
     /// value can leave the memory.
     pub const fn scaled<const STRIDE: u32, const BIAS: u32>(index: u8) -> Self {
         Self(U32::affine::<STRIDE, BIAS, 256>(
-            oer_portable_bounded::Index::from_byte(index),
+            oer_portable_values_bounded::Index::from_byte(index),
         ))
     }
 
@@ -423,7 +423,7 @@ pub fn read_memory_mode0<P: PhyPlacement>(
 /// byte.
 pub fn set_channel_index<P: PhyPlacement>(
     frequency: &mut FrequencyRegisters<P>,
-    index: oer_portable_bounded::Index<256>,
+    index: oer_portable_values_bounded::Index<256>,
 ) {
     frequency.fe.modify_frequency_control(|w| {
         w.set_channel_index(index.to_u8());
@@ -471,7 +471,7 @@ fn write_i2c_number_word<P: PhyPlacement>(
 /// Publish the two pre-delay edges of `phy_freq_chan_en_sw`.
 pub fn start_channel_switch<P: PhyPlacement>(
     frequency: &mut FrequencyRegisters<P>,
-    index: oer_portable_bounded::Index<256>,
+    index: oer_portable_values_bounded::Index<256>,
 ) {
     set_channel_index(frequency, index);
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
@@ -598,7 +598,7 @@ pub fn configure_channel_cbw<P: PhyPlacement>(
 /// block, from `channel_cbw_fields(width).tx_offset`. The radio domain writes
 /// it back after the MAC's block reset, which clears it; the baseband's
 /// words are outside that block.
-pub(crate) fn write_channel_tx_offset<P: oer_portable_mmio::Placement>(
+pub(crate) fn write_channel_tx_offset<P: oer_portable_machine_mmio::Placement>(
     wifi_mac: &mut oer_soc_espressif_esp32s31_pac::wifi_mac::PhyFrequencyChannelOracleWifiMac<P>,
     width: PhyChannelWidth,
 ) {

@@ -76,7 +76,7 @@ pub fn rxiq_mismatch(exponent: u8, snapshot: PhyRxIqMismatchSnapshot) -> [i8; 2]
 /// decoded as ROM `phy_get_iq_value` decodes it: the gain its six-bit
 /// signed field at bit 7, the phase its seven-bit signed field at bit 0.
 pub(crate) fn decode_txiq_coefficient(value: u16) -> [i8; 2] {
-    let gain = oer_portable_bounded::bits::U8::<6>::field_u16::<7>(value)
+    let gain = oer_portable_values_bounded::bits::U8::<6>::field_u16::<7>(value)
         .get()
         .cast_signed();
     let gain = if gain & 0x20 != 0 {
@@ -84,7 +84,7 @@ pub(crate) fn decode_txiq_coefficient(value: u16) -> [i8; 2] {
     } else {
         gain
     };
-    let phase = oer_portable_bounded::bits::U8::<7>::field_u16::<0>(value)
+    let phase = oer_portable_values_bounded::bits::U8::<7>::field_u16::<0>(value)
         .get()
         .cast_signed();
     let phase = if phase & 0x40 != 0 {

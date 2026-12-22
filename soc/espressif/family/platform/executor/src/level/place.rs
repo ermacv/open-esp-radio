@@ -36,7 +36,7 @@ use core::pin::Pin;
 use core::task::Poll;
 
 use crate::Given;
-use oer_portable_hand_over::{WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
+use oer_portable_memory_hand_over::{WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
 
 /// What a level task's place holds now. `Started`: the start's slot holds a
 /// start. `Running`: the storage holds the future, made around the handle of

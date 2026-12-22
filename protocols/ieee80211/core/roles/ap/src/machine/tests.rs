@@ -6,10 +6,10 @@ use std::string::{String, ToString};
 use std::vec::Vec;
 use std::{format, vec};
 
-use oer_portable_aes_software::SoftwareAes128;
-use oer_portable_crypto::block::EngineStopped;
-use oer_portable_crypto::random::RandomRefused;
-use oer_portable_time::Duration;
+use oer_portable_crypto_engine::block::EngineStopped;
+use oer_portable_crypto_engine::random::RandomRefused;
+use oer_portable_crypto_software_aes::SoftwareAes128;
+use oer_portable_values_time::Duration;
 use oer_protocols_ieee80211_core_security_cipher::ccmp_mpdu::CcmpAssociation;
 use oer_protocols_ieee80211_core_security_rsn::{
     OwnedEapolFrame, Pmk, Ptk, PtkContext,
@@ -62,9 +62,9 @@ const ADVERTISEMENT: Advertisement = match Advertisement::new(
         oer_protocols_ieee80211_wire::extensions::wmm::Uapsd::NotSupported,
         [WmmAcParameters {
             admission_control_mandatory: false,
-            aifsn: oer_portable_bounded::bits::U8::constant::<3>(),
-            ecw_min: oer_portable_bounded::bits::U8::constant::<4>(),
-            ecw_max: oer_portable_bounded::bits::U8::constant::<10>(),
+            aifsn: oer_portable_values_bounded::bits::U8::constant::<3>(),
+            ecw_min: oer_portable_values_bounded::bits::U8::constant::<4>(),
+            ecw_max: oer_portable_values_bounded::bits::U8::constant::<10>(),
             txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(0),
         }; 4],
     ) {
@@ -140,7 +140,7 @@ impl RandomSource for Random {
 /// An engine that stops at its first key.
 struct Stopped;
 
-impl oer_portable_crypto::block::BlockEngine for Stopped {
+impl oer_portable_crypto_engine::block::BlockEngine for Stopped {
     type Stop = EngineStopped;
     fn encrypt(&mut self, _: &mut [u8; 16]) -> Result<(), EngineStopped> {
         Err(EngineStopped)
@@ -153,7 +153,7 @@ impl oer_portable_crypto::block::BlockEngine for Stopped {
 impl Aes128Engine for Stopped {
     type Stop = EngineStopped;
     type Keyed<'a> = Self;
-    fn load(&mut self, _: &oer_portable_crypto::Aes128Key) -> Result<Self, EngineStopped> {
+    fn load(&mut self, _: &oer_portable_crypto_engine::Aes128Key) -> Result<Self, EngineStopped> {
         Err(EngineStopped)
     }
 }
@@ -217,7 +217,7 @@ fn credential() -> SaeCredential {
     let mut derivation = SaeTokenDerivation::new(SSID, &password, None);
     loop {
         let operation = derivation.operation().unwrap();
-        let completion = oer_portable_curve_software::run(operation);
+        let completion = oer_portable_crypto_software_curve::run(operation);
         if let SaeTokenProgress::Derived(token) = derivation.completed(completion).unwrap() {
             return SaeCredential { password, token };
         }
@@ -302,7 +302,7 @@ impl<'p> Bench<'p> {
             };
             let Some(action) = action else { continue };
             if let ApAction::Compute(operation) = action {
-                let completion = oer_portable_curve_software::run(operation);
+                let completion = oer_portable_crypto_software_curve::run(operation);
                 match &mut self.curve {
                     CurveEngine::Runs => {
                         self.ap.computed(completion, now, &mut self.random);
@@ -569,7 +569,7 @@ impl Client {
         let mut committing = SaeCommitting::new(&credential, self.method, local, peer);
         let commit = loop {
             let completion =
-                oer_portable_curve_software::run(committing.operation(&credential).unwrap());
+                oer_portable_crypto_software_curve::run(committing.operation(&credential).unwrap());
             match committing
                 .completed(completion, &credential, &mut random)
                 .unwrap()
@@ -597,7 +597,7 @@ impl Client {
         let claim = commit.offered(theirs).unwrap();
         let mut keying = commit.keying(claim);
         loop {
-            let completion = oer_portable_curve_software::run(keying.operation().unwrap());
+            let completion = oer_portable_crypto_software_curve::run(keying.operation().unwrap());
             match keying.completed(completion).unwrap() {
                 Progress::Next(next) => keying = next,
                 Progress::Done(keys) => return keys,

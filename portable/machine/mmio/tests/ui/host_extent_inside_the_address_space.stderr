@@ -1,0 +1,22 @@
+error[E0080]: evaluation panicked: a block's words lie inside the address space
+ --> $RUST/core/src/panic.rs
+  |
+  |         $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `oer_portable_machine_mmio::Block::<oer_portable_machine_mmio::Host<'_>, Overflow>::host::{constant#0}` failed here
+  |
+ ::: src/lib.rs
+  |
+  |                 None => panic!("a block's words lie inside the address space"),
+  |                         ------------------------------------------------------ in this macro invocation
+
+note: erroneous constant encountered
+ --> src/lib.rs
+  |
+  |           let required = const {
+  |  ________________________^
+  | |             if !(ascending(R::WORDS)) {
+  | |                 panic!("a block lists word-aligned words, strictly ascending");
+  | |             };
+... |
+  | |         };
+  | |_________^

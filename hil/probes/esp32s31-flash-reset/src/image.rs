@@ -7,8 +7,8 @@ use oer_hil_services_flash_reset::{
     self as service, FlashRead, MmuEntries, PageRead, Pulsed, RecordRead, Request, ShutRead,
     ShutRecordRead, Taken, WordsRead,
 };
-use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
+use oer_portable_records_diagnostics::{Name, name};
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
 use oer_soc_espressif_esp32s31_drivers_flash::WINDOW;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
@@ -147,7 +147,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
 fn fail<const B: usize>(reason: Name<B>) -> ! {
     oer_soc_espressif_family_platform_runtime::fatal::boot_failure::<Port>(reason.as_str(), || {
         let _note = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
-            &oer_portable_diagnostics::Note::runtime_fail(reason),
+            &oer_portable_records_diagnostics::Note::runtime_fail(reason),
         );
     })
 }

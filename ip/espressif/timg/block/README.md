@@ -9,14 +9,14 @@ registers come from its own facts.
 | `../facts/type.toml` | the register model's type `TIMG`: its registers, its interrupt outputs and the access form of its two configuration words |
 | `../facts/unit.toml` | the clocks and resets it asks for, its six divisions, the interrupt output each handler's division serves, and the words no division holds |
 | `../facts/sources.toml` | what they cite |
-| `build.rs` | renders `registers` from them by `oer-tools-registers-shape` |
+| `build.rs` | renders `registers` from them by `oer-build-registers-shape` |
 | `src/timer.rs` | a timer's states: `stop`, `arm` and `enable_alarm`, each with the caller's `Divider` |
 | `src/watchdog.rs` | `MainWatchdog`: its stop |
 | `src/lib.rs` | `FrequencyCounter`: a count of the crystal's cycles over a slow clock's |
 
 ## What a chip adds
 
-- **Its instances.** Each is a type with a base (`oer_portable_mmio::Instance`);
+- **Its instances.** Each is a type with a base (`oer_portable_machine_mmio::Instance`);
   a division stands at `At<I>`.
 - **The interrupts.** `registers::Outputs` asks the instance for the source of
   each output. An instance that gives none has no interrupt handler's part:

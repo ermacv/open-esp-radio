@@ -8,10 +8,12 @@
 #![forbid(unsafe_code)]
 
 use crate::radio::phy::registers::{BasebandRegisters, ClockRegisters, PhyPlacement};
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::fe;
 use oer_soc_espressif_esp32s31_pac::fe::PhyPbus;
-use {oer_portable_mmio::Placement, oer_soc_espressif_esp32s31_pac::fe::PhyFedataRecovered};
+use {
+    oer_portable_machine_mmio::Placement, oer_soc_espressif_esp32s31_pac::fe::PhyFedataRecovered,
+};
 
 use crate::radio::phy::i2c::PhyAdcRate;
 

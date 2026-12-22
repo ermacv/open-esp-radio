@@ -8,7 +8,7 @@
 //! takes the [`Decided`]: a decision on a value kept from before cannot be
 //! made, because a measurement is used once.
 
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 
 use super::temperature::{Temperature, TemperatureShift};
 

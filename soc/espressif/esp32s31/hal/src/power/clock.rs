@@ -1,7 +1,7 @@
 //! The S31 modem clock table through the family accounting: its modules
 //! and dependencies are the knowledge's enums, a set's members.
 #![forbid(unsafe_code)]
-use oer_portable_bounded::Set;
+use oer_portable_values_bounded::Set;
 pub(crate) use oer_soc_espressif_esp32s31_knowledge::modem_clock::{Dependency, ModemClockModule};
 use oer_soc_espressif_family_radio_modem_clock::ModemClockTable;
 

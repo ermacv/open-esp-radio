@@ -1,7 +1,7 @@
 //! What a station asks an access point for, and what it negotiates with it
 //! from its scan record before any frame: the format once, then the width.
 
-use oer_portable_bounded::Set;
+use oer_portable_values_bounded::Set;
 use oer_protocols_ieee80211_contracts_port::{
     Ieee80211Capabilities, PhyFormat, SupportedChannel, Width,
 };

@@ -30,9 +30,9 @@ use core::{
     task::Poll,
 };
 
-use oer_portable_clock::{TimeOverflow, Timer};
-use oer_portable_hand_over::RequestSlot;
-use oer_portable_time::{Duration, Instant};
+use oer_portable_memory_hand_over::RequestSlot;
+use oer_portable_ports_clock::{TimeOverflow, Timer};
+use oer_portable_values_time::{Duration, Instant};
 use oer_soc_espressif_family_platform_interrupt_table::signal::{
     self, ForeignContext, IrqSignal, SignalExecutor,
 };

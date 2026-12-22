@@ -7,8 +7,8 @@ use std::{
     task::Waker,
 };
 
-use oer_portable_clock::Clock as _;
-use oer_portable_time::{Duration, Instant};
+use oer_portable_ports_clock::Clock as _;
+use oer_portable_values_time::{Duration, Instant};
 
 use crate::{Received, Unread, VirtualTime, WaitClock, mailbox, span};
 
@@ -35,7 +35,7 @@ impl Watched {
     }
 }
 
-impl oer_portable_clock::Clock for Watched {
+impl oer_portable_ports_clock::Clock for Watched {
     fn now(&self) -> Instant {
         self.time.now()
     }
@@ -63,7 +63,7 @@ fn after(clock: &dyn WaitClock, seconds: u32) -> Instant {
 #[test]
 fn a_sent_message_is_received_whatever_the_time() {
     let time = VirtualTime::new();
-    assert_eq!(time.now(), oer_portable_time_virtual::START);
+    assert_eq!(time.now(), oer_tools_test_time_virtual::START);
     let (sender, mailbox) = mailbox();
     sender.send(1).unwrap();
     sender.send(2).unwrap();

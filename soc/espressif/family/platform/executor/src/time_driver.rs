@@ -511,7 +511,7 @@ fn mark(swi: SoftwareInterrupt) -> impl FnMut(u8) {
 
 /// After `slot`'s queue changed: program its comparator (the writer) or
 /// publish its next deadline to the writer.
-fn rearm<B: Binding, O: oer_portable_trace::Observer>(
+fn rearm<B: Binding, O: oer_portable_records_trace::Observer>(
     swi: SoftwareInterrupt,
     assignment: Assignment,
     slot: &mut Slot,
@@ -562,7 +562,7 @@ pub(crate) fn service<B: Binding, T: crate::Tasks<Binding = B>>(swi: SoftwareInt
     #[cfg(oer_trace)]
     let observer = T::observer();
     #[cfg(not(oer_trace))]
-    let observer = oer_portable_trace::Noop;
+    let observer = oer_portable_records_trace::Noop;
     let _ = with_slot::<B, _>(swi, |slot| {
         // ORDERING: AcqRel, stronger than it needs: the flag carries only
         // itself (the alarm fired, for the trace); the queue's deadlines are
@@ -638,7 +638,7 @@ where
     }
 }
 
-impl<B: Binding, O: oer_portable_trace::Observer + Send + Sync + 'static> Driver
+impl<B: Binding, O: oer_portable_records_trace::Observer + Send + Sync + 'static> Driver
     for TimeDriver<B, O>
 {
     #[inline]
@@ -668,7 +668,7 @@ impl<B: Binding, O: oer_portable_trace::Observer + Send + Sync + 'static> Driver
                 #[cfg(oer_trace)]
                 let observer = &self.observer;
                 #[cfg(not(oer_trace))]
-                let observer = &oer_portable_trace::Noop;
+                let observer = &oer_portable_records_trace::Noop;
                 rearm::<B, _>(swi, assignment, slot, now, false, observer);
             }
         });

@@ -17,9 +17,9 @@ use oer_hil_services_flash_reset::{
     Bus, Differs, FlashPage, HALF_WORDS, LoadCycles, Opening, Read, ReadShut, ShutFailure,
     ShutRead, ShutRecord, ShutRecordRead, ShutStep,
 };
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{read_volatile, write_volatile};
-use oer_portable_time::Duration;
+use oer_portable_machine_mmio::{read_volatile, write_volatile};
+use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache, Lines};
 use oer_soc_espressif_esp32s31_drivers_flash::{self as flash, FlashGeometry, WINDOW};
 use oer_soc_espressif_esp32s31_hal::system::boot::COMMAND_WAIT;
@@ -277,13 +277,13 @@ impl Place {
 /// `words` before the step that names them.
 #[inline(always)]
 fn load(address: u32, words: &mut FlashPage) -> u32 {
-    let start = oer_portable_riscv::cycle32();
+    let start = oer_portable_machine_riscv::cycle32();
     let mut at = address;
     for word in words.iter_mut().flatten() {
         write_volatile(word, crate::window::read(at));
         at = at.wrapping_add(4);
     }
-    oer_portable_riscv::cycle32().wrapping_sub(start)
+    oer_portable_machine_riscv::cycle32().wrapping_sub(start)
 }
 
 /// The second page's words by loads with core 0's instruction fetch
@@ -298,7 +298,7 @@ fn load(address: u32, words: &mut FlashPage) -> u32 {
 /// (the image's hot-reach report). Its stack lies in PSRAM, which the data
 /// bus keeps reaching; the record in the retained memory, which no cache
 /// serves. It runs with the hart's interrupts masked.
-#[oer_portable_hot::hot(1)]
+#[oer_portable_machine_hot::hot(1)]
 fn load_shut(
     caches: &mut L1Cache,
     address: u32,
@@ -331,8 +331,8 @@ fn load_shut(
     match opening {
         Opening::ReadBack => {}
         Opening::ReadBackAndSettle => {
-            let from = oer_portable_riscv::cycle32();
-            while oer_portable_riscv::cycle32().wrapping_sub(from) < SETTLE_CYCLES {}
+            let from = oer_portable_machine_riscv::cycle32();
+            while oer_portable_machine_riscv::cycle32().wrapping_sub(from) < SETTLE_CYCLES {}
         }
     }
     resumed.map(|()| opened)
@@ -433,7 +433,7 @@ fn reads(
     opening: Opening,
     record: &mut Record,
 ) -> Result<(), ShutFailure> {
-    let clock = Cycles::since(oer_portable_riscv::cycle32());
+    let clock = Cycles::since(oer_portable_machine_riscv::cycle32());
     let deadline = BootDeadline::start(&clock, BUDGET);
     for (page, words) in [
         (place.first, &mut record.first_by_command),
@@ -452,7 +452,7 @@ fn reads(
         }
     }
     let address = crate::window::address(entry, place.offset);
-    oer_portable_riscv::interrupt_free(|| {
+    oer_portable_machine_riscv::interrupt_free(|| {
         map(controller, entry, place.first).ok_or(ShutFailure::Entry)?;
         drop_lines(caches, address, &deadline).ok_or(ShutFailure::Lines)?;
         record.open_cycles = load(address, &mut record.open);

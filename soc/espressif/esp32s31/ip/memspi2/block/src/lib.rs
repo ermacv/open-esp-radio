@@ -38,9 +38,11 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_bounded::{Index, bits::U32};
-use oer_portable_command_port::{ChipSelectTiming, Dummy, MappedAccess, MappedWrite, OctalDdr};
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_ports_command_port::{
+    ChipSelectTiming, Dummy, MappedAccess, MappedWrite, OctalDdr,
+};
+use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_esp32s31_knowledge::memory;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::MspiClockDivision,

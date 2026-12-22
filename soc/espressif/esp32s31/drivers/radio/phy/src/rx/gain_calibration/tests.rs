@@ -81,15 +81,15 @@ fn correction_thresholds_and_shared_mixer_commands_keep_the_reference_policy() {
     assert_eq!(rx_dc_calibration_correction(24, 2, 3), 3);
     assert_eq!(rx_dc_calibration_correction(-24, 2, 3), -3);
     assert_eq!(
-        shared_mixer_dgain_transaction(oer_portable_bounded::Index::constant::<8>()),
+        shared_mixer_dgain_transaction(oer_portable_values_bounded::Index::constant::<8>()),
         ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0xb8)
     );
     assert_eq!(
-        shared_mixer_dgain_transaction(oer_portable_bounded::Index::constant::<9>()),
+        shared_mixer_dgain_transaction(oer_portable_values_bounded::Index::constant::<9>()),
         ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0xbc)
     );
     assert_eq!(
-        shared_mixer_dgain_transaction(oer_portable_bounded::Index::constant::<10>()),
+        shared_mixer_dgain_transaction(oer_portable_values_bounded::Index::constant::<10>()),
         ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0xbf)
     );
 }

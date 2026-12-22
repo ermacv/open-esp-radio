@@ -409,7 +409,7 @@ fn an_immediate_shift_s_amount_is_rv32_s() {
 
 #[test]
 fn an_instruction_s_length_is_the_offset_of_the_next_one() {
-    use oer_portable_address_space::{Address, Image, Offset};
+    use oer_portable_values_address_space::{Address, Image, Offset};
     assert_eq!(Offset::from(Length::Bits16), Offset::new(2));
     assert_eq!(Offset::from(Length::Bits32), Offset::WORD);
     // A walk over four instructions: their offsets agree with their bytes.

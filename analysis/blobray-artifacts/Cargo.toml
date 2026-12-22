@@ -9,7 +9,7 @@ publish = false
 description = "Filesystem-independent ELF and archive inventory for Blobray"
 
 [dependencies]
-oer-portable-address-space = { path = "../../portable/address-space" }
+oer-portable-values-address-space = { path = "../../portable/values/address-space" }
 oer-analysis-blobray-domain = { path = "../blobray-domain" }
 oer-analysis-elf = { path = "../elf" }
 oer-analysis-riscv-model = { path = "../riscv-model" }

@@ -1,6 +1,6 @@
 use std::vec::Vec;
 
-use oer_portable_diagnostics::note::Topic;
+use oer_portable_records_diagnostics::note::Topic;
 
 use super::*;
 
@@ -214,7 +214,7 @@ fn a_refused_note_keeps_the_record_until_a_whole_report() {
 #[test]
 fn an_empty_foreign_or_unknown_record_is_neither_reported_nor_cleared() {
     // A corrupt envelope fails `Record::peek` before any decoding
-    // (`oer-portable-diagnostics`' own tests); these pass it and fail here.
+    // (`oer-portable-records-diagnostics`' own tests); these pass it and fail here.
     let foreign = Record::encode(
         Class::UnexpectedHardware,
         Domain::Wifi,

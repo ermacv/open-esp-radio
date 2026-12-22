@@ -1,7 +1,7 @@
 //! The functions of the ELF files a hart ran, by address.
 
 use oer_analysis_elf::{Executable, Result, SymbolKind, dwarf::Symbolizer};
-use oer_portable_address_space::{Address, Image};
+use oer_portable_values_address_space::{Address, Image};
 
 use crate::{Code, Site};
 

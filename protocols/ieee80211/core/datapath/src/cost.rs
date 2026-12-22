@@ -11,7 +11,7 @@
 //! cannot be timed, or the outcome does not say whether the air was
 //! reached, the cost is unknown, never zero.
 
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 use oer_protocols_ieee80211_contracts_port::{
     AggregateEnd, AggregateOutcome, Air, PhyRate, Protection, SingleEnd, SingleOutcome, SinglePpdu,
     TxEstimate, TxOutcome, TxResponse,

@@ -1147,7 +1147,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
                     // Past the completion's window (from 22 µs on), and
                     // over within the take-down's first command's wait for
                     // idle (up to 42 µs).
-                    busy: oer_portable_time::Duration::from_micros(30),
+                    busy: oer_portable_values_time::Duration::from_micros(30),
                 },
                 CountedSpace::new(synthesizer as fn(Address, u32) -> Option<u8>),
             );
@@ -1371,7 +1371,7 @@ mod bounds {
             TX_IQ_CALIBRATION_BOUND, TX_IQ_COVER_BOUND, TX_IQ_INIT_BOUND, TX_IQ_LINEAR_POWER_BOUND,
             TX_IQ_LOOPBACK_BOUND, TX_IQ_MIS_POWER_BOUND,
         };
-        let micros = |bound: oer_portable_time::Duration| bound.as_micros();
+        let micros = |bound: oer_portable_values_time::Duration| bound.as_micros();
         let tone = 1 + 2 + 39;
         let command = 2 * 20;
         let field = 4 * 20;

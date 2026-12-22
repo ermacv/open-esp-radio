@@ -1,0 +1,32 @@
+[package]
+name = "oer-lab-board"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "A board of the stand: its hub port, its power, its ladder of resets and every operation the service runs on it"
+
+[dependencies]
+oer-build-chip-profile = { path = "../../build/chip/profile" }
+oer-build-chip-facts = { path = "../../build/chip/facts" }
+oer-build-boot-chain = { path = "../../build/boot-chain" }
+oer-soc-espressif-family-platform-layout = { path = "../../soc/espressif/family/platform/layout" }
+oer-board-device = { path = "../../board/device" }
+oer-board-identity = { path = "../../board/identity" }
+oer-lab-model = { path = "../model" }
+oer-tools-os-durable = { path = "../../tools/os/durable" }
+oer-build-image-bundle = { path = "../../build/image/bundle" }
+oer-tools-os-process = { path = "../../tools/os/process" }
+serde = { workspace = true, features = ["derive"] }
+oer-build-registers-model = { path = "../../build/registers/model" }
+
+[dev-dependencies]
+oer-tools-os-durable = { path = "../../tools/os/durable", features = ["test-support"] }
+oer-tools-os-process = { path = "../../tools/os/process", features = ["test-support"] }
+oer-build-registers-model = { path = "../../build/registers/model", features = ["test-support"] }
+
+[lints]
+workspace = true
+

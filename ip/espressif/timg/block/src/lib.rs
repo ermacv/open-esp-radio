@@ -44,7 +44,7 @@
 //!
 //! ```compile_fail,E0599
 //! # use oer_ip_espressif_timg_block::registers::Timer0;
-//! # use oer_portable_mmio::Host;
+//! # use oer_portable_machine_mmio::Host;
 //! fn clear(mut timer: Timer0<Host<'_>>) {
 //!     timer.trigger_int_clr_timers_t0_int_clr();
 //! }
@@ -54,7 +54,7 @@
 //!
 //! ```compile_fail,E0599
 //! # use oer_ip_espressif_timg_block::registers::Timer0Interrupt;
-//! # use oer_portable_mmio::Host;
+//! # use oer_portable_machine_mmio::Host;
 //! fn enable(mut interrupt: Timer0Interrupt<Host<'_>>) {
 //!     interrupt.modify_int_ena_timers(|_| {});
 //! }
@@ -64,7 +64,7 @@
 //!
 //! ```compile_fail,E0599
 //! # use oer_ip_espressif_timg_block::registers::Timer0Interrupt;
-//! # use oer_portable_mmio::Host;
+//! # use oer_portable_machine_mmio::Host;
 //! fn clear(mut interrupt: Timer0Interrupt<Host<'_>>) {
 //!     interrupt.trigger_int_clr_timers_t1_int_clr();
 //! }
@@ -72,7 +72,7 @@
 //!
 //! ```compile_fail,E0599
 //! # use oer_ip_espressif_timg_block::registers::Timer0Interrupt;
-//! # use oer_portable_mmio::Host;
+//! # use oer_portable_machine_mmio::Host;
 //! fn clear(mut interrupt: Timer0Interrupt<Host<'_>>) {
 //!     interrupt.trigger_int_clr_timers_wdt_int_clr();
 //! }
@@ -96,7 +96,7 @@
 //!
 //! ```compile_fail,E0277
 //! # use oer_ip_espressif_timg_block::registers::Timer0Interrupt;
-//! # use oer_portable_mmio::{At, Instance, InterruptSource};
+//! # use oer_portable_machine_mmio::{At, Instance, InterruptSource};
 //! struct Unbound;
 //! impl Instance for Unbound {
 //!     const BASE: usize = 0x1000;
@@ -110,8 +110,8 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
+use oer_portable_values_bounded::bits::U32;
 
 use registers::Calibration;
 

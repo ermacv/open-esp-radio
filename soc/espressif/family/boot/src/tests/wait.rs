@@ -1,8 +1,8 @@
 use core::cell::Cell;
 
-use oer_portable_clock::Clock;
-use oer_portable_time::Duration;
-use oer_portable_time_virtual::VirtualClock;
+use oer_portable_ports_clock::Clock;
+use oer_portable_values_time::Duration;
+use oer_tools_test_time_virtual::VirtualClock;
 
 use super::Ticking;
 use crate::wait::{BootBudget, BootDeadline, BootWait, WaitFailure};
@@ -166,7 +166,7 @@ fn a_failure_names_its_reason_and_wait() {
 #[test]
 fn a_hold_that_overflows_time_is_refused_without_shortening_it() {
     let clock: VirtualClock =
-        VirtualClock::starting_at(oer_portable_time::Instant::from_micros(u64::MAX));
+        VirtualClock::starting_at(oer_portable_values_time::Instant::from_micros(u64::MAX));
     let deadline = BootDeadline::start(&clock, budget(1_000));
     assert_eq!(
         deadline.hold(WAIT),
@@ -178,7 +178,7 @@ fn a_hold_that_overflows_time_is_refused_without_shortening_it() {
 #[test]
 fn an_exhausted_time_domain_still_runs_the_final_poll_attempt() {
     let clock: VirtualClock =
-        VirtualClock::starting_at(oer_portable_time::Instant::from_micros(u64::MAX));
+        VirtualClock::starting_at(oer_portable_values_time::Instant::from_micros(u64::MAX));
     let deadline = BootDeadline::start(&clock, budget(1_000));
     assert_eq!(deadline.poll(WAIT, || Some(7)), Ok(7));
     assert_eq!(
@@ -189,7 +189,7 @@ fn an_exhausted_time_domain_still_runs_the_final_poll_attempt() {
 
 #[test]
 fn a_device_s_wait_counts_its_bound_from_its_own_start() {
-    use oer_portable_settle::Wait;
+    use oer_portable_ports_settle::Wait;
     // The device's wait of the boot: each use one poll of the bounded wait,
     // its bound counted from its own start, so a second use is not spent by
     // the first's time.
@@ -236,10 +236,10 @@ struct Fine {
 }
 
 impl Clock for Fine {
-    fn now(&self) -> oer_portable_time::Instant {
+    fn now(&self) -> oer_portable_values_time::Instant {
         let nanos = self.nanos.get() + self.step_nanos.get();
         self.nanos.set(nanos);
-        oer_portable_time::Instant::from_micros(nanos / 1_000)
+        oer_portable_values_time::Instant::from_micros(nanos / 1_000)
     }
 }
 

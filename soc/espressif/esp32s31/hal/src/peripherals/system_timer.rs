@@ -7,8 +7,8 @@
 //! The executor's time driver calls these operations; the register
 //! sequences are here.
 
-use oer_portable_bounded::Index;
-use oer_portable_mmio::{At, InterruptSource, Placement};
+use oer_portable_machine_mmio::{At, InterruptSource, Placement};
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::HpSysClkrstSystimer, instances, ownership::SystemTimerPeripherals, systimer,
 };
@@ -79,7 +79,7 @@ macro_rules! alarm {
         pub struct $name<P: Placement = SystimerPlacement>(systimer::$name<P>);
 
         impl<P: Placement> InterruptSource for $name<P> {
-            const SOURCE: oer_portable_mmio::SourceNumber = <systimer::$name<P> as InterruptSource>::SOURCE;
+            const SOURCE: oer_portable_machine_mmio::SourceNumber = <systimer::$name<P> as InterruptSource>::SOURCE;
         }
 
         impl<P: Placement> AlarmPart for $name<P> {
@@ -293,17 +293,17 @@ impl<P: Placement> Comparators for SystimerComparators<P> {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-impl<'a> SystimerComparators<oer_portable_mmio::Host<'a>> {
+impl<'a> SystimerComparators<oer_portable_machine_mmio::Host<'a>> {
     /// The comparators over host memory from the instance's base.
-    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         systimer::Systimer::host(words).map(Self)
     }
 }
 
 #[cfg(any(test, feature = "test-support"))]
-impl<'a> SystimerCounter<oer_portable_mmio::Host<'a>> {
+impl<'a> SystimerCounter<oer_portable_machine_mmio::Host<'a>> {
     /// The counter latch over host memory from the instance's base.
-    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         systimer::SystimerCounter::host(words).map(Self)
     }
 }
@@ -311,14 +311,16 @@ impl<'a> SystimerCounter<oer_portable_mmio::Host<'a>> {
 /// The three alarm parts over one host memory.
 #[cfg(any(test, feature = "test-support"))]
 pub type HostAlarms<'a> = (
-    SystimerAlarm0<oer_portable_mmio::Host<'a>>,
-    SystimerAlarm1<oer_portable_mmio::Host<'a>>,
-    SystimerAlarm2<oer_portable_mmio::Host<'a>>,
+    SystimerAlarm0<oer_portable_machine_mmio::Host<'a>>,
+    SystimerAlarm1<oer_portable_machine_mmio::Host<'a>>,
+    SystimerAlarm2<oer_portable_machine_mmio::Host<'a>>,
 );
 
 /// The three alarm parts over host memory from the instance's base.
 #[cfg(any(test, feature = "test-support"))]
-pub fn alarms_host(words: &mut [u32]) -> Result<HostAlarms<'_>, oer_portable_mmio::HostTooSmall> {
+pub fn alarms_host(
+    words: &mut [u32],
+) -> Result<HostAlarms<'_>, oer_portable_machine_mmio::HostTooSmall> {
     systimer::systimer_host(words).map(|(zero, one, two)| {
         (
             SystimerAlarm0(zero),

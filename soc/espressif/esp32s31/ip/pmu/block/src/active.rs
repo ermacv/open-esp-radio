@@ -26,8 +26,8 @@
 
 use core::marker::PhantomData;
 
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{instances, pmu::PmuActiveCkPower};
 
 #[cfg(test)]
@@ -98,9 +98,11 @@ impl<S, P: Placement> ActivePower<S, P> {
 }
 
 #[cfg(test)]
-impl<'a, S> ActivePower<S, oer_portable_mmio::Host<'a>> {
+impl<'a, S> ActivePower<S, oer_portable_machine_mmio::Host<'a>> {
     /// The owner over host memory from the PMU's base.
-    pub(crate) fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+    pub(crate) fn host(
+        words: &'a mut [u32],
+    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         PmuActiveCkPower::host(words).map(|part| Self {
             part,
             _stage: PhantomData,

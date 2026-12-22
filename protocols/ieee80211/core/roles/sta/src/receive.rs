@@ -13,7 +13,7 @@
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee802_wire::EtherType;
 use oer_protocols_ieee80211_contracts_port::{RxCryptoStatus, RxEvidence, RxMetadata};
 use oer_protocols_ieee80211_core_upper_mac::receive::{AdmittedData, Integrity, RxDropReason};

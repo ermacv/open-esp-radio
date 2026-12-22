@@ -29,7 +29,7 @@ pub use object::elf::{
 
 use object::elf::{FileFlags, RelocationType};
 use oer_analysis_riscv_model::OutsideProfile;
-use oer_portable_address_space::Offset;
+use oer_portable_values_address_space::Offset;
 
 /// The bits of the location a relocation patches.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -12,16 +12,16 @@ oer-ip-espressif-aes-block = { path = "../../../../ip/espressif/aes/block" }
 oer-ip-espressif-ecc-block = { path = "../../../../ip/espressif/ecc/block" }
 oer-ip-espressif-timg-block = { path = "../../../../ip/espressif/timg/block" }
 oer-soc-espressif-family-registers-analog-i2c = { path = "../../family/registers/analog-i2c" }
-oer-portable-byte-registers = { path = "../../../../portable/byte-registers" }
+oer-portable-values-byte-registers = { path = "../../../../portable/values/byte-registers" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics"] }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }
-oer-portable-bounded = { path = "../../../../portable/bounded" }
-oer-portable-mmio = { path = "../../../../portable/mmio" }
-oer-portable-riscv = { path = "../../../../portable/riscv" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
+oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
 
 
 [build-dependencies]
-oer-tools-registers-model = { path = "../../../../tools/registers/model" }
+oer-build-registers-model = { path = "../../../../build/registers/model" }
 
 [lints]
 workspace = true

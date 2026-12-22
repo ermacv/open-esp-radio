@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use oer_portable_time::{ClockRelation, Duration, Monotonic, RelationSample, Stamp};
+use oer_portable_values_time::{ClockRelation, Duration, Monotonic, RelationSample, Stamp};
 
 /// A radio instant with the generation of its clock's relation to the
 /// image's monotonic time.

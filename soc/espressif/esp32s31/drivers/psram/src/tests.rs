@@ -9,11 +9,10 @@ use std::vec::Vec;
 
 use oer_ip_ap_memory_octal_psram_block::registers::mr2;
 use oer_ip_ap_memory_octal_psram_model::Command;
-use oer_portable_bounded::bits::U32;
-use oer_portable_clock::Clock;
-use oer_portable_mmio::{Block, hook::Hooked};
-use oer_portable_time::{Duration, Instant};
-use oer_portable_time_virtual::VirtualCounter;
+use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_ports_clock::Clock;
+use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_time::{Duration, Instant};
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_cache_model::{self as cache, Caches};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
@@ -57,6 +56,7 @@ use oer_soc_espressif_family_boot::{
 use oer_tools_test_journal::{
     Answers, Direction, Entry, JournalBlock, JournalLog, Read, Region, Write, offset,
 };
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use crate::sequence::{Mapped, Mmu, WINDOW, start};
 use crate::{PsramDevices, PsramProfile, PsramStartFailure, PsramWaits, Size};
@@ -124,7 +124,7 @@ enum Stuck {
 }
 
 /// The PSRAM MMU's content word.
-const CONTENT: oer_portable_address_space::Offset =
+const CONTENT: oer_portable_values_address_space::Offset =
     offset!(oer_soc_espressif_esp32s31_pac::spi_mem_s::mmu_item_content::OFFSET);
 
 /// The models, and the journal time of every write.
@@ -137,7 +137,7 @@ struct Timed {
     synced: RefCell<Vec<cache::Started>>,
     /// The PSRAM MMU's content reads as an entry never written.
     forgets_pages: core::cell::Cell<bool>,
-    writes: RefCell<Vec<(Region, oer_portable_address_space::Offset, u64)>>,
+    writes: RefCell<Vec<(Region, oer_portable_values_address_space::Offset, u64)>>,
 }
 
 impl Answers for Timed {
@@ -320,7 +320,7 @@ fn run(log: &Log, memories: &Memories, profile: PsramProfile) -> Run {
 fn writes_at(
     log: &Log,
     region: oer_tools_test_journal::Region,
-    at: oer_portable_address_space::Offset,
+    at: oer_portable_values_address_space::Offset,
 ) -> Vec<(usize, u32)> {
     log.accesses()
         .iter()
@@ -885,7 +885,7 @@ fn only_the_memory_pll_s_active_state_power_changes() {
 
 #[test]
 fn a_transaction_s_wait_covers_the_longest_transaction_at_the_port_s_clock() {
-    let longest = oer_portable_command_port::OctalDdr.longest_cycles();
+    let longest = oer_portable_ports_command_port::OctalDdr.longest_cycles();
     let bound = crate::TRANSACTION_WAIT.bound().as_micros();
     let cycles = bound * u64::from(crate::PSRAM_CLOCK.get()) / 1_000_000;
     assert!(

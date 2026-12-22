@@ -11,11 +11,11 @@
 use core::mem::MaybeUninit;
 
 use oer_hil_services_radio_pair as service;
-use oer_portable_clock::Clock as _;
 use oer_portable_embassy_time::EmbassyClock;
-use oer_portable_hand_over::QueueNotify;
 use oer_portable_memory_dma::arena::Brand;
+use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::Occupied;
+use oer_portable_ports_clock::Clock as _;
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::link::{
@@ -126,7 +126,7 @@ pub struct PortParts {
 /// it open and one that waits finds it closed.
 pub(crate) const POLICY: oer_soc_espressif_esp32s31_drivers_radio_session::Policy =
     oer_soc_espressif_esp32s31_drivers_radio_session::Policy::vendor(
-        oer_portable_time::Duration::from_millis(5),
+        oer_portable_values_time::Duration::from_millis(5),
     );
 
 /// The radio's place, for the image's life.
@@ -312,7 +312,7 @@ pub(crate) struct Questions<N: 'static> {
 }
 
 type Question<Q, A, N> =
-    oer_hil_agent::line::Line<'static, Q, A, oer_portable_hand_over::AtomicWaker, N>;
+    oer_hil_agent::line::Line<'static, Q, A, oer_portable_memory_hand_over::AtomicWaker, N>;
 
 /// How long a start waited for the session, in microseconds.
 #[derive(Clone, Copy)]
@@ -398,8 +398,8 @@ impl<N: QueueNotify> Questions<N> {
 
 /// The microseconds from `began` to `ended`, saturated.
 pub(crate) fn micros_between(
-    began: oer_portable_time::Instant,
-    ended: oer_portable_time::Instant,
+    began: oer_portable_values_time::Instant,
+    ended: oer_portable_values_time::Instant,
 ) -> u32 {
     u32::try_from(ended.saturating_duration_since(began).as_micros()).unwrap_or(u32::MAX)
 }
@@ -504,44 +504,48 @@ where
 }
 
 /// The radio's private hand-over between its owner, a task of the
-/// application's level, and the radio level's task: `portable/hand-over`'s
+/// application's level, and the radio level's task: `portable/memory/hand-over`'s
 /// exchange, one command in work at a time and its one result. The radio's
 /// end is notified by a pend of its level task's line (`N`, the image's
 /// `LevelNotify`), the owner's end by ordinary wakers. The composition
 /// splits it once: the owner holds [`Commands`], the radio level's task
 /// [`Work`], and nothing else names them.
-pub(crate) type Handover<Q, A, N> =
-    oer_portable_hand_over::exchange::Exchange<Q, A, N, oer_portable_hand_over::AtomicWaker>;
+pub(crate) type Handover<Q, A, N> = oer_portable_memory_hand_over::exchange::Exchange<
+    Q,
+    A,
+    N,
+    oer_portable_memory_hand_over::AtomicWaker,
+>;
 /// The owner's end of the hand-over: the console lends it to each command.
 pub(crate) type Commands<Q, A, N> =
-    oer_hil_agent::line::Line<'static, Q, A, N, oer_portable_hand_over::AtomicWaker>;
+    oer_hil_agent::line::Line<'static, Q, A, N, oer_portable_memory_hand_over::AtomicWaker>;
 /// The radio level's end of the hand-over.
-pub(crate) type Work<Q, A, N> = oer_portable_hand_over::exchange::Answering<
+pub(crate) type Work<Q, A, N> = oer_portable_memory_hand_over::exchange::Answering<
     'static,
     Q,
     A,
     N,
-    oer_portable_hand_over::AtomicWaker,
+    oer_portable_memory_hand_over::AtomicWaker,
 >;
 /// The radio level's end while it owes one command's result: answering gives
 /// the end back.
-pub(crate) type Done<'e, Q, A, N> = oer_portable_hand_over::exchange::Reply<
+pub(crate) type Done<'e, Q, A, N> = oer_portable_memory_hand_over::exchange::Reply<
     'e,
     'static,
     Q,
     A,
     N,
-    oer_portable_hand_over::AtomicWaker,
+    oer_portable_memory_hand_over::AtomicWaker,
 >;
 
 /// The hand-over whose radio level's end is notified by `asked`, its line's
 /// pend.
-pub(crate) const fn handover<Q, A, N: oer_portable_hand_over::QueueNotify>(
+pub(crate) const fn handover<Q, A, N: oer_portable_memory_hand_over::QueueNotify>(
     asked: N,
 ) -> Handover<Q, A, N> {
-    oer_portable_hand_over::exchange::Exchange::with_notifies(
+    oer_portable_memory_hand_over::exchange::Exchange::with_notifies(
         asked,
-        oer_portable_hand_over::AtomicWaker::new(),
+        oer_portable_memory_hand_over::AtomicWaker::new(),
     )
 }
 
@@ -552,8 +556,8 @@ pub(crate) const fn handover<Q, A, N: oer_portable_hand_over::QueueNotify>(
 /// counted after a settle of a millisecond each.
 pub(crate) async fn restart<H, S: 'static, K>(
     line: &mut oer_soc_espressif_family_platform_executor::LevelLine<H, K>,
-    hart: &oer_portable_riscv::OnHart<0>,
-    pend: impl Fn(&oer_portable_riscv::OnHart<0>),
+    hart: &oer_portable_machine_riscv::OnHart<0>,
+    pend: impl Fn(&oer_portable_machine_riscv::OnHart<0>),
     polls: &core::sync::atomic::AtomicU32,
     disabled: service::DisabledPend,
 ) -> service::LevelRestarted
@@ -584,10 +588,10 @@ where
 
 /// A millisecond on the application's clock.
 async fn settle() {
-    use oer_portable_clock::Timer as _;
+    use oer_portable_ports_clock::Timer as _;
     if let Some(at) = EmbassyClock
         .now()
-        .checked_add(oer_portable_time::Duration::from_millis(1))
+        .checked_add(oer_portable_values_time::Duration::from_millis(1))
     {
         EmbassyClock.wait_until(at).await;
     }

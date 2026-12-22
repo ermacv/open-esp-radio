@@ -1,7 +1,7 @@
 //! The network an access point serves: its name, its security, its channel
 //! and its clients' number.
 
-use oer_portable_bounded::Length;
+use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_core_security_rsn::Pmk;
 use oer_protocols_ieee80211_core_security_rsn::sae::computation::SaeCredential;
 use oer_protocols_ieee80211_wire::ap::profile::ApChannelError;

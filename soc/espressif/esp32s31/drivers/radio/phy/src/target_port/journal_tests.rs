@@ -7,7 +7,7 @@ use core::{
     task::{Context, Poll, Waker},
 };
 
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -25,7 +25,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog, compare_runs};
 
 use super::radio_lifecycle;
-use oer_portable_time_virtual::VirtualCounter;
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use crate::journal_runs::{self as runs, Mark, Marking};
 use crate::{PhyConfig, PhyState};
@@ -36,13 +36,13 @@ use crate::{PhyConfig, PhyState};
 /// moved to it.
 struct Stepping<'t>(&'t VirtualCounter);
 
-impl oer_portable_clock::Clock for Stepping<'_> {
+impl oer_portable_ports_clock::Clock for Stepping<'_> {
     fn now(&self) -> Instant {
         Instant::from_micros(u64::from(self.0.now()))
     }
 }
 
-impl oer_portable_clock::Timer for Stepping<'_> {
+impl oer_portable_ports_clock::Timer for Stepping<'_> {
     fn wait_until(&self, at: Instant) -> impl Future<Output = ()> {
         let ahead = at.as_micros().saturating_sub(u64::from(self.0.now()));
         self.0
@@ -51,8 +51,8 @@ impl oer_portable_clock::Timer for Stepping<'_> {
     }
 }
 
-impl oer_portable_settle::SettleCounter for Stepping<'_> {
-    fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+impl oer_portable_ports_settle::SettleCounter for Stepping<'_> {
+    fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
         limit.micros()
     }
     fn sample(&self) -> u32 {
@@ -387,7 +387,9 @@ fn the_wake_s_master_reset_pulses_no_idle_host() {
 #[test]
 fn the_wake_s_master_reset_pulses_a_busy_host_and_waits_for_it() {
     assert_eq!(
-        master_reset(HostIdle::After(oer_portable_time::Duration::from_micros(1))),
+        master_reset(HostIdle::After(
+            oer_portable_values_time::Duration::from_micros(1)
+        )),
         (Ok(()), 1, crate::record::PhyRecord::CLEAN)
     );
 }
@@ -430,7 +432,9 @@ fn the_wake_s_master_reset_takes_host_0_then_host_1() {
             PbusScript::Idle(HostIdle::AtFirstRead),
             WifiBaseband::Enabled,
             AnalogMaster::new(
-                HostScript::Idle(HostIdle::After(oer_portable_time::Duration::from_micros(3))),
+                HostScript::Idle(HostIdle::After(
+                    oer_portable_values_time::Duration::from_micros(3),
+                )),
                 AnalogAsWritten::new(0),
             ),
             AsWritten,
@@ -456,7 +460,7 @@ fn the_wake_s_master_reset_takes_host_0_then_host_1() {
                 // (+0x66…+0x6e); the bound is ours: 20 µs, the worst direct
                 // wait the W2 measurements on s31-a saw (18.6 µs), as
                 // `wait::poll::OBSERVATION_MICROS` names it.
-                let idle = oer_portable_settle::settle(runs::poll(counter, 20), || {
+                let idle = oer_portable_ports_settle::settle(runs::poll(counter, 20), || {
                     (!sample_master_reset_busy(hardware, Host::Host0)).then_some(())
                 });
                 assert_eq!(idle, Ok(()));
@@ -509,20 +513,20 @@ fn the_wake_s_frequency_wait_reads_again_within_its_deadline() {
 /// A timer at the end of its range: every deadline after it overflows.
 struct AtEnd<'t, A: Answers>(Marking<'t, A>);
 
-impl<A: Answers> oer_portable_clock::Clock for AtEnd<'_, A> {
+impl<A: Answers> oer_portable_ports_clock::Clock for AtEnd<'_, A> {
     fn now(&self) -> Instant {
         Instant::from_micros(u64::MAX)
     }
 }
 
-impl<A: Answers> oer_portable_clock::Timer for AtEnd<'_, A> {
+impl<A: Answers> oer_portable_ports_clock::Timer for AtEnd<'_, A> {
     fn wait_until(&self, _: Instant) -> impl Future<Output = ()> {
         core::future::ready(())
     }
 }
 
-impl<A: Answers> oer_portable_settle::SettleCounter for AtEnd<'_, A> {
-    fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+impl<A: Answers> oer_portable_ports_settle::SettleCounter for AtEnd<'_, A> {
+    fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
         self.0.cycles(limit)
     }
     fn sample(&self) -> u32 {
@@ -556,7 +560,7 @@ fn the_wake_s_second_i2c_stage_reads_no_timer() {
             WifiBaseband::Enabled,
             AnalogMaster::new(
                 HostScript::Idle(HostIdle::AfterEachCommand(
-                    oer_portable_time::Duration::from_micros(2),
+                    oer_portable_values_time::Duration::from_micros(2),
                 )),
                 SdmStable(AnalogAsWritten::new(0)),
             ),
@@ -822,8 +826,8 @@ fn a_frequency_never_ready_ends_the_wake_after_its_take_downs() {
 /// timer's range: a deadline of more is refused.
 struct Late<'t, 'l, A: Answers>(&'t Marking<'l, A>);
 
-impl<A: Answers> oer_portable_settle::SettleCounter for Late<'_, '_, A> {
-    fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+impl<A: Answers> oer_portable_ports_settle::SettleCounter for Late<'_, '_, A> {
+    fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
         self.0.cycles(limit)
     }
 
@@ -832,14 +836,14 @@ impl<A: Answers> oer_portable_settle::SettleCounter for Late<'_, '_, A> {
     }
 }
 
-impl<A: Answers> oer_portable_clock::Clock for Late<'_, '_, A> {
-    fn now(&self) -> oer_portable_time::Instant {
-        oer_portable_time::Instant::from_micros(u64::MAX - 10)
+impl<A: Answers> oer_portable_ports_clock::Clock for Late<'_, '_, A> {
+    fn now(&self) -> oer_portable_values_time::Instant {
+        oer_portable_values_time::Instant::from_micros(u64::MAX - 10)
     }
 }
 
-impl<A: Answers> oer_portable_clock::Timer for Late<'_, '_, A> {
-    fn wait_until(&self, _at: oer_portable_time::Instant) -> impl Future<Output = ()> {
+impl<A: Answers> oer_portable_ports_clock::Timer for Late<'_, '_, A> {
+    fn wait_until(&self, _at: oer_portable_values_time::Instant) -> impl Future<Output = ()> {
         core::future::ready(())
     }
 }
@@ -962,8 +966,8 @@ fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
 /// the PHY's observation settle.
 mod analog_bus {
 
-    use oer_portable_byte_registers::{ByteField, FieldValue};
-    use oer_portable_settle::Unsettled;
+    use oer_portable_ports_settle::Unsettled;
+    use oer_portable_values_byte_registers::{ByteField, FieldValue};
     use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Field;
     use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
     use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -1098,10 +1102,10 @@ mod analog_bus {
 
         /// The bus's transaction over `master` in `settle`: the byte or field
         /// read, none for a write.
-        fn on_the_bus<P: oer_portable_mmio::Placement, A: Answers>(
+        fn on_the_bus<P: oer_portable_machine_mmio::Placement, A: Answers>(
             self,
             master: bus::Master<'_, P>,
-            settle: oer_portable_settle::Settle<'_, Marking<'_, A>>,
+            settle: oer_portable_ports_settle::Settle<'_, Marking<'_, A>>,
         ) -> Result<Option<u8>, Fault<Unsettled>> {
             match self {
                 Self::ReadByte => read_byte(master, BYTE, settle).map(Some),
@@ -1128,9 +1132,9 @@ mod analog_bus {
     fn each_transaction_ends_done_or_in_its_fault_as_the_host_answers() {
         for case in Case::ALL {
             let mut ends = std::collections::BTreeSet::new();
-            for idle in HostIdle::every_for(oer_portable_time::Duration::from_micros(u64::from(
-                SETTLE_ATTEMPTS,
-            ))) {
+            for idle in HostIdle::every_for(oer_portable_values_time::Duration::from_micros(
+                u64::from(SETTLE_ATTEMPTS),
+            )) {
                 let mut log = JournalLog::marked(answers(idle));
                 let outcome = on_the_bus(&mut log, case);
                 let left = End::of(&log.answers().analog);
@@ -1164,7 +1168,7 @@ mod analog_bus {
     fn the_phy_s_field_write_gives_each_wait_its_observation_settle() {
         use crate::record::{ExhaustedWait, PhyRecord, Transaction, WaitSite};
         for idle in [17, 22].map(|micros| {
-            HostIdle::AfterEachCommand(oer_portable_time::Duration::from_micros(micros))
+            HostIdle::AfterEachCommand(oer_portable_values_time::Duration::from_micros(micros))
         }) {
             let mut log = JournalLog::marked(answers(idle));
             let memories = RadioMemories::new(&mut log, 0);
@@ -1180,7 +1184,9 @@ mod analog_bus {
                 )
             })
             .expect("each memory holds its block's window");
-            if idle == HostIdle::AfterEachCommand(oer_portable_time::Duration::from_micros(17)) {
+            if idle
+                == HostIdle::AfterEachCommand(oer_portable_values_time::Duration::from_micros(17))
+            {
                 assert_eq!(written, Ok(()));
                 assert_eq!(record, PhyRecord::CLEAN);
             } else {

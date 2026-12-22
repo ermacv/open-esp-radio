@@ -74,7 +74,7 @@ mod tests;
 use core::marker::PhantomData;
 use core::mem::{self, MaybeUninit};
 
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee80211_contracts_port::ShutGate;
 use oer_protocols_ieee80211_contracts_port::life::{
     LiveRunning, Retired, RetuneFailed, RetuneFailure, RetunePoll, Retuning, Running, StartFailed,

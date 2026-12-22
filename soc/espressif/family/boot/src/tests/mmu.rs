@@ -1,6 +1,6 @@
 use std::vec::Vec;
 
-use oer_portable_bounded::{Index, bits::U32};
+use oer_portable_values_bounded::{Index, bits::U32};
 
 use crate::{
     BootFailure, MmuFailure,

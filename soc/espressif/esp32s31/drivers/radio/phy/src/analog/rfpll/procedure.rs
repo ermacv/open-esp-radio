@@ -8,9 +8,9 @@
 //! `phy_set_channel_rfpll_freq_new` (the table form: rev0 ROM
 //! `phy_set_chan_freq_sw_start`, `phy_wait_freq_set_busy`, `phy_nrx_freq_set`).
 
-use oer_portable_settle::{SettleCounter, SettleLimit};
+use oer_portable_ports_settle::{SettleCounter, SettleLimit};
 #[cfg(test)]
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 
 use super::{
@@ -77,9 +77,12 @@ impl TableFrequency {
     /// rev0 ROM `phy_pll_cap_mem_update` restores the low byte of MHz less
     /// 0x60; 2 400 is 0x960, so on the table's frequencies that byte is
     /// this index.
-    pub(crate) const fn index(self) -> oer_portable_bounded::Index<256> {
-        oer_portable_bounded::Index::from_byte(
-            oer_portable_bounded::bits::U8::<8>::field_u16::<0>(self.mhz.wrapping_sub(2_400)).get(),
+    pub(crate) const fn index(self) -> oer_portable_values_bounded::Index<256> {
+        oer_portable_values_bounded::Index::from_byte(
+            oer_portable_values_bounded::bits::U8::<8>::field_u16::<0>(
+                self.mhz.wrapping_sub(2_400),
+            )
+            .get(),
         )
     }
 }
@@ -100,14 +103,16 @@ pub(crate) use table_frequency;
 
 /// `phy_wait_rfpll_cal_end`'s delay before each lock read.
 const LOCK_SETTLE_MICROS: u64 = 20;
-const LOCK_SETTLE: SettleLimit = oer_portable_settle::SettleLimit::constant::<LOCK_SETTLE_MICROS>();
+const LOCK_SETTLE: SettleLimit =
+    oer_portable_ports_settle::SettleLimit::constant::<LOCK_SETTLE_MICROS>();
 /// `phy_rfpll_cap_init_cal_new`'s delay after each capacitor write.
 const CAP_SETTLE_MICROS: u64 = 5;
-const CAP_SETTLE: SettleLimit = oer_portable_settle::SettleLimit::constant::<CAP_SETTLE_MICROS>();
+const CAP_SETTLE: SettleLimit =
+    oer_portable_ports_settle::SettleLimit::constant::<CAP_SETTLE_MICROS>();
 /// `phy_set_chan_freq_sw_start`'s delay after the clear.
 const SWITCH_SETTLE_MICROS: u64 = 10;
 const SWITCH_SETTLE: SettleLimit =
-    oer_portable_settle::SettleLimit::constant::<SWITCH_SETTLE_MICROS>();
+    oer_portable_ports_settle::SettleLimit::constant::<SWITCH_SETTLE_MICROS>();
 
 /// The frequency-ready poll's samples: the sample comes first, and a
 /// microsecond's settle follows each busy one but the last.

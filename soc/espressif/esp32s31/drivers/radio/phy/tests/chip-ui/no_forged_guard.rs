@@ -3,9 +3,9 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{Phy, PhyPlace, wait::WaitTall
 
 pub fn forge<T>(place: &mut PhyPlace<'_, T>)
 where
-    T: oer_portable_clock::Timer
-        + oer_portable_settle::SettleCounter
-        + oer_portable_clock::Clock
+    T: oer_portable_ports_clock::Timer
+        + oer_portable_ports_settle::SettleCounter
+        + oer_portable_ports_clock::Clock
         + WaitTally,
 {
     #[cfg(ui_reject)]

@@ -21,11 +21,11 @@ use crate::{
     state::RsnStateError,
 };
 use crate::{AkmKeys, MicFailure};
-use oer_portable_bounded::{Index, Length};
-use oer_portable_crypto::{
+use oer_portable_crypto_engine::{
     block::Aes128Engine,
     rfc3394::{self, KeyWrapError},
 };
+use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData;

@@ -6,8 +6,8 @@ use core::mem::{MaybeUninit, replace};
 use core::pin::pin;
 use core::task::{Context, Poll};
 
-use oer_portable_events::EventSink;
-use oer_portable_time::Instant;
+use oer_portable_records_events::EventSink;
+use oer_portable_values_time::Instant;
 use oer_protocols_network_core::{
     Accepted, Block, ConnectRefused, ConnectionId, ConnectionOptions, Connects, End, Group,
     ListenOptions, ListenRefused, ListenerId, NetEvent, NetworkOwner, NotEnded, Pool, Progress,
@@ -838,8 +838,8 @@ pub(crate) mod sealed {
     use core::mem::{replace, take};
     use core::task::{Context, Poll};
 
-    use oer_portable_events::EventSink;
-    use oer_portable_time::Instant;
+    use oer_portable_records_events::EventSink;
+    use oer_portable_values_time::Instant;
     use oer_protocols_network_core::{Connects, NetEvent, NetworkOwner, Retired, Serves, Streams};
     use oer_protocols_network_port::FramePort;
 

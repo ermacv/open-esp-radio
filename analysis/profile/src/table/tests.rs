@@ -1,6 +1,6 @@
 use super::*;
 use crate::Site;
-use oer_portable_address_space::Image;
+use oer_portable_values_address_space::Image;
 
 /// Four functions of 0x100 octets each: `copy` calls nothing, `send` has
 /// `fill` inlined into it and `put` into that, and `wait` lies last.

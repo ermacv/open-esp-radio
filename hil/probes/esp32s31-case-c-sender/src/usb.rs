@@ -33,9 +33,9 @@ pub(crate) enum OpenError {
 
 impl OpenError {
     /// The reason the image's failure names.
-    pub(crate) const fn reason(&self) -> oer_portable_diagnostics::Name<32> {
+    pub(crate) const fn reason(&self) -> oer_portable_records_diagnostics::Name<32> {
         match self {
-            Self::Retire => oer_portable_diagnostics::name!("console-retire"; 32),
+            Self::Retire => oer_portable_records_diagnostics::name!("console-retire"; 32),
         }
     }
 }

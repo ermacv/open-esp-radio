@@ -9,9 +9,9 @@ use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use super::{AesPeripheral, Boot, CryptoPeripheral, Error};
 
 /// The accelerator as a synchronous AES-128 engine
-/// (`oer_portable_crypto::block::Aes128Engine`): each block waits on its `STATE`
+/// (`oer_portable_crypto_engine::block::Aes128Engine`): each block waits on its `STATE`
 /// flag within its settle, and the AES interrupt stays silent. An operation
-/// borrows it for the length of its call (`oer_portable_crypto::rfc3394::unwrap`),
+/// borrows it for the length of its call (`oer_portable_crypto_engine::rfc3394::unwrap`),
 /// so it is free again on return.
 pub type AesEngine<'a> = oer_soc_espressif_esp32s31_platform_runtime::crypto::AesEngine<'a>;
 

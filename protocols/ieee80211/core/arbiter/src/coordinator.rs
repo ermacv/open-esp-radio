@@ -32,10 +32,10 @@
 //!   follows `after` later ([`ChannelCoordinator::upstream_rescan`]).
 
 use core::num::NonZeroU8;
-use oer_portable_bounded::Set;
+use oer_portable_values_bounded::Set;
 use oer_protocols_ieee80211_wire::channel::Band;
 
-use oer_portable_time::{Duration, Instant, Monotonic};
+use oer_portable_values_time::{Duration, Instant, Monotonic};
 use oer_protocols_ieee80211_contracts_port::{Ieee80211Capabilities, SupportedChannel};
 use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
@@ -127,7 +127,7 @@ impl ApFollowPolicy {
 /// ```
 /// use oer_protocols_ieee80211_core_arbiter::coordinator::ApSearchPolicy;
 /// let policy = ApSearchPolicy::DEFAULT;
-/// assert!(policy.sparse_interval > oer_portable_time::Duration::ZERO);
+/// assert!(policy.sparse_interval > oer_portable_values_time::Duration::ZERO);
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApSearchPolicy {
@@ -260,8 +260,8 @@ pub enum JoinAway {
 /// use oer_protocols_ieee80211_core_arbiter::coordinator::ApSchedule;
 /// use oer_protocols_ieee80211_contracts_port::SupportedChannel;
 /// fn raw_interval<K>(channel: SupportedChannel<K>) -> ApSchedule<K> {
-///     ApSchedule { channel, next_tbtt: oer_portable_time::Instant::from_micros(0),
-///         beacon_interval: oer_portable_time::Duration::ZERO }
+///     ApSchedule { channel, next_tbtt: oer_portable_values_time::Instant::from_micros(0),
+///         beacon_interval: oer_portable_values_time::Duration::ZERO }
 /// }
 /// ```
 ///
@@ -270,7 +270,7 @@ pub enum JoinAway {
 /// use oer_protocols_ieee80211_core_arbiter::coordinator::ApSchedule;
 /// use oer_protocols_ieee80211_wire::channel::Channel;
 /// use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
-/// use oer_portable_time::Instant;
+/// use oer_portable_values_time::Instant;
 /// fn raw_schedule<K>(channel: Channel) -> ApSchedule<K> {
 ///     ApSchedule {
 ///         channel,
@@ -284,7 +284,7 @@ pub enum JoinAway {
 /// use oer_protocols_ieee80211_core_arbiter::coordinator::ApSchedule;
 /// use oer_protocols_ieee80211_contracts_port::SupportedChannel;
 /// use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
-/// use oer_portable_time::Instant;
+/// use oer_portable_values_time::Instant;
 /// fn checked_schedule<K>(channel: SupportedChannel<K>) -> ApSchedule<K> {
 ///     ApSchedule {
 ///         channel,
@@ -377,7 +377,7 @@ enum AccessPoint<K> {
 /// The arbiter owns search timing; the coordinator has no independent poll loop:
 /// ```compile_fail,E0599
 /// use oer_protocols_ieee80211_core_arbiter::coordinator::ChannelCoordinator;
-/// use oer_portable_time::Instant;
+/// use oer_portable_values_time::Instant;
 /// fn separate_loop<K: oer_protocols_ieee80211_contracts_port::Ieee80211Capabilities>(
 ///     coordinator: &mut ChannelCoordinator<K>, now: Instant,
 /// ) {

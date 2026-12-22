@@ -34,7 +34,7 @@ pub(crate) fn current_core<B: Binding>() -> usize {
 /// Validate the architectural ID before selecting any per-hart state.
 #[inline(always)]
 pub(crate) fn current_hart<B: Binding>() -> Hart {
-    match Hart::new(oer_portable_riscv::hart_id() as u32) {
+    match Hart::new(oer_portable_machine_riscv::hart_id() as u32) {
         Ok(hart) => hart,
         Err(_fault) => {
             // HW_PANIC_SOURCE: invalid-hart
@@ -60,7 +60,7 @@ pub(crate) fn current_hart<B: Binding>() -> Hart {
 /// round and pend validates the hart through [`current_hart`] first.
 #[inline(always)]
 pub(crate) fn checked_hart() -> Option<Hart> {
-    Hart::new(oer_portable_riscv::hart_id() as u32).ok()
+    Hart::new(oer_portable_machine_riscv::hart_id() as u32).ok()
 }
 
 /// The interrupt level the caller runs at: the CLIC's `mintstatus.mil`,
@@ -69,8 +69,8 @@ pub(crate) fn checked_hart() -> Option<Hart> {
 /// through a CLIC.
 #[inline(always)]
 pub(crate) fn interrupt_level() -> u8 {
-    let status = oer_portable_riscv::read_mintstatus();
-    oer_portable_riscv::clic::mil(status)
+    let status = oer_portable_machine_riscv::read_mintstatus();
+    oer_portable_machine_riscv::clic::mil(status)
 }
 
 /// Publish the counter latch, from the system timer's handoff, once its
@@ -136,7 +136,7 @@ pub(crate) fn wait_for_interrupt<B: Binding, T: crate::Tasks<Binding = B>>() {
     if !PortOf::<B>::debugger_connected(current_hart::<B>()) {
         #[cfg(any(oer_trace, oer_cpu_load))]
         let started = now::<B>() as u32;
-        oer_portable_riscv::wait_for_interrupt();
+        oer_portable_machine_riscv::wait_for_interrupt();
         #[cfg(any(oer_trace, oer_cpu_load))]
         let ended = now::<B>() as u32;
         // The hart's idle account (`cpu-load`): this wait's span.
@@ -149,7 +149,7 @@ pub(crate) fn wait_for_interrupt<B: Binding, T: crate::Tasks<Binding = B>>() {
             let observer = T::observer();
             // Publish both edges after the wait, while still masked: observer
             // work is busy time, and the waking handler has not run yet.
-            oer_portable_trace::observe!(
+            oer_portable_records_trace::observe!(
                 observer,
                 crate::observation::Activity::new(
                     started,
@@ -159,7 +159,7 @@ pub(crate) fn wait_for_interrupt<B: Binding, T: crate::Tasks<Binding = B>>() {
                     crate::observation::Phase::IdleStart
                 )
             );
-            oer_portable_trace::observe!(
+            oer_portable_records_trace::observe!(
                 observer,
                 crate::observation::Activity::new(
                     ended,

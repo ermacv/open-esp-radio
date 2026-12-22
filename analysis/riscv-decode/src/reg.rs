@@ -1,8 +1,8 @@
 //! The registers an encoding names: an integer register and a float
 //! register, each one of 32, made only from the encoding.
 use core::fmt;
-use oer_portable_bounded::bits::{U8, U32};
-use oer_portable_bounded::{Index, IndexError};
+use oer_portable_values_bounded::bits::{U8, U32};
+use oer_portable_values_bounded::{Index, IndexError};
 
 /// The register a compressed form's three-bit field at bit `AT` names:
 /// the eighth to the fifteenth, of either file.

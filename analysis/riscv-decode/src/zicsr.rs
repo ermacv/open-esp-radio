@@ -7,7 +7,7 @@ use crate::Extension;
 use crate::effects::Registers;
 use crate::{Extensions, Instruction, Operand, Reg, register_name};
 use core::fmt;
-use oer_portable_bounded::bits::{U8, U16};
+use oer_portable_values_bounded::bits::{U8, U16};
 
 /// `csrrw`, `csrrs`, `csrrc` and their immediate forms: `dest` takes the
 /// old value of `csr`, which `source` then writes, sets or clears.

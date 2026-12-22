@@ -7,7 +7,7 @@ use crate::integer::{Integer, text};
 use crate::value::Value;
 use crate::{Extensions, Instruction, IntegerOp, Operand, Reg};
 use core::fmt;
-use oer_portable_bounded::bits::U8;
+use oer_portable_values_bounded::bits::U8;
 
 /// A Zbs operation on the bit the right operand names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

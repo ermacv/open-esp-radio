@@ -24,7 +24,7 @@
 //! sets A-MSDU-present, masked in ordinary CCMP. These are generated peer
 //! vectors, not additional published Annex J vectors. No C code is ported.
 
-use oer_portable_aes_software::SoftwareAes128;
+use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_cipher::ccmp_mpdu::{CcmpAssociation, CcmpMpduError};
 use oer_protocols_ieee80211_wire::security::Spp;

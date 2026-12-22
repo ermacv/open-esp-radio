@@ -722,7 +722,7 @@ fn the_loopback_s_gain_force_fault_keeps_the_tx_iq_s_site() {
             let mut devices = models(Samples::Constant(at_power(0x40)));
             devices.fe.pbus =
                 oer_soc_espressif_esp32s31_testing_models::phy::pbus::Pbus::new(PbusScript::Idle(
-                    HostIdle::After(oer_portable_time::Duration::from_micros(40)),
+                    HostIdle::After(oer_portable_values_time::Duration::from_micros(40)),
                 ));
             devices
         },

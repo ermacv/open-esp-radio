@@ -7,7 +7,7 @@
 //! Every constructor validates the combination, so a held value is a rate
 //! IEEE 802.11-2020/802.11ax-2021 defines.
 
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 
 /// Preamble of a DSSS or CCK PPDU (IEEE 802.11-2020 16.2.2).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -793,7 +793,7 @@ impl PhyRate {
                 )
             }
         };
-        match oer_portable_bounded::bits::U64::<32>::new(micros) {
+        match oer_portable_values_bounded::bits::U64::<32>::new(micros) {
             Ok(micros) => Some(Duration::from_micros(micros.get())),
             Err(_) => None,
         }
@@ -860,7 +860,7 @@ impl PhyRate {
             }
         };
         Some(
-            match oer_portable_bounded::bits::U64::<32>::new(psdu_bits / 8) {
+            match oer_portable_values_bounded::bits::U64::<32>::new(psdu_bits / 8) {
                 Ok(octets) => octets.to_u32(),
                 Err(_) => u32::MAX,
             },
@@ -933,7 +933,7 @@ impl PhyRate {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.3 (Supported Rates and BSS Membership Selectors element).
     pub struct SupportedRate[1] (little) {
         pub rate, with_rate: u8 = 0..7;

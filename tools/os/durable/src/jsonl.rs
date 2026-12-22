@@ -4,7 +4,7 @@
 //! A record is committed by its newline: the bytes after the last newline
 //! of a file are no record, whatever they are (a write cut short by a full
 //! disk, a killed writer or a lost power). The board journal's writer
-//! (`oer_tools_lab_arbiter::journal`, the one caller of [`append`] and
+//! (`oer_lab_arbiter::journal`, the one caller of [`append`] and
 //! [`retain_newest`]) repairs before it appends: it cuts such a tail off
 //! and keeps it in a file beside the log ([`Repair`]), so a record is never
 //! glued to the remains of another.

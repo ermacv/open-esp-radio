@@ -11,10 +11,10 @@
 //! ([`Released::take_interrupts`]): the staged runtime hands it to the hart,
 //! which alone makes its controller from it.
 
-use oer_portable_bounded::Index;
-use oer_portable_bounded::bits::U32;
+use oer_portable_machine_mmio::{At, Placement, SourceNumber};
 use oer_portable_memory_placement::ClaimCell;
-use oer_portable_mmio::{At, Placement, SourceNumber};
+use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     cache::CacheBusObserver,
     clic::{Clic, ClicEnables, ClicObserver, ClicPending},
@@ -247,7 +247,7 @@ pub(super) fn start_with<
             });
         }
     }
-    oer_portable_riscv::fence();
+    oer_portable_machine_riscv::fence();
     // (5) Release, the boot word last.
     operate(cell, |words| {
         driver::release(words, hart, entry.address(), STALL_POLLS)
@@ -286,10 +286,10 @@ pub(super) fn retire_with<
 #[cfg(test)]
 impl<'a>
     LaunchPermit<
-        oer_portable_mmio::Host<'a>,
-        oer_portable_mmio::Host<'a>,
-        oer_portable_mmio::Host<'a>,
-        oer_portable_mmio::Host<'a>,
+        oer_portable_machine_mmio::Host<'a>,
+        oer_portable_machine_mmio::Host<'a>,
+        oer_portable_machine_mmio::Host<'a>,
+        oer_portable_machine_mmio::Host<'a>,
         crate::system::platform::interrupt_controller::HostLines<'a, 1>,
     >
 {
@@ -303,7 +303,7 @@ impl<'a>
         clic: &'a mut [u32],
         pending: &'a mut [u32],
         enables: &'a mut [u32],
-    ) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         let (buses, _cache_boot) = oer_soc_espressif_esp32s31_pac::cache::cache_host(cache)?;
         let (lines, config) = oer_soc_espressif_esp32s31_pac::clic::clic_host(clic)?;
         Ok(Self {

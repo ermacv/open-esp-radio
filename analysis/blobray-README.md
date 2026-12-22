@@ -138,7 +138,7 @@ repository root, `cargo blobray` runs `oer-tools-vendor-blobray` with the
 (`ROLE=PATH`).
 
 Use `cargo blobray` in the checkout: Cargo rebuilds the CLI when its Rust
-inputs or the tracked chip fact layers (`oer-tools-chip-facts`) change. A
+inputs or the tracked chip fact layers (`oer-build-chip-facts`) change. A
 directly invoked binary checks every layer file of a pinned input's chip
 against the one compiled in and refuses changed or newly added layers with a
 `cargo blobray` rebuild message before resolving the artifact. Both the tools
@@ -167,7 +167,7 @@ and, on `register-accesses`, `--symbolic-stores` and `--analyze-named`
 analysis; [library register accesses](cli/reference/registers-data/README.md#library-register-accesses)).
 
 Register source publication belongs to the independent
-[register tool](../tools/registers/generate/README.md). It consumes reviewed hardware models and
+[register tool](../build/registers/generate/README.md). It consumes reviewed hardware models and
 policies, without loading an investigation or executing captured code.
 
 ```console

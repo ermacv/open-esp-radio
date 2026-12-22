@@ -20,9 +20,9 @@
 
 pub use oer_ip_espressif_timg_block::FrequencyCounter;
 use oer_ip_espressif_timg_block::{Count, Mode};
-use oer_portable_bounded::bits::U32;
-use oer_portable_clock::Clock;
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
+use oer_portable_ports_clock::Clock;
+use oer_portable_values_bounded::bits::U32;
 pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CalibrationClock;
 use oer_soc_espressif_family_boot::{
     slow_clock::{Hertz, SlowClockFailure, SlowClockRate},

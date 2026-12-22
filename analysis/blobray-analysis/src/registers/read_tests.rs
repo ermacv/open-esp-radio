@@ -167,9 +167,11 @@ fn graph(depth: u64) -> Vec<FunctionRecord> {
 fn read_states_and_sink_storage_are_reused() {
     {
         let records = graph(128);
-        let facts =
-            Facts::<oer_portable_address_space::Section>::new(&records, &mut Work::new(u64::MAX))
-                .expect("facts");
+        let facts = Facts::<oer_portable_values_address_space::Section>::new(
+            &records,
+            &mut Work::new(u64::MAX),
+        )
+        .expect("facts");
         let mut reads = FlowEngine::<Reads>::new(facts.expressions());
         let mut steps = Work::new(u64::MAX);
         reads
@@ -200,7 +202,9 @@ fn read_states_and_sink_storage_are_reused() {
         assert_eq!(repeated.spent(), 0);
         let result = reads
             .reads(
-                oer_portable_address_space::Address::<oer_portable_address_space::Image>::new(0),
+                oer_portable_values_address_space::Address::<
+                    oer_portable_values_address_space::Image,
+                >::new(0),
                 &number(0x20000),
                 Width::Word,
                 MemoryKind::Load,
@@ -224,9 +228,11 @@ fn read_states_and_sink_storage_are_reused() {
 fn operation_errors_propagate_unchanged() {
     for provenance in [false, true] {
         let records = graph(128);
-        let facts =
-            Facts::<oer_portable_address_space::Section>::new(&records, &mut Work::new(u64::MAX))
-                .expect("facts");
+        let facts = Facts::<oer_portable_values_address_space::Section>::new(
+            &records,
+            &mut Work::new(u64::MAX),
+        )
+        .expect("facts");
         let mut control = Work::new(16);
         let result = if provenance {
             FlowEngine::<provenance::Provenance>::new(facts.expressions()).analyze(
@@ -254,8 +260,9 @@ fn operation_errors_propagate_unchanged() {
 
 #[test]
 fn conflicting_mappings_demote_but_a_missing_source_does_not_demote() {
-    let facts = Facts::<oer_portable_address_space::Section>::new(&[], &mut Work::new(u64::MAX))
-        .expect("facts");
+    let facts =
+        Facts::<oer_portable_values_address_space::Section>::new(&[], &mut Work::new(u64::MAX))
+            .expect("facts");
     let mut reads = FlowEngine::<Reads>::new(facts.expressions());
     let mut c = Work::new(u64::MAX);
     let address = number(0x20000);
@@ -291,9 +298,11 @@ fn conflicting_mappings_demote_but_a_missing_source_does_not_demote() {
 #[test]
 fn a_large_straight_line_function_gets_a_size_proportional_budget() {
     let records = graph(8192);
-    let facts =
-        Facts::<oer_portable_address_space::Section>::new(&records, &mut Work::new(u64::MAX))
-            .expect("large facts");
+    let facts = Facts::<oer_portable_values_address_space::Section>::new(
+        &records,
+        &mut Work::new(u64::MAX),
+    )
+    .expect("large facts");
     let mut reads = FlowEngine::<Reads>::new(facts.expressions());
     let mut work = Work::new(u64::MAX);
     reads
@@ -309,15 +318,18 @@ fn a_large_straight_line_function_gets_a_size_proportional_budget() {
         work.spent() > read_work_limit(0),
         "fixture exceeds the old flat limit"
     );
-    let result = reads
-        .reads(
-            oer_portable_address_space::Address::<oer_portable_address_space::Image>::new(0),
-            &number(0x20000),
-            Width::Word,
-            MemoryKind::Load,
-            &mut Work::new(u64::MAX),
-        )
-        .expect("large result");
+    let result =
+        reads
+            .reads(
+                oer_portable_values_address_space::Address::<
+                    oer_portable_values_address_space::Image,
+                >::new(0),
+                &number(0x20000),
+                Width::Word,
+                MemoryKind::Load,
+                &mut Work::new(u64::MAX),
+            )
+            .expect("large result");
     assert!(result.unknown.is_empty());
     assert_eq!(result.uses[0].bits, u32::MAX);
     assert_eq!(result.uses[0].sink, ReadSink::Branch { site: 8192 * 4 });
@@ -355,9 +367,11 @@ fn a_function_work_limit_leaves_budget_for_the_next_function() {
     let local_limit = read_work_limit(258);
     let mut budget = Work::new(local_limit * 3);
     {
-        let facts =
-            Facts::<oer_portable_address_space::Section>::new(&records, &mut Work::new(u64::MAX))
-                .expect("large facts");
+        let facts = Facts::<oer_portable_values_address_space::Section>::new(
+            &records,
+            &mut Work::new(u64::MAX),
+        )
+        .expect("large facts");
         let mut reads = FlowEngine::<Reads>::new(facts.expressions());
         reads
             .analyze(
@@ -374,7 +388,9 @@ fn a_function_work_limit_leaves_budget_for_the_next_function() {
         );
         let result = reads
             .reads(
-                oer_portable_address_space::Address::<oer_portable_address_space::Image>::new(0),
+                oer_portable_values_address_space::Address::<
+                    oer_portable_values_address_space::Image,
+                >::new(0),
                 &number(0x20000),
                 Width::Word,
                 MemoryKind::Load,
@@ -391,9 +407,11 @@ fn a_function_work_limit_leaves_budget_for_the_next_function() {
     }
     {
         let records = graph(2);
-        let facts =
-            Facts::<oer_portable_address_space::Section>::new(&records, &mut Work::new(u64::MAX))
-                .expect("small facts");
+        let facts = Facts::<oer_portable_values_address_space::Section>::new(
+            &records,
+            &mut Work::new(u64::MAX),
+        )
+        .expect("small facts");
         let mut reads = FlowEngine::<Reads>::new(facts.expressions());
         reads
             .analyze(
@@ -406,7 +424,9 @@ fn a_function_work_limit_leaves_budget_for_the_next_function() {
             .expect("next function still analyzed");
         let result = reads
             .reads(
-                oer_portable_address_space::Address::<oer_portable_address_space::Image>::new(0),
+                oer_portable_values_address_space::Address::<
+                    oer_portable_values_address_space::Image,
+                >::new(0),
                 &number(0x20000),
                 Width::Word,
                 MemoryKind::Load,
@@ -474,9 +494,11 @@ fn distinct_loads_at_a_join_preserve_the_same_word() {
                 relocation: None,
             });
         }
-        let facts =
-            Facts::<oer_portable_address_space::Section>::new(&records, &mut Work::new(u64::MAX))
-                .expect("facts");
+        let facts = Facts::<oer_portable_values_address_space::Section>::new(
+            &records,
+            &mut Work::new(u64::MAX),
+        )
+        .expect("facts");
         let mut reads = ReadUsesEvaluator::new(&facts);
         reads
             .analyze(
@@ -490,7 +512,7 @@ fn distinct_loads_at_a_join_preserve_the_same_word() {
         for site in [4, 12] {
             let result = reads
                 .reads(
-                    oer_portable_address_space::Address::new(site),
+                    oer_portable_values_address_space::Address::new(site),
                     &number(0x20000),
                     Width::Word,
                     MemoryKind::Load,
@@ -509,7 +531,7 @@ fn distinct_loads_at_a_join_preserve_the_same_word() {
         assert_eq!(
             provenance
                 .stored(
-                    oer_portable_address_space::Address::new(16),
+                    oer_portable_values_address_space::Address::new(16),
                     &number(0x20000),
                     Width::Word,
                     None,
@@ -594,9 +616,11 @@ fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() 
             relocation: None,
         });
     }
-    let facts =
-        Facts::<oer_portable_address_space::Section>::new(&records, &mut Work::new(u64::MAX))
-            .expect("facts");
+    let facts = Facts::<oer_portable_values_address_space::Section>::new(
+        &records,
+        &mut Work::new(u64::MAX),
+    )
+    .expect("facts");
     let mut reads = ReadUsesEvaluator::new(&facts);
     reads
         .analyze(
@@ -611,7 +635,7 @@ fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() 
         assert_eq!(
             reads
                 .reads(
-                    oer_portable_address_space::Address::new(site),
+                    oer_portable_values_address_space::Address::new(site),
                     &number(0x20000),
                     Width::Word,
                     MemoryKind::Load,
@@ -629,7 +653,7 @@ fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() 
     assert!(!provenance.work_limited());
     let stored = provenance
         .stored(
-            oer_portable_address_space::Address::new(24),
+            oer_portable_values_address_space::Address::new(24),
             &number(0x20000),
             Width::Word,
             None,
@@ -694,9 +718,11 @@ fn a_write_replaces_the_bits_of_its_width_that_it_does_not_copy() {
 fn audit_stack_collection_preserves_live_maps_and_shared_roots() {
     {
         let records = graph(2);
-        let facts =
-            Facts::<oer_portable_address_space::Section>::new(&records, &mut Work::new(u64::MAX))
-                .unwrap();
+        let facts = Facts::<oer_portable_values_address_space::Section>::new(
+            &records,
+            &mut Work::new(u64::MAX),
+        )
+        .unwrap();
         let mut reads = FlowEngine::<Reads>::new(facts.expressions());
         reads
             .prepare(&Decoder, &mut |_, _, _| Ok(false), &mut Work::new(u64::MAX))
@@ -871,9 +897,11 @@ fn a_store_through_sp_off_the_stack_is_a_spill_limit_not_a_store() {
         value: None,
         relocation: None,
     });
-    let facts =
-        Facts::<oer_portable_address_space::Section>::new(&records, &mut Work::new(u64::MAX))
-            .expect("facts");
+    let facts = Facts::<oer_portable_values_address_space::Section>::new(
+        &records,
+        &mut Work::new(u64::MAX),
+    )
+    .expect("facts");
     let mut reads = ReadUsesEvaluator::new(&facts);
     reads
         .analyze(
@@ -886,7 +914,7 @@ fn a_store_through_sp_off_the_stack_is_a_spill_limit_not_a_store() {
         .expect("read domain");
     let result = reads
         .reads(
-            oer_portable_address_space::Address::new(4),
+            oer_portable_values_address_space::Address::new(4),
             &number(0x20000),
             Width::Word,
             MemoryKind::Load,

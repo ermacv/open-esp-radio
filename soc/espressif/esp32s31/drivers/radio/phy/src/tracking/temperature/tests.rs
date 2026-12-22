@@ -87,6 +87,6 @@ fn acquisition_provenance_fails_closed_for_unrepresentable_duration_or_reversed_
 }
 
 /// The instant `micros` on the PHY's clock.
-const fn at(micros: u64) -> oer_portable_time::Instant {
-    oer_portable_time::Instant::from_micros(micros)
+const fn at(micros: u64) -> oer_portable_values_time::Instant {
+    oer_portable_values_time::Instant::from_micros(micros)
 }

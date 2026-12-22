@@ -8,11 +8,11 @@ use core::{
 };
 use std::{boxed::Box, sync::Arc, task::Wake, vec::Vec};
 
-use oer_portable_clock::Clock as _;
-use oer_portable_hand_over::RequestSlot;
-use oer_portable_time::Duration;
-use oer_portable_time_virtual::VirtualClock;
+use oer_portable_memory_hand_over::RequestSlot;
+use oer_portable_ports_clock::Clock as _;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_family_platform_interrupt_table::signal::host;
+use oer_tools_test_time_virtual::VirtualClock;
 
 use oer_soc_espressif_family_platform_runtime::panic::FaultReason;
 
@@ -205,7 +205,7 @@ fn every_end_of_supervision_keeps_its_own_reason_and_words() {
         (FaultReason::LivenessBroken, [2, 5, 4, 0])
     );
     assert_eq!(
-        LivenessError::Time(oer_portable_clock::TimeOverflow).diagnostic(),
+        LivenessError::Time(oer_portable_ports_clock::TimeOverflow).diagnostic(),
         (FaultReason::LivenessBroken, [3, 0, 0, 0])
     );
     assert_eq!(
@@ -286,7 +286,7 @@ fn drive(
     >,
     step: Duration,
     steps: u32,
-) -> Option<(LivenessError, oer_portable_time::Instant)> {
+) -> Option<(LivenessError, oer_portable_values_time::Instant)> {
     let waker = waker();
     let mut cx = Context::from_waker(&waker);
     for _ in 0..steps {
@@ -483,7 +483,7 @@ fn a_table_serves_one_supervisor_and_issues_its_seats_once() {
 
 #[test]
 fn a_supervised_overdue_request_records_its_channel_and_deadline() {
-    let deadline = oer_portable_time::Instant::from_micros(0x1_0000_0002);
+    let deadline = oer_portable_values_time::Instant::from_micros(0x1_0000_0002);
     assert_eq!(
         LivenessError::RequestOverdue(super::RequestOverdue {
             channel: 1,

@@ -5,9 +5,9 @@ installation's parts, issued once, and the radio clock.
 
 | Value | Meaning |
 | --- | --- |
-| `Mint`, `branded`, `PoolSet`, `PoolBuilder`, `Pools` | The one issuance of an installation's parts: `branded` runs an installation with a fresh brand, one `Mint` of its layout, which issues the whole set once, and the brand's one `Grant` (`oer-portable-hand-over`), which its circulation of memory consumes |
+| `Mint`, `branded`, `PoolSet`, `PoolBuilder`, `Pools` | The one issuance of an installation's parts: `branded` runs an installation with a fresh brand, one `Mint` of its layout, which issues the whole set once, and the brand's one `Grant` (`oer-portable-memory-hand-over`), which its circulation of memory consumes |
 | `PoolPath`, `Root<Id>`, `Child<Parent, INDEX>`, `PathIdentity`, `LocalId` | Sealed component paths of a layout and the identity at their root. A type alone grants nothing |
-| `ClockInfo<D>`, `RadioStamp<D>`, `ClockSample<D>`, `ClockError` | `ClockInfo<D>` states a port's resolution and its relation to monotonic time (`monotonic`, `None` when none exists); `RadioStamp<D>` and `ClockSample<D>` are the radio-to-monotonic `Stamp` and `RelationSample` of `oer-portable-time`, which holds the relation of two clock domains and its one projection both ways ([time](../../../docs/time.md)); `ClockError` says why a reading could not be taken |
+| `ClockInfo<D>`, `RadioStamp<D>`, `ClockSample<D>`, `ClockError` | `ClockInfo<D>` states a port's resolution and its relation to monotonic time (`monotonic`, `None` when none exists); `RadioStamp<D>` and `ClockSample<D>` are the radio-to-monotonic `Stamp` and `RelationSample` of `oer-portable-values-time`, which holds the relation of two clock domains and its one projection both ways ([time](../../../docs/time.md)); `ClockError` says why a reading could not be taken |
 
 ## Component authority and cost
 

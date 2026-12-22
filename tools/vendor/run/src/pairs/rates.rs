@@ -5,7 +5,7 @@
 use core::convert::Infallible;
 use core::task::{Context, Poll};
 
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee80211_contracts_port::owner::Station as Role;
 use oer_protocols_ieee80211_contracts_port::{
     AmpduCapabilities, AmpduLengthTable, Band, Channel, FormatWidths, HardwareService,

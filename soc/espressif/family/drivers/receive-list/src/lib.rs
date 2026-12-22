@@ -40,9 +40,9 @@ extern crate std;
 
 use core::marker::PhantomData;
 
-use oer_portable_receive_keeper::{FitRefused, Unit};
+use oer_soc_espressif_family_drivers_receive_keeper::{FitRefused, Unit};
 
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 
 #[cfg(test)]
 mod model;
@@ -868,7 +868,9 @@ impl<'v, 'w, const N: usize, P: Port<N>> ChainUnit<'v, 'w, N, P> {
     }
 }
 
-impl<'w, const N: usize, P: Port<N>> oer_portable_receive_keeper::Walk for Walk<'w, N, P> {
+impl<'w, const N: usize, P: Port<N>> oer_soc_espressif_family_drivers_receive_keeper::Walk
+    for Walk<'w, N, P>
+{
     type Buffer = P::Buffer;
     type Blocked = RebindBlocked;
     type Single<'u>
@@ -888,7 +890,7 @@ impl<'w, const N: usize, P: Port<N>> oer_portable_receive_keeper::Walk for Walk<
     }
 }
 
-impl<'v, 'w, const N: usize, P: Port<N>> oer_portable_receive_keeper::Single
+impl<'v, 'w, const N: usize, P: Port<N>> oer_soc_espressif_family_drivers_receive_keeper::Single
     for SingleUnit<'v, 'w, N, P>
 {
     type Buffer = P::Buffer;
@@ -904,7 +906,9 @@ impl<'v, 'w, const N: usize, P: Port<N>> oer_portable_receive_keeper::Single
     }
 }
 
-impl<const N: usize, P: Port<N>> oer_portable_receive_keeper::Exchange for Exchange<'_, '_, N, P> {
+impl<const N: usize, P: Port<N>> oer_soc_espressif_family_drivers_receive_keeper::Exchange
+    for Exchange<'_, '_, N, P>
+{
     type Buffer = P::Buffer;
 
     fn rebind(self, spare: P::Buffer) -> P::Buffer {
@@ -912,7 +916,7 @@ impl<const N: usize, P: Port<N>> oer_portable_receive_keeper::Exchange for Excha
     }
 }
 
-impl<'v, 'w, const N: usize, P: Port<N>> oer_portable_receive_keeper::Chain
+impl<'v, 'w, const N: usize, P: Port<N>> oer_soc_espressif_family_drivers_receive_keeper::Chain
     for ChainUnit<'v, 'w, N, P>
 {
     type Blocked = RebindBlocked;
@@ -935,8 +939,8 @@ impl<'v, 'w, const N: usize, P: Port<N>> oer_portable_receive_keeper::Chain
     }
 }
 
-impl<const N: usize, P: Port<N>, const L: usize> oer_portable_receive_keeper::Fit<L>
-    for ChainFit<'_, '_, N, P, L>
+impl<const N: usize, P: Port<N>, const L: usize>
+    oer_soc_espressif_family_drivers_receive_keeper::Fit<L> for ChainFit<'_, '_, N, P, L>
 {
     fn join(self, place: &mut [u8; L]) -> usize {
         ChainFit::join(self, place)

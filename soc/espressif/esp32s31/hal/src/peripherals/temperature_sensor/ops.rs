@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
 use oer_soc_espressif_esp32s31_pac::{lp_peri_clkrst::LpPericlkrst, tsens::LpTsens};
 
 /// Enable the LP temperature-sensor register bank.

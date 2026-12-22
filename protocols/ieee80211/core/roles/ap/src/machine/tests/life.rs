@@ -220,9 +220,9 @@ fn message3_takes_the_first_window_even_acknowledged_and_a_later_answer_to_it_co
         assert!(key.check_mic(&client.ptk(), &mut SoftwareAes128).is_ok());
         assert_eq!(key.key_receive_sequence(), &[number, 0, 0, 0, 0, 0, 0, 0]);
         let mut wrapped = key.key_data().to_vec();
-        let plain = oer_portable_crypto::rfc3394::unwrap(
+        let plain = oer_portable_crypto_engine::rfc3394::unwrap(
             &mut SoftwareAes128,
-            &oer_portable_crypto::Aes128Key::copy_from(client.ptk().kek().as_bytes()),
+            &oer_portable_crypto_engine::Aes128Key::copy_from(client.ptk().kek().as_bytes()),
             &mut wrapped,
         )
         .unwrap();

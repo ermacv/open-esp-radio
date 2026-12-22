@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use oer_portable_mmio::{Block, HostTooSmall, Registers, sharing::Owned};
+use oer_portable_machine_mmio::{Block, HostTooSmall, Registers, sharing::Owned};
 
 use super::*;
 

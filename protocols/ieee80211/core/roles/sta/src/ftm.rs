@@ -14,7 +14,7 @@ use oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 
 use heapless::Vec;
-use oer_portable_time::{Duration, Instant};
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_ieee80211_wire::ftm::{
     FTM_INITIAL_REQUEST_BODY_LEN, FTM_TIMESTAMP_MASK, FtmAsap, FtmAsapCapability, FtmBurstDuration,
     FtmFormatAndBandwidth, FtmMeasurement, FtmRequestParameters, FtmResponseParameters,

@@ -1,0 +1,38 @@
+[package]
+name = "oer-build-registers-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The register model of a chip: block types, the chip root, layouts, the ownership policy and the thin PAC renderer"
+
+[dependencies]
+# The chip's facts the model names by symbol (`harts`, `lines`, `control-bits`).
+oer-build-chip-facts = { path = "../../chip/facts" }
+oer-build-chip-profile = { path = "../../chip/profile" }
+oer-build-chip-render = { path = "../../chip/render" }
+oer-build-registers-contracts = { path = "../contracts" }
+# The shape bound to no chip: byte registers, their render, a device's type.
+oer-build-registers-shape = { path = "../shape" }
+oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
+serde = { workspace = true, features = ["derive"] }
+toml_edit = { workspace = true, features = ["serde"] }
+thiserror = { workspace = true }
+oer-tools-os-durable = { path = "../../../tools/os/durable" }
+syn = { workspace = true, features = ["full"] }
+
+[features]
+# The synthetic chip of the renderer's tests (`synthetic`): its readers are
+# this crate's tests, the build script of
+# `oer-build-registers-model-rendered` and the tests of
+# `oer-build-registers-generate` and `oer-lab-board`.
+test-support = ["oer-tools-os-durable/test-support"]
+
+[dev-dependencies]
+oer-tools-os-durable = { path = "../../../tools/os/durable", features = ["test-support"] }
+
+[lints]
+workspace = true

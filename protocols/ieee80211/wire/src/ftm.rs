@@ -123,8 +123,8 @@ impl MinDeltaFtm {
     }
 
     /// The span of the domain `D`: at most 25.5 ms.
-    pub const fn span<D>(self) -> oer_portable_time::DomainDuration<D> {
-        oer_portable_time::DomainDuration::from_micros((self.0 as u64).wrapping_mul(100))
+    pub const fn span<D>(self) -> oer_portable_values_time::DomainDuration<D> {
+        oer_portable_values_time::DomainDuration::from_micros((self.0 as u64).wrapping_mul(100))
     }
 }
 
@@ -148,8 +148,8 @@ impl BurstPeriod {
     }
 
     /// The span of the domain `D`: at most about 109 minutes.
-    pub const fn span<D>(self) -> oer_portable_time::DomainDuration<D> {
-        oer_portable_time::DomainDuration::from_micros((self.0 as u64).wrapping_mul(100_000))
+    pub const fn span<D>(self) -> oer_portable_values_time::DomainDuration<D> {
+        oer_portable_values_time::DomainDuration::from_micros((self.0 as u64).wrapping_mul(100_000))
     }
 }
 
@@ -171,20 +171,22 @@ impl RetryAfter {
     }
 
     /// The span of the domain `D`.
-    pub const fn span<D>(self) -> oer_portable_time::DomainDuration<D> {
-        oer_portable_time::DomainDuration::from_micros((self.0 as u64).wrapping_mul(1_000_000))
+    pub const fn span<D>(self) -> oer_portable_values_time::DomainDuration<D> {
+        oer_portable_values_time::DomainDuration::from_micros(
+            (self.0 as u64).wrapping_mul(1_000_000),
+        )
     }
 }
 
 /// Parameters carried by an initial FTM Request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FtmRequestParameters {
-    number_of_bursts_exponent: oer_portable_bounded::bits::U8<4>,
+    number_of_bursts_exponent: oer_portable_values_bounded::bits::U8<4>,
     burst_duration: FtmBurstDuration,
     min_delta_ftm: MinDeltaFtm,
     partial_tsf_timer: Option<u16>,
     asap: FtmAsap,
-    ftms_per_burst: oer_portable_bounded::bits::U8<5>,
+    ftms_per_burst: oer_portable_values_bounded::bits::U8<5>,
     format_and_bandwidth: FtmFormatAndBandwidth,
     burst_period: BurstPeriod,
 }
@@ -205,11 +207,11 @@ impl FtmRequestParameters {
         burst_period: BurstPeriod,
     ) -> Result<Self, FtmParameterError> {
         let number_of_bursts_exponent =
-            match oer_portable_bounded::bits::U8::new(number_of_bursts_exponent) {
+            match oer_portable_values_bounded::bits::U8::new(number_of_bursts_exponent) {
                 Ok(value) => value,
                 Err(_) => return Err(FtmParameterError::ValueOutOfRange),
             };
-        let ftms_per_burst = match oer_portable_bounded::bits::U8::new(ftms_per_burst) {
+        let ftms_per_burst = match oer_portable_values_bounded::bits::U8::new(ftms_per_burst) {
             Ok(value) => value,
             Err(_) => return Err(FtmParameterError::ValueOutOfRange),
         };
@@ -426,9 +428,9 @@ impl FtmResponseParameters {
     }
 
     pub fn encode_element(self) -> Result<[u8; FTM_PARAMETERS_ELEMENT_LEN], FtmParameterError> {
-        let bursts = oer_portable_bounded::bits::U8::new(self.number_of_bursts_exponent)
+        let bursts = oer_portable_values_bounded::bits::U8::new(self.number_of_bursts_exponent)
             .map_err(|_| FtmParameterError::ValueOutOfRange)?;
-        let ftms = oer_portable_bounded::bits::U8::new(self.ftms_per_burst)
+        let ftms = oer_portable_values_bounded::bits::U8::new(self.ftms_per_burst)
             .map_err(|_| FtmParameterError::ValueOutOfRange)?;
         let (status, retry) = match self.status {
             FtmResponseStatus::Success => (1, 0),
@@ -550,13 +552,13 @@ pub const fn encode_request_trigger(trigger: FtmTrigger) -> [u8; FTM_REQUEST_PRE
 
 /// One 48-bit timestamp in the picosecond wire domain.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct FtmTimestampPs(oer_portable_bounded::bits::U64<48>);
+pub struct FtmTimestampPs(oer_portable_values_bounded::bits::U64<48>);
 
 impl FtmTimestampPs {
-    pub const ZERO: Self = Self(oer_portable_bounded::bits::U64::ZERO);
+    pub const ZERO: Self = Self(oer_portable_values_bounded::bits::U64::ZERO);
 
     pub const fn new(value: u64) -> Result<Self, FtmWireError> {
-        match oer_portable_bounded::bits::U64::new(value) {
+        match oer_portable_values_bounded::bits::U64::new(value) {
             Ok(value) => Ok(Self(value)),
             Err(_) => Err(FtmWireError::TimestampOutOfRange),
         }
@@ -729,7 +731,7 @@ pub fn encode_measurement(
         g0,
         g1,
     ];
-    oer_portable_wire::Writer::new(elements)
+    oer_portable_values_wire::Writer::new(elements)
         .write(information_elements)
         .map_err(|_| FtmWireError::OutputTooShort)?;
     FTM_MEASUREMENT_PREFIX_LEN
@@ -743,7 +745,7 @@ fn validate_prefix<const N: usize>(
     body: &[u8],
     action: PublicAction,
 ) -> Result<(&[u8; N], &[u8]), FtmWireError> {
-    let mut reader = oer_portable_wire::Reader::new(body);
+    let mut reader = oer_portable_values_wire::Reader::new(body);
     let prefix = reader
         .array::<N>()
         .map_err(|_| FtmWireError::BodyTooShort)?;
@@ -765,14 +767,14 @@ fn find_parameters<T>(
 ) -> Result<Option<T>, FtmWireError> {
     let mut found = None;
     while !bytes.is_empty() {
-        let mut reader = oer_portable_wire::Reader::new(bytes);
+        let mut reader = oer_portable_values_wire::Reader::new(bytes);
         let &[id, length] = reader
             .array::<2>()
             .map_err(|_| FtmWireError::MalformedInformationElement)?;
         let total = 2_usize
             .checked_add(usize::from(length))
             .ok_or(FtmWireError::MalformedInformationElement)?;
-        let mut whole = oer_portable_wire::Reader::new(bytes);
+        let mut whole = oer_portable_values_wire::Reader::new(bytes);
         let element = whole
             .take(total)
             .map_err(|_| FtmWireError::MalformedInformationElement)?;
@@ -788,7 +790,7 @@ fn find_parameters<T>(
     Ok(found)
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.167 (FTM Parameters element).
     pub struct FtmParameterFields[9] (little) {
         pub status, with_status: u8 = 0..2;
@@ -807,7 +809,7 @@ oer_portable_wire::bitfield! {
         pub burst_period, with_burst_period: {u16} = 56..72;
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// A Time of Departure or Time of Arrival field: 48 bits, in
     /// picoseconds.
     /// SOURCE: IEEE Std 802.11-2020, 9.6.7.33 (Fine Timing Measurement
@@ -834,7 +836,7 @@ const fn parameters_element(fields: FtmParameterFields) -> [u8; FTM_PARAMETERS_E
         f8,
     ]
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.6.7.33 (Fine Timing Measurement frame).
     pub struct FtmTimestampErrorFields[2] (little) {
         pub exponent, with_exponent: u8 = 0..5;

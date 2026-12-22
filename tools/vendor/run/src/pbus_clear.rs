@@ -4,9 +4,9 @@
 //! scripts them: both basebands, PBUS idle at its first read and 5 µs
 //! after each command.
 
-use oer_portable_address_space::{Address, Image as Space};
-use oer_portable_mmio::HostTooSmall;
-use oer_portable_time::Duration;
+use oer_portable_machine_mmio::HostTooSmall;
+use oer_portable_values_address_space::{Address, Image as Space};
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     fault::PhyFault,
     pbus_clear,

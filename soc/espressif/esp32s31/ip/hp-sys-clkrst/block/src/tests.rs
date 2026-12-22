@@ -9,7 +9,7 @@ fn words(fill: u32) -> Vec<u32> {
     vec![fill; instances::hp_sys_clkrst::SIZE / 4]
 }
 
-fn device(words: &mut [u32]) -> BootClocks<oer_portable_mmio::Host<'_>> {
+fn device(words: &mut [u32]) -> BootClocks<oer_portable_machine_mmio::Host<'_>> {
     BootClocks::new(HpSysClkrstBootClock::host(words).expect("host memory holds it"))
 }
 

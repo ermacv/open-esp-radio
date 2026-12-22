@@ -10,7 +10,7 @@
 //! `TABLE_MEMORY_INDEX_SOURCE.BASE_INDEX` once, then performs four MMIO
 //! accesses per entry. It has no wait, delay or hardware-dependent exit.
 
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 pub use oer_soc_espressif_esp32s31_hal::types::PhyGainMemoryEntry;
 
 /// The TX CFR table's length: `phy_bb_init` calls

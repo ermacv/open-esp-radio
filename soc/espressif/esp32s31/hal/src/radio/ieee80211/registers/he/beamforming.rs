@@ -1,6 +1,6 @@
 //! Typed HE beamforming report-rate configuration.
 
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters};
 

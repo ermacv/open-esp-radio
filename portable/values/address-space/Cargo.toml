@@ -1,0 +1,16 @@
+[package]
+name = "oer-portable-values-address-space"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Positions in a 32-bit memory address space (not a MAC or IP address): Address<S> of the image's or a section's space, Offset, Displacement, and the refusal of a wider field"
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

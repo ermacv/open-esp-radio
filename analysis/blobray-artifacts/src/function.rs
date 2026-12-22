@@ -2,7 +2,7 @@
 use oer_analysis_blobray_domain::*;
 use oer_analysis_elf::{Place, RawSymbol, SectionIndex, SectionKind, SymbolIndex, Target};
 use oer_analysis_riscv_model::*;
-use oer_portable_address_space::Address;
+use oer_portable_values_address_space::Address;
 
 pub struct FunctionView<'a> {
     /// The function's first byte, in its file's space.

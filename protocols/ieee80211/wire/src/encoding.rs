@@ -22,16 +22,16 @@ impl<'a, const N: usize> FrameParts<'a, N> {
     pub(crate) fn fit<const M: usize>(
         self,
         output: &mut [u8; M],
-    ) -> oer_portable_bounded::Length<M> {
-        let mut length = oer_portable_bounded::Length::ZERO;
+    ) -> oer_portable_values_bounded::Length<M> {
+        let mut length = oer_portable_values_bounded::Length::ZERO;
         for part in self.0 {
             let end = length.get().saturating_add(part.len());
             // Always both: the parts end within `M`.
             if let (Some(to), Ok(end)) = (
                 output.get_mut(length.get()..end),
-                oer_portable_bounded::Length::new(end),
+                oer_portable_values_bounded::Length::new(end),
             ) {
-                oer_portable_bounded::copy(to, part);
+                oer_portable_values_bounded::copy(to, part);
                 length = end;
             }
         }
@@ -71,7 +71,7 @@ impl Fragment<'_> {
 
 /// `N` as the octet an element's Length carries, proven to fit at build.
 pub(crate) const fn octet<const N: usize>() -> u8 {
-    oer_portable_bounded::Length::<N>::constant::<N>().to_u8()
+    oer_portable_values_bounded::Length::<N>::constant::<N>().to_u8()
 }
 
 struct FragmentPlan<I>(I);
@@ -86,7 +86,7 @@ impl<'a, I: Clone + Iterator<Item = Fragment<'a>>> FragmentPlan<I> {
     fn write(self, output: &mut [u8]) -> Result<usize, usize> {
         let required = self.length()?;
         let frame = output.get_mut(..required).ok_or(required)?;
-        let mut writer = oer_portable_wire::Writer::new(frame);
+        let mut writer = oer_portable_values_wire::Writer::new(frame);
         for part in self.0 {
             writer.write(part.bytes()).map_err(|_| required)?;
         }

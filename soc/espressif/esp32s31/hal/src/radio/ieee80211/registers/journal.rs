@@ -2,7 +2,7 @@
 //! every part over its instance's memory, as the parts stand over the
 //! device's words. The memories are the radio's ([`RadioMemories`]).
 
-use oer_portable_mmio::{HostTooSmall, hook::Hooked};
+use oer_portable_machine_mmio::{HostTooSmall, hook::Hooked};
 use oer_tools_test_journal::{Answers, JournalLog};
 
 use crate::radio::ieee80211::dma::receive::{Walker as _, WalkerEdge, WalkerEnabled};
@@ -27,7 +27,7 @@ fn registers<'l, A: Answers, M: Copy>(
     Ok(WifiRadioRegisters {
         mac: MacBlocks::hooked(log, memories)?,
         interface: oer_soc_espressif_esp32s31_pac::wifi_mac::WifiMacInterfaceAddress::new(
-            oer_portable_mmio::Block::hooked(log, memories.wifi_mac)?,
+            oer_portable_machine_mmio::Block::hooked(log, memories.wifi_mac)?,
         ),
         local_time: MacLocalTime::hooked(log, memories.modem_pwr)?,
     })
@@ -70,20 +70,20 @@ pub fn with_mac_parts<'l, A: Answers, M: Copy, R>(
     );
     let walker = super::WifiRxDmaRegisters {
         dma: oer_soc_espressif_esp32s31_pac::wifi_mac::WifiMacRxDma::new(
-            oer_portable_mmio::Block::hooked(log, memories.wifi_mac)?,
+            oer_portable_machine_mmio::Block::hooked(log, memories.wifi_mac)?,
         ),
     };
     let bank = crate::system::owner::MacInterruptEnable {
         inner: super::MacInterruptEnableRegisters::new(
             oer_soc_espressif_esp32s31_pac::wifi_mac::WifiMacInterruptEnable::new(
-                oer_portable_mmio::Block::hooked(log, memories.wifi_mac)?,
+                oer_portable_machine_mmio::Block::hooked(log, memories.wifi_mac)?,
             ),
         ),
     };
     let power = crate::system::owner::MacPowerInterruptRegisters {
         inner: super::MacPowerInterruptRegisters::new(
             oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterrupt::new(
-                oer_portable_mmio::Block::hooked(log, memories.modem_pwr)?,
+                oer_portable_machine_mmio::Block::hooked(log, memories.modem_pwr)?,
             ),
         ),
     };
@@ -128,7 +128,7 @@ impl WalkerEdge {
 /// each by its byte offset in the block: what a tool outside the HAL writes an
 /// expectation with.
 pub mod words {
-    use oer_portable_address_space::Offset;
+    use oer_portable_values_address_space::Offset;
     use oer_soc_espressif_esp32s31_pac::wifi_mac;
     use oer_tools_test_journal::{Region, offset};
 

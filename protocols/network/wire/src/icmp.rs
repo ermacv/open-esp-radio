@@ -3,16 +3,16 @@
 //! SOURCE: RFC 792; RFC 1191, 4 (the next hop's MTU). A parse does not check
 //! the checksum.
 
-use oer_portable_wire::Reader;
+use oer_portable_values_wire::Reader;
 
 use crate::checksum::Checksum;
 use crate::ip::Ipv4Quote;
-use oer_portable_wire::octet_code;
+use oer_portable_values_wire::octet_code;
 
 /// RFC 792: Type, Code, Checksum, Identifier and Sequence Number.
 pub const ECHO_HEADER_LEN: usize = 8;
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The Type of an ICMP message this codec names.
     /// SOURCE: RFC 792 (each message's Type).
     pub enum MessageType: u8 {
@@ -43,7 +43,7 @@ octet_code! { "oer_protocols_network_wire::icmp";
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The header of an echo or echo reply.
     /// SOURCE: RFC 792 (Echo or Echo Reply Message).
     struct EchoHeader[8] (big) {
@@ -55,7 +55,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The header of a message about a packet.
     /// SOURCE: RFC 792 (Destination Unreachable Message); RFC 1191, 4 (Router
     /// specification), for the next hop's MTU, which others leave 0.

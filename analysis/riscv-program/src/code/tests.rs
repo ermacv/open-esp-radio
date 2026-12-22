@@ -5,7 +5,7 @@ use object::write::{
 };
 use object::{Architecture, BinaryFormat, Endianness, SymbolFlags, SymbolScope};
 use oer_analysis_elf::Object;
-use oer_portable_address_space::Offset;
+use oer_portable_values_address_space::Offset;
 
 /// A relocatable RV32 object whose `.text` holds `f` and its alias `g` at
 /// offset 0 (eight bytes: `lui a5, 0; lw a4, 0(a5)`, both relocated against

@@ -53,7 +53,7 @@ mod tests;
 
 use core::mem::MaybeUninit;
 
-use oer_portable_bounded::{Index, Length};
+use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_port::{
     ByCategory, CHAIN_FRAMES, ChainLength, Contention, Delivery, HardwareIs, Ieee80211Capabilities,
     InterfaceRole, Joins, NoBuffer, Ppdu, Publish, Published, QueueNow, RemainingLifetime, Sent,

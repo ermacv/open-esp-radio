@@ -1,7 +1,7 @@
 //! Stateless validation and decryption of protected management MPDUs.
 
 use crate::ccmp_mpdu::{CcmpAssociation, CcmpMpduError};
-use oer_portable_crypto::block::Aes128Engine;
+use oer_portable_crypto_engine::block::Aes128Engine;
 use oer_protocols_ieee802_wire::Eui48Kind;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::{

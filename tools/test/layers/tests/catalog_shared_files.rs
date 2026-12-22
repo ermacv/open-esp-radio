@@ -1,12 +1,12 @@
 //! Every tracked ESP-IDF catalog entry (a `firmware.toml` in
-//! `tools/lab/peers/<project>/` or `tools/vendor/references/<chip>/<project>/`)
+//! `lab/peers/<project>/` or `tools/vendor/references/<chip>/<project>/`)
 //! names in its manifest's `shared` each file outside its directory that its
 //! CMake files or sdkconfig defaults read, so the file takes part in its
-//! build recipe (`tools/image/build`, `esp_idf::catalog`).
+//! build recipe (`build/image/build`, `esp_idf::catalog`).
 //!
 //! The set of the catalog's projects and the files they read is the
 //! subject: the catalog is the build's own reader
-//! (`oer_tools_image_build::esp_idf::catalog::entries`), so every tracked
+//! (`oer_build_image_build::esp_idf::catalog::entries`), so every tracked
 //! manifest is one the build accepts, each image named once. The test
 //! walks the checkout through `Host`; the synthetic cases walk a `Memory`
 //! tree the same way.
@@ -17,7 +17,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use oer_tools_image_build::esp_idf::catalog;
+use oer_build_image_build::esp_idf::catalog;
 use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
 
 /// `path` with its `.` and `..` resolved by its names alone.
@@ -170,7 +170,7 @@ fn files_below(fs: &dyn FileSystem, directory: &Path, files: &mut BTreeMap<PathB
 /// the chips' facts below `root` of the tree `fs` holds.
 fn readable(fs: &dyn FileSystem, root: &Path) -> BTreeMap<PathBuf, String> {
     let mut files = BTreeMap::new();
-    for tree in ["tools/lab/peers", "tools/vendor/references", "soc"] {
+    for tree in ["lab/peers", "tools/vendor/references", "soc"] {
         files_below(fs, &root.join(tree), &mut files);
     }
     files
@@ -224,7 +224,7 @@ fn checked(
 #[test]
 fn the_outside_check_follows_sources_and_sdkconfig_references() {
     let root = Path::new("/r");
-    let project = Path::new("/r/tools/lab/peers/peer");
+    let project = Path::new("/r/lab/peers/peer");
     let table = "/r/soc/espressif/chip-a/vendor/esp-idf/partitions/applications.csv";
     let reference = "../../../../soc/espressif/chip-a/vendor/esp-idf/partitions/applications.csv";
     let check = |shared: &[&str], cmake: &str, main: &str, extra: &[(&str, &str)]| {
@@ -260,7 +260,7 @@ fn the_outside_check_follows_sources_and_sdkconfig_references() {
     );
     assert!(check(&[reference], "", "", &[]).is_empty());
     // A source outside the project, named or not.
-    let source = [("/r/tools/lab/peers/other/main/x.c", "x")];
+    let source = [("/r/lab/peers/other/main/x.c", "x")];
     let main = "idf_component_register(SRCS \"../../other/main/x.c\")\n";
     assert_eq!(check(&[reference], "", main, &source).len(), 1);
     let both = [reference, "../other/main/x.c"];
@@ -269,10 +269,7 @@ fn the_outside_check_follows_sources_and_sdkconfig_references() {
     let defaults = format!("CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"{reference}\"\n");
     let other = [
         source.first().copied().expect("a source"),
-        (
-            "/r/tools/lab/peers/other/sdkconfig.defaults",
-            defaults.as_str(),
-        ),
+        ("/r/lab/peers/other/sdkconfig.defaults", defaults.as_str()),
     ];
     let cmake =
         "set(SDKCONFIG_DEFAULTS \"${CMAKE_CURRENT_LIST_DIR}/../other/sdkconfig.defaults\")\n";
@@ -308,26 +305,17 @@ fn a_manifest_the_build_refuses_fails_the_catalog() {
     let root = Path::new("/r");
     let fs = Memory::new();
     let valid = "image = \"peer\"\nchip = \"esp32s31\"\npins = \"esp32s31\"\n";
-    fs.put(
-        &root.join("tools/lab/peers/a/firmware.toml"),
-        valid.as_bytes(),
-    )
-    .expect("a manifest");
+    fs.put(&root.join("lab/peers/a/firmware.toml"), valid.as_bytes())
+        .expect("a manifest");
     assert!(catalog::entries(&fs, root).is_ok());
     // A key the build does not know (a typo of `hold`).
     let unknown = format!("{valid}holds = \"x\"\n");
-    fs.put(
-        &root.join("tools/lab/peers/a/firmware.toml"),
-        unknown.as_bytes(),
-    )
-    .expect("a manifest");
+    fs.put(&root.join("lab/peers/a/firmware.toml"), unknown.as_bytes())
+        .expect("a manifest");
     assert!(catalog::entries(&fs, root).is_err());
     // An image named twice.
-    fs.put(
-        &root.join("tools/lab/peers/a/firmware.toml"),
-        valid.as_bytes(),
-    )
-    .expect("a manifest");
+    fs.put(&root.join("lab/peers/a/firmware.toml"), valid.as_bytes())
+        .expect("a manifest");
     fs.put(
         &root.join("tools/vendor/references/esp32s31/b/firmware.toml"),
         valid.as_bytes(),

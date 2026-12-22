@@ -1,0 +1,25 @@
+[package]
+name = "oer-hil-host-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "`cargo hil`: list the HIL scenarios of the workspace and run one; it knows no scenario"
+
+[dependencies]
+oer-tools-os-process = { path = "../../../tools/os/process" }
+oer-tools-repository-checkout = { path = "../../../tools/repository/checkout" }
+clap = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+rustix = { workspace = true, features = ["event", "pipe", "process"] }
+
+[[test]]
+name = "ending"
+harness = false
+
+[lints]
+workspace = true

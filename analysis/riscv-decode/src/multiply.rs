@@ -7,7 +7,7 @@ use crate::effects::Registers;
 use crate::value::{Computation, Value};
 use crate::{IntegerOp, Reg, register_name};
 use core::fmt;
-use oer_portable_bounded::bits::U8;
+use oer_portable_values_bounded::bits::U8;
 
 /// An M-extension instruction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

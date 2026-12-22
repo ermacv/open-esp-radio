@@ -22,7 +22,7 @@ group = ["oer-soc-espressif-esp32s31-entry?/group"]
 
 [dependencies]
 oer-soc-espressif-family-entry = { path = "../soc/espressif/family/entry" }
-oer-portable-diagnostics = { path = "../portable/diagnostics" }
+oer-portable-records-diagnostics = { path = "../portable/records/diagnostics" }
 oer-soc-espressif-esp32s31-entry = { path = "../soc/espressif/esp32s31/entry", optional = true }
 
 [lints]

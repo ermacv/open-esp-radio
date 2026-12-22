@@ -1,5 +1,5 @@
 use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit};
-use oer_portable_crypto::block::{Block, BlockEngine};
+use oer_portable_crypto_engine::block::{Block, BlockEngine};
 
 use super::*;
 use oer_protocols_hil_protocol::Message;

@@ -196,7 +196,7 @@ fn a_plan_s_protection_follows_each_stage_s_rate_and_keeps_the_rest() {
 
 #[test]
 fn estimates_add_as_durations_and_an_overflow_or_an_unknown_is_unknown() {
-    use oer_portable_time::Duration;
+    use oer_portable_values_time::Duration;
     let micros = |micros| TxEstimate::Estimated(Duration::from_micros(micros));
     assert_eq!(micros(40).add(micros(2)), micros(42));
     assert_eq!(TxEstimate::NONE.add(micros(7)), micros(7));

@@ -27,8 +27,8 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_values_bounded::bits::U32;
 /// The detector's threshold field (`I2C_BOD_THRESHOLD`, ULP_BOD's byte 5,
 /// bits 2..0), unrouted; its values are the [`Level`]s.
 pub use oer_soc_espressif_esp32s31_pac::analog_i2c::ulp_bod::i2c_bod_threshold::I2C_BOD_THRESHOLD as THRESHOLD;

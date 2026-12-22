@@ -8,8 +8,8 @@ use core::task::{Context, Poll, Waker};
 use std::sync::Mutex;
 use std::vec::Vec;
 
-use oer_portable_riscv::OnHart;
-use oer_portable_time::{Duration, Instant};
+use oer_portable_machine_riscv::OnHart;
+use oer_portable_values_time::{Duration, Instant};
 use oer_soc_espressif_family_platform_interrupt_table::TaskPart;
 
 use super::{LevelAlarm, LevelLine, LevelTimer, Resting, bind, drive};
@@ -360,7 +360,7 @@ fn a_level_wake_on_another_hart_takes_the_crossed_wake_fault() {
 #[derive(Default)]
 struct Clock(core::cell::Cell<u64>);
 
-impl oer_portable_clock::Clock for Clock {
+impl oer_portable_ports_clock::Clock for Clock {
     fn now(&self) -> Instant {
         Instant::from_micros(self.0.get())
     }
@@ -385,7 +385,7 @@ fn poll<F: core::future::Future>(future: core::pin::Pin<&mut F>) -> Poll<F::Outp
 
 #[test]
 fn two_waits_pending_at_once_each_end_at_its_time_and_the_driver_disarms_at_the_end() {
-    use oer_portable_clock::Timer as _;
+    use oer_portable_ports_clock::Timer as _;
     let timer = LevelTimer::new(Clock::default());
     let mut alarm = Alarm::default();
     let body = async {
@@ -396,7 +396,7 @@ fn two_waits_pending_at_once_each_end_at_its_time_and_the_driver_disarms_at_the_
             let a = first.as_mut().poll(cx);
             let b = second.as_mut().poll(cx);
             if a.is_ready() && b.is_ready() {
-                Poll::Ready(oer_portable_clock::Clock::now(&timer))
+                Poll::Ready(oer_portable_ports_clock::Clock::now(&timer))
             } else {
                 Poll::Pending
             }
@@ -424,7 +424,7 @@ fn two_waits_pending_at_once_each_end_at_its_time_and_the_driver_disarms_at_the_
 
 #[test]
 fn a_wait_withdrawn_leaves_no_alarm_at_its_deadline() {
-    use oer_portable_clock::Timer as _;
+    use oer_portable_ports_clock::Timer as _;
     let timer = LevelTimer::new(Clock::default());
     let mut alarm = Alarm::default();
     let step = core::cell::Cell::new(0);
@@ -542,7 +542,7 @@ fn pinned_size<F>(_: &core::pin::Pin<&mut F>) -> usize {
 
 #[test]
 fn the_driver_of_a_pinned_body_is_smaller_than_the_body() {
-    use oer_portable_clock::Timer as _;
+    use oer_portable_ports_clock::Timer as _;
     let timer = LevelTimer::new(Clock::default());
     let mut alarm = Alarm::default();
     // A body that holds a large local across its wait.

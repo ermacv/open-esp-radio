@@ -105,8 +105,8 @@ const PASS_FREQUENCIES: [crate::analog::rfpll::SynthesizerFrequency; 2] = [
 ///
 /// SOURCE: libphy `phy_rx_cal.o::phy_xtal_duty_cal`, `ets_delay_us(20)`.
 pub(crate) const CANDIDATE_SETTLE_MICROS: u64 = 20;
-const CANDIDATE_SETTLE: oer_portable_settle::SettleLimit =
-    oer_portable_settle::SettleLimit::constant::<CANDIDATE_SETTLE_MICROS>();
+const CANDIDATE_SETTLE: oer_portable_ports_settle::SettleLimit =
+    oer_portable_ports_settle::SettleLimit::constant::<CANDIDATE_SETTLE_MICROS>();
 /// The measurements one candidate takes at most: its four samples, and
 /// two more for each that lies outside its bounds.
 #[cfg(test)]
@@ -117,25 +117,27 @@ pub(crate) const CANDIDATE_MEASUREMENTS: u64 = 3 * INITIAL_SAMPLE_COUNT as u64;
 /// each candidate's write, settle and measurements, the restored duty's
 /// write, then the take-down's three force tests and two settles.
 #[cfg(test)]
-const PASS_BOUND: oer_portable_time::Duration = oer_portable_time::Duration::from_micros(
-    (crate::analog::i2c::FIELD_WRITE_WAITS + 2 * crate::analog::i2c::COMMAND_WAITS)
-        * crate::wait::poll::OBSERVATION_MICROS
-        + crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
-        + 13 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
-        + crate::rx::dc_offset::RX_DCO_BOUND.as_micros()
-        + CANDIDATE_COUNT as u64
-            * (crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS
-                + CANDIDATE_SETTLE_MICROS
-                + CANDIDATE_MEASUREMENTS * crate::rx::signal_power::SIGNAL_POWER_BOUND.as_micros())
-        + 1
-        + 2,
-);
+const PASS_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
+        (crate::analog::i2c::FIELD_WRITE_WAITS + 2 * crate::analog::i2c::COMMAND_WAITS)
+            * crate::wait::poll::OBSERVATION_MICROS
+            + crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
+            + 13 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
+            + crate::rx::dc_offset::RX_DCO_BOUND.as_micros()
+            + CANDIDATE_COUNT as u64
+                * (crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS
+                    + CANDIDATE_SETTLE_MICROS
+                    + CANDIDATE_MEASUREMENTS
+                        * crate::rx::signal_power::SIGNAL_POWER_BOUND.as_micros())
+            + 1
+            + 2,
+    );
 
 /// The longest [`crystal_duty`] spins: the initial duty's read, the path's
 /// write and both passes.
 #[cfg(test)]
-pub(crate) const CRYSTAL_DUTY_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const CRYSTAL_DUTY_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         (crate::analog::i2c::COMMAND_WAITS + crate::analog::i2c::FIELD_WRITE_WAITS)
             * crate::wait::poll::OBSERVATION_MICROS
             + 2 * PASS_BOUND.as_micros(),
@@ -153,7 +155,7 @@ pub(crate) const CRYSTAL_DUTY_BOUND: oer_portable_time::Duration =
 /// The first fault of a bus command, a force test, the direct frequency,
 /// the RX DCO's estimate or a measurement; the pass's take-down has run.
 pub(crate) fn crystal_duty<
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
@@ -196,7 +198,7 @@ pub(crate) fn crystal_duty<
 /// off, the initial duty, the direct frequency five codes below, the
 /// set-up ([`Prepared`]), the search, the restored duty and the set-up's
 /// take-down.
-fn pass<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
+fn pass<K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
     frequency: crate::analog::rfpll::SynthesizerFrequency,
@@ -269,7 +271,7 @@ const fn first_candidate(initial: u8) -> u8 {
 
 /// The candidate search: each candidate written, its settle, then its
 /// filtered power; the lowest power wins, the first of equals.
-fn search<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
+fn search<K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
     initial_duty: u8,
@@ -297,7 +299,9 @@ fn search<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Size
 /// One candidate's filtered power: its write, its settle, four samples,
 /// and each sample outside two thirds to three halves of their mean
 /// measured again, twice at most, the last measurement kept.
-fn candidate_power<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
+fn candidate_power<
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+>(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
     candidate: u8,
@@ -348,7 +352,7 @@ fn candidate_power<K: oer_portable_settle::SettleCounter + crate::wait::WaitTall
 /// force tests and the work mode, of known values all.
 pub(crate) struct Prepared<
     'a,
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
 > {
     counter: &'a K,
@@ -359,7 +363,7 @@ pub(crate) struct Prepared<
 
 impl<
     'a,
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
 > Prepared<'a, K, R>
 {
@@ -384,7 +388,7 @@ impl<
 }
 
 impl<
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for Prepared<'_, K, R>
 {

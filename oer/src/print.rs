@@ -1,35 +1,35 @@
 //! Lines on the console without formatting on the target: the early writer,
 //! which waits for room within its budget per record and counts what it
 //! drops. [`println!`](crate::println) writes one application line
-//! ([`oer_portable_diagnostics::Line`]): its static text pieces and its values in
+//! ([`oer_portable_records_diagnostics::Line`]): its static text pieces and its values in
 //! order, which the host prints as text. The target builds no text and calls
 //! no formatter.
 
 /// A number the line prints as `0x`-prefixed hexadecimal.
-pub use oer_portable_diagnostics::Hex;
+pub use oer_portable_records_diagnostics::Hex;
 /// An address the line prints dotted.
-pub use oer_portable_diagnostics::Ipv4;
+pub use oer_portable_records_diagnostics::Ipv4;
 /// What a line prints: the numbers, `bool`, [`Hex`], [`Ipv4`], and every
 /// error that describes itself as a diagnostic path, which ends the line.
-pub use oer_portable_diagnostics::LineValue;
+pub use oer_portable_records_diagnostics::LineValue;
 /// How an error describes itself to a line: its variants' names and numbers.
-pub use oer_portable_diagnostics::{DiagPath, DiagnosticPath};
+pub use oer_portable_records_diagnostics::{DiagPath, DiagnosticPath};
 
 #[doc(hidden)]
-pub use oer_portable_diagnostics as __diagnostics;
+pub use oer_portable_records_diagnostics as __diagnostics;
 
 /// Write one line, whole under one hold of the block; whether all of it
 /// reached the console.
 #[doc(hidden)]
 #[cfg(all(feature = "esp32s31", target_arch = "riscv32"))]
-pub fn line(line: oer_portable_diagnostics::Line) -> bool {
+pub fn line(line: oer_portable_records_diagnostics::Line) -> bool {
     oer_soc_espressif_esp32s31_entry::console_line(line)
 }
 
 /// Off the chip there is no console.
 #[doc(hidden)]
 #[cfg(not(all(feature = "esp32s31", target_arch = "riscv32")))]
-pub fn line(_: oer_portable_diagnostics::Line) -> bool {
+pub fn line(_: oer_portable_records_diagnostics::Line) -> bool {
     false
 }
 
@@ -43,7 +43,7 @@ pub fn line(_: oer_portable_diagnostics::Line) -> bool {
 ///
 /// The format, the count of values, the words they take and the text are
 /// checked when the line compiles
-/// ([`oer_portable_diagnostics::typed_line!`]). Only an error's path has a length
+/// ([`oer_portable_records_diagnostics::typed_line!`]). Only an error's path has a length
 /// its type does not give: what of it does not fit is left out, and the
 /// host prints `line-truncated`.
 ///

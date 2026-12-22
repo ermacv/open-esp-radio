@@ -6,14 +6,14 @@
 
 use std::{vec, vec::Vec};
 
-use oer_portable_clock::Clock;
-use oer_portable_time::{Duration, Instant};
-use oer_portable_time_virtual::VirtualClock;
+use oer_portable_ports_clock::Clock;
+use oer_portable_values_time::{Duration, Instant};
 use oer_soc_espressif_esp32s31_pac::{instances, spi1_mem_c::Spi1Flash as Spi1};
 use oer_soc_espressif_family_boot::{
     BootFailure, WaitFailure,
     wait::{BootBudget, BootDeadline, BootWait},
 };
+use oer_tools_test_time_virtual::VirtualClock;
 
 use super::*;
 use crate::tuning::{select_window, untouched_pages};
@@ -51,7 +51,7 @@ const FLASH: FlashGeometry = FlashGeometry {
 };
 
 /// The command port over `words`.
-fn port(words: &mut [u32]) -> FlashCommandPort<oer_portable_mmio::Host<'_>> {
+fn port(words: &mut [u32]) -> FlashCommandPort<oer_portable_machine_mmio::Host<'_>> {
     FlashCommandPort::new(Spi1::host(words).expect("host memory holds it"))
 }
 

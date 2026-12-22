@@ -1,7 +1,7 @@
 //! The codes of Action frames: their categories, and each category's
 //! actions.
 
-use oer_portable_wire::octet_code;
+use oer_portable_values_wire::octet_code;
 
 octet_code! { "oer_protocols_ieee80211_wire::action";
     /// An Action frame's category: any octet, some of them named.

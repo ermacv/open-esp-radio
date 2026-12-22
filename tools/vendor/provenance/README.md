@@ -18,7 +18,7 @@ them:
   (`marker`, `is_marker_line`, `blocks_in`, chip attribution);
 - `registry`: the chip's registry (`soc/<vendor>/<soc>/vendor/facts/provenance.toml`),
   the survey of every citation — production `SOURCE` blocks, the register
-  model's descriptions (read through `oer_tools_registers_model::descriptions`)
+  model's descriptions (read through `oer_build_registers_model::descriptions`)
   and vendor documents — and `check`, `violations`,
   `registered` and `update`;
 - `diff`: function-by-function classification of two archive revisions,

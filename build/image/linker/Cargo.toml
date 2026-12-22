@@ -1,0 +1,23 @@
+[package]
+name = "oer-build-image-linker"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The image linker: input checks and analysis-driven strict code placement through the target's rust-lld"
+
+# The cargo configuration and the image pipeline name the linker binary.
+[[bin]]
+name = "oer-image-linker"
+path = "src/main.rs"
+
+[dependencies]
+oer-build-chip-facts = { path = "../../chip/facts" }
+oer-build-image-checks = { path = "../checks" }
+oer-tools-os-durable = { path = "../../../tools/os/durable" }
+oer-tools-os-process = { path = "../../../tools/os/process" }
+
+[lints]
+workspace = true

@@ -1,0 +1,722 @@
+//! A block inside a SoC as its own directory holds it
+//! (`ip/<vendor>/<unit>`): `facts/type.toml`, its registers
+//! ([`mmio`]); `facts/unit.toml`, the clocks and resets it asks
+//! for, how its words divide among its owners and which division serves
+//! which of its interrupt outputs; and `facts/sources.toml`, what they
+//! cite. Its reading and its render read no file of a chip.
+//!
+//! What a chip adds is in types: an instance is a type with a base
+//! (`oer_portable_machine_mmio::Instance`), and the unit's `Outputs` asks it for
+//! the source each interrupt output is bound to.
+
+use oer_portable_values_address_space::Offset;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+
+use oer_tools_os_durable::FileSystem;
+use serde::Deserialize;
+
+use crate::{
+    Error, line,
+    mmio::{
+        BlockType, Definitions, ExpansionBudget, FieldClass, InterruptOutput, ONE_BIT, Register,
+        Space, bytes,
+        owner::{self, Division, Held, Owner, Reached},
+        parse_bits,
+        render::{TypePlan, clean, render_type},
+    },
+    names::{self, push_doc},
+    source::Sources,
+};
+
+#[cfg(test)]
+mod tests;
+
+/// The most divisions one block gives its parts (`oer_portable_machine_mmio`'s
+/// `Block::divide`).
+const PARTS: usize = 4;
+
+/// The unit's file, `facts/unit.toml`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnitFile {
+    inputs: Inputs,
+    divisions: Vec<DivisionEntry>,
+    #[serde(default)]
+    undivided: Option<Undivided>,
+}
+
+/// What the block asks of the SoC around it, by role: a chip binds each
+/// role of each instance.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Inputs {
+    #[serde(default)]
+    pub clocks: Vec<String>,
+    #[serde(default)]
+    pub resets: Vec<String>,
+    pub sources: Vec<String>,
+}
+
+/// The words one owner of the block holds.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct DivisionEntry {
+    /// Its type's name.
+    pub name: String,
+    pub description: String,
+    /// The registers it holds whole, by the type's names: a repeated one
+    /// (`%s`) with every element.
+    #[serde(default)]
+    pub registers: Vec<String>,
+    /// Its fields of words of write triggers that divisions split.
+    #[serde(default)]
+    pub triggers: Vec<TriggerFields>,
+    /// The interrupt output its owner, an interrupt handler, serves.
+    #[serde(default)]
+    pub interrupt: Option<String>,
+    /// Reached by every execution context at once through `&self`: words
+    /// whose reads change nothing and whose writes read nothing back.
+    #[serde(default)]
+    pub shared: bool,
+    pub sources: Vec<String>,
+}
+
+/// Fields of one word of one-bit write triggers.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TriggerFields {
+    pub register: String,
+    pub fields: Vec<String>,
+}
+
+/// The words no division holds.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Undivided {
+    #[serde(default)]
+    registers: Vec<String>,
+    #[serde(default)]
+    triggers: Vec<TriggerFields>,
+    reason: String,
+}
+
+/// The words the PAC's root claims for one instance at once, and what they
+/// give: one division, or the divisions one block divides into.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Claim<'u> {
+    /// The type of the word list.
+    pub words: String,
+    /// The function that divides the block, none for one division alone.
+    pub divide: Option<String>,
+    /// The divisions, in the order the function gives them.
+    pub divisions: Vec<&'u str>,
+}
+
+/// A unit, read and checked: what its crate's recipe renders and what a
+/// chip's register model takes of it.
+#[derive(Clone, Debug)]
+pub struct Unit {
+    block: BlockType,
+    file: UnitFile,
+    /// What each division reaches, in the file's order.
+    reached: Vec<Reached>,
+    /// The divisions one block divides into, by position; empty when each
+    /// stands alone.
+    joined: Vec<usize>,
+}
+
+/// What a word is still to be given: whole, or its trigger fields.
+enum Left {
+    Word,
+    Fields(BTreeSet<String>),
+}
+
+impl Unit {
+    /// The three files of the unit at `directory`, its facts: its type, its
+    /// divisions and its sources.
+    pub fn files(directory: &Path) -> [PathBuf; 3] {
+        let facts = directory.join("facts");
+        [
+            facts.join("type.toml"),
+            facts.join("unit.toml"),
+            facts.join("sources.toml"),
+        ]
+    }
+
+    /// The unit at `directory` in `fs`, every rule of its files checked and
+    /// every source it cites one of its sources.
+    ///
+    /// # Errors
+    ///
+    /// A file does not read or parse, or an entry is refused.
+    pub fn load(fs: &dyn FileSystem, directory: &Path) -> Result<Self, Error> {
+        let [type_path, unit_path, sources_path] = Self::files(directory);
+        let sources = Sources::load(fs, &sources_path)?;
+        let ids = sources
+            .sources
+            .iter()
+            .map(|source| source.id.clone())
+            .collect::<BTreeSet<_>>();
+        let text = |path: &Path| {
+            crate::read_text(fs, path)
+                .map_err(|error| Error::new(&path.display().to_string(), error))
+        };
+        let block = BlockType::read(
+            &type_path,
+            &text(&type_path)?,
+            &ids,
+            &mut ExpansionBudget::default(),
+            &Definitions::default(),
+        )
+        .map_err(|error| {
+            Error::new(
+                &error.entity,
+                format!("{}: {}", type_path.display(), error.kind),
+            )
+        })?;
+        let file: UnitFile = toml_edit::de::from_str(&text(&unit_path)?)
+            .map_err(|error| Error::new(&unit_path.display().to_string(), error.to_string()))?;
+        Self::check(block, file, &ids)
+    }
+
+    /// The type's name.
+    pub fn name(&self) -> &str {
+        self.block.name()
+    }
+
+    /// Its registers.
+    pub fn block(&self) -> &BlockType {
+        &self.block
+    }
+
+    /// What it asks of the SoC.
+    pub fn inputs(&self) -> &Inputs {
+        &self.file.inputs
+    }
+
+    /// Its interrupt outputs.
+    pub fn outputs(&self) -> &[InterruptOutput] {
+        &self.block.file.interrupt_outputs
+    }
+
+    /// Its divisions.
+    pub fn divisions(&self) -> &[DivisionEntry] {
+        &self.file.divisions
+    }
+
+    /// The division `name`.
+    pub fn division(&self, name: &str) -> Option<&DivisionEntry> {
+        self.file
+            .divisions
+            .iter()
+            .find(|division| division.name == name)
+    }
+
+    /// The claims of one instance: together they hold every divided word
+    /// once.
+    pub fn claims(&self) -> Vec<Claim<'_>> {
+        let alone = self
+            .file
+            .divisions
+            .iter()
+            .enumerate()
+            .filter(|(position, _)| !self.joined.contains(position))
+            .map(|(_, division)| Claim {
+                words: format!("{}Words", division.name),
+                divide: None,
+                divisions: vec![division.name.as_str()],
+            });
+        let joined = (!self.joined.is_empty()).then(|| Claim {
+            words: self.joined_name(),
+            divide: Some(format!("{}_divide", self.stem())),
+            divisions: self
+                .joined
+                .iter()
+                .filter_map(|position| self.file.divisions.get(*position))
+                .map(|division| division.name.as_str())
+                .collect(),
+        });
+        alone.chain(joined).collect()
+    }
+
+    fn stem(&self) -> String {
+        names::snake(self.name())
+    }
+
+    /// The type of the words several divisions share a block of.
+    fn joined_name(&self) -> String {
+        format!("{}Division", names::camel(self.name()))
+    }
+
+    fn check(block: BlockType, file: UnitFile, sources: &BTreeSet<String>) -> Result<Self, Error> {
+        let name = block.name().to_owned();
+        let cite = |entity: &str, cited: &[String]| -> Result<(), Error> {
+            if cited.is_empty() {
+                return Err(Error::new(entity, "it cites no source"));
+            }
+            match cited.iter().find(|id| !sources.contains(*id)) {
+                Some(id) => Err(Error::new(
+                    entity,
+                    format!("cites {id}, no source of the unit"),
+                )),
+                None => Ok(()),
+            }
+        };
+        if block.space() != Space::Mmio {
+            return Err(Error::new(&name, "a unit's registers are reached by MMIO"));
+        }
+        if let Some(element) = block
+            .elements
+            .iter()
+            .find(|element| bytes(element.width) != 4)
+        {
+            return Err(Error::new(
+                &format!("{name}.{}", element.name),
+                "a unit's division holds 32-bit words",
+            ));
+        }
+        cite(&name, &file.inputs.sources)?;
+        for roles in [&file.inputs.clocks, &file.inputs.resets] {
+            let distinct = roles.iter().collect::<BTreeSet<_>>();
+            if distinct.len() != roles.len() || roles.iter().any(|role| !names::valid(role)) {
+                return Err(Error::new(
+                    &name,
+                    "a role of its inputs is no identifier or is named twice",
+                ));
+            }
+        }
+        // Every word, by offset, and what of it no division or `undivided`
+        // has taken yet.
+        let mut left = BTreeMap::new();
+        for element in &block.elements {
+            left.insert(element.offset, Left::Word);
+        }
+        let mut types = BTreeSet::new();
+        let mut served = BTreeSet::new();
+        let mut reached = Vec::new();
+        for division in &file.divisions {
+            let entity = format!("{name}.{}", division.name);
+            let upper = division
+                .name
+                .starts_with(|character: char| character.is_ascii_uppercase());
+            if !upper
+                || !division
+                    .name
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric())
+                || !types.insert(division.name.as_str())
+            {
+                return Err(Error::new(
+                    &entity,
+                    "the division's name is no UpperCamelCase type or is taken",
+                ));
+            }
+            if division.description.trim().is_empty() {
+                return Err(Error::new(&entity, "the division needs a description"));
+            }
+            cite(&entity, &division.sources)?;
+            if let Some(output) = &division.interrupt {
+                if !block
+                    .file
+                    .interrupt_outputs
+                    .iter()
+                    .any(|known| known.name == *output)
+                {
+                    return Err(Error::new(
+                        &entity,
+                        format!("serves {output}, no interrupt output of the type"),
+                    ));
+                }
+                if !served.insert(output.as_str()) {
+                    return Err(Error::new(
+                        &entity,
+                        format!("serves {output}, which another division serves"),
+                    ));
+                }
+            }
+            let words = take(
+                &block,
+                &mut left,
+                &entity,
+                &division.registers,
+                &division.triggers,
+            )?;
+            if division.shared {
+                check_shared(&block, &entity, &words)?;
+            }
+            reached.push(words);
+        }
+        if let Some(undivided) = &file.undivided {
+            let entity = format!("{name}.undivided");
+            if undivided.reason.trim().is_empty() {
+                return Err(Error::new(&entity, "it needs its reason"));
+            }
+            take(
+                &block,
+                &mut left,
+                &entity,
+                &undivided.registers,
+                &undivided.triggers,
+            )?;
+        }
+        for (offset, rest) in &left {
+            let word = block
+                .elements
+                .iter()
+                .find(|element| element.offset == *offset)
+                .map_or("", |element| element.name.as_str());
+            let entity = format!("{name}.{word}");
+            match rest {
+                Left::Word => {
+                    return Err(Error::new(
+                        &entity,
+                        "no division holds the word and `undivided` does not name it",
+                    ));
+                }
+                Left::Fields(fields) => {
+                    if let Some(field) = fields.first() {
+                        return Err(Error::new(
+                            &format!("{entity}.{field}"),
+                            "no division holds the trigger and `undivided` does not name it",
+                        ));
+                    }
+                }
+            }
+        }
+        let joined = join(&name, &reached)?;
+        Ok(Self {
+            block,
+            file,
+            reached,
+            joined,
+        })
+    }
+
+    /// The division at `position` as the render takes an owner.
+    fn owner(&self, position: usize) -> Option<Owner<'_>> {
+        let division = self.file.divisions.get(position)?;
+        Some(Owner {
+            entity: format!("{}.{}", self.name(), division.name),
+            name: &division.name,
+            of: self.name(),
+            description: Some(&division.description),
+            sources: &division.sources,
+            held: if division.shared {
+                Held::Shared { hart_proof: false }
+            } else {
+                Held::Owned
+            },
+            words: self.reached.get(position)?,
+            division: self.joined.contains(&position).then(|| self.joined_name()),
+            place: None,
+            acknowledged: BTreeSet::new(),
+        })
+    }
+
+    /// The unit's Rust: the registers of its type, what it asks of its
+    /// instance, and its divisions over `oer-portable-machine-mmio`, each generic
+    /// over the instance's place.
+    ///
+    /// # Errors
+    ///
+    /// A register or a division the render cannot give.
+    pub fn render(&self) -> Result<String, Error> {
+        let plan = TypePlan::new(&self.block, &[], &BTreeMap::new(), &[])?;
+        let mut output = String::new();
+        let end = self
+            .block
+            .elements
+            .iter()
+            .filter_map(crate::mmio::Element::end)
+            .max()
+            .unwrap_or(Offset::new(0));
+        line(
+            &mut output,
+            format_args!(
+                "/// The bytes from the block's base to the end of its last register.\n\
+                 pub const SIZE: usize = 0x{end:x};\n"
+            ),
+        );
+        render_type(&mut output, &plan)?;
+        if !self.outputs().is_empty() {
+            render_outputs(&mut output, self);
+        }
+        for (position, division) in self.file.divisions.iter().enumerate() {
+            let Some(owner) = self.owner(position) else {
+                continue;
+            };
+            owner::render_owner(&mut output, &plan, &owner)?;
+            if let Some(interrupt) = &division.interrupt {
+                line(
+                    &mut output,
+                    format_args!(
+                        "impl<I: Outputs> oer_portable_machine_mmio::InterruptSource for {}<oer_portable_machine_mmio::At<I>> {{\n\
+                         const SOURCE: oer_portable_machine_mmio::SourceNumber = I::{interrupt};\n}}\n",
+                        division.name
+                    ),
+                );
+            }
+            let mut body = String::new();
+            owner::render_accessors(&mut body, &plan, &owner)?;
+            owner::render_impl(&mut output, &owner, &body);
+        }
+        if !self.joined.is_empty() {
+            owner::render_division(
+                &mut output,
+                &Division {
+                    name: self.joined_name(),
+                    stem: self.stem(),
+                    of: self.name(),
+                    place: None,
+                    members: self
+                        .joined
+                        .iter()
+                        .filter_map(|position| self.owner(*position))
+                        .collect(),
+                },
+            );
+        }
+        Ok(output)
+    }
+}
+
+/// The trait of what the type asks of its instance.
+fn render_outputs(output: &mut String, unit: &Unit) {
+    line(
+        output,
+        format_args!(
+            "/// What `{}` asks of its instance: the interrupt source each of its\n\
+             /// outputs is bound to. An instance that binds none of them serves no\n\
+             /// division of an interrupt handler.\n\
+             pub trait Outputs: oer_portable_machine_mmio::Instance {{",
+            unit.name()
+        ),
+    );
+    for bound in unit.outputs() {
+        line(
+            output,
+            format_args!("/// The source of the output `{}`.", bound.name),
+        );
+        if let Some(description) = &bound.description {
+            output.push_str("///\n");
+            push_doc(output, &clean(description), "");
+        }
+        line(
+            output,
+            format_args!(
+                "///\n/// SOURCE: {}.\nconst {}: oer_portable_machine_mmio::SourceNumber;",
+                bound.sources.join(", "),
+                bound.name
+            ),
+        );
+    }
+    output.push_str("}\n\n");
+}
+
+/// Take the named registers and trigger fields out of `left`: each named
+/// word is a register of the type nobody took before.
+fn take(
+    block: &BlockType,
+    left: &mut BTreeMap<Offset, Left>,
+    entity: &str,
+    registers: &[String],
+    triggers: &[TriggerFields],
+) -> Result<Reached, Error> {
+    if registers.is_empty() && triggers.is_empty() {
+        return Err(Error::new(entity, "it names no word"));
+    }
+    let mut reached = Reached::default();
+    for name in registers {
+        let mut elements = block
+            .elements
+            .iter()
+            .filter(|element| element.key == *name || element.name == *name)
+            .peekable();
+        if elements.peek().is_none() {
+            return Err(Error::new(
+                entity,
+                format!("{name} is no register of the type"),
+            ));
+        }
+        for element in elements {
+            match left.remove(&element.offset) {
+                Some(Left::Word) => {
+                    reached.owned.insert(element.offset);
+                }
+                Some(Left::Fields(_)) | None => {
+                    return Err(Error::new(
+                        entity,
+                        format!("{} is named twice", element.name),
+                    ));
+                }
+            }
+        }
+    }
+    for split in triggers {
+        let name = &split.register;
+        let register = block
+            .elements
+            .iter()
+            .find(|element| element.name == *name)
+            .and_then(|element| Some((element.offset, block.templates.get(&element.key)?)));
+        let Some((offset, register)) = register else {
+            return Err(Error::new(
+                entity,
+                format!("{name} is no register of the type"),
+            ));
+        };
+        let strobes = register.fields.iter().all(|field| {
+            field.class == FieldClass::WriteTrigger
+                && parse_bits(&field.bits).is_ok_and(|(_, width)| width == ONE_BIT)
+        });
+        if !strobes || register.fields.is_empty() {
+            return Err(Error::new(
+                entity,
+                format!("{name} is no word of one-bit write triggers, which alone is split"),
+            ));
+        }
+        if split.fields.is_empty() {
+            return Err(Error::new(entity, format!("it names no field of {name}")));
+        }
+        let Some(rest) = left.get_mut(&offset) else {
+            return Err(Error::new(entity, format!("{name} is named twice")));
+        };
+        if matches!(rest, Left::Word) {
+            *rest = Left::Fields(
+                register
+                    .fields
+                    .iter()
+                    .map(|field| field.name.clone())
+                    .collect(),
+            );
+        }
+        let Left::Fields(rest) = rest else {
+            continue;
+        };
+        for field in &split.fields {
+            if !register.fields.iter().any(|known| known.name == *field) {
+                return Err(Error::new(entity, format!("{name} has no field {field}")));
+            }
+            if !rest.remove(field) {
+                return Err(Error::new(entity, format!("{name}.{field} is named twice")));
+            }
+        }
+        reached
+            .triggers
+            .entry(offset)
+            .or_default()
+            .extend(split.fields.iter().cloned());
+    }
+    Ok(reached)
+}
+
+/// The words of a shared division: whole ones, each a register every context
+/// may reach at once.
+fn check_shared(block: &BlockType, entity: &str, words: &Reached) -> Result<(), Error> {
+    if !words.triggers.is_empty() {
+        return Err(Error::new(
+            entity,
+            "a shared division holds whole words and splits none",
+        ));
+    }
+    for element in &block.elements {
+        let command = block
+            .file
+            .commands
+            .iter()
+            .any(|command| command.register == element.key);
+        if words.owned.contains(&element.offset)
+            && (command
+                || !block
+                    .templates
+                    .get(&element.key)
+                    .is_some_and(Register::shares))
+        {
+            return Err(Error::new(
+                entity,
+                format!(
+                    "{} is no side-effect-free read, strobe or one field stored whole, so no \
+                     shared division holds it",
+                    element.name
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The divisions that split a word of triggers with another: one block
+/// divides into them. A unit has one such set.
+fn join(name: &str, reached: &[Reached]) -> Result<Vec<usize>, Error> {
+    let splits = |position: usize| {
+        reached.get(position).is_some_and(|words| {
+            words.triggers.keys().any(|offset| {
+                reached
+                    .iter()
+                    .enumerate()
+                    .any(|(other, words)| other != position && words.triggers.contains_key(offset))
+            })
+        })
+    };
+    let joined = (0..reached.len())
+        .filter(|position| splits(*position))
+        .collect::<Vec<_>>();
+    // The set is one when its members reach each other by the words they
+    // split.
+    let mut words = BTreeSet::new();
+    let mut found = BTreeSet::new();
+    if let Some(first) = joined.first() {
+        found.insert(*first);
+    }
+    while let Some(next) = joined.iter().copied().find(|position| {
+        reached.get(*position).is_some_and(|reached| {
+            if found.contains(position) {
+                reached
+                    .triggers
+                    .keys()
+                    .any(|offset| !words.contains(offset))
+            } else {
+                reached.triggers.keys().any(|offset| words.contains(offset))
+            }
+        })
+    }) {
+        found.insert(next);
+        if let Some(reached) = reached.get(next) {
+            words.extend(reached.triggers.keys().copied());
+        }
+    }
+    if found.len() != joined.len() {
+        return Err(Error::new(
+            name,
+            "two sets of divisions split two words; one block divides into one set",
+        ));
+    }
+    if joined.len() > PARTS {
+        return Err(Error::new(
+            name,
+            format!(
+                "{} divisions split each other's words; one block divides into at most {PARTS}",
+                joined.len()
+            ),
+        ));
+    }
+    Ok(joined)
+}
+
+/// A unit's block crate's recipe: the unit at `directory` read from the
+/// host's file system, its module written to `out/registers.rs`; the files
+/// read, for the recipe to track.
+///
+/// # Errors
+///
+/// The unit does not load or render, or the module is not written.
+pub fn render_into(directory: &Path, out: &Path) -> Result<[PathBuf; 3], Error> {
+    let unit = Unit::load(&oer_tools_os_durable::Host, directory)?;
+    let path = out.join("registers.rs");
+    std::fs::write(&path, unit.render()?)
+        .map_err(|error| Error::new(&path.display().to_string(), error))?;
+    Ok(Unit::files(directory))
+}

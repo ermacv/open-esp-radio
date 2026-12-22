@@ -41,8 +41,8 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_clock::Clock;
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
+use oer_portable_ports_clock::Clock;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{Fault, Master, routed_field, write_field};
 pub use oer_soc_espressif_esp32s31_ip_lp_ana_block::{
     BrownoutDetector, FlashAction, Level, Mode0Settings, ResetAction, ResetLevel, RfAction,

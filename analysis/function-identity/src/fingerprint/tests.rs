@@ -6,7 +6,7 @@ use oer_analysis_riscv_program::rv32::{
 
 fn site(offset: usize, r_type: u32, reference: Reference) -> Site {
     Site {
-        offset: oer_portable_address_space::Offset::of_field("test", offset as u64).unwrap(),
+        offset: oer_portable_values_address_space::Offset::of_field("test", offset as u64).unwrap(),
         r_type,
         reference,
     }

@@ -212,7 +212,7 @@ mod tests {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// PBKDF2's block index INT(i): a four-octet big-endian integer.
     /// SOURCE: RFC 8018, 5.2 (PBKDF2, step 3).
     struct BlockIndex[4] (big) {

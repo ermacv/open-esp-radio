@@ -95,7 +95,7 @@ where
     .await
     {
         Ended::Fault(_fault) => Err(console_fault),
-        Ended::Trap(_) => oer_portable_riscv::illegal_instruction(),
+        Ended::Trap(_) => oer_portable_machine_riscv::illegal_instruction(),
     }
 }
 

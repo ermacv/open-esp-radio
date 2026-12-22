@@ -9,11 +9,11 @@ description = "ESP32-S31 IP block: the brownout detector's words of LP_ANA: mode
 
 [dependencies]
 oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
-oer-portable-bounded = { path = "../../../../../../portable/bounded" }
-oer-portable-mmio = { path = "../../../../../../portable/mmio" }
+oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 
 [dev-dependencies]
-oer-portable-mmio = { path = "../../../../../../portable/mmio", features = ["test-support"] }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
 
 [lints]
 workspace = true

@@ -43,7 +43,7 @@ note: required because it appears within the type `PhantomData<*mut ()>`
    | pub struct PhantomData<T: PointeeSized>;
    |            ^^^^^^^^^^^
 note: required because it appears within the type `OnHart<1>`
-  --> $WORKSPACE/portable/riscv/src/hart.rs
+  --> $WORKSPACE/portable/machine/riscv/src/hart.rs
    |
    | pub struct OnHart<const H: u8> {
    |            ^^^^^^
@@ -71,7 +71,7 @@ note: required because it appears within the type `PhantomData<*mut ()>`
    | pub struct PhantomData<T: PointeeSized>;
    |            ^^^^^^^^^^^
 note: required because it appears within the type `OnHart<0>`
-  --> $WORKSPACE/portable/riscv/src/hart.rs
+  --> $WORKSPACE/portable/machine/riscv/src/hart.rs
    |
    | pub struct OnHart<const H: u8> {
    |            ^^^^^^

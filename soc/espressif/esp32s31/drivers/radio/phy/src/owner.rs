@@ -2,7 +2,7 @@
 //! due. The guard and RF's states are the target port's
 //! ([`Phy`](crate::Phy)).
 
-use oer_portable_time::{Duration, Instant};
+use oer_portable_values_time::{Duration, Instant};
 
 pub use oer_soc_espressif_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight};
 

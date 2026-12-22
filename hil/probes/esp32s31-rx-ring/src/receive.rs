@@ -2,10 +2,9 @@
 //! of line 20 (P3), the queues and latches between it and the radio task,
 //! and the types the port crate's operations run over.
 
-use oer_portable_hand_over::{AffineSpscQueue, AffineSpscTrySendError, Latch, Question};
+use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::arena::Handle;
-use oer_portable_mmio::LayoutWord;
-use oer_portable_receive_keeper::{Down, Ends, Place};
+use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscTrySendError, Latch, Question};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::{
     self as port, HalRing, Indication, KeeperOutcome, KeeperParts, KeeperRecord, Orders, PortEnds,
     RingWords,
@@ -16,6 +15,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegist
 use oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEnable;
 use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, TaskControl};
 use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
+use oer_soc_espressif_family_drivers_receive_keeper::{Down, Ends, Place};
 use oer_soc_espressif_family_platform_executor::{LevelLine, LevelRaise, OwnLevel, Resting};
 use oer_soc_espressif_family_platform_interrupt_table::Pend;
 
@@ -68,10 +68,10 @@ fn keeper_future<'a>(
         let mut keeper =
             core::pin::pin!(port::keep(start.take(), |pend| KeeperRaise::new(own, pend)));
         core::future::poll_fn(|cx| {
-            let entered = oer_portable_riscv::cycle32();
+            let entered = oer_portable_machine_riscv::cycle32();
             stamps::entered(entered);
             let polled = keeper.as_mut().poll(cx);
-            stamps::polled(entered, oer_portable_riscv::cycle32());
+            stamps::polled(entered, oer_portable_machine_riscv::cycle32());
             polled
         })
         .await
@@ -138,7 +138,7 @@ impl port::KeeperRing<REPORT> for Stamped {
         const PLACES_: usize,
     >(
         &mut self,
-        ends: &mut oer_portable_receive_keeper::Ends<
+        ends: &mut oer_soc_espressif_family_drivers_receive_keeper::Ends<
             'static,
             'static,
             Self::Buffer,
@@ -150,7 +150,7 @@ impl port::KeeperRing<REPORT> for Stamped {
         >,
     ) -> port::Service<Self::Control> {
         let cause = stamps::take_cause();
-        let began = oer_portable_riscv::cycle32();
+        let began = oer_portable_machine_riscv::cycle32();
         let spares = ends.spares.len();
         let service = self.0.serve(ends);
         MOST_TAKEN.fetch_max(
@@ -160,7 +160,7 @@ impl port::KeeperRing<REPORT> for Stamped {
         stamps::served(
             cause,
             began,
-            oer_portable_riscv::cycle32(),
+            oer_portable_machine_riscv::cycle32(),
             spares,
             service.served.rebound,
             service.served.joined,

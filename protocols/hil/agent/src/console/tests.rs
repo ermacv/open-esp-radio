@@ -808,9 +808,9 @@ fn decoded(bytes: &[u8]) -> Vec<(u32, Vec<u32>)> {
         .split(|&byte| byte == b'\n')
         .filter_map(|line| line.strip_suffix(b"\r").or(Some(line)))
         .filter_map(|line| {
-            let mut scratch = [0; oer_portable_diagnostics::MAX_PAYLOAD + 7];
-            match oer_portable_diagnostics::decode(line, &mut scratch) {
-                Ok(Some((sequence, oer_portable_diagnostics::Record::Note(note)))) => {
+            let mut scratch = [0; oer_portable_records_diagnostics::MAX_PAYLOAD + 7];
+            match oer_portable_records_diagnostics::decode(line, &mut scratch) {
+                Ok(Some((sequence, oer_portable_records_diagnostics::Record::Note(note)))) => {
                     Some((sequence, note.words().to_vec()))
                 }
                 _ => None,
@@ -901,7 +901,7 @@ fn note_length_overflow_refuses_the_whole_line() {
 
 #[test]
 fn boot_evidence_acknowledges_retained_data_only_after_frame_and_trailer_succeed() {
-    use oer_portable_diagnostics::fault::{Class, Domain, Record};
+    use oer_portable_records_diagnostics::fault::{Class, Domain, Record};
     struct Observed {
         retained: RefCell<Record>,
     }

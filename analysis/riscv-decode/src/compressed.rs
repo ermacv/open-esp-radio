@@ -9,7 +9,7 @@
 use crate::Reg;
 use crate::base::{Base, ShiftAmount};
 use crate::fields::{Imm, bits, signed};
-use oer_portable_bounded::bits::U8;
+use oer_portable_values_bounded::bits::U8;
 
 /// The half of zeros: illegal by the ISA, and so decoded as `unimp`.
 ///

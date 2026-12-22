@@ -11,8 +11,8 @@ use core::cell::Cell;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use oer_portable_address_space::Offset;
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_address_space::Offset;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     fe::{
         PhyFrequencyChannelOracleFe, frequency_control, frequency_memory_data,
@@ -168,7 +168,7 @@ impl FrequencySynthesizer {
         words: &mut [u32; FE_WORDS],
         offset: Offset,
         word: u32,
-    ) -> Option<PhyFrequencyChannelOracleFe<oer_portable_mmio::Host<'_>>> {
+    ) -> Option<PhyFrequencyChannelOracleFe<oer_portable_machine_mmio::Host<'_>>> {
         *words.get_mut(usize::try_from(offset.get() / 4).ok()?)? = word;
         PhyFrequencyChannelOracleFe::host(words).ok()
     }

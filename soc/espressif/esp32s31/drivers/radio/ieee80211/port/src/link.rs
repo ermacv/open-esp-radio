@@ -23,9 +23,9 @@
 //! asks for the MAC, since what lies there then is an ended run's; the session
 //! raises it only between the MAC's lending and its halt.
 
-use oer_portable_hand_over::exchange::{Answering, Asking, Exchange};
-use oer_portable_hand_over::{AtomicWaker, QueueNotify};
-use oer_portable_hand_over::{Latch, LatchRaise, LatchTake};
+use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
+use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
+use oer_portable_memory_hand_over::{Latch, LatchRaise, LatchTake};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, MacAtRest, ResetMac};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacStopReset;
@@ -59,7 +59,7 @@ pub type Tuned = Result<(), TuneFailed>;
 /// The answer to a halted MAC.
 pub type Reset<M = Chip> = (ResetMac<M>, MacStopReset);
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// What the session tells the port unasked.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub enum SessionAsks {
@@ -69,7 +69,7 @@ oer_portable_bounded::members! {
 }
 
 /// The session's indication, as its latch holds it.
-pub type Asks = oer_portable_bounded::Set<SessionAsks>;
+pub type Asks = oer_portable_values_bounded::Set<SessionAsks>;
 
 /// The link's places, `N` the notify of the port's task: a pend of its level's
 /// line. The session's end wakes through an ordinary waker, from above. The

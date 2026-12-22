@@ -27,7 +27,7 @@ enum At {
     Octet(u8),
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// A checksum field.
     /// SOURCE: RFC 1071, 1 (Introduction); RFC 791, 3.1 (Header Checksum);
     /// RFC 768 (Checksum).
@@ -36,7 +36,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// What follows the addresses in UDP's pseudo header.
     /// SOURCE: RFC 768 (the pseudo header).
     struct PseudoHeaderTail[4] (big) {
@@ -74,7 +74,7 @@ impl Checksum {
     /// datagram, so what lies aligned goes as whole words, RFC 1071, 2 (B).
     #[must_use]
     pub fn with(mut self, bytes: &[u8]) -> Self {
-        let (head, words, tail) = oer_portable_wire::aligned_words(bytes);
+        let (head, words, tail) = oer_portable_values_wire::aligned_words(bytes);
         self.octets(head);
         self.words(words);
         self.octets(tail);
@@ -93,7 +93,7 @@ impl Checksum {
     /// was written.
     pub fn copied(mut self, source: &[u8], destination: &mut [u8]) -> Result<Self, CopyShort> {
         let destination = destination.get_mut(..source.len()).ok_or(CopyShort)?;
-        let (head, words, tail) = oer_portable_wire::aligned_words(source);
+        let (head, words, tail) = oer_portable_values_wire::aligned_words(source);
         let (head_out, rest) = destination
             .split_at_mut_checked(head.len())
             .ok_or(CopyShort)?;
@@ -102,7 +102,7 @@ impl Checksum {
         let (words_out, tail_out) = rest
             .split_at_mut_checked(rest.len().saturating_sub(tail.len()))
             .ok_or(CopyShort)?;
-        match oer_portable_wire::aligned_words_mut(words_out) {
+        match oer_portable_values_wire::aligned_words_mut(words_out) {
             // Both sides at one offset in their words: whole words go.
             ([], aligned, []) if aligned.len() == words.len() => self.store_words(words, aligned),
             _ => self.copy_words(words, words_out)?,

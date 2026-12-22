@@ -1,11 +1,11 @@
-use oer_portable_riscv::clic::Control;
+use oer_portable_machine_riscv::clic::Control;
 use oer_soc_espressif_family_platform_interrupt_table::{LineExpectation, LineObservation};
 use std::vec;
 use std::vec::Vec;
 
-use oer_portable_bounded::Index;
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{Host, InterruptSource, SourceNumber};
+use oer_portable_machine_mmio::{Host, InterruptSource, SourceNumber};
+use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     clic::{self, Clic, ClicEnables, ClicObserver, ClicPending},
     instances,
@@ -13,7 +13,7 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 use oer_soc_espressif_family_platform_interrupt_table::{Controller, Error, NoBindings, Router};
 
-use oer_portable_riscv::OnHart;
+use oer_portable_machine_riscv::OnHart;
 
 use super::{
     Hart0Routes, Hart1Routes, InterruptController, InterruptGrant, InterruptView, Observer,

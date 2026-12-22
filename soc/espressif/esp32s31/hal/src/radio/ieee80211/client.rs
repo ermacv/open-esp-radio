@@ -391,7 +391,7 @@ impl<M: MacPlacement> HaltedMac<M> {
     /// Halt the MAC after the walker's `edge`: its stop asked and held on
     /// `counter` for [`MAC_STOP_HOLD`](crate::radio::ieee80211::mac::MAC_STOP_HOLD).
     /// Nothing is read: a MAC that never goes idle is halted as a healthy one.
-    pub fn halt<K: oer_portable_settle::SettleCounter + ?Sized>(
+    pub fn halt<K: oer_portable_ports_settle::SettleCounter + ?Sized>(
         mut access: RadioAccess<M>,
         edge: crate::radio::ieee80211::dma::receive::WalkerEdge,
         counter: &K,

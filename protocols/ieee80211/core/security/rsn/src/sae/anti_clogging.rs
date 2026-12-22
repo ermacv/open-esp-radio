@@ -30,8 +30,8 @@ use core::num::NonZeroU64;
 use zeroize::Zeroizing;
 
 use super::{ConstantTimeEq, Eui48, Zeroize, ZeroizeOnDrop, hmac_sha256};
-use oer_portable_crypto::random::{RandomRefused, RandomSource};
-use oer_portable_time::{Duration, Instant};
+use oer_portable_crypto_engine::random::{RandomRefused, RandomSource};
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_ieee80211_wire::sae::SAE_ANTI_CLOGGING_TOKEN_LEN;
 
 /// How long a period of the tokens lasts.
@@ -53,7 +53,7 @@ impl SaeTokenPeriod {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// An anti-clogging token's first octets: the number of its period.
     struct PeriodField[8] (big) {
         number, with_number: {u64} = 0..64;

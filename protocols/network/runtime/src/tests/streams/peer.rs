@@ -1,7 +1,7 @@
 //! The peer by hand: it reads our segments off the wire and says its own.
 
 use super::super::*;
-use oer_portable_wire::Writer;
+use oer_portable_values_wire::Writer;
 use oer_protocols_network_core::Remote;
 use oer_protocols_network_wire::ip::IpProtocol;
 use oer_protocols_network_wire::tcp::{

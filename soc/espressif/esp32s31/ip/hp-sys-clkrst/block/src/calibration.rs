@@ -8,7 +8,7 @@
 //! (the target code of RC_SLOW and the divider's field); the model's
 //! `ESP_IDF_4D80C1B2_S31_RTC_CLK_CAL`.
 
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::{HpSysClkrstTimg0Calibration, timergrp0_tgrt_ctrl0::RegTimergrp0TgrtClkSrcSel},
     instances,

@@ -6,7 +6,7 @@
 
 use std::{vec, vec::Vec};
 
-use oer_portable_mmio::InterruptSource;
+use oer_portable_machine_mmio::InterruptSource;
 use oer_soc_espressif_esp32s31_pac::{hp_system, instances};
 
 use super::{FromCpu0, FromCpu0Irq, FromCpu1Irq, FromCpu2Irq, FromCpu3, FromCpu3Irq};

@@ -1,6 +1,6 @@
 use super::transmit::{BipTransmitError, BipTransmitter};
 use super::*;
-use oer_portable_aes_software::SoftwareAes128;
+use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_protocols_ieee80211_wire::bip::MANAGEMENT_MIC_ELEMENT_LEN;
 
 use std::vec::Vec;

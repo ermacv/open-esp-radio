@@ -9,10 +9,10 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
 use heapless::{Deque, Vec, VecView};
-use oer_portable_bounded::Index;
-use oer_portable_bounded::{Entries, Filled, Row, RowIndex};
-use oer_portable_time::{Duration, Instant};
-use oer_portable_wire::Writer;
+use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Entries, Filled, Row, RowIndex};
+use oer_portable_values_time::{Duration, Instant};
+use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
@@ -1393,8 +1393,8 @@ impl<'t, 'm, B, const SIZE: usize> Connects<'m, B, SIZE> for &mut Connections<'t
 pub(crate) mod sealed {
     use core::marker::PhantomData;
 
-    use oer_portable_bounded::RowIndex;
-    use oer_portable_time::Instant;
+    use oer_portable_values_bounded::RowIndex;
+    use oer_portable_values_time::Instant;
     use oer_protocols_ieee802_wire::Eui48;
     use oer_protocols_network_wire::address::Ipv4Address;
     use oer_protocols_network_wire::tcp::{SequenceNumber, Span};

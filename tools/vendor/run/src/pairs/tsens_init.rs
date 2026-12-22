@@ -9,7 +9,7 @@
 //! (`idf_tsens_power_on`).
 
 use oer_analysis_riscv_execute::Reg;
-use oer_portable_address_space::Offset;
+use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_temperature_device;

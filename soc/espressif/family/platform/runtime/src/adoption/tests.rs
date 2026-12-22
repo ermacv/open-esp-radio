@@ -1,7 +1,7 @@
 use super::*;
 #[path = "../../../../boot/tests/support/adoption.rs"]
 mod support;
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_family_boot::adoption::InitError;
 use oer_soc_espressif_family_platform_interrupt_table::{NoBindings, Router};
 use support::{Fake, Hardware, Log, Op};
@@ -129,7 +129,7 @@ fn context_failure_returns_the_original_observation_without_replaying_initializa
 #[test]
 fn early_reset_and_retained_output_survives_context_admission_failure() {
     use core::cell::RefCell;
-    use oer_portable_diagnostics::fault::{Class, Domain, Record};
+    use oer_portable_records_diagnostics::fault::{Class, Domain, Record};
 
     let log = Log::new(None);
     let output = RefCell::new(Vec::new());

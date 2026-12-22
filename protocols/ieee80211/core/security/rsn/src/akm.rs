@@ -6,7 +6,7 @@
 //! is an exhaustive match so adding a suite forces every dependent decision.
 
 use hmac::Mac;
-use oer_portable_crypto::block::Aes128Engine;
+use oer_portable_crypto_engine::block::Aes128Engine;
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
 use zeroize::Zeroize;
 
@@ -20,7 +20,7 @@ pub const RSN_MIC_LEN: usize = 16;
 /// The per-suite key hierarchy and EAPOL-Key integrity of an [`Akm`].
 pub(crate) trait AkmKeys {
     /// Key Information descriptor version carried by every EAPOL-Key frame.
-    fn key_descriptor_version(self) -> oer_portable_bounded::bits::U8<3>;
+    fn key_descriptor_version(self) -> oer_portable_values_bounded::bits::U8<3>;
     /// Expand a PMK over the canonical address/nonce context into a PTK.
     fn expand_ptk(self, pmk: &Pmk, context: &[u8; 76], output: &mut [[u8; 16]; 3]);
     /// The suite's EAPOL-Key MIC under `kck` of the message whose pieces
@@ -44,14 +44,14 @@ pub(crate) trait AkmKeys {
 }
 
 impl AkmKeys for Akm {
-    fn key_descriptor_version(self) -> oer_portable_bounded::bits::U8<3> {
+    fn key_descriptor_version(self) -> oer_portable_values_bounded::bits::U8<3> {
         // SOURCE: IEEE Std 802.11-2020, 12.7.2 (Key Descriptor Version: 2 for
         // HMAC-SHA-1-128 with AES key wrap, 3 for AES-128-CMAC, 0 when the
         // AKM defines the algorithms).
         match self {
-            Self::Psk => oer_portable_bounded::bits::U8::constant::<2>(),
-            Self::PskSha256 => oer_portable_bounded::bits::U8::constant::<3>(),
-            Self::Sae => oer_portable_bounded::bits::U8::ZERO,
+            Self::Psk => oer_portable_values_bounded::bits::U8::constant::<2>(),
+            Self::PskSha256 => oer_portable_values_bounded::bits::U8::constant::<3>(),
+            Self::Sae => oer_portable_values_bounded::bits::U8::ZERO,
         }
     }
 
@@ -86,7 +86,7 @@ impl AkmKeys for Akm {
             }
             Self::PskSha256 | Self::Sae => {
                 let keyed = engine.load(kck.aes_key())?;
-                oer_portable_crypto::cmac::tag(keyed, message)
+                oer_portable_crypto_engine::cmac::tag(keyed, message)
             }
         }
     }
@@ -111,16 +111,16 @@ impl AkmKeys for Akm {
                 let keyed = engine
                     .load(kck.aes_key())
                     .map_err(crate::MicFailure::Engine)?;
-                oer_portable_crypto::cmac::verify(keyed, message, mic).map_err(
-                    |error| match error {
-                        oer_portable_crypto::cmac::CmacVerifyError::InvalidTag => {
+                oer_portable_crypto_engine::cmac::verify(keyed, message, mic).map_err(|error| {
+                    match error {
+                        oer_portable_crypto_engine::cmac::CmacVerifyError::InvalidTag => {
                             crate::MicFailure::Mismatch
                         }
-                        oer_portable_crypto::cmac::CmacVerifyError::Engine(stop) => {
+                        oer_portable_crypto_engine::cmac::CmacVerifyError::Engine(stop) => {
                             crate::MicFailure::Engine(stop)
                         }
-                    },
-                )
+                    }
+                })
             }
         }
     }
@@ -161,7 +161,7 @@ mod tests {
     )]
     use super::*;
     use crate::test_engine::Refusing;
-    use oer_portable_aes_software::SoftwareAes128;
+    use oer_portable_crypto_software_aes::SoftwareAes128;
 
     fn expanded(akm: Akm, pmk: &[u8; 32], context: &[u8; 76]) -> [[u8; 16]; 3] {
         let mut bytes = [[0; 16]; 3];
@@ -239,12 +239,12 @@ mod tests {
         for akm in [Akm::PskSha256, Akm::Sae] {
             assert_eq!(
                 akm.mic(&kck, &mut Refusing, [b"frame".as_slice()]).err(),
-                Some(oer_portable_crypto::block::EngineStopped)
+                Some(oer_portable_crypto_engine::block::EngineStopped)
             );
             assert_eq!(
                 akm.verify_mic(&kck, &mut Refusing, [b"frame".as_slice()], &[0; 16]),
                 Err(crate::MicFailure::Engine(
-                    oer_portable_crypto::block::EngineStopped
+                    oer_portable_crypto_engine::block::EngineStopped
                 ))
             );
         }

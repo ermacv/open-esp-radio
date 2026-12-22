@@ -4,8 +4,8 @@ use oer_protocols_ieee80211_wire::twt::IndividualTwtFlowType;
 use oer_protocols_ieee80211_wire::twt::IndividualTwtImplicit;
 
 const CONFIG: IndividualTwtRequesterConfig = match IndividualTwtRequesterConfig::new(
-    oer_portable_time::Duration::from_micros(1_000),
-    oer_portable_time::Duration::from_micros(100),
+    oer_portable_values_time::Duration::from_micros(1_000),
+    oer_portable_values_time::Duration::from_micros(100),
     2,
     2,
 ) {
@@ -46,12 +46,12 @@ fn generation_exhaustion_never_reissues_a_stale_identity() {
     )
     .queue_setup(
         proposal(IndividualTwtImplicit::Implicit),
-        oer_portable_time::Instant::from_micros(0),
+        oer_portable_values_time::Instant::from_micros(0),
     )
     .unwrap();
 
     assert_eq!(
-        requester.service(oer_portable_time::Instant::from_micros(0)),
+        requester.service(oer_portable_values_time::Instant::from_micros(0)),
         Err(IndividualTwtRequesterError::GenerationExhausted)
     );
     assert_eq!(
@@ -91,11 +91,11 @@ fn peer_accepted_explicit_agreement_is_torn_down_not_installed() {
     )
     .queue_setup(
         proposal(IndividualTwtImplicit::Implicit),
-        oer_portable_time::Instant::from_micros(0),
+        oer_portable_values_time::Instant::from_micros(0),
     )
     .unwrap();
     let IndividualTwtService::Transmit(transmission) = requester
-        .service(oer_portable_time::Instant::from_micros(0))
+        .service(oer_portable_values_time::Instant::from_micros(0))
         .unwrap()
     else {
         panic!("setup must be ready");
@@ -104,7 +104,7 @@ fn peer_accepted_explicit_agreement_is_torn_down_not_installed() {
         .complete_transmission(
             transmission,
             oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome::Acknowledged,
-            oer_portable_time::Instant::from_micros(10),
+            oer_portable_values_time::Instant::from_micros(10),
         )
         .unwrap();
 
@@ -133,10 +133,10 @@ fn peer_accepted_explicit_agreement_is_torn_down_not_installed() {
     );
     assert_eq!(
         requester.next_deadline(),
-        Some(oer_portable_time::Instant::from_micros(0))
+        Some(oer_portable_values_time::Instant::from_micros(0))
     );
     let IndividualTwtService::Transmit(teardown) = requester
-        .service(oer_portable_time::Instant::from_micros(10))
+        .service(oer_portable_values_time::Instant::from_micros(10))
         .unwrap()
     else {
         panic!("rollback teardown must be ready immediately");
@@ -269,8 +269,8 @@ fn idle_flow(
 
 #[test]
 fn queue_authority_follows_the_selected_flow_through_transmission() {
-    use oer_portable_clock::Clock as _;
-    let clock = oer_portable_time_virtual::VirtualClock::<1>::new();
+    use oer_portable_ports_clock::Clock as _;
+    let clock = oer_tools_test_time_virtual::VirtualClock::<1>::new();
     let mut requester = IndividualTwtRequester::new(CONFIG);
     let flow = proposal(IndividualTwtImplicit::Implicit)
         .parameters
@@ -291,7 +291,7 @@ fn queue_authority_follows_the_selected_flow_through_transmission() {
         IndividualTwtFlowAccess::Transmitting(_)
     ));
     clock
-        .advance(oer_portable_time::Duration::from_micros(10))
+        .advance(oer_portable_values_time::Duration::from_micros(10))
         .unwrap();
     requester
         .complete_transmission(
@@ -324,8 +324,8 @@ fn queue_authority_follows_the_selected_flow_through_transmission() {
 
 #[test]
 fn a_foreign_proposal_does_not_mutate_either_flow() {
-    use oer_portable_clock::Clock as _;
-    let clock = oer_portable_time_virtual::VirtualClock::<1>::new();
+    use oer_portable_ports_clock::Clock as _;
+    let clock = oer_tools_test_time_virtual::VirtualClock::<1>::new();
     let mut requester = IndividualTwtRequester::new(CONFIG);
     let proposal = proposal(IndividualTwtImplicit::Implicit);
     let selected = IndividualTwtFlowId::new(1).unwrap();
@@ -345,8 +345,8 @@ fn a_foreign_proposal_does_not_mutate_either_flow() {
 
 #[test]
 fn every_previous_nontransmitting_occupied_phase_still_permits_teardown() {
-    use oer_portable_clock::Clock as _;
-    let clock = oer_portable_time_virtual::VirtualClock::<1>::new();
+    use oer_portable_ports_clock::Clock as _;
+    let clock = oer_tools_test_time_virtual::VirtualClock::<1>::new();
     let flow = proposal(IndividualTwtImplicit::Implicit)
         .parameters
         .flow_id();
@@ -390,9 +390,9 @@ fn every_previous_nontransmitting_occupied_phase_still_permits_teardown() {
 /// setup and the teardown in flight wait for their own.
 #[test]
 fn a_stale_generation_ends_neither_the_setup_nor_the_teardown_in_flight() {
-    use oer_portable_clock::Clock as _;
+    use oer_portable_ports_clock::Clock as _;
     use oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome;
-    let clock = oer_portable_time_virtual::VirtualClock::<1>::new();
+    let clock = oer_tools_test_time_virtual::VirtualClock::<1>::new();
     let mut requester = IndividualTwtRequester::new(CONFIG);
     let flow = proposal(IndividualTwtImplicit::Implicit)
         .parameters

@@ -5,8 +5,7 @@
 //! reads, its analog commands) and its result and record, against what the
 //! vendor's procedure does, written out here.
 
-use oer_portable_time::Instant;
-use oer_portable_time_virtual::VirtualCounter;
+use oer_portable_values_time::Instant;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::{
     radio::phy::registers::journal::JournalPlacement,
@@ -15,6 +14,7 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Accumulators;
@@ -38,8 +38,8 @@ use crate::{
 /// A counter over a run's time: each sample moves it a microsecond.
 struct Ticking<'t>(&'t VirtualCounter);
 
-impl oer_portable_settle::SettleCounter for Ticking<'_> {
-    fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+impl oer_portable_ports_settle::SettleCounter for Ticking<'_> {
+    fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
         limit.micros()
     }
     fn sample(&self) -> u32 {
@@ -47,7 +47,7 @@ impl oer_portable_settle::SettleCounter for Ticking<'_> {
     }
 }
 
-impl oer_portable_clock::Clock for Ticking<'_> {
+impl oer_portable_ports_clock::Clock for Ticking<'_> {
     fn now(&self) -> Instant {
         Instant::from_micros(u64::from(self.0.now()))
     }
@@ -1269,8 +1269,8 @@ mod crystal_duty {
         marks: core::cell::RefCell<std::vec::Vec<(crate::wait::Departure, usize)>>,
     }
 
-    impl oer_portable_settle::SettleCounter for Departing<'_> {
-        fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+    impl oer_portable_ports_settle::SettleCounter for Departing<'_> {
+        fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
             limit.micros()
         }
         fn sample(&self) -> u32 {
@@ -1523,7 +1523,10 @@ mod crystal_duty {
                     record,
                     WaitSite::CrystalDuty,
                 );
-                (outcome, oer_portable_clock::Clock::now(counter).as_micros())
+                (
+                    outcome,
+                    oer_portable_ports_clock::Clock::now(counter).as_micros(),
+                )
             },
             |counter, hardware| {
                 vendor(counter, hardware, 0x1e, 0, 12, SDM, first(0x1e), End::Whole);
@@ -1657,7 +1660,9 @@ mod bounds {
     /// A force test idle at its window's last read.
     fn longest() -> PbusScript {
         PbusScript::Idle(HostIdle::AfterEachCommand(
-            oer_portable_time::Duration::from_micros(crate::wait::poll::OBSERVATION_MICROS + 1),
+            oer_portable_values_time::Duration::from_micros(
+                crate::wait::poll::OBSERVATION_MICROS + 1,
+            ),
         ))
     }
 

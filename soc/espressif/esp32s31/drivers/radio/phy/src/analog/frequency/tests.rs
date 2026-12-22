@@ -4,7 +4,7 @@ use super::{
     phy_frequency_xtal_duty, read_word, record_address,
 };
 use crate::analog::rfpll::SynthesizerFrequency;
-use oer_portable_mmio::LayoutWord;
+use oer_portable_machine_mmio::LayoutWord;
 
 const REQUEST: PhyFrequencyTableRequest = PhyFrequencyTableRequest {
     parameters: PhyFrequencyTableParameters {

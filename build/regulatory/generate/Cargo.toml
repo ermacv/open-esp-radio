@@ -1,0 +1,21 @@
+[package]
+name = "oer-build-regulatory-generate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The regulatory domains' data, a subset of wireless-regdb: its comparison with the database and its render"
+
+[dependencies]
+clap = { workspace = true, features = ["derive"] }
+serde = { workspace = true, features = ["derive"] }
+toml = { workspace = true }
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "regulatory-generate"
+path = "src/main.rs"

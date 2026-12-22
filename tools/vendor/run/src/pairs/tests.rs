@@ -11,7 +11,7 @@ fn access(
 ) -> Access {
     Access {
         region,
-        offset: oer_portable_address_space::Offset::new(offset),
+        offset: oer_portable_values_address_space::Offset::new(offset),
         width: Width::Word,
         direction,
         value,
@@ -36,7 +36,7 @@ fn a_side_s_steps_are_its_commands_its_other_accesses_and_its_time() {
     let steps = steps(&entries);
     assert_eq!(steps.len(), 4, "{steps:?}");
     assert!(
-        matches!(steps.first(), Some(Step::Access(first)) if first.offset == oer_portable_address_space::Offset::new(0x20))
+        matches!(steps.first(), Some(Step::Access(first)) if first.offset == oer_portable_values_address_space::Offset::new(0x20))
     );
     assert!(matches!(steps.get(1), Some(Step::Command(command)) if command.byte == 0x05));
     assert_eq!(
@@ -50,7 +50,7 @@ fn a_side_s_steps_are_its_commands_its_other_accesses_and_its_time() {
 fn time_is_the_same_by_what_it_asks_and_other_steps_exactly() {
     let word = Word {
         region: regions::i2c_ana_mst::REGION,
-        offset: oer_portable_address_space::Offset::new(0),
+        offset: oer_portable_values_address_space::Offset::new(0),
     };
     let wait = |bound| {
         Step::Time(Time::Wait {

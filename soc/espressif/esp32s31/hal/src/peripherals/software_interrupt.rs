@@ -7,7 +7,7 @@
 //! interrupt part holds no register: the handler lowers the line through
 //! the line's owner, which the executor or the doorbell publishes.
 
-use oer_portable_mmio::{At, InterruptSource, Placement};
+use oer_portable_machine_mmio::{At, InterruptSource, Placement};
 use oer_soc_espressif_esp32s31_pac::{
     hp_system, instances,
     ownership::{
@@ -34,7 +34,7 @@ macro_rules! software_interrupt {
         pub struct $irq(());
 
         impl InterruptSource for $irq {
-            const SOURCE: oer_portable_mmio::SourceNumber = <hp_system::$part as InterruptSource>::SOURCE;
+            const SOURCE: oer_portable_machine_mmio::SourceNumber = <hp_system::$part as InterruptSource>::SOURCE;
         }
 
         impl $line {
@@ -83,9 +83,9 @@ macro_rules! software_interrupt {
         }
 
         #[cfg(any(test, feature = "test-support"))]
-        impl<'a> $line<oer_portable_mmio::Host<'a>> {
+        impl<'a> $line<oer_portable_machine_mmio::Host<'a>> {
             /// The line over host memory from the instance's base.
-            pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+            pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
                 hp_system::$part::host(words).map(Self)
             }
         }

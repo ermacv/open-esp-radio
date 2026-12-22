@@ -3,8 +3,8 @@
 
 use core::cell::Cell;
 
-use oer_portable_settle::{Settle, SettleCounter, SettleLimit};
-use oer_portable_time::Duration;
+use oer_portable_ports_settle::{Settle, SettleCounter, SettleLimit};
+use oer_portable_values_time::Duration;
 
 /// The observation settle's limit, 20 µs.
 pub const LIMIT: SettleLimit = match SettleLimit::new(Duration::from_micros(20)) {

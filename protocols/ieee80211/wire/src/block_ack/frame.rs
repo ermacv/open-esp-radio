@@ -37,12 +37,12 @@ pub enum DelbaInitiator {
 /// A Block Ack agreement's window: the Buffer Size of an agreement, 1 to
 /// 1023 MPDUs (IEEE Std 802.11-2020, 9.4.1.13, a ten-bit field).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct BlockAckWindow(oer_portable_bounded::bits::U16<10>);
+pub struct BlockAckWindow(oer_portable_values_bounded::bits::U16<10>);
 
 impl BlockAckWindow {
     /// `mpdus`, when it is 1 to 1023.
     pub const fn new(mpdus: u16) -> Option<Self> {
-        match oer_portable_bounded::bits::U16::new(mpdus) {
+        match oer_portable_values_bounded::bits::U16::new(mpdus) {
             Ok(field) if mpdus != 0 => Some(Self(field)),
             _ => None,
         }
@@ -55,7 +55,7 @@ impl BlockAckWindow {
                 panic!("a Block Ack window is 1 to 1023 MPDUs");
             }
         }
-        Self(oer_portable_bounded::bits::U16::constant::<MPDUS>())
+        Self(oer_portable_values_bounded::bits::U16::constant::<MPDUS>())
     }
 
     /// The MPDUs.
@@ -82,7 +82,7 @@ pub struct WindowWithin<const MOST: usize>(BlockAckWindow);
 impl<const MOST: usize> WindowWithin<MOST> {
     /// The widest.
     pub const WHOLE: Self = {
-        let window = match oer_portable_bounded::Index::<{ 1 << u16::BITS }>::new(MOST) {
+        let window = match oer_portable_values_bounded::Index::<{ 1 << u16::BITS }>::new(MOST) {
             Ok(window) => BlockAckWindow::new(window.to_u16()),
             Err(_) => None,
         };
@@ -115,7 +115,7 @@ pub enum BufferSize {
 
 impl BufferSize {
     /// The subfield holding `field`.
-    pub const fn of_field(field: oer_portable_bounded::bits::U16<10>) -> Self {
+    pub const fn of_field(field: oer_portable_values_bounded::bits::U16<10>) -> Self {
         if field.get() == 0 {
             Self::Unnamed
         } else {
@@ -124,9 +124,9 @@ impl BufferSize {
     }
 
     /// Its ten bits.
-    pub const fn field(self) -> oer_portable_bounded::bits::U16<10> {
+    pub const fn field(self) -> oer_portable_values_bounded::bits::U16<10> {
         match self {
-            Self::Unnamed => oer_portable_bounded::bits::U16::constant::<0>(),
+            Self::Unnamed => oer_portable_values_bounded::bits::U16::constant::<0>(),
             Self::Window(BlockAckWindow(field)) => field,
         }
     }
@@ -197,7 +197,7 @@ pub fn parse_block_ack_action(body: &[u8]) -> Option<BlockAckAction> {
     if ActionCategory::new(*category) != ActionCategory::BLOCK_ACK {
         return None;
     }
-    let mut reader = oer_portable_wire::Reader::new(fields);
+    let mut reader = oer_portable_values_wire::Reader::new(fields);
     match BlockAckActionCode::new(*action) {
         // SOURCE: IEEE Std 802.11-2020, 9.6.4.2 (ADDBA Request frame
         // format).
@@ -443,13 +443,13 @@ pub fn parse_compressed_block_ack_request(frame: &[u8]) -> Option<CompressedBloc
     })
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The Block Ack Policy subfield of a Block Ack Parameter Set.
     /// SOURCE: IEEE Std 802.11-2020, 9.4.1.13 (Block Ack Parameter Set
     /// field).
     pub enum BlockAckPolicy: u8 [1] { Delayed = 0, Immediate = 1 }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.1.13 (Block Ack Parameter Set
     /// field).
     pub struct AddbaParameters[2] (little) {
@@ -487,7 +487,7 @@ impl AddbaParameters {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.1.14 (Block Ack Timeout Value
     /// field), in time units.
     pub struct BlockAckTimeout[2] (little) {
@@ -506,7 +506,7 @@ impl BlockAckTimeout {
         crate::tsf::TimeUnits::new(self.time_units())
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.1.16 (DELBA Parameter Set
     /// field).
     pub struct DelbaParameters[2] (little) {
@@ -515,7 +515,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.3.1.7.1 (BAR Control field). Its
     /// bit 0, the BAR Ack Policy of earlier editions, is reserved there.
     pub struct BarControlFields[2] (little) {

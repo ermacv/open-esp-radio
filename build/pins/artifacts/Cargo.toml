@@ -1,0 +1,23 @@
+[package]
+name = "oer-build-pins-artifacts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The pins of a chip's vendor artifacts: the one reader of artifacts.toml and where a pinned artifact lies in a checkout"
+
+[dependencies]
+oer-build-chip-profile = { path = "../../chip/profile" }
+serde = { workspace = true, features = ["derive"] }
+toml = { workspace = true }
+oer-tools-os-process = { path = "../../../tools/os/process" }
+oer-tools-os-durable = { path = "../../../tools/os/durable" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+oer-build-chip-facts = { path = "../../chip/facts" }
+oer-tools-os-durable = { path = "../../../tools/os/durable", features = ["test-support"] }

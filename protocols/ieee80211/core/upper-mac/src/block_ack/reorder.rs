@@ -26,7 +26,7 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{BlockAckWindow, WindowWithi
 
 use core::num::NonZeroUsize;
 
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 /// The widest window a [`RxReorderBuffer`] holds: its occupancy bitmap has
