@@ -64,8 +64,8 @@ pub use service::{
     BindRefused, EndCause, Ended, MemoryPolicy, Service, StopLane, serve_late_loans,
 };
 pub use socket::{
-    LateSocket, LendingLanes, LendingSocket, Lent, Observer, RESERVE_AHEAD, Received, Refusal,
-    Refused, Sent, Socket, SocketClosed, SocketLanes,
+    LateSocket, LateSocketState, LendingLanes, LendingSocket, Lent, Observer, RESERVE_AHEAD,
+    Received, Refusal, Refused, Sent, Socket, SocketClosed, SocketLanes,
 };
 pub use streams::{
     Acknowledged, Client, Connection, Kept, LateSeats, Listen, Listens, NoListener, NoSeats,

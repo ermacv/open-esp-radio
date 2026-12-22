@@ -26,17 +26,6 @@ impl Serials {
         self.0 = self.0.wrapping_add(1);
         Serial(self.0)
     }
-
-    /// The next number, given only when `take` accepts it: a refusal leaves
-    /// the counter as it was.
-    pub(crate) fn next_if(&mut self, take: impl FnOnce(Serial) -> bool) -> bool {
-        let next = self.0.wrapping_add(1);
-        let taken = take(Serial(next));
-        if taken {
-            self.0 = next;
-        }
-        taken
-    }
 }
 
 #[cfg(test)]
@@ -44,18 +33,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_counter_gives_each_number_once_and_a_refusal_takes_none() {
+    fn a_counter_gives_each_number_once() {
         let mut serials = Serials::new();
-        let first = serials.next();
-        let mut offered = None;
-        assert!(!serials.next_if(|serial| {
-            offered = Some(serial);
-            false
-        }));
-        let second = serials.next();
-        assert_eq!(offered, Some(second));
+        let (first, second) = (serials.next(), serials.next());
         assert!(second > first);
-        assert!(serials.next_if(|serial| serial > second));
         assert!(serials.next() > second);
     }
 

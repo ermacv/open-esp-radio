@@ -393,7 +393,7 @@ fn without_memory_a_text_is_lost_and_comes_again() {
     bench(|b| {
         let id = b.open();
         let mut taken = std::vec::Vec::new();
-        while let Some(block) = b.net.pool().take() {
+        while let Ok(block) = b.net.pool().take() {
             taken.push(block);
         }
         b.events.0.clear();
@@ -430,7 +430,7 @@ fn a_window_opens_when_the_pool_has_blocks_again() {
             at += length;
         }
         let mut taken = std::vec::Vec::new();
-        while let Some(block) = b.net.pool().take() {
+        while let Ok(block) = b.net.pool().take() {
             taken.push(block);
         }
         let mut read = std::vec::Vec::new();
@@ -500,7 +500,7 @@ fn a_window_that_was_announced_is_memory_that_is_there() {
         b.syn();
         b.accepts(b.syn_options());
         let mut others = std::vec::Vec::new();
-        while let Some(block) = b.net.pool().take() {
+        while let Ok(block) = b.net.pool().take() {
             others.push(block);
         }
         assert_eq!(b.free(), 3);

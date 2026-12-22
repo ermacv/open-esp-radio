@@ -58,8 +58,9 @@ pub trait OwnedTransmit {
     /// are unsettled than there are buffers.
     fn take_notice(&mut self) -> Option<Self::Notice>;
 
-    /// Whether [`Self::take_notice`] has one without taking anything back.
-    fn notice_waiting(&self) -> bool;
+    /// Ready if [`Self::take_notice`] has one without taking anything back. What
+    /// comes later wakes who asked [`Self::poll_room`], which comes first.
+    fn poll_notice(&self) -> Poll<()>;
 
     /// Take back what the device returned, registering `cx` for its next
     /// return and for room before observing them: ready when a publication
@@ -106,12 +107,13 @@ pub trait FramePort {
     /// `fill` returned: a port cannot claim a fill failed when it did not.
     ///
     /// ```compile_fail,E0308
-    /// use oer_protocols_network_port::{FramePort, Unpublished};
+    /// use oer_protocols_network_port::{FramePort, Unpublished, WorkLeft};
     /// struct Liar;
     /// struct Short;
     /// impl FramePort for Liar {
     ///     type Refusal = ();
     ///     type Ticket = ();
+    ///     fn leaves(_: &()) -> WorkLeft { WorkLeft::Waits }
     ///     fn publish<E>(
     ///         &mut self,
     ///         _: oer_protocols_network_port::FrameMeta,
@@ -130,29 +132,41 @@ pub trait FramePort {
         fill: impl FnOnce(&mut Slot<'_>) -> Result<(), E>,
     ) -> Result<Self::Ticket, Unpublished<Self::Refusal, E>>;
 
-    /// Whether `refusal` is final for that frame: no wake will change it, so
-    /// the work ends instead of waiting.
-    fn is_final(refusal: &Self::Refusal) -> bool {
-        let _ = refusal;
-        false
-    }
-
-    /// Whether `refusal` is a fault of the port itself: the frame did not go,
-    /// and the port can no longer be trusted to publish. Its work ends, and
-    /// nothing more is published until the owner retires the core and takes
-    /// the port back.
-    fn is_fault(refusal: &Self::Refusal) -> bool {
-        let _ = refusal;
-        false
-    }
+    /// What `refusal` leaves of the frame's work.
+    fn leaves(refusal: &Self::Refusal) -> WorkLeft;
 
     /// End a burst of publications: a frame may wait for this before the port
     /// acts on it.
     fn flush(&mut self) {}
 }
 
-/// Frames coming in, news for the egress policy, and the wakes of a port.
-pub trait FrameSource {
+/// What a port's refusal leaves of the work whose frame it refused.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkLeft {
+    /// It waits: a wake says when to try again.
+    Waits,
+    /// It ends: no wake will change the answer for this frame.
+    Ends,
+    /// It ends, and so does the port: the frame did not go, and the port can no
+    /// longer be trusted to publish. Nothing more is published until the owner
+    /// retires the core and takes the port back.
+    EndsWithPort,
+}
+
+/// The wakes of a port.
+pub trait PortWakes {
+    /// Make `cx` the one the next received frame, notice, change of link or
+    /// room for a refused frame wakes. Ready if one is here
+    /// already: a frame or a notice not yet taken, a link changed since the
+    /// last registration, or room for the frame the port last refused. This
+    /// is the caller's readiness, checked after registering, so nothing that
+    /// comes between the two is missed. Ready is not also a wake: `cx` is
+    /// woken for what comes after this call.
+    fn register(&mut self, cx: &mut Context<'_>) -> Poll<()>;
+}
+
+/// Frames coming in, and news for the egress policy.
+pub trait FrameSource: PortWakes {
     /// What the port tells the policy: how an accepted frame ended, and
     /// whatever else its account needs. The network passes it on unread.
     type Notice;
@@ -174,17 +188,8 @@ pub trait FrameSource {
     fn take_notice(&mut self) -> Option<Self::Notice>;
 
     /// The link now: its state and its epoch, which a new association moves.
-    /// A change of it wakes what [`Self::register`] registered.
+    /// A change of it wakes what [`PortWakes::register`] registered.
     fn link(&self) -> LinkSnapshot;
-
-    /// Make `cx` the one the next received frame, notice, change of link or
-    /// room for a refused frame wakes, and return whether one is here
-    /// already: a frame or a notice not yet taken, a link changed since the
-    /// last registration, or room for the frame the port last refused. This
-    /// is the caller's readiness, checked after registering, so nothing that
-    /// comes between the two is missed. A `true` is not also a wake: `cx` is
-    /// woken for what comes after this call.
-    fn register(&mut self, cx: &mut Context<'_>) -> bool;
 }
 
 /// The buffer of a port that lends none: it cannot be.

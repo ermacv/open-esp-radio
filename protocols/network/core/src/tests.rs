@@ -122,6 +122,16 @@ impl oer_protocols_network_port::EthernetFrame for Held {
     }
 }
 
+impl oer_protocols_network_port::PortWakes for Port {
+    fn register(&mut self, _: &mut core::task::Context<'_>) -> core::task::Poll<()> {
+        if self.received.is_empty() {
+            core::task::Poll::Pending
+        } else {
+            core::task::Poll::Ready(())
+        }
+    }
+}
+
 impl oer_protocols_network_port::FrameSource for Port {
     type Notice = ();
     type Held = Held;
@@ -165,22 +175,18 @@ impl oer_protocols_network_port::FrameSource for Port {
                 }
             })
     }
-
-    fn register(&mut self, _: &mut core::task::Context<'_>) -> bool {
-        !self.received.is_empty()
-    }
 }
 
 impl FramePort for Port {
     type Refusal = &'static str;
     type Ticket = ();
 
-    fn is_final(refusal: &&'static str) -> bool {
-        *refusal == "rejected"
-    }
-
-    fn is_fault(refusal: &&'static str) -> bool {
-        *refusal == "lost"
+    fn leaves(refusal: &&'static str) -> oer_protocols_network_port::WorkLeft {
+        match *refusal {
+            "rejected" => oer_protocols_network_port::WorkLeft::Ends,
+            "lost" => oer_protocols_network_port::WorkLeft::EndsWithPort,
+            _ => oer_protocols_network_port::WorkLeft::Waits,
+        }
     }
 
     fn publish<E>(
@@ -1448,6 +1454,29 @@ fn received_datagrams_are_refused_with_a_counted_reason() {
     });
 }
 
+/// A datagram without a block is counted by what it lacked: one that is free for
+/// its socket, or room below its group's limit.
+#[test]
+fn a_datagram_without_a_block_says_what_it_lacked() {
+    world!(|stack| {
+        let mut dropped = Dropped::default();
+        let group = stack.pool().group(1).unwrap();
+        let _socket = stack.open_in(5000, best_effort(), group).unwrap();
+        for _ in 0..2 {
+            stack.input(at(0), &udp_frame(7, 5000, b"x"), &mut dropped);
+        }
+        assert_eq!(dropped.0, [NetEvent::GroupLimit]);
+    });
+    world!(|stack| {
+        let mut dropped = Dropped::default();
+        // All that is free is the streams'.
+        stack.pool().keep(BLOCKS).unwrap();
+        let _socket = stack.open(5000, best_effort()).unwrap();
+        stack.input(at(0), &udp_frame(7, 5000, b"x"), &mut dropped);
+        assert_eq!(dropped.0, [NetEvent::NoBlock]);
+    });
+}
+
 #[test]
 fn a_broken_ipv4_header_is_counted_not_delivered() {
     world!(|stack| {
@@ -1484,7 +1513,7 @@ fn no_block_drops_a_received_datagram_and_counts_it() {
         let mut dropped = Dropped::default();
         let _socket = stack.open(5000, best_effort()).unwrap();
         let mut held = Vec::new();
-        while let Some(block) = stack.pool().take() {
+        while let Ok(block) = stack.pool().take() {
             held.push(block);
         }
         stack.input(at(0), &udp_frame(7, 5000, b"x"), &mut dropped);
@@ -1738,13 +1767,13 @@ fn a_group_counts_a_block_until_the_pool_has_it_back() {
         assert_eq!(block.group(), group);
         assert_eq!(pool.held(group), 1);
         assert!(
-            pool.take_as(group).is_none(),
+            pool.take_as(group).is_err(),
             "free blocks do not lift a limit"
         );
-        assert!(pool.take().is_some(), "the shared group has its own count");
+        assert!(pool.take().is_ok(), "the shared group has its own count");
         pool.give(block);
         assert_eq!(pool.held(group), 0);
-        assert!(pool.take_as(group).is_some());
+        assert!(pool.take_as(group).is_ok());
     });
 }
 
@@ -1852,8 +1881,8 @@ fn walk_blocks<B: Brand>(right: NetworkClaim<B>, seed: u64) {
                 let group = walk.below(3);
                 let wanted = stack.pool().free() > 0 && ledger.count(group) < LIMITS[group];
                 let block = stack.pool().take_as(groups[group]);
-                assert_eq!(block.is_some(), wanted, "step {step}");
-                if let Some(block) = block {
+                assert_eq!(block.is_ok(), wanted, "step {step}");
+                if let Ok(block) = block {
                     ledger.held.push((block, group));
                 }
             }

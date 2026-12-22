@@ -490,6 +490,15 @@ impl<'m, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize>
     }
 }
 
+/// Whether a [`LateSocket`] still brings something home.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LateSocketState {
+    /// Its socket, or a loan, is still out.
+    Owes,
+    /// Nothing is out: it may go.
+    Settled,
+}
+
 /// What a stop leaves of a socket: if the socket is dropped later, this
 /// gives the pool's holder what it held, and a lending socket's loans as
 /// their buffers come back.
@@ -504,8 +513,11 @@ impl<'m, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize>
     LateSocket<'_, 'm, B, SIZE, DEPTH, RECEIVED>
 {
     /// Bring home what came back: a dropped socket's blocks, and the loans of
-    /// lent buffers back with their port. Whether nothing is owed any more.
-    pub fn collect<const BLOCKS: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, BLOCKS>) -> bool {
+    /// lent buffers back with their port.
+    pub fn collect<const BLOCKS: usize>(
+        &mut self,
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+    ) -> LateSocketState {
         if !self.dropped
             && let Some(inbound) = self.abandon.try_receive()
         {
@@ -513,21 +525,29 @@ impl<'m, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize>
             self.dropped = true;
         }
         if let Some(loans) = &mut self.loans {
-            let _any = loans.collect(pool.loans());
+            loans.collect(pool.loans());
         }
-        self.dropped && self.loans.as_ref().is_none_or(LateLoans::settled)
+        if self.dropped && self.loans.as_ref().is_none_or(LateLoans::settled) {
+            LateSocketState::Settled
+        } else {
+            LateSocketState::Owes
+        }
     }
 
-    /// Whether anything came back to collect; `cx` hears the next.
-    pub(crate) fn poll(&mut self, cx: &mut core::task::Context<'_>) -> bool {
+    /// Ready if anything came back to collect; `cx` hears the next.
+    pub(crate) fn poll(&mut self, cx: &mut core::task::Context<'_>) -> Poll<()> {
         let mut ready = false;
         if !self.dropped {
             ready |= core::pin::pin!(self.abandon.ready()).poll(cx).is_ready();
         }
         if let Some(loans) = &self.loans {
-            ready |= loans.poll(cx);
+            ready |= loans.poll(cx).is_ready();
         }
-        ready
+        if ready {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
     }
 }
 

@@ -7,7 +7,7 @@
 //! refuses still has it.
 
 use core::mem::MaybeUninit;
-use core::task::Context;
+use core::task::{Context, Poll};
 
 use oer_protocols_network_core::{Block, Pool};
 
@@ -61,13 +61,10 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Home<'_, 'm, B, SIZE, BLOCKS
         self.closed.count() != 0
     }
 
-    fn drain<const POOL: usize>(&self, pool: &mut Pool<'m, B, SIZE, POOL>) -> bool {
-        let mut moved = false;
+    fn drain<const POOL: usize>(&self, pool: &mut Pool<'m, B, SIZE, POOL>) {
         while let Some(block) = self.takes.try_receive() {
             pool.give(block);
-            moved = true;
         }
-        moved
     }
 }
 
@@ -130,20 +127,20 @@ impl<B, const SIZE: usize, const BLOCKS: usize> Drop for ReturnEnd<'_, '_, B, SI
 }
 
 impl<'m, B, const SIZE: usize, const BLOCKS: usize> ReturnEnd<'_, 'm, B, SIZE, BLOCKS> {
-    /// Bring home what has arrived; whether anything had.
-    pub(crate) fn take_home<const POOL: usize>(&self, pool: &mut Pool<'m, B, SIZE, POOL>) -> bool {
-        self.home.drain(pool)
+    /// Bring home what has arrived.
+    pub(crate) fn take_home<const POOL: usize>(&self, pool: &mut Pool<'m, B, SIZE, POOL>) {
+        self.home.drain(pool);
     }
 
-    /// Whether a block waits; `cx` hears the next.
-    pub(crate) fn poll_waiting(&self, cx: &mut Context<'_>) -> bool {
-        self.home.takes.poll_ready(cx).is_ready()
+    /// Ready if a block waits; `cx` hears the next.
+    pub(crate) fn poll_waiting(&self, cx: &mut Context<'_>) -> Poll<()> {
+        self.home.takes.poll_ready(cx)
     }
 
     /// Close the lane for good and bring its blocks home, so what was accepted
     /// outlives this end in `pool`. A later `give` is refused.
     pub fn close<const POOL: usize>(self, pool: &mut Pool<'m, B, SIZE, POOL>) {
-        let _any = self.home.drain(pool);
+        self.home.drain(pool);
     }
 }
 

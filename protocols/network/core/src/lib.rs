@@ -134,8 +134,8 @@ mod serial;
 mod tcp;
 
 pub use block::{
-    Block, BlockPlace, BlockTooShort, BlocksOut, Claimed, CoreBrand, GROUPS, Group, GroupsFull,
-    Pool, claim,
+    Block, BlockPlace, BlockRefused, BlockTooShort, BlocksOut, Claimed, CoreBrand, GROUPS, Group,
+    GroupsFull, Pool, claim,
 };
 pub use brand::{Brand, LocalNetwork, NetworkClaim, with_local_network};
 pub use dhcp::server::{
@@ -151,7 +151,7 @@ pub use machine::{
     AddressState, Arrival, CommandId, CommandState, Configuration, Core, Datagram, DatagramSize,
     Declined, Demand, Ends, Evicted, Eviction, FillFailed, Grant, LendTo, NetEvent, OpenRefused,
     Outcome, Queued, Remote, RetiredResults, SendRefusal, SendRefused, SocketId, StaleSocket,
-    Undelivered, WhyUndelivered, WorkId,
+    TagState, Undelivered, WhyUndelivered, WorkId,
 };
 pub use owner::{Broken, Intake, LentDatagram, NetworkOwner, Retired, Transmitted, Unsent};
 pub use payload::{Payload, PayloadFull};

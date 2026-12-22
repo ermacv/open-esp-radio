@@ -297,7 +297,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
         else {
             return Ok(None);
         };
-        let mut block = pool.take_as(Group::streams()).ok_or(NoBlock)?;
+        let mut block = pool.take_as(Group::streams()).map_err(|_| NoBlock)?;
         if block.fill(text).is_err() {
             pool.give(block);
             return Err(NoBlock);
@@ -331,7 +331,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
         while self.cells.storage_len().saturating_mul(SIZE) < end {
             let cell = pool
                 .take_as(Group::streams())
-                .ok_or(Entered::Dropped(Dropped::Memory))?;
+                .map_err(|_| Entered::Dropped(Dropped::Memory))?;
             if let Err(cell) = self.cells.push_back(cell) {
                 pool.give(cell);
                 return Err(Entered::Dropped(Dropped::Memory));

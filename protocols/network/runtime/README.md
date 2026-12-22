@@ -179,8 +179,8 @@ and ordinary work is known apart from returns:
 | Source | Ready when the pass registers |
 | --- | --- |
 | stop, each lane | a message waits; a blocked receive lane has room |
-| port (`FrameSource::register`) | its return value: a frame or a notice not yet taken, a link changed since the last registration, room for the frame it last refused |
-| producer (`Produce::register`) | with offers wanted, its return value (data `offer` has not handed out); always, a generation the service has not checked yet, or a hold no longer current, which the service reads itself |
+| port (`PortWakes::register`) | it says so: a frame or a notice not yet taken, a link changed since the last registration, room for the frame it last refused |
+| producer (`Produce::register`) | with offers wanted, it says so (data `offer` has not handed out); always, a generation the service has not checked yet, or a hold gone stale, which the service reads itself |
 | returns | taken at once, as above: ready only if a block came home for a socket that waits for one |
 | time | the deadline (the core's, memory pressure's, the producer's) has come |
 

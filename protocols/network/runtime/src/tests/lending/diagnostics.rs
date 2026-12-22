@@ -100,3 +100,43 @@ fn off_lending_diagnostics_count_nothing_and_change_nothing() {
     assert_eq!(on.1, off.1, "the same drops");
     assert_eq!(on.2, off.2, "the same turns, passes and returns");
 }
+
+/// The loan of an earlier service's socket counts when it comes back, while that
+/// socket itself is still held.
+#[test]
+fn a_late_loan_counts_though_its_socket_is_held() {
+    with_local_network(|right| {
+        let (mut service, _copying, mut lending, wire, stop) = lending(right, 2, 0);
+        let clock = Box::leak(Box::new(VirtualClock::new()));
+        let drive = async {
+            arrive(&wire, LENDING, b"held");
+            let held = lending.receive().await.unwrap();
+            stop.try_send(()).ok().unwrap();
+            held
+        };
+        let (_, held) = run_tasks(clock, service.run(clock, &mut Drops::default()), drive);
+        let mut ended = service.retire();
+        let late = ended.sockets.each_mut().map(Option::take);
+        let retired = ended.retired;
+        let interface =
+            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
+        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
+        let probe = Probe::on();
+        let next: TestPair<'_, _, BLOCKS> = Service::new(owner, MemoryPolicy::KEEP, stopping);
+        let mut next = next.with_diagnostics(probe.clone());
+        for late in late.into_iter().flatten() {
+            next.adopt(late).ok().unwrap();
+        }
+        let drive = async {
+            settle().await;
+            drop(held);
+            settle().await;
+            stop.try_send(()).ok().unwrap();
+        };
+        run_tasks(clock, next.run(clock, &mut Drops::default()), drive);
+        let total = probe.total();
+        assert_eq!((total.return_batches, total.credits_restored), (1, 1));
+        drop(lending);
+    });
+}

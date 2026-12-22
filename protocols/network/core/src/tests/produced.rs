@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::vec::Vec;
 
 use super::*;
-use crate::{Declined, Ends, Payload, WorkId};
+use crate::{Declined, Ends, Payload, TagState, WorkId};
 use oer_protocols_network_port::Held;
 
 /// The data a producer writes for `work`: its place, then a count.
@@ -60,6 +60,17 @@ fn produce_next<B>(
 /// outcome.
 fn end_of<B>(stack: &mut Stack<B>, ends: &Ends<B>) -> Option<(WorkId, u32, Outcome)> {
     stack.next_declared_end(ends, &())
+}
+
+/// Every tag is current but `stale`.
+fn all_but(stale: u32) -> impl Fn(&u32) -> TagState + Copy {
+    move |tag| {
+        if *tag == stale {
+            TagState::Stale
+        } else {
+            TagState::Current
+        }
+    }
 }
 
 #[test]
@@ -487,9 +498,9 @@ fn withdrawal_ends_a_declared_work_declined_without_the_port() {
     world!(|stack| {
         let socket = stack.open_local(6000, best_effort()).unwrap();
         let work = stack.declare(at(0), &socket, broadcast(), 8, 25).unwrap();
-        let keep_others = |tag: &u32| *tag != 25;
-        assert_eq!(stack.withdraw_declared(&socket, keep_others), 1);
-        assert_eq!(stack.withdraw_declared(&socket, keep_others), 0, "once");
+        let state = all_but(25);
+        assert_eq!(stack.withdraw_declared(&socket, state), 1);
+        assert_eq!(stack.withdraw_declared(&socket, state), 0, "once");
         assert!(stack.poll_demand(at(0)).is_none());
         assert_eq!(
             end_of(stack, &socket.ends()),
@@ -598,7 +609,7 @@ fn two_open_works_never_share_an_identity() {
         let first = stack.declare(at(0), &socket, broadcast(), 8, 28).unwrap();
         let second = stack.declare(at(0), &socket, broadcast(), 8, 29).unwrap();
         assert_ne!(first, second);
-        assert_eq!(stack.withdraw_declared(&socket, |tag| *tag != 28), 1);
+        assert_eq!(stack.withdraw_declared(&socket, all_but(28)), 1);
         assert_eq!(
             end_of(stack, &socket.ends()),
             Some((first, 28, Outcome::Declined))
@@ -657,7 +668,7 @@ fn the_neighbor_counter_moves_on_every_release_of_protection() {
         assert_eq!(end_of(stack, &socket.ends()).map(|end| end.0), Some(work));
         // A withdrawal.
         let work = stack.declare(at(1), &socket, peer(), 8, 33).unwrap();
-        assert_eq!(stack.withdraw_declared(&socket, |tag| *tag != 33), 1);
+        assert_eq!(stack.withdraw_declared(&socket, all_but(33)), 1);
         moved(stack, "a withdrawal");
         assert_eq!(end_of(stack, &socket.ends()).map(|end| end.0), Some(work));
         // A final refusal of the port.

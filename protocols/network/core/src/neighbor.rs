@@ -38,13 +38,32 @@ pub(crate) enum Entry {
     },
 }
 
-/// What is known of an address.
+/// What a look for an address found.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Lookup {
+pub(crate) enum Look {
     Known,
+    /// It is asked for already.
     Asking,
+    /// Nothing, and this entry is the one to ask for it in.
+    Room(NeighborIndex),
     /// Every entry holds a neighbor a datagram needs, so this one cannot be.
     Full,
+}
+
+/// An entry whose neighbor expired, and that may be asked for again there.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Expired {
+    index: NeighborIndex,
+    pub(crate) address: Ipv4Address,
+}
+
+/// What a packet taught the table.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Learned {
+    /// Where its sender is.
+    Neighbor,
+    /// Nothing: a stranger's packet was for another, or no entry is free.
+    Nothing,
 }
 
 /// The count of known-entry changes past which a finding never holds again.
@@ -145,37 +164,44 @@ impl<const N: usize> Neighbors<N> {
         self.known != EXHAUSTED && holds.known == self.known && now < holds.expires
     }
 
-    /// Find `address`, or begin asking for it: in its own expired entry, a
-    /// free one, or the known one that expires first among those `needed`
-    /// says no datagram holds. An accepted datagram's neighbor is never
-    /// evicted, so one datagram never asks another's neighbor away.
+    /// Find `address`, or begin asking for it, as [`Self::look`] says.
     pub(crate) fn resolve(
         &mut self,
         now: Instant,
         address: Ipv4Address,
         serial: Serial,
         needed: impl Fn(Ipv4Address) -> bool,
-    ) -> Lookup {
+    ) -> Look {
+        let look = self.look(now, address, needed);
+        if let Look::Room(index) = look {
+            self.ask_in(index, now, address, serial);
+        }
+        look
+    }
+
+    /// What is known of `address`, or the entry to ask for it in: its own
+    /// expired one, a free one, or the known one that expires first among those
+    /// `needed` says no datagram holds. An accepted datagram's neighbor is never
+    /// evicted, so one datagram never asks another's neighbor away.
+    pub(crate) fn look(
+        &self,
+        now: Instant,
+        address: Ipv4Address,
+        needed: impl Fn(Ipv4Address) -> bool,
+    ) -> Look {
         for entry in &self.entries {
             match *entry {
                 Entry::Known {
                     address: known,
                     expires,
                     ..
-                } if known == address && now < expires => return Lookup::Known,
-                Entry::Asking { address: asked, .. } if asked == address => {
-                    return Lookup::Asking;
-                }
+                } if known == address && now < expires => return Look::Known,
+                Entry::Asking { address: asked, .. } if asked == address => return Look::Asking,
                 Entry::Known { .. } | Entry::Asking { .. } | Entry::Free => {}
             }
         }
-        match self.room_for(address, needed) {
-            Some(index) => {
-                self.ask_in(index, now, address, serial);
-                Lookup::Asking
-            }
-            None => Lookup::Full,
-        }
+        self.room_for(address, needed)
+            .map_or(Look::Full, Look::Room)
     }
 
     /// Begin asking for `address`, which has no entry, where
@@ -193,26 +219,16 @@ impl<const N: usize> Neighbors<N> {
         }
     }
 
-    /// Whether `address` has an entry or would find one, as
-    /// [`Self::resolve`] looks for it.
-    pub(crate) fn admits(
-        &self,
-        address: Ipv4Address,
-        needed: impl Fn(Ipv4Address) -> bool,
-    ) -> bool {
-        self.holds(address) || self.room_for(address, needed).is_some()
-    }
-
     /// The entry to ask for `address` in, if there is one.
     fn room_for(
         &self,
         address: Ipv4Address,
         needed: impl Fn(Ipv4Address) -> bool,
-    ) -> Option<usize> {
-        let mut oldest: Option<(usize, Instant)> = None;
+    ) -> Option<NeighborIndex> {
+        let mut oldest: Option<(u8, Instant)> = None;
         let mut free = None;
         let mut own = None;
-        for (index, entry) in self.entries.iter().enumerate() {
+        for (index, entry) in (0_u8..=u8::MAX).zip(&self.entries) {
             match *entry {
                 Entry::Known {
                     address: known,
@@ -230,12 +246,20 @@ impl<const N: usize> Neighbors<N> {
                 Entry::Free => free = free.or(Some(index)),
             }
         }
-        own.or(free).or(oldest.map(|(index, _)| index))
+        own.or(free)
+            .or(oldest.map(|(index, _)| index))
+            .map(NeighborIndex)
     }
 
     /// Ask for `address` in the entry `index`, whatever it held.
-    fn ask_in(&mut self, index: usize, now: Instant, address: Ipv4Address, serial: Serial) {
-        let Some(entry) = self.entries.get_mut(index) else {
+    fn ask_in(
+        &mut self,
+        NeighborIndex(index): NeighborIndex,
+        now: Instant,
+        address: Ipv4Address,
+        serial: Serial,
+    ) {
+        let Some(entry) = self.entries.get_mut(usize::from(index)) else {
             return;
         };
         let replaced = matches!(entry, Entry::Known { .. });
@@ -288,53 +312,41 @@ impl<const N: usize> Neighbors<N> {
         }
     }
 
-    /// The addresses whose known entries expired by `now`, each once: what
-    /// [`Self::reask`] would ask again for. Usually none, and never more
+    /// The known entries that expired by `now`: what [`Self::reask`] asks
+    /// again for. Usually none, and never more
     /// than the table holds, so a caller looks at its own work only for
     /// these.
-    pub(crate) fn expired(&self, now: Instant) -> [Option<Ipv4Address>; N] {
+    pub(crate) fn expired(&self, now: Instant) -> [Option<Expired>; N] {
         let mut expired = [None; N];
-        for (slot, entry) in expired.iter_mut().zip(&self.entries) {
+        for ((slot, entry), index) in expired.iter_mut().zip(&self.entries).zip(0_u8..=u8::MAX) {
             if let Entry::Known {
                 address, expires, ..
             } = *entry
                 && now >= expires
             {
-                *slot = Some(address);
+                *slot = Some(Expired {
+                    index: NeighborIndex(index),
+                    address,
+                });
             }
         }
         expired
     }
 
-    /// Ask again for `address` if its entry expired; whether it did.
-    pub(crate) fn reask(&mut self, now: Instant, address: Ipv4Address, serial: Serial) -> bool {
-        for entry in &mut self.entries {
-            if let Entry::Known {
-                address: known,
-                expires,
-                ..
-            } = *entry
-                && known == address
-                && now >= expires
-            {
-                *entry = Self::asking(now, address, serial);
-                self.moved();
-                return true;
-            }
-        }
-        false
+    /// Ask again for the neighbor of an `expired` entry, in its place.
+    pub(crate) fn reask(&mut self, now: Instant, expired: Expired, serial: Serial) {
+        self.ask_in(expired.index, now, expired.address, serial);
     }
 
     /// Note `address` at `hardware`. RFC 826 merges what it knows, and adds
     /// an entry only when the packet was for us ([`ArpTarget::Us`]).
-    /// Whether an entry took it.
     pub(crate) fn learn(
         &mut self,
         now: Instant,
         address: Ipv4Address,
         hardware: Eui48,
         target: ArpTarget,
-    ) -> bool {
+    ) -> Learned {
         let known = Entry::Known {
             address,
             hardware,
@@ -351,14 +363,14 @@ impl<const N: usize> Neighbors<N> {
             None if target == ArpTarget::Us => {
                 match self.entries.iter_mut().find(|entry| **entry == Entry::Free) {
                     Some(entry) => entry,
-                    None => return false,
+                    None => return Learned::Nothing,
                 }
             }
-            None => return false,
+            None => return Learned::Nothing,
         };
         *entry = known;
         self.moved();
-        true
+        Learned::Neighbor
     }
 
     /// The requests owed: each entry with its address and resolution.
@@ -509,29 +521,36 @@ mod tests {
     #[test]
     fn a_finding_never_holds_again_once_the_count_is_exhausted() {
         let mut table = Neighbors::<2>::new();
-        assert!(table.learn(
-            at(0),
-            Ipv4Address::new(PEER),
-            Eui48::new(FIRST),
-            ArpTarget::Us
-        ));
+        assert_eq!(
+            table.learn(
+                at(0),
+                Ipv4Address::new(PEER),
+                Eui48::new(FIRST),
+                ArpTarget::Us
+            ),
+            Learned::Neighbor
+        );
         table.known = 0;
         let found = table.find(at(1), Ipv4Address::new(PEER)).unwrap();
         assert!(table.holds_still(&found.holds(), at(1)));
         table.known = EXHAUSTED - 1;
-        assert!(table.learn(
-            at(1),
-            Ipv4Address::new(PEER),
-            Eui48::new(MOVED),
-            ArpTarget::Us
-        ));
-        assert!(
+        assert_eq!(
             table.learn(
                 at(1),
                 Ipv4Address::new(PEER),
                 Eui48::new(MOVED),
                 ArpTarget::Us
             ),
+            Learned::Neighbor
+        );
+        assert_eq!(
+            table.learn(
+                at(1),
+                Ipv4Address::new(PEER),
+                Eui48::new(MOVED),
+                ArpTarget::Us
+            ),
+            Learned::Neighbor,
             "a write past the end"
         );
         assert!(
@@ -551,12 +570,15 @@ mod tests {
     fn at_the_end_of_the_count_nothing_found_holds() {
         let mut table = Neighbors::<2>::new();
         table.known = EXHAUSTED;
-        assert!(table.learn(
-            at(0),
-            Ipv4Address::new(PEER),
-            Eui48::new(FIRST),
-            ArpTarget::Us
-        ));
+        assert_eq!(
+            table.learn(
+                at(0),
+                Ipv4Address::new(PEER),
+                Eui48::new(FIRST),
+                ArpTarget::Us
+            ),
+            Learned::Neighbor
+        );
         let found = table.find(at(1), Ipv4Address::new(PEER)).unwrap();
         assert_eq!(found.hardware, Eui48::new(FIRST));
         assert!(!table.holds_still(&found.holds(), at(1)));

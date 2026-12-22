@@ -11,7 +11,7 @@
 
 use core::mem::MaybeUninit;
 use core::ops::Range;
-use core::task::Context;
+use core::task::{Context, Poll};
 
 use crate::boundary::{Bell, Queue, Receiver, Sender};
 use embassy_futures::select::select4;
@@ -155,14 +155,14 @@ impl<'a, B, H, const RECEIVED: usize> LentEnd<'a, B, H, RECEIVED> {
         self.lent.try_send(lent).map_err(|_| LentLaneFull)
     }
 
-    /// Give back to `account` the loans whose buffers came back; whether any.
-    pub(crate) fn collect(&mut self, account: &mut Loans<B, GROUPS>) -> bool {
-        give_back(self.returns, &mut self.loans, account)
+    /// Give back to `account` the loans whose buffers came back.
+    pub(crate) fn collect(&mut self, account: &mut Loans<B, GROUPS>) {
+        give_back(self.returns, &mut self.loans, account);
     }
 
-    /// Whether a return waits; `cx` hears the next.
-    pub(crate) fn poll(&self, cx: &mut Context<'_>) -> bool {
-        self.returns.poll(cx).is_ready()
+    /// Ready if a return waits; `cx` hears the next.
+    pub(crate) fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
+        self.returns.poll(cx)
     }
 
     /// What outlives the service: the loans still out.
@@ -183,16 +183,14 @@ fn give_back<B, const RECEIVED: usize>(
     returns: &Bell,
     loans: &mut [Option<Loan<B>>; RECEIVED],
     account: &mut Loans<B, GROUPS>,
-) -> bool {
-    let back = returns.take();
+) {
     let mut taken = loans.iter_mut().filter_map(Option::take);
-    for _ in 0..back {
+    for _ in 0..returns.take() {
         let Some(loan) = taken.next() else {
             break;
         };
         account.give_back(loan);
     }
-    back != 0
 }
 
 /// A lending socket's loans after its service: they come back to whoever
@@ -203,8 +201,8 @@ pub(crate) struct LateLoans<'a, B, const RECEIVED: usize> {
 }
 
 impl<B, const RECEIVED: usize> LateLoans<'_, B, RECEIVED> {
-    pub(crate) fn collect(&mut self, account: &mut Loans<B, GROUPS>) -> bool {
-        give_back(self.returns, &mut self.loans, account)
+    pub(crate) fn collect(&mut self, account: &mut Loans<B, GROUPS>) {
+        give_back(self.returns, &mut self.loans, account);
     }
 
     /// Whether every loan came back.
@@ -212,8 +210,8 @@ impl<B, const RECEIVED: usize> LateLoans<'_, B, RECEIVED> {
         self.loans.iter().all(Option::is_none)
     }
 
-    pub(crate) fn poll(&self, cx: &mut Context<'_>) -> bool {
-        self.returns.poll(cx).is_ready()
+    pub(crate) fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
+        self.returns.poll(cx)
     }
 }
 

@@ -184,7 +184,7 @@ impl<
     }
 
     fn take(&mut self) -> Option<Block<'m, B, SIZE>> {
-        self.pool().take_as(Group::streams())
+        self.pool().take_as(Group::streams()).ok()
     }
 
     fn give(&mut self, block: Block<'m, B, SIZE>) {
