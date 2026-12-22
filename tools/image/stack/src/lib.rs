@@ -217,8 +217,10 @@ pub struct FunctionFacts {
     /// The exact argument registers `a0..a7` at each direct call the value
     /// analysis reached, by site; `None` where a value is not exact.
     pub call_arguments: BTreeMap<Address<Image>, [Option<u32>; 8]>,
-    /// The base of the table each unresolved transfer loads its target
-    /// from as `table[index]`, where it is known, by site.
+    /// The base of the table a transfer loads its target from as
+    /// `table[index]`, where the value analysis knows it, by site: the value
+    /// its `Dispatch` record gives, whether or not it followed the table, or
+    /// the register an unresolved transfer still holds it in.
     pub table_bases: BTreeMap<Address<Image>, Address<Image>>,
     /// Its dispatches through a compiler's jump table at a constant of the
     /// sweep's linear facts, by site: with [`Self::table_bases`], what
@@ -923,7 +925,9 @@ fn function_facts(
         observation = observe(&function, &jumps, &tables, control)?;
     }
     let mut transfers = swept.transfers;
-    let mut table_bases = BTreeMap::new();
+    // The indexing may write its sum over the base, so that no register
+    // holds the base at the jump: the record has it.
+    let mut table_bases = observation.dispatch_bases;
     let mut unresolved_registers = BTreeMap::new();
     for t in transfers.iter().filter(|t| t.target.is_none()) {
         let registers = observation.site_registers.get(&t.site);
