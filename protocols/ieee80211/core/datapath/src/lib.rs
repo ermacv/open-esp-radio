@@ -1,7 +1,3 @@
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "the radio's controller and the roles"
-)]
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
@@ -20,6 +16,7 @@
         clippy::disallowed_macros,
         clippy::unreachable,
         clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
         clippy::else_if_without_else,
         clippy::use_debug,
         reason = "test code: what the in-tests options of clippy.toml do not cover"

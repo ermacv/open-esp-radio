@@ -715,7 +715,11 @@ impl<K: Ieee80211Capabilities> DataPlane<K> {
             Linkage::Linked { link, ampdu, .. }
                 if link.ht.is_some() && tid.select(&link.windows).is_some() =>
             {
-                usize::from(ampdu.max_subframes).clamp(1, MAX_AGGREGATE)
+                match usize::from(ampdu.max_subframes) {
+                    0 => 1,
+                    more if more > MAX_AGGREGATE => MAX_AGGREGATE,
+                    most => most,
+                }
             }
             Linkage::Linked { .. } | Linkage::Unlinked => 1,
         }

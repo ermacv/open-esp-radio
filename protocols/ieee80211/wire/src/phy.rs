@@ -184,16 +184,16 @@ impl HtRate {
         let (_, _, bits_per_symbol) = self.parameters();
         // Bits a symbol of 3.6 or 4 us over quarters of a microsecond, as
         // octets, in lowest terms: a 32-bit core divides by a constant.
-        let bits = (bits_per_symbol as u32).saturating_mul(spacing.quarters_of_a_microsecond());
+        let bits = bits_per_symbol.saturating_mul(spacing.quarters_of_a_microsecond());
         if self.short_gi {
-            bits.saturating_mul(5).div_ceil(576)
+            bits.saturating_mul(5).saturating_add(575) / 576
         } else {
-            bits.div_ceil(128)
+            bits.saturating_add(127) / 128
         }
     }
 
     /// Tables 19-27/19-28: long/short GI rates and exact N_DBPS.
-    const fn parameters(self) -> (u32, u32, u64) {
+    const fn parameters(self) -> (u32, u32, u32) {
         macro_rules! rate {
             ($long:literal, $short:literal, $streams:literal) => {
                 const {
@@ -573,9 +573,9 @@ impl HeRate {
             .saturating_mul(5);
         // Over the symbol of 12.8 us and its guard interval, as octets.
         match self.gi_ltf {
-            HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns => bits.div_ceil(52_224),
-            HeGiLtf::Ltf2xGi1600Ns => bits.div_ceil(55_296),
-            HeGiLtf::Ltf4xGi3200Ns => bits.div_ceil(61_440),
+            HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns => bits.saturating_add(52_223) / 52_224,
+            HeGiLtf::Ltf2xGi1600Ns => bits.saturating_add(55_295) / 55_296,
+            HeGiLtf::Ltf4xGi3200Ns => bits.saturating_add(61_439) / 61_440,
         }
     }
 
@@ -715,7 +715,7 @@ impl PhyRate {
             Self::Ht(rate) => {
                 // N_DBPS uses long GI; short GI changes symbol time, not bits
                 // (IEEE Std 802.11-2020 19.4.3, Tables 19-27/19-28).
-                let bits_per_symbol = rate.parameters().2;
+                let bits_per_symbol = rate.parameters().2 as u64;
                 let streams = rate.mcs.spatial_streams() as u64;
                 // One BCC encoder per 300 Mb/s (19.4.3).
                 let encoders = checked!(ceil_div(rate.nominal_kbps() as u64, 300_000));
@@ -805,9 +805,9 @@ impl PhyRate {
                 };
                 let encoders = checked!(ceil_div(rate.nominal_kbps() as u64, 300_000));
                 checked!(
-                    checked!(symbols.checked_mul(rate.parameters().2)).checked_sub(checked!(
-                        16_u64.checked_add(checked!(6_u64.checked_mul(encoders)))
-                    ))
+                    checked!(symbols.checked_mul(rate.parameters().2 as u64)).checked_sub(
+                        checked!(16_u64.checked_add(checked!(6_u64.checked_mul(encoders))))
+                    )
                 )
             }
             Self::He(rate) => {
@@ -880,7 +880,7 @@ impl PhyRate {
                 // symbols of N_DBPS bits (19.4.3).
                 let preamble =
                     checked!(ht_preamble(rate.mcs.spatial_streams() as u64).checked_mul(1_000));
-                let symbols = checked!(ceil_div(data, rate.parameters().2));
+                let symbols = checked!(ceil_div(data, rate.parameters().2 as u64));
                 let symbol_ns: u64 = if rate.short_gi { 3_600 } else { 4_000 };
                 checked!(preamble.checked_add(checked!(symbols.checked_mul(symbol_ns))))
             }

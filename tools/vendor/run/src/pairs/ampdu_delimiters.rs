@@ -137,25 +137,39 @@ impl Spacing {
 /// is longer than, one of whole words and one not, one between them and one
 /// past every one.
 const CASES: [Case; 48] = {
-    let rates = [Rate::Ht20Mcs0, Rate::Ht20Mcs7ShortGi, Rate::Ht40Mcs7ShortGi];
-    let spacings = [Spacing::None, Spacing::Us4, Spacing::Us8, Spacing::Us16];
-    let psdus = [32, 38, 121, 400];
-    let mut cases = [Case {
-        rate: Rate::Ht20Mcs0,
-        spacing: Spacing::None,
-        psdu: 32,
-    }; 48];
-    let mut at = 0;
-    while at < cases.len() {
-        cases[at] = Case {
-            rate: rates[at / 16],
-            spacing: spacings[at / 4 % 4],
-            psdu: psdus[at % 4],
-        };
-        at += 1;
+    let mut cases = [case(0); 48];
+    let mut at = 0_usize;
+    let mut rest: &mut [Case] = &mut cases;
+    while let Some((next, left)) = rest.split_first_mut() {
+        *next = case(at);
+        at = at.saturating_add(1);
+        rest = left;
     }
     cases
 };
+
+/// The case at `at`: its frame the fastest to change, its rate the slowest.
+const fn case(at: usize) -> Case {
+    Case {
+        rate: match at / 16 {
+            0 => Rate::Ht20Mcs0,
+            1 => Rate::Ht20Mcs7ShortGi,
+            _ => Rate::Ht40Mcs7ShortGi,
+        },
+        spacing: match at / 4 % 4 {
+            0 => Spacing::None,
+            1 => Spacing::Us4,
+            2 => Spacing::Us8,
+            _ => Spacing::Us16,
+        },
+        psdu: match at % 4 {
+            0 => 32,
+            1 => 38,
+            2 => 121,
+            _ => 400,
+        },
+    }
+}
 
 /// The pair.
 pub const PAIR: Pair<Case> = Pair {
@@ -401,7 +415,7 @@ fn run_ours<'c>(
 
 /// The octets of `psdu` with its own delimiter, padded to four.
 const fn subframe(psdu: u16) -> u32 {
-    (psdu as u32 + 4).next_multiple_of(4)
+    (psdu as u32).saturating_add(4).next_multiple_of(4)
 }
 
 /// How ours differs from the vendor's `ppProcTxSecFrame`, computed from the
@@ -431,7 +445,12 @@ fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
     let subframe = subframe(case.psdu);
     let read = u32::from(case.spacing.vendor()).saturating_sub(subframe) / 4;
     let (bits, tenths) = case.rate.symbol();
-    let minimum = (case.spacing.micros() * 10 * bits).div_ceil(8 * tenths);
+    let minimum = (case
+        .spacing
+        .micros()
+        .saturating_mul(10)
+        .saturating_mul(bits))
+    .div_ceil(tenths.saturating_mul(8));
     let count = minimum.saturating_sub(subframe).div_ceil(4);
     vendor
         .iter()

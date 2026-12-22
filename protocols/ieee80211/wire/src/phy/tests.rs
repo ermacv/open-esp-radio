@@ -33,7 +33,7 @@ fn a_rate_s_minimum_subframe_is_what_it_sends_in_the_spacing_rounded_up() {
         let (bits, over, symbol) = match rate {
             PhyRate::Legacy(_) => continue,
             PhyRate::Ht(rate) => (
-                rate.parameters().2,
+                u64::from(rate.parameters().2),
                 1,
                 if rate.short_gi() { 3_600 } else { 4_000 },
             ),
@@ -337,7 +337,7 @@ fn every_const_rate_and_symbol_fraction_matches_the_standard_formula() {
                 assert_eq!(rate.nominal_kbps(), row[usize::from(index % 8)] * streams);
                 assert_eq!(
                     rate.parameters().2,
-                    u64::from(long[usize::from(index % 8)] * streams * 4 / 1_000)
+                    long[usize::from(index % 8)] * streams * 4 / 1_000
                 );
             }
         }

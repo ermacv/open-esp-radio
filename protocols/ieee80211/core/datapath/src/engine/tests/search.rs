@@ -654,7 +654,7 @@ impl<'w, 'id> World<'w, 'id> {
         }
         let mut turn = self.around.turn();
         let refused = "a request the engine's state admits was refused";
-        let answer = match ask {
+        match ask {
             Ask::Flows => {
                 let DataPlace::Stopped(data) = self.engine.data() else {
                     self.problems.push(refused);
@@ -662,7 +662,7 @@ impl<'w, 'id> World<'w, 'id> {
                 };
                 self.stop = Stop::NotAsked;
                 let _ = data.flows();
-                return None;
+                None
             }
             Ask::CloseGate | Ask::OpenGate => {
                 let DataPlace::Flowing(mut flowing) = self.engine.data() else {
@@ -785,8 +785,7 @@ impl<'w, 'id> World<'w, 'id> {
                     _ => None,
                 }
             }
-        };
-        answer
+        }
     }
 
     /// Whether the world awaits an end it asked for: a key's write that

@@ -36,7 +36,8 @@ impl AmpduLength {
         let padded = (self.last as u32).saturating_add(3) & !3;
         minimum
             .saturating_sub(DELIMITER.saturating_add(padded))
-            .div_ceil(DELIMITER)
+            .saturating_add(DELIMITER - 1)
+            / DELIMITER
     }
 
     /// The A-MPDU with the PSDU of `psdu` octets after its last MPDU, which

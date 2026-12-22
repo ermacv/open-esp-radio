@@ -211,9 +211,11 @@ fn what_ended_is_read_of_the_four_queues_at_once() {
 #[test]
 fn one_bit_up_ends_its_own_queue_alone() {
     use oer_chips_esp32s31_pac::wifi_mac::{complete_state, queue_state};
+    /// A word: its offset, its four queues' bits and its end.
+    type Word = (usize, [u32; 4], fn(MacTxQueueIndex) -> MacTxEnd);
     let completed = |queue| MacTxEnd::Completed(MacTxCompleted { queue });
     let timed_out = |queue| MacTxEnd::TimedOut(MacTxTimedOut { queue });
-    let words: [(usize, [u32; 4], fn(MacTxQueueIndex) -> MacTxEnd); 2] = [
+    let words: [Word; 2] = [
         (
             complete_state::OFFSET,
             [
