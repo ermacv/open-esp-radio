@@ -677,6 +677,12 @@ impl RsnConnectedSupplicant {
     /// installed. The replay frontier is this message from here on: an older
     /// one that still waits is stale, and a repeat of this one is a repeat.
     ///
+    /// SOURCE: IEEE Std 802.11-2020, 12.7.2, field d) (Key Replay Counter:
+    /// the supplicant's is not updated until the MIC is found valid), and
+    /// 12.7.6.4 (the steps on Message 3 update its last-seen value). A message
+    /// whose key data gives no keys does not move the frontier here: it may
+    /// come again under its counter.
+    ///
     /// Key data that does not unwrap or parse returns the error and leaves the
     /// supplicant ready for the next Group Message 1, with nothing retained.
     pub fn prepare_group_key_install<const N: usize, E: Aes128Engine>(

@@ -422,8 +422,12 @@ struct World<'id, const G: usize = 2> {
     curve: CurveEngine,
 }
 
-/// The station's link as the test world holds it.
-type TestLink = crate::link::LinkHandover<EngineKey, Caps>;
+/// The station's link as the test world, its engine, holds it.
+struct TestLink {
+    data: oer_protocols_ieee80211_core_datapath::plane::DataLink<Caps>,
+    numbers: TxNumbers,
+    carrying: Carrying,
+}
 
 /// What the station told its link's holder.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -700,55 +704,69 @@ macro_rules! record {
     };
 }
 
-/// Whether a frame the station sent goes under its pairwise key.
-#[derive(Clone, Copy, PartialEq)]
-enum Sealing {
-    Pairwise,
-    Open,
+/// The octets of a frame in its buffer; the port encodes a BlockAckReq, and
+/// the buffer holds none of it.
+fn frame_length(transmit: &StaTransmit<'_, Caps>) -> usize {
+    match &transmit.frame {
+        StaFrame::Individual(frame) => frame.len().get(),
+        StaFrame::Group(frame) => frame.len().get(),
+        StaFrame::BlockAckRequest { .. } => 0,
+    }
+}
+
+/// The data engine itself, in place of the world's: it is asked for what the
+/// station asks, and what it tells comes with [`DataEngine::told`].
+trait DataEngine {
+    fn link(&mut self, now: Instant, action: crate::link::LinkAction<Caps>);
+    fn install_pairwise(
+        &mut self,
+        now: Instant,
+        peer: oer_protocols_ieee802_wire::IndividualAddress,
+        key: Ccmp128Key,
+        spp: oer_protocols_ieee80211_wire::security::Spp,
+    );
+    fn install_group(&mut self, key_id: GroupKeyId, key: &Ccmp128Key, received: CcmpPacketNumber);
+    fn remove_group(&mut self, now: Instant, key_id: GroupKeyId);
+    /// Number and send one of the station's frames.
+    fn send(&mut self, transmit: &mut StaTransmit<'_, Caps>);
+    fn told(&mut self) -> Option<EngineTold>;
+}
+
+/// What the data engine tells the station.
+enum EngineTold {
+    KeyEnded(KeyEnd),
+    LinkReturned(SequenceNumber),
+    Frame(Vec<u8>, RxMeta),
 }
 
 /// One frame the station sent: the world records it and holds its tag
 /// until its end.
-fn transmitted(record: Record<'_>, mut transmit: StaTransmit<'_, Caps>, sealing: Sealing) {
-    // The link's holder numbers the link's frames as it submits them.
-    let keyed = sealing == Sealing::Pairwise
-        || matches!(
-            transmit.number,
-            crate::link::FrameNumber::Link {
-                protected: true,
-                ..
-            }
-        );
-    if let crate::link::FrameNumber::Link { .. } = transmit.number {
-        let link = record
-            .link
-            .as_mut()
-            .expect("a frame the link numbers goes while the world holds the link");
-        crate::link::number(link.numbers_mut(), &mut transmit)
-            .expect("the link numbers the station's frame");
-    }
-    // The engine draws every protected frame's packet number from its key:
-    // the link's holder for the link's frames, the port for the station's.
-    if keyed {
-        let key = match transmit.number {
-            crate::link::FrameNumber::Link { .. } => record
+fn transmitted(record: Record<'_>, mut transmit: StaTransmit<'_, Caps>) {
+    // The engine numbers the link's frames as they are submitted, and draws
+    // the packet number of each protected one from its key.
+    let keyed = match transmit.number {
+        crate::link::FrameNumber::Link { space, protected } => {
+            let link = record
                 .link
                 .as_mut()
-                .and_then(|link| link.numbers_and_key().1),
-            crate::link::FrameNumber::Open => record.pairwise.as_mut(),
-        };
-        let numbered = key
+                .expect("a frame the link numbers goes while the world holds the link");
+            let sequence = link.numbers.take(space).expect("the link has the space");
+            crate::link::number(&mut transmit, sequence)
+                .expect("the link numbers the station's frame");
+            protected
+        }
+        crate::link::FrameNumber::Open => false,
+    };
+    if keyed {
+        let numbered = record
+            .pairwise
+            .as_mut()
             .and_then(|key| key.allocate().ok())
             .expect("a protected frame goes under the engine's key");
         record.packet_numbers.push(numbered.value());
     }
     let frame: &[u8] = transmit.bytes;
-    let length = match &transmit.frame {
-        StaFrame::Individual(frame) => frame.len().get(),
-        StaFrame::Group(frame) => frame.len().get(),
-        // The port encodes a BlockAckReq; the buffer holds no bytes of it.
-        StaFrame::BlockAckRequest { .. } => 0,
-    };
+    let length = frame_length(&transmit);
     if length == 0 {
         record.frames.push(Vec::new());
         record.seen.push(Seen::Transmit {
@@ -821,11 +839,31 @@ impl<'id, const G: usize> World<'id, G> {
     /// Run the loop at `now` until neither machine owes an action; the
     /// port confirms configurations and ends transmissions at once.
     fn run(&mut self, now: Instant) {
+        self.run_over(now, None);
+    }
+
+    /// The same over `engine`, if there is one, instead of the world's own
+    /// link and keys.
+    fn run_over(&mut self, now: Instant, mut engine: Option<&mut dyn DataEngine>) {
         // The most actions a test's world takes in one run.
         const ACTIONS: usize = 12;
         let mut actions = 0;
         loop {
             let mut acted = false;
+            while let Some(told) = match &mut engine {
+                Some(engine) => engine.told(),
+                None => None,
+            } {
+                acted = true;
+                match told {
+                    EngineTold::KeyEnded(end) => self.input(now, StaInput::PairwiseKeyEnded(end)),
+                    EngineTold::LinkReturned(next) => self.station.link_returned(next),
+                    // A frame the station refuses is counted by its error.
+                    EngineTold::Frame(frame, meta) => {
+                        let _ = self.deliver(now, &frame, meta);
+                    }
+                }
+            }
             while let Some(action) = self.station.poll_action(now, &mut self.losses) {
                 acted = true;
                 if let StaAction::Compute(operation) = action {
@@ -863,7 +901,10 @@ impl<'id, const G: usize> World<'id, G> {
                             }
                         };
                         self.link_actions.push(seen);
-                        self.link_action(action);
+                        match &mut engine {
+                            Some(engine) => engine.link(now, action),
+                            None => self.link_action(action),
+                        }
                     }
                     StaAction::RequestChannel(request, place) => {
                         let answer = self.arbiter.request(now, request, place);
@@ -893,10 +934,7 @@ impl<'id, const G: usize> World<'id, G> {
                                 .unwrap();
                             match action {
                                 StaAction::Transmit(transmit) => {
-                                    transmitted(record!(self), transmit, Sealing::Open)
-                                }
-                                StaAction::TransmitProtected(transmit) => {
-                                    transmitted(record!(self), transmit, Sealing::Pairwise)
+                                    transmitted(record!(self), transmit)
                                 }
                                 _ => panic!("a Block Ack response is a control transmission"),
                             }
@@ -904,11 +942,16 @@ impl<'id, const G: usize> World<'id, G> {
                     }
                     StaAction::Ready(id) => self.arbiter.ready(id),
                     StaAction::SetHe(he) => self.seen.push(Seen::He(he)),
-                    StaAction::InstallPairwiseKey { key, spp, .. } => {
+                    StaAction::InstallPairwiseKey { peer, key, spp } => {
                         self.seen.push(Seen::InstallPairwise(*key.as_bytes()));
+                        if let Some(engine) = &mut engine {
+                            engine.install_pairwise(now, peer, key, spp);
+                            // What it tells comes before the next action.
+                            break;
+                        }
                         self.pairwise_spp = Some(spp);
                         self.pairwise = Some(engine_key());
-                        self.installed(now, StaInput::PairwiseKeyEnded);
+                        self.installed(now, StaInput::PairwiseKeyEnded(KeyEnd::Installed));
                     }
                     StaAction::InstallGroupKey {
                         key_id,
@@ -916,20 +959,17 @@ impl<'id, const G: usize> World<'id, G> {
                         received,
                     } => {
                         self.seen.push(Seen::InstallGroup(key_id.get()));
-                        self.install_group(key_id, &key, received);
-                    }
-                    StaAction::RemovePairwiseKey => {
-                        self.seen.push(Seen::RemoveKey);
-                        assert!(self.group_keys.is_empty(), "every group key goes first");
-                        self.pairwise = None;
-                        if self.switches.has(Switch::HoldPairwiseRemoval) {
-                            self.pending_removals.push(StaInput::PairwiseKeyEnded);
-                        } else {
-                            self.input(now, StaInput::PairwiseKeyEnded);
+                        match &mut engine {
+                            Some(engine) => engine.install_group(key_id, &key, received),
+                            None => self.install_group(key_id, &key, received),
                         }
                     }
                     StaAction::RemoveGroupKey { key_id } => {
                         self.seen.push(Seen::RemoveKey);
+                        if let Some(engine) = &mut engine {
+                            engine.remove_group(now, key_id);
+                            continue;
+                        }
                         let held = self.group_keys.len();
                         self.group_keys.retain(|key| key.key_id != key_id.get());
                         assert_eq!(self.group_keys.len() + 1, held, "it was installed");
@@ -956,14 +996,15 @@ impl<'id, const G: usize> World<'id, G> {
                         }));
                         assert!(!self.switches.raise(Switch::Configuring));
                     }
-                    StaAction::Transmit(transmit) => {
-                        transmitted(record!(self), transmit, Sealing::Open)
-                    }
-                    // A frame under the key goes as any other; the world's
-                    // engine numbers it.
-                    StaAction::TransmitProtected(transmit) => {
-                        transmitted(record!(self), transmit, Sealing::Pairwise)
-                    }
+                    StaAction::Transmit(mut transmit) => match &mut engine {
+                        Some(engine) => {
+                            engine.send(&mut transmit);
+                            self.frames
+                                .push(transmit.bytes[..frame_length(&transmit)].to_vec());
+                            self.submitted.push(transmit.tag);
+                        }
+                        None => transmitted(record!(self), transmit),
+                    },
                     StaAction::Notify(notice) => self.seen.push(Seen::Notify(notice)),
                     StaAction::CommandCompleted(terminal) => {
                         let observation = ObservedCommandTerminal {
@@ -1068,62 +1109,39 @@ impl<'id, const G: usize> World<'id, G> {
     /// Take one change the station made to its link, as the service does.
     fn link_action(&mut self, action: crate::link::LinkAction<Caps>) {
         match action {
-            // The engine's key goes with a protected link and comes back
-            // with it.
-            crate::link::LinkAction::HandOver(mut link) => {
+            crate::link::LinkAction::HandOver(crate::link::LinkHandover {
+                data, numbers, ..
+            }) => {
                 // The set the link's chains contend by, from its handover on.
-                if let Some(data) = link.data_mut() {
-                    self.seen.push(Seen::Edca(data.edca.get().wmm()));
-                }
-                let key = if link.protection()
-                    == oer_protocols_ieee80211_wire::security::LinkProtection::Ccmp
-                {
-                    self.pairwise.take()
-                } else {
-                    None
+                self.seen.push(Seen::Edca(data.edca.get().wmm()));
+                let link = TestLink {
+                    data,
+                    numbers,
+                    carrying: Carrying::Held,
                 };
-                assert!(
-                    self.link.replace(link.with_key(key)).is_none(),
-                    "one link at a time"
-                );
+                assert!(self.link.replace(link).is_none(), "one link at a time");
             }
-            crate::link::LinkAction::Hold => self
-                .link
-                .as_mut()
-                .unwrap()
-                .carry(crate::link::Carriage::Held),
-            crate::link::LinkAction::Release => self
-                .link
-                .as_mut()
-                .unwrap()
-                .carry(crate::link::Carriage::Carries),
+            crate::link::LinkAction::Hold => self.link.as_mut().unwrap().carrying = Carrying::Held,
+            crate::link::LinkAction::Release => {
+                self.link.as_mut().unwrap().carrying = Carrying::Carrying
+            }
             crate::link::LinkAction::Agreement { tid, window } => {
-                let link = self.link.as_mut().unwrap();
-                link.agreement(tid, window)
-                    .expect("the test's link keeps its data");
+                *tid.select_mut(&mut self.link.as_mut().unwrap().data.windows) = window;
             }
             crate::link::LinkAction::Edca(edca) => {
                 self.seen.push(Seen::Edca(edca.get().wmm()));
-                let link = self.link.as_mut().unwrap();
-                link.edca(edca).expect("the test's link keeps its data");
+                self.link.as_mut().unwrap().data.edca = edca;
             }
             crate::link::LinkAction::Return if self.switches.has(Switch::HoldLinkReturn) => {
                 self.switches.on(Switch::ReturnOwed)
             }
-            crate::link::LinkAction::Return => {
-                let link = self.link.take().expect("the station lent its link");
-                let (link, key) = link.into_return();
-                if key.is_some() {
-                    self.pairwise = key;
-                }
-                self.station.link_returned(link);
-            }
+            crate::link::LinkAction::Return => self.return_link(),
             crate::link::LinkAction::Sequence(tid) => {
                 let next = self
                     .link
                     .as_ref()
                     .expect("the station asks the link's holder")
-                    .numbers()
+                    .numbers
                     .next(tid);
                 self.station.tx_sequence(tid, next);
             }
@@ -1138,15 +1156,28 @@ impl<'id, const G: usize> World<'id, G> {
         }
     }
 
-    /// Give the station its link back, as the service does before the
-    /// station finishes.
+    /// The link ends, its keys with it, as the data engine does: the group's
+    /// at once, the pairwise key once the air is quiet, also one that was
+    /// not written yet.
     fn return_link(&mut self) {
-        if let Some(link) = self.link.take() {
-            let (link, key) = link.into_return();
-            if key.is_some() {
-                self.pairwise = key;
+        let Some(mut link) = self.link.take() else {
+            return;
+        };
+        for _ in self.group_keys.drain(..) {
+            self.seen.push(Seen::RemoveKey);
+        }
+        let next = link.numbers.take(LinkSpace::Station).unwrap();
+        self.station.link_returned(next);
+        if self.pairwise.take().is_some() {
+            self.seen.push(Seen::RemoveKey);
+            self.pending_installs.clear();
+            let ended = StaInput::PairwiseKeyEnded(KeyEnd::Removed);
+            if self.switches.has(Switch::HoldPairwiseRemoval) {
+                self.pending_removals.push(ended);
+            } else {
+                // The end has no time.
+                self.input(at(0), ended);
             }
-            self.station.link_returned(link);
         }
     }
 
@@ -1368,9 +1399,9 @@ fn answered_with<'id>(mint: Mint<'id, TestPools>, ecw_min: u8, ecw_max: u8) -> W
 #[test]
 fn an_association_whose_window_passes_the_interfaces_connects_with_the_largest() {
     installed(|mint| {
-        let mut world = answered_with(mint, 4, 15);
+        let world = answered_with(mint, 4, 15);
         assert!(world.station.is_connected());
-        let edca = world.link.as_mut().unwrap().data_mut().unwrap().edca;
+        let edca = world.link.as_ref().unwrap().data.edca;
         let best_effort = oer_protocols_ieee80211_wire::qos::WmmAccessCategory::BestEffort;
         let mut window = edca.least(best_effort);
         assert_eq!(window.get().get(), 4);
@@ -2656,9 +2687,6 @@ fn a_station_joins_a_wpa2_network_through_the_four_way_handshake() {
                 seen[1..],
                 [
                     Seen::InstallGroup(1),
-                    // The keyed link goes to its holder with the set its
-                    // chains contend by: a BSS without WMM, the DCF's.
-                    Seen::Edca(WmmParameterSet::DCF),
                     Seen::Transmit {
                         subtype: 0x0008,
                         on: 6
@@ -3070,7 +3098,6 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                     ethernet[..6].copy_from_slice(&BSSID);
                     ethernet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
                     let priority = WmmUserPriority::new(priority).unwrap();
-                    let (numbers, key) = link.numbers_and_key();
                     let taken = plane.intake(
                         &mut port,
                         &ModelLink { protected: false },
@@ -3079,8 +3106,8 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                             priority,
                             now: Instant::from_micros(0),
                         },
-                        numbers,
-                        key,
+                        &mut link.numbers,
+                        world.pairwise.as_mut(),
                     );
                     assert!(matches!(taken, Intake::Taken(_)));
                     // The MPDU lies in its category's list; withdrawn, the
@@ -3366,20 +3393,27 @@ fn a_candidate_on_the_access_points_channel_wins_within_the_margin() {
 }
 
 #[test]
-fn a_stale_handshake_installation_returns_the_association_only_after_its_key() {
+fn a_link_that_ends_before_its_key_was_written_leaves_once_the_key_is_gone() {
     installed(|mint| {
         let (mut world, ptk) = wpa2_associated::<2>(mint);
         world.switches.on(Switch::HoldKeyInstalls);
         world.receive(at(33), &retry_message3(&ptk, 2, 0x99));
         assert_eq!(world.pending_installs.len(), 1);
+        world.switches.on(Switch::HoldPairwiseRemoval);
         world.command(at(34), 2, StaCommand::Disconnect).unwrap();
         world.run(at(34));
+        assert!(world.link.is_none());
+        // An end of the installation that was told before the link's says
+        // nothing.
+        world.input(at(35), StaInput::PairwiseKeyEnded(KeyEnd::Installed));
+        world.run(at(35));
         assert!(current_epoch(&world.station.state, world.station.epoch).is_none());
         assert!(matches!(world.station.state, State::Leave(_)));
         // The original connect retains its credit while keys return.
         assert!(world.command_credits.connect.is_none());
         assert!(current_epoch(&world.station.state, world.station.epoch).is_none());
-        let returned = core::mem::take(&mut world.pending_installs);
+        let returned = core::mem::take(&mut world.pending_removals);
+        assert_eq!(returned.len(), 1);
         for input in returned {
             world.input(at(35), input);
             world.run(at(35));
@@ -3508,7 +3542,7 @@ fn deauthentication_goes_while_a_frame_of_another_purpose_is_out() {
             panic!("a Deauthentication has its own place beside the Null's");
         };
         assert!(matches!(transmit.tag.purpose, TxPurpose::Deauthentication));
-        transmitted(record!(world), transmit, Sealing::Open);
+        transmitted(record!(world), transmit);
         world.submitted.push(null.tag);
         world.run(at(51));
         assert!(world.take().contains(&Seen::Notify(StaNotice::Disconnected(
@@ -3581,6 +3615,12 @@ fn associated_is_the_first_action_after_the_association_response() {
                 Some(StaAction::Associated(_))
             ));
             if protected {
+                // The link is next, before any key.
+                let Some(StaAction::Link(link)) = poll!(world, at(31)) else {
+                    panic!("the link is handed over");
+                };
+                assert!(matches!(link, crate::link::LinkAction::HandOver(_)));
+                world.link_action(link);
                 assert!(poll!(world, at(31)).is_none());
                 assert!(matches!(
                     world.station.state,
@@ -3658,7 +3698,7 @@ fn irrelevant_management_while_authentication_waits_for_its_frame_preserves_join
         let Some(StaAction::Transmit(transmit)) = poll!(world, now) else {
             panic!("the frame's end must continue the unsent authentication attempt");
         };
-        transmitted(record!(world), transmit, Sealing::Open);
+        transmitted(record!(world), transmit);
         assert_eq!(world.station.sequence, after_one_attempt);
         world.end_transmissions(now);
     });
@@ -3776,7 +3816,7 @@ fn handshake_deadline_covers_every_message_key_and_tx_wait() {
                 let Some(StaAction::Transmit(tx)) = poll!(world, at(32)) else {
                     panic!("M2")
                 };
-                transmitted(record!(world), tx, Sealing::Open);
+                transmitted(record!(world), tx);
             }
             if point >= 2 {
                 world.end_transmissions(at(32));
@@ -3818,7 +3858,9 @@ fn handshake_deadline_covers_every_message_key_and_tx_wait() {
                     panic!("PTK")
                 };
                 world.pairwise = Some(engine_key());
-                world.pending_installs.push(StaInput::PairwiseKeyEnded);
+                world
+                    .pending_installs
+                    .push(StaInput::PairwiseKeyEnded(KeyEnd::Installed));
             }
             if point >= 6 {
                 let pairwise = world.pending_installs.pop().unwrap();
@@ -3834,17 +3876,10 @@ fn handshake_deadline_covers_every_message_key_and_tx_wait() {
                 world.install_group(key_id, &key, received);
             }
             if point >= 7 {
-                // Both keys are in: the link goes before Message 4 does.
-                let Some(StaAction::Link(link)) = poll!(world, at(33)) else {
-                    panic!("link")
-                };
-                world.link_action(link);
-            }
-            if point >= 8 {
                 let Some(StaAction::Transmit(tx)) = poll!(world, at(33)) else {
                     panic!("M4")
                 };
-                transmitted(record!(world), tx, Sealing::Open);
+                transmitted(record!(world), tx);
             }
             assert_eq!(
                 world.station.poll_deadline(),
@@ -3902,10 +3937,8 @@ fn every_control_encoder_takes_its_place_before_consuming_its_sequence() {
                     _ => TxPurpose::Deauthentication,
                 };
                 world.station.out.take(purpose);
-                let mut qos = [SequenceCounter::new(SequenceNumber::ZERO); 8];
                 fn encode<'id>(
                     station: &mut Station<'id, Types<'id>, Caps, Callbacks>,
-                    qos: &mut [SequenceCounter; 8],
                     encoding: u8,
                 ) -> Option<Encoded<Caps>> {
                     match encoding {
@@ -3950,7 +3983,7 @@ fn every_control_encoder_takes_its_place_before_consuming_its_sequence() {
                                     .unwrap(),
                                 )
                                 .unwrap(),
-                                None,
+                                PeerQos::NonQos,
                                 oer_protocols_ieee80211_core_upper_mac::qos::AcAdmission::OPEN,
                                 &[],
                                 TxPurpose::Connected(Sending::GroupResponse),
@@ -3967,7 +4000,7 @@ fn every_control_encoder_takes_its_place_before_consuming_its_sequence() {
                                     .unwrap(),
                                 )
                                 .unwrap(),
-                                Some(qos),
+                                PeerQos::Qos,
                                 oer_protocols_ieee80211_core_upper_mac::qos::AcAdmission::OPEN,
                                 &[],
                                 TxPurpose::Connected(Sending::GroupResponse),
@@ -3999,23 +4032,32 @@ fn every_control_encoder_takes_its_place_before_consuming_its_sequence() {
                     }
                 }
                 let before = world.station.sequence;
-                let qos_before = qos;
                 for _ in 0..2 {
-                    assert!(encode(&mut world.station, &mut qos, encoding).is_none());
+                    assert!(encode(&mut world.station, encoding).is_none());
                     assert_eq!(world.station.sequence, before, "encoding {encoding}");
-                    assert_eq!(qos, qos_before, "encoding {encoding}");
                 }
                 world.station.out.release(purpose);
-                let transmit = encode(&mut world.station, &mut qos, encoding).unwrap();
+                let transmit = encode(&mut world.station, encoding).unwrap();
                 let mut expected = before;
-                let mut expected_qos = qos_before;
-                if encoding == 3 {
-                    expected_qos[7].take();
-                } else {
-                    expected.take();
-                }
+                // EAPOL under the key takes the link's number, its engine's
+                // to give; any other frame the station's next here.
+                let space = match encoding {
+                    2 => Some(LinkSpace::Station),
+                    3 => Some(LinkSpace::Tid(WmmUserPriority::new(7).unwrap())),
+                    _ => None,
+                };
+                let number = match space {
+                    Some(space) => FrameNumber::Link {
+                        space,
+                        protected: true,
+                    },
+                    None => {
+                        expected.take();
+                        FrameNumber::Open
+                    }
+                };
+                assert_eq!(transmit.number, number);
                 assert_eq!(world.station.sequence, expected);
-                assert_eq!(qos, expected_qos);
                 assert!(world.station.out.holds(purpose));
                 world.submitted.push(transmit.tag);
                 world.end_transmissions(at(50));
@@ -4214,7 +4256,7 @@ fn duplicate_m3_waits_for_the_connected_frame_out_and_coalesces_across_group_key
             transmit.tag.purpose,
             TxPurpose::Connected(Sending::DuplicateMessage4)
         );
-        transmitted(record!(world), transmit, Sealing::Open);
+        transmitted(record!(world), transmit);
         // The same authenticated request while its response is in flight
         // cannot displace the group response or grow a queue.
         world
@@ -4229,7 +4271,7 @@ fn duplicate_m3_waits_for_the_connected_frame_out_and_coalesces_across_group_key
             transmit.tag.purpose,
             TxPurpose::Connected(Sending::GroupResponse)
         );
-        transmitted(record!(world), transmit, Sealing::Pairwise);
+        transmitted(record!(world), transmit);
         world.run(at(53));
         assert_eq!(world.frames.len(), before + 2);
         assert!(world.station.is_connected());
@@ -4317,7 +4359,7 @@ fn duplicate_m3_survives_an_in_flight_group_response() {
             transmit.tag.purpose,
             TxPurpose::Connected(Sending::GroupResponse)
         );
-        transmitted(record!(world), transmit, Sealing::Pairwise);
+        transmitted(record!(world), transmit);
         let before = world.frames.len();
         world
             .deliver(at(51), &retry_message3(&ptk, 2, 0x99), meta())
@@ -4331,7 +4373,7 @@ fn duplicate_m3_survives_an_in_flight_group_response() {
             transmit.tag.purpose,
             TxPurpose::Connected(Sending::DuplicateMessage4)
         );
-        transmitted(record!(world), transmit, Sealing::Open);
+        transmitted(record!(world), transmit);
         world.run(at(52));
         assert_eq!(world.frames.len(), before + 1);
         assert!(world.station.is_connected());
@@ -4612,8 +4654,9 @@ fn restarted<'id, const G: usize>(mut world: World<'id, G>) -> World<'id, G> {
     world
 }
 
+/// The station leaves once its link ended and every key with it.
 #[test]
-fn the_pairwise_key_is_removed_only_after_the_link_came_back() {
+fn a_leave_waits_for_the_end_of_the_link_and_of_its_keys() {
     installed(|mint| {
         let (mut world, _) = wpa2_connected::<2>(mint);
         world.switches.on(Switch::HoldLinkReturn);
@@ -4623,14 +4666,20 @@ fn the_pairwise_key_is_removed_only_after_the_link_came_back() {
             world.switches.has(Switch::ReturnOwed),
             "the station asks for its link back"
         );
-        assert!(
-            world.station.keys.keyed(),
-            "the pairwise key stays while the link is out"
-        );
+        let sent = world.frames.len();
+        assert!(!world.station.keys.clear());
         world.switches.off(Switch::HoldLinkReturn);
+        world.switches.on(Switch::HoldPairwiseRemoval);
         world.return_link();
         world.run(at(51));
-        assert!(!world.station.keys.keyed());
+        // The pairwise key is still being removed.
+        assert!(!world.station.keys.clear());
+        assert_eq!(world.frames.len(), sent);
+        let ended = world.pending_removals.pop().unwrap();
+        world.input(at(52), ended);
+        world.run(at(52));
+        // The Deauthentication went after it, open.
+        assert_eq!(world.frames.last().unwrap()[..2], [0xc0, 0]);
         assert!(world.station.keys.clear());
         assert!(matches!(world.station.state, State::Idle));
     });
@@ -4679,7 +4728,7 @@ fn a_retry_waits_for_the_previous_attempts_end_which_cannot_finish_it() {
             let Some(StaAction::Transmit(second_auth)) = poll!(world, now) else {
                 panic!("retry authentication");
             };
-            transmitted(record!(world), second_auth, Sealing::Open);
+            transmitted(record!(world), second_auth);
             assert!(
                 matches!(
                     &world.station.state,
@@ -4815,7 +4864,10 @@ fn the_pairwise_installation_names_the_associations_spp() {
             world.receive(at(33), &eapol_frame(message3.as_bytes()));
             assert_eq!(world.pending_installs.len(), 1, "GTK waits for the PTK");
             let installed = world.pending_installs.pop().unwrap();
-            assert!(matches!(installed, StaInput::PairwiseKeyEnded));
+            assert!(matches!(
+                installed,
+                StaInput::PairwiseKeyEnded(KeyEnd::Installed)
+            ));
             assert_eq!(world.pairwise_spp, Some(expected));
             world.switches.off(Switch::HoldKeyInstalls);
             world.input(at(33), installed);
@@ -5009,14 +5061,13 @@ fn eapol_under_a_closed_voice_category_contends_as_video_in_tid_five() {
         )
         .unwrap();
         let voice = closed(&[WmmAccessCategory::Voice]);
-        let mut qos = [SequenceCounter::new(SequenceNumber::ZERO); 8];
         let transmit = world
             .station
             .transition()
             .0
             .encode_protected_eapol(
                 bssid,
-                Some(&mut qos),
+                PeerQos::Qos,
                 voice,
                 &[],
                 TxPurpose::Connected(Sending::GroupResponse),
@@ -5024,10 +5075,14 @@ fn eapol_under_a_closed_voice_category_contends_as_video_in_tid_five() {
             .ok()
             .unwrap();
         assert_eq!(transmit.access_category, WmmAccessCategory::Video);
-        // TID 5 took the number; TID 7 kept its own.
-        let mut expected = [SequenceCounter::new(SequenceNumber::ZERO); 8];
-        expected[5].take();
-        assert_eq!(qos, expected);
+        // It takes a number of TID 5, not of TID 7.
+        assert_eq!(
+            transmit.number,
+            FrameNumber::Link {
+                space: LinkSpace::Tid(WmmUserPriority::new(5).unwrap()),
+                protected: true,
+            }
+        );
         world.submitted.push(transmit.tag);
         world.end_transmissions(at(50));
 
@@ -5214,6 +5269,7 @@ fn test_he_power() -> crate::association::StaHePower {
 
 mod block_ack;
 mod deadlines;
+mod engine;
 mod he_join;
 mod key_unwrap;
 mod link;
@@ -5240,15 +5296,15 @@ fn block_ack_agreements_need_both_qos_and_an_ht_format() {
         }
         .mode();
         for (qos, phy, expected) in [
-            (true, ht, BlockAckAdmission::Admitted),
-            (false, ht, BlockAckAdmission::Refused),
+            (PeerQos::Qos, ht, BlockAckAdmission::Admitted),
+            (PeerQos::NonQos, ht, BlockAckAdmission::Refused),
             (
-                true,
+                PeerQos::Qos,
                 NegotiatedPhy::NonHt.mode(),
                 BlockAckAdmission::Refused,
             ),
             (
-                false,
+                PeerQos::NonQos,
                 NegotiatedPhy::NonHt.mode(),
                 BlockAckAdmission::Refused,
             ),

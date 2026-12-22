@@ -70,16 +70,11 @@ impl GroupKeys {
         self.keys.retain(|key| key.key_id != key_id);
     }
 
-    /// The key ID of the oldest key.
-    pub(super) fn oldest(&self) -> Option<GroupKeyId> {
-        self.keys.first().map(|key| key.key_id)
-    }
-
     pub(super) fn is_empty(&self) -> bool {
         self.keys.is_empty()
     }
 
-    /// The port stopped: none is installed.
+    /// The link or the port's run ended: none is installed.
     pub(super) fn rest(&mut self) {
         self.keys.clear();
     }

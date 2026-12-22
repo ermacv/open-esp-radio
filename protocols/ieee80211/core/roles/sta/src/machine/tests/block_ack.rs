@@ -87,7 +87,7 @@ fn an_encoder_refusal_returns_the_reply_without_marking_tx_busy() {
         let Ok(StaAction::Transmit(transmit)) = world.station.try_block_ack_reply(reply) else {
             panic!("the same reply fits the restored buffer");
         };
-        transmitted(record!(world), transmit, Sealing::Open);
+        transmitted(record!(world), transmit);
         let clock = VirtualClock::<8>::starting_at(at(40));
         world.run(clock.now());
     });
@@ -155,6 +155,12 @@ fn the_links_holder_numbers_a_negotiation_and_hears_its_agreement() {
             world.run(at(40));
         };
         world.switches.on(Switch::HoldTransmissions);
+        let next = world
+            .link
+            .as_ref()
+            .unwrap()
+            .numbers
+            .next(WmmUserPriority::UP5);
         started(
             &mut world,
             crate::machine::tx_block_ack::tests::negotiating(WmmUserPriority::UP5),
@@ -168,8 +174,8 @@ fn the_links_holder_numbers_a_negotiation_and_hears_its_agreement() {
             .collect();
         assert!(matches!(
             requests.as_slice(),
-            [BlockAckAction::AddbaRequest { parameters, .. }]
-                if parameters.tid() == WmmUserPriority::UP5.tid()
+            [BlockAckAction::AddbaRequest { parameters, starting_sequence, .. }]
+                if parameters.tid() == WmmUserPriority::UP5.tid() && *starting_sequence == next
         ));
         assert_eq!(
             world.submitted.last().unwrap().names_sequence(),

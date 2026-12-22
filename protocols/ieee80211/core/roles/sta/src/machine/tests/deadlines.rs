@@ -15,7 +15,7 @@ fn assert_scan_overflow(world: &mut World<'_>, now: Instant) {
         world
             .link
             .as_ref()
-            .is_some_and(|link| link.carriage() == crate::link::Carriage::Carries)
+            .is_some_and(|link| link.carrying == Carrying::Carrying)
     );
     assert_eq!(world.arbiter.channel(), Some(channel(6)));
     assert!(world.station.absence.is_none());
@@ -47,7 +47,7 @@ fn assert_scan_overflow(world: &mut World<'_>, now: Instant) {
         world
             .link
             .as_ref()
-            .is_some_and(|link| link.carriage() == crate::link::Carriage::Carries)
+            .is_some_and(|link| link.carrying == Carrying::Carrying)
     );
 }
 
@@ -129,7 +129,7 @@ fn late_authentication_terminal_overflow_finishes_connect_once_with_all_credits(
         let Some(StaAction::Transmit(transmit)) = poll!(world, deadline) else {
             panic!()
         };
-        transmitted(record!(world), transmit, Sealing::Open);
+        transmitted(record!(world), transmit);
         world.frames.clear();
         world.take();
         world.end_transmissions(late);

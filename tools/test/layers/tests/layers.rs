@@ -9193,10 +9193,6 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
         BY_CONTROLLER,
     ),
     (
-        "protocols/ieee80211/core/roles/sta/src/link.rs::LinkHandover.data",
-        BY_CONTROLLER,
-    ),
-    (
         "protocols/ieee80211/core/datapath/src/numbers.rs::TxNumbers.tids",
         BY_CONTROLLER,
     ),
