@@ -801,9 +801,10 @@ each unsafe attribute in them carries its `// SAFETY:` comment as well.
 ## PAC dependency authority
 
 Direct dependencies on the PAC are restricted independently of unsafe
-syntax. The allowed consumers are the chip's `hal` under `esp32s31/` and the timer
+syntax. The allowed consumers are the chip's `hal` under `esp32s31/`, the timer
 facts probe `hil/probes/esp32s31-timer-facts` for the part types of its one
-second claim (above). Any other package requires a separate layer-test
+second claim (above), and the ECC facts probe `hil/probes/esp32s31-ecc-facts`
+for the words around the accelerator, whose owners the root gives it. Any other package requires a separate layer-test
 admission. All other drivers and adapters reach registers through HAL owners. Check the executable
 list when changing this boundary.
 
@@ -815,7 +816,7 @@ into the PAC, never reconstructed with local masks in a HAL or adapter.
 
 The MAC bank's fatal assertion (RAW bit 21) is the receive port's handler's
 to keep: it keeps the first RAW word in a queue of depth one and
-acknowledges the RAW sample (`soc/espressif/esp32s31/radio/ieee80211/port`). No
+acknowledges the RAW sample (`soc/espressif/esp32s31/drivers/radio/ieee80211/port`). No
 retained record and no reset follow it.
 BB watchdog reset-enable remains an independent hardware action: initialization
 sets it as the ROM does, preserves interrupt-enable, and its reset extent is

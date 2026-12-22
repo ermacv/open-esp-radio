@@ -2,6 +2,8 @@ extern crate std;
 
 use std::{vec, vec::Vec};
 
+use heapless::Deque;
+
 use oer_protocols_network_wire::checksum::Checksum;
 
 use super::{GiveRefusal, NotHeld, SendStore};
@@ -9,8 +11,8 @@ use crate::tcp::tests::{Chance, number, octets, pool, span};
 use crate::{Brand, Pool, with_local_network};
 
 /// Give the store the stream's octets `from..to` in one block.
-fn give<'m, B: Brand, const SIZE: usize, const BLOCKS: usize, const N: usize>(
-    store: &mut SendStore<'m, B, SIZE, BLOCKS>,
+fn give<'m, B: Brand, const SIZE: usize, const N: usize>(
+    store: &mut SendStore<'_, 'm, B, SIZE>,
     pool: &mut Pool<'m, B, SIZE, N>,
     from: usize,
     to: usize,
@@ -22,8 +24,8 @@ fn give<'m, B: Brand, const SIZE: usize, const BLOCKS: usize, const N: usize>(
 
 /// What a cut gives: its octets, with a sum that is theirs and what came
 /// before them.
-fn cut<B, const SIZE: usize, const BLOCKS: usize>(
-    store: &SendStore<'_, B, SIZE, BLOCKS>,
+fn cut<B, const SIZE: usize>(
+    store: &SendStore<'_, '_, B, SIZE>,
     at: usize,
     length: usize,
 ) -> Result<Vec<u8>, NotHeld> {
@@ -45,7 +47,8 @@ fn any_order<const SIZE: usize, const BLOCKS: usize>(seeds: u64) {
         with_local_network(|right| {
             let mut chance = Chance(seed);
             let mut pool: Pool<'_, _, SIZE, 5> = pool(right);
-            let mut store: SendStore<'_, _, SIZE, BLOCKS> = SendStore::new();
+            let mut places = Deque::<_, BLOCKS>::new();
+            let mut store: SendStore<'_, '_, _, SIZE> = SendStore::new(places.as_mut_view());
             store.begin(number(0), &mut pool);
             let (mut una, mut ends) = (0, vec![0]);
             for _ in 0..40 {
@@ -93,7 +96,8 @@ fn every_octet_owed_can_be_cut_again_and_no_other() {
 fn a_block_goes_home_only_when_all_of_it_is_acknowledged() {
     with_local_network(|right| {
         let mut pool: Pool<'_, _, 4096, 2> = pool(right);
-        let mut store: SendStore<'_, _, 4096, 2> = SendStore::new();
+        let mut places = Deque::<_, 2>::new();
+        let mut store: SendStore<'_, '_, _, 4096> = SendStore::new(places.as_mut_view());
         store.begin(number(0), &mut pool);
         give(&mut store, &mut pool, 0, 4096);
         store.acknowledge(number(1500), &mut pool).unwrap();
@@ -110,7 +114,8 @@ fn a_block_goes_home_only_when_all_of_it_is_acknowledged() {
 fn an_acknowledgement_outside_the_store_changes_nothing() {
     with_local_network(|right| {
         let mut pool: Pool<'_, _, 8, 2> = pool(right);
-        let mut store: SendStore<'_, _, 8, 2> = SendStore::new();
+        let mut places = Deque::<_, 2>::new();
+        let mut store: SendStore<'_, '_, _, 8> = SendStore::new(places.as_mut_view());
         store.begin(number(0), &mut pool);
         give(&mut store, &mut pool, 0, 8);
         store.acknowledge(number(3), &mut pool).unwrap();
@@ -127,7 +132,8 @@ fn an_acknowledgement_outside_the_store_changes_nothing() {
 fn a_block_not_taken_comes_back() {
     with_local_network(|right| {
         let mut pool: Pool<'_, _, 8, 3> = pool(right);
-        let mut store: SendStore<'_, _, 8, 1> = SendStore::new();
+        let mut places = Deque::<_, 1>::new();
+        let mut store: SendStore<'_, '_, _, 8> = SendStore::new(places.as_mut_view());
         store.begin(number(0), &mut pool);
         let refused = store.give(pool.take().unwrap()).unwrap_err();
         assert_eq!(refused.reason, GiveRefusal::Empty);
@@ -148,7 +154,8 @@ fn a_block_not_taken_comes_back() {
 fn a_store_begins_again_empty() {
     with_local_network(|right| {
         let mut pool: Pool<'_, _, 8, 2> = pool(right);
-        let mut store: SendStore<'_, _, 8, 2> = SendStore::new();
+        let mut places = Deque::<_, 2>::new();
+        let mut store: SendStore<'_, '_, _, 8> = SendStore::new(places.as_mut_view());
         store.begin(number(0), &mut pool);
         give(&mut store, &mut pool, 0, 8);
         give(&mut store, &mut pool, 8, 12);

@@ -83,7 +83,10 @@ fn run_ours<'c>(
 ) -> Result<super::Made, String> {
     with_temperature_device(log, memories, |device| {
         let _powered = device.power_on_for_registration(|| {
-            oer_soc_espressif_esp32s31_radio_phy::wait::short_settle(counter, SAR_I2C_RESET_SETTLE);
+            oer_soc_espressif_esp32s31_drivers_radio_phy::wait::short_settle(
+                counter,
+                SAR_I2C_RESET_SETTLE,
+            );
         });
         super::Made::accesses(log)
     })

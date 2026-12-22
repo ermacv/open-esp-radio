@@ -34,7 +34,7 @@ other `portable/` support, firmware images and tools.
 | `Pac` | `esp32s31/pac` | units, facts, portable, hardware access |
 | `Hal` | `esp32s31/hal` | PAC, units, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
 | `HardwareDriver` | `espressif/{analog,boot,coex,modem-clock,usb-serial-jtag,watchdog}`, `esp32s31/{boot,crypto,phy}` | HAL, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher |
-| `ChipAdapter` | `esp32s31/radio/ieee80211/port` | as a hardware driver, and chip adapters |
+| `ChipAdapter` | `esp32s31/drivers/radio/ieee80211/port` | as a hardware driver, and chip adapters |
 | `CoreSidePolicy` | `espressif/ieee80211-policy` | wire, port, cipher, cores, facts, observation contracts, portable, shared vocabulary |
 | `PlatformContract` | `espressif/{interrupt-table,platform-port,platform-layout}` | platform contracts, facts, portable, hardware access |
 | `Platform` | `espressif/{executor,platform-bootstrap,platform-runtime}`, `esp32s31/{board,layout}` | platform, platform contracts, family hardware drivers, facts, shared vocabulary, portable, hardware access |
@@ -42,7 +42,7 @@ other `portable/` support, firmware images and tools.
 | `ObservationContract` | `protocols/*/instrumentation` | observation contracts, facts, shared vocabulary, portable, wire, port |
 | `HilProtocol` | `protocols/hil/protocol` | portable |
 | `HilAgent` | `protocols/hil/agent` | HIL protocol, portable |
-| `HilBinding` | `hil/services/{aes,radio-pair,timer-facts}`: the AES service's dictionary and handler over the crypto engine contract, and the pair probes' and the timer probe's dictionaries | HIL protocol and agent, observation contracts, shared vocabulary, wire, port, runtime, portable without `portable/clock` and `portable/time-virtual` (the values of `portable/time`, not its ports) |
+| `HilBinding` | `hil/services/{aes,ecc-facts,radio-pair,timer-facts}`: the AES service's dictionary and handler over the crypto engine contract, and the pair probes', the ECC probe's and the timer probe's dictionaries | HIL protocol and agent, observation contracts, shared vocabulary, wire, port, runtime, portable without `portable/clock` and `portable/time-virtual` (the values of `portable/time`, not its ports) |
 | `HilImage` | `hil/images/*` | the application entry (each depends on it), the HIL agent on the entry, HIL bindings, agent and protocol, portable, Embassy adapters |
 
 | `TestSupport` | `tools/test/journal` | portable, hardware access |

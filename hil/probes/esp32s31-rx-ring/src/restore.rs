@@ -23,12 +23,12 @@ use oer_hil_services_radio_pair::{
     self as service, BusForRead, FieldsRead, RESTORE_POINTS, RestoreAt, RestoreFieldValues,
     RestorePoint, RestoreTable, ToneArm, ToneControl,
 };
+use oer_soc_espressif_esp32s31_drivers_radio_phy::owner::{ChipPhy, PhyStateRight};
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::ModemBus;
 use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
-use oer_soc_espressif_esp32s31_radio_phy::owner::{ChipPhy, PhyStateRight};
 
 /// The receiver's observer of its bring-ups, chosen by its build.
 #[cfg(feature = "restore-fields")]
@@ -115,7 +115,7 @@ impl BringUpObserver for Book {
             &mut *phy,
             sensor,
             timer,
-            oer_soc_espressif_esp32s31_radio_phy::NoopPhyObserver,
+            oer_soc_espressif_esp32s31_drivers_radio_phy::NoopPhyObserver,
             crate::radio::Policy::CalibrationForced,
         )?;
         self.keep(

@@ -2,13 +2,13 @@
 //! bus's power against ours (`open_i2c_xpd_with_hal`), from the same models.
 
 use oer_portable_address_space::Offset;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
-use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::words;
-use oer_soc_espressif_esp32s31_radio_phy::{
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     open_i2c_power, open_i2c_xpd,
     record::{PhyRecord, WaitSite},
 };
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::words;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
@@ -40,7 +40,7 @@ const CASES: [OpenI2c; 2] = [OpenI2c::WithDelay, OpenI2c::PowerOnly];
 pub const PAIR: Pair<OpenI2c> = Pair {
     name: "open-i2c-xpd",
     vendor: "phy_open_i2c_xpd_new",
-    ours: "oer_soc_espressif_esp32s31_radio_phy::{open_i2c_xpd, open_i2c_power}",
+    ours: "oer_soc_espressif_esp32s31_drivers_radio_phy::{open_i2c_xpd, open_i2c_power}",
     start: Start::InLibrary,
     arguments,
     structures: None,
@@ -80,7 +80,9 @@ fn models(_case: OpenI2c) -> Devices {
         WifiBaseband::Enabled,
         AnalogMaster::new(
             HostScript::Idle(HostIdle::AtFirstRead),
-            AnalogAsWritten::new(oer_soc_espressif_esp32s31_radio_phy::PHY_I2C_SDM_STABLE_VALUE),
+            AnalogAsWritten::new(
+                oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE,
+            ),
         ),
         AsWritten,
     )

@@ -17,7 +17,7 @@ use oer_protocols_network_port::FramePort;
 use super::lanes::{
     Answer, Asked, Call, Down, Ears, Grant, Mouth, StreamLanes, Up, down_lane, put, split, up_lane,
 };
-use super::plan::{Most, Plan, Share, Waiting, misfit};
+use super::plan::{Plan, Share, Waiting, largest};
 use super::seat::{NotOpened, Seat, Server};
 
 /// A port to listen on.
@@ -255,8 +255,24 @@ struct Listener<B> {
     waiting: u8,
 }
 
-/// The seats of a service, over its table of connections.
-pub struct Seats<
+/// The service's side of one seat, in its place.
+enum SeatPlace<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
+{
+    /// Its seat was dropped, and its lanes are empty; or none was made yet.
+    Empty,
+    Here(SeatEnd<'a, 'm, B, SIZE, UP, DOWN, READ>),
+    /// The service ended: the seat's blocks come home by these, as its
+    /// application drops them.
+    Late(Ears<'a, 'm, B, SIZE, UP, DOWN, READ>),
+}
+
+/// The memory of `SEATS` seats: their lanes, and the service's side of them.
+/// The composition owns it, and lends it to a service whole.
+///
+/// The number ends here: a service is of one type however many seats it has.
+/// `UP`, `DOWN` and `READ` are the depths of the lanes, as [`up_lane`] and
+/// [`down_lane`] count them for the largest share of any seat.
+pub struct SeatStorage<
     'a,
     'm,
     B,
@@ -266,14 +282,73 @@ pub struct Seats<
     const DOWN: usize,
     const READ: usize,
 > {
-    /// `None` once its seat was dropped, and its lanes are empty.
-    ends: [Option<SeatEnd<'a, 'm, B, SIZE, UP, DOWN, READ>>; SEATS],
-    /// By number.
+    lanes: [StreamLanes<'a, 'm, B, SIZE, UP, DOWN, READ>; SEATS],
+    places: [SeatPlace<'a, 'm, B, SIZE, UP, DOWN, READ>; SEATS],
     listeners: [Option<Listener<B>>; SEATS],
+}
+
+impl<
+    B,
+    const SIZE: usize,
+    const SEATS: usize,
+    const UP: usize,
+    const DOWN: usize,
+    const READ: usize,
+> SeatStorage<'_, '_, B, SIZE, SEATS, UP, DOWN, READ>
+{
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            lanes: [const { StreamLanes::new() }; SEATS],
+            places: [const { SeatPlace::Empty }; SEATS],
+            listeners: [const { None }; SEATS],
+        }
+    }
+}
+
+impl<
+    B,
+    const SIZE: usize,
+    const SEATS: usize,
+    const UP: usize,
+    const DOWN: usize,
+    const READ: usize,
+> Default for SeatStorage<'_, '_, B, SIZE, SEATS, UP, DOWN, READ>
+{
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The seats of a service, over its table of connections.
+pub struct Seats<
+    'a,
+    'm,
+    B,
+    const SIZE: usize,
+    const UP: usize,
+    const DOWN: usize,
+    const READ: usize,
+> {
+    places: &'a mut [SeatPlace<'a, 'm, B, SIZE, UP, DOWN, READ>],
+    /// By number.
+    listeners: &'a mut [Option<Listener<B>>],
     /// The plan's bounds on who waits.
     waiting: Waiting,
     /// How often a seat asked for a stranger's connection.
     asked: u64,
+}
+
+/// However the service ends, each seat hears so: what is lent is not dropped
+/// with it.
+impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize> Drop
+    for Seats<'_, '_, B, SIZE, UP, DOWN, READ>
+{
+    fn drop(&mut self) {
+        for place in self.places.iter_mut() {
+            *place = SeatPlace::Empty;
+        }
+    }
 }
 
 impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
@@ -508,43 +583,34 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
     }
 }
 
-impl<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const SEATS: usize,
-    const UP: usize,
-    const DOWN: usize,
-    const READ: usize,
-> Seats<'a, 'm, B, SIZE, SEATS, UP, DOWN, READ>
+impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
+    Seats<'a, 'm, B, SIZE, UP, DOWN, READ>
 {
-    /// The ends of `lanes`, each with its share of plan `W` over the table
-    /// `X`, and the seats for the applications.
-    pub(crate) fn new<W: Plan<SEATS>, X: Connects<'m, B, SIZE>>(
-        lanes: [&'a mut StreamLanes<'a, 'm, B, SIZE, UP, DOWN, READ>; SEATS],
+    /// The ends of `storage`, each with its share of plan `W`, and the seats
+    /// for the applications.
+    pub(crate) fn new<W: Plan<SEATS>, const SEATS: usize>(
+        storage: &'a mut SeatStorage<'a, 'm, B, SIZE, SEATS, UP, DOWN, READ>,
     ) -> (Self, [Seat<'a, 'm, B, SIZE, UP, DOWN, READ>; SEATS]) {
         const {
-            let most = Most {
-                places: X::PLACES,
-                blocks: X::BLOCKS,
-                cells: X::CELLS,
-                read: READ,
-            };
-            if let Some(why) = misfit(&W::SEATS, &W::WAITING, &most) {
-                panic!("{}", why);
+            let (given, read) = largest(&W::SEATS);
+            if read > READ {
+                panic!("a seat has no more read texts than its lanes' READ");
             }
-            if UP < up_lane(X::BLOCKS) || DOWN < down_lane(READ) {
+            if SEATS != 0 && (UP < up_lane(given) || DOWN < down_lane(READ)) {
                 panic!("a lane has a slot for all that can enter it");
             }
         };
-        let mut ends = [const { None }; SEATS];
-        // As many places and shares as there are lanes.
-        let mut places = ends.iter_mut().zip(W::SEATS);
-        let seats = lanes.map(|lanes| {
+        let SeatStorage {
+            lanes,
+            places,
+            listeners,
+        } = storage;
+        let mut shares = places.iter_mut().zip(W::SEATS);
+        let seats = lanes.each_mut().map(|lanes| {
             let (seat, ears, mouth) = split(lanes);
-            if let Some((place, share)) = places.next() {
-                *place = Some(SeatEnd {
+            // As many places and shares as there are lanes.
+            if let Some((place, share)) = shares.next() {
+                *place = SeatPlace::Here(SeatEnd {
                     ears,
                     mouth,
                     share,
@@ -558,13 +624,18 @@ impl<
         });
         (
             Self {
-                ends,
-                listeners: [const { None }; SEATS],
+                places,
+                listeners,
                 waiting: W::WAITING,
                 asked: 0,
             },
             seats,
         )
+    }
+
+    /// The seats that have their application.
+    fn ends(&mut self) -> impl Iterator<Item = &mut SeatEnd<'a, 'm, B, SIZE, UP, DOWN, READ>> {
+        self.places.iter_mut().filter_map(SeatPlace::end)
     }
 
     /// Listen as `listen` says, for `seats`.
@@ -593,7 +664,7 @@ impl<
             });
         }
         let place = (0_u8..)
-            .zip(&mut self.listeners)
+            .zip(self.listeners.iter_mut())
             .find(|(_, place)| place.is_none());
         let Some((number, place)) = place else {
             return Err(NotListening {
@@ -627,21 +698,21 @@ impl<
         owner: &mut impl Holds<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) {
-        for place in &mut self.ends {
-            if let Some(end) = place
+        for place in self.places.iter_mut() {
+            if let SeatPlace::Here(end) = place
                 && end.hears(now, owner, &mut self.asked, events) == Seated::Dropped
             {
-                *place = None;
+                *place = SeatPlace::Empty;
             }
         }
         // A listener ends with the last of its seats. One that was just made
         // has them: they say so before anything else.
-        for (number, place) in (0_u8..).zip(&mut self.listeners) {
-            let ends = &self.ends;
+        for (number, place) in (0_u8..).zip(self.listeners.iter_mut()) {
+            let places = &self.places;
             let served = || {
-                ends.iter()
-                    .flatten()
-                    .any(|end| end.role == Role::Serves(number))
+                places.iter().any(|place| {
+                    matches!(place, SeatPlace::Here(end) if end.role == Role::Serves(number))
+                })
             };
             if place.is_some()
                 && !served()
@@ -653,16 +724,16 @@ impl<
     }
 
     fn tells_all(&mut self, owner: &mut impl Holds<'m, B, SIZE>) {
-        for (number, listener) in (0_u8..).zip(&self.listeners) {
+        for (number, listener) in (0_u8..).zip(self.listeners.iter()) {
             let Some(listener) = listener else {
                 continue;
             };
             // Each takes one, the first that asked first.
-            for _ in 0..SEATS {
+            for _ in 0..self.places.len() {
                 let first = self
-                    .ends
+                    .places
                     .iter_mut()
-                    .flatten()
+                    .filter_map(SeatPlace::end)
                     .filter(|end| end.role == Role::Serves(number))
                     .filter_map(|end| match end.stands {
                         Stands::Accepts(asked) => Some((asked, end)),
@@ -678,15 +749,26 @@ impl<
                 end.opened(accepted.connection, accepted.remote);
             }
         }
-        for end in self.ends.iter_mut().flatten() {
+        for end in self.ends() {
             end.tells(owner);
         }
     }
 }
 
-/// What a stopped service leaves of a seat: its application's blocks come home
-/// by it, as each is dropped.
-pub struct LateSeat<
+impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
+    SeatPlace<'a, 'm, B, SIZE, UP, DOWN, READ>
+{
+    const fn end(&mut self) -> Option<&mut SeatEnd<'a, 'm, B, SIZE, UP, DOWN, READ>> {
+        match self {
+            Self::Here(end) => Some(end),
+            Self::Empty | Self::Late(_) => None,
+        }
+    }
+}
+
+/// What a stopped service leaves of its seats: their applications' blocks
+/// come home by it, as each is dropped.
+pub struct SeatsLeft<
     'a,
     'm,
     B,
@@ -695,26 +777,18 @@ pub struct LateSeat<
     const DOWN: usize,
     const READ: usize,
 > {
-    ears: Ears<'a, 'm, B, SIZE, UP, DOWN, READ>,
+    places: &'a mut [SeatPlace<'a, 'm, B, SIZE, UP, DOWN, READ>],
 }
 
-impl<'m, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
-    LateSeat<'_, 'm, B, SIZE, UP, DOWN, READ>
+impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
+    SeatsLeft<'_, '_, B, SIZE, UP, DOWN, READ>
 {
-    fn collect<const BLOCKS: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, BLOCKS>) -> Seated {
-        while let Some(block) = self.ears.read.try_receive() {
-            pool.give(block);
-        }
-        while let Some(up) = self.ears.up.try_receive() {
-            if let Up::Text(block) | Up::Unused(block) = up {
-                pool.give(block);
-            }
-        }
-        if let Some(side) = self.ears.last.try_receive() {
-            side.empties(|block| pool.give(block));
-            return Seated::Dropped;
-        }
-        Seated::Here
+    /// Whether every seat was dropped, and nothing is awaited of any.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.places
+            .iter()
+            .all(|place| matches!(place, SeatPlace::Empty))
     }
 }
 
@@ -734,32 +808,26 @@ impl<'m, B, const SIZE: usize> LateSeats<'m, B, SIZE> for () {
     }
 }
 
-impl<
-    'm,
-    B,
-    const SIZE: usize,
-    const SEATS: usize,
-    const UP: usize,
-    const DOWN: usize,
-    const READ: usize,
-> LateSeats<'m, B, SIZE> for [Option<LateSeat<'_, 'm, B, SIZE, UP, DOWN, READ>>; SEATS]
+impl<'m, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
+    LateSeats<'m, B, SIZE> for SeatsLeft<'_, 'm, B, SIZE, UP, DOWN, READ>
 {
     fn collect<const BLOCKS: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, BLOCKS>) {
-        for place in self {
-            if let Some(late) = place
-                && late.collect(pool) == Seated::Dropped
+        for place in self.places.iter_mut() {
+            if let SeatPlace::Late(ears) = place
+                && ears.collect(pool) == Seated::Dropped
             {
-                *place = None;
+                *place = SeatPlace::Empty;
             }
         }
     }
 
     fn poll(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         // Each hears its next.
-        self.iter_mut()
-            .flatten()
-            .fold(Poll::Pending, |ready, late| {
-                either(ready, late.ears.poll(cx))
+        self.places
+            .iter_mut()
+            .fold(Poll::Pending, |ready, place| match place {
+                SeatPlace::Late(ears) => either(ready, ears.poll(cx)),
+                SeatPlace::Empty | SeatPlace::Here(_) => ready,
             })
     }
 }
@@ -770,21 +838,19 @@ pub trait Seating<'m, B, const SIZE: usize, X>: sealed::Seating<'m, B, SIZE, X> 
 impl<'m, B, const SIZE: usize, X: Streams<'m, B, SIZE>> Seating<'m, B, SIZE, X> for () {}
 
 impl<
-    'a,
     'm,
     B,
     const SIZE: usize,
-    const SEATS: usize,
     const UP: usize,
     const DOWN: usize,
     const READ: usize,
     X: Connects<'m, B, SIZE>,
-> Seating<'m, B, SIZE, X> for Seats<'a, 'm, B, SIZE, SEATS, UP, DOWN, READ>
+> Seating<'m, B, SIZE, X> for Seats<'_, 'm, B, SIZE, UP, DOWN, READ>
 {
 }
 
 pub(crate) mod sealed {
-    use core::mem::replace;
+    use core::mem::{replace, take};
     use core::task::{Context, Poll};
 
     use oer_portable_events::EventSink;
@@ -794,7 +860,7 @@ pub(crate) mod sealed {
 
     use super::super::lanes::{Down, put};
     use super::super::seat::NotOpened;
-    use super::{LateSeat, LateSeats, SeatEnd, Seated, Seats, Stands, Words, either};
+    use super::{LateSeats, SeatEnd, SeatPlace, Seated, Seats, SeatsLeft, Stands, Words, either};
 
     /// What a turn of the service asks of its seats.
     pub trait Seating<'m, B, const SIZE: usize, X> {
@@ -949,27 +1015,27 @@ pub(crate) mod sealed {
         'm,
         B,
         const SIZE: usize,
-        const SEATS: usize,
         const UP: usize,
         const DOWN: usize,
         const READ: usize,
         X: Connects<'m, B, SIZE>,
-    > Seating<'m, B, SIZE, X> for Seats<'a, 'm, B, SIZE, SEATS, UP, DOWN, READ>
+    > Seating<'m, B, SIZE, X> for Seats<'a, 'm, B, SIZE, UP, DOWN, READ>
     {
-        type Late = [Option<LateSeat<'a, 'm, B, SIZE, UP, DOWN, READ>>; SEATS];
+        type Late = SeatsLeft<'a, 'm, B, SIZE, UP, DOWN, READ>;
 
         fn said(&self) -> Words {
-            let silent = self.ends.iter().flatten().all(|end| {
-                end.ears.up.is_empty() && end.ears.read.is_empty() && end.ears.last.is_empty()
+            let silent = self.places.iter().all(|place| match place {
+                SeatPlace::Here(end) => {
+                    end.ears.up.is_empty() && end.ears.read.is_empty() && end.ears.last.is_empty()
+                }
+                SeatPlace::Empty | SeatPlace::Late(_) => true,
             });
             if silent { Words::None } else { Words::Some }
         }
 
         fn poll(&mut self, cx: &mut Context<'_>) -> Poll<()> {
             // Each hears its next.
-            self.ends
-                .iter_mut()
-                .flatten()
+            self.ends()
                 .fold(Poll::Pending, |ready, end| either(ready, end.ears.poll(cx)))
         }
 
@@ -1034,12 +1100,14 @@ pub(crate) mod sealed {
         }
 
         fn retire<const SOCKETS: usize, const CREDITS: usize, const BLOCKS: usize, P, T, S>(
-            self,
+            mut self,
             retired: &mut Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S, X>,
         ) -> Self::Late {
             retired.pool.keep_none();
-            self.ends.map(|end| {
-                let mut end = end?;
+            for place in self.places.iter_mut() {
+                let SeatPlace::Here(mut end) = replace(place, SeatPlace::Empty) else {
+                    continue;
+                };
                 match replace(&mut end.stands, Stands::Told) {
                     Stands::Opening(id, _) => {
                         if let Ok(end_of) = retired.take_end(id) {
@@ -1054,17 +1122,38 @@ pub(crate) mod sealed {
                     Stands::Rests | Stands::Accepts(_) | Stands::Told => {}
                 }
                 // The service's last word goes as `mouth` is dropped.
-                let SeatEnd { ears, .. } = end;
-                let mut late = LateSeat { ears };
-                (late.collect(&mut retired.pool) == Seated::Here).then_some(late)
-            })
+                let SeatEnd { mut ears, .. } = end;
+                if ears.collect(&mut retired.pool) == Seated::Here {
+                    *place = SeatPlace::Late(ears);
+                }
+            }
+            SeatsLeft {
+                places: take(&mut self.places),
+            }
         }
     }
 }
 
-impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
-    Ears<'_, '_, B, SIZE, UP, DOWN, READ>
+impl<'m, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
+    Ears<'_, 'm, B, SIZE, UP, DOWN, READ>
 {
+    /// Bring home what the application gave back since.
+    fn collect<const BLOCKS: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, BLOCKS>) -> Seated {
+        while let Some(block) = self.read.try_receive() {
+            pool.give(block);
+        }
+        while let Some(up) = self.up.try_receive() {
+            if let Up::Text(block) | Up::Unused(block) = up {
+                pool.give(block);
+            }
+        }
+        if let Some(side) = self.last.try_receive() {
+            side.empties(|block| pool.give(block));
+            return Seated::Dropped;
+        }
+        Seated::Here
+    }
+
     /// Whether something was said; `cx` hears the next.
     fn poll(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let up = pin!(self.up.ready()).poll(cx);

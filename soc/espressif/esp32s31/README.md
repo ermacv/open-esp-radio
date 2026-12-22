@@ -10,13 +10,13 @@ The chip implementation, from its facts up to the application entry, on the
 | PAC | [`pac/`](pac/README.md) | Sourced hardware geometry, typed access and one root claim |
 | HAL | [`hal/`](hal/README.md) | Owners and hardware atoms: `system`, `power`, `peripherals`, `radio` |
 | Platform | [`platform/layout/`](platform/layout/README.md), [`platform/board/`](platform/board/README.md), [`platform/bootstrap/`](platform/bootstrap/README.md) | The address map, the board's settings, cold boot |
-| Drivers | [`drivers/aes/`](drivers/aes/README.md), [`radio/phy/`](radio/phy/README.md) | Typical AES; calibration, tracking, retained state and RF lifecycle |
-| Port | [`radio/ieee80211/port/`](radio/ieee80211/port/README.md) | The receive port over the HAL: the ring's keeper, the MAC bank's handler |
+| Drivers | [`drivers/aes/`](drivers/aes/README.md), [`drivers/radio/phy/`](drivers/radio/phy/README.md) | Typical AES; calibration, tracking, retained state and RF lifecycle |
+| Port | [`drivers/radio/ieee80211/port/`](drivers/radio/ieee80211/port/README.md) | The receive port over the HAL: the ring's keeper, the MAC bank's handler |
 | Composition | [`platform/runtime/`](platform/runtime/README.md) | The image's chip platform and retained faults |
-| Application entry | [`app/`](app/README.md) | Boot, interrupt layout, executors and service tasks behind `oer` |
+| Application entry | [`entry/`](entry/README.md) | Boot, interrupt layout, executors and service tasks behind `oer` |
 
-`hal/src/radio/` holds the radio's atoms; `radio/` holds the crates above
-them. [Coexistence](../family/radio/coex/README.md) policy is the family's.
+`hal/src/radio/` holds the radio's atoms; `drivers/radio/` holds the crates
+above them. [Coexistence](../family/radio/coex/README.md) policy is the family's.
 
 Exclusive root ownership and inactive route selection do not establish safe
 active protocol switching. PHY maintenance admission, protocol power-save

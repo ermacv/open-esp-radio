@@ -7,6 +7,13 @@ use oer_protocols_network_wire::checksum::Checksum;
 use super::{BadChecksum, Dropped, Entered, ISLANDS, Island, NoBlock, ReceiveStore};
 use crate::tcp::tests::{Chance, number, octets, pool, span};
 use crate::{Brand, Pool, with_local_network};
+use heapless::Deque;
+use oer_protocols_network_wire::tcp::Span;
+
+/// The window of `cells` cells of `size` octets.
+fn whole(size: usize, cells: usize) -> Span {
+    Span::up_to(size * cells)
+}
 
 /// The sum of a header under which `text` verifies.
 fn header(text: &[u8]) -> Checksum {
@@ -15,8 +22,8 @@ fn header(text: &[u8]) -> Checksum {
 }
 
 /// The stream's octets `from..to` arrive.
-fn arrives<'m, B: Brand, const SIZE: usize, const CELLS: usize, const N: usize>(
-    store: &mut ReceiveStore<'m, B, SIZE, CELLS>,
+fn arrives<'m, B: Brand, const SIZE: usize, const N: usize>(
+    store: &mut ReceiveStore<'_, 'm, B, SIZE>,
     pool: &mut Pool<'m, B, SIZE, N>,
     from: usize,
     to: usize,
@@ -64,12 +71,9 @@ fn any_order<const SIZE: usize, const CELLS: usize, const N: usize>(seeds: u64) 
         with_local_network(|right| {
             let mut chance = Chance(seed);
             let mut pool: Pool<'_, _, SIZE, N> = pool(right);
-            let mut store: ReceiveStore<'_, _, SIZE, CELLS> = ReceiveStore::new();
-            store.begin(
-                number(0),
-                ReceiveStore::<'_, (), SIZE, CELLS>::CAPACITY,
-                &mut pool,
-            );
+            let mut cells = Deque::<_, CELLS>::new();
+            let mut store: ReceiveStore<'_, '_, _, SIZE> = ReceiveStore::new(cells.as_mut_view());
+            store.begin(number(0), whole(SIZE, CELLS), &mut pool);
             let mut reader = Vec::new();
             let mut known = Reference {
                 got: vec![false; 400],
@@ -211,12 +215,9 @@ fn what_is_held_and_read_is_the_stream_however_it_came() {
 fn a_peers_segments_do_not_choose_the_memory() {
     with_local_network(|right| {
         let mut pool: Pool<'_, _, 64, 8> = pool(right);
-        let mut store: ReceiveStore<'_, _, 64, 4> = ReceiveStore::new();
-        store.begin(
-            number(0),
-            ReceiveStore::<'_, (), 64, 4>::CAPACITY,
-            &mut pool,
-        );
+        let mut cells = Deque::<_, 4>::new();
+        let mut store: ReceiveStore<'_, '_, _, 64> = ReceiveStore::new(cells.as_mut_view());
+        store.begin(number(0), whole(64, 4), &mut pool);
         assert_eq!(store.open(span(256)), span(256));
         for at in (1..256).rev() {
             assert_eq!(arrives(&mut store, &mut pool, at, at + 1), Entered::PastGap);
@@ -240,12 +241,9 @@ fn a_peers_segments_do_not_choose_the_memory() {
 fn a_gap_in_a_cell_holds_back_nothing_before_it() {
     with_local_network(|right| {
         let mut pool: Pool<'_, _, 16, 2> = pool(right);
-        let mut store: ReceiveStore<'_, _, 16, 1> = ReceiveStore::new();
-        store.begin(
-            number(0),
-            ReceiveStore::<'_, (), 16, 1>::CAPACITY,
-            &mut pool,
-        );
+        let mut cells = Deque::<_, 1>::new();
+        let mut store: ReceiveStore<'_, '_, _, 16> = ReceiveStore::new(cells.as_mut_view());
+        store.begin(number(0), whole(16, 1), &mut pool);
         store.open(span(16));
         arrives(&mut store, &mut pool, 0, 5);
         arrives(&mut store, &mut pool, 9, 12);
@@ -272,8 +270,9 @@ fn a_gap_in_a_cell_holds_back_nothing_before_it() {
 fn the_edge_follows_the_reader_and_never_goes_left() {
     with_local_network(|right| {
         let mut pool: Pool<'_, _, 8, 4> = pool(right);
-        let mut store: ReceiveStore<'_, _, 8, 2> = ReceiveStore::new();
-        store.begin(number(0), ReceiveStore::<'_, (), 8, 2>::CAPACITY, &mut pool);
+        let mut cells = Deque::<_, 2>::new();
+        let mut store: ReceiveStore<'_, '_, _, 8> = ReceiveStore::new(cells.as_mut_view());
+        store.begin(number(0), whole(8, 2), &mut pool);
         assert_eq!(store.window(), span(0));
         assert_eq!(arrives(&mut store, &mut pool, 0, 4), Entered::Nothing);
         assert_eq!(store.open(span(100)), span(16));
@@ -292,16 +291,13 @@ fn the_edge_follows_the_reader_and_never_goes_left() {
 fn a_store_begins_again_empty_and_closed() {
     with_local_network(|right| {
         let mut pool: Pool<'_, _, 8, 4> = pool(right);
-        let mut store: ReceiveStore<'_, _, 8, 2> = ReceiveStore::new();
-        store.begin(number(0), ReceiveStore::<'_, (), 8, 2>::CAPACITY, &mut pool);
+        let mut cells = Deque::<_, 2>::new();
+        let mut store: ReceiveStore<'_, '_, _, 8> = ReceiveStore::new(cells.as_mut_view());
+        store.begin(number(0), whole(8, 2), &mut pool);
         store.open(span(16));
         arrives(&mut store, &mut pool, 0, 3);
         arrives(&mut store, &mut pool, 10, 12);
-        store.begin(
-            number(50),
-            ReceiveStore::<'_, (), 8, 2>::CAPACITY,
-            &mut pool,
-        );
+        store.begin(number(50), whole(8, 2), &mut pool);
         assert_eq!((store.blocks(), pool.free()), (0, 4));
         assert_eq!((store.next(), store.window()), (number(50), span(0)));
         assert!(store.islands().is_empty());
@@ -321,10 +317,9 @@ fn a_store_begins_again_empty_and_closed() {
 fn a_window_is_no_larger_than_its_number() {
     with_local_network(|right| {
         let mut pool = pool::<_, 8, 8>(right);
-        let mut store: ReceiveStore<'_, _, 8, 4> = ReceiveStore::new();
-        let blocks =
-            |blocks| ReceiveStore::<'_, (), 8, 4>::most(crate::WindowBlocks::new(blocks).unwrap());
-        assert_eq!((blocks(1).octets(), blocks(9).octets()), (8, 32));
+        let mut cells = Deque::<_, 4>::new();
+        let mut store: ReceiveStore<'_, '_, _, 8> = ReceiveStore::new(cells.as_mut_view());
+        let blocks = |blocks| whole(8, blocks);
         store.begin(number(0), blocks(2), &mut pool);
         assert_eq!(store.room(8).octets(), 16);
         assert_eq!(store.open(blocks(4)).octets(), 16);

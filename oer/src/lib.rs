@@ -24,18 +24,18 @@
 //! - `cpu` (`esp32s31`): each hart's cycle, instruction and cache counters
 //!   and idle account, in every build.
 
-pub use oer_soc_espressif_family_app::channel;
+pub use oer_soc_espressif_family_entry::channel;
 pub mod print;
 
 #[cfg(all(target_arch = "riscv32", not(feature = "esp32s31")))]
 compile_error!("select the application's chip: the `esp32s31` feature");
 
 #[cfg(all(feature = "esp32s31", target_arch = "riscv32"))]
-pub use oer_soc_espressif_esp32s31_app::*;
+pub use oer_soc_espressif_esp32s31_entry::*;
 // The chip's placement of a task group, which `entry!` expands.
 #[cfg(all(feature = "esp32s31", feature = "group", target_arch = "riscv32"))]
 #[doc(hidden)]
-pub use oer_soc_espressif_esp32s31_app::{__group_entry, __group_mailbox};
+pub use oer_soc_espressif_esp32s31_entry::{__group_entry, __group_mailbox};
 
 #[cfg(not(feature = "group"))]
 #[macro_export]

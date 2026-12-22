@@ -1,13 +1,15 @@
+extern crate std;
+
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::Dscp;
-use oer_protocols_network_wire::tcp::{
-    Control, Header, SequenceNumber, Span, SynOptions, WindowField,
-};
+use oer_protocols_network_wire::tcp::{Control, Header, SequenceNumber, SynOptions, WindowField};
 
 use super::sealed::Connects;
-use super::{Connections, Half, Last, ListenOptions, Listening, Opening, PeerSyn, Resting, Wanted};
+use super::{
+    ConnectionStorage, Half, Last, ListenOptions, Listening, Opening, PeerSyn, Resting, Wanted,
+};
 use crate::machine::Remote;
 use crate::serial::Serials;
 use crate::tcp::tests::pool;
@@ -32,8 +34,9 @@ fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
     with_local_network(|right| {
         let mut pool: Pool<'_, _, 64, 2> = pool(right);
         let terms = TcpTerms::new(Duration::from_millis(1), Duration::from_secs(1)).unwrap();
-        let mut table: Connections<'_, _, 64, 1, 1, 1, 1, 1, 1> =
-            Connections::new(terms, Secret::new([1, 2]));
+        let storage: &mut ConnectionStorage<'_, '_, _, 64, 1, 1, 1, 1, 1, 1> =
+            std::boxed::Box::leak(std::boxed::Box::new(ConnectionStorage::new()));
+        let mut table = storage.open(terms, Secret::new([1, 2]));
         let now = Instant::from_micros(0);
         let local = Ipv4Address::new([192, 0, 2, 1]);
         let remote = Remote {
@@ -61,9 +64,7 @@ fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
             options,
             window: WindowBlocks::new(1).unwrap(),
         };
-        let mut held = &mut table;
-        held.open(now, 0, wanted, Serials::new().next(), &mut pool)
-            .unwrap();
+        Connects::open(&mut table, now, 0, wanted, Serials::new().next(), &mut pool).unwrap();
         let super::Standing::Running(running) = &table.places[0].standing else {
             panic!("it runs");
         };
@@ -81,7 +82,7 @@ fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
             opening: Opening::answering(
                 now,
                 SequenceNumber::new(0),
-                Span::ONE,
+                table.room(WindowBlocks::new(1).unwrap()),
                 PeerSyn::of(&third_syn(third), SynOptions::default()),
             ),
         };
@@ -108,4 +109,20 @@ fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
         let elsewhere = Remote { port: 81, ..remote };
         assert_ne!(table.pair(local, elsewhere).port, first.port);
     });
+}
+
+/// A SYN settles the scale for a connection's life, and `accept` may make its
+/// window as large as the table has: the scale is that one's, however small
+/// the window begins.
+#[test]
+fn a_scale_is_of_the_largest_window_there_may_be() {
+    let terms = TcpTerms::new(Duration::from_millis(1), Duration::from_secs(1)).unwrap();
+    let storage: &mut ConnectionStorage<'_, '_, (), 1536, 1, 1, 128, 1, 1, 1> =
+        std::boxed::Box::leak(std::boxed::Box::new(ConnectionStorage::new()));
+    let table = storage.open(terms, Secret::new([1, 2]));
+    for (blocks, octets) in [(1, 1536), (128, 128 * 1536), (500, 128 * 1536)] {
+        let room = table.room(WindowBlocks::new(blocks).unwrap());
+        // 196 608 octets need two bits more than the field has.
+        assert_eq!((room.most.octets(), room.scale.shift()), (octets, 2));
+    }
 }

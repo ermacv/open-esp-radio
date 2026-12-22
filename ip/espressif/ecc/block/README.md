@@ -35,6 +35,7 @@ SOURCE: `TRM_S31_V02_ECC`, 14.4.2.
 | `ModAdd`, `ModSubtract` | `Px`, `Py` | `Px` |
 | `ModMultiply`, `ModDivide` | `Px`, `Py` | `Py` |
 
-The configuration word holds the start and a reset beside its fields. The
-start is a doorbell of the model: only `Accelerator::start` rings it, over the
-configured word, as the vendor's driver does.
+The configuration word holds the start and a reset beside its fields, and the
+hardware clears the start. So no read-modify-write may write it back: its
+facts say `stored-whole`, and each of the block's stores says what the start
+and the reset are.

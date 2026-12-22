@@ -361,8 +361,8 @@ fn read<P: Placement, W: Wait>(
 /// what that record leaves unresolved, and none is made here. The tree
 /// names two of the wrappers' table calls: the PHY-I2C critical-section
 /// callbacks are a single `ret` in the final image and are left out on
-/// purpose (`soc/espressif/esp32s31/radio/phy/src/channel.rs:5-7`,
-/// `soc/espressif/esp32s31/radio/phy/src/lifecycle.rs:196-198`). That they are the
+/// purpose (`soc/espressif/esp32s31/drivers/radio/phy/src/channel.rs:5-7`,
+/// `soc/espressif/esp32s31/drivers/radio/phy/src/target_port/radio_lifecycle.rs:44-47`). That they are the
 /// slots called before the start and at the tail is read from their order,
 /// not recorded.
 fn write<P: Placement, W: Wait>(

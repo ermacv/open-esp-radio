@@ -1,0 +1,136 @@
+use super::*;
+use reference::Point;
+
+/// 2 G. SOURCE: NIST's P-256 point multiplication examples (k = 2).
+const TWICE: (Number, Number) = (
+    [
+        0x4766_9978,
+        0xa60b_48fc,
+        0x77f2_1b35,
+        0xc089_69e2,
+        0x04b5_1ac3,
+        0x8a52_3803,
+        0x8d03_4f7e,
+        0x7cf2_7b18,
+    ],
+    [
+        0x2278_73d1,
+        0x9e04_b79d,
+        0x3ce9_8229,
+        0xba7d_ade6,
+        0x9f74_30db,
+        0x293d_9ac6,
+        0xdb8e_d040,
+        0x0777_5510,
+    ],
+);
+
+fn generator() -> Point {
+    let x = [
+        0xd898_c296,
+        0xf4a1_3945,
+        0x2deb_33a0,
+        0x7703_7d81,
+        0x63a4_40f2,
+        0xf8bc_e6e5,
+        0xe12c_4247,
+        0x6b17_d1f2,
+    ];
+    let y = [
+        0x37bf_51f5,
+        0xcbb6_4068,
+        0x6b31_5ece,
+        0x2bce_3357,
+        0x7c0f_9e16,
+        0x8ee7_eb4a,
+        0xfe1a_7f9b,
+        0x4fe3_42e2,
+    ];
+    Point::of(&x, &y).expect("the generator")
+}
+
+#[test]
+fn the_reference_agrees_with_a_published_product() {
+    let generator = generator();
+    assert_eq!(generator.times(&[2, 0, 0, 0, 0, 0, 0, 0]).words(), TWICE);
+    assert_eq!(generator.plus(&generator).words(), TWICE);
+}
+
+#[test]
+fn the_order_s_neighbours_give_the_point_and_its_opposite() {
+    let point = Draw::new().point();
+    let (x, y) = point.words();
+    let (opposite_x, opposite_y) = point.times(&minus_one(&ORDER)).words();
+    assert_eq!((opposite_x, opposite_y), point.negated().words());
+    assert_eq!(x, opposite_x);
+    assert_ne!(y, opposite_y);
+    assert_eq!(point.times(&plus_one(&ORDER)).words(), (x, y));
+}
+
+#[test]
+fn a_root_s_square_is_the_base_of_a_square() {
+    let base = Draw::new().point().words().0;
+    let square = reference::product(&base, &base);
+    let root = reference::root(&square);
+    assert_eq!(reference::product(&root, &root), square);
+    assert_eq!(
+        reference::product(&reference::quotient(&ONE, &base), &base),
+        ONE
+    );
+    assert_eq!(reference::quotient(&ONE, &ZERO), ZERO);
+}
+
+#[test]
+fn a_block_is_the_standard_s_example() {
+    // SOURCE: FIPS 197, appendix B.
+    let words = |bytes: [u8; 16]| -> [u32; 4] {
+        core::array::from_fn(|index| {
+            u32::from_le_bytes(bytes[index * 4..][..4].try_into().unwrap())
+        })
+    };
+    let key = words([
+        0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6, 0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f,
+        0x3c,
+    ]);
+    let input = words([
+        0x32, 0x43, 0xf6, 0xa8, 0x88, 0x5a, 0x30, 0x8d, 0x31, 0x31, 0x98, 0xa2, 0xe0, 0x37, 0x07,
+        0x34,
+    ]);
+    let output = words([
+        0x39, 0x25, 0x84, 0x1d, 0x02, 0xdc, 0x09, 0xfb, 0xdc, 0x11, 0x85, 0x97, 0x19, 0x6a, 0x0b,
+        0x32,
+    ]);
+    assert_eq!(reference::encrypted(key, input, 1), output);
+}
+
+#[test]
+fn a_result_is_met_by_itself_alone() {
+    let mut draw = Draw::new();
+    for (work, name) in WORKS {
+        let (operands, expected) = drawn(&mut draw, work);
+        let mut end = End {
+            cycles: 0,
+            on_curve: false,
+            memories: operands,
+        };
+        assert!(!expected.met(&end), "{name}: the operands are no result");
+        match expected {
+            Expected::Point((x, y)) => (end.memories.px, end.memories.py) = (x, y),
+            Expected::OnCurve => end.on_curve = true,
+            Expected::Py(number) => end.memories.py = number,
+        }
+        assert!(expected.met(&end), "{name}");
+    }
+}
+
+#[test]
+fn a_spread_keeps_its_least_its_most_and_its_mean() {
+    let mut spread = Spread::EMPTY;
+    for cycles in [5, 3, 10] {
+        spread.add(cycles);
+    }
+    assert_eq!(
+        spread.value(),
+        json!({ "count": 3, "least": 3, "most": 10, "mean": 6 })
+    );
+}

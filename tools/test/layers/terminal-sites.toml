@@ -159,6 +159,15 @@ invalid-hart = "HW_PANIC_SOURCE: soc/espressif/esp32s31/facts/chip.toml [interru
 "hil/probes/esp32s31-peer-overdue/src/entry.rs:crate::supervise_hart1:terminal-reference:reset_fault:1" = { owner = "hil/probes/esp32s31-peer-overdue", classes = ["cancellation", "software-invariant"] }
 "hil/probes/esp32s31-peer-overdue/src/entry.rs:crate:retained-slot:retained_static:1" = { owner = "hil/probes/esp32s31-peer-overdue", classes = ["cancellation"] }
 
+# hil/probes/esp32s31-ecc-facts/src/image.rs
+"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::fail:terminal-entry:fail:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["configuration-boot"] }
+"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["rust-panic"] }
+"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["configuration-boot"] }
+"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::main:reset-method:reset:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"] }
+"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::main:reset-method:reset:2" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"] }
+"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::main:terminal-reference:reset_binding:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["configuration-boot", "unexpected-hardware", "software-invariant"] }
+"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::fail:terminal-reference:boot_failure:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["configuration-boot"] }
+
 # hil/probes/esp32s31-timer-facts/src/image.rs
 "hil/probes/esp32s31-timer-facts/src/image.rs:crate::image::fail:terminal-entry:fail:1" = { owner = "hil/probes/esp32s31-timer-facts", classes = ["configuration-boot"] }
 "hil/probes/esp32s31-timer-facts/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-timer-facts", classes = ["rust-panic"] }
@@ -254,11 +263,11 @@ invalid-hart = "HW_PANIC_SOURCE: soc/espressif/esp32s31/facts/chip.toml [interru
 # hil/images/aes/src/entry.rs
 "hil/images/aes/src/entry.rs:crate:terminal-binding:entry:1" = { owner = "hil/images/aes", classes = ["rust-panic", "cpu-exception"] }
 
-# soc/espressif/esp32s31/app/src/lib.rs
-"soc/espressif/esp32s31/app/src/lib.rs:crate::start:terminal-entry:start:1" = { owner = "soc/espressif/esp32s31/app", classes = ["configuration-boot"] }
-"soc/espressif/esp32s31/app/src/lib.rs:crate::fail:terminal-entry:fail:1" = { owner = "soc/espressif/esp32s31/app", classes = ["configuration-boot", "software-invariant", "unexpected-hardware", "exhaustion", "cancellation"] }
-"soc/espressif/esp32s31/app/src/lib.rs:crate::fail:terminal-reference:boot_failure:1" = { owner = "soc/espressif/esp32s31/app", classes = ["configuration-boot", "software-invariant", "unexpected-hardware", "exhaustion", "cancellation"] }
-# soc/espressif/esp32s31/app/src/hart1.rs
-"soc/espressif/esp32s31/app/src/hart1.rs:crate::hart1::hart1_main:terminal-entry:hart1_main:1" = { owner = "soc/espressif/esp32s31/app", classes = ["configuration-boot"] }
+# soc/espressif/esp32s31/entry/src/lib.rs
+"soc/espressif/esp32s31/entry/src/lib.rs:crate::start:terminal-entry:start:1" = { owner = "soc/espressif/esp32s31/entry", classes = ["configuration-boot"] }
+"soc/espressif/esp32s31/entry/src/lib.rs:crate::fail:terminal-entry:fail:1" = { owner = "soc/espressif/esp32s31/entry", classes = ["configuration-boot", "software-invariant", "unexpected-hardware", "exhaustion", "cancellation"] }
+"soc/espressif/esp32s31/entry/src/lib.rs:crate::fail:terminal-reference:boot_failure:1" = { owner = "soc/espressif/esp32s31/entry", classes = ["configuration-boot", "software-invariant", "unexpected-hardware", "exhaustion", "cancellation"] }
+# soc/espressif/esp32s31/entry/src/hart1.rs
+"soc/espressif/esp32s31/entry/src/hart1.rs:crate::hart1::hart1_main:terminal-entry:hart1_main:1" = { owner = "soc/espressif/esp32s31/entry", classes = ["configuration-boot"] }
 
 [nonterminal]

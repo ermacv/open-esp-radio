@@ -270,6 +270,34 @@ fn a_word_stored_whole_takes_every_named_field_and_keeps_the_reserved_bits() {
 }
 
 #[test]
+fn a_store_of_a_whole_word_keeps_its_read_only_field_as_read() {
+    // The divider, two bits of the word, is only read now.
+    let text = stored_whole("class = \"plain\"", "class = \"read-only\"");
+    let block = read(&text).expect("a read-only field is no reason to refuse the word");
+    let plan = TypePlan::new(&block, WINDOW, &BTreeMap::new(), &[]).expect("the type plans");
+    let config = plan
+        .templates
+        .iter()
+        .find(|template| template.key == "CONFIG")
+        .expect("the register is there");
+    let divider = config
+        .fields
+        .iter()
+        .find(|field| field.field.name == "DIVIDER")
+        .expect("the field is there");
+    // The store clears what it gives and nothing of the divider.
+    assert_eq!(config.stored() & divider.mask(), 0);
+    assert_eq!(config.stored() | divider.mask(), config.declared());
+    let mut module = String::new();
+    render_register_module(&mut module, config);
+    let (reader, whole) = module
+        .split_once("pub struct Whole {")
+        .expect("the value of the store");
+    assert!(!whole.contains("divider"), "{whole}");
+    assert!(reader.contains("pub const fn divider(self)"), "{reader}");
+}
+
+#[test]
 fn a_word_is_stored_whole_only_when_a_store_gives_every_bit_and_nothing_else_writes_it() {
     for (from, to, reason) in [
         ("mask = 0x40001fff", "mask = 0x00001fff", "0x40000000"),
@@ -281,6 +309,12 @@ fn a_word_is_stored_whole_only_when_a_store_gives_every_bit_and_nothing_else_wri
         (
             "class = \"hardware-written\"",
             "class = \"plain\"",
+            "the hardware changes none",
+        ),
+        // What the hardware changes must be the store's to give.
+        (
+            "class = \"hardware-written\"",
+            "class = \"read-only\"",
             "the hardware changes none",
         ),
         ("\"The hardware changes it.\"", "\" \"", "needs its reason"),

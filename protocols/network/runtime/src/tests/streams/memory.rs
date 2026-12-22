@@ -1,6 +1,8 @@
 //! Each seat has its own numbers of blocks, and nobody takes another's.
 
 use super::*;
+use crate::NoSeats;
+use oer_protocols_network_core::NoConnections;
 
 /// How many rooms a connection has at once: its seat's, whatever the peer or
 /// a neighbor does; and how much window a peer hears of.
@@ -188,7 +190,7 @@ fn an_end_needs_no_block() {
 fn the_next_service_waits_for_the_blocks_of_the_last() {
     with_local_network(|right| {
         let mut bench = bench(right);
-        let (peer, clock) = (&mut bench.peer, bench.clock);
+        let (peer, clock, fits) = (&mut bench.peer, bench.clock, bench.fits);
         let [first, second, third] = bench.seats;
         let mut client = first.client();
         let remote = peer.remote();
@@ -200,7 +202,7 @@ fn the_next_service_waits_for_the_blocks_of_the_last() {
             drive(bench.service, bench.stop, clock, opens)
         };
         assert_eq!(
-            Kept::<_, Shares, SEATS>::of(&mut ended.retired.pool).err(),
+            Kept::of(&mut ended.retired.pool, fits).err(),
             Some(BlocksOut)
         );
         // Without streams nothing is kept: the rest is anybody's.
@@ -215,7 +217,7 @@ fn the_next_service_waits_for_the_blocks_of_the_last() {
         drop((client, second, third));
         ended.collect();
         let mut pool = ended.retired.pool;
-        let kept = Kept::<_, Shares, SEATS>::of(&mut pool).unwrap();
+        let kept = Kept::of(&mut pool, fits).unwrap();
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let interface =
@@ -229,7 +231,7 @@ fn the_next_service_waits_for_the_blocks_of_the_last() {
         );
         let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
         let (service, seats) =
-            Service::with_streams(owner, MemoryPolicy::KEEP, stopping, kept, lanes());
+            Service::with_streams(owner, MemoryPolicy::KEEP, stopping, kept, seats());
         let mut peer = Peer::on(wire);
         let (ended, ()) = drive(service, stop, clock, async {
             let mut clients = seats.map(Seat::client);
@@ -246,15 +248,15 @@ fn the_next_service_waits_for_the_blocks_of_the_last() {
 #[test]
 fn blocks_kept_for_the_streams_relieve_no_pressure() {
     with_local_network(|right| {
-        let (mut owner, wire) = owner_at(right, LOCAL, OUR_IP);
-        let kept = Kept::<_, Shares, SEATS>::of(owner.pool()).unwrap();
+        let (mut owner, wire, fits) = owner_at(right, LOCAL, OUR_IP);
+        let kept = Kept::of(owner.pool(), fits).unwrap();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
         let policy = MemoryPolicy {
             evict_after: Some(Duration::from_millis(50)),
         };
         let (mut service, seats): (Net<'_, _>, _) =
-            Service::with_streams(owner, policy, stopping, kept, lanes());
+            Service::with_streams(owner, policy, stopping, kept, seats());
         let (heavy, light) = (
             service.group(DATAGRAMS).unwrap(),
             service.group(DATAGRAMS).unwrap(),
@@ -293,5 +295,47 @@ fn blocks_kept_for_the_streams_relieve_no_pressure() {
             }
             drop((seats, one, two));
         });
+    });
+}
+
+/// A network without connections is of the type of one that has them: its
+/// storage takes no memory to speak of, it keeps no block and hands out no
+/// seat, and its datagrams go as ever.
+#[test]
+fn a_network_without_connections_is_of_the_same_type() {
+    with_local_network(|right| {
+        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; POOL]));
+        let (mut pool, brand) = claim(right, memory);
+        let wire = WirePort::default();
+        wire.0.borrow_mut().switches.on(WireSwitch::Answers);
+        let interface =
+            Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
+        let storage: &mut NoConnections<'_, '_, _, SIZE> =
+            Box::leak(Box::new(NoConnections::new()));
+        let kept = Kept::<_, NoSeats, 0>::of(&mut pool, Fits::over(storage)).unwrap();
+        assert_eq!(pool.free_for(Group::shared()), POOL);
+        let table = storage.open(terms, Secret::new([3, 5]));
+        let owner = NetworkOwner::with_tcp(brand, interface, pool, wire.clone(), table);
+        let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (mut service, []): (Net<'_, _>, _) =
+            Service::with_streams(owner, MemoryPolicy::KEEP, stopping, kept, seats());
+        let mut socket = storage_of(&mut service);
+        let clock: &'static VirtualClock = Box::leak(Box::new(VirtualClock::new()));
+        let (ended, ()) = drive(service, stop, clock, async {
+            // Nobody is there for a stranger, and no time comes for him.
+            let mut guest = Peer::on(wire);
+            guest.port = 4000;
+            guest.streams(Then::More, &[]);
+            assert!(guest.hears().await.is_empty());
+            let mut block = socket.reserve().await.unwrap();
+            block.fill(b"on").unwrap();
+            socket.credit().await.unwrap();
+            let sent = socket.send(peer(), block).ok().unwrap();
+            assert_eq!(result_of(sent).await, Sent::Ended(Outcome::Accepted));
+            drop(socket);
+        });
+        assert!(ended.seats.is_empty());
+        assert_eq!(ended.retired.pool.free(), POOL);
     });
 }
