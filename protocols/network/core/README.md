@@ -1,13 +1,14 @@
 # oer-protocols-network-core
 
-A sans-IO network core with one owner: IPv4, ARP, UDP, a DHCPv4 client and
-ICMP echo replies over one Ethernet interface. It takes frames, commands and the current time as values and gives
+A sans-IO network core with one owner: IPv4, ARP, UDP, a DHCPv4 client or
+server and ICMP echo replies over one Ethernet interface. It takes frames, commands and the current time as values and gives
 work back as values. It awaits nothing, holds no waker and places no memory.
 
 The core takes values and gives values. Work is chosen before it exists:
 `demands` lists what is ready, with its peer, flow and priority, without building
 a frame. `idle` says, with no walk of the running chains, that the list is
-certainly empty: no ARP reply, echo reply or DHCP message owed, no running chain
+certainly empty: no ARP reply, echo reply or DHCP message of the client's or the
+server's owed, no running chain
 with a head, and no neighbor entry owing a request (a look at each of the
 table's entries); `false` says only that work may be ready. A `Grant` chooses one piece, named by a serial that never returns and
 by the station address it was chosen for, so an old grant sends neither later
@@ -179,6 +180,76 @@ RFC 2131's servers return none. While a client runs, data and echo replies
 protect at most all neighbor entries but one, so a renewal always finds one: a send that would
 protect an entry data does not protect yet costs a place, cached or not. Messages the client does not
 take are counted (`NetEvent::Dhcp`) and change nothing.
+
+## Serving addresses
+
+An interface whose address its owner gives may serve DHCP beside it
+(`Interface::serving`, RFC 2131, 4.3). The server is a parameter of the core,
+`S`: `NoServer`, the default, has no value, so a core without a server holds
+nothing of one. A client is never beside it: they are two variants of the
+interface's address. One core serves one interface; a board with a station and
+an access point has two cores, of one type if `S` is the same, so their code is
+in the image once.
+
+The server's memory is its composition's, `LeaseTable`: about 300 octets an
+address, as a client's identifier is kept whole (up to 255 octets), and 800
+beside them. A place's index is its address, so no address has two clients.
+What holds it is one of four:
+
+| State | Holds until | Then |
+| --- | --- | --- |
+| `Free` | | |
+| `Offered` | its offer's time | free |
+| `Bound` | the lease's end, and `kept` after it | still its client's previous address (4.3.1); another client gets it last, the one that ended first before the others |
+| `Declined` | its rest's time | free |
+
+There is no timer: each message reads the table at its own time. The range, the
+router, the domain name servers and the four times are values given in
+`Terms`, which are checked once. Nothing the radio knows reaches the server: a
+client that leaves loses no lease. A retired core gives the server back
+(`Retired::server`), and the next core goes on with its leases.
+
+- A DISCOVER takes an offer and never a lease. A bound client is offered what
+  it has, for the time left (4.3.1).
+- A REQUEST that names this server, by its identifier or by unicast, is granted
+  when the address is the client's own or free, else refused.
+- A REQUEST to every server is answered from the client's record. Without one
+  the answer is the composition's `Link`, asked in one place
+  (`LeaseTable::without_record`). `OthersMayServe`, the default, stays silent,
+  as 4.3.2 has it. `WeAloneServe` restores a record whose address is free here
+  and refuses any other: a departure from that clause, whose reason is other
+  servers.
+- A lease is bound when its REQUEST is read, not when its ACK goes: a lost ACK
+  costs a repeated REQUEST, which is answered alike.
+- A reply goes by 4.1: to the station in 'chaddr', or to all when the client
+  asks for that or has none. It asks no ARP and writes no neighbor entry. It
+  returns the client's identifier (RFC 6842, 3). It fits the datagram of 576
+  octets every client takes, so no option is ever left out.
+- A place owes one reply, the last its client asked for, eight in all; a client
+  without a place gets its NAK or its INFORM's answer one at a time. A reply
+  past these bounds, or one the port refuses for good, is not sent, and the
+  client asks again (4.1).
+
+What the core does not take or do is told once, `NetEvent::Leasing`: an address
+declined, none left, no record, a message it does not read. It serves its own
+link: a relayed message is dropped, and so is one with options overloaded into
+'sname' and 'file' or an identifier in pieces, which the codec does not join.
+
+Three bounds of what it promises:
+
+- **It does not probe an address before it offers it** (2.2 and 3.1 (2), a
+  SHOULD). After a reboot the table is empty, and an address may still be used
+  by a client that has not asked since. Until it asks, another may be leased
+  the same address; under `OthersMayServe` that lasts until the client's lease
+  ends or it renews by unicast.
+- A client's RELEASE that arrives after its own later REQUEST ends the lease
+  that REQUEST won: the protocol gives a server nothing to tell them apart. One
+  link delivers them in their order.
+- A flood of DISCOVERs holds the free addresses until its offers end; leases are
+  untouched. A station that completes the exchange under many identities can
+  take the range.
+
+## Answering echoes
 
 An echo request for the interface's own address owes a reply from that
 address with all its data (RFC 792, RFC 1122, 3.2.2.6): its ICMP message is

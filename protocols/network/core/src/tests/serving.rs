@@ -398,6 +398,14 @@ fn a_reply_goes_where_its_client_can_hear_it() {
             assert_eq!((ack.to, ack.peer), (leased(0), CLIENT));
             assert_eq!(ack.message().fixed.ciaddr.octets(), leased(0));
         }
+        // An OFFER goes there too, and says none of it, Table 3.
+        let discover = Ask {
+            ciaddr: leased(0),
+            ..Ask::discover(CLIENT)
+        };
+        let offer = reply(access, at(0), &discover);
+        assert_eq!((offer.to, offer.peer), (leased(0), CLIENT));
+        assert_eq!(offer.message().fixed.ciaddr.octets(), ANY);
         // A NAK: to all, though the client named itself.
         let nak = reply(access, at(0), &Ask::verify(CLIENT, leased(3)));
         assert_eq!(nak.says(), NAK);
@@ -1232,6 +1240,15 @@ fn terms_that_cannot_be_served_are_refused() {
         };
         assert_eq!(refused(serving), TermsRefused::Range, "{first:?}");
     }
+    // Over its own address alone, with no router told.
+    assert_eq!(
+        refused(Serving {
+            first: ip([192, 0, 2, 1]),
+            router: None,
+            ..terms()
+        }),
+        TermsRefused::Range
+    );
     assert_eq!(
         refused(Serving {
             router: Some(ip(leased(3))),
