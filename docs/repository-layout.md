@@ -102,6 +102,8 @@ Every package in the tree builds. The packages that stood outside the build
 path's images, scenarios and services, and the retained trace recorder) are
 at the tag `legacy-unbuilt-2026-12-08`; the old path's own backend, station, radio
 system and client are at `legacy-wifi-2026-11-20`.
+The host replay of the PHY's searches for a minimum over recorded curves
+(`tools/analysis/search-replay`) is at `legacy-search-replay-2026-12-22`.
 
 Inside built packages, files stay as sources outside their
 crate's module tree:
