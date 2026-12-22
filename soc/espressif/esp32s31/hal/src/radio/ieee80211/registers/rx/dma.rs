@@ -4,7 +4,7 @@
 //! `RX_DESCRIPTOR_HIGH_WINDOW` only to its placement's prefix, and the
 //! append/reload request is the generated doorbell with its pending read.
 
-use oer_portable_memory::DmaRef;
+use oer_portable_memory_dma::DmaRef;
 use oer_soc_espressif_esp32s31_pac::layouts::WifiRxDmaDescriptor;
 
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRxDmaRegisters};

@@ -17,7 +17,7 @@ use oer_hil_services_radio_pair::{self as service, Refusal, SenderCommand, Sende
 use oer_portable_clock::{Clock, Timer};
 use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
-use oer_portable_memory::arena::{Arena, Handle};
+use oer_portable_memory_dma::arena::{Arena, Handle};
 use oer_portable_mmio::LayoutWord;
 use oer_portable_time::Duration;
 use oer_protocols_ieee80211_contracts_port::GateNow;
@@ -60,7 +60,7 @@ const SIZE: usize = 256;
 const BUFFERS: usize = RING;
 const BYTES: usize = BUFFERS * SIZE;
 
-oer_portable_memory::arena! {
+oer_portable_memory_dma::arena! {
     /// The sender's receive buffers.
     pub(crate) SenderRx: window DmaWindow, count 8, size 256, floor 64,
         placed by oer_soc_espressif_esp32s31_hal::dma_static

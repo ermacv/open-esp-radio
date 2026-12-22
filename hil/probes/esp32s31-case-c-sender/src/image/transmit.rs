@@ -20,7 +20,7 @@ use core::mem::MaybeUninit;
 use oer_portable_bounded::Index;
 use oer_portable_bounded::Length;
 use oer_portable_bounded::bits::U8;
-use oer_portable_memory::Occupied;
+use oer_portable_memory_placement::Occupied;
 use oer_portable_settle::SettleCounter;
 use oer_protocols_ieee80211_contracts_port::owner::Station;
 use oer_protocols_ieee80211_contracts_port::{

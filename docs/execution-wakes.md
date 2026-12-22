@@ -1,7 +1,7 @@
 # Task and interrupt notifications
 
 The execution levels are in [architecture](architecture.md#execution). Task
-notifications that travel upwards use `oer_portable_sync::PriorityWaker`. It has one
+notifications that travel upwards use `oer_portable_hand_over::PriorityWaker`. It has one
 serialized consumer on one hart. A higher-priority producer completes before
 interrupted registration resumes; a lower-priority producer may remain suspended. Producers publish input before notifying; the consumer registers
 before its Acquire check of that input. Notifications can coalesce and do
@@ -11,11 +11,10 @@ all its notifications finish. No lock, critical section or unsafe code is
 needed. Cross-core memory safety does not imply this priority progress
 guarantee.
 
-`oer-portable-sync` is a separate portable crate because memory ownership, protocol
-ports and chip drivers consume it independently. Its only dependency is
+It lies in `portable/hand-over`, beside the queue and the exchange whose ends take
+it as their notify, and forbids `unsafe` in its module. Its one dependency is
 `oer-portable-waker`, whose `AtomicWaker` holds one task's waker and is the one
-place of this notification's `unsafe`; neither pulls memory's buffer machinery or
-Embassy into a protocol contract.
+place of this notification's `unsafe`.
 
 A call to `AtomicWaker` makes a fixed number of atomic operations and at most one
 waker call, with no retry loop of its own. That bound is algorithmic, not a

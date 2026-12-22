@@ -23,7 +23,7 @@ fn safe_table_exports_resolve_transitive_paths_and_restrict_token_construction()
     fs::create_dir_all(scratch_root).unwrap();
     let scratch = tempfile::tempdir_in(scratch_root).unwrap();
     let memory = manifest
-        .join("../../../../../portable/memory")
+        .join("../../../../../portable/memory/placement")
         .canonicalize()
         .unwrap();
     // Macro expansions must resolve oer-portable-riscv through interrupt-table, without
@@ -31,7 +31,7 @@ fn safe_table_exports_resolve_transitive_paths_and_restrict_token_construction()
     fs::write(
         scratch.path().join("Cargo.toml"),
         format!(
-            "[package]\nname = \"interrupt-exports\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[lib]\npath = \"case.rs\"\n[dependencies]\noer-soc-espressif-family-platform-interrupt-table = {{ path = {manifest:?} }}\noer-portable-memory = {{ path = {memory:?} }}\n"
+            "[package]\nname = \"interrupt-exports\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[lib]\npath = \"case.rs\"\n[dependencies]\noer-soc-espressif-family-platform-interrupt-table = {{ path = {manifest:?} }}\noer-portable-memory-placement = {{ path = {memory:?} }}\n"
         ),
     )
     .unwrap();
@@ -43,7 +43,7 @@ fn safe_table_exports_resolve_transitive_paths_and_restrict_token_construction()
 [[package]]
 name = "interrupt-exports"
 version = "0.0.0"
-dependencies = ["oer-soc-espressif-family-platform-interrupt-table", "oer-portable-memory"]
+dependencies = ["oer-soc-espressif-family-platform-interrupt-table", "oer-portable-memory-placement"]
 "#,
     );
     fs::write(scratch.path().join("Cargo.lock"), &lock).unwrap();

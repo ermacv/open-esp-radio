@@ -28,7 +28,7 @@ use oer_soc_espressif_family_platform_runtime::diagnostics::{
     self, BootSmokePassed, Console, HartAes, HartExchange, HartLiveness, SecondaryReady,
 };
 use oer_soc_espressif_family_platform_runtime::{SecondaryHandoff, panic};
-use oer_portable_memory::RequestSlot;
+use oer_portable_hand_over::RequestSlot;
 use oer_portable_clock::{Clock as _, Timer as _};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {

@@ -10,7 +10,7 @@
 //! A placed static is claimed once as a [`Placed`]: the proof a storage needs
 //! before it publishes its own addresses to DMA hardware.
 
-use oer_portable_memory::zeroed::{Zeroable, ZeroedStatic};
+use oer_portable_memory_placement::zeroed::{Zeroable, ZeroedStatic};
 
 /// A zero-initialised static placed in the DMA window, claimed once.
 pub struct DmaStatic<T>(ZeroedStatic<T>);
@@ -58,7 +58,7 @@ type ClaimSpace = crate::radio::ieee80211::dma::space::HostDma;
 // rendered `runtime.x`, whose render refuses it elsewhere), which proves
 // that every address in it lies in the window. A
 // static lives for the whole image, so the address stays the value's.
-unsafe impl<T> oer_portable_memory::arena::PlacedStatic<T> for DmaStatic<T>
+unsafe impl<T> oer_portable_memory_dma::arena::PlacedStatic<T> for DmaStatic<T>
 where
     T: crate::layouts::DmaLayout<Window = crate::layouts::DmaWindow>,
 {
@@ -155,12 +155,12 @@ mod tests {
     // As above: the macros' placement is unsafe code in this crate only.
     #[allow(unsafe_code, reason = "an arena's place over a DMA static")]
     fn an_arena_over_a_dma_static_is_claimed_once() {
-        oer_portable_memory::arena! {
+        oer_portable_memory_dma::arena! {
             PlacementCheck: window crate::layouts::DmaWindow, count 1, size 64, floor 0,
                 placed by crate::dma_static as crate::system::memory::dma_static::DmaStatic
                 in block "placement_check";
         }
-        type Check = oer_portable_memory::arena::Arena<PlacementCheck, 64>;
+        type Check = oer_portable_memory_dma::arena::Arena<PlacementCheck, 64>;
         let (_arena, mut fresh) = Check::claim().expect("the first claim");
         assert!(fresh.next().is_some(), "its one buffer, fresh");
         assert!(fresh.next().is_none());

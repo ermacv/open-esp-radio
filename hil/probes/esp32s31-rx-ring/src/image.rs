@@ -28,7 +28,7 @@ use oer_portable_clock::{Clock, Timer};
 use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
 use oer_portable_hand_over::{AffineSpscQueue, Latch};
-use oer_portable_memory::arena::{Arena, Handle};
+use oer_portable_memory_dma::arena::{Arena, Handle};
 use oer_portable_receive_keeper as keeper;
 use oer_portable_settle::SettleCounter as _;
 use oer_portable_time::{Duration, Instant};
@@ -77,9 +77,9 @@ pub(crate) const RING: usize = 6;
 #[cfg(feature = "buffers-1664")]
 pub(crate) const RING: usize = 32;
 /// The arena's geometry, from the arena itself.
-const SIZE: usize = <RingRx as oer_portable_memory::arena::Brand>::SIZE;
-const FLOOR: usize = <RingRx as oer_portable_memory::arena::Brand>::FLOOR;
-const BUFFERS: usize = <RingRx as oer_portable_memory::arena::Brand>::COUNT;
+const SIZE: usize = <RingRx as oer_portable_memory_dma::arena::Brand>::SIZE;
+const FLOOR: usize = <RingRx as oer_portable_memory_dma::arena::Brand>::FLOOR;
+const BUFFERS: usize = <RingRx as oer_portable_memory_dma::arena::Brand>::COUNT;
 pub(crate) const SPARES: usize = BUFFERS - RING;
 pub(crate) const BYTES: usize = BUFFERS * SIZE;
 /// A long place: the longest frame joined, its FCS and padding included.
@@ -93,7 +93,7 @@ const RING_LONGEST: usize = COPY;
 const RING_LONGEST: usize = (RING - 2) * (SIZE - FLOOR);
 
 #[cfg(not(feature = "buffers-1664"))]
-oer_portable_memory::arena! {
+oer_portable_memory_dma::arena! {
     /// The ring's buffers and the spares.
     pub(crate) RingRx: window DmaWindow, count 32, size 256, floor 64,
         placed by oer_soc_espressif_esp32s31_hal::dma_static
@@ -101,7 +101,7 @@ oer_portable_memory::arena! {
         in block "rx_ring_probe";
 }
 #[cfg(feature = "buffers-1664")]
-oer_portable_memory::arena! {
+oer_portable_memory_dma::arena! {
     /// The ring's buffers and the spares, of the decided geometry.
     pub(crate) RingRx: window DmaWindow, count 56, size 1664, floor 64,
         placed by oer_soc_espressif_esp32s31_hal::dma_static

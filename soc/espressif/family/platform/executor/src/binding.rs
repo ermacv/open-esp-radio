@@ -8,7 +8,7 @@
 
 use core::task::RawWakerVTable;
 
-use oer_portable_memory::OnceValue;
+use oer_portable_memory_placement::OnceValue;
 use oer_soc_espressif_family_platform_interrupt_table::HandlerCell;
 use oer_soc_espressif_family_platform_port::{ExecutorPlatform, Platform};
 

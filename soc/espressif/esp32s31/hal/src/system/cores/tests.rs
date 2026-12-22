@@ -3,7 +3,7 @@
 
 use std::{vec, vec::Vec};
 
-use oer_portable_memory::ClaimCell;
+use oer_portable_memory_placement::ClaimCell;
 use oer_portable_mmio::{Host, SourceNumber};
 
 use crate::system::platform::core_control::{

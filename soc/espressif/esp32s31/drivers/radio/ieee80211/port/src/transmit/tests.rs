@@ -7,7 +7,7 @@ extern crate std;
 use core::mem::MaybeUninit;
 use std::boxed::Box;
 
-use oer_portable_memory::zeroed::ZeroedStatic;
+use oer_portable_memory_placement::zeroed::ZeroedStatic;
 use oer_portable_settle::{SettleCounter, SettleLimit};
 use oer_protocols_ieee80211_contracts_port::{
     BackoffDraw, EdcaParameterSet, Protection, RadioPort, SupportedEdca,

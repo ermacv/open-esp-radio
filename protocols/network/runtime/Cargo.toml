@@ -21,7 +21,7 @@ oer-protocols-network-wire = { path = "../wire" }
 
 [dev-dependencies]
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
-oer-portable-memory = { path = "../../../portable/memory" }
+oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-wire = { path = "../../../portable/wire" }
 oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
 

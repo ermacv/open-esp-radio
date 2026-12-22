@@ -44,14 +44,14 @@ fails it, and so does a stale entry.
 | | A free or inherent function another module calls that answers `bool` or a bare variant | review |
 | State stays in its place | Lints: `large_types_passed_by_value`, `trivially_copy_pass_by_ref`; the lifetime lints `unused_lifetimes`, `redundant_lifetimes`, `elided_lifetimes_in_paths`, `explicit_outlives_requirements` | build |
 | | The image's copy report (`runtime-copies.txt`), futures report (`runtime-futures.txt`: every future, what it holds across each wait, the large values copied in a poll) and frame reports (`runtime-frames.txt`, `bootstrap-frames.txt`); `large_futures`, forced to a warning in every chip package by the chip target's Clippy step (`--force-warn`) and listed there | report |
-| One owner | `sync_impls.rs`: `unsafe impl Sync`/`Send` only in `oer-portable-memory` and its listed exceptions; `wakes.rs`: raw atomic wakers within the reviewed inventory | build |
+| One owner | `sync_impls.rs`: `unsafe impl Sync`/`Send` only in `oer-portable-memory-placement` and `oer-portable-memory-dma` and the listed exceptions; `wakes.rs`: raw atomic wakers within the reviewed inventory | build |
 | | `layers.rs` `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |
 | | Lints: `mutex_atomic`, `rc_buffer`, `await_holding_lock`, `await_holding_refcell_ref` | build |
 | | `clippy.toml` bans `core::cell::RefCell` (`disallowed_types`); tests take it by their test line, and the network testing model's local file leaves it out for good | build |
 | | `// ORDERING:` at an atomic operation of product code ordered weaker than `SeqCst` | review |
 | A machine stays on its task | The hand-over queue's `T: Send` bound on what crosses | build |
 | | That a machine's handle, proof or view does not cross a task, and that no operation's future is dropped | review |
-| DMA memory | Custody's types (`oer-portable-memory`, the HAL's release proofs); `clippy.toml` bans `DmaWindowAddress::new_unchecked` and `DmaRef::new_unchecked` | build |
+| DMA memory | Custody's types (`oer-portable-memory-dma`, the HAL's release proofs); `clippy.toml` bans `DmaWindowAddress::new_unchecked` and `DmaRef::new_unchecked` | build |
 | | `sync_impls.rs` `memory_ownership_does_not_extend_to_other_packages_even_in_tests` | build |
 | A state is a sum | Lints: `struct_excessive_bools`, `fn_params_excessive_bools`, with the root `clippy.toml`'s thresholds (`layers.rs` `every_clippy_config_holds_the_rules_thresholds`, `no_source_allows_or_expects_a_bool_lint`) | build |
 | | The lint `option_option`: an `Option` of an `Option` is an enum that names its cases | build |

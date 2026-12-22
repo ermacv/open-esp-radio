@@ -1,0 +1,19 @@
+[package]
+name = "oer-portable-memory-dma"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Memory the hardware reads or writes: its typed addresses, the volatile words of its layouts and the custody of its buffers"
+
+[dependencies]
+oer-portable-bounded = { path = "../../bounded" }
+bytemuck = { version = "1.25.2", default-features = false, features = ["const_zeroed", "derive", "min_const_generics", "zeroable_atomics", "zeroable_maybe_uninit"] }
+
+[dev-dependencies]
+oer-portable-memory-placement = { path = "../placement" }
+oer-tools-test-ui-cases = { path = "../../../tools/test/ui-cases" }
+
+[lints]
+workspace = true

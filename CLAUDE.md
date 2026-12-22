@@ -137,7 +137,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   remove, never a precedent to repeat.
 - **DMA memory.** Memory the hardware reads or writes has three facts, and
   one layer answers each: its place (a fixed address in the chip's DMA
-  window, a fact of the link: `portable/memory`), its layout (what the
+  window, a fact of the link: `portable/memory/dma`), its layout (what the
   hardware reads there: the PAC's generated layouts) and its custody (who
   may touch the bytes now: the HAL's atoms). The custody of a buffer the
   hardware writes is a value, never an inspected state: its handle is held
@@ -153,9 +153,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   good (a descriptor, a receive header) are read through the layout's
   volatile accessors and never lie under a slice. Above the HAL there is no
   address: pools, spares and what to do under pressure are policy there. An
-  existing pool or state machine of a buffer's custody in `portable/memory`
-  or in the HAL's DMA modules is debt to remove, never a precedent to
-  repeat.
+  existing pool or state machine of a buffer's custody in
+  `portable/memory/dma` or in the HAL's DMA modules is debt to remove, never
+  a precedent to repeat.
 - **A state is a sum.** A state is an enum whose variant holds
   exactly what exists in it: two fields that are not independent are one
   enum, and a fact that can be derived is not stored. An `Option` is a
@@ -307,10 +307,12 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   contracts cover memory safety; operation order and lifecycle are enforced by
   `&mut` ownership and typestate. `unsafe` stays in `portable/mmio` (volatile
   access; generated register code has none), `portable/riscv` (architectural
-  instructions), `portable/memory` (cells, placement, DMA custody), the executor's level
+  instructions), `portable/memory/dma` (volatile words, DMA addresses and
+  custody), `portable/memory/placement` (cells and placement), the executor's level
   task's place (`soc/espressif/family/platform/executor`), the interrupt table's
   handler place (`soc/espressif/family/platform/interrupt-table`),
-  `portable/hand-over` (the queue's slots), `portable/waker`, `portable/hot`
+  `portable/hand-over` (the slots of the queue and of the request),
+  `portable/waker`, `portable/hot`
   (the hot-code attribute's section), Espressif interrupt bindings in
   `soc/espressif/family/platform/interrupt-table`, the PAC's one root claim, probe
   images, the placement constructor, the PSRAM's driver (slice creation)

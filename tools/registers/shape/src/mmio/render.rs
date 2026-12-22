@@ -55,7 +55,7 @@ pub enum Setter {
     Enum,
     /// The field's bounded type: a write range narrower than its width.
     Range,
-    /// A typed address of the field's placement: `oer_portable_memory::DmaRef` of its
+    /// A typed address of the field's placement: `oer_portable_memory_dma::DmaRef` of its
     /// target layout, or the window's `DmaWindowAddress`.
     Pointer,
     /// The chip's flag set the field holds.
@@ -231,7 +231,7 @@ impl FieldPlan<'_> {
         };
         match (self.setter, &self.values, &self.pointer) {
             (Setter::Pointer, _, Some(pointer)) => match &pointer.target {
-                Some(target) => format!("oer_portable_memory::DmaRef<{layouts}::{target}>"),
+                Some(target) => format!("oer_portable_memory_dma::DmaRef<{layouts}::{target}>"),
                 None => format!("{layouts}::DmaWindowAddress"),
             },
             (Setter::Enum, Some(_), _) => self.value_type(module),

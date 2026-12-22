@@ -216,7 +216,7 @@ takes its bounds from them, so the DMA window has one source.
 The PAC's recipe emits, in the chip's PAC:
 
 - a `#[repr(C, align(N))]` type of the layout's words, `Zeroable` by derive
-  over `oer-portable-memory`'s volatile cells, with compile-time size and alignment
+  over `oer-portable-memory-dma`'s volatile cells, with compile-time size and alignment
   checks;
 - for each `shared` word, a cell with volatile `read() -> Value` and
   `write(Value)` only; for each word a `Value` type with typed getters and
@@ -278,7 +278,7 @@ Wi-Fi DMA splits by what each part answers:
 | Concern | Question | Home |
 | --- | --- | --- |
 | Format | Which bits mean what | Register model and PAC (`layouts/`) |
-| Memory | Where it lies and how long it stays | `oer-portable-memory`; the chip's window in `hal::system::memory` |
+| Memory | Where it lies and how long it stays | `oer-portable-memory-dma`'s addresses, `oer-portable-memory-placement`'s statics; the chip's window in `hal::system::memory` |
 | Ownership | Who may touch this descriptor now | HAL `radio::ieee80211::dma`: ring and storage |
 | Engine | Which registers start and steer the walker | HAL `radio::ieee80211::dma::receive` (the ring holds the walker's registers) and `registers` |
 | Driver | What to do with a frame or a buffer | `drivers/radio/ieee80211/port` (the ring's keeper) |

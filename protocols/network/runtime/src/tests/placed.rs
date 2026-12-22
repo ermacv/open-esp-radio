@@ -3,7 +3,7 @@
 
 use core::mem::MaybeUninit;
 
-use oer_portable_memory::zeroed::ZeroedStatic;
+use oer_portable_memory_placement::zeroed::ZeroedStatic;
 use oer_protocols_network_core::{ConnectionStorage, LocalNetwork};
 
 use crate::{LendingLanes, ReturnLane, SeatStorage, SocketLanes, StopLane, down_lane, up_lane};

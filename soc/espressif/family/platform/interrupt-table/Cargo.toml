@@ -10,7 +10,7 @@ description = "Each image's static table of interrupt bindings: source from the 
 [dependencies]
 oer-portable-riscv = { path = "../../../../../portable/riscv" }
 oer-portable-hand-over = { path = "../../../../../portable/hand-over" }
-oer-portable-memory = { path = "../../../../../portable/memory" }
+oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
 oer-portable-mmio = { path = "../../../../../portable/mmio" }
 static_cell = "2.1.1"
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "zeroable_atomics"] }
@@ -28,4 +28,4 @@ workspace = true
 
 [features]
 # The host executor of `signal::host`, for the tests of a signal's users.
-test-support = ["oer-portable-memory/test-support"]
+test-support = ["oer-portable-memory-placement/test-support"]

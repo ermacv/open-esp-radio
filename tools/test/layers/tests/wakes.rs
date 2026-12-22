@@ -70,8 +70,8 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         ("protocols/hil/agent/src/line.rs", 3),
         ("portable/hand-over/src/exchange.rs", 13),
         ("portable/hand-over/src/lib.rs", 1),
+        ("portable/hand-over/src/priority.rs", 5),
         ("portable/hand-over/src/waking.rs", 14),
-        ("portable/sync/src/lib.rs", 5),
         ("portable/waker/src/lib.rs", 7),
         ("portable/waker/src/model.rs", 3),
     ]

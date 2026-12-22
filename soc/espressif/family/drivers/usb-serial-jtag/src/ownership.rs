@@ -28,7 +28,7 @@
 //! [`Console::PATIENCE`] per record. A fatal note never waits.
 
 use oer_portable_diagnostics::{FifoWriter, Lost, Note, Patience, Written};
-use oer_portable_memory::{Claim, ClaimCell};
+use oer_portable_memory_placement::{Claim, ClaimCell};
 
 use crate::EndpointRegisters;
 

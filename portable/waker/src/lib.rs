@@ -25,7 +25,7 @@
 //! operation may be a retried reservation in machine code.
 //!
 //! Registration wakes its own task when it finds a wake in progress, so a
-//! consumer above a preempted producer must use `oer_portable_sync::PriorityWaker`.
+//! consumer above a preempted producer must use `oer_portable_hand_over::PriorityWaker`.
 
 mod cell;
 

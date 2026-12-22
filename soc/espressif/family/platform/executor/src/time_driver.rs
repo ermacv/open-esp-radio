@@ -55,7 +55,7 @@
 use core::{marker::PhantomData, task::Waker};
 
 use crate::{Failure, Fault, SoftwareInterrupt};
-use oer_portable_memory::{ContextCell, ContextProof, OnceValue};
+use oer_portable_memory_placement::{ContextCell, ContextProof, OnceValue};
 
 use embassy_time_driver::Driver;
 use oer_soc_espressif_family_platform_interrupt_table::{Entry, SourceNumber};
