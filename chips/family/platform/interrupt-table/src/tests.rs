@@ -1,4 +1,4 @@
-use crate::{Entry, Error, LineExpectation, LineObservation, Router};
+use crate::{Entry, Error, LineExpectation, LineObservation, Router, SourceNumber};
 use oer_portable_riscv::clic::Control;
 
 crate::__fake_table!();
@@ -75,7 +75,7 @@ fn verify_expects_a_level_task_line_disabled_or_bound_as_a_task_at_its_level() {
     assert_eq!(
         router.verify(),
         Err(Error::ForeignRoute {
-            source: 3,
+            source: SourceNumber::new(3),
             line: 34
         })
     );
@@ -161,7 +161,7 @@ fn verify_refuses_a_foreign_route_a_wrong_line_and_a_stray_enabled_line() {
     assert_eq!(
         router.verify(),
         Err(Error::ForeignRoute {
-            source: 7,
+            source: SourceNumber::new(7),
             line: 30
         })
     );
@@ -191,7 +191,7 @@ fn verify_refuses_a_foreign_route_a_wrong_line_and_a_stray_enabled_line() {
     assert_eq!(
         router.verify(),
         Err(Error::ForeignRoute {
-            source: 3,
+            source: SourceNumber::new(3),
             line: 17
         })
     );
@@ -250,7 +250,7 @@ fn a_binding_places_the_part_then_writes_the_line_then_the_route() {
     timer_handler();
 
     let _bound: crate::Bound<TimerToken> = zero.bind(tokens.timer, TimerIrq::default()).unwrap();
-    assert_eq!(crate::Bound::<TimerToken>::SOURCE, 3);
+    assert_eq!(crate::Bound::<TimerToken>::SOURCE, SourceNumber::new(3));
     assert_eq!(
         zero.controller.writes[before..],
         [
@@ -363,7 +363,7 @@ fn the_table_lays_out_each_entry_as_the_tools_read_it() {
     let [timer, radio, pair_4, pair_7, occupied, absent] = INTERRUPT_TABLE else {
         panic!("six bindings");
     };
-    assert_eq!((occupied.source, occupied.line), (2, 19));
+    assert_eq!((occupied.source, occupied.line), (SourceNumber::new(2), 19));
     assert_eq!(
         (
             timer.source,
@@ -372,7 +372,7 @@ fn the_table_lays_out_each_entry_as_the_tools_read_it() {
             timer.hart,
             timer.class
         ),
-        (3, 16, 1, 0, crate::Class::Hardware)
+        (SourceNumber::new(3), 16, 1, 0, crate::Class::Hardware)
     );
     assert!(timer.handler.is_some());
     assert_eq!(
@@ -383,14 +383,14 @@ fn the_table_lays_out_each_entry_as_the_tools_read_it() {
             radio.hart,
             radio.class
         ),
-        (5, 17, 2, 1, crate::Class::Executor)
+        (SourceNumber::new(5), 17, 2, 1, crate::Class::Executor)
     );
     // The pair's entry lays out one binding per source: the same line,
     // level, hart and handler.
     for (binding, source) in [(pair_4, 4), (pair_7, 7)] {
         assert_eq!(
             (binding.source, binding.line, binding.level, binding.hart),
-            (source, 18, 1, 0)
+            (SourceNumber::new(source), 18, 1, 0)
         );
     }
     let (Some(first), Some(second)) = (pair_4.handler, pair_7.handler) else {
@@ -411,7 +411,7 @@ fn only_a_silent_source_no_entry_binds_gets_the_polling_proof() {
     assert_eq!(
         router.silent::<AbsentIrq>().err(),
         Some(Error::ForeignRoute {
-            source: 6,
+            source: SourceNumber::new(6),
             line: 30
         })
     );

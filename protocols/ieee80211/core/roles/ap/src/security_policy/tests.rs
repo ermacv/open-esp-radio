@@ -23,9 +23,7 @@ fn with_capabilities(capabilities: [u8; 2]) -> [u8; 22] {
 }
 
 fn wpa2(rsn_ie: &[u8]) -> bool {
-    ApSecurityPolicy::Wpa2Personal
-        .admit(request(ElementOccurrence::Once(rsn_ie)))
-        .is_ok()
+    admit_psk(&request(ElementOccurrence::Once(rsn_ie))).is_ok()
 }
 
 #[test]
@@ -42,15 +40,11 @@ fn the_personal_profile_advertises_its_recorded_element() {
 #[test]
 fn wpa2_admits_a_psk_client_and_keeps_its_exact_elements() {
     let rsnxe = [244, 1, 0x20];
-    let admitted = ApSecurityPolicy::Wpa2Personal
-        .admit(ApAssociationSecurityObservation {
-            rsnxe: ElementOccurrence::Once(&rsnxe),
-            ..request(ElementOccurrence::Once(&PSK))
-        })
-        .unwrap();
-    let AdmittedSecurity::Psk(ies) = admitted else {
-        panic!("a WPA2 association has RSN elements");
-    };
+    let ies = admit_psk(&ApAssociationSecurityObservation {
+        rsnxe: ElementOccurrence::Once(&rsnxe),
+        ..request(ElementOccurrence::Once(&PSK))
+    })
+    .unwrap();
     assert_eq!(ies.as_bytes(), [&PSK[..], &rsnxe].concat());
     // A client able to protect its management frames or capable of SPP
     // takes the ordinary profile.
@@ -75,7 +69,7 @@ fn wpa2_refuses_what_it_does_not_offer() {
     pmkid[22] = 1;
     assert!(!wpa2(&pmkid));
     assert!(!wpa2(&PSK[..21]));
-    let refused = |request| ApSecurityPolicy::Wpa2Personal.admit(request) == Err(NotOffered);
+    let refused = |request| admit_psk(&request) == Err(NotOffered);
     let good = request(ElementOccurrence::Once(&PSK));
     assert!(!refused(good));
     assert!(refused(request(ElementOccurrence::Absent)));
@@ -96,8 +90,7 @@ fn an_open_bss_refuses_each_security_element_alone_and_no_bss_takes_wpa_or_a_cut
         capability: CapabilityInformation::from_bytes([1, 0]),
         ..request(ElementOccurrence::Absent)
     };
-    let admit = |request| ApSecurityPolicy::Open.admit(request);
-    assert_eq!(admit(open), Ok(AdmittedSecurity::Open));
+    assert_eq!(admit_open(&open), Ok(()));
     let rsnxe = [244, 1, 0x20];
     for refused in [
         ApAssociationSecurityObservation {
@@ -113,17 +106,11 @@ fn an_open_bss_refuses_each_security_element_alone_and_no_bss_takes_wpa_or_a_cut
             ..open
         },
     ] {
-        assert_eq!(admit(refused), Err(NotOffered));
+        assert_eq!(admit_open(&refused), Err(NotOffered));
     }
-    for (policy, good) in [
-        (ApSecurityPolicy::Open, open),
-        (
-            ApSecurityPolicy::Wpa2Personal,
-            request(ElementOccurrence::Once(&PSK)),
-        ),
-    ] {
-        assert!(policy.admit(good).is_ok());
-        for refused in [
+    let psk = request(ElementOccurrence::Once(&PSK));
+    let cut = |good| {
+        [
             ApAssociationSecurityObservation {
                 legacy_wpa: ElementPresence::Present,
                 ..good
@@ -132,8 +119,12 @@ fn an_open_bss_refuses_each_security_element_alone_and_no_bss_takes_wpa_or_a_cut
                 information_elements: ElementList::Truncated,
                 ..good
             },
-        ] {
-            assert_eq!(policy.admit(refused), Err(NotOffered));
-        }
+        ]
+    };
+    for refused in cut(open) {
+        assert_eq!(admit_open(&refused), Err(NotOffered));
+    }
+    for refused in cut(psk) {
+        assert_eq!(admit_psk(&refused), Err(NotOffered));
     }
 }

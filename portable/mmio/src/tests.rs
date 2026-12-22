@@ -1,4 +1,4 @@
-use super::{Block, Fixed, Host, NotOneSplit, Reader, Registers, Words};
+use super::{At, Block, Host, Instance, NotOneSplit, Reader, Registers, Words};
 use oer_portable_bounded::Index;
 
 /// A block of four consecutive words.
@@ -351,9 +351,13 @@ fn a_shared_store_through_a_shared_borrow_writes_only_its_word() {
 }
 
 #[test]
-fn a_shared_block_at_a_fixed_address_is_sync() {
+fn a_shared_block_of_device_registers_is_sync() {
+    struct First;
+    impl Instance for First {
+        const BASE: usize = 0x1000;
+    }
     fn sync<T: Sync>() {}
-    sync::<Block<Fixed<0x1000>, Shared>>();
+    sync::<Block<At<First>, Shared>>();
 }
 
 #[test]

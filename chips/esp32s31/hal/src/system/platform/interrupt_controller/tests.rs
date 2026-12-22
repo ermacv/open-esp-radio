@@ -11,7 +11,7 @@ use oer_chips_esp32s31_pac::{
 use oer_chips_family_platform_interrupt_table::{Controller, Error, NoBindings, Router};
 use oer_portable_bounded::Index;
 use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{Host, InterruptSource};
+use oer_portable_mmio::{Host, InterruptSource, SourceNumber};
 
 use oer_portable_riscv::OnHart;
 
@@ -346,9 +346,13 @@ fn the_fatal_view_reads_exactly_the_routes_and_lines_the_words_hold() {
         let view = InterruptView {
             observer: &observer,
         };
-        assert_eq!(view.routed(12), Some(20));
-        assert_eq!(view.routed(11), None, "a silent source");
-        assert_eq!(view.routed(u16::MAX), None, "no source of the bank");
+        assert_eq!(view.routed(SourceNumber::new(12)), Some(20));
+        assert_eq!(view.routed(SourceNumber::new(11)), None, "a silent source");
+        assert_eq!(
+            view.routed(SourceNumber::new(u16::MAX)),
+            None,
+            "no source of the bank"
+        );
         // The line's four bytes in their order: pending 1, enabled 1,
         // attributes 0x03 (vectored, positive edge; the mode as the zeroed
         // memory holds it), level byte 0x5f.
@@ -511,7 +515,8 @@ fn a_line_another_writer_left_edge_triggered_is_no_binding() {
 pub struct WakeIrq;
 
 impl InterruptSource for WakeIrq {
-    const SOURCE: u16 = <oer_chips_esp32s31_pac::hp_system::FromCpu0 as InterruptSource>::SOURCE;
+    const SOURCE: SourceNumber =
+        <oer_chips_esp32s31_pac::hp_system::FromCpu0 as InterruptSource>::SOURCE;
 }
 
 pub fn on_wake(_: &mut WakeIrq) {}
@@ -552,7 +557,7 @@ fn the_router_silences_boot_leftovers_then_binds_a_line_on_its_level() {
     memory.settle();
     let controller = memory.controller();
     for (&source, number) in Ours::SOURCES.iter().zip(0u16..) {
-        let expected = (number == WakeIrq::SOURCE).then_some(20);
+        let expected = (number == WakeIrq::SOURCE.get()).then_some(20);
         assert_eq!(controller.routed(source), expected, "source {number}");
     }
     for (&line, number) in Ours::LINES.iter().zip(0u8..) {
@@ -583,11 +588,14 @@ fn a_source_is_pending_at_its_bit_of_its_status_word() {
     words[0x2a8 / 4 + 5] = 1 << 8; // source 168, the last
     let status = oer_chips_esp32s31_pac::interrupt_core::InterruptCore0Status::host(&mut words)
         .expect("the memory holds the bank");
-    assert!(super::pending_in(&status, 68));
-    assert!(super::pending_in(&status, 168));
-    assert!(!super::pending_in(&status, 67));
-    assert!(!super::pending_in(&status, 169), "no such source");
-    assert!(!super::pending_in(&status, u16::MAX));
+    assert!(super::pending_in(&status, SourceNumber::new(68)));
+    assert!(super::pending_in(&status, SourceNumber::new(168)));
+    assert!(!super::pending_in(&status, SourceNumber::new(67)));
+    assert!(
+        !super::pending_in(&status, SourceNumber::new(169)),
+        "no such source"
+    );
+    assert!(!super::pending_in(&status, SourceNumber::new(u16::MAX)));
 }
 
 #[test]
@@ -599,9 +607,12 @@ fn pending_reads_select_only_the_named_harts_bank() {
         active.at_mut(&mut words)[interrupt_core::int_status_reg_2::OFFSET / 4] = 1 << 4;
         let banks = host_pending!(&mut words);
         for observed in Hart::ALL {
-            assert_eq!(banks.is_pending(observed, 68), observed == active);
-            assert!(!banks.is_pending(observed, 67));
-            assert!(!banks.is_pending(observed, u16::MAX));
+            assert_eq!(
+                banks.is_pending(observed, SourceNumber::new(68)),
+                observed == active
+            );
+            assert!(!banks.is_pending(observed, SourceNumber::new(67)));
+            assert!(!banks.is_pending(observed, SourceNumber::new(u16::MAX)));
         }
     }
 }

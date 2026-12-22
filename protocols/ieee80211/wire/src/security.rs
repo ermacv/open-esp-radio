@@ -199,12 +199,19 @@ impl AssociationSecurity {
     }
 }
 
+/// The longest RSN element a BSS advertises here: CCMP, two AKMs, no PMKID
+/// and a group management cipher.
+pub const RSNE_CAPACITY: usize = 32;
+/// The longest RSNXE a BSS advertises here: two octets of capabilities.
+pub const RSNXE_CAPACITY: usize = 4;
+
 /// The RSN element and RSNXE a BSS advertises; both are empty for an Open
-/// BSS.
+/// BSS. They are at most [`RSNE_CAPACITY`] and [`RSNXE_CAPACITY`] octets, so
+/// every frame that carries them has its room by its build.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BssSecurityElements {
-    pub rsne: &'static [u8],
-    pub rsnxe: &'static [u8],
+    rsne: &'static [u8],
+    rsnxe: &'static [u8],
 }
 
 impl BssSecurityElements {
@@ -213,6 +220,24 @@ impl BssSecurityElements {
         rsne: &[],
         rsnxe: &[],
     };
+
+    /// The elements `rsne` and `rsnxe`; `None` when one is too long.
+    pub const fn new(rsne: &'static [u8], rsnxe: &'static [u8]) -> Option<Self> {
+        if rsne.len() > RSNE_CAPACITY || rsnxe.len() > RSNXE_CAPACITY {
+            return None;
+        }
+        Some(Self { rsne, rsnxe })
+    }
+
+    /// The RSN element.
+    pub const fn rsne(&self) -> &'static [u8] {
+        self.rsne
+    }
+
+    /// The RSNXE.
+    pub const fn rsnxe(&self) -> &'static [u8] {
+        self.rsnxe
+    }
 
     /// The data protection the elements announce: an RSN BSS sets Privacy
     /// and carries its RSN element; an Open BSS does neither.
@@ -249,12 +274,8 @@ pub(crate) mod test_elements {
     /// SAE hash-to-element.
     pub(crate) const SAE_H2E_RSNXE: [u8; 3] = [244, 1, 0x20];
 
-    pub(crate) const WPA2_PERSONAL: BssSecurityElements = BssSecurityElements {
-        rsne: &WPA2_PERSONAL_RSNE,
-        rsnxe: &[],
-    };
-    pub(crate) const WPA3_PERSONAL: BssSecurityElements = BssSecurityElements {
-        rsne: &WPA3_PERSONAL_RSNE,
-        rsnxe: &SAE_H2E_RSNXE,
-    };
+    pub(crate) const WPA2_PERSONAL: BssSecurityElements =
+        BssSecurityElements::new(&WPA2_PERSONAL_RSNE, &[]).unwrap();
+    pub(crate) const WPA3_PERSONAL: BssSecurityElements =
+        BssSecurityElements::new(&WPA3_PERSONAL_RSNE, &SAE_H2E_RSNXE).unwrap();
 }

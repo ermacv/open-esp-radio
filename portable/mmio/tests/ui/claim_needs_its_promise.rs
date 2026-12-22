@@ -1,5 +1,10 @@
 #![no_std]
-use oer_portable_mmio::{Block, Fixed, Registers};
+use oer_portable_mmio::{At, Block, Instance, Registers};
+
+pub struct First;
+impl Instance for First {
+    const BASE: usize = 0x1000;
+}
 
 pub struct Control;
 impl Registers for Control {
@@ -8,13 +13,13 @@ impl Registers for Control {
 }
 
 #[cfg(not(ui_reject))]
-pub fn take() -> Block<Fixed<0x1000>, Control> {
+pub fn take() -> Block<At<First>, Control> {
     // SAFETY: a test case no image runs.
     unsafe { oer_portable_mmio::assume_owned() }
 }
 
 // Taking registers is the caller's unsafe promise.
 #[cfg(ui_reject)]
-pub fn take() -> Block<Fixed<0x1000>, Control> {
+pub fn take() -> Block<At<First>, Control> {
     oer_portable_mmio::assume_owned() // ui-error: E0133
 }

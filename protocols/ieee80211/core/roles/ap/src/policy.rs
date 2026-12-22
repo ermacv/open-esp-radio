@@ -1,6 +1,7 @@
 //! The application's numbers: every time and count the access point waits
 //! by. The core names none of them; the crate's README lists the vendor's.
 
+use oer_portable_bounded::Index;
 use oer_portable_time::Duration;
 use oer_protocols_ieee80211_core_security_rsn::authenticator::RSN_AP_REPLAY_WINDOW;
 
@@ -16,43 +17,34 @@ pub struct ApPolicyValues {
     /// How long every later one does, and an acknowledged first Message 1.
     pub handshake_later: Duration,
     /// How many times a handshake message is repeated before the client is
-    /// given up.
-    pub handshake_repeats: u8,
+    /// given up: with its first transmission, no more than the answers a
+    /// handshake awaits, by its type.
+    pub handshake_repeats: Index<RSN_AP_REPLAY_WINDOW>,
     /// How long an authorized client may stay unheard.
     pub inactivity: Duration,
 }
 
-/// The application's numbers, checked: every time is nonzero, and each
-/// transmission of a handshake message stays awaited.
+/// The application's numbers, checked: every time is nonzero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApPolicy(ApPolicyValues);
 
-/// Why values are no policy.
+/// A time of the values is zero: they are no policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ApPolicyError {
-    /// A time is zero.
-    ZeroTime,
-    /// The first transmission and its repeats are more than the answers a
-    /// handshake awaits ([`RSN_AP_REPLAY_WINDOW`]).
-    TooManyRepeats,
-}
+pub struct ApPolicyZeroTime;
 
 impl ApPolicy {
     /// The policy of `values`.
     ///
     /// # Errors
     ///
-    /// A value is out of its range.
-    pub const fn new(values: ApPolicyValues) -> Result<Self, ApPolicyError> {
+    /// A time is zero.
+    pub const fn new(values: ApPolicyValues) -> Result<Self, ApPolicyZeroTime> {
         if values.association.as_micros() == 0
             || values.handshake_first.as_micros() == 0
             || values.handshake_later.as_micros() == 0
             || values.inactivity.as_micros() == 0
         {
-            return Err(ApPolicyError::ZeroTime);
-        }
-        if values.handshake_repeats as usize >= RSN_AP_REPLAY_WINDOW {
-            return Err(ApPolicyError::TooManyRepeats);
+            return Err(ApPolicyZeroTime);
         }
         Ok(Self(values))
     }
@@ -68,24 +60,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_policy_has_no_zero_time_and_no_repeat_outside_the_awaited_window() {
+    fn a_policy_has_no_zero_time() {
         let values = ApPolicyValues {
             association: Duration::from_secs(1),
             handshake_first: Duration::from_millis(1),
             handshake_later: Duration::from_millis(2),
-            handshake_repeats: 3,
+            handshake_repeats: Index::constant::<3>(),
             inactivity: Duration::from_secs(2),
         };
         assert_eq!(
             ApPolicy::new(values).map(|policy| *policy.values()),
             Ok(values)
-        );
-        assert_eq!(
-            ApPolicy::new(ApPolicyValues {
-                handshake_repeats: 4,
-                ..values
-            }),
-            Err(ApPolicyError::TooManyRepeats)
         );
         for zero in [
             ApPolicyValues {
@@ -105,7 +90,7 @@ mod tests {
                 ..values
             },
         ] {
-            assert_eq!(ApPolicy::new(zero), Err(ApPolicyError::ZeroTime));
+            assert_eq!(ApPolicy::new(zero), Err(ApPolicyZeroTime));
         }
     }
 }

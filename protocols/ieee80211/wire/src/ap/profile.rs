@@ -6,10 +6,12 @@
 //! category selector as received parameter sets.
 
 use crate::{
+    channel::{Band, Channel},
     extensions::wmm::{
         WMM_NIBBLE_MAX, WMM_PARAMETER_ELEMENT_LEN, WmmAcParameters, encode_wmm_parameter_element,
     },
     ht::HtLocalCapabilities,
+    phy::SupportedRate,
     qos::WmmAccessCategory,
     security::LinkProtection,
 };
@@ -48,7 +50,54 @@ impl LegacyRates {
         self.supported
             .iter()
             .chain(self.extended.iter())
-            .any(|encoded| crate::phy::SupportedRate::from_bytes([*encoded]).rate() == rate_500kbps)
+            .any(|encoded| SupportedRate::from_bytes([*encoded]).rate() == rate_500kbps)
+    }
+}
+
+/// The channel of a BSS an [`Advertisement`] can be sent on: the proof that
+/// the two belong together, which the frame writers take.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ApChannel(Channel);
+
+/// Why a channel is none of an advertisement's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ApChannelError {
+    /// A 2.4 GHz channel outside 1 to 13.
+    InvalidPrimaryChannel,
+    /// The channel is in the 5 GHz band and the advertisement has a DSSS or
+    /// HR/DSSS rate (1, 2, 5.5 or 11 Mbit/s), which that band does not carry.
+    DsssRateIn5Ghz,
+}
+
+impl ApChannel {
+    /// `channel`, for a BSS that sends `advertisement`.
+    ///
+    /// # Errors
+    ///
+    /// The two do not belong together.
+    pub fn new(channel: Channel, advertisement: &Advertisement) -> Result<Self, ApChannelError> {
+        let rates = &advertisement.legacy_rates;
+        match channel.band() {
+            Band::Ghz2_4 if !(1..=13).contains(&channel.number()) => {
+                Err(ApChannelError::InvalidPrimaryChannel)
+            }
+            Band::Ghz5
+                if rates
+                    .supported()
+                    .iter()
+                    .chain(rates.extended())
+                    .map(|rate| SupportedRate::from_bytes([*rate]).rate())
+                    .any(|rate| matches!(rate, 2 | 4 | 11 | 22)) =>
+            {
+                Err(ApChannelError::DsssRateIn5Ghz)
+            }
+            Band::Ghz2_4 | Band::Ghz5 => Ok(Self(channel)),
+        }
+    }
+
+    /// The channel.
+    pub const fn get(self) -> Channel {
+        self.0
     }
 }
 

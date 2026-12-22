@@ -50,7 +50,7 @@ use oer_portable_bounded::bits::U32;
 use oer_portable_byte_registers::ByteField;
 /// A field's value on its routed byte: what a field write takes.
 pub use oer_portable_byte_registers::FieldValue;
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 use oer_portable_settle::Wait;
 
@@ -77,8 +77,8 @@ impl<'a, P: Placement> Master<'a, P> {
 /// set-up atoms on it.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct AnalogBus<
-    P: Placement = Fixed<{ instances::i2c_ana_mst::BASE }>,
-    R: Placement = Fixed<{ instances::i2c_ana_mst_mem::BASE }>,
+    P: Placement = At<instances::I2cAnaMst>,
+    R: Placement = At<instances::I2cAnaMstMem>,
 > {
     master: I2cAnaMst<P>,
     command_memory: PhyI2cCommandRam<R>,

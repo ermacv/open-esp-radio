@@ -14,7 +14,7 @@ use oer_chips_esp32s31_pac::{
         SoftwareInterrupt2Peripherals, SoftwareInterrupt3Peripherals,
     },
 };
-use oer_portable_mmio::{Fixed, InterruptSource, Placement};
+use oer_portable_mmio::{At, InterruptSource, Placement};
 
 #[cfg(test)]
 mod tests;
@@ -26,7 +26,7 @@ macro_rules! software_interrupt {
     ) => {
         $(#[$doc])*
         #[must_use = "dropping a register owner permanently loses its register authority"]
-        pub struct $line<P: Placement = Fixed<{ instances::hp_sys::BASE }>>(hp_system::$part<P>);
+        pub struct $line<P: Placement = At<instances::HpSys>>(hp_system::$part<P>);
 
         /// The line's interrupt part: it names the line's source and holds
         /// no register. The table's entry moves it into the handler.
@@ -34,7 +34,7 @@ macro_rules! software_interrupt {
         pub struct $irq(());
 
         impl InterruptSource for $irq {
-            const SOURCE: u16 = <hp_system::$part as InterruptSource>::SOURCE;
+            const SOURCE: oer_portable_mmio::SourceNumber = <hp_system::$part as InterruptSource>::SOURCE;
         }
 
         impl $line {

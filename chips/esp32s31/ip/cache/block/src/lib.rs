@@ -63,13 +63,13 @@ use oer_chips_esp32s31_pac::{
     instances,
 };
 use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 #[cfg(test)]
 mod tests;
 
 /// The caches' place in the chip: their instance's base.
-pub type Placed = Fixed<{ instances::cache::BASE }>;
+pub type Placed = At<instances::Cache>;
 
 /// The boot hart's core, whose instruction bus is bus 0.
 pub const CORE_0: usize = 0;

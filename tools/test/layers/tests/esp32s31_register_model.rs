@@ -630,13 +630,13 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
         ("BtdmRuntimeControl", 127),
     ] {
         let item = format!(
-            "impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for {part}<P> {{\nconst SOURCE: u16 = {source};"
+            "impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for {part}<P> {{\nconst SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new({source});"
         );
         assert!(rendered.contains(&item), "{item}");
     }
     // The Bluetooth bank acknowledges the primary source 124 and the NRT
     // source 133, so its part serves both and names no single one.
-    let bank = "impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSources for BluetoothInterruptBank<P> {\nconst SOURCES: &'static [u16] = &[124, 133];";
+    let bank = "impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSources for BluetoothInterruptBank<P> {\nconst SOURCES: &'static [oer_portable_mmio::SourceNumber] = &[oer_portable_mmio::SourceNumber::new(124), oer_portable_mmio::SourceNumber::new(133)];";
     assert!(rendered.contains(bank), "{bank}");
     assert!(!rendered.contains(
         "impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for BluetoothInterruptBank<P>"

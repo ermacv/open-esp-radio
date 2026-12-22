@@ -1,5 +1,15 @@
 #![no_std]
-use oer_portable_mmio::{Block, Fixed, Registers, Words};
+use oer_portable_mmio::{At, Block, Instance, Registers, Words};
+
+pub struct First;
+impl Instance for First {
+    const BASE: usize = 0x1000;
+}
+
+pub struct Second;
+impl Instance for Second {
+    const BASE: usize = 0x1008;
+}
 
 pub struct Pair;
 impl Registers for Pair {
@@ -19,17 +29,17 @@ impl Words for High {
     const OBSERVED: &'static [usize] = &[];
 }
 
-type First = Block<Fixed<0x1000>, Pair>;
-type Second = Block<Fixed<0x1008>, Pair>;
+type FirstBlock = Block<At<First>, Pair>;
+type SecondBlock = Block<At<Second>, Pair>;
 
-pub fn rejoin(first: First, second: Second) {
+pub fn rejoin(first: FirstBlock, second: SecondBlock) {
     let (low, first_high) = first.split::<Low, High>();
     let (second_low, second_high) = second.split::<Low, High>();
     // The parts of the one split of the block at 0x1000 join.
     #[cfg(not(ui_reject))]
-    let (joined, rest) = (First::join(low, first_high), second_high);
+    let (joined, rest) = (FirstBlock::join(low, first_high), second_high);
     // A part of another block's split does not join with them.
     #[cfg(ui_reject)]
-    let (joined, rest) = (First::join(low, second_high), first_high); // ui-error: E0308
+    let (joined, rest) = (FirstBlock::join(low, second_high), first_high); // ui-error: E0308
     drop((joined, rest, second_low));
 }

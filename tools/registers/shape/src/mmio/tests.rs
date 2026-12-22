@@ -8,7 +8,7 @@ use std::{
 
 use super::{
     BlockType, Definitions, Error, ErrorKind, ExpansionBudget,
-    render::{Call, Mode, Region, TypePlan, render_methods, render_register_module},
+    render::{Call, Carried, Mode, Region, TypePlan, render_methods, render_register_module},
 };
 
 const TYPE: &str = r#"
@@ -107,10 +107,80 @@ fn a_type_renders_its_registers_and_its_accessors_without_a_chip() {
 #[test]
 fn a_pointer_s_region_is_the_caller_s_and_a_missing_one_is_refused() {
     let block = read(TYPE).expect("the type passes its checks");
-    let error = TypePlan::new(&block, &[], &BTreeMap::new(), &[])
-        .err()
-        .expect("no region, no prefix");
-    assert_eq!(error.entity, "TIMER.BUFFER.HEAD");
+    let other = [Region {
+        name: "other",
+        base: 0x5000_0000,
+    }];
+    for regions in [&[][..], &other] {
+        let error = TypePlan::new(&block, regions, &BTreeMap::new(), &[])
+            .err()
+            .expect("no region of its name, no prefix");
+        assert_eq!(error.entity, "TIMER.BUFFER.HEAD");
+    }
+}
+
+#[test]
+fn a_range_a_field_carries_is_the_caller_s_and_a_missing_one_is_refused() {
+    let block = read(&TYPE.replace(
+        "bits = \"28:13\"\nclass = \"plain\"",
+        "bits = \"28:13\"\nclass = \"plain\"\ncarries = [\"RECORD.CONTROL\"]",
+    ))
+    .expect("the type passes its checks");
+    let range = Carried {
+        stem: "control".to_owned(),
+        ty: "RecordControl".to_owned(),
+        reach: 0xffff,
+        word: "u16",
+    };
+    let named = |name: &str| BTreeMap::from([(name.to_owned(), range.clone())]);
+    let plan =
+        TypePlan::new(&block, WINDOW, &named("RECORD.CONTROL"), &[]).expect("the type plans");
+    let carried = plan
+        .templates
+        .iter()
+        .flat_map(|template| &template.fields)
+        .flat_map(|field| &field.carries)
+        .map(|carried| carried.ty.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(carried, ["RecordControl"]);
+    for ranges in [BTreeMap::new(), named("RECORD.STATUS")] {
+        let error = TypePlan::new(&block, WINDOW, &ranges, &[])
+            .err()
+            .expect("no range of its name, no accessors");
+        assert_eq!(error.entity, "TIMER.CONFIG.DIVIDER");
+    }
+}
+
+#[test]
+fn a_field_wider_than_its_register_s_word_is_refused() {
+    let narrow = |bits: &str| {
+        read(&format!(
+            "{TYPE}\n[[registers]]\nname = \"NARROW\"\noffset = 0x10\nwidth = 16\n\n\
+             [[registers.fields]]\nname = \"VALUE\"\nbits = \"{bits}\"\nclass = \"plain\"\n"
+        ))
+    };
+    narrow("15:0").expect("the word's own bits");
+    let error = narrow("16:0").expect_err("a bit past the word");
+    assert_eq!(error.entity, "TIMER.NARROW.VALUE");
+    assert!(matches!(error.kind, ErrorKind::FieldBits { .. }), "{error}");
+}
+
+#[test]
+fn a_field_family_that_leaves_its_word_is_refused() {
+    let family = |count: u32, stride: i32| {
+        read(&format!(
+            "{TYPE}\n[[registers]]\nname = \"LANES\"\noffset = 0x10\n\n\
+             [[registers.fields]]\nname = \"LANE%s\"\nbits = \"15:8\"\nclass = \"plain\"\n\
+             dim = {{ count = {count}, stride = {stride} }}\n"
+        ))
+    };
+    family(3, 8).expect("the last element ends at bit 31");
+    family(2, -8).expect("the last element begins at bit 0");
+    for (count, stride) in [(4, 8), (3, -8)] {
+        let error = family(count, stride).expect_err("an element past the word");
+        assert_eq!(error.entity, "LANE%s", "{count} by {stride}");
+        assert!(matches!(error.kind, ErrorKind::Dim(_)), "{error}");
+    }
 }
 
 #[test]

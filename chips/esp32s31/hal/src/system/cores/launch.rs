@@ -25,7 +25,7 @@ use oer_chips_family_platform_port::SecondaryEntry;
 use oer_portable_bounded::Index;
 use oer_portable_bounded::bits::U32;
 use oer_portable_memory::ClaimCell;
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement, SourceNumber};
 
 use super::{CoresError, Hart, SecondaryHart, operate};
 use crate::{
@@ -40,10 +40,10 @@ use crate::{
 /// `Clone`; only the root mints it.
 #[must_use = "dropping the permit permanently loses hart 1's routes"]
 pub struct LaunchPermit<
-    M: Placement = Fixed<{ instances::interrupt_core1::BASE }>,
-    L: Placement = Fixed<{ instances::lp_sys::BASE }>,
-    C: Placement = Fixed<{ instances::cache::BASE }>,
-    K: Placement = Fixed<{ instances::clic::BASE }>,
+    M: Placement = At<instances::InterruptCore1>,
+    L: Placement = At<instances::LpSys>,
+    C: Placement = At<instances::Cache>,
+    K: Placement = At<instances::Clic>,
     G: LineStores<1> = HartLines<1>,
 > {
     interrupts: InterruptGrant<Hart1Routes<M>, 1, K, G>,
@@ -89,15 +89,15 @@ impl LaunchPermit {
 /// hands it to the hart, and what the release disconnected.
 #[must_use = "dropping the released hart permanently loses its routes"]
 pub struct Released<
-    M: Placement = Fixed<{ instances::interrupt_core1::BASE }>,
-    K: Placement = Fixed<{ instances::clic::BASE }>,
+    M: Placement = At<instances::InterruptCore1>,
+    K: Placement = At<instances::Clic>,
     G: LineStores<1> = HartLines<1>,
 > {
     hart: SecondaryHart,
     /// Unwritten since the release, until the hart's controller routes.
     interrupts: Option<InterruptGrant<Hart1Routes<M>, 1, K, G>>,
     disconnected: u16,
-    first: Option<u16>,
+    first: Option<SourceNumber>,
 }
 
 impl<M: Placement, K: Placement, G: LineStores<1>> Released<M, K, G> {
@@ -108,7 +108,7 @@ impl<M: Placement, K: Placement, G: LineStores<1>> Released<M, K, G> {
 
     /// How many routes of the hart's bank were connected and disconnected
     /// before the release, and the first such source.
-    pub const fn disconnected(&self) -> (u16, Option<u16>) {
+    pub const fn disconnected(&self) -> (u16, Option<SourceNumber>) {
         (self.disconnected, self.first)
     }
 
@@ -241,7 +241,7 @@ pub(super) fn start_with<
         };
         if routes.read_route(index).map().get() != 0 {
             disconnected = disconnected.saturating_add(1);
-            first = first.or(u16::try_from(source).ok());
+            first = first.or(u16::try_from(source).ok().map(SourceNumber::new));
             routes.modify_route(index, |route| {
                 route.set_map(U32::constant::<0>());
             });

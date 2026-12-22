@@ -4,6 +4,7 @@
 use super::*;
 use ApFrameEnd::{Acknowledged, NotSent, Unacknowledged};
 use oer_protocols_ieee80211_core_security_rsn::frames::parse_gtk_key_data;
+use oer_protocols_ieee80211_wire::ap::profile::ApChannelError;
 
 #[test]
 fn a_network_is_given_before_it_starts_and_not_changed_while_it_serves() {
@@ -14,33 +15,29 @@ fn a_network_is_given_before_it_starts_and_not_changed_while_it_serves() {
         Err(ApStartRefused::NoNetwork)
     );
     assert_eq!(bench.ap.stop(), Err(ApNotServing));
-    // A network whose beacon cannot be is refused with its profile.
-    for (wrong, reason) in [
-        (
-            ApProfile {
-                beacon_interval: TimeUnits::new(0),
-                ..profile(wpa2(), 1)
-            },
-            ApProfileError::BeaconInterval,
-        ),
-        (
-            ApProfile {
-                dtim_period: 0,
-                ..profile(wpa2(), 1)
-            },
-            ApProfileError::Beacon(
-                oer_protocols_ieee80211_wire::beacon::ApBeaconBuildError::InvalidDtimPeriod,
-            ),
-        ),
-    ] {
-        let refused = bench.ap.set_profile(wrong).unwrap_err();
-        assert_eq!(refused.reason, reason);
-        assert_eq!(refused.profile.limit.get(), 1);
-        assert_eq!(
-            bench.ap.start(&mut bench.random),
-            Err(ApStartRefused::NoNetwork)
-        );
-    }
+    // A network on a channel the advertisement cannot be sent on is refused
+    // with its profile, and the last one is gone.
+    bench.ap.set_profile(profile(wpa2(), 2)).unwrap();
+    let refused = bench
+        .ap
+        .set_profile(ApProfile {
+            channel: oer_protocols_ieee80211_wire::channel::Channel::ghz2_4(
+                14,
+                ChannelWidth::Mhz20,
+            )
+            .unwrap(),
+            ..profile(wpa2(), 1)
+        })
+        .unwrap_err();
+    assert_eq!(
+        refused.reason,
+        ApProfileError::Channel(ApChannelError::InvalidPrimaryChannel)
+    );
+    assert_eq!(refused.profile.limit.get(), 1);
+    assert_eq!(
+        bench.ap.start(&mut bench.random),
+        Err(ApStartRefused::NoNetwork)
+    );
     bench.ap.set_profile(profile(wpa2(), 1)).unwrap();
     // Without a group key nothing starts, and the next draw may.
     assert_eq!(
@@ -228,6 +225,111 @@ fn a_stopped_engine_builds_no_message3_and_its_window_tries_again() {
     );
 }
 
+/// A Message 3 without a group key to carry is not built, as with an engine
+/// that stopped: each window opens, and the client leaves by its attempts.
+#[test]
+fn a_network_without_its_group_key_builds_no_message3_and_the_client_leaves() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
+    let mut client = Client::new(1);
+    bench.hear(&client.authentication());
+    bench.ended(Acknowledged);
+    bench.hear(&client.association());
+    bench.ended(Acknowledged);
+    client.learn(&bench.frame);
+    bench.ended(Acknowledged);
+    bench.hear(&client.message2());
+    let Life::Given(_, security) = &mut bench.ap.life else {
+        panic!("the network is given")
+    };
+    *security = Security::Open(OpenRun::Serving);
+    bench.ap.pairwise_key_ended(place(0));
+    assert_eq!(bench.steps(), "");
+    let mut windows = Vec::new();
+    for _ in 0..3 {
+        assert_eq!(bench.state(0), "m3");
+        let (at, did) = at_deadline(&mut bench);
+        assert_eq!(did, "");
+        windows.push(at);
+    }
+    assert_eq!(windows, [100_000, 1_100_000, 2_100_000]);
+    assert_eq!(
+        at_deadline(&mut bench),
+        (
+            3_100_000,
+            "0: link ended, 0: deauthentication 15".to_string()
+        )
+    );
+    assert_eq!(bench.ended(Acknowledged), "0: remove key");
+    assert_eq!(bench.key_ended(0), "0: left HandshakeTimeout");
+}
+
+/// A place is counted after its time is settled: the farewell's end frees the
+/// place at the poll that says the network stopped, and no later poll comes.
+#[test]
+fn an_open_network_stops_with_a_client_that_only_authenticated() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, ApSecurity::Open, CLIENTS);
+    let mut client = Client::new(1);
+    assert_eq!(bench.hear(&client.authentication()), "0: authentication 0");
+    assert_eq!(bench.ended(Acknowledged), "");
+    bench.ap.stop().unwrap();
+    assert_eq!(bench.steps(), "0: deauthentication 2");
+    assert_eq!(bench.ended(Acknowledged), "stopped");
+    // The network is idle: it starts again.
+    bench.ap.start(&mut bench.random).unwrap();
+    assert_eq!(bench.steps(), "started");
+}
+
+/// Two clients at one poll: every place is settled before anything is handed
+/// out, so the first one's response does not count the second, whose time
+/// passed at the same moment.
+#[test]
+fn a_member_whose_time_has_passed_is_not_in_another_s_response() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, ApSecurity::Open, CLIENTS);
+    let [mut first, mut second] = [1, 2].map(|last| {
+        let mut client = Client::new(last);
+        client.rsn.clear();
+        client
+    });
+    for (index, client) in [&mut first, &mut second].into_iter().enumerate() {
+        bench.hear(&client.authentication());
+        bench.end_of(index, Acknowledged);
+    }
+    // The second has DSSS rates alone, and its response is not heard.
+    let request = second.association_with(&[1, 2, 0x82, 0x84]);
+    bench.hear(&request);
+    bench.end_of(1, Unacknowledged);
+    assert!(bench.ap.bss_protection().non_erp_present);
+    let erp = |frame: &[u8]| {
+        let at = frame.windows(2).position(|element| element == [42, 1]);
+        frame[at.unwrap() + 2]
+    };
+    // One moment before its time passes, the first one's response counts it.
+    bench.now = POLICY.association.as_micros() - 1;
+    let request = first.association();
+    let authentication = first.authentication();
+    bench.hear(&authentication);
+    bench.ended(Acknowledged);
+    assert_eq!(bench.hear(&request), "0: link made Open, 0: association 0");
+    assert_ne!(erp(&bench.frame), 0);
+    bench.ended(Unacknowledged);
+    // At that moment it does not, though the first one's place comes first.
+    bench.now += 1;
+    bench.take(&first.association(), Integrity::Unverified);
+    let mut responses = Vec::new();
+    while let Some(ApStep::Act(action)) = bench.ap.poll_action(at(bench.now)) {
+        if let ApAction::Transmit(transmit) = action
+            && transmit.bytes[0] == 0x10
+        {
+            responses.push(erp(transmit.bytes));
+        }
+    }
+    assert_eq!(responses, [0]);
+    assert_eq!(bench.state(1), "leaving");
+}
+
 #[test]
 fn a_full_network_gives_a_newcomer_the_oldest_place_that_only_authenticated() {
     let mut slot = MaybeUninit::uninit();
@@ -408,7 +510,16 @@ fn a_finished_run_owes_the_port_nothing_and_keeps_no_secret() {
             .iter()
             .all(|place| matches!(place.client, super::super::Client::Free))
     );
-    assert!(matches!(bench.ap.run, Run::Ended));
+    assert!(matches!(
+        bench.ap.life,
+        Life::Given(
+            _,
+            Security::Wpa2 {
+                run: ProtectedRun::Ended,
+                ..
+            }
+        )
+    ));
     assert_eq!(bench.steps(), "stopped");
     bench.ap.finish();
     assert_eq!(bench.steps(), "");

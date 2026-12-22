@@ -34,57 +34,61 @@ use oer_portable_bounded::{Index, Length};
 use oer_portable_crypto::block::Aes128Engine;
 use oer_portable_crypto::random::{RandomRefused, RandomSource, draw};
 use oer_portable_memory::Occupied;
-use oer_portable_time::{Duration, Instant};
+use oer_portable_time::Instant;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_rsn::{
     OwnedEapolFrame, Pmk, RsnInterface,
-    authenticator::{
-        Message3Material, RsnApEapol, RsnApError, RsnApHandshake, RsnApMessage, RsnApUnbuilt,
-    },
+    authenticator::{Message3, Message3Material, RsnApHandshake},
     frames::{RSN_PLAIN_KEY_DATA_CAPACITY, RsnGtk, RsnPlainKeyData, RsnTxFrame},
 };
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_wire::ap::{
-    AP_ASSOCIATION_RESPONSE_LEN, ApAssociationAnswer, ApAssociationKind,
+    AP_ASSOCIATION_RESPONSE_LEN, ApAssociationAnswer, ApAssociationKind, ApAssociationResponse,
     ApAssociationSecurityObservation, ApDataFrame, ApManagementRequest, ApPeerDisconnectKind,
-    parse_ap_management_request, probe, profile::Advertisement, write_ap_peer_disconnect,
-    write_ht_association_response_frame_for_security, write_open_authentication_response,
+    parse_ap_management_request, probe,
+    profile::{Advertisement, ApChannel},
+    write_ap_peer_disconnect, write_open_authentication_response,
 };
-use oer_protocols_ieee80211_wire::beacon::AP_BEACON_CAPACITY;
+use oer_protocols_ieee80211_wire::beacon::{
+    AP_BEACON_CAPACITY, ApBeaconNow, ApBss, ApWaiting, DtimPeriod,
+};
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::channel::ChannelWidth;
+use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitch;
 use oer_protocols_ieee80211_wire::data::{
-    DataInterfaceRole, IEEE80211_LEGACY_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN, PeerQos,
+    DataInterfaceRole, IEEE80211_LEGACY_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN,
     decapsulate_data_frames,
 };
-use oer_protocols_ieee80211_wire::eapol::{GtkTx, Nonce};
+use oer_protocols_ieee80211_wire::eapol::{GTK_KDE_LEN, GtkTx, IGTK_KDE_LEN, Nonce};
 use oer_protocols_ieee80211_wire::frame::DecodedHeader;
-use oer_protocols_ieee80211_wire::ht::HtPeerCapabilities;
 use oer_protocols_ieee80211_wire::management::AssociationId;
-use oer_protocols_ieee80211_wire::phy::{DsssPreamble, LegacyRate};
+use oer_protocols_ieee80211_wire::phy::DsssPreamble;
 use oer_protocols_ieee80211_wire::protection::{
     ApBssProtection, ErpInformation, ErpProtection, HtOperationProtection, HtProtectionMode,
 };
-use oer_protocols_ieee80211_wire::security::{LinkProtection, rsn::Akm};
+use oer_protocols_ieee80211_wire::security::{
+    BssSecurityElements, LinkProtection, RSNE_CAPACITY, RSNXE_CAPACITY, rsn::Akm,
+};
 use oer_protocols_ieee80211_wire::sequence::{SequenceControl, SequenceNumber};
+use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 use oer_protocols_ieee80211_wire::status::{ReasonCode, StatusCode};
-use oer_protocols_ieee80211_wire::tsf::TsfInstant;
+use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TsfInstant};
 
-use crate::beacon::{ApBeacon, ApBeaconTemplate};
+use crate::beacon::{ChannelMove, CountedBeacon};
 use crate::client::{
-    Air, Answer, Associating, Authenticated, Authorized, Client, ClientOwes, Exchanging,
-    Handshaking, Leaving, Peer, Place, PortKey, Start,
+    Air, Answer, Authenticated, Authorized, Client, EapolRefused, LastHeard, Owes, Peer, Place,
+    PortKey, Sending, Start,
 };
 pub use crate::client::{
     ApFrameEnd, ApLeaveCause, Carriage, ClientFacts, ClientFormat, PowerState,
 };
-use crate::policy::ApPolicy;
-use crate::profile::{ApProfile, ApProfileError, ApProfileRefused, ApSecurity};
-use crate::security_policy::AdmittedSecurity;
-use crate::tbtt::next_tbtt;
+use crate::policy::{ApPolicy, ApPolicyValues};
+use crate::profile::{ApClientLimit, ApProfile, ApProfileError, ApProfileRefused, ApSecurity};
+use crate::security_policy::{ApSecurityPolicy, NotOffered, admit_open, admit_psk};
+use crate::tbtt::{TsfLink, next_tbtt};
 
 /// The longest EAPOL frame the access point sends: Message 3 with the
 /// longest key data and its wrap.
@@ -98,6 +102,13 @@ pub const AP_FRAME_CAPACITY: usize = {
     const EAPOL_KEY_LEN: usize = 99;
     /// The octets the key wrap adds (RFC 3394).
     const WRAP_LEN: usize = 8;
+    /// What the key data is padded to (IEEE Std 802.11-2020, 12.7.2).
+    const PADDING: usize = 8;
+    if RSNE_CAPACITY + RSNXE_CAPACITY + GTK_KDE_LEN + IGTK_KDE_LEN + PADDING
+        > RSN_PLAIN_KEY_DATA_CAPACITY
+    {
+        panic!("the longest key data fits its place");
+    }
     if EAPOL_KEY_LEN + RSN_PLAIN_KEY_DATA_CAPACITY + WRAP_LEN > EAPOL_CAPACITY {
         panic!("the longest Message 3 fits the access point's EAPOL frame");
     }
@@ -131,39 +142,206 @@ pub struct ApLent<'l, E, R> {
     pub random: &'l mut R,
 }
 
-/// The network a run serves, given while none runs.
-enum Network<const CLIENTS: usize> {
-    None,
-    Given(ApProfile<CLIENTS>),
+/// The network and its run: what a run needs is in the network it serves.
+enum Life<const CLIENTS: usize> {
+    /// No network was given.
+    Bare,
+    Given(Network<CLIENTS>, Security),
 }
 
-/// The run's group key. Open deliberately has none.
-enum GroupKey {
-    None,
-    /// The key of the run, drawn at its start and installed before any
-    /// client.
-    Installed(RsnGtk),
+/// What the application chose of the network, its security apart.
+struct Network<const CLIENTS: usize> {
+    ssid: Ssid,
+    channel: ApChannel,
+    beacon_interval: BeaconInterval,
+    dtim_period: DtimPeriod,
+    limit: ApClientLimit<CLIENTS>,
 }
 
-/// Whether an operation was handed out.
+/// The network's security, its run and what that run holds.
+enum Security {
+    Open(OpenRun),
+    Wpa2 { pmk: Pmk, run: ProtectedRun },
+}
+
+/// The run of a network without keys.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Asked {
-    Owed,
-    Out,
+enum OpenRun {
+    Idle,
+    /// The application is told that the network is up.
+    Opening,
+    Serving,
+    /// Every client leaves.
+    Stopping,
+    /// The application is told that the network is down.
+    Ended,
 }
 
-/// The access point's life.
-enum Run {
+/// The run of a protected network.
+enum ProtectedRun {
     Idle,
-    /// The group key is written: no client is admitted yet.
-    Keying(RsnGtk, Asked),
-    /// The application is told that the network is up.
-    Opening(GroupKey),
-    Serving(GroupKey),
+    /// The run's group key, drawn at its start and installed before any
+    /// client is admitted.
+    Keyed(RsnGtk, Keyed),
     /// Every client leaves; then the group key comes off.
     Stopping(PortKey),
     /// The application is told that the network is down.
     Ended,
+}
+
+/// How far a run with its group key is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Keyed {
+    /// The key is to be written.
+    Install,
+    KeyOut,
+    /// The application is told that the network is up.
+    Opening,
+    Serving,
+}
+
+/// A run, as the inputs ask of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Phase {
+    Idle,
+    Starting,
+    Serving,
+    Stopping,
+    Ended,
+}
+
+/// What admits a client of a serving network.
+#[derive(Clone, Copy)]
+enum Admission<'m> {
+    Open,
+    Wpa2(&'m Pmk),
+}
+
+/// What a run owes before anything else, or what it lets the machine do.
+enum RunNow<'m, const CLIENTS: usize> {
+    Act(ApAction<'static, CLIENTS>),
+    /// Nothing until an input.
+    Rest,
+    /// Clients come, stay and leave; a protected network has its group key.
+    Serving(Option<&'m RsnGtk>),
+    /// Clients leave.
+    Stopping(StoppingRun<'m>),
+}
+
+/// A run that stops, for the moment nothing of it is left but its key.
+enum StoppingRun<'m> {
+    Open(&'m mut OpenRun),
+    Wpa2(&'m mut ProtectedRun, PortKey),
+}
+
+impl Security {
+    const fn phase(&self) -> Phase {
+        match self {
+            Self::Open(OpenRun::Idle)
+            | Self::Wpa2 {
+                run: ProtectedRun::Idle,
+                ..
+            } => Phase::Idle,
+            Self::Wpa2 {
+                run: ProtectedRun::Keyed(_, Keyed::Install | Keyed::KeyOut | Keyed::Opening),
+                ..
+            }
+            | Self::Open(OpenRun::Opening) => Phase::Starting,
+            Self::Wpa2 {
+                run: ProtectedRun::Keyed(_, Keyed::Serving),
+                ..
+            }
+            | Self::Open(OpenRun::Serving) => Phase::Serving,
+            Self::Open(OpenRun::Stopping)
+            | Self::Wpa2 {
+                run: ProtectedRun::Stopping(_),
+                ..
+            } => Phase::Stopping,
+            Self::Open(OpenRun::Ended)
+            | Self::Wpa2 {
+                run: ProtectedRun::Ended,
+                ..
+            } => Phase::Ended,
+        }
+    }
+
+    /// What admits a client now: nothing unless the network serves.
+    const fn admission(&self) -> Option<Admission<'_>> {
+        match self {
+            Self::Open(OpenRun::Serving) => Some(Admission::Open),
+            Self::Wpa2 {
+                pmk,
+                run: ProtectedRun::Keyed(_, Keyed::Serving),
+            } => Some(Admission::Wpa2(pmk)),
+            Self::Open(_) | Self::Wpa2 { .. } => None,
+        }
+    }
+
+    /// Whether the network protects its links, as its Privacy bit says.
+    const fn policy(&self) -> ApSecurityPolicy {
+        match self {
+            Self::Open(_) => ApSecurityPolicy::Open,
+            Self::Wpa2 { .. } => ApSecurityPolicy::Wpa2Personal,
+        }
+    }
+
+    /// What the run owes now, handed out.
+    fn now<const CLIENTS: usize>(&mut self) -> RunNow<'_, CLIENTS> {
+        let started = RunNow::Act(ApAction::Notify(ApNotice::Started));
+        let stopped = RunNow::Act(ApAction::Notify(ApNotice::Stopped));
+        match self {
+            Self::Open(run) => match run {
+                OpenRun::Idle => RunNow::Rest,
+                OpenRun::Opening => {
+                    *run = OpenRun::Serving;
+                    started
+                }
+                OpenRun::Serving => RunNow::Serving(None),
+                OpenRun::Stopping => RunNow::Stopping(StoppingRun::Open(run)),
+                OpenRun::Ended => {
+                    *run = OpenRun::Idle;
+                    stopped
+                }
+            },
+            Self::Wpa2 { run, .. } => match run {
+                ProtectedRun::Idle | ProtectedRun::Keyed(_, Keyed::KeyOut) => RunNow::Rest,
+                ProtectedRun::Keyed(key, step @ Keyed::Install) => {
+                    *step = Keyed::KeyOut;
+                    RunNow::Act(ApAction::InstallGroupKey {
+                        key_id: key.key_id(),
+                        key: key.install_key(),
+                    })
+                }
+                ProtectedRun::Keyed(_, step @ Keyed::Opening) => {
+                    *step = Keyed::Serving;
+                    started
+                }
+                ProtectedRun::Keyed(key, Keyed::Serving) => RunNow::Serving(Some(key)),
+                &mut ProtectedRun::Stopping(key) => RunNow::Stopping(StoppingRun::Wpa2(run, key)),
+                ProtectedRun::Ended => {
+                    *run = ProtectedRun::Idle;
+                    stopped
+                }
+            },
+        }
+    }
+}
+
+impl StoppingRun<'_> {
+    /// Every client left and no frame is on its way: what is left of the
+    /// run, handed out; `None` while its key's write or removal runs.
+    fn cleared<const CLIENTS: usize>(self) -> Option<ApAction<'static, CLIENTS>> {
+        match self {
+            Self::Open(run) => *run = OpenRun::Idle,
+            Self::Wpa2(run, PortKey::None) => *run = ProtectedRun::Idle,
+            Self::Wpa2(run, PortKey::Installed) => {
+                *run = ProtectedRun::Stopping(PortKey::Removing);
+                return Some(ApAction::RemoveGroupKey);
+            }
+            Self::Wpa2(_, PortKey::Writing | PortKey::Removing) => return None,
+        }
+        Some(ApAction::Notify(ApNotice::Stopped))
+    }
 }
 
 /// The access point's TSF, as its beacons follow it.
@@ -171,10 +349,9 @@ enum Run {
 enum Tsf {
     /// It does not run: no beacon is due.
     Stopped,
-    /// It restarted from zero at `since`; the next beacon is due at its value
-    /// `next`, a multiple of the beacon interval (IEEE Std 802.11-2020,
-    /// 11.1.3.2).
-    Running { since: Instant, next: Instant },
+    /// The next beacon is due at `next`, a multiple of the beacon interval
+    /// (IEEE Std 802.11-2020, 11.1.3.2).
+    Running { link: TsfLink, next: TsfInstant },
 }
 
 /// Whether the beacon is on its way, and what follows it.
@@ -209,10 +386,6 @@ enum Say {
     Deauthentication(ReasonCode),
 }
 
-/// The machine's frame buffer: each frame is encoded here and lent to the
-/// action that carries it.
-struct FrameBuffer([u8; AP_FRAME_CAPACITY]);
-
 /// The access point with a place for each of `CLIENTS` clients.
 ///
 /// `CLIENTS` is the composition's, at most the pairwise keys its chip has
@@ -229,10 +402,9 @@ struct FrameBuffer([u8; AP_FRAME_CAPACITY]);
 /// ```
 pub struct AccessPoint<const CLIENTS: usize> {
     config: ApConfig,
-    network: Network<CLIENTS>,
-    run: Run,
+    life: Life<CLIENTS>,
     tsf: Tsf,
-    beacon: ApBeacon,
+    channel_move: ChannelMove,
     beacon_air: BeaconAir,
     group_window: GroupWindow,
     /// What the group's holder was last told.
@@ -242,7 +414,8 @@ pub struct AccessPoint<const CLIENTS: usize> {
     probe: Reply<()>,
     /// The numbers of the frames the machine numbers itself.
     sequence: SequenceCounter,
-    frame: FrameBuffer,
+    /// Where each frame is encoded, and lent to the action that carries it.
+    frame: [u8; AP_FRAME_CAPACITY],
 }
 
 /// Whose frame ended.
@@ -382,21 +555,33 @@ pub enum ApAsk<'a, const CLIENTS: usize> {
 
 /// See [`ApAsk::Waiting`].
 pub struct AskWaiting<'a, const CLIENTS: usize> {
-    machine: &'a mut AccessPoint<CLIENTS>,
+    desk: Desk<'a>,
+    network: &'a Network<CLIENTS>,
+    security: ApSecurityPolicy,
+    places: &'a [Place; CLIENTS],
+    due: BeaconDue<'a>,
     now: Instant,
 }
 
 /// See [`ApAsk::GroupNumber`].
 pub struct AskGroupNumber<'a, const CLIENTS: usize> {
-    machine: &'a mut AccessPoint<CLIENTS>,
+    desk: Desk<'a>,
     client: Index<CLIENTS>,
+    address: IndividualAddress,
+    message: Message3<'a>,
+    sending: Sending<'a>,
+    /// The run's group key; a network without one builds no Message 3.
+    group_key: Option<&'a RsnGtk>,
+    elements: BssSecurityElements,
+    policy: &'a ApPolicyValues,
     now: Instant,
 }
 
 /// See [`ApAsk::LastHeard`].
 pub struct AskLastHeard<'a, const CLIENTS: usize> {
-    machine: &'a mut AccessPoint<CLIENTS>,
     client: Index<CLIENTS>,
+    asked: LastHeard<'a>,
+    policy: &'a ApPolicyValues,
     now: Instant,
 }
 
@@ -443,21 +628,6 @@ pub enum ApStartRefused {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApNotServing;
 
-/// What the machine owes next.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Owed<const CLIENTS: usize> {
-    InstallGroupKey,
-    RemoveGroupKey,
-    Started,
-    Stopped,
-    Beacon,
-    Group(Carriage),
-    GroupAfterBeacon,
-    Reply(IndividualAddress, Say),
-    ProbeResponse(IndividualAddress),
-    Client(Index<CLIENTS>, ClientOwes),
-}
-
 /// What a frame is beside its octets.
 #[derive(Clone, Copy)]
 struct Heading<const CLIENTS: usize> {
@@ -467,19 +637,325 @@ struct Heading<const CLIENTS: usize> {
     number: ApFrameNumber,
 }
 
-/// A frame in the buffer.
-struct Encoded<const CLIENTS: usize> {
-    heading: Heading<CLIENTS>,
-    len: Length<AP_FRAME_CAPACITY>,
+/// What a frame is made with: the access point's own part of it and the
+/// place it is written. A view of a client borrows the client's place, so
+/// this is what is left to the encoder.
+struct Desk<'a> {
+    config: &'a ApConfig,
+    sequence: &'a mut SequenceCounter,
+    frame: &'a mut [u8; AP_FRAME_CAPACITY],
 }
 
-/// A step made ready: what borrows the machine is lent at its end.
-enum Ready<const CLIENTS: usize> {
-    Frame(Encoded<CLIENTS>),
-    Act(ApAction<'static, CLIENTS>),
-    AskWaiting,
-    AskGroupNumber(Index<CLIENTS>),
-    AskLastHeard(Index<CLIENTS>),
+impl<'a> Desk<'a> {
+    const fn access_point(&self) -> Eui48 {
+        self.config.address.get()
+    }
+
+    /// The frame of `heading`, `length` octets of the buffer.
+    fn hand_out<const CLIENTS: usize>(
+        self,
+        heading: Heading<CLIENTS>,
+        length: Length<AP_FRAME_CAPACITY>,
+    ) -> ApAction<'a, CLIENTS> {
+        let Heading {
+            tag,
+            receiver,
+            class,
+            number,
+        } = heading;
+        ApAction::Transmit(ApTransmit {
+            tag,
+            receiver,
+            class,
+            number,
+            bytes: length.prefix_mut(self.frame),
+        })
+    }
+
+    /// A management frame the machine numbers, `to` and with `tag`.
+    fn management<const CLIENTS: usize>(
+        self,
+        tag: ApTxTag<CLIENTS>,
+        to: IndividualAddress,
+        length: Length<AP_FRAME_CAPACITY>,
+    ) -> ApAction<'a, CLIENTS> {
+        self.hand_out(
+            Heading {
+                tag,
+                receiver: to.get(),
+                class: ApFrameClass::Management,
+                number: ApFrameNumber::Written,
+            },
+            length,
+        )
+    }
+
+    fn authentication<const CLIENTS: usize>(
+        self,
+        tag: ApTxTag<CLIENTS>,
+        to: IndividualAddress,
+        status: StatusCode,
+    ) -> ApAction<'a, CLIENTS> {
+        let sequence = self.sequence.take();
+        let length = write_open_authentication_response(
+            self.frame,
+            self.access_point(),
+            to.get(),
+            status,
+            sequence,
+        );
+        self.management(tag, to, length)
+    }
+
+    fn disconnect<const CLIENTS: usize>(
+        self,
+        tag: ApTxTag<CLIENTS>,
+        to: IndividualAddress,
+        kind: ApPeerDisconnectKind,
+        reason: ReasonCode,
+    ) -> ApAction<'a, CLIENTS> {
+        let sequence = self.sequence.take();
+        let length = write_ap_peer_disconnect(
+            self.frame,
+            self.access_point(),
+            to.get(),
+            kind,
+            reason,
+            sequence,
+        );
+        self.management(tag, to, length)
+    }
+
+    /// `message` as an unprotected data frame, numbered by its link.
+    fn eapol<const CLIENTS: usize>(
+        self,
+        client: Index<CLIENTS>,
+        to: IndividualAddress,
+        message: &RsnTxFrame<EAPOL_CAPACITY>,
+    ) -> ApAction<'a, CLIENTS> {
+        let length = ApDataFrame {
+            access_point: self.access_point(),
+            destination: to.get(),
+            sequence_number: SequenceNumber::ZERO,
+            ether_type: EtherType::EAPOL,
+            payload: message.bounded(),
+        }
+        .encode(self.frame);
+        self.hand_out(
+            Heading {
+                tag: ApTxTag::Client(client),
+                receiver: to.get(),
+                class: ApFrameClass::Eapol,
+                number: ApFrameNumber::Link,
+            },
+            length,
+        )
+    }
+}
+
+/// The beacon that is due: the views of what its hand-out moves.
+struct BeaconDue<'a> {
+    link: TsfLink,
+    tsf: &'a mut Tsf,
+    due: TsfInstant,
+    counted: CountedBeacon<'a>,
+    air: &'a mut BeaconAir,
+}
+
+impl<'a> BeaconDue<'a> {
+    /// The beacon, when one is due at `now`.
+    fn at(
+        now: Instant,
+        tsf: &'a mut Tsf,
+        channel_move: &'a mut ChannelMove,
+        air: &'a mut BeaconAir,
+    ) -> Option<Self> {
+        match (*tsf, *air) {
+            (Tsf::Running { link, next: due }, BeaconAir::Quiet) if link.owner(due) <= now => {
+                Some(Self {
+                    link,
+                    tsf,
+                    due,
+                    counted: channel_move.beacon()?,
+                    air,
+                })
+            }
+            (Tsf::Running { .. } | Tsf::Stopped, BeaconAir::Quiet | BeaconAir::Out(_)) => None,
+        }
+    }
+
+    /// It is handed out at `now` and announces `group`: until when it is of
+    /// use, and the channel switch it carries.
+    fn went(
+        self,
+        now: Instant,
+        interval: BeaconInterval,
+        group: BufferedTraffic,
+    ) -> (Instant, Option<ChannelSwitch>) {
+        *self.air = BeaconAir::Out(group);
+        // A late beacon moves no later one: the schedule is the TSF's. Past
+        // the end of time no beacon is due.
+        let (tsf, until) = match next_tbtt(self.due, interval, self.link.tsf(now)) {
+            Some(next) => (
+                Tsf::Running {
+                    link: self.link,
+                    next,
+                },
+                self.link.owner(next),
+            ),
+            None => (Tsf::Stopped, now),
+        };
+        *self.tsf = tsf;
+        (until, self.counted.went())
+    }
+}
+
+/// The least of the present members' channel widths, ordered by the HT
+/// protection each needs.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Narrowest {
+    /// Every member receives 40 MHz, or there is none.
+    Mhz40,
+    /// An HT member receives 20 MHz only.
+    Mhz20,
+    /// A member has no HT.
+    NonHt,
+}
+
+/// Whether anything is left in the places.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Places {
+    /// Every one is free with nothing on its way.
+    Vacant,
+    Taken,
+}
+
+/// What one walk over the places finds of the present members.
+#[derive(Clone, Copy)]
+struct Members {
+    /// The group's data is held while a client sleeps.
+    group: Carriage,
+    places: Places,
+    erp: ErpInformation,
+    narrowest: Narrowest,
+    non_greenfield_present: bool,
+}
+
+impl Members {
+    const NOBODY: Self = Self {
+        group: Carriage::Carrying,
+        places: Places::Vacant,
+        erp: ErpInformation::from_bytes([0]),
+        narrowest: Narrowest::Mhz40,
+        non_greenfield_present: false,
+    };
+
+    /// Count `place` in.
+    ///
+    /// A member without ERP-OFDM rates is non-ERP and requires ERP
+    /// protection; Barker_Preamble_Mode follows a non-ERP member that cannot
+    /// receive short preambles. A member without HT places the HT BSS in
+    /// non-HT mixed mode; otherwise a 20 MHz member of a 40 MHz BSS selects
+    /// 20 MHz protection. Overlapping legacy BSSs are not observed.
+    fn count(&mut self, place: &Place) {
+        if !place.vacant() {
+            self.places = Places::Taken;
+        }
+        if let Client::Authorized(client) = &place.client
+            && client.power == PowerState::Asleep
+        {
+            self.group = Carriage::Held;
+        }
+        let Some(facts) = place.client.member() else {
+            return;
+        };
+        if !facts.legacy_rate.is_ofdm() {
+            self.erp = self.erp.with_use_protection(true);
+            if facts.preamble == DsssPreamble::Long {
+                self.erp = self.erp.with_barker(true);
+            }
+        }
+        let width = match facts.format {
+            ClientFormat::NonHt => Narrowest::NonHt,
+            ClientFormat::Ht(ht) => {
+                self.non_greenfield_present |= !ht.supports_greenfield();
+                if ht.supports_40_mhz() {
+                    Narrowest::Mhz40
+                } else {
+                    Narrowest::Mhz20
+                }
+            }
+        };
+        self.narrowest = self.narrowest.max(width);
+    }
+
+    /// The protection the members require of every transmitter of a BSS of
+    /// `width`.
+    const fn protection(self, width: ChannelWidth) -> ApBssProtection {
+        ApBssProtection {
+            non_erp_present: self.erp.use_protection(),
+            erp: ErpProtection::new(self.erp),
+            ht: HtOperationProtection {
+                mode: match (self.narrowest, width) {
+                    (Narrowest::NonHt, _) => HtProtectionMode::NonHtMixed,
+                    (Narrowest::Mhz20, ChannelWidth::Mhz40Above | ChannelWidth::Mhz40Below) => {
+                        HtProtectionMode::TwentyMhz
+                    }
+                    (Narrowest::Mhz20, ChannelWidth::Mhz20) | (Narrowest::Mhz40, _) => {
+                        HtProtectionMode::None
+                    }
+                },
+                non_greenfield_present: self.non_greenfield_present,
+            },
+        }
+    }
+}
+
+/// What an association's response says of the BSS.
+struct ResponseFacts {
+    channel: ApChannel,
+    security: LinkProtection,
+    protection: ApBssProtection,
+}
+
+impl ResponseFacts {
+    /// The response `answer` to `to`, written on `desk`.
+    fn write(
+        &self,
+        desk: &mut Desk<'_>,
+        to: IndividualAddress,
+        kind: ApAssociationKind,
+        answer: ApAssociationAnswer,
+        sequence: SequenceNumber,
+        format: ClientFormat,
+    ) -> Length<AP_FRAME_CAPACITY> {
+        ApAssociationResponse {
+            advertisement: &desk.config.advertisement,
+            access_point: desk.access_point(),
+            peer: to.get(),
+            kind,
+            answer,
+            sequence,
+            channel: self.channel.get(),
+            peer_ht: match format {
+                ClientFormat::NonHt => None,
+                ClientFormat::Ht(ht) => Some(ht),
+            },
+            security: self.security,
+            protection: self.protection,
+        }
+        .write(desk.frame)
+    }
+}
+
+/// What a received frame of a serving network may change.
+struct Door<'m, const CLIENTS: usize> {
+    config: &'m ApConfig,
+    network: &'m Network<CLIENTS>,
+    admission: Admission<'m>,
+    places: &'m mut [Place; CLIENTS],
+    reply: &'m mut Reply<Say>,
+    probe: &'m mut Reply<()>,
 }
 
 impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
@@ -499,10 +975,9 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
             place,
             Self {
                 config,
-                network: Network::None,
-                run: Run::Idle,
+                life: Life::Bare,
                 tsf: Tsf::Stopped,
-                beacon: ApBeacon::blank(),
+                channel_move: ChannelMove::Staying,
                 beacon_air: BeaconAir::Quiet,
                 group_window: GroupWindow::Shut,
                 group: Carriage::Carrying,
@@ -510,7 +985,7 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
                 reply: Reply::None,
                 probe: Reply::None,
                 sequence: SequenceCounter::new(SequenceNumber::ZERO),
-                frame: FrameBuffer([0; AP_FRAME_CAPACITY]),
+                frame: [0; AP_FRAME_CAPACITY],
             },
         )
     }
@@ -530,8 +1005,17 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
                 | Client::Authenticated(_)
                 | Client::Associating(_)
                 | Client::Handshaking(_)
-                | Client::Leaving(_) => None,
+                | Client::Leaving(_)
+                | Client::Left(..) => None,
             })
+    }
+
+    /// Where the run is; a machine without a network has none.
+    const fn phase(&self) -> Phase {
+        match &self.life {
+            Life::Bare => Phase::Idle,
+            Life::Given(_, security) => security.phase(),
+        }
     }
 
     /// Name the network the next run serves, in place of the last one, whose
@@ -539,45 +1023,46 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
     ///
     /// # Errors
     ///
-    /// The profile comes back: the access point serves, or the network's
-    /// beacon cannot be written.
+    /// The profile comes back: the access point serves, or its advertisement
+    /// cannot be sent on the network's channel, and it has no network then.
     pub fn set_profile(
         &mut self,
         profile: ApProfile<CLIENTS>,
     ) -> Result<(), ApProfileRefused<CLIENTS>> {
-        if !matches!(self.run, Run::Idle) {
+        if self.phase() != Phase::Idle {
             return Err(ApProfileRefused {
                 profile,
                 reason: ApProfileError::Serving,
             });
         }
-        self.network = Network::None;
-        let written = if profile
-            .beacon_interval
-            .span::<oer_portable_time::Monotonic>()
-            == Duration::ZERO
-        {
-            Err(ApProfileError::BeaconInterval)
-        } else {
-            self.beacon
-                .write(&ApBeaconTemplate {
-                    advertisement: &self.config.advertisement,
-                    access_point: self.config.address.get(),
-                    ssid: &profile.ssid,
-                    channel: profile.channel,
-                    interval: profile.beacon_interval,
-                    dtim_period: profile.dtim_period,
-                    security: profile.security.policy(),
-                })
-                .map_err(ApProfileError::Beacon)
-        };
-        match written {
-            Ok(()) => {
-                self.network = Network::Given(profile);
-                Ok(())
+        self.life = Life::Bare;
+        self.channel_move = ChannelMove::Staying;
+        let channel = match ApChannel::new(profile.channel, &self.config.advertisement) {
+            Ok(channel) => channel,
+            Err(error) => {
+                return Err(ApProfileRefused {
+                    profile,
+                    reason: ApProfileError::Channel(error),
+                });
             }
-            Err(reason) => Err(ApProfileRefused { profile, reason }),
-        }
+        };
+        self.life = Life::Given(
+            Network {
+                ssid: profile.ssid,
+                channel,
+                beacon_interval: profile.beacon_interval,
+                dtim_period: profile.dtim_period,
+                limit: profile.limit,
+            },
+            match profile.security {
+                ApSecurity::Open => Security::Open(OpenRun::Idle),
+                ApSecurity::Wpa2Personal { pmk } => Security::Wpa2 {
+                    pmk,
+                    run: ProtectedRun::Idle,
+                },
+            },
+        );
+        Ok(())
     }
 
     /// Start the network. A protected one draws its group key here, so that
@@ -587,20 +1072,23 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
     ///
     /// Nothing changed.
     pub fn start<R: RandomSource>(&mut self, random: &mut R) -> Result<(), ApStartRefused> {
-        if !matches!(self.run, Run::Idle) {
-            return Err(ApStartRefused::Serving);
-        }
-        let Network::Given(profile) = &self.network else {
+        let Life::Given(_, security) = &mut self.life else {
             return Err(ApStartRefused::NoNetwork);
         };
-        self.run = match &profile.security {
-            ApSecurity::Open => Run::Opening(GroupKey::None),
-            ApSecurity::Wpa2Personal { .. } => Run::Keying(
-                RsnGtk::draw(GROUP_KEY_ID, GtkTx::TransmitAndReceive, random)
-                    .map_err(|RandomRefused| ApStartRefused::NoRandom)?,
-                Asked::Owed,
-            ),
-        };
+        match security {
+            Security::Open(run @ OpenRun::Idle) => *run = OpenRun::Opening,
+            Security::Wpa2 {
+                run: run @ ProtectedRun::Idle,
+                ..
+            } => {
+                *run = ProtectedRun::Keyed(
+                    RsnGtk::draw(GROUP_KEY_ID, GtkTx::TransmitAndReceive, random)
+                        .map_err(|RandomRefused| ApStartRefused::NoRandom)?,
+                    Keyed::Install,
+                );
+            }
+            Security::Open(_) | Security::Wpa2 { .. } => return Err(ApStartRefused::Serving),
+        }
         self.group = Carriage::Carrying;
         self.group_window = GroupWindow::Shut;
         Ok(())
@@ -613,17 +1101,26 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
     ///
     /// No network runs, or it stops already.
     pub fn stop(&mut self) -> Result<(), ApNotServing> {
-        let key = match &self.run {
-            Run::Idle | Run::Stopping(_) | Run::Ended => return Err(ApNotServing),
-            Run::Keying(_, Asked::Owed)
-            | Run::Opening(GroupKey::None)
-            | Run::Serving(GroupKey::None) => PortKey::None,
-            Run::Keying(_, Asked::Out) => PortKey::Writing,
-            Run::Opening(GroupKey::Installed(_)) | Run::Serving(GroupKey::Installed(_)) => {
-                PortKey::Installed
-            }
+        let Life::Given(_, security) = &mut self.life else {
+            return Err(ApNotServing);
         };
-        self.run = Run::Stopping(key);
+        match security {
+            Security::Open(run @ (OpenRun::Opening | OpenRun::Serving)) => *run = OpenRun::Stopping,
+            Security::Wpa2 { run, .. } => {
+                let key = match run {
+                    ProtectedRun::Keyed(_, Keyed::Install) => PortKey::None,
+                    ProtectedRun::Keyed(_, Keyed::KeyOut) => PortKey::Writing,
+                    ProtectedRun::Keyed(_, Keyed::Opening | Keyed::Serving) => PortKey::Installed,
+                    ProtectedRun::Idle | ProtectedRun::Stopping(_) | ProtectedRun::Ended => {
+                        return Err(ApNotServing);
+                    }
+                };
+                *run = ProtectedRun::Stopping(key);
+            }
+            Security::Open(OpenRun::Idle | OpenRun::Stopping | OpenRun::Ended) => {
+                return Err(ApNotServing);
+            }
+        }
         self.drop_replies();
         for place in &mut self.places {
             place.leave(ApLeaveCause::Stopped);
@@ -637,12 +1134,12 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
     ///
     /// No client has the address, or it leaves already.
     pub fn remove(&mut self, address: IndividualAddress) -> Result<(), ApNotServing> {
-        match self.client_of(address.get()) {
-            Some(client) if !matches!(client.entry(&self.places).client, Client::Leaving(_)) => {
+        match client_of(&self.places, address.get()) {
+            Some(client) if !client.entry(&self.places).client.leaves() => {
                 client.slot(&mut self.places).leave(ApLeaveCause::Removed);
                 Ok(())
             }
-            _ => Err(ApNotServing),
+            Some(_) | None => Err(ApNotServing),
         }
     }
 
@@ -653,10 +1150,19 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
     /// frame on its way is the port's until its end, across the next start,
     /// and keeps its place from another client.
     pub fn finish(&mut self) {
-        if matches!(self.run, Run::Idle) {
-            return;
+        match &mut self.life {
+            Life::Bare
+            | Life::Given(
+                _,
+                Security::Open(OpenRun::Idle)
+                | Security::Wpa2 {
+                    run: ProtectedRun::Idle,
+                    ..
+                },
+            ) => return,
+            Life::Given(_, Security::Open(run)) => *run = OpenRun::Ended,
+            Life::Given(_, Security::Wpa2 { run, .. }) => *run = ProtectedRun::Ended,
         }
-        self.run = Run::Ended;
         self.tsf = Tsf::Stopped;
         self.drop_replies();
         if self.beacon_air != BeaconAir::Quiet {
@@ -682,8 +1188,8 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
     /// follow it.
     pub const fn tsf_started(&mut self, now: Instant) {
         self.tsf = Tsf::Running {
-            since: now,
-            next: Instant::EPOCH,
+            link: TsfLink::started(now),
+            next: TsfInstant::EPOCH,
         };
     }
 
@@ -719,18 +1225,37 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
     }
 
     /// The write or the removal of the group key ended.
-    pub fn group_key_ended(&mut self) {
-        self.run = match core::mem::replace(&mut self.run, Run::Idle) {
-            Run::Keying(key, Asked::Out) => Run::Opening(GroupKey::Installed(key)),
-            Run::Stopping(key) => Run::Stopping(key.ended()),
-            run
-            @ (Run::Idle | Run::Keying(..) | Run::Opening(_) | Run::Serving(_) | Run::Ended) => run,
-        };
+    pub const fn group_key_ended(&mut self) {
+        if let Life::Given(_, Security::Wpa2 { run, .. }) = &mut self.life {
+            match run {
+                ProtectedRun::Keyed(_, step @ Keyed::KeyOut) => *step = Keyed::Opening,
+                ProtectedRun::Stopping(key) => *key = key.ended(),
+                ProtectedRun::Idle | ProtectedRun::Keyed(..) | ProtectedRun::Ended => {}
+            }
+        }
     }
 
     /// `client`'s last frame said `power` by its Power Management bit.
     pub fn power(&mut self, client: Index<CLIENTS>, power: PowerState) {
         client.slot(&mut self.places).power(power);
+    }
+
+    /// What a received frame may change, while the network serves.
+    const fn door(&mut self) -> Option<Door<'_, CLIENTS>> {
+        let Life::Given(network, security) = &self.life else {
+            return None;
+        };
+        let Some(admission) = security.admission() else {
+            return None;
+        };
+        Some(Door {
+            config: &self.config,
+            network,
+            admission,
+            places: &mut self.places,
+            reply: &mut self.reply,
+            probe: &mut self.probe,
+        })
     }
 
     /// A data frame came from `address`, which has no link: a client that
@@ -740,21 +1265,22 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
     /// `libnet80211.a[ieee80211_hostap.o]::hostap_input` +0x1f0..0x20a and
     /// +0x5e6..0x5fa.
     pub fn stranger(&mut self, address: IndividualAddress) -> ApReceived {
-        if !matches!(self.run, Run::Serving(_)) {
+        let Some(mut door) = self.door() else {
             return ApReceived::Dropped(ApDrop::NotServing);
-        }
-        let reason = match self.client_of(address.get()) {
+        };
+        let reason = match client_of(door.places, address.get()) {
             None => ReasonCode::INVALID_CLASS2_FRAME,
-            Some(client) => match client.entry(&self.places).client {
+            Some(client) => match client.entry(door.places).client {
                 Client::Authenticated(_) => ReasonCode::INVALID_CLASS3_FRAME,
                 Client::Free
                 | Client::Associating(_)
                 | Client::Handshaking(_)
                 | Client::Authorized(_)
-                | Client::Leaving(_) => return ApReceived::Dropped(ApDrop::State),
+                | Client::Leaving(_)
+                | Client::Left(..) => return ApReceived::Dropped(ApDrop::State),
             },
         };
-        self.say(address, Say::Deauthentication(reason))
+        door.say(address, Say::Deauthentication(reason))
     }
 
     /// Take one received frame: a management frame to the access point, or
@@ -767,14 +1293,14 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
         integrity: Integrity,
         lent: ApLent<'_, E, R>,
     ) -> ApReceived {
-        if !matches!(self.run, Run::Serving(_)) {
+        let Some(mut door) = self.door() else {
             return ApReceived::Dropped(ApDrop::NotServing);
-        }
+        };
         let Some(header) = DecodedHeader::decode(frame) else {
             return ApReceived::Dropped(ApDrop::NotServed);
         };
         if header.control().is_data() {
-            return self.receive_eapol(now, &header, integrity, lent.aes);
+            return door.receive_eapol(now, &header, integrity, lent.aes);
         }
         if header.control().protected() {
             // No client of this access point has a key for management
@@ -782,16 +1308,15 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
             return ApReceived::Dropped(ApDrop::Unverified);
         }
         let Some(request) = parse_ap_management_request(
-            &self.config.advertisement,
+            &door.config.advertisement,
             frame,
-            self.config.address.get(),
+            door.config.address.get(),
         ) else {
             return ApReceived::Dropped(ApDrop::NotServed);
         };
         let heard = header.sequence_control();
-        if let Some(peer) = self
-            .client_of(header.transmitter())
-            .and_then(|client| client.slot(&mut self.places).client.peer_mut())
+        if let Some(peer) = client_of(door.places, header.transmitter())
+            .and_then(|client| client.slot(door.places).client.peer_mut())
         {
             if header.control().retry() && peer.heard == heard {
                 return ApReceived::Dropped(ApDrop::Duplicate);
@@ -799,43 +1324,39 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
             peer.heard = heard;
         }
         match request {
-            ApManagementRequest::Probe { peer, ssid } => self.receive_probe(peer, ssid),
+            ApManagementRequest::Probe { peer, ssid } => door.receive_probe(peer, ssid),
             ApManagementRequest::OpenAuthentication { peer } => {
-                self.receive_open_authentication(now, peer, heard)
+                door.receive_open_authentication(now, peer, heard)
             }
             ApManagementRequest::Association {
                 peer,
                 kind,
                 security,
-                maximum_legacy_rate_500kbps,
+                legacy_rate,
                 ht_capabilities,
                 qos,
                 preamble,
-            } => self.receive_association(
-                now,
-                peer,
-                kind,
-                security,
-                AssociationOffer {
-                    rate_500kbps: maximum_legacy_rate_500kbps,
-                    ht: ht_capabilities,
-                    qos,
+            } => {
+                let facts = legacy_rate.map(|legacy_rate| ClientFacts {
+                    legacy_rate,
                     preamble,
-                },
-                lent.random,
-            ),
-            ApManagementRequest::Deauthentication { peer, .. } => self.departed(peer),
+                    format: match ht_capabilities {
+                        None => ClientFormat::NonHt,
+                        Some(ht) => ClientFormat::Ht(ht),
+                    },
+                    qos,
+                });
+                door.receive_association(now, peer, kind, &security, facts, lent.random)
+            }
+            ApManagementRequest::Deauthentication { peer, .. } => door.departed(peer),
             ApManagementRequest::Disassociation { peer, .. } => {
-                match self
-                    .client_of(peer)
-                    .map(|client| client.entry(&self.places))
-                {
+                match client_of(door.places, peer.get()).map(|client| client.entry(door.places)) {
                     // It was not associated.
                     Some(Place {
                         client: Client::Authenticated(_),
                         ..
                     }) => ApReceived::Dropped(ApDrop::State),
-                    _ => self.departed(peer),
+                    _ => door.departed(peer),
                 }
             }
             // No SAE and no management protection is served; Block Ack is
@@ -846,33 +1367,368 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
         }
     }
 
-    fn receive_probe(&mut self, peer: Eui48, ssid: &[u8]) -> ApReceived {
-        if !probe::matches_ssid(self.beacon.advertisement(), ssid) {
-            return ApReceived::Dropped(ApDrop::NotServed);
-        }
-        let Some(address) = IndividualAddress::new(peer) else {
-            return ApReceived::Dropped(ApDrop::NotServed);
+    /// The protection the present members require of every transmitter;
+    /// without a network, none.
+    pub fn bss_protection(&self) -> ApBssProtection {
+        let Life::Given(network, _) = &self.life else {
+            return ApBssProtection::default();
         };
-        // One response is out at a time, whoever asks: what bounds a flood.
-        if self.probe != Reply::None {
+        let mut members = Members::NOBODY;
+        for place in &self.places {
+            members.count(place);
+        }
+        members.protection(network.channel.get().width())
+    }
+
+    /// When the machine next needs [`Self::poll_action`] without an input.
+    /// What it owes now is not a deadline: poll it first.
+    pub fn poll_deadline(&self) -> Option<Instant> {
+        let beacon = match (self.phase(), self.tsf, self.beacon_air, self.channel_move) {
+            (
+                Phase::Serving,
+                Tsf::Running { link, next },
+                BeaconAir::Quiet,
+                ChannelMove::Staying | ChannelMove::Counting(..),
+            ) => Some(link.owner(next)),
+            _ => None,
+        };
+        self.places
+            .iter()
+            .filter_map(Place::deadline)
+            .chain(beacon)
+            .min()
+    }
+
+    /// The next step at `now`, or `None` until an input or
+    /// [`Self::poll_deadline`].
+    ///
+    /// The machine never owes for ever: each step it hands out moves what
+    /// owed it to a state that waits.
+    #[must_use = "carry out the step before waiting"]
+    pub fn poll_action(&mut self, now: Instant) -> Option<ApStep<'_, CLIENTS>> {
+        let Self {
+            config,
+            life,
+            tsf,
+            channel_move,
+            beacon_air,
+            group_window,
+            group,
+            places,
+            reply,
+            probe,
+            sequence,
+            frame,
+        } = self;
+        let config = &*config;
+        let Life::Given(network, security) = life else {
+            return None;
+        };
+        let network = &*network;
+        let offered = security.policy();
+        let policy = config.policy.values();
+        // One walk: time and the finished steps first, so that what is
+        // handed out says what holds now.
+        let mut members = Members::NOBODY;
+        for place in places.iter_mut() {
+            place.settle(now, policy);
+            members.count(place);
+        }
+        let mut desk = Desk {
+            config,
+            sequence,
+            frame,
+        };
+        let quiet = *beacon_air == BeaconAir::Quiet
+            && matches!((&*reply, &*probe), (Reply::None, Reply::None));
+        let timestamp = match *tsf {
+            Tsf::Running { link, .. } => link.tsf(now),
+            Tsf::Stopped => TsfInstant::EPOCH,
+        };
+        let announcement = channel_move.announcement();
+        let (group_key, stopping) = match security.now() {
+            RunNow::Act(action) => return Some(ApStep::Act(action)),
+            RunNow::Rest => return None,
+            RunNow::Serving(group_key) => {
+                if let Some(due) = BeaconDue::at(now, tsf, channel_move, beacon_air) {
+                    return Some(ApStep::Ask(ApAsk::Waiting(AskWaiting {
+                        desk,
+                        network,
+                        security: offered,
+                        places,
+                        due,
+                        now,
+                    })));
+                }
+                if *group_window == GroupWindow::Owed {
+                    *group_window = GroupWindow::Shut;
+                    return Some(ApStep::Act(ApAction::GroupAfterBeacon));
+                }
+                if *group != members.group {
+                    *group = members.group;
+                    return Some(ApStep::Act(ApAction::Group(members.group)));
+                }
+                (group_key, None)
+            }
+            RunNow::Stopping(stopping) => (None, Some(stopping)),
+        };
+        let facts = ResponseFacts {
+            channel: network.channel,
+            security: offered.link_protection(),
+            protection: members.protection(network.channel.get().width()),
+        };
+        let owed = Index::every()
+            .into_iter()
+            .zip(places.iter_mut())
+            .find_map(|(client, place)| Some((client, place.owes(now)?)));
+        if let Some((client, (address, owes))) = owed {
+            return Some(client_step(ClientStep {
+                desk,
+                client,
+                address,
+                facts,
+                group_key,
+                elements: offered.advertisement(),
+                now,
+                owes,
+            }));
+        }
+        if let Reply::Owed(to, what) = *reply {
+            *reply = Reply::Out;
+            let tag = ApTxTag::Reply;
+            return Some(ApStep::Act(match what {
+                Say::Authentication(status) => desk.authentication(tag, to, status),
+                Say::AssociationRefused(kind, status) => {
+                    let sequence = desk.sequence.take();
+                    let length = facts.write(
+                        &mut desk,
+                        to,
+                        kind,
+                        ApAssociationAnswer::Refused(status),
+                        sequence,
+                        ClientFormat::NonHt,
+                    );
+                    desk.management(tag, to, length)
+                }
+                Say::Deauthentication(reason) => {
+                    desk.disconnect(tag, to, ApPeerDisconnectKind::Deauthentication, reason)
+                }
+            }));
+        }
+        if let Reply::Owed(to, ()) = *probe {
+            *probe = Reply::Out;
+            let number = desk.sequence.take();
+            let length = network
+                .bss(desk.config, offered, announcement)
+                .write_probe_response(desk.frame, to.get(), number, timestamp);
+            return Some(ApStep::Act(desk.hand_out(
+                Heading {
+                    tag: ApTxTag::ProbeResponse,
+                    receiver: to.get(),
+                    class: ApFrameClass::ProbeResponse,
+                    number: ApFrameNumber::Written,
+                },
+                length,
+            )));
+        }
+        stopping
+            .filter(|_| members.places == Places::Vacant && quiet)
+            .and_then(StoppingRun::cleared)
+            .map(ApStep::Act)
+    }
+}
+
+impl<const CLIENTS: usize> Network<CLIENTS> {
+    /// What the beacon and the probe response say of the network. Their
+    /// protection does not follow the members yet.
+    fn bss<'a>(
+        &'a self,
+        config: &'a ApConfig,
+        security: ApSecurityPolicy,
+        switch: Option<ChannelSwitch>,
+    ) -> ApBss<'a> {
+        ApBss {
+            advertisement: &config.advertisement,
+            access_point: config.address.get(),
+            ssid: &self.ssid,
+            channel: self.channel,
+            interval: self.beacon_interval,
+            security: security.advertisement(),
+            protection: ApBssProtection::default(),
+            switch,
+        }
+    }
+}
+
+/// What a client owes, and what its action is made with.
+struct ClientStep<'a, const CLIENTS: usize> {
+    desk: Desk<'a>,
+    client: Index<CLIENTS>,
+    address: IndividualAddress,
+    facts: ResponseFacts,
+    group_key: Option<&'a RsnGtk>,
+    elements: BssSecurityElements,
+    now: Instant,
+    owes: Owes<'a>,
+}
+
+/// The step a client owes, handed out.
+fn client_step<const CLIENTS: usize>(step: ClientStep<'_, CLIENTS>) -> ApStep<'_, CLIENTS> {
+    let ClientStep {
+        mut desk,
+        client,
+        address,
+        facts,
+        group_key,
+        elements,
+        now,
+        owes,
+    } = step;
+    let policy = desk.config.policy.values();
+    let tag = ApTxTag::Client(client);
+    ApStep::Act(match owes {
+        Owes::AuthenticationResponse(response) => {
+            response.went();
+            desk.authentication(tag, address, StatusCode::SUCCESS)
+        }
+        Owes::Link(make) => {
+            let link = ApLink::Make {
+                address,
+                protection: make.protection,
+                facts: make.facts,
+            };
+            make.went();
+            ApAction::Link { client, link }
+        }
+        Owes::AssociationResponse(response) => {
+            let length = facts.write(
+                &mut desk,
+                address,
+                response.kind,
+                ApAssociationAnswer::Accepted(AssociationId::of_place(client.to_u8())),
+                SequenceNumber::ZERO,
+                response.format,
+            );
+            response.went();
+            desk.hand_out(
+                Heading {
+                    tag,
+                    receiver: address.get(),
+                    class: ApFrameClass::Management,
+                    number: ApFrameNumber::Link,
+                },
+                length,
+            )
+        }
+        Owes::InstallKey(install) => ApAction::InstallPairwiseKey {
+            client,
+            address,
+            key: install.went(),
+        },
+        Owes::Message1(message, sending) => {
+            sending.went();
+            desk.eapol(client, address, &message.build())
+        }
+        Owes::Message3(message, sending) => {
+            return ApStep::Ask(ApAsk::GroupNumber(AskGroupNumber {
+                desk,
+                client,
+                address,
+                message,
+                sending,
+                group_key,
+                elements,
+                policy,
+                now,
+            }));
+        }
+        Owes::Carry(told, carriage) => {
+            *told = carriage;
+            ApAction::Link {
+                client,
+                link: ApLink::Carry(carriage),
+            }
+        }
+        Owes::Joined(joined) => {
+            joined.went();
+            ApAction::Notify(ApNotice::Joined { client, address })
+        }
+        Owes::LastHeard(asked) => {
+            return ApStep::Ask(ApAsk::LastHeard(AskLastHeard {
+                client,
+                asked,
+                policy,
+                now,
+            }));
+        }
+        Owes::EndLink(end) => {
+            end.went();
+            ApAction::Link {
+                client,
+                link: ApLink::End,
+            }
+        }
+        Owes::Farewell(farewell) => {
+            let (kind, reason) = (farewell.kind, farewell.reason);
+            farewell.went();
+            desk.disconnect(tag, address, kind, reason)
+        }
+        Owes::RemoveKey(remove) => {
+            remove.went();
+            ApAction::RemovePairwiseKey { client }
+        }
+        Owes::Left(left) => ApAction::Notify(ApNotice::Left {
+            client,
+            address,
+            cause: left.went(),
+        }),
+    })
+}
+
+/// The place of the client `address`.
+fn client_of<const CLIENTS: usize>(
+    places: &[Place; CLIENTS],
+    address: Eui48,
+) -> Option<Index<CLIENTS>> {
+    Index::every().into_iter().find(|client| {
+        client
+            .entry(places)
+            .client
+            .peer()
+            .is_some_and(|peer| peer.address.get() == address)
+    })
+}
+
+impl<const CLIENTS: usize> Door<'_, CLIENTS> {
+    fn say(&mut self, to: IndividualAddress, what: Say) -> ApReceived {
+        if *self.reply != Reply::None {
             return ApReceived::Dropped(ApDrop::ReplyBusy);
         }
-        self.probe = Reply::Owed(address, ());
+        *self.reply = Reply::Owed(to, what);
+        ApReceived::Taken
+    }
+
+    fn receive_probe(&mut self, address: IndividualAddress, ssid: &[u8]) -> ApReceived {
+        if !probe::matches_ssid(&self.network.ssid, ssid) {
+            return ApReceived::Dropped(ApDrop::NotServed);
+        }
+        // One response is out at a time, whoever asks: what bounds a flood.
+        if *self.probe != Reply::None {
+            return ApReceived::Dropped(ApDrop::ReplyBusy);
+        }
+        *self.probe = Reply::Owed(address, ());
         ApReceived::Taken
     }
 
     fn receive_open_authentication(
         &mut self,
         now: Instant,
-        peer: Eui48,
+        address: IndividualAddress,
         heard: SequenceControl,
     ) -> ApReceived {
-        let Some(address) = IndividualAddress::new(peer) else {
-            return ApReceived::Dropped(ApDrop::NotServed);
-        };
         let until = now.saturating_add(self.config.policy.values().association);
-        if let Some(client) = self.client_of(peer) {
-            return match &mut client.slot(&mut self.places).client {
+        if let Some(client) = client_of(self.places, address.get()) {
+            return match &mut client.slot(self.places).client {
                 Client::Authenticated(client) => {
                     client.response = Answer::Owed;
                     client.until = until;
@@ -888,7 +1744,9 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
                 Client::Associating(_) | Client::Handshaking(_) | Client::Authorized(_) => {
                     self.say(address, Say::Authentication(StatusCode::SUCCESS))
                 }
-                Client::Leaving(_) | Client::Free => ApReceived::Dropped(ApDrop::State),
+                Client::Leaving(_) | Client::Left(..) | Client::Free => {
+                    ApReceived::Dropped(ApDrop::State)
+                }
             };
         }
         let Some(client) = self.place_for_newcomer() else {
@@ -897,7 +1755,7 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
                 Say::Authentication(StatusCode::DENIED_NO_MORE_STAS),
             );
         };
-        client.slot(&mut self.places).client = Client::Authenticated(Authenticated {
+        client.slot(self.places).client = Client::Authenticated(Authenticated {
             peer: Peer { address, heard },
             response: Answer::Owed,
             until,
@@ -918,9 +1776,6 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
     /// keeps an unassociated node for 15 s (`hostap_handle_timer_process`
     /// +0x192..0x1b8).
     fn place_for_newcomer(&self) -> Option<Index<CLIENTS>> {
-        let Network::Given(profile) = &self.network else {
-            return None;
-        };
         let every = Index::<CLIENTS>::every();
         let taken = self
             .places
@@ -929,13 +1784,13 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
             .count();
         let vacant = every
             .into_iter()
-            .find(|place| place.entry(&self.places).vacant());
-        if taken < profile.limit.get() && vacant.is_some() {
+            .find(|place| place.entry(self.places).vacant());
+        if taken < self.network.limit.get() && vacant.is_some() {
             return vacant;
         }
         every
             .into_iter()
-            .filter_map(|index| match index.entry(&self.places) {
+            .filter_map(|index| match index.entry(self.places) {
                 Place {
                     client: Client::Authenticated(client),
                     air: Air::Quiet,
@@ -946,19 +1801,17 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
             .map(|(_, index)| index)
     }
 
+    /// `facts` are the client's, `None` when it shares no legacy rate.
     fn receive_association<R: RandomSource>(
         &mut self,
         now: Instant,
-        peer: Eui48,
+        address: IndividualAddress,
         kind: ApAssociationKind,
-        security: ApAssociationSecurityObservation<'_>,
-        offer: AssociationOffer,
+        security: &ApAssociationSecurityObservation<'_>,
+        facts: Option<ClientFacts>,
         random: &mut R,
     ) -> ApReceived {
-        let Some(address) = IndividualAddress::new(peer) else {
-            return ApReceived::Dropped(ApDrop::NotServed);
-        };
-        let Some(client) = self.client_of(peer) else {
+        let Some(client) = client_of(self.places, address.get()) else {
             // SOURCE: pinned `libnet80211.a[ieee80211_hostap.o]::
             // hostap_recv_mgmt` +0x184..0x198: reason 9 to an address that
             // did not authenticate.
@@ -967,10 +1820,10 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
                 Say::Deauthentication(ReasonCode::NOT_AUTHENTICATED),
             );
         };
-        if matches!(client.entry(&self.places).client, Client::Leaving(_)) {
+        if client.entry(self.places).client.leaves() {
             return ApReceived::Dropped(ApDrop::State);
         }
-        match self.accept(address, security, offer, random) {
+        match self.accept(address, security, facts, random) {
             // A client that is associated already begins anew: it asks since
             // it lost its association, and proves itself by its handshake.
             // SOURCE: ESP-IDF `4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d`
@@ -980,7 +1833,7 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
             Ok((facts, start)) => {
                 let until = now.saturating_add(self.config.policy.values().association);
                 client
-                    .slot(&mut self.places)
+                    .slot(self.places)
                     .associate(kind, facts, start, until);
                 ApReceived::Taken
             }
@@ -989,60 +1842,50 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
         }
     }
 
-    /// The association `offer` and `security` ask for, or the status that
+    /// The association `facts` and `security` ask for, or the status that
     /// refuses it.
     fn accept<R: RandomSource>(
         &self,
         address: IndividualAddress,
-        security: ApAssociationSecurityObservation<'_>,
-        offer: AssociationOffer,
+        security: &ApAssociationSecurityObservation<'_>,
+        facts: Option<ClientFacts>,
         random: &mut R,
     ) -> Result<(ClientFacts, Start), StatusCode> {
-        // The machine serves only a network it was given.
-        let Network::Given(profile) = &self.network else {
-            return Err(StatusCode::UNSPECIFIED_FAILURE);
-        };
-        let admitted = profile
-            .security
-            .policy()
-            .admit(security)
-            .map_err(|_| StatusCode::INVALID_ELEMENT)?;
-        let facts = offer.facts().ok_or(StatusCode::DENIED_RATES)?;
-        let start = match (admitted, &profile.security) {
-            (AdmittedSecurity::Open, _) => Start::Open,
-            (AdmittedSecurity::Psk(ies), ApSecurity::Wpa2Personal { pmk }) => {
+        let not_offered = |NotOffered| StatusCode::INVALID_ELEMENT;
+        match self.admission {
+            Admission::Open => {
+                admit_open(security).map_err(not_offered)?;
+                Ok((facts.ok_or(StatusCode::DENIED_RATES)?, Start::Open))
+            }
+            Admission::Wpa2(pmk) => {
+                let ies = admit_psk(security).map_err(not_offered)?;
+                let facts = facts.ok_or(StatusCode::DENIED_RATES)?;
                 // SOURCE: status 17 for what the access point lacks itself:
                 // ESP-IDF `esp_hostap.c`, `hostap_new_assoc_sta`
                 // (`WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA`).
                 let nonce = draw(random).map_err(|_| StatusCode::DENIED_NO_MORE_STAS)?;
-                Start::Rsn(
-                    RsnApHandshake::new(
-                        Akm::Psk,
-                        self.config.address.get(),
-                        address.get(),
-                        Nonce::new(nonce),
-                        pmk.bind_association_security_ies(ies.as_bytes()),
-                    )
-                    // A nonce of zeros is no draw.
-                    .map_err(|_| StatusCode::DENIED_NO_MORE_STAS)?,
+                let handshake = RsnApHandshake::new(
+                    Akm::Psk,
+                    self.config.address.get(),
+                    address.get(),
+                    Nonce::new(nonce),
+                    pmk.bind_association_security_ies(ies.as_bytes()),
                 )
+                // A nonce of zeros is no draw.
+                .map_err(|_| StatusCode::DENIED_NO_MORE_STAS)?;
+                Ok((facts, Start::Rsn(handshake)))
             }
-            // An Open network admits no RSN request.
-            (AdmittedSecurity::Psk(_), ApSecurity::Open) => {
-                return Err(StatusCode::INVALID_ELEMENT);
-            }
-        };
-        Ok((facts, start))
+        }
     }
 
-    /// `peer` says it leaves.
-    fn departed(&mut self, peer: Eui48) -> ApReceived {
-        match self.client_of(peer) {
-            Some(client) if !matches!(client.entry(&self.places).client, Client::Leaving(_)) => {
-                client.slot(&mut self.places).leave(ApLeaveCause::Departed);
+    /// `address` says it leaves.
+    fn departed(&mut self, address: IndividualAddress) -> ApReceived {
+        match client_of(self.places, address.get()) {
+            Some(client) if !client.entry(self.places).client.leaves() => {
+                client.slot(self.places).leave(ApLeaveCause::Departed);
                 ApReceived::Taken
             }
-            _ => ApReceived::Dropped(ApDrop::State),
+            Some(_) | None => ApReceived::Dropped(ApDrop::State),
         }
     }
 
@@ -1066,723 +1909,29 @@ impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
         if control.protected() && integrity != Integrity::DecryptedAndVerified {
             return ApReceived::Dropped(ApDrop::Unverified);
         }
-        let Some(client) = self.client_of(header.transmitter()) else {
+        let Some(client) = client_of(self.places, header.transmitter()) else {
             return ApReceived::Dropped(ApDrop::State);
         };
         let Some(body) = eapol(header) else {
             return ApReceived::Dropped(ApDrop::NotServed);
         };
-        let (Network::Given(profile), place) = (&self.network, client.slot(&mut self.places))
-        else {
-            return ApReceived::Dropped(ApDrop::NotServing);
-        };
-        let Client::Handshaking(Handshaking {
-            handshake, step, ..
-        }) = &mut place.client
-        else {
-            // An authorized client's EAPOL asks nothing that is served: a
-            // repeated Message 4 changes nothing, and no key is renewed.
+        // An open network runs no handshake.
+        let Admission::Wpa2(pmk) = self.admission else {
             return ApReceived::Dropped(ApDrop::State);
-        };
-        let Some(pmk) = pairwise_master_key(handshake, profile) else {
-            return ApReceived::Dropped(ApDrop::Handshake);
         };
         let Ok(frame) = OwnedEapolFrame::<
             { oer_protocols_ieee80211_core_security_rsn::DEFAULT_EAPOL_FRAME_CAPACITY },
         >::try_copy(RsnInterface::AccessPoint, header.transmitter(), body) else {
             return ApReceived::Dropped(ApDrop::Handshake);
         };
-        match handshake.on_eapol(pmk, &frame, aes) {
-            Ok(RsnApEapol::Keyed) => *step = Exchanging::WriteKey,
-            Ok(RsnApEapol::Authorized) => place.authorize(now, self.config.policy.values()),
-            Ok(RsnApEapol::SecurityIesMismatch) => place.leave(ApLeaveCause::SecurityMismatch),
-            Ok(RsnApEapol::None) | Err(RsnApError::Rejected(_) | RsnApError::Engine(_)) => {
-                return ApReceived::Dropped(ApDrop::Handshake);
-            }
-        }
-        ApReceived::Taken
-    }
-
-    /// The place of the client `address`.
-    fn client_of(&self, address: Eui48) -> Option<Index<CLIENTS>> {
-        Index::every().into_iter().find(|client| {
-            client
-                .entry(&self.places)
-                .client
-                .peer()
-                .is_some_and(|peer| peer.address.get() == address)
-        })
-    }
-
-    fn say(&mut self, to: IndividualAddress, what: Say) -> ApReceived {
-        if self.reply != Reply::None {
-            return ApReceived::Dropped(ApDrop::ReplyBusy);
-        }
-        self.reply = Reply::Owed(to, what);
-        ApReceived::Taken
-    }
-
-    /// The protection the present members require of every transmitter.
-    ///
-    /// A member without ERP-OFDM rates is non-ERP and requires ERP
-    /// protection; Barker_Preamble_Mode follows a non-ERP member that cannot
-    /// receive short preambles. A member without HT places the HT BSS in
-    /// non-HT mixed mode; otherwise a 20 MHz member of a 40 MHz BSS selects
-    /// 20 MHz protection. Overlapping legacy BSSs are not observed.
-    pub fn bss_protection(&self) -> ApBssProtection {
-        let mut non_erp_present = false;
-        let mut barker_preamble = false;
-        let mut non_ht_present = false;
-        let mut twenty_mhz_only = false;
-        let mut non_greenfield_present = false;
-        for facts in self.places.iter().filter_map(|place| place.client.member()) {
-            let non_erp = !facts.legacy_rate.is_ofdm();
-            non_erp_present |= non_erp;
-            barker_preamble |= non_erp && facts.preamble == DsssPreamble::Long;
-            match facts.format {
-                ClientFormat::NonHt => non_ht_present = true,
-                ClientFormat::Ht(ht) => {
-                    twenty_mhz_only |= !ht.supports_40_mhz();
-                    non_greenfield_present |= !ht.supports_greenfield();
-                }
-            }
-        }
-        let wide = matches!(&self.network, Network::Given(profile)
-            if profile.channel.width() != ChannelWidth::Mhz20);
-        ApBssProtection {
-            non_erp_present,
-            erp: ErpProtection::new(
-                ErpInformation::from_bytes([0])
-                    .with_use_protection(non_erp_present)
-                    .with_barker(barker_preamble),
-            ),
-            ht: HtOperationProtection {
-                mode: if non_ht_present {
-                    HtProtectionMode::NonHtMixed
-                } else if wide && twenty_mhz_only {
-                    HtProtectionMode::TwentyMhz
-                } else {
-                    HtProtectionMode::None
-                },
-                non_greenfield_present,
-            },
-        }
-    }
-
-    /// When the beacon is due on the owner's clock, while it is.
-    fn beacon_due(&self) -> Option<Instant> {
-        match (&self.run, self.tsf, self.beacon_air) {
-            (Run::Serving(_), Tsf::Running { since, next }, BeaconAir::Quiet) => {
-                Some(since.saturating_add(Duration::from_micros(next.as_micros())))
-            }
-            _ => None,
-        }
-    }
-
-    /// When the machine next needs [`Self::poll_action`] without an input.
-    /// What it owes now is not a deadline: poll it first.
-    pub fn poll_deadline(&self) -> Option<Instant> {
-        self.places
-            .iter()
-            .filter_map(|place| place.deadline())
-            .chain(self.beacon_due())
-            .min()
-    }
-
-    /// The next step at `now`, or `None` until an input or
-    /// [`Self::poll_deadline`].
-    ///
-    /// The machine never owes for ever: each step it hands out moves what
-    /// owed it to a state that waits, and a frame it could not make ends as
-    /// one that did not go.
-    #[must_use = "carry out the step before waiting"]
-    pub fn poll_action(&mut self, now: Instant) -> Option<ApStep<'_, CLIENTS>> {
-        let ready = loop {
-            let owed = self.owes(now)?;
-            if let Some(ready) = self.make(owed, now) {
-                break ready;
-            }
-        };
-        Some(match ready {
-            Ready::Frame(encoded) => ApStep::Act(self.hand_out(encoded)),
-            Ready::Act(action) => ApStep::Act(action),
-            Ready::AskWaiting => ApStep::Ask(ApAsk::Waiting(AskWaiting { machine: self, now })),
-            Ready::AskGroupNumber(client) => ApStep::Ask(ApAsk::GroupNumber(AskGroupNumber {
-                machine: self,
-                client,
-                now,
-            })),
-            Ready::AskLastHeard(client) => ApStep::Ask(ApAsk::LastHeard(AskLastHeard {
-                machine: self,
-                client,
-                now,
-            })),
-        })
-    }
-
-    /// What is owed first at `now`.
-    fn owes(&mut self, now: Instant) -> Option<Owed<CLIENTS>> {
-        match &self.run {
-            Run::Idle | Run::Keying(_, Asked::Out) => return None,
-            Run::Keying(_, Asked::Owed) => return Some(Owed::InstallGroupKey),
-            Run::Opening(_) => return Some(Owed::Started),
-            Run::Ended => return Some(Owed::Stopped),
-            Run::Serving(_) => {
-                if self.beacon_due().is_some_and(|due| due <= now) {
-                    return Some(Owed::Beacon);
-                }
-                if self.group_window == GroupWindow::Owed {
-                    return Some(Owed::GroupAfterBeacon);
-                }
-                let group = if self.places.iter().any(|place| {
-                    matches!(&place.client, Client::Authorized(client)
-                        if client.power == PowerState::Asleep)
-                }) {
-                    Carriage::Held
-                } else {
-                    Carriage::Carrying
-                };
-                if self.group != group {
-                    return Some(Owed::Group(group));
-                }
-            }
-            Run::Stopping(_) => {}
-        }
-        let policy = self.config.policy.values();
-        for client in Index::every() {
-            if let Some(owed) = client.slot(&mut self.places).owes(now, policy) {
-                return Some(Owed::Client(client, owed));
-            }
-        }
-        if let Reply::Owed(to, what) = self.reply {
-            return Some(Owed::Reply(to, what));
-        }
-        if let Reply::Owed(to, ()) = self.probe {
-            return Some(Owed::ProbeResponse(to));
-        }
-        if let Run::Stopping(key) = &self.run
-            && self.beacon_air == BeaconAir::Quiet
-            && self.reply == Reply::None
-            && self.probe == Reply::None
-            && self.places.iter().all(Place::vacant)
+        match client
+            .slot(self.places)
+            .on_eapol(pmk, &frame, aes, now, self.config.policy.values())
         {
-            return match key {
-                PortKey::None => {
-                    self.run = Run::Ended;
-                    Some(Owed::Stopped)
-                }
-                PortKey::Installed => Some(Owed::RemoveGroupKey),
-                PortKey::Writing | PortKey::Removing => None,
-            };
+            Ok(()) => ApReceived::Taken,
+            Err(EapolRefused::State) => ApReceived::Dropped(ApDrop::State),
+            Err(EapolRefused::Handshake) => ApReceived::Dropped(ApDrop::Handshake),
         }
-        None
-    }
-
-    /// Make `owed` ready and record that it was handed out; `None` when its
-    /// frame could not be made, which ends as a frame that did not go.
-    fn make(&mut self, owed: Owed<CLIENTS>, now: Instant) -> Option<Ready<CLIENTS>> {
-        let act = |action| Some(Ready::Act(action));
-        match owed {
-            Owed::InstallGroupKey => {
-                let Run::Keying(key, asked) = &mut self.run else {
-                    return None;
-                };
-                *asked = Asked::Out;
-                act(ApAction::InstallGroupKey {
-                    key_id: key.key_id(),
-                    key: key.install_key(),
-                })
-            }
-            Owed::RemoveGroupKey => {
-                self.run = Run::Stopping(PortKey::Removing);
-                act(ApAction::RemoveGroupKey)
-            }
-            Owed::Started => {
-                self.run = match core::mem::replace(&mut self.run, Run::Idle) {
-                    Run::Opening(key) => Run::Serving(key),
-                    run @ (Run::Idle
-                    | Run::Keying(..)
-                    | Run::Serving(_)
-                    | Run::Stopping(_)
-                    | Run::Ended) => run,
-                };
-                act(ApAction::Notify(ApNotice::Started))
-            }
-            Owed::Stopped => {
-                self.run = Run::Idle;
-                act(ApAction::Notify(ApNotice::Stopped))
-            }
-            Owed::Beacon => Some(Ready::AskWaiting),
-            Owed::Group(group) => {
-                self.group = group;
-                act(ApAction::Group(group))
-            }
-            Owed::GroupAfterBeacon => {
-                self.group_window = GroupWindow::Shut;
-                act(ApAction::GroupAfterBeacon)
-            }
-            Owed::Reply(to, what) => {
-                self.reply = Reply::Out;
-                let made = self.encode_reply(to, what);
-                self.framed(
-                    Heading {
-                        tag: ApTxTag::Reply,
-                        receiver: to.get(),
-                        class: ApFrameClass::Management,
-                        number: ApFrameNumber::Written,
-                    },
-                    made,
-                    now,
-                )
-                .map(Ready::Frame)
-            }
-            Owed::ProbeResponse(to) => {
-                self.probe = Reply::Out;
-                let made = self.encode_probe_response(to, now);
-                self.framed(
-                    Heading {
-                        tag: ApTxTag::ProbeResponse,
-                        receiver: to.get(),
-                        class: ApFrameClass::ProbeResponse,
-                        number: ApFrameNumber::Written,
-                    },
-                    made,
-                    now,
-                )
-                .map(Ready::Frame)
-            }
-            Owed::Client(client, owed) => self.make_client(client, owed, now),
-        }
-    }
-
-    /// [`Self::make`] of what a client owes.
-    fn make_client(
-        &mut self,
-        client: Index<CLIENTS>,
-        owed: ClientOwes,
-        now: Instant,
-    ) -> Option<Ready<CLIENTS>> {
-        let address = client.entry(&self.places).client.peer()?.address;
-        let link = |link| Some(Ready::Act(ApAction::Link { client, link }));
-        let ready = match owed {
-            // The state moves when they are answered.
-            ClientOwes::LastHeard => return Some(Ready::AskLastHeard(client)),
-            ClientOwes::Message3 => return Some(Ready::AskGroupNumber(client)),
-            ClientOwes::AuthenticationResponse => {
-                let made = self.encode_authentication(address, StatusCode::SUCCESS);
-                return self
-                    .client_frame(
-                        client,
-                        owed,
-                        client_heading(
-                            client,
-                            address,
-                            ApFrameClass::Management,
-                            ApFrameNumber::Written,
-                        ),
-                        made,
-                        now,
-                    )
-                    .map(Ready::Frame);
-            }
-            ClientOwes::AssociationResponse => {
-                let made = self.encode_association_response(client, address);
-                return self
-                    .client_frame(
-                        client,
-                        owed,
-                        client_heading(
-                            client,
-                            address,
-                            ApFrameClass::Management,
-                            ApFrameNumber::Link,
-                        ),
-                        made,
-                        now,
-                    )
-                    .map(Ready::Frame);
-            }
-            ClientOwes::Message1 => {
-                let made = match &mut client.slot(&mut self.places).client {
-                    Client::Handshaking(Handshaking { handshake, .. }) => {
-                        match handshake.message() {
-                            RsnApMessage::Message1(message) => message.build::<EAPOL_CAPACITY>(),
-                            RsnApMessage::Message3(_) => None,
-                        }
-                    }
-                    Client::Free
-                    | Client::Authenticated(_)
-                    | Client::Associating(_)
-                    | Client::Authorized(_)
-                    | Client::Leaving(_) => None,
-                };
-                let Some(message) = made else {
-                    client
-                        .slot(&mut self.places)
-                        .leave(ApLeaveCause::Unbuildable);
-                    return None;
-                };
-                let made = self.encode_eapol(address, &message);
-                return self
-                    .client_frame(
-                        client,
-                        owed,
-                        client_heading(client, address, ApFrameClass::Eapol, ApFrameNumber::Link),
-                        made,
-                        now,
-                    )
-                    .map(Ready::Frame);
-            }
-            ClientOwes::Disassociation | ClientOwes::Deauthentication => {
-                let Client::Leaving(leaving) = &client.entry(&self.places).client else {
-                    return None;
-                };
-                let (kind, reason) = if owed == ClientOwes::Disassociation {
-                    (
-                        ApPeerDisconnectKind::Disassociation,
-                        leaving.disassociation_reason(),
-                    )
-                } else {
-                    (
-                        ApPeerDisconnectKind::Deauthentication,
-                        leaving.deauthentication_reason(),
-                    )
-                };
-                let made = self.encode_disconnect(address, kind, reason);
-                return self
-                    .client_frame(
-                        client,
-                        owed,
-                        client_heading(
-                            client,
-                            address,
-                            ApFrameClass::Management,
-                            ApFrameNumber::Written,
-                        ),
-                        made,
-                        now,
-                    )
-                    .map(Ready::Frame);
-            }
-            ClientOwes::Link => {
-                let (protection, facts) = match &client.entry(&self.places).client {
-                    Client::Associating(Associating { facts, start, .. }) => (
-                        match start {
-                            Start::Open => LinkProtection::Open,
-                            Start::Rsn(_) => LinkProtection::Ccmp,
-                        },
-                        *facts,
-                    ),
-                    Client::Free
-                    | Client::Authenticated(_)
-                    | Client::Handshaking(_)
-                    | Client::Authorized(_)
-                    | Client::Leaving(_) => return None,
-                };
-                link(ApLink::Make {
-                    address,
-                    protection,
-                    facts,
-                })
-            }
-            ClientOwes::Carry(carriage) => link(ApLink::Carry(carriage)),
-            ClientOwes::EndLink => link(ApLink::End),
-            ClientOwes::InstallKey => {
-                let Client::Handshaking(Handshaking { handshake, .. }) =
-                    &client.entry(&self.places).client
-                else {
-                    return None;
-                };
-                Some(Ready::Act(ApAction::InstallPairwiseKey {
-                    client,
-                    address,
-                    key: handshake.ptk()?.install_key(),
-                }))
-            }
-            ClientOwes::RemoveKey => Some(Ready::Act(ApAction::RemovePairwiseKey { client })),
-            ClientOwes::Joined => Some(Ready::Act(ApAction::Notify(ApNotice::Joined {
-                client,
-                address,
-            }))),
-            ClientOwes::Left => {
-                let Client::Leaving(Leaving { cause, .. }) = &client.entry(&self.places).client
-                else {
-                    return None;
-                };
-                Some(Ready::Act(ApAction::Notify(ApNotice::Left {
-                    client,
-                    address,
-                    cause: *cause,
-                })))
-            }
-        };
-        client.slot(&mut self.places).went(owed);
-        ready
-    }
-
-    /// A client's frame, `made` octets of it in the buffer: it is on its way
-    /// from here.
-    fn client_frame(
-        &mut self,
-        client: Index<CLIENTS>,
-        owed: ClientOwes,
-        heading: Heading<CLIENTS>,
-        made: Option<usize>,
-        now: Instant,
-    ) -> Option<Encoded<CLIENTS>> {
-        client.slot(&mut self.places).went(owed);
-        self.framed(heading, made, now)
-    }
-
-    /// The frame of `heading`, already on its way by its state, `made` octets
-    /// of it in the buffer. Every frame fits the buffer
-    /// ([`AP_FRAME_CAPACITY`]); one that was not made ends here as not sent.
-    fn framed(
-        &mut self,
-        heading: Heading<CLIENTS>,
-        made: Option<usize>,
-        now: Instant,
-    ) -> Option<Encoded<CLIENTS>> {
-        match made.map(Length::new) {
-            Some(Ok(len)) => Some(Encoded { heading, len }),
-            Some(Err(_)) | None => {
-                self.frame_ended(heading.tag, ApFrameEnd::NotSent, now);
-                None
-            }
-        }
-    }
-
-    fn hand_out(&mut self, encoded: Encoded<CLIENTS>) -> ApAction<'_, CLIENTS> {
-        let Encoded {
-            heading:
-                Heading {
-                    tag,
-                    receiver,
-                    class,
-                    number,
-                },
-            len,
-        } = encoded;
-        ApAction::Transmit(ApTransmit {
-            tag,
-            receiver,
-            class,
-            number,
-            bytes: len.prefix_mut(&mut self.frame.0),
-        })
-    }
-
-    fn encode_probe_response(&mut self, to: IndividualAddress, now: Instant) -> Option<usize> {
-        let tsf = match self.tsf {
-            Tsf::Running { since, .. } => {
-                TsfInstant::from_micros(now.saturating_duration_since(since).as_micros())
-            }
-            Tsf::Stopped => TsfInstant::EPOCH,
-        };
-        let sequence = self.sequence.take();
-        probe::write_response(
-            self.beacon.advertisement(),
-            to.get(),
-            sequence,
-            tsf,
-            &mut self.frame.0,
-        )
-        .ok()
-    }
-
-    fn encode_authentication(
-        &mut self,
-        to: IndividualAddress,
-        status: StatusCode,
-    ) -> Option<usize> {
-        let sequence = self.sequence.take();
-        write_open_authentication_response(
-            &mut self.frame.0,
-            self.config.address.get(),
-            to.get(),
-            status,
-            sequence,
-        )
-        .ok()
-    }
-
-    fn encode_reply(&mut self, to: IndividualAddress, what: Say) -> Option<usize> {
-        match what {
-            Say::Authentication(status) => self.encode_authentication(to, status),
-            Say::AssociationRefused(kind, status) => {
-                let sequence = self.sequence.take();
-                self.encode_association(
-                    to,
-                    kind,
-                    ApAssociationAnswer::Refused(status),
-                    sequence,
-                    None,
-                )
-            }
-            Say::Deauthentication(reason) => {
-                self.encode_disconnect(to, ApPeerDisconnectKind::Deauthentication, reason)
-            }
-        }
-    }
-
-    fn encode_disconnect(
-        &mut self,
-        to: IndividualAddress,
-        kind: ApPeerDisconnectKind,
-        reason: ReasonCode,
-    ) -> Option<usize> {
-        let sequence = self.sequence.take();
-        write_ap_peer_disconnect(
-            &mut self.frame.0,
-            self.config.address.get(),
-            to.get(),
-            kind,
-            reason,
-            sequence,
-        )
-        .ok()
-    }
-
-    /// The response of the accepted association of `client`, numbered by its
-    /// link.
-    fn encode_association_response(
-        &mut self,
-        client: Index<CLIENTS>,
-        address: IndividualAddress,
-    ) -> Option<usize> {
-        let Client::Associating(Associating { kind, facts, .. }) =
-            &client.entry(&self.places).client
-        else {
-            return None;
-        };
-        let (kind, ht) = (
-            *kind,
-            match facts.format {
-                ClientFormat::NonHt => None,
-                ClientFormat::Ht(ht) => Some(ht),
-            },
-        );
-        self.encode_association(
-            address,
-            kind,
-            ApAssociationAnswer::Accepted(association_id(client)),
-            SequenceNumber::ZERO,
-            ht,
-        )
-    }
-
-    fn encode_association(
-        &mut self,
-        to: IndividualAddress,
-        kind: ApAssociationKind,
-        answer: ApAssociationAnswer,
-        sequence: SequenceNumber,
-        ht: Option<HtPeerCapabilities>,
-    ) -> Option<usize> {
-        let protection = self.bss_protection();
-        let Network::Given(profile) = &self.network else {
-            return None;
-        };
-        write_ht_association_response_frame_for_security(
-            &self.config.advertisement,
-            &mut self.frame.0,
-            self.config.address.get(),
-            to.get(),
-            kind,
-            answer,
-            sequence,
-            profile.channel,
-            ht,
-            profile.security.policy().advertisement(),
-            protection,
-        )
-        .ok()
-    }
-
-    /// `message` as an unprotected data frame, numbered by its link.
-    fn encode_eapol(
-        &mut self,
-        to: IndividualAddress,
-        message: &RsnTxFrame<EAPOL_CAPACITY>,
-    ) -> Option<usize> {
-        ApDataFrame {
-            access_point: self.config.address.get(),
-            destination: to.get(),
-            sequence_number: SequenceNumber::ZERO,
-            ether_type: EtherType::EAPOL,
-            payload: message.as_bytes(),
-        }
-        .encode(&mut self.frame.0)
-        .ok()
-    }
-}
-
-/// What an association request says of its sender, as the wire gives it.
-struct AssociationOffer {
-    rate_500kbps: u8,
-    ht: Option<HtPeerCapabilities>,
-    qos: PeerQos,
-    preamble: DsssPreamble,
-}
-
-impl AssociationOffer {
-    /// The facts of the client; `None` when it shares no legacy rate.
-    fn facts(&self) -> Option<ClientFacts> {
-        Some(ClientFacts {
-            legacy_rate: match self.rate_500kbps {
-                108.. => LegacyRate::Ofdm54M,
-                96.. => LegacyRate::Ofdm48M,
-                72.. => LegacyRate::Ofdm36M,
-                48.. => LegacyRate::Ofdm24M,
-                36.. => LegacyRate::Ofdm18M,
-                24.. => LegacyRate::Ofdm12M,
-                22..=23 => LegacyRate::Cck11M(self.preamble),
-                18.. => LegacyRate::Ofdm9M,
-                12.. => LegacyRate::Ofdm6M,
-                11 => LegacyRate::Cck5M5(self.preamble),
-                4.. => LegacyRate::Dsss2M(self.preamble),
-                2.. => LegacyRate::Dsss1M,
-                0..=1 => return None,
-            },
-            preamble: self.preamble,
-            format: match self.ht {
-                None => ClientFormat::NonHt,
-                Some(ht) => ClientFormat::Ht(ht),
-            },
-            qos: self.qos,
-        })
-    }
-}
-
-/// A frame of `client`'s place.
-const fn client_heading<const CLIENTS: usize>(
-    client: Index<CLIENTS>,
-    address: IndividualAddress,
-    class: ApFrameClass,
-    number: ApFrameNumber,
-) -> Heading<CLIENTS> {
-    Heading {
-        tag: ApTxTag::Client(client),
-        receiver: address.get(),
-        class,
-        number,
-    }
-}
-
-/// The association identifier of a client's place.
-const fn association_id<const CLIENTS: usize>(client: Index<CLIENTS>) -> AssociationId {
-    AssociationId::of_place(client.to_u8())
-}
-
-/// The key `handshake` stands on, lent for a step: its suite says whose it
-/// is, and the client holds no copy.
-const fn pairwise_master_key<'p, const CLIENTS: usize>(
-    handshake: &RsnApHandshake,
-    profile: &'p ApProfile<CLIENTS>,
-) -> Option<&'p Pmk> {
-    match (handshake.akm(), &profile.security) {
-        (Akm::Psk, ApSecurity::Wpa2Personal { pmk }) => Some(pmk),
-        (Akm::Psk | Akm::PskSha256 | Akm::Sae, _) => None,
     }
 }
 
@@ -1809,49 +1958,53 @@ fn eapol<'f>(header: &DecodedHeader<'f>) -> Option<&'f [u8]> {
 
 impl<'a, const CLIENTS: usize> AskWaiting<'a, CLIENTS> {
     /// `clients` says for whom an MSDU waits, `group` whether the group's
-    /// does: the beacon that says so. `None` when it cannot be made; poll the
-    /// machine again.
+    /// does: the beacon that says so.
     pub fn answer(
         self,
         clients: impl Fn(Index<CLIENTS>) -> BufferedTraffic,
         group: BufferedTraffic,
-    ) -> Option<ApAction<'a, CLIENTS>> {
-        let Self { machine, now } = self;
-        let Tsf::Running { since, next } = machine.tsf else {
-            return None;
-        };
-        let tsf = Instant::from_micros(now.saturating_duration_since(since).as_micros());
-        // A late beacon moves no later one: the schedule is the TSF's. Past
-        // the end of time no beacon is due.
-        machine.tsf = match next_tbtt(next, machine.beacon.interval(), tsf) {
-            Some(next) => Tsf::Running { since, next },
-            None => Tsf::Stopped,
-        };
-        let until = machine.beacon_due().unwrap_or(now);
-        let sequence = machine.sequence.take();
-        let AccessPoint {
-            beacon,
+    ) -> ApAction<'a, CLIENTS> {
+        let Self {
+            desk,
+            network,
+            security,
             places,
-            frame: FrameBuffer(buffer),
-            ..
-        } = machine;
-        let waiting = Index::every().into_iter().filter(|client| {
-            matches!(&client.entry(places).client, Client::Authorized(authorized)
-                if authorized.power == PowerState::Asleep)
-                && clients(*client) == BufferedTraffic::Buffered
-        });
-        let made = beacon.frame(tsf, sequence, waiting.map(association_id), group)?;
-        let announced = made.group;
-        let len = oer_portable_bounded::copy(buffer, made.bytes);
-        machine.beacon_air = BeaconAir::Out(announced);
-        let heading = Heading {
-            tag: ApTxTag::Beacon,
-            receiver: Eui48::BROADCAST,
-            class: ApFrameClass::Beacon { until },
-            number: ApFrameNumber::Written,
-        };
-        let encoded = machine.framed(heading, Some(len), now)?;
-        Some(machine.hand_out(encoded))
+            due,
+            now,
+        } = self;
+        let mut waiting = ApWaiting::NONE;
+        for client in Index::every() {
+            if let Client::Authorized(authorized) = &client.entry(places).client
+                && authorized.power == PowerState::Asleep
+                && clients(client) == BufferedTraffic::Buffered
+            {
+                waiting.mark(client.to_u8());
+            }
+        }
+        let dtim_count = network
+            .dtim_period
+            .count_at(network.beacon_interval, due.link.tsf(now));
+        let (until, switch) = due.went(now, network.beacon_interval, dtim_count.announced(group));
+        let sequence = desk.sequence.take();
+        let length = network.bss(desk.config, security, switch).write_beacon(
+            desk.frame,
+            &ApBeaconNow {
+                sequence,
+                dtim_period: network.dtim_period,
+                dtim_count,
+                group,
+                waiting: &waiting,
+            },
+        );
+        desk.hand_out(
+            Heading {
+                tag: ApTxTag::Beacon,
+                receiver: Eui48::BROADCAST,
+                class: ApFrameClass::Beacon { until },
+                number: ApFrameNumber::Written,
+            },
+            length,
+        )
     }
 }
 
@@ -1862,76 +2015,62 @@ impl<'a, const CLIENTS: usize> AskGroupNumber<'a, CLIENTS> {
     }
 
     /// `last` is the last packet number the group key handed out: Message 3
-    /// with it as its Key RSC, wrapped and signed on `aes`. `None` when it
-    /// was not built; poll the machine again.
+    /// with it as its Key RSC, wrapped and signed on `aes`.
+    ///
+    /// `None` when it was not built: the engine stopped, or the network has
+    /// no group key to carry. It ends as a frame that did not go: its window
+    /// opens, the next attempt builds it again, and a client whose Message 3
+    /// is never built leaves by its attempts. Poll the machine again.
     pub fn answer<E: Aes128Engine>(
         self,
         last: CcmpPacketNumber,
         aes: &mut E,
     ) -> Option<ApAction<'a, CLIENTS>> {
         let Self {
-            machine,
+            desk,
             client,
+            address,
+            message,
+            sending,
+            group_key,
+            elements,
+            policy,
             now,
         } = self;
-        let address = client.entry(&machine.places).client.peer()?.address;
-        let made = machine.build_message3(client, last, aes);
-        let place = client.slot(&mut machine.places);
-        let message = match made {
-            Ok(message) => message,
-            // It ends as a frame that did not go: its window opens, and the
-            // next attempt builds it again.
-            Err(RsnApUnbuilt::Engine(_)) => {
-                place.went(ClientOwes::Message3);
-                place.frame_ended(ApFrameEnd::NotSent, now, machine.config.policy.values());
-                return None;
+        match group_key.and_then(|key| build_message3(message, elements, key, last, aes)) {
+            Some(frame) => {
+                sending.went();
+                Some(desk.eapol(client, address, &frame))
             }
-            Err(RsnApUnbuilt::ReplayCounterSpent | RsnApUnbuilt::KeyData) => {
-                place.leave(ApLeaveCause::Unbuildable);
-                return None;
+            None => {
+                sending.unsent(now, policy);
+                None
             }
-        };
-        let made = machine.encode_eapol(address, &message);
-        let heading = client_heading(client, address, ApFrameClass::Eapol, ApFrameNumber::Link);
-        let encoded = machine.client_frame(client, ClientOwes::Message3, heading, made, now)?;
-        Some(machine.hand_out(encoded))
+        }
     }
 }
 
-impl<const CLIENTS: usize> AccessPoint<CLIENTS> {
-    fn build_message3<E: Aes128Engine>(
-        &mut self,
-        client: Index<CLIENTS>,
-        last: CcmpPacketNumber,
-        aes: &mut E,
-    ) -> Result<RsnTxFrame<EAPOL_CAPACITY>, RsnApUnbuilt<E::Stop>> {
-        // A keyed client's handshake runs only on a served, protected
-        // network.
-        let (
-            Network::Given(profile),
-            Run::Serving(GroupKey::Installed(gtk)),
-            Client::Handshaking(Handshaking { handshake, .. }),
-        ) = (
-            &self.network,
-            &self.run,
-            &mut client.slot(&mut self.places).client,
-        )
-        else {
-            return Err(RsnApUnbuilt::KeyData);
-        };
-        let RsnApMessage::Message3(message) = handshake.message() else {
-            return Err(RsnApUnbuilt::KeyData);
-        };
-        let elements = profile.security.policy().advertisement().rsne;
-        let key_data = RsnPlainKeyData::<RSN_PLAIN_KEY_DATA_CAPACITY>::build(elements, gtk, None)?;
-        message.build(
+/// `message` with the network's `elements` and its group key, whose last
+/// packet number is `last`.
+fn build_message3<E: Aes128Engine>(
+    message: Message3<'_>,
+    elements: BssSecurityElements,
+    group_key: &RsnGtk,
+    last: CcmpPacketNumber,
+    aes: &mut E,
+) -> Option<RsnTxFrame<EAPOL_CAPACITY>> {
+    let key_data =
+        RsnPlainKeyData::<RSN_PLAIN_KEY_DATA_CAPACITY>::build(elements.rsne(), group_key, None)
+            .ok()?;
+    message
+        .build(
             &Message3Material {
                 key_data: &key_data,
                 group_packet_number: last,
             },
             aes,
         )
-    }
+        .ok()
 }
 
 impl<const CLIENTS: usize> AskLastHeard<'_, CLIENTS> {
@@ -1943,14 +2082,7 @@ impl<const CLIENTS: usize> AskLastHeard<'_, CLIENTS> {
     /// The client's last frame came at `at`: it stays, or it leaves for its
     /// inactivity. Poll the machine again.
     pub fn answer(self, at: Instant) {
-        let Self {
-            machine,
-            client,
-            now,
-        } = self;
-        client
-            .slot(&mut machine.places)
-            .heard(at, now, machine.config.policy.values());
+        self.asked.heard(at, self.now, self.policy);
     }
 }
 

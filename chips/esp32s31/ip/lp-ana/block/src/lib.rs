@@ -43,7 +43,7 @@ pub use oer_chips_esp32s31_pac::lp_ana::bod_mode0_cntl::BodMode0ResetEna as Rese
 pub use oer_chips_esp32s31_pac::lp_ana::bod_mode0_cntl::BodMode0ResetSel as ResetLevel;
 use oer_chips_esp32s31_pac::{instances, lp_ana::LpAnaBrownout};
 use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 #[cfg(test)]
 mod tests;
@@ -68,7 +68,7 @@ pub struct Mode0Settings {
 
 /// The brownout detector's control words.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct BrownoutDetector<P: Placement = Fixed<{ instances::lp_ana_peri::BASE }>> {
+pub struct BrownoutDetector<P: Placement = At<instances::LpAnaPeri>> {
     part: LpAnaBrownout<P>,
 }
 

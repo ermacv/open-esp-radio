@@ -17,7 +17,7 @@
 //! every router silences its own bank at `install`), and each router routes
 //! only its own hart's entries of the one table.
 
-use oer_portable_mmio::{InterruptSource, InterruptSources};
+use oer_portable_mmio::{InterruptSource, InterruptSources, SourceNumber};
 
 use crate::{
     __private::Declared, BindFault, BindFaultKind, Binding, Entry, Quarantined, Table, TaskBinding,
@@ -140,7 +140,7 @@ pub enum Error {
     /// A router of `hart` was installed over the controller of `current`.
     WrongHart { hart: u8, current: u8 },
     /// `source` is routed to `line`, which no entry of this hart binds it to.
-    ForeignRoute { source: u16, line: u8 },
+    ForeignRoute { source: SourceNumber, line: u8 },
     /// `line` is observed as `observed`, not what the table's entries leave
     /// in it.
     WrongLine {
@@ -178,7 +178,7 @@ where
     E::Part: InterruptSource,
 {
     /// The bound source.
-    pub const SOURCE: u16 = <E::Part as InterruptSource>::SOURCE;
+    pub const SOURCE: SourceNumber = <E::Part as InterruptSource>::SOURCE;
 }
 
 /// The proof that every source of `P` is routed nowhere on the router's
@@ -227,7 +227,7 @@ pub struct WithPend<P, D> {
 }
 
 impl<P: InterruptSources, D> InterruptSources for WithPend<P, D> {
-    const SOURCES: &'static [u16] = P::SOURCES;
+    const SOURCES: &'static [SourceNumber] = P::SOURCES;
 }
 
 impl<P: InterruptSources, D> sealed::Holding<P> for WithPend<P, D> {}
@@ -254,14 +254,14 @@ pub struct Router<C: Controller, const H: u8, T: Table> {
 
 /// Whether `sources` holds a source, and each lies inside a matrix of
 /// `count` sources: a part's sources at compile time.
-const fn inside_matrix(sources: &[u16], count: usize) -> bool {
+const fn inside_matrix(sources: &[SourceNumber], count: usize) -> bool {
     if sources.is_empty() {
         return false;
     }
     let mut rest = sources;
     while let [source, tail @ ..] = rest {
         rest = tail;
-        if *source as usize >= count {
+        if source.get() as usize >= count {
             return false;
         }
     }
@@ -326,7 +326,7 @@ const fn task_controls(
     Ok(controls)
 }
 
-const fn table_binds(table: &[Declared], sources: &[u16]) -> bool {
+const fn table_binds(table: &[Declared], sources: &[SourceNumber]) -> bool {
     let mut rest = table;
     while let [entry, tail @ ..] = rest {
         rest = tail;
@@ -339,7 +339,7 @@ const fn table_binds(table: &[Declared], sources: &[u16]) -> bool {
             let mut held = entry.sources;
             while let [bound, others @ ..] = held {
                 held = others;
-                if *bound == *source {
+                if bound.is(*source) {
                     return true;
                 }
             }
@@ -365,11 +365,13 @@ const fn nth<V: Copy>(all: &[V], n: usize) -> Option<V> {
 
 /// Each of the controller's sources whose number `numbers` holds, with its
 /// number, in the order of the numbers.
-fn sources_of<C: Controller>(numbers: &'static [u16]) -> impl Iterator<Item = (C::Source, u16)> {
+fn sources_of<C: Controller>(
+    numbers: &'static [SourceNumber],
+) -> impl Iterator<Item = (C::Source, SourceNumber)> {
     C::SOURCES
         .iter()
         .copied()
-        .zip(0u16..)
+        .zip((0u16..).map(SourceNumber::new))
         .filter(move |(_, number)| numbers.contains(number))
 }
 
@@ -436,7 +438,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
     /// /// A source past the fake controller's eight.
     /// pub struct FarIrq;
     /// impl oer_chips_family_platform_interrupt_table::InterruptSource for FarIrq {
-    ///     const SOURCE: u16 = 84;
+    ///     const SOURCE: oer_chips_family_platform_interrupt_table::SourceNumber = oer_chips_family_platform_interrupt_table::SourceNumber::new(84);
     /// }
     /// # pub fn on_far(_: &mut FarIrq) {}
     /// oer_chips_family_platform_interrupt_table::interrupt_table! {
@@ -724,7 +726,11 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
         // Bit `line` of the lines a routed source holds; a line past 63
         // is no line of a controller (`LINES` is at most 64).
         let mut routed_lines = 0u64;
-        for (typed, source) in C::SOURCES.iter().copied().zip(0u16..) {
+        for (typed, source) in C::SOURCES
+            .iter()
+            .copied()
+            .zip((0u16..).map(SourceNumber::new))
+        {
             let Some(line) = self.controller.routed(typed) else {
                 continue;
             };

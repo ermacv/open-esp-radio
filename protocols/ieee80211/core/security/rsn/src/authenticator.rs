@@ -22,11 +22,13 @@ use crate::{
     state::RsnStateError,
 };
 use crate::{AkmKeys, MicFailure};
+use oer_portable_bounded::{Index, Length};
 use oer_portable_crypto::{
     block::Aes128Engine,
     rfc3394::{self, KeyWrapError},
 };
 use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData;
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::eapol::{Nonce, ReplayCounter};
@@ -49,41 +51,27 @@ pub const RSN_AP_REPLAY_WINDOW: usize = 4;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct AwaitedAnswers {
     counters: [ReplayCounter; RSN_AP_REPLAY_WINDOW],
-    filled: u8,
-    next: u8,
+    filled: Length<RSN_AP_REPLAY_WINDOW>,
+    /// Where the next one goes.
+    next: Index<RSN_AP_REPLAY_WINDOW>,
 }
 
 impl AwaitedAnswers {
     /// The history of a step none of whose messages was built.
-    const NONE: Self = {
-        if RSN_AP_REPLAY_WINDOW == 0 || RSN_AP_REPLAY_WINDOW > u8::MAX as usize {
-            panic!("the awaited window holds between one and 255 transmissions");
-        }
-        Self {
-            counters: [ReplayCounter::ZERO; RSN_AP_REPLAY_WINDOW],
-            filled: 0,
-            next: 0,
-        }
+    const NONE: Self = Self {
+        counters: [ReplayCounter::ZERO; RSN_AP_REPLAY_WINDOW],
+        filled: Length::ZERO,
+        next: Index::constant::<0>(),
     };
 
     fn contains(&self, counter: ReplayCounter) -> bool {
-        self.counters
-            .get(..usize::from(self.filled))
-            .is_some_and(|counters| counters.contains(&counter))
+        self.filled.prefix(&self.counters).contains(&counter)
     }
 
     fn record(&mut self, counter: ReplayCounter) {
-        if let Some(slot) = self.counters.get_mut(usize::from(self.next)) {
-            *slot = counter;
-        }
-        if usize::from(self.filled) < RSN_AP_REPLAY_WINDOW {
-            self.filled = self.filled.saturating_add(1);
-        }
-        self.next = self
-            .next
-            .checked_add(1)
-            .filter(|next| usize::from(*next) < RSN_AP_REPLAY_WINDOW)
-            .unwrap_or(0);
+        *self.next.slot(&mut self.counters) = counter;
+        self.filled = self.filled.increment();
+        self.next = self.next.advance(1);
     }
 }
 
@@ -109,8 +97,6 @@ impl<S> From<oer_protocols_ieee80211_wire::eapol::EapolParseError> for RsnApErro
 pub enum RsnApUnbuilt<S> {
     /// The AES engine stopped: the message may be built again later.
     Engine(S),
-    /// No replay counter is left: the handshake sends nothing more.
-    ReplayCounterSpent,
     /// The key data cannot be wrapped or framed: no later build differs.
     KeyData,
 }
@@ -369,18 +355,17 @@ impl RsnApHandshake {
 
 /// Take the counter after `last`: spent from here on, whether or not the
 /// frame it is taken for is built.
-fn take_counter(last: &mut ReplayCounter) -> Option<ReplayCounter> {
-    let counter = last.next()?;
-    *last = counter;
-    Some(counter)
+const fn take_counter(last: &mut ReplayCounter) -> ReplayCounter {
+    *last = last.next();
+    *last
 }
 
 impl Message1<'_> {
-    /// Build it under the next replay counter; `None` when none is left. A
-    /// Message 2 may answer it or any earlier one of the window.
-    pub fn build<const N: usize>(self) -> Option<RsnTxFrame<N>> {
+    /// Build it under the next replay counter. A Message 2 may answer it or
+    /// any earlier one of the window.
+    pub fn build<const N: usize>(self) -> RsnTxFrame<N> {
         let Self { handshake } = self;
-        let counter = take_counter(&mut handshake.last_counter)?;
+        let counter = take_counter(&mut handshake.last_counter);
         let frame = RsnTxFrame::authenticator_message1(
             handshake.akm,
             handshake.supplicant,
@@ -388,11 +373,17 @@ impl Message1<'_> {
             handshake.authenticator_nonce,
         );
         handshake.awaited.record(counter);
-        Some(frame)
+        frame
     }
 }
 
 impl Message3<'_> {
+    /// The pairwise key, for its installation, which goes before the
+    /// message.
+    pub const fn pairwise_key(&self) -> Ccmp128Key {
+        self.ptk.install_key()
+    }
+
     /// Build it under the next replay counter: `material`'s key data wrapped
     /// under the KEK and the frame's MIC, both on `engine`. A Message 4 may
     /// answer it or any earlier one of the window.
@@ -414,7 +405,7 @@ impl Message3<'_> {
             awaited,
             ptk,
         } = self;
-        let counter = take_counter(last_counter).ok_or(RsnApUnbuilt::ReplayCounterSpent)?;
+        let counter = take_counter(last_counter);
         // The step's own place for the key data, lent to the wrap.
         let mut buffer = RsnKeyData::new();
         let wrapped = buffer

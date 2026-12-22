@@ -120,7 +120,7 @@ fn behaviour() {
     println!("cmd {}", hex(memory[0x18 / 4]));
     println!(
         "source {}",
-        <radio::Irq as oer_portable_mmio::InterruptSource>::SOURCE
+        <radio::Irq as oer_portable_mmio::InterruptSource>::SOURCE.get()
     );
 
     // ETM: two parts split one trigger word by field.
@@ -170,8 +170,8 @@ fn behaviour() {
 
     println!(
         "interrupts {:?} {} {:x}",
-        Interrupt::from_source(2),
-        instances::radio1::RADIO1_INTR.source(),
+        Interrupt::from_source(oer_portable_mmio::SourceNumber::new(2)),
+        instances::radio1::RADIO1_INTR.source().get(),
         instances::radio1::BASE
     );
 }
@@ -304,4 +304,16 @@ fn a_hardware_layout_starts_zeroed() {
     fn zeroable<T: bytemuck::Zeroable>() {}
     zeroable::<layouts::RxDescriptor>();
     zeroable::<layouts::RxDescriptorControlCell>();
+}
+
+#[test]
+fn an_owner_without_a_named_place_is_at_its_own_instance() {
+    use oer_portable_mmio::{At, Instance};
+
+    // Two instances of one type: each owner's place is its instance's type,
+    // checked as the test compiles.
+    let _of_radio_0: fn(radio::Task) -> radio::Task<At<instances::Radio0>> = |owner| owner;
+    let _of_radio_1: fn(radio::Second) -> radio::Second<At<instances::Radio1>> = |owner| owner;
+    assert_eq!(instances::Radio0::BASE, 0x6000_0000);
+    assert_eq!(instances::Radio1::BASE, instances::radio1::BASE);
 }

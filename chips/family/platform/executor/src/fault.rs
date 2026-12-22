@@ -219,7 +219,7 @@ fn route_diagnostic(executor: u8, error: Error) -> (FaultReason, [u32; 4]) {
         ),
         Error::ForeignRoute { source, line } => (
             FaultReason::RouteForeignRoute,
-            [executor, source.into(), line.into(), 0],
+            [executor, source.get().into(), line.into(), 0],
         ),
         Error::WrongLine {
             line,
@@ -285,6 +285,14 @@ mod tests {
             fault.diagnostic(),
             (FaultReason::RouteWrongHart, [3, 254, 253, 0])
         );
+        let fault = Fault::Route {
+            executor: 3,
+            error: Error::ForeignRoute {
+                source: oer_chips_family_platform_interrupt_table::SourceNumber::new(168),
+                line: 20,
+            },
+        };
+        assert_eq!(fault.diagnostic().1, [3, 168, 20, 0]);
         let fault = Fault::ExecutorClaimed {
             executor: 2,
             stamp: 0xfedc_ba98,

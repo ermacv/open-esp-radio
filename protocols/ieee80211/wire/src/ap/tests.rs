@@ -11,21 +11,123 @@ const TEST_HT_CAPABILITIES: crate::ht::HtLocalCapabilities = crate::ht::HtLocalC
 
 use super::*;
 use crate::protection::ApBssProtection;
-use crate::security::test_elements;
 use crate::sequence::seq;
 
-/// One MSDU to `destination` from `source`, with `ether_type`.
-fn msdu<'p>(
-    destination: [u8; 6],
-    source: [u8; 6],
-    ether_type: u16,
-    payload: &'p [u8],
-) -> crate::data::MsduParts<'p> {
-    crate::data::MsduParts {
-        destination: Eui48::new(destination),
-        source: Eui48::new(source),
-        ether_type: EtherType::new(ether_type),
-        payload,
+/// The individual address `octets`.
+fn individual(octets: [u8; 6]) -> IndividualAddress {
+    IndividualAddress::new(Eui48::new(octets)).unwrap()
+}
+
+/// `answer` to an association on the 20 MHz channel 6 of a protected BSS.
+fn response(answer: ApAssociationAnswer) -> ApAssociationResponse<'static> {
+    ApAssociationResponse {
+        advertisement: &TEST_ADVERTISEMENT,
+        access_point: Eui48::new([2, 0, 0, 0, 0, 1]),
+        peer: Eui48::new([2, 0, 0, 0, 0, 2]),
+        kind: ApAssociationKind::Association,
+        answer,
+        sequence: seq(8),
+        channel: Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz20).unwrap(),
+        peer_ht: None,
+        security: LinkProtection::Ccmp,
+        protection: ApBssProtection::default(),
+    }
+}
+
+/// The body of `response`: what follows its header.
+fn body(response: &ApAssociationResponse<'_>) -> std::vec::Vec<u8> {
+    let mut frame = [0; AP_ASSOCIATION_RESPONSE_LEN];
+    let length = response.write(&mut frame);
+    length.prefix(&frame)[MANAGEMENT_HEADER_LEN..].to_vec()
+}
+
+#[test]
+fn association_response_owns_status_aid_and_ht_channel_capability() {
+    let refused = body(&response(ApAssociationAnswer::Refused(
+        StatusCode::DENIED_NO_MORE_STAS,
+    )));
+    assert_eq!(&refused[2..4], &17_u16.to_le_bytes());
+    assert_eq!(&refused[4..6], &[0, 0]);
+    let accepted = response(ApAssociationAnswer::Accepted(
+        AssociationId::new(1).unwrap(),
+    ));
+    let ht20 = body(&accepted);
+    assert_eq!(ht20.len(), AP_ASSOCIATION_RESPONSE_BODY_LEN);
+    assert_eq!(&ht20[4..6], &0xc001_u16.to_le_bytes());
+    assert!(ht20.windows(2).any(|window| window == [45, 26]));
+    assert!(ht20.windows(3).any(|window| window == [61, 22, 6]));
+
+    let mut peer_ht_record = crate::ht::ht_capability_ie(TEST_HT_CAPABILITIES, accepted.channel);
+    peer_ht_record[4] = 0x17;
+    let peer = body(&ApAssociationResponse {
+        peer_ht: ht_peer_capabilities(&peer_ht_record),
+        ..accepted
+    });
+    assert_eq!(
+        peer[AP_LEGACY_ASSOCIATION_RESPONSE_BODY_LEN + 4],
+        0x17,
+        "association response must carry the vendor-negotiated peer spacing"
+    );
+
+    let ht40 = body(&ApAssociationResponse {
+        channel: Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz40Below).unwrap(),
+        ..accepted
+    });
+    assert!(ht40.windows(4).any(|window| window == [45, 26, 0x6e, 0x10]));
+    assert!(ht40.windows(4).any(|window| window == [61, 22, 6, 0x07]));
+    let ht_capability = AP_LEGACY_ASSOCIATION_RESPONSE_BODY_LEN;
+    assert_eq!(
+        ht40[ht_capability + crate::ht::HtDuplicateMcs32::CAPABILITY_IE_BYTE]
+            & crate::ht::HtDuplicateMcs32::CAPABILITY_IE_MASK,
+        0,
+        "the AP response must not advertise unqualified local MCS32 reception"
+    );
+    assert_eq!(
+        ht40[ht_capability + 17],
+        0x01,
+        "the AP response must keep the implemented TX/RX MCS0..MCS7 sets equal"
+    );
+}
+
+#[test]
+fn a_5_ghz_association_response_carries_no_erp_element() {
+    let accepted = response(ApAssociationAnswer::Accepted(
+        AssociationId::new(1).unwrap(),
+    ));
+    let ghz5 = body(&ApAssociationResponse {
+        channel: Channel::ghz5(36, crate::channel::ChannelWidth::Mhz20).unwrap(),
+        ..accepted
+    });
+    assert_eq!(ghz5.len(), AP_ASSOCIATION_RESPONSE_BODY_LEN - 3);
+    // Rates, extended rates, then the WMM element: no ERP between them.
+    assert_eq!(ghz5[22], 221);
+    assert!(ghz5.windows(3).any(|window| window == [61, 22, 36]));
+}
+
+/// The rates of a Supported Rates element that are no legacy rate, or not
+/// the access point's, are not shared.
+#[test]
+fn the_shared_rate_is_the_highest_legacy_rate_both_have() {
+    use DsssPreamble::{Long, Short};
+    for (elements, preamble, expected) in [
+        (&[][..], Long, None),
+        (&[1, 2, 0x7f, 0x03], Long, None),
+        (&[1, 1, 0x82], Short, Some(LegacyRate::Dsss1M)),
+        (&[1, 2, 0x84, 0x82], Short, Some(LegacyRate::Dsss2M(Short))),
+        (&[1, 1, 11], Long, Some(LegacyRate::Cck5M5(Long))),
+        // 6 Mbit/s is above 5.5, 9 above 6, 12 above 11.
+        (&[1, 2, 12, 11], Long, Some(LegacyRate::Ofdm6M)),
+        (&[1, 2, 18, 12], Long, Some(LegacyRate::Ofdm9M)),
+        (&[1, 2, 22, 24], Long, Some(LegacyRate::Ofdm12M)),
+        // The second element's rate is the higher one.
+        (&[1, 1, 0x82, 50, 1, 108], Long, Some(LegacyRate::Ofdm54M)),
+        (&[1, 1, 108, 50, 1, 0x82], Long, Some(LegacyRate::Ofdm54M)),
+    ] {
+        assert_eq!(
+            shared_legacy_rate(&TEST_ADVERTISEMENT, elements, preamble),
+            expected,
+            "{elements:?}"
+        );
     }
 }
 
@@ -34,17 +136,17 @@ fn ap_eapol_data_frame_uses_from_ds_address_mapping() {
     let access_point = [2, 0, 0, 0, 0, 1];
     let peer = [2, 0, 0, 0, 0, 2];
     let mut output = [0; 64];
-    let len = ApDataFrame {
+    let length = ApDataFrame {
         access_point: Eui48::new(access_point),
         destination: Eui48::new(peer),
         sequence_number: seq(9),
         ether_type: EtherType::new(0x888e),
-        payload: &[1, 2, 3],
+        payload: (&[1, 2, 3, 0xee], Length::constant::<3>()),
     }
-    .encode(&mut output)
-    .unwrap();
+    .encode(&mut output);
 
-    assert_eq!(len, 24 + 8 + 3);
+    assert_eq!(length.get(), 24 + 8 + 3);
+    assert_eq!(output[35], 0, "nothing past the payload's length");
     assert_eq!(&output[..2], &0x0208_u16.to_le_bytes());
     assert_eq!(&output[4..10], &peer);
     assert_eq!(&output[10..16], &access_point);
@@ -52,222 +154,6 @@ fn ap_eapol_data_frame_uses_from_ds_address_mapping() {
     assert_eq!(&output[22..24], &0x0090_u16.to_le_bytes());
     assert_eq!(&output[24..32], &[0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e]);
     assert_eq!(&output[32..35], &[1, 2, 3]);
-}
-
-#[test]
-fn protected_ap_frame_owns_from_ds_ccmp_and_plaintext_boundary() {
-    let access_point = [2, 0, 0, 0, 0, 1];
-    let peer = [2, 0, 0, 0, 0, 2];
-    let source = [2, 0, 0, 0, 0, 3];
-    let ccmp = [3, 0, 0, 0x20, 0, 0, 0, 0];
-    let mut output = [0; 96];
-    let len = ApProtectedDataFrame {
-        access_point: Eui48::new(access_point),
-        peer: Eui48::new(peer),
-        sequence_number: seq(7),
-        user_priority: crate::qos::WmmUserPriority::UP0,
-        peer_qos: crate::data::PeerQos::Qos,
-        more_data: crate::data::MoreData::Clear,
-        ccmp_header: ccmp,
-        msdu: msdu(peer, source, 0x0800, &[1, 2, 3, 4]),
-    }
-    .encode(&mut output)
-    .unwrap();
-
-    assert_eq!(len, 26 + 8 + 8 + 4);
-    assert_eq!(&output[..2], &0x4288_u16.to_le_bytes());
-    assert_eq!(&output[4..10], &peer);
-    assert_eq!(&output[10..16], &access_point);
-    assert_eq!(&output[16..22], &source);
-    assert_eq!(&output[22..24], &0x0070_u16.to_le_bytes());
-    assert_eq!(&output[26..34], &ccmp);
-    assert_eq!(&output[34..42], &[0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0]);
-    assert_eq!(&output[42..46], &[1, 2, 3, 4]);
-}
-
-/// The in-place prefix is the frame's own octets in front of its payload,
-/// its CCMP header reserved: a QoS peer's 42, a group or non-QoS frame's 40.
-#[test]
-fn an_in_place_prefix_is_the_protected_frame_up_to_its_payload() {
-    let access_point = [2, 0, 0, 0, 0, 1];
-    let source = [2, 0, 0, 0, 0, 3];
-    for (peer, qos) in [
-        ([2, 0, 0, 0, 0, 2], crate::data::PeerQos::Qos),
-        ([1, 0, 0x5e, 0, 0, 1], crate::data::PeerQos::NonQos),
-    ] {
-        let payload = [1, 2, 3, 4];
-        let mut whole = [0; 96];
-        let len = ApProtectedDataFrame {
-            access_point: Eui48::new(access_point),
-            peer: Eui48::new(peer),
-            sequence_number: seq(7),
-            user_priority: crate::qos::WmmUserPriority::UP0,
-            peer_qos: qos,
-            more_data: crate::data::MoreData::Clear,
-            ccmp_header: [0; 8],
-            msdu: msdu(peer, source, 0x0800, &payload),
-        }
-        .encode(&mut whole)
-        .unwrap();
-        let prefix = ApProtectedDataPrefix {
-            access_point: Eui48::new(access_point),
-            peer: Eui48::new(peer),
-            sequence_number: seq(7),
-            user_priority: crate::qos::WmmUserPriority::UP0,
-            peer_qos: qos,
-            more_data: crate::data::MoreData::Clear,
-            msdu: msdu(peer, source, 0x0800, &[]).header(),
-        };
-        let at = prefix.prefix_len().unwrap();
-        assert_eq!(
-            at,
-            match qos {
-                crate::data::PeerQos::Qos => 42,
-                crate::data::PeerQos::NonQos => 40,
-            }
-        );
-        let mut output = [0; 96];
-        output[at..at + 4].copy_from_slice(&payload);
-        assert_eq!(prefix.encode(&mut output[..at]), Ok(at));
-        assert_eq!(&output[..len], &whole[..len]);
-        // A region other than the prefix's length is refused, unwritten.
-        let mut short = [0xa5; 96];
-        assert!(prefix.encode(&mut short[..at - 1]).is_err());
-        assert!(short.iter().all(|octet| *octet == 0xa5));
-    }
-}
-
-#[test]
-fn ap_amsdu_encodes_multiple_open_and_ccmp_subframes_in_order() {
-    let access_point = [2, 0, 0, 0, 0, 1];
-    let peer = [2, 0, 0, 0, 0, 2];
-    let frames = [
-        msdu(peer, [2, 0, 0, 0, 0, 3], 0x0800, &[1, 2, 3]),
-        msdu(peer, [2, 0, 0, 0, 0, 4], 0x0806, &[4, 5, 6, 7]),
-        msdu(peer, [2, 0, 0, 0, 0, 5], 0x86dd, &[8, 9]),
-    ];
-    let ccmp = [9, 0, 0, 0x20, 0, 0, 0, 0];
-    let mut protected = [0xa5; 192];
-    let protected_len = ApAmsduFrame {
-        access_point: Eui48::new(access_point),
-        peer: Eui48::new(peer),
-        sequence_number: seq(11),
-        user_priority: crate::qos::WmmUserPriority::UP5,
-        more_data: crate::data::MoreData::Buffered,
-        ccmp_header: Some(ccmp),
-        msdus: &frames,
-    }
-    .encode(&mut protected)
-    .unwrap();
-    assert_eq!(
-        protected_len,
-        ap_amsdu_frame_length(&frames, crate::security::LinkProtection::Ccmp).unwrap()
-    );
-    assert_eq!(&protected[..2], &0x6288_u16.to_le_bytes());
-    assert_eq!(&protected[4..10], &peer);
-    assert_eq!(&protected[22..24], &0x00b0_u16.to_le_bytes());
-    assert_eq!(protected[24], 0x85);
-    assert_eq!(&protected[26..34], &ccmp);
-    // Independent reference: the first subframe's DA, SA, MSDU length 11,
-    // RFC 1042 LLC/SNAP with IPv4, payload and one padding octet.
-    assert_eq!(
-        &protected[34..60],
-        &[
-            2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 3, 0, 11, 0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x00, 1, 2, 3,
-            0
-        ]
-    );
-    let mut decoded = crate::data::amsdu_subframes(
-        DataInterfaceRole::Station,
-        &protected[..protected_len],
-        crate::data::IEEE80211_QOS_DATA_HEADER_LEN + CCMP_HEADER_LEN,
-        protected_len - crate::data::IEEE80211_QOS_DATA_HEADER_LEN - CCMP_HEADER_LEN,
-    )
-    .unwrap();
-    assert_eq!(decoded.next().unwrap().unwrap().payload, &[1, 2, 3]);
-    assert_eq!(decoded.next().unwrap().unwrap().payload, &[4, 5, 6, 7]);
-    assert_eq!(decoded.next().unwrap().unwrap().payload, &[8, 9]);
-    assert!(decoded.next().is_none());
-
-    let mut open = [0; 192];
-    let open_len = ApAmsduFrame {
-        access_point: Eui48::new(access_point),
-        peer: Eui48::new(peer),
-        sequence_number: seq(12),
-        user_priority: crate::qos::WmmUserPriority::UP0,
-        more_data: crate::data::MoreData::Clear,
-        ccmp_header: None,
-        msdus: &frames,
-    }
-    .encode(&mut open)
-    .unwrap();
-    assert_eq!(open_len, protected_len - CCMP_HEADER_LEN);
-    assert_eq!(&open[..2], &0x0288_u16.to_le_bytes());
-    assert_eq!(open[24], 0x80);
-}
-
-#[test]
-fn ap_amsdu_fails_before_mutating_output_on_peer_or_capacity_miss() {
-    let access_point = [2, 0, 0, 0, 0, 1];
-    let peer = [2, 0, 0, 0, 0, 2];
-    let first = msdu(peer, [0; 6], 0, &[]);
-    let wrong_peer = msdu([2, 0, 0, 0, 0, 9], [0; 6], 0, &[]);
-    let frames = [first, wrong_peer];
-    let mut output = [0xa5; 80];
-    assert_eq!(
-        ApAmsduFrame {
-            access_point: Eui48::new(access_point),
-            peer: Eui48::new(peer),
-            sequence_number: seq(0),
-            user_priority: crate::qos::WmmUserPriority::UP0,
-            more_data: crate::data::MoreData::Clear,
-            ccmp_header: Some([0; 8]),
-            msdus: &frames,
-        }
-        .encode(&mut output),
-        Err(ApDataFrameError::InvalidPeer)
-    );
-    assert_eq!(output, [0xa5; 80]);
-
-    let frames = [first, first];
-    let required = ap_amsdu_frame_length(&frames, crate::security::LinkProtection::Ccmp).unwrap();
-    let mut short = [0x5a; 64];
-    assert!(short.len() < required);
-    assert_eq!(
-        ApAmsduFrame {
-            access_point: Eui48::new(access_point),
-            peer: Eui48::new(peer),
-            sequence_number: seq(0),
-            user_priority: crate::qos::WmmUserPriority::UP0,
-            more_data: crate::data::MoreData::Clear,
-            ccmp_header: Some([0; 8]),
-            msdus: &frames,
-        }
-        .encode(&mut short),
-        Err(ApDataFrameError::OutputTooSmall { required })
-    );
-    assert_eq!(short, [0x5a; 64]);
-}
-
-#[test]
-fn protected_ap_frame_rejects_a_destination_outside_pairwise_owner() {
-    let access_point = [2, 0, 0, 0, 0, 1];
-    let peer = [2, 0, 0, 0, 0, 2];
-    let mut output = [0; 64];
-    assert_eq!(
-        ApProtectedDataFrame {
-            access_point: Eui48::new(access_point),
-            peer: Eui48::new(peer),
-            sequence_number: seq(0),
-            user_priority: crate::qos::WmmUserPriority::UP0,
-            peer_qos: crate::data::PeerQos::NonQos,
-            more_data: crate::data::MoreData::Clear,
-            ccmp_header: [0; 8],
-            msdu: msdu([2, 0, 0, 0, 0, 9], [0; 6], 0, &[]),
-        }
-        .encode(&mut output),
-        Err(ApDataFrameError::InvalidPeer)
-    );
 }
 
 #[test]
@@ -297,81 +183,8 @@ fn ap_action_frame_and_parser_preserve_per_peer_addba_identity() {
                 parameters,
                 ..
             },
-        }) if dialog_token == DialogToken::new(7) && parsed_peer == Eui48::new(peer) && (parameters.tid(), parameters.buffer_size()) == (Tid::constant::<0>(), crate::block_ack::frame::BufferSize::Window(crate::block_ack::frame::BlockAckWindow::constant::<32>()))
+        }) if dialog_token == DialogToken::new(7) && parsed_peer == individual(peer) && (parameters.tid(), parameters.buffer_size()) == (Tid::constant::<0>(), crate::block_ack::frame::BufferSize::Window(crate::block_ack::frame::BlockAckWindow::constant::<32>()))
     ));
-}
-
-#[test]
-fn association_response_owns_status_aid_and_ht_channel_capability() {
-    let mut body = [0; AP_ASSOCIATION_RESPONSE_BODY_LEN];
-    let ht20 = crate::channel::Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz20).unwrap();
-    write_ht_association_response(
-        &TEST_ADVERTISEMENT,
-        &mut body,
-        ApAssociationAnswer::Refused(crate::status::StatusCode::DENIED_NO_MORE_STAS),
-        ht20,
-        None,
-        ApBssProtection::default(),
-    )
-    .unwrap();
-    assert_eq!(&body[2..4], &17_u16.to_le_bytes());
-    assert_eq!(&body[4..6], &[0, 0]);
-    write_ht_association_response(
-        &TEST_ADVERTISEMENT,
-        &mut body,
-        ApAssociationAnswer::Accepted(AssociationId::new(1).unwrap()),
-        ht20,
-        None,
-        ApBssProtection::default(),
-    )
-    .unwrap();
-    assert_eq!(&body[4..6], &0xc001_u16.to_le_bytes());
-    assert!(body.windows(2).any(|window| window == [45, 26]));
-    assert!(body.windows(3).any(|window| window == [61, 22, 6]));
-
-    let mut peer_ht_record = crate::ht::ht_capability_ie(TEST_HT_CAPABILITIES, ht20);
-    peer_ht_record[4] = 0x17;
-    let peer_ht = ht_peer_capabilities(&peer_ht_record).unwrap();
-    write_ht_association_response(
-        &TEST_ADVERTISEMENT,
-        &mut body,
-        ApAssociationAnswer::Accepted(AssociationId::new(1).unwrap()),
-        ht20,
-        Some(peer_ht),
-        ApBssProtection::default(),
-    )
-    .unwrap();
-    assert_eq!(
-        body[AP_LEGACY_ASSOCIATION_RESPONSE_BODY_LEN + 4],
-        0x17,
-        "association response must carry the vendor-negotiated peer spacing"
-    );
-
-    let ht40 =
-        crate::channel::Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz40Below).unwrap();
-    write_ht_association_response(
-        &TEST_ADVERTISEMENT,
-        &mut body,
-        ApAssociationAnswer::Accepted(AssociationId::new(1).unwrap()),
-        ht40,
-        None,
-        ApBssProtection::default(),
-    )
-    .unwrap();
-    assert!(body.windows(4).any(|window| window == [45, 26, 0x6e, 0x10]));
-    assert!(body.windows(4).any(|window| window == [61, 22, 6, 0x07]));
-    let ht_capability = AP_LEGACY_ASSOCIATION_RESPONSE_BODY_LEN;
-    assert_eq!(
-        body[ht_capability + crate::ht::HtDuplicateMcs32::CAPABILITY_IE_BYTE]
-            & crate::ht::HtDuplicateMcs32::CAPABILITY_IE_MASK,
-        0,
-        "the AP response must not advertise unqualified local MCS32 reception"
-    );
-    assert_eq!(
-        body[ht_capability + 17],
-        0x01,
-        "the AP response must keep the implemented TX/RX MCS0..MCS7 sets equal"
-    );
 }
 
 #[test]
@@ -387,8 +200,9 @@ fn peer_disconnect_frames_own_subtype_reason_and_sequence() {
             ApPeerDisconnectKind::Disassociation,
             crate::status::ReasonCode::new(4),
             seq(7),
-        ),
-        Ok(AP_PEER_DISCONNECT_LEN),
+        )
+        .get(),
+        AP_PEER_DISCONNECT_LEN,
     );
     assert_eq!(&output[..2], &0x00a0_u16.to_le_bytes());
     assert_eq!(&output[4..10], &peer);
@@ -403,49 +217,42 @@ fn peer_disconnect_frames_own_subtype_reason_and_sequence() {
         ApPeerDisconnectKind::Deauthentication,
         crate::status::ReasonCode::new(2),
         seq(8),
-    )
-    .unwrap();
+    );
     assert_eq!(&output[..2], &0x00c0_u16.to_le_bytes());
     assert_eq!(&output[24..26], &2_u16.to_le_bytes());
 }
 
+/// The Power Management bit of a To-DS data frame, Null included, and a
+/// PS-Poll to this access point.
 #[test]
-fn observes_only_to_ds_data_power_state() {
-    let peer = [1, 2, 3, 4, 5, 6];
-    let mut frame = [0_u8; 24];
-    frame[10..16].copy_from_slice(&peer);
-    frame[..2].copy_from_slice(&0x1108_u16.to_le_bytes());
+fn a_clients_power_state_is_its_data_frames_bit_and_a_ps_poll() {
+    let access_point = Eui48::new([2, 0, 0, 0, 0, 1]);
+    let peer = Eui48::new([1, 2, 3, 4, 5, 6]);
+    let observe = |control: u16, receiver: Eui48| {
+        let mut frame = [0_u8; 24];
+        frame[..2].copy_from_slice(&control.to_le_bytes());
+        frame[2..4].copy_from_slice(&0xc123_u16.to_le_bytes());
+        frame[4..10].copy_from_slice(&receiver.octets());
+        frame[10..16].copy_from_slice(&peer.octets());
+        observe_ap_power_save_for_access_point(&frame, access_point)
+    };
+    let sleeping = Some(ApPowerSaveObservation::Sleeping { peer });
+    assert_eq!(observe(0x1108, access_point), sleeping);
+    // A Null data frame.
+    assert_eq!(observe(0x1148, access_point), sleeping);
     assert_eq!(
-        observe_ap_power_save(&frame),
-        Some(ApPowerSaveObservation::Sleeping {
-            peer: Eui48::new(peer)
-        })
+        observe(0x0108, access_point),
+        Some(ApPowerSaveObservation::Active { peer })
     );
-    frame[..2].copy_from_slice(&0x0108_u16.to_le_bytes());
+    assert_eq!(observe(0x0008, access_point), None);
     assert_eq!(
-        observe_ap_power_save(&frame),
-        Some(ApPowerSaveObservation::Active {
-            peer: Eui48::new(peer)
-        })
-    );
-    frame[..2].copy_from_slice(&0x0008_u16.to_le_bytes());
-    assert_eq!(observe_ap_power_save(&frame), None);
-}
-
-#[test]
-fn ps_poll_owns_peer_and_association_id() {
-    let peer = [1, 2, 3, 4, 5, 6];
-    let mut frame = [0_u8; 16];
-    frame[..2].copy_from_slice(&0x00a4_u16.to_le_bytes());
-    frame[2..4].copy_from_slice(&0xc123_u16.to_le_bytes());
-    frame[10..16].copy_from_slice(&peer);
-    assert_eq!(
-        observe_ap_power_save(&frame),
+        observe(0x00a4, access_point),
         Some(ApPowerSaveObservation::PsPoll {
-            peer: Eui48::new(peer),
-            association_id: crate::management::AidField::from_bytes([0x23, 0xc1])
+            peer,
+            association_id: AidField::from_bytes([0x23, 0xc1])
         })
     );
+    assert_eq!(observe(0x00a4, Eui48::new([2, 0, 0, 0, 0, 9])), None);
 }
 
 #[test]
@@ -478,7 +285,7 @@ fn sae_authentication_frames_cross_between_station_and_access_point() {
             Eui48::new(access_point)
         ),
         Some(ApManagementRequest::SaeAuthentication {
-            peer: Eui48::new(peer),
+            peer: individual(peer),
             transaction: crate::management::AuthenticationTransaction::new(1),
             status: crate::status::StatusCode::SAE_HASH_TO_ELEMENT,
             body: &commit,
@@ -537,7 +344,7 @@ fn parses_only_requests_for_the_owned_bssid() {
             Eui48::new(access_point)
         ),
         Some(ApManagementRequest::OpenAuthentication {
-            peer: Eui48::new(peer)
+            peer: individual(peer)
         })
     );
     authentication[4] ^= 1;
@@ -565,7 +372,7 @@ fn association_retains_the_highest_common_advertised_legacy_rate() {
     assert_eq!(
         parse_ap_management_request(&TEST_ADVERTISEMENT, &association, Eui48::new(access_point)),
         Some(ApManagementRequest::Association {
-            peer: Eui48::new(peer),
+            peer: individual(peer),
             kind: ApAssociationKind::Association,
             security: ApAssociationSecurityObservation {
                 capability: crate::management::CapabilityInformation::from_bytes([
@@ -577,7 +384,7 @@ fn association_retains_the_highest_common_advertised_legacy_rate() {
                 legacy_wpa: crate::scan::ElementPresence::Absent,
                 information_elements: crate::scan::ElementList::Complete,
             },
-            maximum_legacy_rate_500kbps: 108,
+            legacy_rate: Some(LegacyRate::Ofdm54M),
             ht_capabilities: None,
             qos: crate::data::PeerQos::NonQos,
             preamble: crate::phy::DsssPreamble::Long,
@@ -628,7 +435,7 @@ fn association_retains_the_peers_complete_ht40_receive_facts() {
     association[34..].copy_from_slice(&crate::ht::ht_capability_ie(TEST_HT_CAPABILITIES, channel));
 
     let Some(ApManagementRequest::Association {
-        maximum_legacy_rate_500kbps,
+        legacy_rate,
         ht_capabilities: Some(ht),
         qos,
         ..
@@ -636,7 +443,7 @@ fn association_retains_the_peers_complete_ht40_receive_facts() {
     else {
         panic!("complete HT40 association request must parse");
     };
-    assert_eq!(maximum_legacy_rate_500kbps, 108);
+    assert_eq!(legacy_rate, Some(LegacyRate::Ofdm54M));
     assert!(ht.supports_40_mhz());
     assert!(ht.supports_short_guard_interval(crate::channel::ChannelWidth::Mhz40Above));
     assert_eq!(ht.highest_rx_mcs(), 7);
@@ -654,63 +461,20 @@ fn complete_response_encoders_own_addresses_sequence_and_status() {
         Eui48::new(peer),
         crate::status::StatusCode::DENIED_NO_MORE_STAS,
         seq(7),
-    )
-    .unwrap();
+    );
     assert_eq!(&authentication[4..10], &peer);
     assert_eq!(&authentication[10..16], &access_point);
     assert_eq!(&authentication[26..28], &2_u16.to_le_bytes());
     assert_eq!(&authentication[28..30], &17_u16.to_le_bytes());
 
     let mut association = [0; AP_ASSOCIATION_RESPONSE_LEN];
-    write_ht_association_response_frame_for_security(
-        &TEST_ADVERTISEMENT,
-        &mut association,
-        Eui48::new(access_point),
-        Eui48::new(peer),
-        ApAssociationKind::Association,
-        ApAssociationAnswer::Accepted(AssociationId::new(1).unwrap()),
-        seq(8),
-        crate::channel::Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz20).unwrap(),
-        None,
-        test_elements::WPA2_PERSONAL,
-        ApBssProtection::default(),
-    )
-    .unwrap();
+    response(ApAssociationAnswer::Accepted(
+        AssociationId::new(1).unwrap(),
+    ))
+    .write(&mut association);
     assert_eq!(&association[..2], &0x0010_u16.to_le_bytes());
     assert_eq!(&association[22..24], &0x0080_u16.to_le_bytes());
     assert_eq!(&association[28..30], &0xc001_u16.to_le_bytes());
-}
-
-#[test]
-fn a_5_ghz_association_response_carries_no_erp_element() {
-    let mut body = [0; AP_ASSOCIATION_RESPONSE_BODY_LEN];
-    let ghz2_4 = crate::channel::Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz20).unwrap();
-    let ghz5 = crate::channel::Channel::ghz5(36, crate::channel::ChannelWidth::Mhz20).unwrap();
-    let length = |channel| {
-        let mut body = [0; AP_ASSOCIATION_RESPONSE_BODY_LEN];
-        let length = write_ht_association_response(
-            &TEST_ADVERTISEMENT,
-            &mut body,
-            ApAssociationAnswer::Accepted(AssociationId::new(1).unwrap()),
-            channel,
-            None,
-            ApBssProtection::default(),
-        )
-        .unwrap();
-        (length, body)
-    };
-    let (long, _) = length(ghz2_4);
-    assert_eq!(long, AP_ASSOCIATION_RESPONSE_BODY_LEN);
-    let (short, written) = length(ghz5);
-    assert_eq!(short, AP_ASSOCIATION_RESPONSE_BODY_LEN - 3);
-    body.copy_from_slice(&written);
-    // Rates, extended rates, then the WMM element: no ERP between them.
-    assert_eq!(body[22], 221);
-    assert!(
-        body[..short]
-            .windows(3)
-            .any(|window| window == [61, 22, 36])
-    );
 }
 
 #[test]
@@ -745,7 +509,7 @@ fn protected_management_codecs_keep_the_body_after_the_ccmp_header() {
     assert_eq!(
         parse_ap_management_request(&TEST_ADVERTISEMENT, &frame[..length], Eui48::new(ap)),
         Some(ApManagementRequest::SaQuery {
-            peer: Eui48::new(peer),
+            peer: individual(peer),
             query: SaQuery::Request {
                 transaction: crate::management_protection::SaQueryTransaction::from_bytes([
                     0x12, 0x34
@@ -772,7 +536,7 @@ fn protected_management_codecs_keep_the_body_after_the_ccmp_header() {
         let request =
             parse_ap_management_request(&TEST_ADVERTISEMENT, &frame[..length], Eui48::new(ap));
         let reason = crate::status::ReasonCode::DEAUTH_LEAVING;
-        let peer = Eui48::new(peer);
+        let peer = individual(peer);
         assert_eq!(
             request,
             Some(match subtype {
@@ -810,18 +574,9 @@ fn ap_management_encoders_admit_complete_capacity_before_writing() {
         body: &[3, 1, 0],
     };
     type Encoder<'a> = dyn Fn(&mut [u8]) -> Result<usize, ApAssociationResponseError> + 'a;
-    let encoders: [&Encoder<'_>; 5] = [
+    let encoders: [&Encoder<'_>; 3] = [
         &|out| plain.encode(out),
         &|out| protected.encode(out),
-        &|out| {
-            write_open_authentication_response(
-                out,
-                Eui48::new(access_point),
-                Eui48::new(peer),
-                crate::status::StatusCode::SUCCESS,
-                sequence_number,
-            )
-        },
         &|out| {
             write_sae_authentication(
                 out,
@@ -830,16 +585,6 @@ fn ap_management_encoders_admit_complete_capacity_before_writing() {
                 crate::management::AuthenticationTransaction::new(1),
                 crate::status::StatusCode::SUCCESS,
                 &[1, 2, 3],
-                sequence_number,
-            )
-        },
-        &|out| {
-            write_ap_peer_disconnect(
-                out,
-                Eui48::new(access_point),
-                Eui48::new(peer),
-                ApPeerDisconnectKind::Deauthentication,
-                crate::status::ReasonCode::UNSPECIFIED,
                 sequence_number,
             )
         },
@@ -921,8 +666,7 @@ fn a_robust_subtype_is_read_only_from_its_frame_control() {
         ApPeerDisconnectKind::Deauthentication,
         crate::status::ReasonCode::new(2),
         seq(1),
-    )
-    .unwrap();
+    );
     assert_eq!(
         ApManagementSubtype::parse(&frame),
         Some(ApManagementSubtype::Deauthentication)
@@ -962,7 +706,7 @@ fn a_ps_poll_needs_its_marker_and_a_nonzero_association_id() {
     ] {
         frame[2..4].copy_from_slice(&aid);
         assert_eq!(
-            observe_ap_power_save(&frame).is_some(),
+            observe_ap_power_save_for_access_point(&frame, Eui48::new([0; 6])).is_some(),
             observed,
             "{aid:02x?}"
         );
@@ -974,16 +718,9 @@ fn a_ps_poll_needs_its_marker_and_a_nonzero_association_id() {
 /// 802.11-2020, 9.4.1.8).
 #[test]
 fn the_largest_association_id_is_written_and_read_whole() {
-    let mut body = [0; AP_ASSOCIATION_RESPONSE_BODY_LEN];
-    write_ht_association_response(
-        &TEST_ADVERTISEMENT,
-        &mut body,
-        ApAssociationAnswer::Accepted(AssociationId::new(2007).unwrap()),
-        crate::channel::Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz20).unwrap(),
-        None,
-        ApBssProtection::default(),
-    )
-    .unwrap();
+    let body = body(&response(ApAssociationAnswer::Accepted(
+        AssociationId::new(2007).unwrap(),
+    )));
     // Capability Information, Status Code, then the AID field.
     assert_eq!(&body[4..6], &[0xd7, 0xc7]);
 
@@ -993,80 +730,12 @@ fn the_largest_association_id_is_written_and_read_whole() {
     frame[2..4].copy_from_slice(&body[4..6]);
     frame[10..16].copy_from_slice(&peer);
     assert_eq!(
-        observe_ap_power_save(&frame),
+        observe_ap_power_save_for_access_point(&frame, Eui48::new([0; 6])),
         Some(ApPowerSaveObservation::PsPoll {
             peer: Eui48::new(peer),
             association_id: crate::management::AssociationId::new(2007).unwrap().field()
         })
     );
-}
-
-/// A Null data frame names the access point as Receiver Address and BSSID;
-/// either one of another address refuses it alone.
-#[test]
-fn null_data_names_the_access_point_in_both_addresses() {
-    const ACCESS_POINT: [u8; 6] = [2, 0, 0, 0, 0, 1];
-    let mut frame = [0_u8; STA_NULL_DATA_FRAME_LEN];
-    // Null, To DS, Power Management (IEEE Std 802.11-2020, 9.2.4.1).
-    frame[..2].copy_from_slice(&[0x48, 0x11]);
-    frame[4..10].copy_from_slice(&ACCESS_POINT);
-    frame[10..16].copy_from_slice(&[2, 0, 0, 0, 0, 2]);
-    frame[16..22].copy_from_slice(&ACCESS_POINT);
-    assert!(
-        observe_ap_null_data_power_save_for_access_point(&frame, Eui48::new(ACCESS_POINT))
-            .is_some()
-    );
-    for address in [4, 16] {
-        let mut other = frame;
-        other[address + 5] = 9;
-        assert!(
-            observe_ap_null_data_power_save_for_access_point(&other, Eui48::new(ACCESS_POINT))
-                .is_none(),
-            "address at {address}"
-        );
-    }
-}
-
-#[test]
-fn data_goes_only_from_a_nonzero_individual_access_point_to_such_a_peer() {
-    let peer = [2, 0, 0, 0, 0, 2];
-    let access_point = [2, 0, 0, 0, 0, 1];
-    let frames = [msdu(peer, [0; 6], 0, &[])];
-    let amsdu = |access_point, peer| {
-        ApAmsduFrame {
-            access_point: Eui48::new(access_point),
-            peer: Eui48::new(peer),
-            sequence_number: seq(0),
-            user_priority: crate::qos::WmmUserPriority::UP0,
-            more_data: crate::data::MoreData::Clear,
-            ccmp_header: None,
-            msdus: &frames,
-        }
-        .encode(&mut [0; 128])
-    };
-    let eapol = |access_point| {
-        ApDataFrame {
-            access_point: Eui48::new(access_point),
-            destination: Eui48::new(peer),
-            sequence_number: seq(0),
-            ether_type: EtherType::new(0x888e),
-            payload: &[1],
-        }
-        .encode(&mut [0; 128])
-    };
-    assert!(amsdu(access_point, peer).is_ok());
-    assert!(eapol(access_point).is_ok());
-    for refused in [[0; 6], [3, 0, 0, 0, 0, 1], [0xff; 6]] {
-        assert_eq!(
-            amsdu(refused, peer),
-            Err(ApDataFrameError::InvalidAccessPoint)
-        );
-        assert_eq!(
-            amsdu(access_point, refused),
-            Err(ApDataFrameError::InvalidPeer)
-        );
-        assert_eq!(eapol(refused), Err(ApDataFrameError::InvalidAccessPoint));
-    }
 }
 
 #[test]
@@ -1092,29 +761,6 @@ fn a_management_request_names_the_access_point_in_both_addresses() {
         let mut frame = frame;
         frame[10..16].copy_from_slice(&refused);
         assert!(!parsed(&frame), "peer {refused:?}");
-    }
-}
-
-#[test]
-fn null_data_of_no_station_moves_no_power_state() {
-    let access_point = [2, 0, 0, 0, 0, 1];
-    let mut frame = [0_u8; STA_NULL_DATA_FRAME_LEN];
-    frame[..2].copy_from_slice(&[0x48, 0x11]);
-    frame[4..10].copy_from_slice(&access_point);
-    frame[16..22].copy_from_slice(&access_point);
-    for (peer, observed) in [
-        ([2, 0, 0, 0, 0, 2], true),
-        ([0; 6], false),
-        ([3, 0, 0, 0, 0, 2], false),
-        ([0xff; 6], false),
-    ] {
-        frame[10..16].copy_from_slice(&peer);
-        assert_eq!(
-            observe_ap_null_data_power_save_for_access_point(&frame, Eui48::new(access_point))
-                .is_some(),
-            observed,
-            "peer {peer:?}"
-        );
     }
 }
 
@@ -1200,39 +846,29 @@ fn a_reassociation_request_is_an_association_after_its_current_access_point() {
         Eui48::new(access_point),
     ) {
         Some(ApManagementRequest::Association {
-            kind,
-            maximum_legacy_rate_500kbps,
-            ..
-        }) => Some((kind, maximum_legacy_rate_500kbps)),
+            kind, legacy_rate, ..
+        }) => Some((kind, legacy_rate)),
         _ => None,
     };
+    let cck = Some(LegacyRate::Cck11M(DsssPreamble::Short));
     let first = parse(&request(0, &[]));
     let again = parse(&request(2, &[2, 0, 0, 0, 0, 9]));
-    assert_eq!(first, Some((ApAssociationKind::Association, 22)));
-    assert_eq!(again, Some((ApAssociationKind::Reassociation, 22)));
+    assert_eq!(first, Some((ApAssociationKind::Association, cck)));
+    assert_eq!(again, Some((ApAssociationKind::Reassociation, cck)));
     // Cut inside the current access point's address, it is no request.
     assert_eq!(parse(&request(2, &[2, 0, 0, 0, 0, 9])[..33]), None);
 
-    let mut response = [0; AP_ASSOCIATION_RESPONSE_LEN];
+    let mut frame = [0; AP_ASSOCIATION_RESPONSE_LEN];
     for (kind, control) in [
         (ApAssociationKind::Association, 0x10),
         (ApAssociationKind::Reassociation, 0x30),
     ] {
-        write_ht_association_response_frame_for_security(
-            &TEST_ADVERTISEMENT,
-            &mut response,
-            Eui48::new(access_point),
-            Eui48::new(peer),
+        ApAssociationResponse {
             kind,
-            ApAssociationAnswer::Refused(StatusCode::INVALID_PMKID),
-            seq(8),
-            crate::channel::Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz20).unwrap(),
-            None,
-            test_elements::WPA2_PERSONAL,
-            ApBssProtection::default(),
-        )
-        .unwrap();
-        assert_eq!(response[..2], [control, 0]);
-        assert_eq!(response[26..30], [53, 0, 0, 0]);
+            ..response(ApAssociationAnswer::Refused(StatusCode::INVALID_PMKID))
+        }
+        .write(&mut frame);
+        assert_eq!(frame[..2], [control, 0]);
+        assert_eq!(frame[26..30], [53, 0, 0, 0]);
     }
 }

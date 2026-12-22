@@ -106,7 +106,7 @@ pub const fn executor_context<X: SignalExecutor, E: Entry>() -> Result<Context, 
 where
     E::Part: InterruptSource,
 {
-    if <E::Part as InterruptSource>::SOURCE != X::SOURCE {
+    if !<E::Part as InterruptSource>::SOURCE.is(X::SOURCE) {
         return Err("an executor's entry must name its software interrupt");
     }
     if X::INTERRUPT_MODE {

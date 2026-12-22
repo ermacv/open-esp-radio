@@ -119,7 +119,7 @@ impl AesInterrupt {
     }
 }
 impl InterruptSource for AesInterrupt {
-    const SOURCE: u16 = <aes::AesInterrupt as InterruptSource>::SOURCE;
+    const SOURCE: oer_portable_mmio::SourceNumber = <aes::AesInterrupt as InterruptSource>::SOURCE;
 }
 
 /// The sole program owner, retaining proof that no CPU line receives AES IRQ.

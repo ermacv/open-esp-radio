@@ -729,7 +729,7 @@ pub struct MacInterruptEventRegisters {
 }
 
 impl oer_portable_mmio::InterruptSource for MacInterruptEventRegisters {
-    const SOURCE: u16 =
+    const SOURCE: oer_portable_mmio::SourceNumber =
         <oer_chips_esp32s31_pac::wifi_mac::WifiMacInterruptEvents as oer_portable_mmio::InterruptSource>::SOURCE;
 }
 
@@ -759,7 +759,7 @@ pub struct MacPowerInterruptRegisters {
 }
 
 impl oer_portable_mmio::InterruptSource for MacPowerInterruptRegisters {
-    const SOURCE: u16 =
+    const SOURCE: oer_portable_mmio::SourceNumber =
         <oer_chips_esp32s31_pac::modem_pwr::WifiMacPowerInterrupt as oer_portable_mmio::InterruptSource>::SOURCE;
 }
 

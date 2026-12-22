@@ -34,15 +34,15 @@ use oer_chips_family_drivers_pmu::{
     sleep::{RawOutcome, Registers, RtcTicks, SleepClocks},
 };
 use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 #[cfg(test)]
 mod tests;
 
 /// Where the PMU lies.
-pub type PmuPlacement = Fixed<{ oer_chips_esp32s31_pac::instances::pmu::BASE }>;
+pub type PmuPlacement = At<oer_chips_esp32s31_pac::instances::Pmu>;
 /// Where the LP main timer lies.
-pub type RtcTimerPlacement = Fixed<{ oer_chips_esp32s31_pac::instances::rtc_timer::BASE }>;
+pub type RtcTimerPlacement = At<oer_chips_esp32s31_pac::instances::RtcTimer>;
 
 /// The fast RC oscillator, the PMU's work clock, and the slow RC
 /// oscillator, the LP timer's clock.
