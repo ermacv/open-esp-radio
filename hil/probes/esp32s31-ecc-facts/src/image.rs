@@ -20,7 +20,7 @@ use oer_portable_embassy_time::EmbassyClock;
 use oer_portable_settle::{SettleCounter as _, SettleLimit};
 use oer_portable_time::Duration;
 
-use crate::bench::Bench;
+use crate::bench::{Bench, Crypto};
 use crate::usb;
 
 oer_chips_family_platform_interrupt_table::interrupt_table! {
@@ -47,7 +47,18 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
         fail(name!("root"; 32));
     };
     let (
-        (aes, ecc, timer, software, watchdogs, reset_causes, cycles, entropy),
+        (
+            aes,
+            ecc,
+            crypto_clocks,
+            reference_240,
+            timer,
+            software,
+            watchdogs,
+            reset_causes,
+            cycles,
+            entropy,
+        ),
         _psram,
         mut adopted,
     ) = match oer_chips_family_platform_runtime::adoption::run::<Esp32s31, _, _, _>(
@@ -61,6 +72,8 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
             (
                 hardware.aes,
                 hardware.ecc,
+                hardware.crypto_clocks,
+                hardware.reference_240,
                 hardware.system_timer,
                 hardware.software_interrupts,
                 hardware.watchdogs,
@@ -93,7 +106,17 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
     let Ok(silent) = adopted.router().silent::<AesInterrupt>() else {
         fail(name!("aes-silent"; 32));
     };
-    let (bench, done) = Bench::new(ecc, aes.into_polled(silent), cycles, cycles.cycles(micro));
+    let (bench, done) = Bench::new(
+        Crypto {
+            ecc,
+            aes,
+            silent,
+            clocks: crypto_clocks,
+            reference: reference_240,
+        },
+        cycles,
+        cycles.cycles(micro),
+    );
     let _bound = adopted
         .router()
         .bind(interrupts.ecc, done)
@@ -149,7 +172,7 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
         .unwrap_or_else(|failure| failure.reset()) {}
 }
 
-fn fail<const B: usize>(reason: Name<B>) -> ! {
+pub(crate) fn fail<const B: usize>(reason: Name<B>) -> ! {
     oer_chips_family_platform_runtime::fatal::boot_failure::<Port>(reason.as_str(), || {
         let _note = oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
             &oer_portable_diagnostics::Note::runtime_fail(reason),

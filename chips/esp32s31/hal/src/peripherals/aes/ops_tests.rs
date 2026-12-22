@@ -7,7 +7,7 @@
 //! here, so a later rewrite cannot pass by reading back its own error.
 
 use super::ops;
-use oer_chips_esp32s31_pac::{aes, hp_sys_clkrst, instances};
+use oer_chips_esp32s31_pac::{aes, instances};
 use std::{vec, vec::Vec};
 
 /// Compare `memory`, filled with `fill`, with the fill and the words that
@@ -282,105 +282,5 @@ fn write_block() {
                 ("p", 0x002c, 0xd1d2d3d4),
             ],
         );
-    }
-}
-
-#[test]
-fn enable_clock() {
-    {
-        let mut m_c: Vec<u32> = vec![0; instances::hp_sys_clkrst::SIZE.div_ceil(4)];
-        {
-            let mut c = hp_sys_clkrst::CryptoClock::host(&mut m_c).expect("memory holds the part");
-            ops::enable_clock(&mut c);
-        }
-        check("c", 0, &m_c, &[("c", 0x0058, 0x00000010)]);
-    }
-    {
-        let mut m_c: Vec<u32> = vec![u32::MAX; instances::hp_sys_clkrst::SIZE.div_ceil(4)];
-        {
-            let mut c = hp_sys_clkrst::CryptoClock::host(&mut m_c).expect("memory holds the part");
-            ops::enable_clock(&mut c);
-        }
-        check("c", u32::MAX, &m_c, &[]);
-    }
-}
-
-#[test]
-fn disable_clock() {
-    {
-        let mut m_c: Vec<u32> = vec![0; instances::hp_sys_clkrst::SIZE.div_ceil(4)];
-        {
-            let mut c = hp_sys_clkrst::CryptoClock::host(&mut m_c).expect("memory holds the part");
-            ops::disable_clock(&mut c);
-        }
-        check("c", 0, &m_c, &[]);
-    }
-    {
-        let mut m_c: Vec<u32> = vec![u32::MAX; instances::hp_sys_clkrst::SIZE.div_ceil(4)];
-        {
-            let mut c = hp_sys_clkrst::CryptoClock::host(&mut m_c).expect("memory holds the part");
-            ops::disable_clock(&mut c);
-        }
-        check("c", u32::MAX, &m_c, &[("c", 0x0058, 0xffffffef)]);
-    }
-}
-
-#[test]
-fn assert_reset() {
-    {
-        let mut m_c: Vec<u32> = vec![0; instances::hp_sys_clkrst::SIZE.div_ceil(4)];
-        {
-            let mut c = hp_sys_clkrst::CryptoClock::host(&mut m_c).expect("memory holds the part");
-            ops::assert_reset(&mut c);
-        }
-        check("c", 0, &m_c, &[("c", 0x0058, 0x00000020)]);
-    }
-    {
-        let mut m_c: Vec<u32> = vec![u32::MAX; instances::hp_sys_clkrst::SIZE.div_ceil(4)];
-        {
-            let mut c = hp_sys_clkrst::CryptoClock::host(&mut m_c).expect("memory holds the part");
-            ops::assert_reset(&mut c);
-        }
-        check("c", u32::MAX, &m_c, &[]);
-    }
-}
-
-#[test]
-fn release_reset() {
-    {
-        let mut m_c: Vec<u32> = vec![0; instances::hp_sys_clkrst::SIZE.div_ceil(4)];
-        {
-            let mut c = hp_sys_clkrst::CryptoClock::host(&mut m_c).expect("memory holds the part");
-            ops::release_reset(&mut c);
-        }
-        check("c", 0, &m_c, &[]);
-    }
-    {
-        let mut m_c: Vec<u32> = vec![u32::MAX; instances::hp_sys_clkrst::SIZE.div_ceil(4)];
-        {
-            let mut c = hp_sys_clkrst::CryptoClock::host(&mut m_c).expect("memory holds the part");
-            ops::release_reset(&mut c);
-        }
-        check("c", u32::MAX, &m_c, &[("c", 0x0058, 0xffffffdf)]);
-    }
-}
-
-#[test]
-fn release_parent_resets() {
-    {
-        let mut m_c: Vec<u32> = vec![0; instances::hp_sys_clkrst::SIZE.div_ceil(4)];
-        {
-            let mut c = hp_sys_clkrst::CryptoClock::host(&mut m_c).expect("memory holds the part");
-            ops::release_parent_resets(&mut c);
-        }
-        check("c", 0, &m_c, &[]);
-    }
-    {
-        let mut m_c: Vec<u32> = vec![u32::MAX; instances::hp_sys_clkrst::SIZE.div_ceil(4)];
-        {
-            let mut c = hp_sys_clkrst::CryptoClock::host(&mut m_c).expect("memory holds the part");
-            ops::release_parent_resets(&mut c);
-        }
-        check("c", u32::MAX, &m_c, &[("c", 0x0058, 0xfffff7fd)]);
     }
 }

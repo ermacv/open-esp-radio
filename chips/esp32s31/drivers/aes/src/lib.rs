@@ -116,21 +116,17 @@ impl<R: Registers, K: SettleCounter> AesBlocks<R, K> {
             // SOURCE: aes_ll_reset_register and the AES register reset values.
             // No DMA ever reaches request storage. Reset restores the documented
             // output state; explicit writes erase all software key/input words.
-            self.registers.assert_reset();
-            self.registers.release_reset();
+            self.registers.reset();
             self.registers.write_key(&KeyWords::default());
             self.registers.write_block(&BlockWords::default());
-            self.registers.disable_clock();
+            self.registers.close_gate();
             self.active = false;
         }
     }
 
     fn initialize(&mut self, key: &Aes128Key) -> Result<(), EngineStopped> {
         self.active = true;
-        self.registers.enable_clock();
-        self.registers.assert_reset();
-        self.registers.release_reset();
-        self.registers.release_parent_resets();
+        self.registers.run_from_reset();
         self.registers.disable_interrupt();
         self.registers.disable_dma();
         self.registers.disable_pseudo_rounds();

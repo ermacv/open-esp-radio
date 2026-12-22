@@ -1,6 +1,6 @@
 //! The ECC accelerator's owners: the atoms of a calculation
 //! (`ip/espressif/ecc`), its interrupt and the power of its memories. Its gate
-//! and its reset lie in the crypto word, which is not here. Adopting the parts
+//! and its reset lie in the crypto clocks (`Hardware::crypto_clocks`). Adopting the parts
 //! performs no hardware writes.
 
 use oer_chips_esp32s31_pac::{
@@ -27,8 +27,6 @@ pub struct EccSurroundings {
     /// The divider after the crypto blocks' selector, HMAC's, ECC's and
     /// ECDSA's.
     pub divider: hp_sys_clkrst::EccClockDivider,
-    /// The gate of the 240 MHz reference, which comes from the BBPLL.
-    pub reference: hp_sys_clkrst::Reference240,
     /// The eFuse's forced constant-time mode and DPA level.
     pub fuses: efuse::EccFuses,
 }
@@ -41,7 +39,6 @@ impl EccParts {
             memories: EccMemories(parts.ecc_memory_power),
             surroundings: EccSurroundings {
                 divider: parts.ecc_clock_divider,
-                reference: parts.reference240,
                 fuses: parts.ecc_fuses,
             },
         }

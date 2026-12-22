@@ -12245,10 +12245,6 @@ mod pac_authority {
     /// The timer facts probe: its one second claim of the system timer
     /// (`tasks/380`) names the PAC's part types.
     const TIMER_FACTS: &str = "hil/probes/esp32s31-timer-facts";
-    /// The ECC facts probe: the crypto clocks' word and the words around the
-    /// accelerator, which the root's owners lend it and over which the HAL has
-    /// no operation (`tasks/718`).
-    const ECC_FACTS: &str = "hil/probes/esp32s31-ecc-facts";
     /// The receive ring's probe: its one claim of the modem's bus clock word,
     /// opened behind the HAL to read the modem's words at rest, names the PAC's
     /// part type.
@@ -12310,16 +12306,20 @@ mod pac_authority {
                         .get("package")
                         .and_then(toml::Value::as_str)
                         .unwrap_or(alias);
-                    let admitted = matches!(
-                        owner,
-                        "chips/esp32s31/hal" | TIMER_FACTS | ECC_FACTS | RX_RING | SENDER
-                    ) || matches!(
-                        super::role(owner),
-                        Some(super::Role::Ip | super::Role::ChipModels | super::Role::BlockModel)
-                    ) || (matches!(
-                        owner,
-                        CPU_CLOCK | BROWNOUT | LP_CLOCKS | CACHE | WATCHDOG | PSRAM | FLASH
-                    ) && key == "dev-dependencies");
+                    let admitted =
+                        matches!(owner, "chips/esp32s31/hal" | TIMER_FACTS | RX_RING | SENDER)
+                            || matches!(
+                                super::role(owner),
+                                Some(
+                                    super::Role::Ip
+                                        | super::Role::ChipModels
+                                        | super::Role::BlockModel
+                                )
+                            )
+                            || (matches!(
+                                owner,
+                                CPU_CLOCK | BROWNOUT | LP_CLOCKS | CACHE | WATCHDOG | PSRAM | FLASH
+                            ) && key == "dev-dependencies");
                     if name == PAC && !admitted {
                         found.push(format!("{owner}: direct PAC dependency"));
                     }

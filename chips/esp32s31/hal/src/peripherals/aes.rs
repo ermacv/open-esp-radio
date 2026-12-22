@@ -3,10 +3,8 @@
 //! AES IRQ and no transfer by DMA.
 //! SOURCE: ESP_IDF_4D80C1B2_S31_AES and TRM_S31_V01_AES in registers/evidence.
 
-use oer_chips_esp32s31_pac::{
-    aes, hp_sys_clkrst,
-    ownership::{AesPeripherals, CryptoClockPeripherals},
-};
+use super::crypto_clocks::AesClock;
+use oer_chips_esp32s31_pac::{aes, ownership::AesPeripherals};
 use oer_chips_family_platform_interrupt_table::Silent;
 use oer_portable_mmio::InterruptSource;
 
@@ -26,11 +24,12 @@ pub type KeyWords = [u32; aes::key::COUNT];
 
 /// Hardware atoms used by the S31 driver and its fake register port.
 pub trait Registers {
-    fn enable_clock(&mut self);
-    fn disable_clock(&mut self);
-    fn assert_reset(&mut self);
-    fn release_reset(&mut self);
-    fn release_parent_resets(&mut self);
+    /// The accelerator's gate open and the accelerator run from its reset.
+    fn run_from_reset(&mut self);
+    /// Its reset set and released, its gate open.
+    fn reset(&mut self);
+    /// Its gate closed.
+    fn close_gate(&mut self);
     fn disable_interrupt(&mut self);
     fn disable_dma(&mut self);
     fn decrypt128(&mut self);
@@ -44,34 +43,34 @@ pub trait Registers {
     fn read_block(&self) -> BlockWords;
 }
 
-/// AES and its exclusive crypto clock/reset word, split once from Root.
-/// The image's composition places it: the boot hart keeps it in `Hardware`,
-/// or the image moves it to a secondary hart through that hart's launch
-/// parts, whose router then gives the polling engine its `Silent` proof.
+/// AES, split once from Root. The image's composition places it: the boot
+/// hart keeps it in `Hardware`, or the image moves it to a secondary hart
+/// through that hart's launch parts, whose router then gives the polling engine
+/// its `Silent` proof. Its gate and its reset are the crypto clocks'
+/// (`Hardware::crypto_clocks`), which go with it.
 pub struct AesParts {
     program: aes::AesProgram,
-    clock: hp_sys_clkrst::CryptoClock,
     interrupt: AesInterrupt,
 }
 
 impl AesParts {
-    pub(crate) fn new(aes: AesPeripherals, clock: CryptoClockPeripherals) -> Self {
+    pub(crate) fn new(aes: AesPeripherals) -> Self {
         Self {
             program: aes.aes_program,
-            clock: clock.crypto_clock,
             interrupt: AesInterrupt {
                 _part: aes.aes_interrupt,
             },
         }
     }
 
-    /// Retain the unbound interrupt capability while polling Typical AES.
-    pub fn into_polled(self, silent: Silent<AesInterrupt>) -> AesRegisters {
+    /// Retain the unbound interrupt capability while polling Typical AES,
+    /// with AES's part of the crypto clocks.
+    pub fn into_polled(self, clock: AesClock, silent: Silent<AesInterrupt>) -> AesRegisters {
         AesRegisters {
             program: self.program,
-            clock: self.clock,
-            _interrupt: self.interrupt,
-            _silent: silent,
+            clock,
+            interrupt: self.interrupt,
+            silent,
         }
     }
 }
@@ -90,34 +89,35 @@ impl InterruptSource for AesInterrupt {
 /// The sole program owner, retaining proof that no CPU line receives AES IRQ.
 pub struct AesRegisters {
     program: aes::AesProgram,
-    clock: hp_sys_clkrst::CryptoClock,
-    _interrupt: AesInterrupt,
-    _silent: Silent<AesInterrupt>,
+    clock: AesClock,
+    interrupt: AesInterrupt,
+    silent: Silent<AesInterrupt>,
 }
 
 impl AesRegisters {
-    /// The crypto clocks' word, which this owner holds for every block of the
-    /// group: lent while no block is started.
-    pub fn crypto_clock(&mut self) -> &mut hp_sys_clkrst::CryptoClock {
-        &mut self.clock
+    /// The accelerator, its part of the crypto clocks and the proof of its
+    /// silence, as [`AesParts::into_polled`] took them.
+    pub fn into_parts(self) -> (AesParts, AesClock, Silent<AesInterrupt>) {
+        (
+            AesParts {
+                program: self.program,
+                interrupt: self.interrupt,
+            },
+            self.clock,
+            self.silent,
+        )
     }
 }
 
 impl Registers for AesRegisters {
-    fn enable_clock(&mut self) {
-        ops::enable_clock(&mut self.clock);
+    fn run_from_reset(&mut self) {
+        self.clock.run_from_reset();
     }
-    fn disable_clock(&mut self) {
-        ops::disable_clock(&mut self.clock);
+    fn reset(&mut self) {
+        self.clock.reset();
     }
-    fn assert_reset(&mut self) {
-        ops::assert_reset(&mut self.clock);
-    }
-    fn release_reset(&mut self) {
-        ops::release_reset(&mut self.clock);
-    }
-    fn release_parent_resets(&mut self) {
-        ops::release_parent_resets(&mut self.clock);
+    fn close_gate(&mut self) {
+        self.clock.close();
     }
     fn disable_interrupt(&mut self) {
         ops::disable_interrupt(&mut self.program);

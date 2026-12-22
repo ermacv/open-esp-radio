@@ -3155,17 +3155,22 @@ sources = ["BLOB_LIBBTDM_CONTROLLER_IRQ", "BLOB_S31_BLE_IRQ_RELEASE_SCOPE_202610
 [[partitions]]
 name = "CryptoClockPeripherals"
 member = "crypto_clock"
-description = "The exclusive crypto clock/reset word owner. Only sourced AES and parent/DS reset fields are changed through preserving RMW; no whole-word image is granted."
+description = "The crypto blocks' clocks: the word of every block's gate and reset and of the group's one source, and the 240 MHz reference, one of its sources. Their owner is a device of `ip/hp-sys-clkrst`, which gives each block an operation; no block writes the word."
 [[partitions.parts]]
 name = "CryptoClock"
 instance = "HP_SYS_CLKRST"
 registers = ["CRYPTO_CTRL0"]
-sources = ["ESP_IDF_4D80C1B2_S31_AES"]
+sources = ["ESP_IDF_4D80C1B2_S31_AES", "ESP_IDF_4D80C1B2_S31_ECC_CLOCKS"]
+[[partitions.parts]]
+name = "Reference240"
+instance = "HP_SYS_CLKRST"
+registers = ["REF_240M_CTRL0"]
+sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS"]
 
 [[partitions]]
 name = "EccPeripherals"
 member = "ecc"
-description = "The ECC accelerator: the driver's words and its interrupt's (ip/espressif/ecc), the power of its memories, and what else its clock and its constant-time mode hang on: the divider, the 240 MHz reference and the eFuse word. Its gate and its reset lie in the crypto word, whose owner is `CryptoClockPeripherals`."
+description = "The ECC accelerator: the driver's words and its interrupt's (ip/espressif/ecc), the power of its memories, and what else its clock and its constant-time mode hang on: the divider and the eFuse word. Its gate and its reset lie in the crypto word, whose owner is `CryptoClockPeripherals`."
 [[partitions.parts]]
 name = "EccEngine"
 instance = "ECC"
@@ -3184,11 +3189,6 @@ name = "EccClockDivider"
 instance = "HP_SYS_CLKRST"
 registers = ["DPA_CTRL0"]
 sources = ["TRM_S31_V02_CRYPTO_CLOCKS"]
-[[partitions.parts]]
-name = "Reference240"
-instance = "HP_SYS_CLKRST"
-registers = ["REF_240M_CTRL0"]
-sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS"]
 [[partitions.parts]]
 name = "EccFuses"
 instance = "EFUSE"

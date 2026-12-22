@@ -427,17 +427,16 @@ back, because nothing left the domain.
 
 `Hardware::ecc` has the unit's `Accelerator` (`ip/espressif/ecc`), its
 interrupt's part (source 57) and the power of its memories (`EccMemories`).
-Its gate, its reset and the source of its clock lie in the crypto word, which
-goes with AES. No driver is over it.
+Its gate and its reset are operations of `Hardware::crypto_clocks`. No driver is over it.
 
 ## Typical AES
 
 `Hardware::aes`, transferred through the root's adoption resources, owns
-the AES program and IRQ parts and the complete
-`HP_SYS_CLKRST.CRYPTO_CTRL0` word. `into_polled` consumes the router's
-`Silent<AesInterrupt>` proof: the interrupt tells the end of a transfer by DMA
+the AES program and IRQ parts. Its gate and its reset are operations of the
+crypto clocks (`Hardware::crypto_clocks`, a device of `ip/hp-sys-clkrst`):
+`into_polled` consumes AES's part of them (`AesClock`), set up once from their
+source, and the router's `Silent<AesInterrupt>` proof: the interrupt tells the end of a transfer by DMA
 alone, and nothing transfers by DMA. The owner exposes the Typical register
 atoms;
-`oer-chips-esp32s31-drivers-aes` owns the sequence and waits. Clock/reset writes preserve
-sibling and reserved bits; no fixed whole-word clock image is granted.
+`oer-chips-esp32s31-drivers-aes` owns the sequence and waits.
 SOURCE: ESP_IDF_4D80C1B2_S31_AES and TRM_S31_V01_AES in the register model.

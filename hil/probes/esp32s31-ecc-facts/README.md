@@ -16,11 +16,11 @@ The host program holds the expected results and the verdict
 ## Access
 
 The accelerator's parts and AES's are the root's (`Hardware::ecc`,
-`Hardware::aes`). The crypto word lies with the AES owner, which lends it. The
-probe names the PAC for the words around the accelerator (`src/clocks.rs`),
-over which the HAL has no operation: the divider, the reference and the
-eFuse's word are read, and the reference is switched on. It comes from the
-BBPLL, as the USB console's clock does, so nothing here switches it off.
+`Hardware::aes`), and so are the crypto clocks they run on
+(`Hardware::crypto_clocks`). Clocks that are on have no other source, so a
+command that asks for another takes them down and sets them up. The 240 MHz
+reference comes from the BBPLL, as the USB console's clock does; its gate
+stays open.
 
 The software curve is the `p256` crate itself (`src/software.rs` says why not
 `oer-portable-curve-software`).
@@ -29,7 +29,7 @@ The software curve is the `p256` crate itself (`src/software.rs` says why not
 
 | Endpoint | What |
 |---|---|
-| `ecc-facts/find` | the words around the accelerator before the image's first write to them, and now |
+| `ecc-facts/find` | the words around the accelerator before the image's first write to them |
 | `ecc-facts/calculate` | one calculation: its time, the verdict, the memories |
 | `ecc-facts/cut` | a calculation cut in the middle by the clock word's reset or by its start cleared; when the start clears, or a multiplication started at once |
 | `ecc-facts/interrupted` | a calculation whose end is the interrupt |

@@ -331,7 +331,13 @@ impl Root {
                 super_watchdog: oer_chips_esp32s31_ip_lp_wdt_block::SuperWatchdog::new(lp_wdt_swd),
             },
             resources: RuntimeResources {
-                aes: crate::peripherals::aes::AesParts::new(aes, crypto_clock),
+                aes: crate::peripherals::aes::AesParts::new(aes),
+                crypto_clocks: crate::peripherals::crypto_clocks::CryptoClocks::new(
+                    crypto_clock.crypto_clock,
+                ),
+                reference_240: crate::peripherals::crypto_clocks::Reference240::new(
+                    crypto_clock.reference240,
+                ),
                 ecc: crate::peripherals::ecc::EccParts::new(ecc),
                 system_timer: SystemTimer::new(system_timer),
                 timg0_alarm: Timg0AlarmParts::new(timer_group0),

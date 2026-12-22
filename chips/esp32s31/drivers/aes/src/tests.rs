@@ -59,29 +59,29 @@ struct Port {
     /// Every atom called, in order.
     calls: std::vec::Vec<&'static str>,
 }
+impl Port {
+    /// What the accelerator's reset does.
+    fn erase(&mut self) {
+        self.key = [0; 8];
+        self.input = [0; 4];
+        self.output = [0; 4];
+        self.started = false;
+    }
+}
 struct Fake(Rc<RefCell<Port>>);
 impl Registers for Fake {
-    fn enable_clock(&mut self) {
-        self.0.borrow_mut().calls.push("enable_clock");
+    fn run_from_reset(&mut self) {
+        self.0.borrow_mut().calls.push("run_from_reset");
         self.0.borrow_mut().clock = Gate::On;
+        self.0.borrow_mut().erase();
     }
-    fn disable_clock(&mut self) {
-        self.0.borrow_mut().calls.push("disable_clock");
+    fn reset(&mut self) {
+        self.0.borrow_mut().calls.push("reset");
+        self.0.borrow_mut().erase();
+    }
+    fn close_gate(&mut self) {
+        self.0.borrow_mut().calls.push("close_gate");
         self.0.borrow_mut().clock = Gate::Off;
-    }
-    fn assert_reset(&mut self) {
-        self.0.borrow_mut().calls.push("assert_reset");
-        let mut p = self.0.borrow_mut();
-        p.key = [0; 8];
-        p.input = [0; 4];
-        p.output = [0; 4];
-        p.started = false;
-    }
-    fn release_reset(&mut self) {
-        self.0.borrow_mut().calls.push("release_reset");
-    }
-    fn release_parent_resets(&mut self) {
-        self.0.borrow_mut().calls.push("release_parent_resets");
     }
     fn disable_interrupt(&mut self) {
         self.0.borrow_mut().calls.push("disable_interrupt");
@@ -245,13 +245,7 @@ fn encryption_and_decryption_select_their_mode_and_agree_with_the_cipher() {
 
 /// The stop's calls: the block reset, the key and block words erased, the
 /// clock gated.
-const STOP: [&str; 5] = [
-    "assert_reset",
-    "release_reset",
-    "write_key",
-    "write_block",
-    "disable_clock",
-];
+const STOP: [&str; 4] = ["reset", "write_key", "write_block", "close_gate"];
 
 /// A block that times out or ends in another state returns its typed error
 /// and erases the block; it ends its run, whose later blocks answer the same
@@ -314,10 +308,7 @@ fn a_failed_block_ends_its_run_and_the_next_load_starts_again() {
         // again with its own error.
         port.borrow_mut().calls.clear();
         let mut keyed = engine.load(&key).expect("a start like the first");
-        assert_eq!(
-            port.borrow().calls[..3],
-            ["enable_clock", "assert_reset", "release_reset"]
-        );
+        assert_eq!(port.borrow().calls[0], "run_from_reset");
         let mut block = plain;
         assert_eq!(keyed.decrypt(&mut block), Err(error));
         drop(keyed);
@@ -394,10 +385,7 @@ fn the_load_and_the_clear_call_the_atoms_in_the_vendor_order() {
     assert_eq!(
         port.borrow().calls,
         [
-            "enable_clock",
-            "assert_reset",
-            "release_reset",
-            "release_parent_resets",
+            "run_from_reset",
             "disable_interrupt",
             "disable_dma",
             "disable_pseudo_rounds",
@@ -408,16 +396,7 @@ fn the_load_and_the_clear_call_the_atoms_in_the_vendor_order() {
     );
     port.borrow_mut().calls.clear();
     drop(keyed);
-    assert_eq!(
-        port.borrow().calls,
-        [
-            "assert_reset",
-            "release_reset",
-            "write_key",
-            "write_block",
-            "disable_clock",
-        ]
-    );
+    assert_eq!(port.borrow().calls, STOP);
 }
 
 /// A run writes the mode word once a direction: blocks in one direction

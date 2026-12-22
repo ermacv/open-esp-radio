@@ -2,7 +2,7 @@
 //! placement: the owners call them, and host tests run them on memory.
 #![forbid(unsafe_code)]
 
-use oer_chips_esp32s31_pac::{aes, hp_sys_clkrst};
+use oer_chips_esp32s31_pac::aes;
 use oer_portable_bounded::Index;
 use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::Placement;
@@ -29,25 +29,6 @@ const _: () = if aes::text_in::COUNT != 4 || aes::text_out::COUNT != 4 || aes::k
     panic!("AES block/key geometry");
 };
 
-pub(super) fn enable_clock<P: Placement>(clock: &mut hp_sys_clkrst::CryptoClock<P>) {
-    clock.set_aes_bus_clock(oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled);
-}
-pub(super) fn disable_clock<P: Placement>(clock: &mut hp_sys_clkrst::CryptoClock<P>) {
-    clock.set_aes_bus_clock(oer_chips_esp32s31_pac::dictionaries::ClockGate::Disabled);
-}
-pub(super) fn assert_reset<P: Placement>(clock: &mut hp_sys_clkrst::CryptoClock<P>) {
-    clock.set_aes_module_reset(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted);
-}
-pub(super) fn release_reset<P: Placement>(clock: &mut hp_sys_clkrst::CryptoClock<P>) {
-    clock.set_aes_module_reset(oer_chips_esp32s31_pac::dictionaries::Reset::Released);
-}
-/// SOURCE: S31 aes_ll_reset_register: parent crypto and DS resets hold AES.
-pub(super) fn release_parent_resets<P: Placement>(clock: &mut hp_sys_clkrst::CryptoClock<P>) {
-    clock.modify_crypto_ctrl0(|w| {
-        w.clear_reg_crypto_rst_en();
-        w.clear_reg_crypto_ds_rst_en();
-    });
-}
 pub(super) fn disable_interrupt<P: Placement>(program: &mut aes::AesProgram<P>) {
     program.modify_int_ena(|w| {
         w.clear_int_ena();
