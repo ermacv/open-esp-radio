@@ -4,8 +4,9 @@ use oer_protocols_ieee802_wire::Eui48;
 
 use super::{
     AP_BEACON_CAPACITY, ApBeaconBuildError, ApBeaconProtectionError, dtim, stamp,
-    update_bss_protection, write_ht_beacon, write_tim_partial_virtual_bitmap,
+    update_bss_protection, write_ht_beacon, write_tim,
 };
+use crate::management::AssociationId;
 use crate::{
     channel::{ChannelWidth, Ghz2_4Channel},
     ht::HtDuplicateMcs32,
@@ -14,6 +15,13 @@ use crate::{
     security::{BssSecurityElements, test_elements},
     ssid::Ssid,
 };
+
+/// The identifiers `values`, as the clients that wait.
+fn aids(values: &[u16]) -> impl Iterator<Item = AssociationId> + Clone {
+    values
+        .iter()
+        .map(|value| AssociationId::new(*value).unwrap())
+}
 
 fn beacon() -> [u8; 44] {
     let mut bytes = [0_u8; 44];
@@ -254,14 +262,7 @@ fn protection_update_rewrites_only_erp_and_ht_operation_after_tim_growth() {
         ApBssProtection::default(),
     )
     .unwrap();
-    let mut bitmap = crate::beacon::TimVirtualBitmap::<4>::try_new().unwrap();
-    bitmap
-        .set(
-            crate::management::AssociationId::new(25).unwrap(),
-            crate::station_beacon::BufferedTraffic::Buffered,
-        )
-        .unwrap();
-    let len = write_tim_partial_virtual_bitmap(&mut bytes, len, bitmap.partial()).unwrap();
+    let len = write_tim(&mut bytes, len, aids(&[25])).unwrap();
     let before = bytes;
 
     let protection = ApBssProtection {
@@ -404,16 +405,47 @@ fn protection_update_refuses_truncated_elements_before_mutating_the_frame() {
 }
 
 #[test]
+fn the_tim_is_the_canonical_bitmap_of_who_waits_and_moves_what_follows() {
+    // (who waits, Bitmap Control, the Partial Virtual Bitmap).
+    for (waiting, control, bitmap) in [
+        (&[][..], 0, &[0][..]),
+        (&[1], 0, &[0x02]),
+        (&[7, 8, 15], 0, &[0x80, 0x81]),
+        // N1 is even: a bit in octet 1 keeps octet 0.
+        (&[9], 0, &[0x00, 0x02]),
+        (&[25], 2, &[0x00, 0x02]),
+        (&[16, 40], 2, &[0x01, 0, 0, 0x01]),
+        (&[2007], 250, &[0x80]),
+    ] {
+        let mut storage = [0; 64];
+        storage[..44].copy_from_slice(&beacon());
+        // The group's bit stays, and an element follows the TIM.
+        storage[42] |= 1;
+        storage[44..47].copy_from_slice(&[42, 1, 7]);
+        let length = write_tim(&mut storage, 47, aids(waiting)).unwrap();
+        assert_eq!(length, 46 + bitmap.len());
+        assert_eq!(usize::from(storage[39]), 3 + bitmap.len());
+        assert_eq!(storage[42], control | 1);
+        assert_eq!(&storage[43..43 + bitmap.len()], bitmap);
+        assert_eq!(storage[length - 3..length], [42, 1, 7]);
+        // Back to nobody: the frame is as it was.
+        assert_eq!(write_tim(&mut storage, length, aids(&[])), Some(47));
+        assert_eq!(storage[42..47], [1, 0, 42, 1, 7]);
+        assert!(storage[47..].iter().all(|octet| *octet == 0));
+    }
+    // No room: nothing moves.
+    let mut full = beacon();
+    let before = full;
+    assert_eq!(write_tim(&mut full, 44, aids(&[1, 2007])), None);
+    assert_eq!(full, before);
+}
+
+#[test]
 fn tim_updates_refuse_hostile_lengths_and_truncated_frames_without_moving_bytes() {
-    let bitmap = super::TimVirtualBitmap::<2>::try_new().unwrap();
-    let partial = bitmap.partial();
     for length in [0, 35, 37, 38, 39, 40, 43, 45, usize::MAX] {
         let mut storage = beacon();
         let before = storage;
-        assert_eq!(
-            write_tim_partial_virtual_bitmap(&mut storage, length, partial),
-            None
-        );
+        assert_eq!(write_tim(&mut storage, length, aids(&[])), None);
         assert_eq!(storage, before);
     }
 }

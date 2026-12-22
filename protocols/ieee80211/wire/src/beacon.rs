@@ -20,7 +20,6 @@ use crate::{
 };
 
 pub const AP_BEACON_CAPACITY: usize = 256;
-pub const TIM_MAX_VIRTUAL_BITMAP_OCTETS: usize = 251;
 
 const MANAGEMENT_HEADER_LEN: usize = 24;
 const BEACON_FIXED_BODY_LEN: usize = 12;
@@ -34,105 +33,6 @@ pub enum ApBeaconBuildError {
     OutputTooSmall {
         required: usize,
     },
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TimBitmapError {
-    InvalidCapacity {
-        bitmap_octets: usize,
-    },
-    AssociationIdOutsideCapacity {
-        association_id: AssociationId,
-        bitmap_octets: usize,
-    },
-}
-
-/// Fixed-capacity owner for the complete virtual bitmap in one AP profile.
-///
-/// `OCTETS` is validated when the value is constructed. Setting an AID beyond
-/// that profile fails explicitly instead of aliasing it through `aid & 7`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TimVirtualBitmap<const OCTETS: usize> {
-    octets: [u8; OCTETS],
-}
-
-impl<const OCTETS: usize> TimVirtualBitmap<OCTETS> {
-    pub const fn try_new() -> Result<Self, TimBitmapError> {
-        if OCTETS == 0 || OCTETS > TIM_MAX_VIRTUAL_BITMAP_OCTETS {
-            return Err(TimBitmapError::InvalidCapacity {
-                bitmap_octets: OCTETS,
-            });
-        }
-        Ok(Self {
-            octets: [0; OCTETS],
-        })
-    }
-
-    pub fn set(
-        &mut self,
-        association_id: AssociationId,
-        traffic: crate::station_beacon::BufferedTraffic,
-    ) -> Result<(), TimBitmapError> {
-        let aid = association_id.value();
-        let octet = usize::from(aid / 8);
-        let Some(value) = self.octets.get_mut(octet) else {
-            return Err(TimBitmapError::AssociationIdOutsideCapacity {
-                association_id,
-                bitmap_octets: OCTETS,
-            });
-        };
-        let mask = 1_u8 << (aid % 8);
-        if traffic == crate::station_beacon::BufferedTraffic::Buffered {
-            *value |= mask;
-        } else {
-            *value &= !mask;
-        }
-        Ok(())
-    }
-
-    /// Derive canonical N1/N2 bounds for the Partial Virtual Bitmap field.
-    /// N1 is even, so a set bit in odd octet 1 still retains octet 0.
-    pub fn partial(&self) -> TimPartialVirtualBitmap<'_> {
-        if self.octets.iter().all(|octet| *octet == 0) {
-            // The standard's canonical empty bitmap is one zero octet.
-            return TimPartialVirtualBitmap {
-                bitmap_offset: 0,
-                octets: &[0],
-            };
-        }
-        let mut octets = self.octets.as_slice();
-        let mut bitmap_offset = 0_u8;
-        // N1 is even. Each removed pair is part of the fixed <=251-octet
-        // capacity, so the geometry counter never reaches u8::MAX.
-        while let [0, 0, rest @ ..] = octets {
-            octets = rest;
-            bitmap_offset = bitmap_offset.saturating_add(2);
-        }
-        while let [rest @ .., 0] = octets {
-            octets = rest;
-        }
-        TimPartialVirtualBitmap {
-            bitmap_offset,
-            octets,
-        }
-    }
-}
-
-/// Borrowed canonical Partial Virtual Bitmap and its absolute even N1 offset.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TimPartialVirtualBitmap<'bitmap> {
-    bitmap_offset: u8,
-    octets: &'bitmap [u8],
-}
-
-impl<'bitmap> TimPartialVirtualBitmap<'bitmap> {
-    pub const fn bitmap_offset(self) -> u8 {
-        self.bitmap_offset
-    }
-
-    pub const fn octets(self) -> &'bitmap [u8] {
-        self.octets
-    }
 }
 
 /// Beacon, management subtype 8, every flag clear (IEEE Std 802.11-2020,
@@ -253,7 +153,7 @@ pub fn write_ht_beacon(
 /// Replace the ERP Information and HT Operation protection fields of one
 /// beacon or probe-response template in place.
 ///
-/// Every other byte, including the TIM that [`write_tim_partial_virtual_bitmap`]
+/// Every other byte, including the TIM that [`write_tim`]
 /// resizes, is retained. A 2.4 GHz template (one with a DSSS Parameter Set)
 /// needs both elements, a 5 GHz one the HT Operation; a template without
 /// them is rejected unchanged.
@@ -506,53 +406,64 @@ pub fn dtim(bytes: &[u8]) -> Option<(usize, u8, u8)> {
     None
 }
 
-/// Replace the TIM Partial Virtual Bitmap while preserving every following
-/// information element in the bounded beacon owner.
+/// Write the TIM's Partial Virtual Bitmap: a bit for each identifier of
+/// `waiting`, the clients an access point holds individually addressed frames
+/// for. Every following information element keeps its octets.
 ///
-/// The returned length reflects canonical one- through 251-octet N1/N2
-/// compression. Capacity and all existing TIM bounds are checked before the
-/// frame is moved, so `None` leaves `storage` unchanged.
-pub fn write_tim_partial_virtual_bitmap(
+/// The bitmap is the standard's canonical one (IEEE Std 802.11-2020,
+/// 9.4.2.5): from the largest even octet N1 before which every bit is zero to
+/// the last octet N2 with a bit set, or one zero octet when nobody waits.
+///
+/// The length of the frame, which grows or shrinks with the bitmap. Capacity
+/// and the present TIM are checked before the frame is moved, so `None`
+/// leaves `storage` unchanged.
+pub fn write_tim(
     storage: &mut [u8],
     frame_len: usize,
-    partial: TimPartialVirtualBitmap<'_>,
+    waiting: impl Iterator<Item = AssociationId> + Clone,
 ) -> Option<usize> {
     let frame = storage.get(..frame_len)?;
     let (tim_offset, _, _) = dtim(frame)?;
     let current_body_len = usize::from(*frame.get(tim_offset.checked_add(1)?)?);
-    if current_body_len < 4 || partial.octets.is_empty() {
+    if current_body_len < 4 {
         return None;
     }
     let current_end = tim_offset.checked_add(2_usize.checked_add(current_body_len)?)?;
     if current_end > frame_len {
         return None;
     }
-    let desired_body_len = 3_usize.checked_add(partial.octets.len())?;
+    let octet = |id: AssociationId| id.value() / 8;
+    // N1 is even; an identifier's octet is at most 250.
+    let first = waiting.clone().map(octet).min().unwrap_or(0) & !1;
+    let last = waiting.clone().map(octet).max().unwrap_or(0);
+    let octets = usize::from(last.checked_sub(first)?).checked_add(1)?;
+    let desired_body_len = 3_usize.checked_add(octets)?;
     let desired_body_len_u8 = u8::try_from(desired_body_len).ok()?;
-    let new_len = if desired_body_len >= current_body_len {
-        frame_len.checked_add(desired_body_len.checked_sub(current_body_len)?)?
-    } else {
-        frame_len.checked_sub(current_body_len.checked_sub(desired_body_len)?)?
-    };
+    let new_len = frame_len
+        .checked_sub(current_body_len)?
+        .checked_add(desired_body_len)?;
     if new_len > storage.len() {
         return None;
     }
 
-    let desired_end = tim_offset.checked_add(2)?.checked_add(desired_body_len)?;
+    let bitmap_at = tim_offset.checked_add(5)?;
+    let desired_end = bitmap_at.checked_add(octets)?;
     if desired_end != current_end {
         crate::encoding::move_within(storage, current_end..frame_len, desired_end).ok()?;
     }
 
     *storage.get_mut(tim_offset.checked_add(1)?)? = desired_body_len_u8;
-    let group_indication =
-        TimBitmapControl::from_bytes([*storage.get(tim_offset.checked_add(4)?)?]).group();
-    *storage.get_mut(tim_offset.checked_add(4)?)? =
-        TimBitmapControl::from_bytes([partial.bitmap_offset])
-            .with_group(group_indication)
-            .to_bytes()[0];
-    oer_portable_wire::Writer::new(storage.get_mut(tim_offset.checked_add(5)?..desired_end)?)
-        .write(partial.octets)
-        .ok()?;
+    let control = storage.get_mut(tim_offset.checked_add(4)?)?;
+    let group = TimBitmapControl::from_bytes([*control]).group();
+    *control = TimBitmapControl::from_bytes([u8::try_from(first).ok()?])
+        .with_group(group)
+        .to_bytes()[0];
+    let bitmap = storage.get_mut(bitmap_at..desired_end)?;
+    bitmap.fill(0);
+    for id in waiting {
+        let at = usize::from(octet(id).checked_sub(first)?);
+        *bitmap.get_mut(at)? |= 1 << (id.value() % 8);
+    }
     if new_len < frame_len {
         storage.get_mut(new_len..frame_len)?.fill(0);
     }

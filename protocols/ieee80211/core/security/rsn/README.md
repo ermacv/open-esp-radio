@@ -13,20 +13,14 @@ execute its typed transmit and key-install requests.
 | `bip`, `management_ccmp` | BIP IPN allocation and replay, and the management CCMP receiver over the stateless transforms in `oer-protocols-ieee80211-core-security-cipher`; the management receiver's PN frontier is `oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayFrontier`; their receive errors add `Replay` to the transform's refusals |
 | `element` | Association RSN element policy and selection of its first supported suite; wire syntax is `oer_protocols_ieee80211_wire::security::rsn` |
 | `crypto` | Zeroizing PMK/PTK owners, PSK passphrase derivation and the association security binding |
-| `nonce` | Boot-seeded ChaCha20 owner for fresh supplicant nonces |
+| `nonce` | Boot-seeded ChaCha20 owner for fresh nonces and a run's group key: a role's `oer_portable_crypto::random::RandomSource` |
 | `eapol` | Message classification and MIC verification of EAPOL-Key packets the codec checked (`oer_protocols_ieee80211_wire::eapol::EapolKey`), and their owned copies; an AES-CMAC MIC runs on the caller's engine |
 | `frames` | Which EAPOL-Key fields each handshake message sends, the MIC it computes, which elements and KDEs a Key Data carries, and owned security elements; the EAPOL-Key layout and its MIC field, GTK/IGTK KDEs, Key Data elements and padding, SAE element IDs and status codes are `oer-protocols-ieee80211-wire`'s |
-| `state` | Station and authenticator four-way-handshake transitions |
+| `state` | The transition errors of both four-way handshakes |
 | `supplicant` | Station orchestration: the EAPOL-Key MIC and the RFC 3394 key-data unwrap over the caller's synchronous `oer_portable_crypto::block::Aes128Engine`, lent to each call that needs it, typed key-install requests and their completions, response deadlines |
-| `authenticator` | Access point orchestration: PTK derivation from the association's PMK, Message 2 and 4 MIC verification on the caller's engine, the binding of the station's security IEs and the Message 3 wrap (software AES) and MIC over key data the access point supplies |
+| `authenticator` | The access point's four-way handshake with one client: PTK derivation from the PMK lent to the step, Message 2 and 4 MIC verification, the binding of the station's security IEs, and Message 1 and 3 built over the caller's engine with the key data the access point supplies |
 | `pmksa` | The PMKSA cache of both roles: per peer and, for a station, per SSID |
-| `keys`, `retry` | Owned CCMP key installs and event-driven EAPOL retransmission |
-
-The authenticator's Message 3 wrap names its engine (software AES): that
-form is debt by the rule of
-[`docs/architecture.md`, "Ownership"](../../../../../docs/architecture.md#ownership),
-removed when the roles are written (the plan's step "the radio's controller
-and the roles").
+| `keys` | Owned CCMP key installs |
 
 `oer-protocols-ieee80211-core-security-cipher` owns CCMP and BIP-CMAC-128 over the
 caller's AES-128 engine and the WPA2 key data's place (`key_data::RsnKeyData`);
@@ -161,13 +155,18 @@ Tests retain local allowances for assertions and fixture construction. The
 `test-support` feature exposes owned-buffer invalidation only for caller
 regressions; production owners have no such mutator.
 
-The authenticator sends every Message 1 and Message 3, a retransmission
-included, under a new and larger Key Replay Counter its handshake
-(`authenticator.rs::RsnApHandshake`) takes; the retry schedule (`retry`) owns
-only timing and the message kind. A counter is never handed out twice, but
-only a transmission whose frame was built is awaited: a Message 2 or 4 may
+The access point's handshake with one client is
+`authenticator::RsnApHandshake`, a sum by the message it stands at: Message 1
+with its ANonce, or Message 3 with the PTK a Message 2 proved. It holds no
+PMK: `on_eapol` is lent the key of the step, and the binding taken at the
+association says whether that key is the one the station's security elements
+were bound under. It has no clock: when a message goes again is its caller's.
+
+`message` takes a new and larger Key Replay Counter for every transmission, a
+repeat included, beginning at 1; a counter is never handed out twice, but only
+a transmission whose frame was built is awaited: a Message 2 or 4 may
 answer any of the latest `RSN_AP_REPLAY_WINDOW` built transmissions of its
-step, so a retransmission never invalidates an earlier frame the station may
+step, so a repeat never invalidates an earlier frame the station may
 have answered, and a frame that failed to build is neither awaited nor evicts
 one; other counters are refused as stale peer input. The window closes when
 the step completes: a later Message 4 neither authorizes nor installs a key

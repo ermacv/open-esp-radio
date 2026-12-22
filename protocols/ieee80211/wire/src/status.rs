@@ -75,13 +75,19 @@ pub struct ReasonCode(u16);
 impl ReasonCode {
     /// Unspecified reason.
     pub const UNSPECIFIED: Self = Self(1);
+    /// The previous authentication is no longer valid.
+    pub const PREVIOUS_AUTHENTICATION_INVALID: Self = Self(2);
     /// Deauthenticated because the sending STA is leaving (or has left) the
     /// IBSS or ESS.
     pub const DEAUTH_LEAVING: Self = Self(3);
+    /// Disassociated due to inactivity.
+    pub const INACTIVITY: Self = Self(4);
     /// Class 2 frame received from a nonauthenticated STA.
     pub const INVALID_CLASS2_FRAME: Self = Self(6);
     /// Class 3 frame received from a nonassociated STA.
     pub const INVALID_CLASS3_FRAME: Self = Self(7);
+    /// The STA requesting (re)association is not authenticated.
+    pub const NOT_AUTHENTICATED: Self = Self(9);
     /// 4-way handshake timeout.
     pub const FOUR_WAY_HANDSHAKE_TIMEOUT: Self = Self(15);
     /// Requested from the peer STA due to timeout.

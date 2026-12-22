@@ -5,22 +5,21 @@ edition.workspace = true
 rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
-description = "Executor- and chip-independent single-peer Wi-Fi access-point MLME"
+description = "Executor- and chip-independent Wi-Fi access-point control plane"
 
 [dependencies]
-oer-portable-aes-software = { path = "../../../../../portable/aes-software" }
+oer-portable-bounded = { path = "../../../../../portable/bounded" }
 oer-portable-crypto = { path = "../../../../../portable/crypto" }
-oer-protocols-ieee80211-core-security-cipher = { path = "../../security/cipher" }
+oer-portable-memory = { path = "../../../../../portable/memory" }
+oer-portable-time = { path = "../../../../../portable/time" }
+oer-protocols-ieee802-wire = { path = "../../../../ieee802/wire" }
+oer-protocols-ieee80211-contracts-security = { path = "../../../contracts/security" }
+oer-protocols-ieee80211-core-security-rsn = { path = "../../security/rsn" }
 oer-protocols-ieee80211-core-upper-mac = { path = "../../upper-mac" }
 oer-protocols-ieee80211-wire = { path = "../../../wire" }
-oer-protocols-ieee802-wire = { path = "../../../../ieee802/wire" }
-oer-protocols-ieee80211-core-security-rsn = { path = "../../security/rsn" }
-oer-portable-time = { path = "../../../../../portable/time" }
-oer-protocols-ieee80211-contracts-security = { path = "../../../contracts/security" }
 
 [dev-dependencies]
-oer-portable-bounded = { path = "../../../../../portable/bounded" }
-oer-portable-wire = { path = "../../../../../portable/wire" }
+oer-portable-aes-software = { path = "../../../../../portable/aes-software" }
 
 [lints]
 workspace = true
