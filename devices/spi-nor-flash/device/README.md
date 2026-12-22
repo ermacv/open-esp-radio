@@ -15,8 +15,10 @@ The DIO and QIO reads carry their continuous-mode bits in the address
 phase, as the ROM counts them: 28 and 32 bits. Which read a chip sends is
 its boot's mode, a fact of the chip (`[rom.boot] first-image-mode`).
 
-What sits on a module (its maker, its JEDEC identifier, its parameter
-table) is not read: the type is named by the commands it is sent. A
+The type is named by the commands it is sent, not by a part: no source
+names the part a module carries. What was read of the stand's boards, and
+that its parameter table agrees with these reads, is said in
+`../facts/type.toml`. No code reads the identifier or the table. A
 module's facts name this directory in their device list
 (`[[module.devices]]`, `role = "flash"`, `device =
 "devices/spi-nor-flash"`).

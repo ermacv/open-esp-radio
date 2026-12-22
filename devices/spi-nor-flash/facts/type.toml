@@ -1,8 +1,13 @@
 # A serial NOR flash, as a package, a module or a board carries it beside
 # the SoC: the read commands a command port and a cache-side port send it.
-# A module's facts name the flash by this directory. What sits on a module
-# (its maker, its JEDEC identifier, its parameter table) is not read: the
-# type is named by the commands it is sent.
+# A module's facts name the flash by this directory. The type is named by
+# the commands it is sent, not by a part: no source names the part a module
+# carries. The three ESP32-S31 boards of the stand carry one, JEDEC
+# identifier 46 40 18, and its parameter table (SFDP, revision 1.6) states
+# the four reads of two and four data lines as they stand here: the opcode,
+# the mode clocks and the wait clocks of each. It states no clocks for the
+# reads on one line. SOURCE: stand run
+# `evidence/711/2026-12-22-flash-id-and-sfdp.md`.
 
 [type]
 name = "SPI_NOR_FLASH"
