@@ -12,42 +12,44 @@
 //! observation finds it, and nothing is opened.
 //!
 //! Built with `restore-fields`, the receiver keeps the boot's table in a
-//! [`Book`] and runs a tracking pass at threshold zero after each bring-up's
-//! channel; built without, its observer is [`Unobserved`], which reads and
+//! `book::Book` and reads the point after each bring-up's channel and after the
+//! first tracking pass of its run; built without, its observer is [`Unobserved`], which reads and
 //! runs nothing and refuses the table.
 
-use crate::radio::{
-    BringUpObserver, Failure, Phy, Place, Radio, RadioTimer, Unobserved, phase, rf_open,
-};
-use oer_hil_services_radio_pair::{
-    self as service, BusForRead, FieldsRead, RESTORE_POINTS, RestoreAt, RestoreFieldValues,
-    RestorePoint, RestoreTable, ToneArm, ToneControl,
-};
+use crate::phy::{Phy, Place};
+use crate::radio::Radio;
+use oer_hil_services_radio_pair::{self as service, RestoreAt, RestoreTable};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::owner::{ChipPhy, PhyStateRight};
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
-use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::ModemBus;
-use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
-use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 
 /// The receiver's observer of its bring-ups, chosen by its build.
 #[cfg(feature = "restore-fields")]
-pub(crate) type Observer = Book;
+pub(crate) type Observer = book::Book;
 /// The receiver's observer of its bring-ups, chosen by its build.
 #[cfg(not(feature = "restore-fields"))]
 pub(crate) type Observer = Unobserved;
 
-/// What the receiver's worker shows its observer beside a bring-up: the
-/// boot's point, each take-down's, and the table asked for.
-pub(crate) trait Restore: BringUpObserver + Default {
+/// What the receiver's session shows its observer: the boot's point, each
+/// bring-up's, each take-down's, and the table asked for.
+pub(crate) trait Restore: Default {
     /// The radio split, before any request.
     fn boot(&mut self, radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>, bus: &mut AnalogBus);
+    /// The PHY at rest, its registration next.
+    fn before_registration(&mut self, place: &mut Place<'_, '_>);
+    /// RF open at `at`.
+    fn open(&mut self, at: RestoreAt, phy: &mut Phy<'_, '_, '_>);
     /// The PHY's guard ended by a take-down.
     fn taken_down(&mut self, place: &mut Place<'_, '_>);
     /// The answer to [`service::RestoreFields`].
     fn table(&self) -> RestoreTable;
 }
 
+/// The observer that reads nothing.
+#[cfg(not(feature = "restore-fields"))]
+#[derive(Default)]
+pub(crate) struct Unobserved;
+
+#[cfg(not(feature = "restore-fields"))]
 impl Restore for Unobserved {
     fn boot(
         &mut self,
@@ -57,6 +59,10 @@ impl Restore for Unobserved {
     ) {
     }
 
+    fn before_registration(&mut self, _place: &mut Place<'_, '_>) {}
+
+    fn open(&mut self, _at: RestoreAt, _phy: &mut Phy<'_, '_, '_>) {}
+
     fn taken_down(&mut self, _place: &mut Place<'_, '_>) {}
 
     fn table(&self) -> RestoreTable {
@@ -64,157 +70,5 @@ impl Restore for Unobserved {
     }
 }
 
-/// The boot's table: each point in the order it was read, the starts
-/// begun, and the points that came after the table was full.
-#[derive(Default)]
-pub(crate) struct Book {
-    points: heapless::Vec<RestorePoint, RESTORE_POINTS>,
-    /// The bring-ups begun this boot: the start each point belongs to.
-    starts: u8,
-    not_kept: u8,
-}
-
-impl Book {
-    fn keep(&mut self, at: RestoreAt, read: FieldsRead) {
-        let point = RestorePoint {
-            at,
-            start: self.starts,
-            read,
-        };
-        if self.points.push(point).is_err() {
-            self.not_kept = self.not_kept.saturating_add(1);
-        }
-    }
-}
-
-impl BringUpObserver for Book {
-    fn before_registration(&mut self, place: &mut Place<'_, '_>) {
-        self.starts = self.starts.saturating_add(1);
-        self.keep(
-            RestoreAt::BeforeRegistration,
-            at_rest(place.registers_at_rest()),
-        );
-    }
-
-    fn registered(&mut self, phy: &mut Phy<'_, '_, '_>) -> Result<(), Failure> {
-        self.keep(RestoreAt::Registered, with_rf_open(phy)?);
-        Ok(())
-    }
-
-    /// The channel's point, then one tracking pass at threshold zero (its
-    /// common and transmit branches due) and its point; the vendor's
-    /// threshold again.
-    async fn tuned(
-        &mut self,
-        phy: &mut Phy<'_, '_, '_>,
-        sensor: &PoweredTemperature<'_>,
-        timer: &RadioTimer<'_>,
-    ) -> Result<(), Failure> {
-        self.keep(RestoreAt::Tuned, with_rf_open(phy)?);
-        let pass = crate::radio::track(
-            &mut *phy,
-            sensor,
-            timer,
-            oer_soc_espressif_esp32s31_drivers_radio_phy::NoopPhyObserver,
-            crate::radio::Policy::CalibrationForced,
-        )?;
-        self.keep(
-            RestoreAt::Tracked {
-                common: matches!(pass.calibration_common, service::Branch::Committed),
-            },
-            with_rf_open(phy)?,
-        );
-        Ok(())
-    }
-}
-
-impl Restore for Book {
-    fn boot(&mut self, radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>, bus: &mut AnalogBus) {
-        self.keep(
-            RestoreAt::Boot,
-            at_rest(radio.phy_module(right, bus).registers_at_rest()),
-        );
-    }
-
-    fn taken_down(&mut self, place: &mut Place<'_, '_>) {
-        self.keep(RestoreAt::TakenDown, at_rest(place.registers_at_rest()));
-    }
-
-    fn table(&self) -> RestoreTable {
-        RestoreTable::Table {
-            points: self.points.clone(),
-            not_kept: self.not_kept,
-        }
-    }
-}
-
-/// The fields at rest, no registration alive: the modem's domain read
-/// first, its bus clock opened for the read alone when closed.
-fn at_rest(
-    registers: oer_soc_espressif_esp32s31_hal::radio::domain::PhyHardware<'_>,
-) -> FieldsRead {
-    let mut clock = crate::image::modem_bus_clock();
-    let conf = clock.read_modem_conf();
-    if !conf.modem_apb_clk_en() || conf.modem_rst_en() {
-        return FieldsRead::DomainOff;
-    }
-    let bus = match clock.read_modem_ctrl0().reg_modem_clk_en() {
-        RegModemClkEn::Enabled => BusForRead::Open,
-        RegModemClkEn::Disabled => BusForRead::Opened,
-    };
-    if let BusForRead::Opened = bus {
-        clock.modify_modem_ctrl0(|w| {
-            w.set_reg_modem_clk_en(RegModemClkEn::Enabled);
-        });
-    }
-    let fields = values(&registers);
-    if let BusForRead::Opened = bus {
-        clock.modify_modem_ctrl0(|w| {
-            w.set_reg_modem_clk_en(RegModemClkEn::Disabled);
-        });
-    }
-    FieldsRead::Read { bus, fields }
-}
-
-/// The fields with RF open, through the bus as the HAL's power observation
-/// finds it; nothing opened. RF in another state lends no registers: a
-/// failure.
-fn with_rf_open(phy: &mut Phy<'_, '_, '_>) -> Result<FieldsRead, Failure> {
-    if let ModemBus::Closed = phy.radio().observe_power().1 {
-        return Ok(FieldsRead::BusClosed);
-    }
-    Ok(FieldsRead::Read {
-        bus: BusForRead::Open,
-        fields: values(&rf_open(phy, (phase::MAINTAIN, 3))?.hardware()),
-    })
-}
-
-/// The three observers' fields.
-fn values(registers: &impl SharedPhyAccess) -> RestoreFieldValues {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband, rx_dco};
-    let (pwdet_table_low, pwdet_calibration) = baseband::observe_tx_dc_pwdet(registers);
-    let tone = baseband::observe_tone_path_0_control(registers);
-    RestoreFieldValues {
-        rx_dco_control: narrow(rx_dco::observe_control(registers).get()),
-        pwdet_table_low,
-        pwdet_calibration,
-        tone: ToneControl {
-            selector_high: tone.selector_high(),
-            bits_8_9: narrow(tone.bits_8_9_opaque().get()),
-            negated_step_or_attenuation: tone.negated_step_or_attenuation(),
-            tone: match tone.tone_enable_or_arm() {
-                oer_soc_espressif_esp32s31_hal::types::PhyTone::Disarmed => ToneArm::Disarmed,
-                oer_soc_espressif_esp32s31_hal::types::PhyTone::Armed => ToneArm::Armed,
-            },
-            bits_19_21: narrow(tone.bits_19_21_opaque().get()),
-            bits_22_23: narrow(tone.bits_22_23_opaque().get()),
-            txiq_polarity_image: narrow(tone.txiq_polarity_image().get()),
-            bits_28_31: narrow(tone.bits_28_31_opaque().get()),
-        },
-    }
-}
-
-/// A field of at most four bits, as a byte.
-fn narrow(bits: u32) -> u8 {
-    u8::try_from(bits).unwrap_or(u8::MAX)
-}
+#[cfg(feature = "restore-fields")]
+mod book;

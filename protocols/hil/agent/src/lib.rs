@@ -18,6 +18,7 @@
 
 pub mod base;
 pub mod console;
+pub mod line;
 pub mod serve;
 
 #[cfg(test)]

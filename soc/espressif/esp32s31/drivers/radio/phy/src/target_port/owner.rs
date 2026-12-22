@@ -90,11 +90,7 @@ where
 {
     /// Make the PHY's place in `slot`, in its owner's frame: the PHY's
     /// take. It holds the radio's domain, the PHY's right and the analog
-    /// bus from here to its end, and writes the production state. It
-    /// writes no register: the grant-protect request is a guard that
-    /// lives inside a tracking pass alone, so none is programmed at the
-    /// take. No registration resets the block: each begins from what the
-    /// take or the last guard's take-down left.
+    /// bus from here to its end ([`Self::over`]).
     pub fn place<'s>(
         slot: &'s mut MaybeUninit<Self>,
         radio: &'a mut RadioDomain,
@@ -102,8 +98,28 @@ where
         bus: &'a mut AnalogBus,
         timer: &'a T,
     ) -> &'s mut Self {
+        Self::over(slot, radio.phy_module(right, bus), timer)
+    }
+}
+
+impl<'a, T, P> PhyPlace<'a, T, P>
+where
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    P: RadioPlacement,
+{
+    /// Make the PHY's place in `slot` over its `module`, and write the
+    /// production state. It
+    /// writes no register: the grant-protect request is a guard that
+    /// lives inside a tracking pass alone, so none is programmed at the
+    /// take. No registration resets the block: each begins from what the
+    /// take or the last guard's take-down left.
+    pub fn over<'s>(
+        slot: &'s mut MaybeUninit<Self>,
+        module: PhyModule<'a, P>,
+        timer: &'a T,
+    ) -> &'s mut Self {
         slot.write(Self {
-            module: radio.phy_module(right, bus),
+            module,
             state: PhyState::new(crate::PhyConfig::production()),
             timer,
             rf: RfState::Out,

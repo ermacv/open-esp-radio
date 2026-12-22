@@ -1,0 +1,74 @@
+//! The application's numbers: when to track, at which shifts of the temperature
+//! a branch of a pass runs, and when RF closes.
+
+use oer_portable_time::Duration;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::owner::TRACKING_PERIOD;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::{
+    Branch, TemperatureShift, TrackingDecision, TrackingInputs,
+};
+
+/// The application's policy of the radio, a constant of its own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Policy {
+    /// The time from one tracking pass to the next, while a run lasts.
+    pub tracking_period: Duration,
+    /// The shifts at which a pass's branches run.
+    pub thresholds: Thresholds,
+    /// How long RF stays open with nobody needing it.
+    pub rf_idle: Duration,
+}
+
+impl Policy {
+    /// The vendor's period and thresholds, and RF open for `rf_idle` after the
+    /// last run. The vendor closes RF at its last user's end.
+    pub const fn vendor(rf_idle: Duration) -> Self {
+        Self {
+            tracking_period: TRACKING_PERIOD,
+            thresholds: Thresholds::VENDOR,
+            rf_idle,
+        }
+    }
+}
+
+/// The shifts of the temperature, from a branch's own reference, from which the
+/// branch runs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Thresholds {
+    /// The RFPLL's.
+    pub rfpll: TemperatureShift,
+    /// The transmit power's, on the bounded temperature.
+    pub tx_power: TemperatureShift,
+    /// The calibration's, for its common and its transmit branch.
+    pub calibration: TemperatureShift,
+}
+
+impl Thresholds {
+    /// The vendor's.
+    pub const VENDOR: Self = Self {
+        // SOURCE: libphy `phy_rfpll_cap_track_new`'s default, 15 sensor units.
+        rfpll: TemperatureShift::from_sensor_units(15),
+        // SOURCE: libphy `phy_txpwr_cal_track_new`'s relaxed threshold, selected
+        // by `phy_param[0x1ab]` = 1 of the initial data (oer-notes
+        // `research/671-registration-path-table-2026-12-13.md` §3).
+        tx_power: TemperatureShift::from_sensor_units(10),
+        // SOURCE: libphy `phy_cal_param_track`'s default, 30 sensor units.
+        calibration: TemperatureShift::from_sensor_units(30),
+    };
+
+    /// The decision on `inputs`.
+    pub fn decide(&self, inputs: &TrackingInputs) -> TrackingDecision {
+        let at = |shift: TemperatureShift, threshold: TemperatureShift| {
+            if shift >= threshold {
+                Branch::Run
+            } else {
+                Branch::Keep
+            }
+        };
+        TrackingDecision {
+            rfpll: at(inputs.rfpll, self.rfpll),
+            tx_power: at(inputs.tx_power, self.tx_power),
+            common: at(inputs.common, self.calibration),
+            transmit: at(inputs.transmit, self.calibration),
+        }
+    }
+}

@@ -53,7 +53,10 @@ while it works; one command is in work at a time by that borrow, and a
 second is answered `Rejected(Busy)`. A command's answer is moved once out of
 its future and written from where it lies. A command that gives no answer
 (`serve::Unanswered`), or an answer that cannot be encoded, is refused to
-the host as `Rejected(Internal)` and counted in `tx_dropped`. What follows
+the host as `Rejected(Internal)` and counted in `tx_dropped`. An image whose
+radio lies on another level asks it through `line::Line`: the asking end of an
+`oer-portable-memory` exchange, in the commanding value the console lends by
+reference. What follows
 a command's write (`serve::After`) travels with its answer: a set that
 declares `traps = true` (the fault service) may ask for `After::Trap`, and
 `console::run` ends with the trap once the answer is written whole; a set

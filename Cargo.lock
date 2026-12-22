@@ -1584,6 +1584,7 @@ dependencies = [
  "oer-protocols-radio-regulatory",
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
+ "oer-soc-espressif-esp32s31-drivers-radio-session",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
@@ -1739,6 +1740,7 @@ dependencies = [
  "oer-protocols-radio-regulatory",
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
+ "oer-soc-espressif-esp32s31-drivers-radio-session",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
@@ -2159,6 +2161,7 @@ dependencies = [
  "embassy-futures",
  "embedded-io-async",
  "oer-portable-diagnostics",
+ "oer-portable-memory",
  "oer-protocols-hil-protocol",
  "postcard-schema",
  "serde",
@@ -2712,6 +2715,22 @@ dependencies = [
  "oer-tools-test-ui-cases",
  "pin-project-lite",
  "tempfile",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-drivers-radio-session"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-clock",
+ "oer-portable-memory",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-protocols-ieee80211-wire",
+ "oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port",
+ "oer-soc-espressif-esp32s31-drivers-radio-phy",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-tools-test-journal",
 ]
 
 [[package]]

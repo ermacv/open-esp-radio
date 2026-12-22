@@ -32,8 +32,8 @@
 //! radio domain the probe holds, case C's frames from the sender served by
 //! the product's ring. See the README.
 
-#[cfg(target_arch = "riscv32")]
-#[path = "../../esp32s31-case-c-sender/src/book.rs"]
+// The waits' book: the radio reads it on the chip; the host tests it.
+#[cfg(any(test, target_arch = "riscv32"))]
 mod book;
 #[path = "../../esp32s31-case-c-sender/src/case_c.rs"]
 #[cfg_attr(
@@ -50,6 +50,8 @@ mod image;
 #[path = "../../esp32s31-case-c-sender/src/pair.rs"]
 mod pair;
 #[cfg(target_arch = "riscv32")]
+mod phy;
+#[cfg(target_arch = "riscv32")]
 #[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/radio.rs"]
 #[expect(
@@ -64,6 +66,8 @@ mod restore;
 #[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/seat.rs"]
 mod seat;
+#[cfg(target_arch = "riscv32")]
+mod session;
 #[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/usb.rs"]
 mod usb;

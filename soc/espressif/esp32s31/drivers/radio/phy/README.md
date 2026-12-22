@@ -241,8 +241,8 @@ releases `PHY_CALIBRATION` and `PHY`. What its bounded writes did is the
 domain's diagnostic record of the last take-down
 (`RadioDomain::last_phy_take_down`), which a probe reads.
 
-`owner::tracking_due(&PhyState, now)` answers whether a pass is due: at once
-after a registration, and otherwise once more than `TRACKING_PERIOD`
+`owner::tracking_due(&PhyState, now, period)` answers whether a pass is due: at once
+after a registration, and otherwise once more than the caller's period (the vendor's is `TRACKING_PERIOD`)
 (1 s, ESP-IDF's `PHY_TRACK_PLL_PERIOD_IN_US`) has passed since the last
 pass. The owner asks after every registration and every wake, as the vendor
 asks at every enable, and keeps its own timer for the next instant.

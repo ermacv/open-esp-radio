@@ -161,6 +161,13 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             sum: i64::MIN,
         },
         spares: u8::MAX,
+        least_free: u8::MAX,
+        rounds: Rounds {
+            waiting: u32::MAX,
+            first_micros: u32::MAX,
+            most: u32::MAX,
+            longest_gap_micros: u32::MAX,
+        },
         chains: core::iter::repeat_n(chain, CASES).collect(),
         stream: StreamUnits {
             frames: u32::MAX,
@@ -243,32 +250,9 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         handles: u8::MAX,
         stop_micros: u32::MAX,
         keeper,
-        rf: TurnedRf::ClosedAndWoken {
+        rf: TurnedRf::PowerTurned {
             close_micros: u32::MAX,
             wake_micros: u32::MAX,
-        },
-        start_micros: u32::MAX,
-        channel_micros: u32::MAX,
-        temperature_dac: Some(u8::MAX),
-        record,
-    };
-    let tracked = Turned::Turned {
-        before: counts,
-        after: counts,
-        handles: u8::MAX,
-        stop_micros: u32::MAX,
-        keeper,
-        rf: TurnedRf::Tracked {
-            close_micros: u32::MAX,
-            wake_micros: u32::MAX,
-            track_micros: u32::MAX,
-            conversions: Conversions {
-                ready: u32::MAX,
-                not_ready: u32::MAX,
-                earliest_micros: u32::MAX,
-                latest_micros: u32::MAX,
-                most_observations: u16::MAX,
-            },
         },
         start_micros: u32::MAX,
         channel_micros: u32::MAX,
@@ -291,12 +275,28 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
     let up = BroughtUp::Up {
         station: [u8::MAX; 6],
         ap: [u8::MAX; 6],
-        register_micros: u32::MAX,
-        register_polls: u32::MAX,
+        lent_micros: u32::MAX,
         channel_micros: u32::MAX,
-        temperature_dac: Some(u8::MAX),
-        record,
+        phy: Some(BroughtUpPhy {
+            register_micros: u32::MAX,
+            register_polls: u32::MAX,
+            temperature_dac: Some(u8::MAX),
+            record,
+        }),
     };
+    let passes = PassesSet::Set(PassTally {
+        passes: u32::MAX,
+        recalibrated: u32::MAX,
+        longest_light_micros: u32::MAX,
+        longest_heavy_micros: u32::MAX,
+        conversions: Conversions {
+            ready: u32::MAX,
+            not_ready: u32::MAX,
+            earliest_micros: u32::MAX,
+            latest_micros: u32::MAX,
+            most_observations: u16::MAX,
+        },
+    });
     let waits = Waits {
         settle_spun: wait,
         settle_timed: wait,
@@ -349,7 +349,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         ("streamed", encoded_length(&streamed)),
         ("agreed", encoded_length(&agreed)),
         ("turned", encoded_length(&turned)),
-        ("tracked", encoded_length(&tracked)),
+        ("passes set", encoded_length(&passes)),
         ("brought up", encoded_length(&up)),
         ("registration waits", encoded_length(&waits)),
         (
@@ -616,7 +616,13 @@ fn every_request_fits_one_frame() {
         encoded_length(&Stall { millis: u32::MAX }),
         encoded_length(&Turn {
             millis: u32::MAX,
-            kind: TurnKind::CloseAndWake,
+            kind: TurnKind::PowerTurn,
+        }),
+        encoded_length(&SetPasses {
+            passes: Passes::Every {
+                millis: u32::MAX,
+                threshold: PassThreshold::Vendor,
+            },
         }),
         encoded_length(&HandOver),
         encoded_length(&RestoreFields),
@@ -650,18 +656,17 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     let sender: BTreeSet<_> = SenderRequest::KEYS.iter().copied().collect();
     let receiver: BTreeSet<_> = ReceiverRequest::KEYS.iter().copied().collect();
     let shared: BTreeSet<_> = sender.intersection(&receiver).copied().collect();
-    // Eight endpoints (two snapshots, the bring-up, the registration's
-    // waits, the PHY record's searches, the counters, the stop, the level's
-    // restart) and their seven answers: the two snapshots share their page.
-    assert_eq!(shared.len(), 15);
+    // Six endpoints (two snapshots, the bring-up, the counters, the stop, the
+    // level's restart) and their five answers: the two snapshots share their
+    // page.
+    assert_eq!(shared.len(), 11);
     // Each side's own: the sender eight endpoints and eight answers (the
     // keyed run's, the stream's and the transmit queues' two among them),
-    // the receiver fifteen and fourteen (the hand-over's, the take-down's,
-    // the warm reset's, the restore fields', the last pass's, the
-    // agreement's, the marks', the move's and the reset words' among them;
-    // the power words answer with the page).
-    assert_eq!(sender.len(), 15 + 16);
-    assert_eq!(receiver.len(), 15 + 29);
+    // the receiver eighteen and seventeen (the PHY's among them: the
+    // registration's waits, the searches, the passes set; the power words
+    // answer with the page).
+    assert_eq!(sender.len(), 11 + 16);
+    assert_eq!(receiver.len(), 11 + 35);
 }
 
 fn signal_of(values: &[i8]) -> Signal {

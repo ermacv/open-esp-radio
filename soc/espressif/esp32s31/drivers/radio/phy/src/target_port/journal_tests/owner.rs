@@ -93,13 +93,8 @@ fn over<R>(
     };
     with_phy_module(log, memories, |module, mut sensor| {
         let powered = sensor.power_on_for_registration(|| ());
-        let mut place = PhyPlace {
-            module,
-            state: PhyState::new(PhyConfig::production()),
-            timer: &timer,
-            rf: RfState::Out,
-        };
-        body(log, &mut place, &powered)
+        let mut slot = core::mem::MaybeUninit::uninit();
+        body(log, PhyPlace::over(&mut slot, module, &timer), &powered)
     })
     .expect("each memory holds its block's window")
 }
