@@ -141,7 +141,10 @@ where
             // pulse (`AGC_SHARED_CONTROL` set, then cleared) is needed after the
             // RX gain, the register init and the AGC's updates rewrote the AGC's
             // registers; only the stand can show it, so the enable stays whole.
-            crate::hardware::enable_phy_agc(mode.registers);
+            // TRIAL (tasks/717, mark 9): `OER_TRIAL_717=9` at build skips it.
+            if !matches!(option_env!("OER_TRIAL_717"), Some("9")) {
+                crate::hardware::enable_phy_agc(mode.registers);
+            }
             channel::<_, _, _>(timer, mode.registers, observer, state, request)
         },
     );
@@ -256,13 +259,19 @@ where
     // its other writes take no input (`hardware::configure_phy_registers`).
     // Not known: whether the first run's other writes are needed by the
     // saturation check and the RX gain between the two, so both stay.
-    crate::hardware::configure_phy_registers(registers, REGISTER_INIT);
+    // TRIAL (tasks/717, mark 11): `OER_TRIAL_717=11` at build skips it.
+    if !matches!(option_env!("OER_TRIAL_717"), Some("11")) {
+        crate::hardware::configure_phy_registers(registers, REGISTER_INIT);
+    }
     // REDUNDANT: the AGC's register update again: the RX table's init ran
     // it already (`hardware::configure_phy_rx_table`), and it takes no
     // input (`agc::update_baseband_registers`). Not known: whether the
     // steps between (saturation check, RX gain) need the first one, so
     // both stay.
-    crate::hardware::configure_phy_bb_agc_register_update(registers);
+    // TRIAL (tasks/717, mark 12): `OER_TRIAL_717=12` at build skips it.
+    if !matches!(option_env!("OER_TRIAL_717"), Some("12")) {
+        crate::hardware::configure_phy_bb_agc_register_update(registers);
+    }
     oer_soc_espressif_esp32s31_hal::radio::phy::agc::update_post_initialization(registers);
     Ok(())
 }

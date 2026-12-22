@@ -171,7 +171,7 @@ pub use target_port::{
     PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, execute_rf_close_with_hal, execute_rf_wake_with_hal,
     observe_temperature_with_hal, register_state,
 };
-pub use target_port::{Phy, PhyPlace, Rf, RfClosed, RfOpen, register};
+pub use target_port::{Phy, PhyPlace, Rf, RfClosed, RfOpen, register, trial_read_analog};
 pub use tx::calibration::PhyTxCalibrationParameters;
 pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
 pub use tx::power::{PhyChannelPowerCap, PhyTxTargetPowerPair, PhyTxTargetPowerProfile};

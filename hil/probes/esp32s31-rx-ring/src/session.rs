@@ -137,6 +137,8 @@ struct Kept<'b> {
     policy: Policy,
     tally: service::PassTally,
     last_pass: Option<service::TrackingPass>,
+    /// TRIAL (tasks/717): what was read after the bring-up and after the last wake.
+    peeked: [Option<[u32; service::PEEKED]>; 3],
     /// The registration's own part of what a bring-up reads.
     registered: (u32, u32),
     /// The PHY's record after the last channel, and its searches.
@@ -191,6 +193,15 @@ impl Kept<'_> {
                 Some(pass) => service::LastPassed::Passed(pass),
                 None => service::LastPassed::NoPass,
             }
+            .into(),
+            ReceiverCommand::Peek(request) => peeked(
+                match request.at {
+                    service::PeekAt::BroughtUp => &self.peeked[0],
+                    service::PeekAt::Woken => &self.peeked[1],
+                    service::PeekAt::Tracked => &self.peeked[2],
+                },
+                request.page,
+            )
             .into(),
             ReceiverCommand::PowerWords(request) => {
                 let words = match request.which {
@@ -336,6 +347,7 @@ pub(crate) async fn life<N: QueueNotify>(
         policy: POLICY,
         tally: service::PassTally::default(),
         last_pass: None,
+        peeked: [None; 3],
         registered: (0, 0),
         record: PhyRecord::CLEAN,
         brought: None,
@@ -618,6 +630,7 @@ async fn run<'t, N: QueueNotify>(
                 if kept.brought.is_none() {
                     kept.fields.open(service::RestoreAt::Tuned, phy);
                     pair_up(kept, phy, sensor);
+                    peek(&mut kept.peeked[0], phy);
                     let (register_micros, register_polls) = kept.registered;
                     kept.brought = Some(service::BroughtUpPhy {
                         register_micros,
@@ -627,6 +640,9 @@ async fn run<'t, N: QueueNotify>(
                     });
                 }
                 if let Some(rf) = turning.take() {
+                    if let service::TurnedRf::PowerTurned { .. } = rf {
+                        peek(&mut kept.peeked[1], phy);
+                    }
                     kept.turned = Some(TurnRead {
                         rf,
                         temperature_dac,
@@ -637,6 +653,9 @@ async fn run<'t, N: QueueNotify>(
             Came::First(Turned::Tracked(Ok(outcome))) => {
                 let phy = on.over();
                 kept.tracked(&outcome, phy);
+                if matches!(outcome.calibration.common, Commit::Committed) {
+                    peek(&mut kept.peeked[2], phy);
+                }
                 if !pointed && kept.brought.is_some() {
                     pointed = true;
                     kept.fields.open(
@@ -650,6 +669,50 @@ async fn run<'t, N: QueueNotify>(
             Came::First(Turned::Channel(Err(_)) | Turned::Tracked(Err(_)) | Turned::Halted) => {}
             Came::First(Turned::Home(mac, after)) => return (mac, after),
         }
+    }
+}
+
+/// TRIAL (tasks/717, not for a PR): the table's words and analog registers as
+/// they are now, RF open.
+#[inline(never)]
+#[expect(
+    unsafe_code,
+    reason = "tasks/717 trial: volatile reads of the table's words"
+)]
+fn peek(into: &mut Option<[u32; service::PEEKED]>, phy: &mut Phy<'_, '_, '_>) {
+    let Rf::Open(mut open) = phy.rf() else {
+        return;
+    };
+    let into = into.insert([0; service::PEEKED]);
+    let mut values = into.iter_mut();
+    for (&address, value) in service::PEEK_WORDS.iter().zip(values.by_ref()) {
+        // SAFETY: trial, not for a PR: one volatile read of a word the
+        // registration wrote, its block clocked while RF is open.
+        *value = unsafe { core::ptr::read_volatile(address as usize as *const u32) };
+    }
+    for (&(block, index), value) in service::PEEK_ANALOG.iter().zip(values) {
+        *value = oer_soc_espressif_esp32s31_drivers_radio_phy::trial_read_analog(
+            &mut open, block, index,
+        )
+        .map_or(u32::MAX, u32::from);
+    }
+}
+
+/// TRIAL: a page of `values`.
+fn peeked(values: &Option<[u32; service::PEEKED]>, page: u16) -> service::Peeked {
+    const PAGES: u16 = 5;
+    match values {
+        Some(values) if page < PAGES => service::Peeked::Page {
+            page,
+            pages: PAGES,
+            values: values
+                .iter()
+                .skip(usize::from(page).saturating_mul(service::PEEK_PAGE))
+                .take(service::PEEK_PAGE)
+                .copied()
+                .collect(),
+        },
+        _ => service::Peeked::Refused(Refusal::NoSuchPage),
     }
 }
 

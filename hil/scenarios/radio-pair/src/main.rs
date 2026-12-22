@@ -44,7 +44,12 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 19] = [
+const CASES: [Case; 20] = [
+    // TRIAL (tasks/717, not for a PR).
+    Case {
+        name: "marks",
+        run: marks::marks,
+    },
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -350,6 +355,7 @@ mod first_frame;
 mod keyed;
 mod level_restart;
 mod level_wait;
+mod marks;
 mod move_channel;
 mod queues;
 mod restore_fields;

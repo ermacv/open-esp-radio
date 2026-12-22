@@ -219,7 +219,10 @@ fn rx_gain_whole<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     // writes that bit in its other baseband words (its take-downs are not
     // read for it), and whether the tracking's RX gain, which runs without
     // the register init after it, needs it; so it stays.
-    oer_soc_espressif_esp32s31_hal::radio::phy::baseband::enable_iq_correction(registers);
+    // TRIAL (tasks/717, mark 8): `OER_TRIAL_717=8` at build skips it.
+    if !matches!(option_env!("OER_TRIAL_717"), Some("8")) {
+        oer_soc_espressif_esp32s31_hal::radio::phy::baseband::enable_iq_correction(registers);
+    }
     Ok(())
 }
 

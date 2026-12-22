@@ -19,7 +19,7 @@ pub(crate) mod tracking;
 use crate::{fault::PhyFault, state::PhyState};
 
 mod owner;
-pub use owner::{Phy, PhyPlace, Rf, RfClosed, RfOpen, register};
+pub use owner::{Phy, PhyPlace, Rf, RfClosed, RfOpen, register, trial_read_analog};
 mod domain;
 pub use domain::register_state;
 pub use registration::PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT;

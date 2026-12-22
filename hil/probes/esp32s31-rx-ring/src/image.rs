@@ -1432,6 +1432,7 @@ pub(crate) enum Answer {
     LevelRestarted(service::LevelRestarted),
     RestoreTable(service::RestoreTable),
     LastPassed(service::LastPassed),
+    Peeked(service::Peeked),
     PassesSet(service::PassesSet),
     Moved(service::Moved),
     ResetWords(service::ResetWordsRead),
@@ -1468,6 +1469,12 @@ impl From<service::PassesSet> for Answer {
         Self::PassesSet(answer)
     }
 }
+impl From<service::Peeked> for Answer {
+    fn from(answer: service::Peeked) -> Self {
+        Self::Peeked(answer)
+    }
+}
+
 impl From<service::LastPassed> for Answer {
     fn from(answer: service::LastPassed) -> Self {
         Self::LastPassed(answer)
@@ -1615,6 +1622,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::LevelRestarted(answer) => frame.write(answer),
             Self::RestoreTable(answer) => frame.write(answer),
             Self::LastPassed(answer) => frame.write(answer),
+            Self::Peeked(answer) => frame.write(answer),
             Self::PassesSet(answer) => frame.write(answer),
             Self::Moved(answer) => frame.write(answer),
             Self::ResetWords(answer) => frame.write(answer),
@@ -1658,6 +1666,7 @@ impl oer_hil_agent::serve::Run<Owner> for ReceiverCommand {
         | ReceiverCommand::PowerWords(_)
         | ReceiverCommand::RestoreFields(_)
         | ReceiverCommand::LastPass(_)
+        | ReceiverCommand::Peek(_)
         | ReceiverCommand::SetPasses(_) = self
         {
             return match owner.session.call(Ask::Host(self)).await {
@@ -2012,6 +2021,7 @@ pub(crate) fn refused(request: ReceiverCommand, refusal: Refusal) -> Answer {
         ReceiverCommand::Move(_) => service::Moved::Refused(refusal).into(),
         ReceiverCommand::ResetWords(_) => service::ResetWordsRead::Refused(refusal).into(),
         ReceiverCommand::LastPass(_) => service::LastPassed::Refused(refusal).into(),
+        ReceiverCommand::Peek(_) => service::Peeked::Refused(refusal).into(),
         ReceiverCommand::SetPasses(_) => service::PassesSet::Refused(refusal).into(),
         ReceiverCommand::Marks(_) => service::Marked::Refused(refusal).into(),
         ReceiverCommand::Agreement(_) => service::Agreed::Refused(refusal).into(),

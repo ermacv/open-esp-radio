@@ -94,6 +94,8 @@ oer_protocols_hil_protocol::messages! {
     topic RestoreTable = "radio-pair/restore-table";
     endpoint LastPass = "radio-pair/last-pass" => LastPassed;
     topic LastPassed = "radio-pair/last-passed";
+    endpoint Peek = "radio-pair/peek" => Peeked;
+    topic Peeked = "radio-pair/peeked";
     endpoint SetPasses = "radio-pair/set-passes" => PassesSet;
     topic PassesSet = "radio-pair/passes-set";
     endpoint Move = "radio-pair/move" => Moved;
@@ -2486,6 +2488,7 @@ oer_protocols_hil_agent::service! {
         LevelRestart(LevelRestart) => command level_restart,
         RestoreFields(RestoreFields) => command restore_fields,
         LastPass(LastPass) => command last_pass,
+        Peek(Peek) => command peek,
         SetPasses(SetPasses) => command set_passes,
         Move(Move) => command moved,
         ResetWords(ResetWords) => command reset_words,
@@ -2493,6 +2496,126 @@ oer_protocols_hil_agent::service! {
         Marks(Marks) => command marks,
     }
 }
+
+/// TRIAL (tasks/717, not for a PR): the moment a [`Peek`]'s values were read at.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum PeekAt {
+    /// After the registration and its first channel.
+    BroughtUp,
+    /// After the last power turn's wake and its channel.
+    Woken,
+    /// After the last tracking pass that recalibrated.
+    Tracked,
+}
+
+/// TRIAL (tasks/717): a page of the values read at `at`: [`PEEK_WORDS`], then
+/// [`PEEK_ANALOG`], in their order; `u32::MAX` where an analog transaction did
+/// not end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Peek {
+    pub at: PeekAt,
+    pub page: u16,
+}
+
+/// TRIAL: the values a [`Peeked`] page carries, and all of them.
+pub const PEEK_PAGE: usize = 40;
+pub const PEEKED: usize = 109 + 63;
+
+/// TRIAL: the answer to [`Peek`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Peeked {
+    Page {
+        page: u16,
+        pages: u16,
+        values: heapless::Vec<u32, PEEK_PAGE>,
+    },
+    Refused(Refusal),
+}
+
+/// TRIAL: the words a registration changes (oer-notes, research/694).
+pub const PEEK_WORDS: [u32; 109] = [
+    0x2010001c, 0x20100024, 0x20100028, 0x2010002c, 0x20100030, 0x20100034, 0x20100038, 0x20100400,
+    0x20100408, 0x2010040c, 0x20100410, 0x20100418, 0x2010041c, 0x20100438, 0x20100448, 0x2010044c,
+    0x20100450, 0x20100800, 0x20100808, 0x2010080c, 0x20100810, 0x20100814, 0x20100818, 0x20100844,
+    0x20100848, 0x2010084c, 0x20100850, 0x20100854, 0x20100858, 0x2010085c, 0x20100860, 0x20100864,
+    0x20100868, 0x2010086c, 0x20100870, 0x20100874, 0x20100884, 0x2010088c, 0x20100894, 0x201008bc,
+    0x20100c04, 0x20100c08, 0x20100c0c, 0x20100c20, 0x2010448c, 0x20107018, 0x2010702c, 0x20107030,
+    0x20107044, 0x20107048, 0x2010705c, 0x20107064, 0x20107068, 0x20107094, 0x201070a0, 0x20107104,
+    0x20107114, 0x20107120, 0x20107124, 0x20107128, 0x2010713c, 0x20107400, 0x20107428, 0x20107454,
+    0x20107458, 0x2010745c, 0x20107460, 0x20107808, 0x20107848, 0x20107890, 0x201078a4, 0x201078c8,
+    0x201078dc, 0x20107c00, 0x20107c30, 0x20107c3c, 0x20107c40, 0x20107c44, 0x20107c50, 0x20107c6c,
+    0x20107c80, 0x20107ca8, 0x20107cd0, 0x20108004, 0x20108010, 0x20108018, 0x2010801c, 0x20108020,
+    0x20108028, 0x2010802c, 0x20108070, 0x20108078, 0x20109c18, 0x2010f028, 0x2010f800, 0x2010f804,
+    0x2010f818, 0x2010f81c, 0x2010f820, 0x2010f824, 0x2010f828, 0x2010f82c, 0x20701068, 0x2070401c,
+    0x20704184, 0x20704208, 0x20710030, 0x20818000, 0x20818018,
+];
+
+/// TRIAL: the analog registers a registration changes, (block, index).
+pub const PEEK_ANALOG: [(u8, u8); 63] = [
+    (97, 7),
+    (97, 8),
+    (97, 10),
+    (98, 0),
+    (98, 1),
+    (98, 2),
+    (98, 4),
+    (98, 11),
+    (98, 13),
+    (98, 15),
+    (98, 19),
+    (98, 20),
+    (98, 21),
+    (99, 0),
+    (99, 3),
+    (99, 4),
+    (99, 5),
+    (99, 6),
+    (102, 2),
+    (102, 4),
+    (103, 0),
+    (103, 2),
+    (103, 3),
+    (103, 4),
+    (103, 5),
+    (103, 6),
+    (103, 7),
+    (103, 12),
+    (103, 13),
+    (103, 14),
+    (103, 15),
+    (103, 20),
+    (103, 21),
+    (103, 22),
+    (103, 23),
+    (103, 24),
+    (103, 25),
+    (103, 28),
+    (103, 29),
+    (103, 30),
+    (103, 31),
+    (105, 3),
+    (105, 4),
+    (105, 6),
+    (106, 0),
+    (106, 1),
+    (107, 1),
+    (107, 2),
+    (107, 3),
+    (107, 4),
+    (107, 5),
+    (107, 6),
+    (107, 7),
+    (107, 8),
+    (107, 9),
+    (107, 10),
+    (107, 11),
+    (107, 12),
+    (107, 13),
+    (107, 14),
+    (107, 15),
+    (107, 17),
+    (107, 19),
+];
 
 #[cfg(test)]
 mod tests;

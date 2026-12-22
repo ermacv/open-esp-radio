@@ -186,14 +186,26 @@ impl<R: SharedPhyAccess> Level for SoftwareFrequency<'_, R> {
         // order. Not known: whether the hardware needs it; the two writes
         // look independent (a field of the front end's frequency control, a
         // field of the analog-I2C master's control word).
-        oer_soc_espressif_esp32s31_hal::radio::phy::frequency::set_hardware_control(
-            self.registers,
-            PhyFrequencyControl::Hardware,
-        );
-        oer_soc_espressif_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
-            self.registers,
-            PhyBbpllCalibration::Disabled,
-        );
+        // TRIAL (tasks/717, the VENDOR_ORDER): `OER_TRIAL_717=V` at build turns the two.
+        if !matches!(option_env!("OER_TRIAL_717"), Some("V")) {
+            oer_soc_espressif_esp32s31_hal::radio::phy::frequency::set_hardware_control(
+                self.registers,
+                PhyFrequencyControl::Hardware,
+            );
+            oer_soc_espressif_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
+                self.registers,
+                PhyBbpllCalibration::Disabled,
+            );
+        } else {
+            oer_soc_espressif_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
+                self.registers,
+                PhyBbpllCalibration::Disabled,
+            );
+            oer_soc_espressif_esp32s31_hal::radio::phy::frequency::set_hardware_control(
+                self.registers,
+                PhyFrequencyControl::Hardware,
+            );
+        }
         Ok(())
     }
 }

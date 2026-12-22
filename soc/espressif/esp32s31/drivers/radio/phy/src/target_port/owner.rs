@@ -329,7 +329,10 @@ where
     // `cargo vendor-run registration` and `wake`). Not known: whether the
     // second write of a held value has an effect; it stays until a stand run
     // shows the open without it.
-    oer_soc_espressif_esp32s31_hal::radio::phy::frequency::enable_wifi(&mut clocked.hardware());
+    // TRIAL (tasks/717, mark 15): `OER_TRIAL_717=15` at build skips it.
+    if !matches!(option_env!("OER_TRIAL_717"), Some("15")) {
+        oer_soc_espressif_esp32s31_hal::radio::phy::frequency::enable_wifi(&mut clocked.hardware());
+    }
     *rf = RfState::Open(channel);
     Ok(phy)
 }
@@ -497,7 +500,10 @@ where
             // known: whether the first write, before the close's temperature
             // read, has an effect the second does not; it stays until a stand
             // run shows the close without it.
-            oer_soc_espressif_esp32s31_hal::radio::phy::frequency::disable_wifi(&mut registers);
+            // TRIAL (tasks/717, mark 16): `OER_TRIAL_717=16` at build skips it.
+            if !matches!(option_env!("OER_TRIAL_717"), Some("16")) {
+                oer_soc_espressif_esp32s31_hal::radio::phy::frequency::disable_wifi(&mut registers);
+            }
             radio_lifecycle::observe_temperature_with_hal(timer, &mut registers, state)?;
             // The override's release of the sensor after `phy_close_rf`
             // is the sensor's owner's, after this close.
@@ -511,6 +517,29 @@ where
         place.rf = RfState::Closed(channel);
         Ok(RfClosed { place, channel })
     }
+}
+
+/// TRIAL (tasks/717, not for a PR): one analog byte at (`block`, `index`), read
+/// whole on the open RF; none where no host serves the block or the
+/// transaction did not end.
+pub fn trial_read_analog<T, P>(open: &mut RfOpen<'_, '_, T, P>, block: u8, index: u8) -> Option<u8>
+where
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    P: RadioPlacement,
+{
+    let byte = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed(
+        crate::analog::i2c::Address::new(block, index),
+    )?;
+    let timer = open.place.timer;
+    let mut record = crate::record::PhyRecord::CLEAN;
+    crate::analog::i2c::read_byte(
+        timer,
+        &mut open.hardware(),
+        byte,
+        &mut record,
+        crate::record::WaitSite::RxGain,
+    )
+    .ok()
 }
 
 impl<'g, 'a, T, P> RfClosed<'g, 'a, T, P>
@@ -558,9 +587,12 @@ where
             // `cargo vendor-run registration` and `wake`). Not known: whether the
             // second write of a held value has an effect; it stays until a stand run
             // shows the open without it.
-            oer_soc_espressif_esp32s31_hal::radio::phy::frequency::enable_wifi(
-                &mut clocked.hardware(),
-            );
+            // TRIAL (tasks/717, mark 15): `OER_TRIAL_717=15` at build skips it.
+            if !matches!(option_env!("OER_TRIAL_717"), Some("15")) {
+                oer_soc_espressif_esp32s31_hal::radio::phy::frequency::enable_wifi(
+                    &mut clocked.hardware(),
+                );
+            }
         }
         place.rf = RfState::Open(channel);
         Ok(RfOpen { place, channel })
