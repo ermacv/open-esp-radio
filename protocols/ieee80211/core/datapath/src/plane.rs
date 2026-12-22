@@ -951,7 +951,7 @@ impl<K: Ieee80211Capabilities> DataPlane<K> {
     /// the TID's agreement. `None` while no chain ended.
     /// A kept single's end is the plan `rates` gives now: lost once its
     /// attempts reach the plan's transmissions.
-    pub(crate) fn completed<'id, P, R, E, const BYTES: usize, const FRAMES: usize>(
+    pub fn completed<'id, P, R, E, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         now: Instant,

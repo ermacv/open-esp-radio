@@ -161,8 +161,57 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         },
         spares: u8::MAX,
         chains: core::iter::repeat_n(chain, CASES).collect(),
+        stream: StreamUnits {
+            frames: u32::MAX,
+            retried: u32::MAX,
+            mismatched: u32::MAX,
+            protected: u32::MAX,
+        },
         foreign: core::iter::repeat_n(foreign, FOREIGN).collect(),
     };
+    let spans = CycleSpans {
+        count: u16::MAX,
+        least: u32::MAX,
+        most: u32::MAX,
+        sum: u32::MAX,
+    };
+    let block_ack = BlockAckSeen {
+        head: u16::MAX,
+        newest: u16::MAX,
+        members: u8::MAX,
+        start: u16::MAX,
+        bitmap: u64::MAX,
+    };
+    let streamed = Streamed {
+        ended: StreamEnded::Failed(Failure {
+            phase: u32::MAX,
+            index: u32::MAX,
+        }),
+        tally: StreamTally {
+            laid: u16::MAX,
+            withdrawn: u16::MAX,
+            singles: u16::MAX,
+            aggregates: u16::MAX,
+            largest: u8::MAX,
+            acknowledged: u16::MAX,
+            kept: u16::MAX,
+            lost: u16::MAX,
+            unanswered: u16::MAX,
+            other: u16::MAX,
+            raised: u32::MAX,
+        },
+        intake: spans,
+        publication: spans,
+        block_acks: core::iter::repeat_n(block_ack, BLOCK_ACKS).collect(),
+    };
+    let agreed = Agreed::Entry(AgreementEntry {
+        live: EntryIs::Live,
+        tid: u8::MAX,
+        window: u8::MAX,
+        current: u16::MAX,
+        loaded: u16::MAX,
+        bitmap: u64::MAX,
+    });
     let keeper = KeeperRecord {
         entries: u32::MAX,
         rebound: u32::MAX,
@@ -290,6 +339,8 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         ("sent", encoded_length(&sent)),
         ("failed rounds", encoded_length(&failed)),
         ("windowed", encoded_length(&windowed)),
+        ("streamed", encoded_length(&streamed)),
+        ("agreed", encoded_length(&agreed)),
         ("turned", encoded_length(&turned)),
         ("tracked", encoded_length(&tracked)),
         ("brought up", encoded_length(&up)),
@@ -477,12 +528,13 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     // waits, the PHY record's searches, the counters, the stop, the level's
     // restart) and their seven answers: the two snapshots share their page.
     assert_eq!(shared.len(), 15);
-    // Each side's own: the sender five endpoints and five answers (the
-    // keyed run's among them), the receiver ten and nine (the hand-over's, the take-down's, the warm
-    // reset's, the restore fields' and the last pass's among them; the
-    // power words answer with the page).
-    assert_eq!(sender.len(), 15 + 10);
-    assert_eq!(receiver.len(), 15 + 21);
+    // Each side's own: the sender six endpoints and six answers (the keyed
+    // run's and the stream's among them), the receiver eleven and ten (the
+    // hand-over's, the take-down's, the warm reset's, the restore fields',
+    // the last pass's and the agreement's among them; the power words answer
+    // with the page).
+    assert_eq!(sender.len(), 15 + 12);
+    assert_eq!(receiver.len(), 15 + 23);
 }
 
 fn signal_of(values: &[i8]) -> Signal {

@@ -628,6 +628,7 @@ struct Counts {
     keeper: service::KeeperTimes,
     rates: service::Rates,
     signal: service::Signal,
+    stream: service::StreamUnits,
     /// The first foreign units, named.
     named: heapless::Vec<service::ForeignUnit, { service::FOREIGN }>,
 }
@@ -726,12 +727,34 @@ enum Seen {
     /// The sender's `single` frame: every body byte its offset's; its bytes
     /// after the header as written.
     Pattern { written: usize },
+    /// A frame of the sender's `stream`.
+    Stream { retried: Retried, content: Content },
     /// The sender's broadcast Probe Request ([`service::To::ProbeRequest`]):
     /// a frame nobody acknowledges.
     Group,
 }
 
+/// Whether a frame went again: its Retry bit.
+enum Retried {
+    Yes,
+    No,
+}
+
+/// What a `stream` frame carried.
+enum Content {
+    /// Open: every octet of its MSDU its offset's.
+    Pattern,
+    /// Open, with another octet.
+    Other,
+    /// Protected: the receiver holds no key.
+    Protected,
+}
+
+/// Frame Control's second octet (IEEE 802.11-2020 9.2.4.1): To DS, Retry
+/// and Protected Frame.
+const TO_DS: u8 = 0x01;
 const RETRY: u8 = 0x08;
+const PROTECTED: u8 = 0x40;
 /// Frame Control's first octet of a Probe Request (IEEE 802.11-2020
 /// 9.2.4.1.3: type Management, subtype 0100).
 const PROBE_REQUEST: u8 = 0x40;
@@ -756,6 +779,9 @@ fn check(frame: &[u8], written: usize, station: [u8; 6], sender: [u8; 6]) -> See
     };
     if kind == PROBE_REQUEST && to == BROADCAST && from == sender {
         return Seen::Group;
+    }
+    if to == station && from == sender && kind == 0x88 && flags & !(RETRY | PROTECTED) == TO_DS {
+        return stream(frame, written, flags);
     }
     if to != station || flags & !RETRY != 0 || !matches!(kind, 0x88 | 0x08) {
         return Seen::Foreign;
@@ -807,6 +833,29 @@ fn check(frame: &[u8], written: usize, station: [u8; 6], sender: [u8; 6]) -> See
     }
 }
 
+/// A `stream` frame of the sender's, a QoS Data frame to the DS: its MSDU
+/// lies after the QoS header of 26 octets and LLC/SNAP's 8, each octet its
+/// offset's low byte, checked as [`pattern`] checks a `single`'s.
+fn stream(frame: &[u8], written: usize, flags: u8) -> Seen {
+    const MSDU: usize = 26 + 8;
+    let retried = if flags & RETRY == 0 {
+        Retried::No
+    } else {
+        Retried::Yes
+    };
+    let content = if flags & PROTECTED != 0 {
+        Content::Protected
+    } else if (MSDU..written.saturating_sub(3))
+        .zip((0..=u8::MAX).cycle())
+        .all(|(at, octet)| frame.get(at) == Some(&octet))
+    {
+        Content::Pattern
+    } else {
+        Content::Other
+    };
+    Seen::Stream { retried, content }
+}
+
 /// The sender's `single` frame, or a foreign one: a non-QoS Data frame whose
 /// body bytes are each their offset's, checked up to the written bytes'
 /// last word, which may be padding.
@@ -818,6 +867,54 @@ fn pattern(frame: &[u8], written: usize, kind: u8) -> Seen {
         Seen::Pattern { written }
     } else {
         Seen::Foreign
+    }
+}
+
+/// The recipient's Block Ack agreement with `sender` in the MAC's entry
+/// zero, opened or closed as `request` asks: the entry after the opening,
+/// or before the removal.
+fn agreement(
+    access: &mut oer_chips_esp32s31_hal::system::owner::RadioAccess,
+    sender: [u8; 6],
+    request: service::Agreement,
+) -> service::Agreed {
+    use oer_chips_esp32s31_hal::types::{
+        MacInterface, MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence, MacRxBlockAckTid,
+        MacRxBlockAckWindow,
+    };
+    const ENTRY: MacRxBlockAckEntryIndex =
+        MacRxBlockAckEntryIndex::from_bits(oer_portable_bounded::bits::U32::ZERO);
+    let mut hal = access.wifi_mac_hal();
+    if let service::Agreement::Open { tid, start, window } = request {
+        let (Some(tid), Some(start), Some(window)) = (
+            MacRxBlockAckTid::new(tid.into()),
+            MacRxBlockAckStartingSequence::new(start.into()),
+            MacRxBlockAckWindow::new(window.into()),
+        ) else {
+            return service::Agreed::Refused(Refusal::NoSuchWindow);
+        };
+        hal.program_rx_block_ack_entry(ENTRY, MacInterface::Station, sender, tid, start, window);
+    }
+    let entry = hal
+        .rx_block_ack_entry_snapshot(ENTRY)
+        .map(|entry| service::AgreementEntry {
+            live: if entry.enabled {
+                service::EntryIs::Live
+            } else {
+                service::EntryIs::Empty
+            },
+            tid: entry.tid,
+            window: entry.window,
+            current: entry.current_sequence,
+            loaded: entry.loaded_start_sequence,
+            bitmap: entry.bitmap_status,
+        });
+    if matches!(request, service::Agreement::Close) {
+        hal.delete_rx_block_ack_entry(ENTRY);
+    }
+    match entry {
+        Some(entry) => service::Agreed::Entry(entry),
+        None => service::Agreed::Refused(Refusal::NoSuchWindow),
     }
 }
 
@@ -877,7 +974,7 @@ async fn window(
                     match seen {
                         Seen::Foreign => name(&mut counts, frame, len, service::UnitKind::Single),
                         Seen::Group => {}
-                        Seen::Sender { .. } | Seen::Pattern { .. } => {
+                        Seen::Sender { .. } | Seen::Pattern { .. } | Seen::Stream { .. } => {
                             rate(&mut counts, &arena.floor(&buffer).copy::<FLOOR>());
                         }
                     }
@@ -980,6 +1077,18 @@ fn tally(seen: Seen, counts: &mut Counts) {
         Seen::Pattern { written } => {
             counts.patterns = counts.patterns.saturating_add(1);
             counts.pattern_written = u32::try_from(written).unwrap_or(u32::MAX);
+        }
+        Seen::Stream { retried, content } => {
+            let units = &mut counts.stream;
+            let add = |count: &mut u32| *count = count.saturating_add(1);
+            match content {
+                Content::Pattern => add(&mut units.frames),
+                Content::Other => add(&mut units.mismatched),
+                Content::Protected => add(&mut units.protected),
+            }
+            if let Retried::Yes = retried {
+                add(&mut units.retried);
+            }
         }
         Seen::Sender { bytes, length, .. } => {
             counts.sender = counts.sender.saturating_add(1);
@@ -1165,6 +1274,13 @@ pub(crate) enum Answer {
     LevelRestarted(service::LevelRestarted),
     RestoreTable(service::RestoreTable),
     LastPassed(service::LastPassed),
+    Agreed(service::Agreed),
+}
+
+impl From<service::Agreed> for Answer {
+    fn from(answer: service::Agreed) -> Self {
+        Self::Agreed(answer)
+    }
 }
 
 impl From<service::LastPassed> for Answer {
@@ -1314,6 +1430,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::LevelRestarted(answer) => frame.write(answer),
             Self::RestoreTable(answer) => frame.write(answer),
             Self::LastPassed(answer) => frame.write(answer),
+            Self::Agreed(answer) => frame.write(answer),
         }
     }
 }
@@ -1913,6 +2030,7 @@ fn refuse(
             answer(identity, || service::RestoreTable::Refused(refusal));
         }
         ReceiverCommand::LastPass(_) => answer(identity, || service::LastPassed::Refused(refusal)),
+        ReceiverCommand::Agreement(_) => answer(identity, || service::Agreed::Refused(refusal)),
     }
 }
 
@@ -2761,6 +2879,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                                         mismatched: per.mismatched,
                                     })
                                     .collect(),
+                                stream: counts.stream,
                                 foreign: counts.named.clone(),
                             }),
                             Err((phase, index)) => {
@@ -2772,6 +2891,14 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                                 }
                             }
                         }
+                    }
+                    ReceiverCommand::Agreement(request) => {
+                        let agreed = match (sender, turns.access.as_mut()) {
+                            (Some(sender), Some((access, _))) => agreement(access, sender, request),
+                            (None, _) => service::Agreed::Refused(Refusal::NoSender),
+                            (_, None) => service::Agreed::Refused(Refusal::Down),
+                        };
+                        answer(id, || agreed);
                     }
                     ReceiverCommand::Stall(request) => {
                         // The spares withheld: no window takes the keeper's

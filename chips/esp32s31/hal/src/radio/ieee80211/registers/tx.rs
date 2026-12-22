@@ -466,6 +466,12 @@ pub struct MacHtRate {
 }
 
 impl MacHtRate {
+    /// The rate's `PLCP1%s.RATE` code, by which the power table holds its
+    /// pair ([`MacTxPowerTable::at`]).
+    pub const fn code(self) -> U32<5> {
+        self.plcp_rate().bits()
+    }
+
     const fn plcp_rate(self) -> PlcpRate {
         match (self.guard_interval, self.mcs) {
             (GuardInterval::Normal, MacHtMcs::Mcs0) => crate::types::MacPlcpRate::HtLongMcs0,

@@ -431,6 +431,7 @@ mod tests {
             signal: service::Signal::default(),
             spares: 0,
             chains: Default::default(),
+            stream: service::StreamUnits::default(),
             foreign: [
                 service::ForeignUnit {
                     transmitter: Some([0x02, 0x00, 0x00, 0x00, 0x09, 0x29]),

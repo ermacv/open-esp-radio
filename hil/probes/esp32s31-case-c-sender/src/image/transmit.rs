@@ -4,14 +4,16 @@
 //! through the port's device (`TxDevice`) on hardware queue zero, one
 //! frame at a time, its end awaited and settled through the port.
 //!
-//! The probe is its own engine here: its program is the backend's
-//! direct-MPDU profile at the frame's rate with the calibrated power of the
-//! MAC's table; its contention is AIFSN 2 with no backoff drawn, as the
-//! probe's frames always went; its lifetime is [`LIFETIME_TU`], past which
-//! the hardware's timeout ends a frame the air did not take. After every
-//! settlement each buffer's every byte is compared with what was laid
-//! there: the MAC only reads a transmit buffer, and a byte it changed is
-//! counted and the first named.
+//! The probe is its own engine here: its contention is AIFSN 2 with no
+//! backoff drawn, as the probe's frames always went; its lifetime is
+//! [`LIFETIME_TU`], past which the hardware's timeout ends a frame the air
+//! did not take. The book's records and the publications' plans are the
+//! data plane's, so that a stream (`stream`) goes through the same book and
+//! device. After every settlement of the keyed check each buffer's every
+//! byte is compared with what was laid there: the MAC only reads a transmit
+//! buffer, and a byte it changed is counted and the first named.
+use super::installed::ProbeRadio;
+use super::program::{Caps, Program, air};
 use super::{Duration, Failure, Timer, service, wait_micros};
 use crate::radio::Sources;
 use core::mem::MaybeUninit;
@@ -25,14 +27,11 @@ use oer_chips_esp32s31_hal::radio::ieee80211::registers::Chip;
 use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::{TxQueues, TxStopReset};
 use oer_chips_esp32s31_hal::system::owner::RadioAccess;
 use oer_chips_esp32s31_hal::types::{
-    MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacLegacyLength, MacLegacyRate,
-    MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse, MacSppMode, MacTxControlFrame,
-    MacTxPowerCode, MacTxPowerTable, MacTxProgram, MacTxProtection, MacTxQueueIndex,
-    MacTxQueueSettings,
+    MacCcmpKeyIdentity, MacCryptoInterface, MacKeyInstallOutcome, MacSppMode, MacTxPowerTable,
+    MacTxQueueIndex,
 };
 use oer_chips_esp32s31_radio_ieee80211_port::transmit::{
-    NoAggregate, NoDenial, Programmed, QueueProgram, Solicits, TX_QUEUES, TxAir, TxAnomaly,
-    TxDevice, TxFrame, TxIndication, TxLaid, TxLink, TxSent,
+    NoDenial, TX_QUEUES, TxAir, TxAnomaly, TxDevice, TxIndication, TxLaid, TxLink, TxSent,
 };
 use oer_chips_family_radio_ieee80211_transmit_book::{Book, Chain, Port};
 use oer_portable_bounded::Index;
@@ -42,23 +41,29 @@ use oer_portable_memory::Occupied;
 use oer_portable_settle::SettleCounter;
 use oer_protocols_ieee80211_contracts_port::owner::Station;
 use oer_protocols_ieee80211_contracts_port::{
-    Backoff, BackoffDraw, ByCategory, Contention, Delivery, EdcaParameterSet,
-    Ieee80211Capabilities, IndeterminateCause, Joins, LowerMacCapabilities, PhyRate, Ppdu, Publish,
-    Published, RemainingLifetime, Sent, Settlement, SingleEnd, SingleOutcome, SingleResponse,
-    SupportedEdca, TxOutcome, TxPort, Withdrawn,
+    Backoff, BackoffDraw, ByCategory, Contention, Delivery, EdcaParameterSet, IndeterminateCause,
+    Joins, PhyRate, Ppdu, Protection, Publish, Published, RadioPort, RemainingLifetime, Sent,
+    Settlement, SingleEnd, SingleOutcome, SingleResponse, SupportedEdca, TxOutcome, TxPort,
+    TxResponse, TxStage, Withdrawn,
 };
+use oer_protocols_ieee80211_core_datapath::record;
 use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
 use oer_protocols_ieee80211_wire::frame::set_retry_bit;
-use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use service::Rate;
 
 /// Case C's longest frame (`tasks/154`, `159`): the provenance series' 1 500.
 pub(super) const FRAME: usize = 1_500;
-/// The buffers: one frame laid at a time, and one more whose bytes every
-/// comparison reads too.
-const BUFFERS: usize = 2;
+/// A buffer's octets: a protected QoS Data MPDU of Ethernet's 1 500 octets
+/// before its MIC (a header of 26, the CCMP header's 8, LLC/SNAP's 8, the
+/// payload), in whole words.
+pub(super) const BYTES: usize = (26 + 8 + 8 + FRAME).next_multiple_of(4);
+/// The buffers: a stream's longest aggregate. The other frames are laid one
+/// at a time.
+pub(super) const BUFFERS: usize = 8;
+/// The most frames a stream's aggregate goes with: every buffer.
+pub(super) const MOST_SUBFRAMES: u16 = BUFFERS as u16;
 /// The time a frame has to leave, in TU: past it the hardware's timeout
 /// ends a frame the air did not take, and the burst goes on.
 const LIFETIME_TU: u16 = 20;
@@ -68,62 +73,28 @@ pub(super) const BOUND_MS: u32 = 2 * LIFETIME_TU as u32 + 1;
 /// The access category every frame goes in.
 const CATEGORY: WmmAccessCategory = WmmAccessCategory::BestEffort;
 /// The transmit queue every frame goes on: every category's.
-const QUEUE: MacTxQueueIndex = MacTxQueueIndex::Zero;
+pub(super) const QUEUE: MacTxQueueIndex = MacTxQueueIndex::Zero;
 
-/// The capabilities the probe's contention and lifetime are checked
-/// against: the chip's queue count and backoff field; no HE.
-pub(super) struct Caps;
-
-impl Ieee80211Capabilities for Caps {
-    type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
-    const CAPS: LowerMacCapabilities = LowerMacCapabilities {
-        bands: oer_protocols_ieee80211_contracts_port::Band::Ghz2_4.set(),
-        formats: oer_protocols_ieee80211_contracts_port::FormatWidths {
-            non_ht: oer_protocols_ieee80211_contracts_port::Width::Mhz20.set(),
-            ht: oer_protocols_ieee80211_contracts_port::Width::Mhz20.set(),
-            he: oer_protocols_ieee80211_contracts_port::Width::Mhz20.set(),
-        },
-        rates: oer_protocols_ieee80211_contracts_port::RateSupport {
-            dsss_cck: oer_protocols_ieee80211_contracts_port::Support::Supported,
-            ofdm: oer_protocols_ieee80211_contracts_port::Support::Supported,
-            ht_max_mcs: oer_protocols_ieee80211_wire::phy::HtMcs::new(7),
-            he_max_mcs: oer_protocols_ieee80211_wire::phy::HeMcs::new(9),
-            he_dcm: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
-            he_ldpc: oer_protocols_ieee80211_contracts_port::Support::Unsupported,
-            spatial_streams: 1,
-        },
-        services: oer_protocols_ieee80211_contracts_port::HardwareService::Fcs.set(),
-        tx_queues: 4,
-        max_mpdu_length: 2304,
-        tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-        individual_no_ack: oer_protocols_ieee80211_contracts_port::PhyFormat::NonHt.set(),
-        station_receive_filters: oer_protocols_ieee80211_contracts_port::ReceiveRule::BSS_MEMBER,
-        access_point_receive_filters:
-            oer_protocols_ieee80211_contracts_port::ReceiveRule::BSS_MEMBER,
-        rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
-        rx_block_ack_max_window: 64,
-        rx_amsdu_in_ampdu: true,
-        edca_max_aifsn: 15,
-        edca_max_cw_exponent: 10,
-        edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(
-            u16::MAX,
-        ),
-    };
+/// The standard's contention with a lifetime of `TU` in every category.
+pub(super) const fn edca<const TU: u16>() -> SupportedEdca<Caps> {
+    const {
+        let lifetimes = ByCategory {
+            best_effort: TimeUnits::new(TU),
+            background: TimeUnits::new(TU),
+            video: TimeUnits::new(TU),
+            voice: TimeUnits::new(TU),
+        };
+        match SupportedEdca::new(EdcaParameterSet::from_time_units(
+            WmmParameterSet::STANDARD_DEFAULT,
+            lifetimes,
+        )) {
+            Some(edca) => edca,
+            None => panic!("the probe's EDCA set fits its capabilities"),
+        }
+    }
 }
-
-/// The standard's contention with the probe's lifetime in every category.
-const EDCA: SupportedEdca<Caps> = match SupportedEdca::new(EdcaParameterSet::from_time_units(
-    WmmParameterSet::STANDARD_DEFAULT,
-    ByCategory {
-        best_effort: TimeUnits::new(LIFETIME_TU),
-        background: TimeUnits::new(LIFETIME_TU),
-        video: TimeUnits::new(LIFETIME_TU),
-        voice: TimeUnits::new(LIFETIME_TU),
-    },
-)) {
-    Some(edca) => edca,
-    None => panic!("the probe's EDCA set fits its capabilities"),
-};
+/// The contention of every frame but a stream's.
+const EDCA: SupportedEdca<Caps> = edca::<LIFETIME_TU>();
 /// Every frame's contention: AIFSN 2, no backoff drawn.
 const CONTENTION: Contention<Caps> = Contention {
     aifsn: U8::constant::<2>(),
@@ -139,13 +110,17 @@ pub(super) mod tx_phase {
     pub const START: u32 = 33;
     pub const END: u32 = 34;
     pub const KEY: u32 = 36;
+    /// A stream's step: 1, its MSDU's place; 2, an MSDU refused; 3, a
+    /// withdrawal; 4, a publication that sent nothing of what waits; 5,
+    /// nothing taken with nothing waiting.
+    pub const STREAM: u32 = 37;
 }
 
 /// A frame's plan: its rate and the response it solicits.
 #[derive(Clone, Copy)]
 pub(super) struct Plan {
     rate: Rate,
-    solicits: Solicits,
+    response: TxResponse,
 }
 
 /// Whether the settlement keeps a frame once and sends it again.
@@ -158,81 +133,16 @@ enum Keep {
     Once,
 }
 
-/// A frame's record in the book.
-#[derive(Clone, Copy, Default)]
-struct Record {
-    keep: Keep,
-}
-
-/// The probe's program: the backend's direct-MPDU profile
-/// (`LegacyTxConfig::management`) at the plan's rate, the data power the
-/// MAC's table holds for that rate.
-pub(super) struct Program;
-
-impl QueueProgram<Plan> for Program {
-    fn single<const BYTES: usize>(
-        &self,
-        plan: &Plan,
-        frame: TxFrame<BYTES>,
-        settings: MacTxQueueSettings,
-        powers: &MacTxPowerTable,
-    ) -> Programmed {
-        let rate = legacy(plan.rate);
-        Programmed {
-            program: MacTxProgram::Legacy(MacLegacyTxProgram::new(MacLegacyTxParameters {
-                control: MacTxControlFrame {
-                    protection: MacTxProtection::None,
-                    rate: MacLegacyRate::Ofdm6M,
-                    power_primary: MacTxPowerCode::new(0),
-                    power_alternate: MacTxPowerCode::new(0),
-                },
-                rate,
-                length: MacLegacyLength::of_psdu(frame.psdu),
-                data_power: MacTxPowerCode::of_index(powers.at(rate.code()).primary),
-                response: match plan.solicits {
-                    Solicits::Nothing => MacLegacyTxResponse::None,
-                    Solicits::Ack => MacLegacyTxResponse::Ack,
-                    Solicits::BlockAck => MacLegacyTxResponse::BlockAck,
-                },
-                queue: settings,
-            })),
-            rate: PhyRate::Legacy(air(plan.rate)),
-            solicits: plan.solicits,
-        }
-    }
-}
-
-/// The MAC's rate of the service's rate.
-const fn legacy(rate: Rate) -> MacLegacyRate {
-    match rate {
-        Rate::Ofdm6M => MacLegacyRate::Ofdm6M,
-        Rate::Ofdm9M => MacLegacyRate::Ofdm9M,
-        Rate::Ofdm12M => MacLegacyRate::Ofdm12M,
-        Rate::Ofdm18M => MacLegacyRate::Ofdm18M,
-        Rate::Ofdm24M => MacLegacyRate::Ofdm24M,
-        Rate::Ofdm36M => MacLegacyRate::Ofdm36M,
-        Rate::Ofdm48M => MacLegacyRate::Ofdm48M,
-        Rate::Ofdm54M => MacLegacyRate::Ofdm54M,
-    }
-}
-
-/// The air's rate of the service's rate.
-const fn air(rate: Rate) -> LegacyRate {
-    match rate {
-        Rate::Ofdm6M => LegacyRate::Ofdm6M,
-        Rate::Ofdm9M => LegacyRate::Ofdm9M,
-        Rate::Ofdm12M => LegacyRate::Ofdm12M,
-        Rate::Ofdm18M => LegacyRate::Ofdm18M,
-        Rate::Ofdm24M => LegacyRate::Ofdm24M,
-        Rate::Ofdm36M => LegacyRate::Ofdm36M,
-        Rate::Ofdm48M => LegacyRate::Ofdm48M,
-        Rate::Ofdm54M => LegacyRate::Ofdm54M,
-    }
-}
+/// A frame's record in the book: the data plane's.
+pub(super) type Record = record::Frame<1>;
+/// The plans of the book's publications: the data plane's.
+pub(super) type SinglePlan<'id> = record::SinglePlan<'id, Caps>;
+/// An aggregate's.
+pub(super) type AggregatePlan<'id> = record::AggregatePlan<'id, Caps>;
 
 /// The one told of an anomaly: the count of its raises.
 #[derive(Default)]
-struct Raised(u32);
+pub(super) struct Raised(u32);
 
 impl TxIndication for Raised {
     fn raise(&mut self) {
@@ -241,10 +151,14 @@ impl TxIndication for Raised {
 }
 
 /// One frame's publication: its plan, alone.
-struct Publication(Plan);
+struct Publication<'id>(SinglePlan<'id>);
 
-impl Publish<Record, Plan, NoAggregate, Caps> for Publication {
-    fn first(&mut self, _head: &Record, _next: Option<&Record>) -> Option<Ppdu<Plan, NoAggregate>> {
+impl<'id> Publish<Record, SinglePlan<'id>, AggregatePlan<'id>, Caps> for Publication<'id> {
+    fn first(
+        &mut self,
+        _head: &Record,
+        _next: Option<&Record>,
+    ) -> Option<Ppdu<SinglePlan<'id>, AggregatePlan<'id>>> {
         Some(Ppdu::Single(self.0))
     }
 
@@ -268,26 +182,48 @@ impl Publish<Record, Plan, NoAggregate, Caps> for Publication {
     }
 }
 
-type Installation = TxInstallation<BUFFERS, FRAME>;
-type Air = TxAir<Chain, Plan>;
-type TxBook = Book<Record, TxLaid<FRAME>, BUFFERS, TX_QUEUES>;
-type Device<'a, 'm, K> = TxDevice<'a, 'm, Chip, Program, K, Raised, Chain, Plan, BUFFERS, FRAME>;
-type ProbePort<'p, 'a, 'm, K> = Port<'p, Record, Device<'a, 'm, K>, BUFFERS, TX_QUEUES>;
+type Installation = TxInstallation<BUFFERS, BYTES>;
+/// The device's place: the plans it holds are of the installation `'id`.
+pub(super) type Air<'id> = TxAir<Chain, SinglePlan<'id>, AggregatePlan<'id>>;
+type TxBook = Book<Record, TxLaid<BYTES>, BUFFERS, TX_QUEUES>;
+type Device<'a, 'm, 'id, K> = TxDevice<
+    'a,
+    'm,
+    Chip,
+    Program,
+    K,
+    Raised,
+    Chain,
+    SinglePlan<'id>,
+    AggregatePlan<'id>,
+    BUFFERS,
+    BYTES,
+>;
+/// The book and the device, lent together for a call.
+pub(super) type ProbePort<'p, 'a, 'm, 'id, K> =
+    Port<'p, Record, Device<'a, 'm, 'id, K>, BUFFERS, TX_QUEUES>;
 
 oer_chips_esp32s31_hal::dma_static! {
-    static TX_PLACE: TxPlace<BUFFERS, FRAME> = zeroed in block "case_c_sender_tx";
+    static TX_PLACE: TxPlace<BUFFERS, BYTES> = zeroed in block "case_c_sender_tx";
 }
 static INSTALLATION_PLACE: static_cell::StaticCell<MaybeUninit<Installation>> =
     static_cell::StaticCell::new();
-static AIR_PLACE: static_cell::StaticCell<MaybeUninit<Air>> = static_cell::StaticCell::new();
 static BOOK_PLACE: static_cell::StaticCell<MaybeUninit<TxBook>> = static_cell::StaticCell::new();
 static POWERS: static_cell::StaticCell<MacTxPowerTable> = static_cell::StaticCell::new();
-static LAID: static_cell::StaticCell<Laid> = static_cell::StaticCell::new();
+static LAID: static_cell::ConstStaticCell<Laid> = static_cell::ConstStaticCell::new(Laid(
+    [const {
+        Bytes {
+            entry: [0; TX_ENTRY_BYTES],
+            mpdu: [0; BYTES],
+            tail: [0; TX_TAIL_BYTES],
+        }
+    }; BUFFERS],
+));
 
 /// A buffer's bytes as the probe laid them.
 struct Bytes {
     entry: [u8; TX_ENTRY_BYTES],
-    mpdu: [u8; FRAME],
+    mpdu: [u8; BYTES],
     tail: [u8; TX_TAIL_BYTES],
 }
 
@@ -325,8 +261,7 @@ impl Laid {
         for (at, copy) in Index::<BUFFERS>::every().into_iter().zip(&self.0) {
             let TxBufferBytes { entry, mpdu, tail } = installation.bytes(at);
             // The whole buffer compared at once first: a walk byte by byte
-            // over both buffers after every completion costs the rounds
-            // about 0.6 ms a frame (tasks/712's stand run of 3ef696af1).
+            // is for a buffer that changed.
             if entry == &copy.entry && mpdu == &copy.mpdu && tail == &copy.tail {
                 continue;
             }
@@ -365,6 +300,15 @@ enum Cipher {
     Ccmp128,
 }
 
+/// Whether a frame's settlement compares the buffers with what was laid:
+/// the keyed check's do; the rounds, the singles and the bursts, whose
+/// answers name no byte, go at the path's own pace.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Compared {
+    Yes,
+    No,
+}
+
 /// One frame as the probe sends it.
 #[derive(Clone, Copy)]
 struct Frame {
@@ -378,6 +322,8 @@ struct Frame {
     plan: Plan,
     /// Whether it is kept once.
     keep: Keep,
+    /// Whether the buffers are compared after its settlements.
+    bytes: Compared,
 }
 
 /// What one frame's attempts ended in: the first's end and, for a frame
@@ -390,9 +336,11 @@ struct Ended {
 
 /// The transmit half, held for the run: the installation, the device's
 /// place, the book, the power table and the copy of what was laid.
-pub(super) struct Sender {
+pub(super) struct Sender<'p, 'id> {
+    /// The installation's port: the plans' rates are its.
+    pub(super) radio: ProbeRadio<'id>,
     installation: Occupied<'static, Installation>,
-    air: Occupied<'static, Air>,
+    air: Occupied<'p, Air<'id>>,
     book: &'static mut TxBook,
     powers: &'static MacTxPowerTable,
     laid: &'static mut Laid,
@@ -403,18 +351,21 @@ pub(super) struct Sender {
 
 /// The transmit half over the opening's queue rights: the place claimed,
 /// the power table the PHY's profile gives (the one the MAC's cold start
-/// wrote), every buffer's bytes copied.
-pub(super) fn prepare(sources: &mut Sources, queues: TxQueues) -> Result<Sender, Failure> {
+/// wrote), every buffer's bytes copied. The device's place is `air`, the
+/// caller's.
+pub(super) fn prepare<'p, 'id>(
+    sources: &mut Sources,
+    queues: TxQueues,
+    radio: ProbeRadio<'id>,
+    air: &'p mut MaybeUninit<Air<'id>>,
+) -> Result<Sender<'p, 'id>, Failure> {
     let place = TX_PLACE.take().ok_or((tx_phase::PLACE, 1))?;
     let into = INSTALLATION_PLACE
         .try_init(MaybeUninit::uninit())
         .ok_or((tx_phase::PLACE, 2))?;
     let installation =
         Installation::claim::<ChipDma>(into, place).map_err(|_| (tx_phase::PLACE, 3))?;
-    let into = AIR_PLACE
-        .try_init(MaybeUninit::uninit())
-        .ok_or((tx_phase::PLACE, 4))?;
-    let air = Air::build(into, queues);
+    let air = Air::build(air, queues);
     let into = BOOK_PLACE
         .try_init(MaybeUninit::uninit())
         .ok_or((tx_phase::PLACE, 5))?;
@@ -431,15 +382,10 @@ pub(super) fn prepare(sources: &mut Sources, queues: TxQueues) -> Result<Sender,
     let powers = POWERS
         .try_init(query_tx_power_table(sources))
         .ok_or((tx_phase::PLACE, 6))?;
-    let laid = LAID
-        .try_init(Laid(core::array::from_fn(|_| Bytes {
-            entry: [0; TX_ENTRY_BYTES],
-            mpdu: [0; FRAME],
-            tail: [0; TX_TAIL_BYTES],
-        })))
-        .ok_or((tx_phase::PLACE, 7))?;
+    let laid = LAID.try_take().ok_or((tx_phase::PLACE, 7))?;
     laid.take(&installation);
     Ok(Sender {
+        radio,
         installation,
         air,
         book,
@@ -450,13 +396,13 @@ pub(super) fn prepare(sources: &mut Sources, queues: TxQueues) -> Result<Sender,
     })
 }
 
-impl Sender {
+impl<'id> Sender<'_, 'id> {
     /// `f` with the port: the book and the device, lent for the call.
-    fn with_port<K: SettleCounter, T>(
+    pub(super) fn with_port<K: SettleCounter, T>(
         &mut self,
         access: &mut RadioAccess,
         counter: &K,
-        f: impl FnOnce(&mut ProbePort<'_, '_, '_, K>) -> T,
+        f: impl FnOnce(&mut ProbePort<'_, '_, '_, 'id, K>) -> T,
     ) -> T {
         let mut mac: WifiMacHal<'_, Chip> = access.wifi_mac_hal();
         let mut device = TxDevice {
@@ -490,8 +436,17 @@ impl Sender {
             cipher,
             plan,
             keep,
+            bytes,
         } = frame;
-        let length = Length::<FRAME>::new(length).map_err(|_| (tx_phase::FRAME, 0))?;
+        let stage = TxStage {
+            rate: self
+                .radio
+                .rate(PhyRate::Legacy(air(plan.rate)))
+                .ok_or((tx_phase::FRAME, 2))?,
+            protection: Protection::None,
+            response: plan.response,
+        };
+        let length = Length::<BYTES>::new(length).map_err(|_| (tx_phase::FRAME, 0))?;
         let laid = self.with_port(access, timer, |port| {
             let write = |mpdu: &mut [u8]| {
                 for (offset, cell) in mpdu.iter_mut().take(length.get()).enumerate() {
@@ -499,36 +454,42 @@ impl Sender {
                 }
                 length
             };
-            let record = Record { keep };
+            // The probe's own frames read no record.
+            let record = Record::default();
             match cipher {
                 Cipher::Open => port.lay(CATEGORY, &TxLink::<Station>::OPEN, record, write),
                 Cipher::Ccmp128 => port.lay(CATEGORY, &TxLink::<Station>::CCMP128, record, write),
             }
         });
         laid.map_err(|_| (tx_phase::FRAME, 1))?;
-        self.laid.take(&self.installation);
-        let first = self.attempt(access, timer, frame, plan).await?;
-        let again = match first.kept {
+        if bytes == Compared::Yes {
+            self.laid.take(&self.installation);
+        }
+        let first = self
+            .attempt(access, timer, frame, (stage, keep, bytes))
+            .await?;
+        let again = match keep {
             Keep::Never => None,
-            Keep::Once => Some(self.attempt(access, timer, frame, plan).await?.end),
+            Keep::Once => Some(
+                self.attempt(access, timer, frame, (stage, Keep::Never, bytes))
+                    .await?,
+            ),
         };
-        Ok(Ended {
-            first: first.end,
-            again,
-        })
+        Ok(Ended { first, again })
     }
 
-    /// The frame at the queue's front published, its end awaited for at
-    /// most [`BOUND_MS`] and settled, every buffer compared.
+    /// The frame at the queue's front published as `stage`, its end awaited
+    /// for at most [`BOUND_MS`] and settled, kept as `keep` says, every
+    /// buffer compared when `bytes` asks: its end.
     async fn attempt(
         &mut self,
         access: &mut RadioAccess,
         timer: &(impl Timer + SettleCounter),
         frame: u16,
-        plan: Plan,
-    ) -> Result<Attempt, Failure> {
+        (stage, keep, bytes): (SinglePlan<'id>, Keep, Compared),
+    ) -> Result<service::FrameEnd, Failure> {
         match self.with_port(access, timer, |port| {
-            port.publish::<Caps>(CATEGORY, &mut Publication(plan))
+            port.publish::<Caps>(CATEGORY, &mut Publication(stage))
         }) {
             Published::Sent => {}
             Published::Nothing => return Err((tx_phase::START, 1)),
@@ -540,31 +501,40 @@ impl Sender {
             .ok_or((tx_phase::END, 0))?;
         loop {
             let settled = self.with_port(access, timer, |port| {
-                port.settle(|_, sent| Settling::new(sent))
+                port.settle(|_, sent| Settling::new(sent, keep))
             });
             if let Some(settled) = settled {
-                let kept = settled.kept;
-                self.laid
-                    .compare(&self.installation, frame, kept, &mut self.changes);
-                return Ok(Attempt {
-                    end: settled.end,
-                    kept,
-                });
+                if bytes == Compared::Yes {
+                    self.laid
+                        .compare(&self.installation, frame, keep, &mut self.changes);
+                }
+                // One frame was published: an aggregate is not its end.
+                return settled.end.ok_or((tx_phase::END, 4));
             }
             if timer.now() >= end {
-                // The frame may still be the hardware's: the device's
-                // diagnostic, if it holds an anomaly, names it.
-                return Err((
-                    tx_phase::END,
-                    match self.air.anomaly().map(|record| record.observed) {
-                        None => 1,
-                        Some(TxAnomaly::Completion(_)) => 2,
-                        Some(TxAnomaly::DetachStuck) => 3,
-                    },
-                ));
+                return Err(self.unsettled());
             }
             wait_micros(timer, 50).await;
         }
+    }
+
+    /// The failure of a chain whose end did not come: its frames may still
+    /// be the hardware's; the device's diagnostic, if it holds an anomaly,
+    /// names it.
+    pub(super) fn unsettled(&self) -> Failure {
+        (
+            tx_phase::END,
+            match self.air.anomaly().map(|record| record.observed) {
+                None => 1,
+                Some(TxAnomaly::Completion(_)) => 2,
+                Some(TxAnomaly::DetachStuck) => 3,
+            },
+        )
+    }
+
+    /// The anomalies the device raised since its start.
+    pub(super) fn raised(&self) -> u32 {
+        self.raised.0
     }
 
     /// What the comparisons found since the last call, taken.
@@ -583,12 +553,18 @@ impl Sender {
         self.air.ended_by_reset(&reset);
         self.with_port(access, counter, |port| {
             for _ in 0..BUFFERS {
-                if port.settle(|_, sent| Settling::new(sent)).is_none() {
+                if port
+                    .settle(|_, sent| Settling::new(sent, Keep::Never))
+                    .is_none()
+                {
                     break;
                 }
             }
             for _ in 0..BUFFERS {
-                if !matches!(port.withdraw(CATEGORY, |_| true), Withdrawn::Taken(_)) {
+                let taken = WmmAccessCategory::ALL.map(|category| {
+                    matches!(port.withdraw(category, |_| true), Withdrawn::Taken(_))
+                });
+                if taken == [false; 4] {
                     break;
                 }
             }
@@ -598,40 +574,31 @@ impl Sender {
     }
 }
 
-/// An attempt's end and whether its frame stays for another.
-struct Attempt {
-    end: service::FrameEnd,
-    kept: Keep,
-}
-
 /// The probe's settlement of one frame's chain: a frame to keep once is
 /// kept, marked Retry; every other leaves.
 struct Settling {
-    end: service::FrameEnd,
-    kept: Keep,
+    /// The frame's end; `None` for a chain that was an aggregate.
+    end: Option<service::FrameEnd>,
+    keep: Keep,
 }
 
 impl Settling {
-    fn new(sent: TxSent<Plan>) -> Self {
+    fn new(sent: TxSent<SinglePlan<'_>, AggregatePlan<'_>>, keep: Keep) -> Self {
         Self {
             end: match sent {
-                Sent::Single { outcome, .. } => end(outcome),
-                Sent::Aggregate { plan, .. } => match plan {},
+                Sent::Single { outcome, .. } => Some(end(outcome)),
+                Sent::Aggregate { .. } => None,
             },
-            kept: Keep::Never,
+            keep,
         }
     }
 }
 
 impl Settlement<Record> for Settling {
-    fn frame(&mut self, record: &mut Record) -> Delivery {
-        match record.keep {
+    fn frame(&mut self, _record: &mut Record) -> Delivery {
+        match self.keep {
             Keep::Never => Delivery::Leaves,
-            Keep::Once => {
-                record.keep = Keep::Never;
-                self.kept = Keep::Once;
-                Delivery::Kept
-            }
+            Keep::Once => Delivery::Kept,
         }
     }
 
@@ -722,7 +689,7 @@ fn ccmp_header(pn: u64) -> [u8; CCMP_HEADER] {
     [p0, p1, 0, 0x20, p2, p3, p4, p5]
 }
 
-impl Sender {
+impl<'id> Sender<'_, 'id> {
     /// The frame `data` sent, awaited, its body each octet its offset's
     /// low byte: its end.
     pub(super) async fn single(
@@ -742,9 +709,10 @@ impl Sender {
                     cipher: Cipher::Open,
                     plan: Plan {
                         rate: data.rate,
-                        solicits: Solicits::Ack,
+                        response: TxResponse::Ack,
                     },
                     keep: Keep::Never,
+                    bytes: Compared::No,
                 },
                 |offset| header.get(offset).copied().unwrap_or(offset as u8),
             )
@@ -768,13 +736,14 @@ impl Sender {
                 timer,
                 Frame {
                     number: 0,
-                    length: length,
+                    length,
                     cipher: Cipher::Open,
                     plan: Plan {
                         rate: Rate::Ofdm6M,
-                        solicits: Solicits::Ack,
+                        response: TxResponse::Ack,
                     },
                     keep: Keep::Never,
+                    bytes: Compared::No,
                 },
                 byte,
             )
@@ -797,23 +766,11 @@ impl Sender {
         frames: u16,
         sequence: &mut u16,
     ) -> Result<service::KeyedSent, Failure> {
-        let mut hal = access.wifi_mac_hal();
-        hal.configure_ccmp_association(MacCryptoInterface::Station, MacSppMode::Unauthenticated);
-        let installed = hal.install_station_ccmp_entry(
-            0,
-            MacCcmpKeyIdentity::Pairwise {
-                peer: data.addresses.receiver,
-            },
-            &crate::case_c::TEMPORAL_KEY,
-            MacSppMode::Unauthenticated,
-        );
-        if installed != MacKeyInstallOutcome::Installed {
-            return Err((tx_phase::KEY, 1));
-        }
+        install_key(access, data.addresses.receiver)?;
         let sent = self
             .keyed_frames(access, timer, data, frames, sequence)
             .await;
-        access.wifi_mac_hal().clear_ccmp_entry(0);
+        remove_key(access);
         sent
     }
 
@@ -831,7 +788,7 @@ impl Sender {
         let mut keyed = service::KindEnds::default();
         let plan = Plan {
             rate: data.rate,
-            solicits: Solicits::Ack,
+            response: TxResponse::Ack,
         };
         let mut pn = 0_u64;
         for frame in 0..frames {
@@ -845,8 +802,9 @@ impl Sender {
                         number: frame.saturating_mul(2),
                         length: data.length,
                         cipher: Cipher::Open,
-                        plan: plan,
+                        plan,
                         keep: Keep::Never,
+                        bytes: Compared::Yes,
                     },
                     |offset| header.get(offset).copied().unwrap_or(offset as u8),
                 )
@@ -869,8 +827,9 @@ impl Sender {
                         number: frame.saturating_mul(2).saturating_add(1),
                         length: data.length.saturating_add(CCMP_HEADER),
                         cipher: Cipher::Ccmp128,
-                        plan: plan,
-                        keep: keep,
+                        plan,
+                        keep,
+                        bytes: Compared::Yes,
                     },
                     |offset| match offset.checked_sub(header.len()) {
                         None => header.get(offset).copied().unwrap_or(0),
@@ -890,9 +849,29 @@ impl Sender {
             changed: changes.bytes,
             first_changed: changes.first,
             retries: changes.retries,
-            raised: self.raised.0,
+            raised: self.raised(),
         })
     }
+}
+
+/// The pair's pairwise key for `peer` in key entry zero.
+pub(super) fn install_key(access: &mut RadioAccess, peer: [u8; 6]) -> Result<(), Failure> {
+    let mut hal = access.wifi_mac_hal();
+    hal.configure_ccmp_association(MacCryptoInterface::Station, MacSppMode::Unauthenticated);
+    match hal.install_station_ccmp_entry(
+        0,
+        MacCcmpKeyIdentity::Pairwise { peer },
+        &crate::case_c::TEMPORAL_KEY,
+        MacSppMode::Unauthenticated,
+    ) {
+        MacKeyInstallOutcome::Installed => Ok(()),
+        _ => Err((tx_phase::KEY, 1)),
+    }
+}
+
+/// Key entry zero cleared.
+pub(super) fn remove_key(access: &mut RadioAccess) {
+    access.wifi_mac_hal().clear_ccmp_entry(0);
 }
 
 /// `ended`'s attempts counted into `ends`.
@@ -956,7 +935,7 @@ fn filling(offset: usize, extra: usize, sequence: u16) -> u8 {
     0
 }
 
-impl Sender {
+impl<'id> Sender<'_, 'id> {
     /// One broadcast Probe Request from `station` of `length` octets (its
     /// shortest, [`PROBE_LENGTH`], up to [`FRAME`]), the sender's frame
     /// number `sequence` in its Sequence Control and its filling, awaited:
@@ -1011,13 +990,14 @@ impl Sender {
                 timer,
                 Frame {
                     number: 0,
-                    length: length,
+                    length,
                     cipher: Cipher::Open,
                     plan: Plan {
                         rate: Rate::Ofdm6M,
-                        solicits: Solicits::Nothing,
+                        response: TxResponse::None,
                     },
                     keep: Keep::Never,
+                    bytes: Compared::No,
                 },
                 |offset| {
                     frame.get(offset).copied().unwrap_or_else(|| {
