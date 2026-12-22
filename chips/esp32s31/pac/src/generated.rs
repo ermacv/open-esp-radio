@@ -1215,7 +1215,7 @@ pub mod instances {
         const BASE: usize = memspi3::BASE;
     }
 
-    /// The `TIMG0` instance of [`TIMG`](super::timg).
+    /// The `TIMG0` instance of [`TIMG`](oer_ip_espressif_timg_block::registers).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L71, ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD.
     pub mod timg0 {
@@ -1224,13 +1224,13 @@ pub mod instances {
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x100;
 
-        /// The interrupt source of the instance.
+        /// The interrupt source of the output `T0`.
         pub const TIMERGRP0_T0: super::super::Interrupt = super::super::Interrupt::TIMERGRP0_T0;
 
-        /// The interrupt source of the instance.
+        /// The interrupt source of the output `T1`.
         pub const TIMERGRP0_T1: super::super::Interrupt = super::super::Interrupt::TIMERGRP0_T1;
 
-        /// The interrupt source of the instance.
+        /// The interrupt source of the output `WDT`.
         pub const TIMERGRP0_WDT: super::super::Interrupt = super::super::Interrupt::TIMERGRP0_WDT;
     }
 
@@ -1242,7 +1242,13 @@ pub mod instances {
         const BASE: usize = timg0::BASE;
     }
 
-    /// The `TIMG1` instance of [`TIMG`](super::timg).
+    impl oer_ip_espressif_timg_block::registers::Outputs for Timg0 {
+        const T0: oer_portable_mmio::SourceNumber = super::Interrupt::TIMERGRP0_T0.source();
+        const T1: oer_portable_mmio::SourceNumber = super::Interrupt::TIMERGRP0_T1.source();
+        const WDT: oer_portable_mmio::SourceNumber = super::Interrupt::TIMERGRP0_WDT.source();
+    }
+
+    /// The `TIMG1` instance of [`TIMG`](oer_ip_espressif_timg_block::registers).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L72, ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD.
     pub mod timg1 {
@@ -1251,13 +1257,13 @@ pub mod instances {
         /// The bytes of the instance's window.
         pub const SIZE: usize = 0x100;
 
-        /// The interrupt source of the instance.
+        /// The interrupt source of the output `T0`.
         pub const TIMERGRP1_T0: super::super::Interrupt = super::super::Interrupt::TIMERGRP1_T0;
 
-        /// The interrupt source of the instance.
+        /// The interrupt source of the output `T1`.
         pub const TIMERGRP1_T1: super::super::Interrupt = super::super::Interrupt::TIMERGRP1_T1;
 
-        /// The interrupt source of the instance.
+        /// The interrupt source of the output `WDT`.
         pub const TIMERGRP1_WDT: super::super::Interrupt = super::super::Interrupt::TIMERGRP1_WDT;
     }
 
@@ -1267,6 +1273,12 @@ pub mod instances {
 
     impl oer_portable_mmio::Instance for Timg1 {
         const BASE: usize = timg1::BASE;
+    }
+
+    impl oer_ip_espressif_timg_block::registers::Outputs for Timg1 {
+        const T0: oer_portable_mmio::SourceNumber = super::Interrupt::TIMERGRP1_T0.source();
+        const T1: oer_portable_mmio::SourceNumber = super::Interrupt::TIMERGRP1_T1.source();
+        const WDT: oer_portable_mmio::SourceNumber = super::Interrupt::TIMERGRP1_WDT.source();
     }
 
     /// The `IOMUX_MSPI_PIN` instance of [`IOMUX_MSPI_PIN`](super::iomux_mspi_pin).
@@ -315273,3975 +315285,6 @@ pub mod systimer {
     }
 }
 
-/// The `TIMG` block type.
-///
-/// A timer group: two general-purpose timers, the main watchdog and the RTC slow clock calibration.
-pub mod timg {
-    /// The `T0CONFIG` register.
-    ///
-    /// Timer 0 configuration register
-    pub mod t0config {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xfffff400;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x0;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0x00000bff;
-
-        /// The bits of the write-trigger fields: zero in every write but a
-        /// field's explicit trigger.
-        pub const TRIGGERS: u32 = 0x00001000;
-
-        /// Width of `T_ALARM_EN` in bits.
-        pub const T_ALARM_EN_WIDTH: u32 = 1;
-        /// Lowest bit of `T_ALARM_EN` in the register's word.
-        pub const T_ALARM_EN_START: u32 = 10;
-        /// Greatest unsigned image of `T_ALARM_EN`.
-        pub const T_ALARM_EN_MAX: u32 = 0x1;
-        /// Positioned bits of `T_ALARM_EN`.
-        pub const T_ALARM_EN_MASK: u32 = 0x400;
-
-        /// Width of `T_DIVCNT_RST` in bits.
-        pub const T_DIVCNT_RST_WIDTH: u32 = 1;
-        /// Lowest bit of `T_DIVCNT_RST` in the register's word.
-        pub const T_DIVCNT_RST_START: u32 = 12;
-        /// Greatest unsigned image of `T_DIVCNT_RST`.
-        pub const T_DIVCNT_RST_MAX: u32 = 0x1;
-        /// Positioned bits of `T_DIVCNT_RST`.
-        pub const T_DIVCNT_RST_MASK: u32 = 0x1000;
-
-        /// Width of `T_DIVIDER` in bits.
-        pub const T_DIVIDER_WIDTH: u32 = 16;
-        /// Lowest bit of `T_DIVIDER` in the register's word.
-        pub const T_DIVIDER_START: u32 = 13;
-        /// Greatest unsigned image of `T_DIVIDER`.
-        pub const T_DIVIDER_MAX: u32 = 0xffff;
-        /// Positioned bits of `T_DIVIDER`.
-        pub const T_DIVIDER_MASK: u32 = 0x1fffe000;
-
-        /// Width of `T_AUTORELOAD` in bits.
-        pub const T_AUTORELOAD_WIDTH: u32 = 1;
-        /// Lowest bit of `T_AUTORELOAD` in the register's word.
-        pub const T_AUTORELOAD_START: u32 = 29;
-        /// Greatest unsigned image of `T_AUTORELOAD`.
-        pub const T_AUTORELOAD_MAX: u32 = 0x1;
-        /// Positioned bits of `T_AUTORELOAD`.
-        pub const T_AUTORELOAD_MASK: u32 = 0x20000000;
-
-        /// Width of `T_INCREASE` in bits.
-        pub const T_INCREASE_WIDTH: u32 = 1;
-        /// Lowest bit of `T_INCREASE` in the register's word.
-        pub const T_INCREASE_START: u32 = 30;
-        /// Greatest unsigned image of `T_INCREASE`.
-        pub const T_INCREASE_MAX: u32 = 0x1;
-        /// Positioned bits of `T_INCREASE`.
-        pub const T_INCREASE_MASK: u32 = 0x40000000;
-
-        /// Width of `T_EN` in bits.
-        pub const T_EN_WIDTH: u32 = 1;
-        /// Lowest bit of `T_EN` in the register's word.
-        pub const T_EN_START: u32 = 31;
-        /// Greatest unsigned image of `T_EN`.
-        pub const T_EN_MAX: u32 = 0x1;
-        /// Positioned bits of `T_EN`.
-        pub const T_EN_MASK: u32 = 0x80000000;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Enables timer0 alarm; one-shot expiry clears this bit while T_EN stays set and pending RAW remains until CLR. A past target armed after a zero-RAW control immediately produced the tested alarm. SOURCE: HW7_S31_TIMG0_20261026. SOURCE: HW23_S31_TIMG0_COMPARATOR_20261027 observes no RAW during 4096 cycles with T_EN=0 even for a target equal to or below stopped count10000; starting counting produces pending promptly for both, and a running past target0 also fires. This does not establish single-cycle comparator timing.
-            #[inline]
-            pub const fn t_alarm_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<10>(self.0).get() != 0
-            }
-
-            /// Represents the timer 0 clock (T0_clk) prescaler value. SOURCE: HW23_S31_TIMG0_RELOAD_20261027 observes 1002 ticks in 40076 CPU cycles at XTAL/divider40 and nominal 40 MHz CPU, consistent with 1 MHz T0; no general source/divider equation is measured.
-            #[inline]
-            pub const fn t_divider(self) -> u16 {
-                oer_portable_bounded::bits::U16::<16>::field_u32::<13>(self.0).get()
-            }
-
-            /// Configures whether or not to enable the timer 0 auto-reload function at the time of alarm. \\ 0: No effect \\ 1: Enable \\
-            #[inline]
-            pub const fn t_autoreload(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<29>(self.0).get() != 0
-            }
-
-            /// Configures the counting direction of the timer 0 time-base counter. \\ 0: Decrement \\ 1: Increment \\
-            #[inline]
-            pub const fn t_increase(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
-            }
-
-            /// Timer0 counter enable. Stopping the counter does not acknowledge an already-pending timer0 interrupt. The tested stopped counter was stable across two captures. SOURCE: HW7_S31_TIMG0_20261026.
-            #[inline]
-            pub const fn t_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
-            }
-        }
-    }
-
-    /// The `T0LO` register.
-    ///
-    /// Timer 0 current value, low 32 bits
-    pub mod t0lo {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x4;
-
-        /// Width of `T_LO` in bits.
-        pub const T_LO_WIDTH: u32 = 32;
-        /// Lowest bit of `T_LO` in the register's word.
-        pub const T_LO_START: u32 = 0;
-        /// Greatest unsigned image of `T_LO`.
-        pub const T_LO_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `T_LO`.
-        pub const T_LO_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Represents the low 32 bits of the time-base counter of timer 0. Valid only after writing to TIMG_T0UPDATE_REG. \\ Measurement unit: T0_clk \\
-            #[inline]
-            pub const fn t_lo(self) -> u32 {
-                self.0
-            }
-        }
-    }
-
-    /// The `T0HI` register.
-    ///
-    /// Timer 0 current value, high 22 bits
-    pub mod t0hi {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x003fffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x8;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0xffc00000;
-
-        /// Width of `T_HI` in bits.
-        pub const T_HI_WIDTH: u32 = 22;
-        /// Lowest bit of `T_HI` in the register's word.
-        pub const T_HI_START: u32 = 0;
-        /// Greatest unsigned image of `T_HI`.
-        pub const T_HI_MAX: u32 = 0x3fffff;
-        /// Positioned bits of `T_HI`.
-        pub const T_HI_MASK: u32 = 0x3fffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Represents the high 22 bits of the time-base counter of timer 0. Valid only after writing to TIMG_T0UPDATE_REG. \\ Measurement unit: T0_clk \\
-            #[inline]
-            pub const fn t_hi(self) -> oer_portable_bounded::bits::U32<22> {
-                oer_portable_bounded::bits::U32::<22>::field::<0>(self.0)
-            }
-        }
-    }
-
-    /// The `T0UPDATE` register.
-    ///
-    /// Write to copy current timer value to TIMGn_T0LO_REG or TIMGn_T0HI_REG
-    pub mod t0update {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x80000000;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0xc;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0x7fffffff;
-
-        /// Width of `T_UPDATE` in bits.
-        pub const T_UPDATE_WIDTH: u32 = 1;
-        /// Lowest bit of `T_UPDATE` in the register's word.
-        pub const T_UPDATE_START: u32 = 31;
-        /// Greatest unsigned image of `T_UPDATE`.
-        pub const T_UPDATE_MAX: u32 = 0x1;
-        /// Positioned bits of `T_UPDATE`.
-        pub const T_UPDATE_MASK: u32 = 0x80000000;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures to latch the counter value. \\ 0: Latch \\ 1: Latch \\
-            #[inline]
-            pub const fn t_update(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
-            }
-        }
-    }
-
-    /// The `T0ALARMLO` register.
-    ///
-    /// Timer 0 alarm value, low 32 bits
-    pub mod t0alarmlo {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x10;
-
-        /// Width of `T_ALARM_LO` in bits.
-        pub const T_ALARM_LO_WIDTH: u32 = 32;
-        /// Lowest bit of `T_ALARM_LO` in the register's word.
-        pub const T_ALARM_LO_START: u32 = 0;
-        /// Greatest unsigned image of `T_ALARM_LO`.
-        pub const T_ALARM_LO_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `T_ALARM_LO`.
-        pub const T_ALARM_LO_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures the low 32 bits of timer 0 alarm trigger time-base counter value. Valid only when TIMG_T0_ALARM_EN is 1. \\ Measurement unit: T0_clk \\
-            #[inline]
-            pub const fn t_alarm_lo(self) -> u32 {
-                self.0
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Configures the low 32 bits of timer 0 alarm trigger time-base counter value. Valid only when TIMG_T0_ALARM_EN is 1. \\ Measurement unit: T0_clk \\
-            #[inline]
-            pub const fn t_alarm_lo(&self) -> u32 {
-                self.0
-            }
-
-            /// Set `T_ALARM_LO`.
-            #[inline]
-            pub fn set_t_alarm_lo(&mut self, value: u32) -> &mut Self {
-                self.0 = value;
-                self
-            }
-
-            /// Set `T_ALARM_LO` to bits 0..32 of the `u64`: The hardware takes no other bit of the quantity.
-            ///
-            /// SOURCE: ESP_IDF_4D80C1B2_S31_TIMER_LL_H_L279.
-            #[inline]
-            pub fn set_t_alarm_lo_window(&mut self, value: u64) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<32>::field_u64::<0>(value).get();
-                self
-            }
-        }
-    }
-
-    /// The `T0ALARMHI` register.
-    ///
-    /// Timer 0 alarm value, high bits
-    pub mod t0alarmhi {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x003fffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x14;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0xffc00000;
-
-        /// Width of `T_ALARM_HI` in bits.
-        pub const T_ALARM_HI_WIDTH: u32 = 22;
-        /// Lowest bit of `T_ALARM_HI` in the register's word.
-        pub const T_ALARM_HI_START: u32 = 0;
-        /// Greatest unsigned image of `T_ALARM_HI`.
-        pub const T_ALARM_HI_MAX: u32 = 0x3fffff;
-        /// Positioned bits of `T_ALARM_HI`.
-        pub const T_ALARM_HI_MASK: u32 = 0x3fffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures the high 22 bits of timer 0 alarm trigger time-base counter value. Valid only when TIMG_T0_ALARM_EN is 1. \\ Measurement unit: T0_clk \\
-            #[inline]
-            pub const fn t_alarm_hi(self) -> oer_portable_bounded::bits::U32<22> {
-                oer_portable_bounded::bits::U32::<22>::field::<0>(self.0)
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Configures the high 22 bits of timer 0 alarm trigger time-base counter value. Valid only when TIMG_T0_ALARM_EN is 1. \\ Measurement unit: T0_clk \\
-            #[inline]
-            pub const fn t_alarm_hi(&self) -> oer_portable_bounded::bits::U32<22> {
-                oer_portable_bounded::bits::U32::<22>::field::<0>(self.0)
-            }
-
-            /// Set `T_ALARM_HI`.
-            #[inline]
-            pub fn set_t_alarm_hi(
-                &mut self,
-                value: oer_portable_bounded::bits::U32<22>,
-            ) -> &mut Self {
-                self.0 = value.place::<0>(self.0);
-                self
-            }
-
-            /// Set `T_ALARM_HI` to bits 32..54 of the `u64`: The hardware takes no other bit of the quantity.
-            ///
-            /// SOURCE: ESP_IDF_4D80C1B2_S31_TIMER_LL_H_L279.
-            #[inline]
-            pub fn set_t_alarm_hi_window(&mut self, value: u64) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<22>::field_u64::<32>(value)
-                    .place::<0>(self.0);
-                self
-            }
-        }
-    }
-
-    /// The `T0LOADLO` register.
-    ///
-    /// Timer 0 reload value, low 32 bits
-    pub mod t0loadlo {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x18;
-
-        /// Width of `T_LOAD_LO` in bits.
-        pub const T_LOAD_LO_WIDTH: u32 = 32;
-        /// Lowest bit of `T_LOAD_LO` in the register's word.
-        pub const T_LOAD_LO_START: u32 = 0;
-        /// Greatest unsigned image of `T_LOAD_LO`.
-        pub const T_LOAD_LO_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `T_LOAD_LO`.
-        pub const T_LOAD_LO_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures low 32 bits of the value that a reload will load onto timer 0 time-base counter. \\ Measurement unit: T0_clk \\
-            #[inline]
-            pub const fn t_load_lo(self) -> u32 {
-                self.0
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Configures low 32 bits of the value that a reload will load onto timer 0 time-base counter. \\ Measurement unit: T0_clk \\
-            #[inline]
-            pub const fn t_load_lo(&self) -> u32 {
-                self.0
-            }
-
-            /// Set `T_LOAD_LO`.
-            #[inline]
-            pub fn set_t_load_lo(&mut self, value: u32) -> &mut Self {
-                self.0 = value;
-                self
-            }
-        }
-    }
-
-    /// The `T0LOADHI` register.
-    ///
-    /// Timer 0 reload value, high 22 bits
-    pub mod t0loadhi {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x003fffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x1c;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0xffc00000;
-
-        /// Width of `T_LOAD_HI` in bits.
-        pub const T_LOAD_HI_WIDTH: u32 = 22;
-        /// Lowest bit of `T_LOAD_HI` in the register's word.
-        pub const T_LOAD_HI_START: u32 = 0;
-        /// Greatest unsigned image of `T_LOAD_HI`.
-        pub const T_LOAD_HI_MAX: u32 = 0x3fffff;
-        /// Positioned bits of `T_LOAD_HI`.
-        pub const T_LOAD_HI_MASK: u32 = 0x3fffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures high 22 bits of the value that a reload will load onto timer 0 time-base counter. \\ Measurement unit: T0_clk \\
-            #[inline]
-            pub const fn t_load_hi(self) -> oer_portable_bounded::bits::U32<22> {
-                oer_portable_bounded::bits::U32::<22>::field::<0>(self.0)
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Configures high 22 bits of the value that a reload will load onto timer 0 time-base counter. \\ Measurement unit: T0_clk \\
-            #[inline]
-            pub const fn t_load_hi(&self) -> oer_portable_bounded::bits::U32<22> {
-                oer_portable_bounded::bits::U32::<22>::field::<0>(self.0)
-            }
-
-            /// Set `T_LOAD_HI`.
-            #[inline]
-            pub fn set_t_load_hi(
-                &mut self,
-                value: oer_portable_bounded::bits::U32<22>,
-            ) -> &mut Self {
-                self.0 = value.place::<0>(self.0);
-                self
-            }
-        }
-    }
-
-    /// The `T0LOAD` register.
-    ///
-    /// Write to reload timer from TIMG_T0LOADLO_REG or TIMG_T0LOADHI_REG
-    pub mod t0load {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x20;
-
-        /// The bits of the write-trigger fields: zero in every write but a
-        /// field's explicit trigger.
-        pub const TRIGGERS: u32 = 0xffffffff;
-
-        /// Width of `T_LOAD` in bits.
-        pub const T_LOAD_WIDTH: u32 = 32;
-        /// Lowest bit of `T_LOAD` in the register's word.
-        pub const T_LOAD_START: u32 = 0;
-        /// Greatest unsigned image of `T_LOAD`.
-        pub const T_LOAD_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `T_LOAD`.
-        pub const T_LOAD_MASK: u32 = 0xffffffff;
-    }
-
-    /// The `T1CONFIG` register.
-    ///
-    /// Timer 1 configuration register
-    pub mod t1config {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xfffff400;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x24;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0x00000bff;
-
-        /// The bits of the write-trigger fields: zero in every write but a
-        /// field's explicit trigger.
-        pub const TRIGGERS: u32 = 0x00001000;
-
-        /// Width of `T_ALARM_EN` in bits.
-        pub const T_ALARM_EN_WIDTH: u32 = 1;
-        /// Lowest bit of `T_ALARM_EN` in the register's word.
-        pub const T_ALARM_EN_START: u32 = 10;
-        /// Greatest unsigned image of `T_ALARM_EN`.
-        pub const T_ALARM_EN_MAX: u32 = 0x1;
-        /// Positioned bits of `T_ALARM_EN`.
-        pub const T_ALARM_EN_MASK: u32 = 0x400;
-
-        /// Width of `T_DIVCNT_RST` in bits.
-        pub const T_DIVCNT_RST_WIDTH: u32 = 1;
-        /// Lowest bit of `T_DIVCNT_RST` in the register's word.
-        pub const T_DIVCNT_RST_START: u32 = 12;
-        /// Greatest unsigned image of `T_DIVCNT_RST`.
-        pub const T_DIVCNT_RST_MAX: u32 = 0x1;
-        /// Positioned bits of `T_DIVCNT_RST`.
-        pub const T_DIVCNT_RST_MASK: u32 = 0x1000;
-
-        /// Width of `T_DIVIDER` in bits.
-        pub const T_DIVIDER_WIDTH: u32 = 16;
-        /// Lowest bit of `T_DIVIDER` in the register's word.
-        pub const T_DIVIDER_START: u32 = 13;
-        /// Greatest unsigned image of `T_DIVIDER`.
-        pub const T_DIVIDER_MAX: u32 = 0xffff;
-        /// Positioned bits of `T_DIVIDER`.
-        pub const T_DIVIDER_MASK: u32 = 0x1fffe000;
-
-        /// Width of `T_AUTORELOAD` in bits.
-        pub const T_AUTORELOAD_WIDTH: u32 = 1;
-        /// Lowest bit of `T_AUTORELOAD` in the register's word.
-        pub const T_AUTORELOAD_START: u32 = 29;
-        /// Greatest unsigned image of `T_AUTORELOAD`.
-        pub const T_AUTORELOAD_MAX: u32 = 0x1;
-        /// Positioned bits of `T_AUTORELOAD`.
-        pub const T_AUTORELOAD_MASK: u32 = 0x20000000;
-
-        /// Width of `T_INCREASE` in bits.
-        pub const T_INCREASE_WIDTH: u32 = 1;
-        /// Lowest bit of `T_INCREASE` in the register's word.
-        pub const T_INCREASE_START: u32 = 30;
-        /// Greatest unsigned image of `T_INCREASE`.
-        pub const T_INCREASE_MAX: u32 = 0x1;
-        /// Positioned bits of `T_INCREASE`.
-        pub const T_INCREASE_MASK: u32 = 0x40000000;
-
-        /// Width of `T_EN` in bits.
-        pub const T_EN_WIDTH: u32 = 1;
-        /// Lowest bit of `T_EN` in the register's word.
-        pub const T_EN_START: u32 = 31;
-        /// Greatest unsigned image of `T_EN`.
-        pub const T_EN_MAX: u32 = 0x1;
-        /// Positioned bits of `T_EN`.
-        pub const T_EN_MASK: u32 = 0x80000000;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures whether or not to enable the timer 1 alarm function. This bit will be automatically cleared once an alarm occurs.\\ 0: Disable \\ 1: Enable \\
-            #[inline]
-            pub const fn t_alarm_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<10>(self.0).get() != 0
-            }
-
-            /// Represents the timer 1 clock (T1_clk) prescaler value.
-            #[inline]
-            pub const fn t_divider(self) -> u16 {
-                oer_portable_bounded::bits::U16::<16>::field_u32::<13>(self.0).get()
-            }
-
-            /// Configures whether or not to enable the timer 1 auto-reload function at the time of alarm. \\ 0: No effect \\ 1: Enable \\
-            #[inline]
-            pub const fn t_autoreload(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<29>(self.0).get() != 0
-            }
-
-            /// Configures the counting direction of the timer 1 time-base counter. \\ 0: Decrement \\ 1: Increment \\
-            #[inline]
-            pub const fn t_increase(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
-            }
-
-            /// Configures whether or not to enable the timer 1 time-base counter. \\ 0: Disable \\ 1: Enable \\
-            #[inline]
-            pub const fn t_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
-            }
-        }
-    }
-
-    /// The `T1LO` register.
-    ///
-    /// Timer 1 current value, low 32 bits
-    pub mod t1lo {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x28;
-
-        /// Width of `T_LO` in bits.
-        pub const T_LO_WIDTH: u32 = 32;
-        /// Lowest bit of `T_LO` in the register's word.
-        pub const T_LO_START: u32 = 0;
-        /// Greatest unsigned image of `T_LO`.
-        pub const T_LO_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `T_LO`.
-        pub const T_LO_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Represents the low 32 bits of the time-base counter of timer 1. Valid only after writing to TIMG_T1UPDATE_REG. \\ Measurement unit: T1_clk \\
-            #[inline]
-            pub const fn t_lo(self) -> u32 {
-                self.0
-            }
-        }
-    }
-
-    /// The `T1HI` register.
-    ///
-    /// Timer 1 current value, high 22 bits
-    pub mod t1hi {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x003fffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x2c;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0xffc00000;
-
-        /// Width of `T_HI` in bits.
-        pub const T_HI_WIDTH: u32 = 22;
-        /// Lowest bit of `T_HI` in the register's word.
-        pub const T_HI_START: u32 = 0;
-        /// Greatest unsigned image of `T_HI`.
-        pub const T_HI_MAX: u32 = 0x3fffff;
-        /// Positioned bits of `T_HI`.
-        pub const T_HI_MASK: u32 = 0x3fffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Represents the high 22 bits of the time-base counter of timer 1. Valid only after writing to TIMG_T1UPDATE_REG. \\ Measurement unit: T1_clk \\
-            #[inline]
-            pub const fn t_hi(self) -> oer_portable_bounded::bits::U32<22> {
-                oer_portable_bounded::bits::U32::<22>::field::<0>(self.0)
-            }
-        }
-    }
-
-    /// The `T1UPDATE` register.
-    ///
-    /// Write to copy current timer value to TIMGn_T0LO_REG or TIMGn_T0HI_REG
-    pub mod t1update {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x80000000;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x30;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0x7fffffff;
-
-        /// Width of `T_UPDATE` in bits.
-        pub const T_UPDATE_WIDTH: u32 = 1;
-        /// Lowest bit of `T_UPDATE` in the register's word.
-        pub const T_UPDATE_START: u32 = 31;
-        /// Greatest unsigned image of `T_UPDATE`.
-        pub const T_UPDATE_MAX: u32 = 0x1;
-        /// Positioned bits of `T_UPDATE`.
-        pub const T_UPDATE_MASK: u32 = 0x80000000;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures to latch the counter value. \\ 0: Latch \\ 1: Latch \\
-            #[inline]
-            pub const fn t_update(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
-            }
-        }
-    }
-
-    /// The `T1ALARMLO` register.
-    ///
-    /// Timer 1 alarm value, low 32 bits
-    pub mod t1alarmlo {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x34;
-
-        /// Width of `T_ALARM_LO` in bits.
-        pub const T_ALARM_LO_WIDTH: u32 = 32;
-        /// Lowest bit of `T_ALARM_LO` in the register's word.
-        pub const T_ALARM_LO_START: u32 = 0;
-        /// Greatest unsigned image of `T_ALARM_LO`.
-        pub const T_ALARM_LO_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `T_ALARM_LO`.
-        pub const T_ALARM_LO_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures the low 32 bits of timer 1 alarm trigger time-base counter value. Valid only when TIMG_T1_ALARM_EN is 1. \\ Measurement unit: T1_clk \\
-            #[inline]
-            pub const fn t_alarm_lo(self) -> u32 {
-                self.0
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Configures the low 32 bits of timer 1 alarm trigger time-base counter value. Valid only when TIMG_T1_ALARM_EN is 1. \\ Measurement unit: T1_clk \\
-            #[inline]
-            pub const fn t_alarm_lo(&self) -> u32 {
-                self.0
-            }
-
-            /// Set `T_ALARM_LO`.
-            #[inline]
-            pub fn set_t_alarm_lo(&mut self, value: u32) -> &mut Self {
-                self.0 = value;
-                self
-            }
-
-            /// Set `T_ALARM_LO` to bits 0..32 of the `u64`: The hardware takes no other bit of the quantity.
-            ///
-            /// SOURCE: ESP_IDF_4D80C1B2_S31_TIMER_LL_H_L279.
-            #[inline]
-            pub fn set_t_alarm_lo_window(&mut self, value: u64) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<32>::field_u64::<0>(value).get();
-                self
-            }
-        }
-    }
-
-    /// The `T1ALARMHI` register.
-    ///
-    /// Timer 1 alarm value, high bits
-    pub mod t1alarmhi {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x003fffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x38;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0xffc00000;
-
-        /// Width of `T_ALARM_HI` in bits.
-        pub const T_ALARM_HI_WIDTH: u32 = 22;
-        /// Lowest bit of `T_ALARM_HI` in the register's word.
-        pub const T_ALARM_HI_START: u32 = 0;
-        /// Greatest unsigned image of `T_ALARM_HI`.
-        pub const T_ALARM_HI_MAX: u32 = 0x3fffff;
-        /// Positioned bits of `T_ALARM_HI`.
-        pub const T_ALARM_HI_MASK: u32 = 0x3fffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures the high 22 bits of timer 1 alarm trigger time-base counter value. Valid only when TIMG_T1_ALARM_EN is 1. \\ Measurement unit: T1_clk \\
-            #[inline]
-            pub const fn t_alarm_hi(self) -> oer_portable_bounded::bits::U32<22> {
-                oer_portable_bounded::bits::U32::<22>::field::<0>(self.0)
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Configures the high 22 bits of timer 1 alarm trigger time-base counter value. Valid only when TIMG_T1_ALARM_EN is 1. \\ Measurement unit: T1_clk \\
-            #[inline]
-            pub const fn t_alarm_hi(&self) -> oer_portable_bounded::bits::U32<22> {
-                oer_portable_bounded::bits::U32::<22>::field::<0>(self.0)
-            }
-
-            /// Set `T_ALARM_HI`.
-            #[inline]
-            pub fn set_t_alarm_hi(
-                &mut self,
-                value: oer_portable_bounded::bits::U32<22>,
-            ) -> &mut Self {
-                self.0 = value.place::<0>(self.0);
-                self
-            }
-
-            /// Set `T_ALARM_HI` to bits 32..54 of the `u64`: The hardware takes no other bit of the quantity.
-            ///
-            /// SOURCE: ESP_IDF_4D80C1B2_S31_TIMER_LL_H_L279.
-            #[inline]
-            pub fn set_t_alarm_hi_window(&mut self, value: u64) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<22>::field_u64::<32>(value)
-                    .place::<0>(self.0);
-                self
-            }
-        }
-    }
-
-    /// The `T1LOADLO` register.
-    ///
-    /// Timer 1 reload value, low 32 bits
-    pub mod t1loadlo {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x3c;
-
-        /// Width of `T_LOAD_LO` in bits.
-        pub const T_LOAD_LO_WIDTH: u32 = 32;
-        /// Lowest bit of `T_LOAD_LO` in the register's word.
-        pub const T_LOAD_LO_START: u32 = 0;
-        /// Greatest unsigned image of `T_LOAD_LO`.
-        pub const T_LOAD_LO_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `T_LOAD_LO`.
-        pub const T_LOAD_LO_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures low 32 bits of the value that a reload will load onto timer 1 time-base counter. \\ Measurement unit: T1_clk \\
-            #[inline]
-            pub const fn t_load_lo(self) -> u32 {
-                self.0
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Configures low 32 bits of the value that a reload will load onto timer 1 time-base counter. \\ Measurement unit: T1_clk \\
-            #[inline]
-            pub const fn t_load_lo(&self) -> u32 {
-                self.0
-            }
-
-            /// Set `T_LOAD_LO`.
-            #[inline]
-            pub fn set_t_load_lo(&mut self, value: u32) -> &mut Self {
-                self.0 = value;
-                self
-            }
-        }
-    }
-
-    /// The `T1LOADHI` register.
-    ///
-    /// Timer 1 reload value, high 22 bits
-    pub mod t1loadhi {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x003fffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x40;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0xffc00000;
-
-        /// Width of `T_LOAD_HI` in bits.
-        pub const T_LOAD_HI_WIDTH: u32 = 22;
-        /// Lowest bit of `T_LOAD_HI` in the register's word.
-        pub const T_LOAD_HI_START: u32 = 0;
-        /// Greatest unsigned image of `T_LOAD_HI`.
-        pub const T_LOAD_HI_MAX: u32 = 0x3fffff;
-        /// Positioned bits of `T_LOAD_HI`.
-        pub const T_LOAD_HI_MASK: u32 = 0x3fffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures high 22 bits of the value that a reload will load onto timer 1 time-base counter. \\ Measurement unit: T1_clk \\
-            #[inline]
-            pub const fn t_load_hi(self) -> oer_portable_bounded::bits::U32<22> {
-                oer_portable_bounded::bits::U32::<22>::field::<0>(self.0)
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Configures high 22 bits of the value that a reload will load onto timer 1 time-base counter. \\ Measurement unit: T1_clk \\
-            #[inline]
-            pub const fn t_load_hi(&self) -> oer_portable_bounded::bits::U32<22> {
-                oer_portable_bounded::bits::U32::<22>::field::<0>(self.0)
-            }
-
-            /// Set `T_LOAD_HI`.
-            #[inline]
-            pub fn set_t_load_hi(
-                &mut self,
-                value: oer_portable_bounded::bits::U32<22>,
-            ) -> &mut Self {
-                self.0 = value.place::<0>(self.0);
-                self
-            }
-        }
-    }
-
-    /// The `T1LOAD` register.
-    ///
-    /// Write to reload timer from TIMG_T1LOADLO_REG or TIMG_T1LOADHI_REG
-    pub mod t1load {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x44;
-
-        /// The bits of the write-trigger fields: zero in every write but a
-        /// field's explicit trigger.
-        pub const TRIGGERS: u32 = 0xffffffff;
-
-        /// Width of `T_LOAD` in bits.
-        pub const T_LOAD_WIDTH: u32 = 32;
-        /// Lowest bit of `T_LOAD` in the register's word.
-        pub const T_LOAD_START: u32 = 0;
-        /// Greatest unsigned image of `T_LOAD`.
-        pub const T_LOAD_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `T_LOAD`.
-        pub const T_LOAD_MASK: u32 = 0xffffffff;
-    }
-
-    /// The `WDTCONFIG0` register.
-    ///
-    /// Watchdog timer configuration register Main watchdog enable, stage actions, reset lengths and the configuration latch; written only while unlocked.
-    pub mod wdtconfig0 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffdff000;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x48;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0x00200fff;
-
-        /// The bits of the write-trigger fields: zero in every write but a
-        /// field's explicit trigger.
-        pub const TRIGGERS: u32 = 0x00400000;
-
-        /// Width of `WDT_APPCPU_RESET_EN` in bits.
-        pub const WDT_APPCPU_RESET_EN_WIDTH: u32 = 1;
-        /// Lowest bit of `WDT_APPCPU_RESET_EN` in the register's word.
-        pub const WDT_APPCPU_RESET_EN_START: u32 = 12;
-        /// Greatest unsigned image of `WDT_APPCPU_RESET_EN`.
-        pub const WDT_APPCPU_RESET_EN_MAX: u32 = 0x1;
-        /// Positioned bits of `WDT_APPCPU_RESET_EN`.
-        pub const WDT_APPCPU_RESET_EN_MASK: u32 = 0x1000;
-
-        /// Width of `WDT_PROCPU_RESET_EN` in bits.
-        pub const WDT_PROCPU_RESET_EN_WIDTH: u32 = 1;
-        /// Lowest bit of `WDT_PROCPU_RESET_EN` in the register's word.
-        pub const WDT_PROCPU_RESET_EN_START: u32 = 13;
-        /// Greatest unsigned image of `WDT_PROCPU_RESET_EN`.
-        pub const WDT_PROCPU_RESET_EN_MAX: u32 = 0x1;
-        /// Positioned bits of `WDT_PROCPU_RESET_EN`.
-        pub const WDT_PROCPU_RESET_EN_MASK: u32 = 0x2000;
-
-        /// Width of `WDT_FLASHBOOT_MOD_EN` in bits.
-        pub const WDT_FLASHBOOT_MOD_EN_WIDTH: u32 = 1;
-        /// Lowest bit of `WDT_FLASHBOOT_MOD_EN` in the register's word.
-        pub const WDT_FLASHBOOT_MOD_EN_START: u32 = 14;
-        /// Greatest unsigned image of `WDT_FLASHBOOT_MOD_EN`.
-        pub const WDT_FLASHBOOT_MOD_EN_MAX: u32 = 0x1;
-        /// Positioned bits of `WDT_FLASHBOOT_MOD_EN`.
-        pub const WDT_FLASHBOOT_MOD_EN_MASK: u32 = 0x4000;
-
-        /// Width of `WDT_SYS_RESET_LENGTH` in bits.
-        pub const WDT_SYS_RESET_LENGTH_WIDTH: u32 = 3;
-        /// Lowest bit of `WDT_SYS_RESET_LENGTH` in the register's word.
-        pub const WDT_SYS_RESET_LENGTH_START: u32 = 15;
-        /// Greatest unsigned image of `WDT_SYS_RESET_LENGTH`.
-        pub const WDT_SYS_RESET_LENGTH_MAX: u32 = 0x7;
-        /// Positioned bits of `WDT_SYS_RESET_LENGTH`.
-        pub const WDT_SYS_RESET_LENGTH_MASK: u32 = 0x38000;
-
-        /// Width of `WDT_CPU_RESET_LENGTH` in bits.
-        pub const WDT_CPU_RESET_LENGTH_WIDTH: u32 = 3;
-        /// Lowest bit of `WDT_CPU_RESET_LENGTH` in the register's word.
-        pub const WDT_CPU_RESET_LENGTH_START: u32 = 18;
-        /// Greatest unsigned image of `WDT_CPU_RESET_LENGTH`.
-        pub const WDT_CPU_RESET_LENGTH_MAX: u32 = 0x7;
-        /// Positioned bits of `WDT_CPU_RESET_LENGTH`.
-        pub const WDT_CPU_RESET_LENGTH_MASK: u32 = 0x1c0000;
-
-        /// Width of `WDT_CONF_UPDATE_EN` in bits.
-        pub const WDT_CONF_UPDATE_EN_WIDTH: u32 = 1;
-        /// Lowest bit of `WDT_CONF_UPDATE_EN` in the register's word.
-        pub const WDT_CONF_UPDATE_EN_START: u32 = 22;
-        /// Greatest unsigned image of `WDT_CONF_UPDATE_EN`.
-        pub const WDT_CONF_UPDATE_EN_MAX: u32 = 0x1;
-        /// Positioned bits of `WDT_CONF_UPDATE_EN`.
-        pub const WDT_CONF_UPDATE_EN_MASK: u32 = 0x400000;
-
-        /// Width of `WDT_STG3` in bits.
-        pub const WDT_STG3_WIDTH: u32 = 2;
-        /// Lowest bit of `WDT_STG3` in the register's word.
-        pub const WDT_STG3_START: u32 = 23;
-        /// Greatest unsigned image of `WDT_STG3`.
-        pub const WDT_STG3_MAX: u32 = 0x3;
-        /// Positioned bits of `WDT_STG3`.
-        pub const WDT_STG3_MASK: u32 = 0x1800000;
-
-        /// Width of `WDT_STG2` in bits.
-        pub const WDT_STG2_WIDTH: u32 = 2;
-        /// Lowest bit of `WDT_STG2` in the register's word.
-        pub const WDT_STG2_START: u32 = 25;
-        /// Greatest unsigned image of `WDT_STG2`.
-        pub const WDT_STG2_MAX: u32 = 0x3;
-        /// Positioned bits of `WDT_STG2`.
-        pub const WDT_STG2_MASK: u32 = 0x6000000;
-
-        /// Width of `WDT_STG1` in bits.
-        pub const WDT_STG1_WIDTH: u32 = 2;
-        /// Lowest bit of `WDT_STG1` in the register's word.
-        pub const WDT_STG1_START: u32 = 27;
-        /// Greatest unsigned image of `WDT_STG1`.
-        pub const WDT_STG1_MAX: u32 = 0x3;
-        /// Positioned bits of `WDT_STG1`.
-        pub const WDT_STG1_MASK: u32 = 0x18000000;
-
-        /// Width of `WDT_STG0` in bits.
-        pub const WDT_STG0_WIDTH: u32 = 2;
-        /// Lowest bit of `WDT_STG0` in the register's word.
-        pub const WDT_STG0_START: u32 = 29;
-        /// Greatest unsigned image of `WDT_STG0`.
-        pub const WDT_STG0_MAX: u32 = 0x3;
-        /// Positioned bits of `WDT_STG0`.
-        pub const WDT_STG0_MASK: u32 = 0x60000000;
-
-        /// Width of `WDT_EN` in bits.
-        pub const WDT_EN_WIDTH: u32 = 1;
-        /// Lowest bit of `WDT_EN` in the register's word.
-        pub const WDT_EN_START: u32 = 31;
-        /// Greatest unsigned image of `WDT_EN`.
-        pub const WDT_EN_MAX: u32 = 0x1;
-        /// Positioned bits of `WDT_EN`.
-        pub const WDT_EN_MASK: u32 = 0x80000000;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures whether to mask the CPU reset generated by MWDT. Valid only when write protection is disabled. \\ 0: Mask \\ 1: Unmask \\ Unmasks the CPU reset of the application core.
-            #[inline]
-            pub const fn wdt_appcpu_reset_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<12>(self.0).get() != 0
-            }
-
-            /// Configures whether to mask the CPU reset generated by MWDT. Valid only when write protection is disabled. \\ 0: Mask \\ 1: Unmask \\ Unmasks the CPU reset of the protocol core.
-            #[inline]
-            pub const fn wdt_procpu_reset_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<13>(self.0).get() != 0
-            }
-
-            /// Configures whether to enable flash boot protection.\\ 0: Disable \\ 1: Enable \\ Flash boot protection: the ROM arms it; a timeout resets the system even while WDT_EN is clear.
-            #[inline]
-            pub const fn wdt_flashboot_mod_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<14>(self.0).get() != 0
-            }
-
-            /// Configures the system reset signal length. Valid only when write protection is disabled. \\ Measurement unit: mwdt_clk \begin{multicols}{2} 0: 8 \\ 1: 16 \\ 2: 24 \\ 3: 32 \\ 4: 40 \\ 5: 64 \\ 6: 128 \\ 7: 256 \\ \end{multicols} System reset signal length: 0..7 select 8, 16, 24, 32, 40, 64, 128 or 256 watchdog clock cycles.
-            #[inline]
-            pub const fn wdt_sys_reset_length(self) -> oer_portable_bounded::bits::U32<3> {
-                oer_portable_bounded::bits::U32::<3>::field::<15>(self.0)
-            }
-
-            /// Configures the CPU reset signal length. Valid only when write protection is disabled.\\ Measurement unit: mwdt_clk \\ \begin{multicols}{2} 0: 8 \\ 1: 16 \\ 2: 24 \\ 3: 32 \\ 4: 40 \\ 5: 64 \\ 6: 128 \\ 7: 256 \\ \end{multicols} CPU reset signal length: 0..7 select 8, 16, 24, 32, 40, 64, 128 or 256 watchdog clock cycles.
-            #[inline]
-            pub const fn wdt_cpu_reset_length(self) -> oer_portable_bounded::bits::U32<3> {
-                oer_portable_bounded::bits::U32::<3>::field::<18>(self.0)
-            }
-
-            /// Configures the timeout action of stage 3. See details in TIMG_WDT_STG0. Valid only when write protection is disabled. Timeout action of stage 3: 0 none, 1 interrupt, 2 CPU reset, 3 system reset.
-            #[inline]
-            pub const fn wdt_stg3(self) -> oer_portable_bounded::bits::U32<2> {
-                oer_portable_bounded::bits::U32::<2>::field::<23>(self.0)
-            }
-
-            /// Configures the timeout action of stage 2. See details in TIMG_WDT_STG0. Valid only when write protection is disabled. Timeout action of stage 2: 0 none, 1 interrupt, 2 CPU reset, 3 system reset.
-            #[inline]
-            pub const fn wdt_stg2(self) -> oer_portable_bounded::bits::U32<2> {
-                oer_portable_bounded::bits::U32::<2>::field::<25>(self.0)
-            }
-
-            /// Configures the timeout action of stage 1. See details in TIMG_WDT_STG0. Valid only when write protection is disabled. Timeout action of stage 1: 0 none, 1 interrupt, 2 CPU reset, 3 system reset.
-            #[inline]
-            pub const fn wdt_stg1(self) -> oer_portable_bounded::bits::U32<2> {
-                oer_portable_bounded::bits::U32::<2>::field::<27>(self.0)
-            }
-
-            /// Configures the timeout action of stage 0. Valid only when write protection is disabled. \\ 0: No effect \\ 1: Interrupt \\ 2: Reset CPU \\ 3: Reset system \\ Timeout action of stage 0: 0 none, 1 interrupt, 2 CPU reset, 3 system reset.
-            #[inline]
-            pub const fn wdt_stg0(self) -> oer_portable_bounded::bits::U32<2> {
-                oer_portable_bounded::bits::U32::<2>::field::<29>(self.0)
-            }
-
-            /// Configures whether or not to enable the MWDT. Valid only when write protection is disabled. \\ 0: Disable \\ 1: Enable \\ Main watchdog enable.
-            #[inline]
-            pub const fn wdt_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Configures whether to mask the CPU reset generated by MWDT. Valid only when write protection is disabled. \\ 0: Mask \\ 1: Unmask \\ Unmasks the CPU reset of the application core.
-            #[inline]
-            pub const fn wdt_appcpu_reset_en(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<12>(self.0).get() != 0
-            }
-
-            /// Configures whether to mask the CPU reset generated by MWDT. Valid only when write protection is disabled. \\ 0: Mask \\ 1: Unmask \\ Unmasks the CPU reset of the protocol core.
-            #[inline]
-            pub const fn wdt_procpu_reset_en(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<13>(self.0).get() != 0
-            }
-
-            /// Configures whether to enable flash boot protection.\\ 0: Disable \\ 1: Enable \\ Flash boot protection: the ROM arms it; a timeout resets the system even while WDT_EN is clear.
-            #[inline]
-            pub const fn wdt_flashboot_mod_en(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<14>(self.0).get() != 0
-            }
-
-            /// Configures the system reset signal length. Valid only when write protection is disabled. \\ Measurement unit: mwdt_clk \begin{multicols}{2} 0: 8 \\ 1: 16 \\ 2: 24 \\ 3: 32 \\ 4: 40 \\ 5: 64 \\ 6: 128 \\ 7: 256 \\ \end{multicols} System reset signal length: 0..7 select 8, 16, 24, 32, 40, 64, 128 or 256 watchdog clock cycles.
-            #[inline]
-            pub const fn wdt_sys_reset_length(&self) -> oer_portable_bounded::bits::U32<3> {
-                oer_portable_bounded::bits::U32::<3>::field::<15>(self.0)
-            }
-
-            /// Configures the CPU reset signal length. Valid only when write protection is disabled.\\ Measurement unit: mwdt_clk \\ \begin{multicols}{2} 0: 8 \\ 1: 16 \\ 2: 24 \\ 3: 32 \\ 4: 40 \\ 5: 64 \\ 6: 128 \\ 7: 256 \\ \end{multicols} CPU reset signal length: 0..7 select 8, 16, 24, 32, 40, 64, 128 or 256 watchdog clock cycles.
-            #[inline]
-            pub const fn wdt_cpu_reset_length(&self) -> oer_portable_bounded::bits::U32<3> {
-                oer_portable_bounded::bits::U32::<3>::field::<18>(self.0)
-            }
-
-            /// Configures the timeout action of stage 3. See details in TIMG_WDT_STG0. Valid only when write protection is disabled. Timeout action of stage 3: 0 none, 1 interrupt, 2 CPU reset, 3 system reset.
-            #[inline]
-            pub const fn wdt_stg3(&self) -> oer_portable_bounded::bits::U32<2> {
-                oer_portable_bounded::bits::U32::<2>::field::<23>(self.0)
-            }
-
-            /// Configures the timeout action of stage 2. See details in TIMG_WDT_STG0. Valid only when write protection is disabled. Timeout action of stage 2: 0 none, 1 interrupt, 2 CPU reset, 3 system reset.
-            #[inline]
-            pub const fn wdt_stg2(&self) -> oer_portable_bounded::bits::U32<2> {
-                oer_portable_bounded::bits::U32::<2>::field::<25>(self.0)
-            }
-
-            /// Configures the timeout action of stage 1. See details in TIMG_WDT_STG0. Valid only when write protection is disabled. Timeout action of stage 1: 0 none, 1 interrupt, 2 CPU reset, 3 system reset.
-            #[inline]
-            pub const fn wdt_stg1(&self) -> oer_portable_bounded::bits::U32<2> {
-                oer_portable_bounded::bits::U32::<2>::field::<27>(self.0)
-            }
-
-            /// Configures the timeout action of stage 0. Valid only when write protection is disabled. \\ 0: No effect \\ 1: Interrupt \\ 2: Reset CPU \\ 3: Reset system \\ Timeout action of stage 0: 0 none, 1 interrupt, 2 CPU reset, 3 system reset.
-            #[inline]
-            pub const fn wdt_stg0(&self) -> oer_portable_bounded::bits::U32<2> {
-                oer_portable_bounded::bits::U32::<2>::field::<29>(self.0)
-            }
-
-            /// Configures whether or not to enable the MWDT. Valid only when write protection is disabled. \\ 0: Disable \\ 1: Enable \\ Main watchdog enable.
-            #[inline]
-            pub const fn wdt_en(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
-            }
-
-            /// Set `WDT_APPCPU_RESET_EN` to one.
-            #[inline]
-            pub fn set_wdt_appcpu_reset_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<12>(self.0);
-                self
-            }
-
-            /// Clear `WDT_APPCPU_RESET_EN` to zero.
-            #[inline]
-            pub fn clear_wdt_appcpu_reset_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<12>(self.0);
-                self
-            }
-
-            /// Write `WDT_APPCPU_RESET_EN` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_wdt_appcpu_reset_en(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<12>(self.0);
-                self
-            }
-
-            /// Set `WDT_PROCPU_RESET_EN` to one.
-            #[inline]
-            pub fn set_wdt_procpu_reset_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<13>(self.0);
-                self
-            }
-
-            /// Clear `WDT_PROCPU_RESET_EN` to zero.
-            #[inline]
-            pub fn clear_wdt_procpu_reset_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<13>(self.0);
-                self
-            }
-
-            /// Write `WDT_PROCPU_RESET_EN` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_wdt_procpu_reset_en(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<13>(self.0);
-                self
-            }
-
-            /// Set `WDT_FLASHBOOT_MOD_EN` to one.
-            #[inline]
-            pub fn set_wdt_flashboot_mod_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<14>(self.0);
-                self
-            }
-
-            /// Clear `WDT_FLASHBOOT_MOD_EN` to zero.
-            #[inline]
-            pub fn clear_wdt_flashboot_mod_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<14>(self.0);
-                self
-            }
-
-            /// Write `WDT_FLASHBOOT_MOD_EN` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_wdt_flashboot_mod_en(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<14>(self.0);
-                self
-            }
-
-            /// Set `WDT_SYS_RESET_LENGTH`.
-            #[inline]
-            pub fn set_wdt_sys_reset_length(
-                &mut self,
-                value: oer_portable_bounded::bits::U32<3>,
-            ) -> &mut Self {
-                self.0 = value.place::<15>(self.0);
-                self
-            }
-
-            /// Set `WDT_CPU_RESET_LENGTH`.
-            #[inline]
-            pub fn set_wdt_cpu_reset_length(
-                &mut self,
-                value: oer_portable_bounded::bits::U32<3>,
-            ) -> &mut Self {
-                self.0 = value.place::<18>(self.0);
-                self
-            }
-
-            /// Set `WDT_STG3`.
-            #[inline]
-            pub fn set_wdt_stg3(&mut self, value: oer_portable_bounded::bits::U32<2>) -> &mut Self {
-                self.0 = value.place::<23>(self.0);
-                self
-            }
-
-            /// Set `WDT_STG2`.
-            #[inline]
-            pub fn set_wdt_stg2(&mut self, value: oer_portable_bounded::bits::U32<2>) -> &mut Self {
-                self.0 = value.place::<25>(self.0);
-                self
-            }
-
-            /// Set `WDT_STG1`.
-            #[inline]
-            pub fn set_wdt_stg1(&mut self, value: oer_portable_bounded::bits::U32<2>) -> &mut Self {
-                self.0 = value.place::<27>(self.0);
-                self
-            }
-
-            /// Set `WDT_STG0`.
-            #[inline]
-            pub fn set_wdt_stg0(&mut self, value: oer_portable_bounded::bits::U32<2>) -> &mut Self {
-                self.0 = value.place::<29>(self.0);
-                self
-            }
-
-            /// Set `WDT_EN` to one.
-            #[inline]
-            pub fn set_wdt_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<31>(self.0);
-                self
-            }
-
-            /// Clear `WDT_EN` to zero.
-            #[inline]
-            pub fn clear_wdt_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<31>(self.0);
-                self
-            }
-
-            /// Write `WDT_EN` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_wdt_en(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<31>(self.0);
-                self
-            }
-        }
-    }
-
-    /// The `WDTCONFIG1` register.
-    ///
-    /// Watchdog timer prescaler register Main watchdog clock prescaler and divider reset; written only while unlocked.
-    pub mod wdtconfig1 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffff0001;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x4c;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0x0000fffe;
-
-        /// The bits of the write-trigger fields: zero in every write but a
-        /// field's explicit trigger.
-        pub const TRIGGERS: u32 = 0x00000001;
-
-        /// Width of `WDT_DIVCNT_RST` in bits.
-        pub const WDT_DIVCNT_RST_WIDTH: u32 = 1;
-        /// Lowest bit of `WDT_DIVCNT_RST` in the register's word.
-        pub const WDT_DIVCNT_RST_START: u32 = 0;
-        /// Greatest unsigned image of `WDT_DIVCNT_RST`.
-        pub const WDT_DIVCNT_RST_MAX: u32 = 0x1;
-        /// Positioned bits of `WDT_DIVCNT_RST`.
-        pub const WDT_DIVCNT_RST_MASK: u32 = 0x1;
-
-        /// Width of `WDT_CLK_PRESCALE` in bits.
-        pub const WDT_CLK_PRESCALE_WIDTH: u32 = 16;
-        /// Lowest bit of `WDT_CLK_PRESCALE` in the register's word.
-        pub const WDT_CLK_PRESCALE_START: u32 = 16;
-        /// Greatest unsigned image of `WDT_CLK_PRESCALE`.
-        pub const WDT_CLK_PRESCALE_MAX: u32 = 0xffff;
-        /// Positioned bits of `WDT_CLK_PRESCALE`.
-        pub const WDT_CLK_PRESCALE_MASK: u32 = 0xffff0000;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures MWDT clock prescaler value. Valid only when write protection is disabled. \\ MWDT clock period = MWDT's clock source period * TIMG_WDT_CLK_PRESCALE. \\ Watchdog tick = source clock period times this prescaler.
-            #[inline]
-            pub const fn wdt_clk_prescale(self) -> u16 {
-                oer_portable_bounded::bits::U16::<16>::field_u32::<16>(self.0).get()
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Configures MWDT clock prescaler value. Valid only when write protection is disabled. \\ MWDT clock period = MWDT's clock source period * TIMG_WDT_CLK_PRESCALE. \\ Watchdog tick = source clock period times this prescaler.
-            #[inline]
-            pub const fn wdt_clk_prescale(&self) -> u16 {
-                oer_portable_bounded::bits::U16::<16>::field_u32::<16>(self.0).get()
-            }
-
-            /// Set `WDT_CLK_PRESCALE`.
-            #[inline]
-            pub fn set_wdt_clk_prescale(&mut self, value: u16) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<16>::from(value).place::<16>(self.0);
-                self
-            }
-        }
-    }
-
-    /// The `WDTCONFIG2` register.
-    ///
-    /// Watchdog timer stage 0 timeout value Stage 0 timeout; written only while unlocked.
-    pub mod wdtconfig2 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x50;
-
-        /// Width of `WDT_STG0_HOLD` in bits.
-        pub const WDT_STG0_HOLD_WIDTH: u32 = 32;
-        /// Lowest bit of `WDT_STG0_HOLD` in the register's word.
-        pub const WDT_STG0_HOLD_START: u32 = 0;
-        /// Greatest unsigned image of `WDT_STG0_HOLD`.
-        pub const WDT_STG0_HOLD_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `WDT_STG0_HOLD`.
-        pub const WDT_STG0_HOLD_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures the stage 0 timeout value. Valid only when write protection is disabled. \\ Measurement unit: mwdt_clk \\ Stage 0 timeout in watchdog ticks.
-            #[inline]
-            pub const fn wdt_stg0_hold(self) -> u32 {
-                self.0
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Configures the stage 0 timeout value. Valid only when write protection is disabled. \\ Measurement unit: mwdt_clk \\ Stage 0 timeout in watchdog ticks.
-            #[inline]
-            pub const fn wdt_stg0_hold(&self) -> u32 {
-                self.0
-            }
-
-            /// Set `WDT_STG0_HOLD`.
-            #[inline]
-            pub fn set_wdt_stg0_hold(&mut self, value: u32) -> &mut Self {
-                self.0 = value;
-                self
-            }
-        }
-    }
-
-    /// The `WDTCONFIG3` register.
-    ///
-    /// Watchdog timer stage 1 timeout value
-    pub mod wdtconfig3 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x54;
-
-        /// Width of `WDT_STG1_HOLD` in bits.
-        pub const WDT_STG1_HOLD_WIDTH: u32 = 32;
-        /// Lowest bit of `WDT_STG1_HOLD` in the register's word.
-        pub const WDT_STG1_HOLD_START: u32 = 0;
-        /// Greatest unsigned image of `WDT_STG1_HOLD`.
-        pub const WDT_STG1_HOLD_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `WDT_STG1_HOLD`.
-        pub const WDT_STG1_HOLD_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures the stage 1 timeout value. Valid only when write protection is disabled.\\ Measurement unit: mwdt_clk \\
-            #[inline]
-            pub const fn wdt_stg1_hold(self) -> u32 {
-                self.0
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Configures the stage 1 timeout value. Valid only when write protection is disabled.\\ Measurement unit: mwdt_clk \\
-            #[inline]
-            pub const fn wdt_stg1_hold(&self) -> u32 {
-                self.0
-            }
-
-            /// Set `WDT_STG1_HOLD`.
-            #[inline]
-            pub fn set_wdt_stg1_hold(&mut self, value: u32) -> &mut Self {
-                self.0 = value;
-                self
-            }
-        }
-    }
-
-    /// The `WDTCONFIG4` register.
-    ///
-    /// Watchdog timer stage 2 timeout value
-    pub mod wdtconfig4 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x58;
-
-        /// Width of `WDT_STG2_HOLD` in bits.
-        pub const WDT_STG2_HOLD_WIDTH: u32 = 32;
-        /// Lowest bit of `WDT_STG2_HOLD` in the register's word.
-        pub const WDT_STG2_HOLD_START: u32 = 0;
-        /// Greatest unsigned image of `WDT_STG2_HOLD`.
-        pub const WDT_STG2_HOLD_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `WDT_STG2_HOLD`.
-        pub const WDT_STG2_HOLD_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures the stage 2 timeout value. Valid only when write protection is disabled. \\ Measurement unit: mwdt_clk \\
-            #[inline]
-            pub const fn wdt_stg2_hold(self) -> u32 {
-                self.0
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Configures the stage 2 timeout value. Valid only when write protection is disabled. \\ Measurement unit: mwdt_clk \\
-            #[inline]
-            pub const fn wdt_stg2_hold(&self) -> u32 {
-                self.0
-            }
-
-            /// Set `WDT_STG2_HOLD`.
-            #[inline]
-            pub fn set_wdt_stg2_hold(&mut self, value: u32) -> &mut Self {
-                self.0 = value;
-                self
-            }
-        }
-    }
-
-    /// The `WDTCONFIG5` register.
-    ///
-    /// Watchdog timer stage 3 timeout value
-    pub mod wdtconfig5 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x5c;
-
-        /// Width of `WDT_STG3_HOLD` in bits.
-        pub const WDT_STG3_HOLD_WIDTH: u32 = 32;
-        /// Lowest bit of `WDT_STG3_HOLD` in the register's word.
-        pub const WDT_STG3_HOLD_START: u32 = 0;
-        /// Greatest unsigned image of `WDT_STG3_HOLD`.
-        pub const WDT_STG3_HOLD_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `WDT_STG3_HOLD`.
-        pub const WDT_STG3_HOLD_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures the stage 3 timeout value. Valid only when write protection is disabled. \\ Measurement unit: mwdt_clk \\
-            #[inline]
-            pub const fn wdt_stg3_hold(self) -> u32 {
-                self.0
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Configures the stage 3 timeout value. Valid only when write protection is disabled. \\ Measurement unit: mwdt_clk \\
-            #[inline]
-            pub const fn wdt_stg3_hold(&self) -> u32 {
-                self.0
-            }
-
-            /// Set `WDT_STG3_HOLD`.
-            #[inline]
-            pub fn set_wdt_stg3_hold(&mut self, value: u32) -> &mut Self {
-                self.0 = value;
-                self
-            }
-        }
-    }
-
-    /// The `WDTFEED` register.
-    ///
-    /// Write to feed the watchdog timer Writing any value feeds the main watchdog while unlocked.
-    pub mod wdtfeed {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x60;
-
-        /// The bits of the write-trigger fields: zero in every write but a
-        /// field's explicit trigger.
-        pub const TRIGGERS: u32 = 0xffffffff;
-
-        /// Width of `WDT_FEED` in bits.
-        pub const WDT_FEED_WIDTH: u32 = 32;
-        /// Lowest bit of `WDT_FEED` in the register's word.
-        pub const WDT_FEED_START: u32 = 0;
-        /// Greatest unsigned image of `WDT_FEED`.
-        pub const WDT_FEED_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `WDT_FEED`.
-        pub const WDT_FEED_MASK: u32 = 0xffffffff;
-    }
-
-    /// The `WDTWPROTECT` register.
-    ///
-    /// Watchdog write protect register Main watchdog write protection: the key unlocks the watchdog words, any other value locks them.
-    pub mod wdtwprotect {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x64;
-
-        /// Width of `WDT_WKEY` in bits.
-        pub const WDT_WKEY_WIDTH: u32 = 32;
-        /// Lowest bit of `WDT_WKEY` in the register's word.
-        pub const WDT_WKEY_START: u32 = 0;
-        /// Greatest unsigned image of `WDT_WKEY`.
-        pub const WDT_WKEY_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `WDT_WKEY`.
-        pub const WDT_WKEY_MASK: u32 = 0xffffffff;
-
-        /// The declared values of the `WDT_WKEY` field.
-        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        pub enum WdtWkey {
-            Unlock = 0x50d83aa1,
-            Lock = 0x0,
-        }
-
-        impl WdtWkey {
-            /// The value as the number of its field's width.
-            #[inline]
-            pub const fn bits(self) -> oer_portable_bounded::bits::U32<32> {
-                match self {
-                    WdtWkey::Unlock => oer_portable_bounded::bits::U32::constant::<0x50d83aa1>(),
-                    WdtWkey::Lock => oer_portable_bounded::bits::U32::constant::<0x0>(),
-                }
-            }
-
-            /// The value positioned in its register.
-            #[inline]
-            pub const fn register_bits(self) -> u32 {
-                self.bits().place::<0>(0)
-            }
-
-            /// The declared value `bits`, if it is one.
-            #[inline]
-            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<32>) -> Option<Self> {
-                match bits.get() {
-                    0x50d83aa1 => Some(Self::Unlock),
-                    0x0 => Some(Self::Lock),
-                    _ => None,
-                }
-            }
-        }
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures a different value than its reset value to enable write protection. Write key; 0x50D83AA1 unlocks and zero locks. SOURCE: ESP_IDF_4D59230D_S31_TIMG_WDT, mwdt_ll.h:233,243.
-            #[inline]
-            pub const fn wdt_wkey(self) -> u32 {
-                self.0
-            }
-
-            /// The `WDT_WKEY` field as its declared value, if it is one.
-            #[inline]
-            pub const fn wdt_wkey_variant(self) -> Option<WdtWkey> {
-                WdtWkey::from_bits(oer_portable_bounded::bits::U32::<32>::field::<0>(self.0))
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Configures a different value than its reset value to enable write protection. Write key; 0x50D83AA1 unlocks and zero locks. SOURCE: ESP_IDF_4D59230D_S31_TIMG_WDT, mwdt_ll.h:233,243.
-            #[inline]
-            pub const fn wdt_wkey(&self) -> u32 {
-                self.0
-            }
-
-            /// The `WDT_WKEY` field as its declared value, if it is one.
-            #[inline]
-            pub const fn wdt_wkey_variant(&self) -> Option<WdtWkey> {
-                WdtWkey::from_bits(oer_portable_bounded::bits::U32::<32>::field::<0>(self.0))
-            }
-
-            /// Set `WDT_WKEY`.
-            #[inline]
-            pub fn set_wdt_wkey(&mut self, value: WdtWkey) -> &mut Self {
-                self.0 = value.bits().get();
-                self
-            }
-        }
-    }
-
-    /// The `RTCCALICFG` register.
-    ///
-    /// RTC frequency calculation configuration register 0
-    pub mod rtccalicfg {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffff9000;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x68;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0x00006fff;
-
-        /// Width of `RTC_CALI_START_CYCLING` in bits.
-        pub const RTC_CALI_START_CYCLING_WIDTH: u32 = 1;
-        /// Lowest bit of `RTC_CALI_START_CYCLING` in the register's word.
-        pub const RTC_CALI_START_CYCLING_START: u32 = 12;
-        /// Greatest unsigned image of `RTC_CALI_START_CYCLING`.
-        pub const RTC_CALI_START_CYCLING_MAX: u32 = 0x1;
-        /// Positioned bits of `RTC_CALI_START_CYCLING`.
-        pub const RTC_CALI_START_CYCLING_MASK: u32 = 0x1000;
-
-        /// Width of `RTC_CALI_RDY` in bits.
-        pub const RTC_CALI_RDY_WIDTH: u32 = 1;
-        /// Lowest bit of `RTC_CALI_RDY` in the register's word.
-        pub const RTC_CALI_RDY_START: u32 = 15;
-        /// Greatest unsigned image of `RTC_CALI_RDY`.
-        pub const RTC_CALI_RDY_MAX: u32 = 0x1;
-        /// Positioned bits of `RTC_CALI_RDY`.
-        pub const RTC_CALI_RDY_MASK: u32 = 0x8000;
-
-        /// Width of `RTC_CALI_MAX` in bits.
-        pub const RTC_CALI_MAX_WIDTH: u32 = 15;
-        /// Lowest bit of `RTC_CALI_MAX` in the register's word.
-        pub const RTC_CALI_MAX_START: u32 = 16;
-        /// Greatest unsigned image of `RTC_CALI_MAX`.
-        pub const RTC_CALI_MAX_MAX: u32 = 0x7fff;
-        /// Positioned bits of `RTC_CALI_MAX`.
-        pub const RTC_CALI_MAX_MASK: u32 = 0x7fff0000;
-
-        /// Width of `RTC_CALI_START` in bits.
-        pub const RTC_CALI_START_WIDTH: u32 = 1;
-        /// Lowest bit of `RTC_CALI_START` in the register's word.
-        pub const RTC_CALI_START_START: u32 = 31;
-        /// Greatest unsigned image of `RTC_CALI_START`.
-        pub const RTC_CALI_START_MAX: u32 = 0x1;
-        /// Positioned bits of `RTC_CALI_START`.
-        pub const RTC_CALI_START_MASK: u32 = 0x80000000;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures the frequency calculation mode. \\ 0: one-shot frequency calculation \\ 1: periodic frequency calculation \\
-            #[inline]
-            pub const fn rtc_cali_start_cycling(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<12>(self.0).get() != 0
-            }
-
-            /// Represents whether one-shot frequency calculation is done.\\ 0: Not done \\ 1: Done \\
-            #[inline]
-            pub const fn rtc_cali_rdy(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<15>(self.0).get() != 0
-            }
-
-            /// Configures the time to calculate RTC slow clock's frequency. \\ Measurement unit: XTAL_CLK \\
-            #[inline]
-            pub const fn rtc_cali_max(self) -> oer_portable_bounded::bits::U32<15> {
-                oer_portable_bounded::bits::U32::<15>::field::<16>(self.0)
-            }
-
-            /// Configures whether to enable one-shot frequency calculation. \\ 0: Disable \\ 1: Enable \\
-            #[inline]
-            pub const fn rtc_cali_start(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Configures the frequency calculation mode. \\ 0: one-shot frequency calculation \\ 1: periodic frequency calculation \\
-            #[inline]
-            pub const fn rtc_cali_start_cycling(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<12>(self.0).get() != 0
-            }
-
-            /// Represents whether one-shot frequency calculation is done.\\ 0: Not done \\ 1: Done \\
-            #[inline]
-            pub const fn rtc_cali_rdy(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<15>(self.0).get() != 0
-            }
-
-            /// Configures the time to calculate RTC slow clock's frequency. \\ Measurement unit: XTAL_CLK \\
-            #[inline]
-            pub const fn rtc_cali_max(&self) -> oer_portable_bounded::bits::U32<15> {
-                oer_portable_bounded::bits::U32::<15>::field::<16>(self.0)
-            }
-
-            /// Configures whether to enable one-shot frequency calculation. \\ 0: Disable \\ 1: Enable \\
-            #[inline]
-            pub const fn rtc_cali_start(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
-            }
-
-            /// Set `RTC_CALI_START_CYCLING` to one.
-            #[inline]
-            pub fn set_rtc_cali_start_cycling(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<12>(self.0);
-                self
-            }
-
-            /// Clear `RTC_CALI_START_CYCLING` to zero.
-            #[inline]
-            pub fn clear_rtc_cali_start_cycling(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<12>(self.0);
-                self
-            }
-
-            /// Write `RTC_CALI_START_CYCLING` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_rtc_cali_start_cycling(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<12>(self.0);
-                self
-            }
-
-            /// Set `RTC_CALI_MAX`.
-            #[inline]
-            pub fn set_rtc_cali_max(
-                &mut self,
-                value: oer_portable_bounded::bits::U32<15>,
-            ) -> &mut Self {
-                self.0 = value.place::<16>(self.0);
-                self
-            }
-
-            /// Set `RTC_CALI_START` to one.
-            #[inline]
-            pub fn set_rtc_cali_start(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<31>(self.0);
-                self
-            }
-
-            /// Clear `RTC_CALI_START` to zero.
-            #[inline]
-            pub fn clear_rtc_cali_start(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<31>(self.0);
-                self
-            }
-
-            /// Write `RTC_CALI_START` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_rtc_cali_start(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<31>(self.0);
-                self
-            }
-        }
-    }
-
-    /// The `RTCCALICFG1` register.
-    ///
-    /// RTC frequency calculation configuration register 1
-    pub mod rtccalicfg1 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffff81;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x6c;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0x0000007e;
-
-        /// Width of `RTC_CALI_CYCLING_DATA_VLD` in bits.
-        pub const RTC_CALI_CYCLING_DATA_VLD_WIDTH: u32 = 1;
-        /// Lowest bit of `RTC_CALI_CYCLING_DATA_VLD` in the register's word.
-        pub const RTC_CALI_CYCLING_DATA_VLD_START: u32 = 0;
-        /// Greatest unsigned image of `RTC_CALI_CYCLING_DATA_VLD`.
-        pub const RTC_CALI_CYCLING_DATA_VLD_MAX: u32 = 0x1;
-        /// Positioned bits of `RTC_CALI_CYCLING_DATA_VLD`.
-        pub const RTC_CALI_CYCLING_DATA_VLD_MASK: u32 = 0x1;
-
-        /// Width of `RTC_CALI_VALUE` in bits.
-        pub const RTC_CALI_VALUE_WIDTH: u32 = 25;
-        /// Lowest bit of `RTC_CALI_VALUE` in the register's word.
-        pub const RTC_CALI_VALUE_START: u32 = 7;
-        /// Greatest unsigned image of `RTC_CALI_VALUE`.
-        pub const RTC_CALI_VALUE_MAX: u32 = 0x1ffffff;
-        /// Positioned bits of `RTC_CALI_VALUE`.
-        pub const RTC_CALI_VALUE_MASK: u32 = 0xffffff80;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Represents whether periodic frequency calculation is done. \\ 0: Not done \\ 1: Done \\
-            #[inline]
-            pub const fn rtc_cali_cycling_data_vld(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
-            }
-
-            /// Represents the value countered by XTAL_CLK when one-shot or periodic frequency calculation is done. It is used to calculate RTC slow clock's frequency.
-            #[inline]
-            pub const fn rtc_cali_value(self) -> oer_portable_bounded::bits::U32<25> {
-                oer_portable_bounded::bits::U32::<25>::field::<7>(self.0)
-            }
-        }
-    }
-
-    /// The `INT_ENA_TIMERS` register.
-    ///
-    /// Interrupt enable bits
-    pub mod int_ena_timers {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x00000007;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x70;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0xfffffff8;
-
-        /// Width of `T0_INT_ENA` in bits.
-        pub const T0_INT_ENA_WIDTH: u32 = 1;
-        /// Lowest bit of `T0_INT_ENA` in the register's word.
-        pub const T0_INT_ENA_START: u32 = 0;
-        /// Greatest unsigned image of `T0_INT_ENA`.
-        pub const T0_INT_ENA_MAX: u32 = 0x1;
-        /// Positioned bits of `T0_INT_ENA`.
-        pub const T0_INT_ENA_MASK: u32 = 0x1;
-
-        /// The declared values of the `T0_INT_ENA` field.
-        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        pub enum T0IntEna {
-            /// The TIMG_T0_INT interrupt is disabled.
-            Disabled = 0x0,
-            /// Write 1 to enable the TIMG_T0_INT interrupt.
-            Enabled = 0x1,
-        }
-
-        impl T0IntEna {
-            /// The value as the number of its field's width.
-            #[inline]
-            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
-                match self {
-                    T0IntEna::Disabled => oer_portable_bounded::bits::U32::constant::<0x0>(),
-                    T0IntEna::Enabled => oer_portable_bounded::bits::U32::constant::<0x1>(),
-                }
-            }
-
-            /// The value positioned in its register.
-            #[inline]
-            pub const fn register_bits(self) -> u32 {
-                self.bits().place::<0>(0)
-            }
-
-            /// The value of the field in the low bits of `bits`; the field has
-            /// exactly the declared values.
-            #[inline]
-            pub const fn from_field(bits: u32) -> Self {
-                match oer_portable_bounded::bits::U32::<1>::field::<0>(bits).get() {
-                    0x0 => Self::Disabled,
-                    _ => Self::Enabled,
-                }
-            }
-        }
-
-        /// Width of `T1_INT_ENA` in bits.
-        pub const T1_INT_ENA_WIDTH: u32 = 1;
-        /// Lowest bit of `T1_INT_ENA` in the register's word.
-        pub const T1_INT_ENA_START: u32 = 1;
-        /// Greatest unsigned image of `T1_INT_ENA`.
-        pub const T1_INT_ENA_MAX: u32 = 0x1;
-        /// Positioned bits of `T1_INT_ENA`.
-        pub const T1_INT_ENA_MASK: u32 = 0x2;
-
-        /// Width of `WDT_INT_ENA` in bits.
-        pub const WDT_INT_ENA_WIDTH: u32 = 1;
-        /// Lowest bit of `WDT_INT_ENA` in the register's word.
-        pub const WDT_INT_ENA_START: u32 = 2;
-        /// Greatest unsigned image of `WDT_INT_ENA`.
-        pub const WDT_INT_ENA_MAX: u32 = 0x1;
-        /// Positioned bits of `WDT_INT_ENA`.
-        pub const WDT_INT_ENA_MASK: u32 = 0x4;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Write 1 to enable the TIMG_T0_INT interrupt.
-            #[inline]
-            pub const fn t0_int_ena(self) -> T0IntEna {
-                T0IntEna::from_field(oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get())
-            }
-
-            /// Write 1 to enable the TIMG_T1_INT interrupt.
-            #[inline]
-            pub const fn t1_int_ena(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<1>(self.0).get() != 0
-            }
-
-            /// Write 1 to enable the TIMG_WDT_INT interrupt.
-            #[inline]
-            pub const fn wdt_int_ena(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<2>(self.0).get() != 0
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Write 1 to enable the TIMG_T0_INT interrupt.
-            #[inline]
-            pub const fn t0_int_ena(&self) -> T0IntEna {
-                T0IntEna::from_field(oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get())
-            }
-
-            /// Write 1 to enable the TIMG_T1_INT interrupt.
-            #[inline]
-            pub const fn t1_int_ena(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<1>(self.0).get() != 0
-            }
-
-            /// Write 1 to enable the TIMG_WDT_INT interrupt.
-            #[inline]
-            pub const fn wdt_int_ena(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<2>(self.0).get() != 0
-            }
-
-            /// Set `T0_INT_ENA`.
-            #[inline]
-            pub fn set_t0_int_ena(&mut self, value: T0IntEna) -> &mut Self {
-                self.0 = value.bits().place::<0>(self.0);
-                self
-            }
-
-            /// Set `T1_INT_ENA` to one.
-            #[inline]
-            pub fn set_t1_int_ena(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<1>(self.0);
-                self
-            }
-
-            /// Clear `T1_INT_ENA` to zero.
-            #[inline]
-            pub fn clear_t1_int_ena(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<1>(self.0);
-                self
-            }
-
-            /// Write `T1_INT_ENA` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_t1_int_ena(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<1>(self.0);
-                self
-            }
-
-            /// Set `WDT_INT_ENA` to one.
-            #[inline]
-            pub fn set_wdt_int_ena(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<2>(self.0);
-                self
-            }
-
-            /// Clear `WDT_INT_ENA` to zero.
-            #[inline]
-            pub fn clear_wdt_int_ena(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<2>(self.0);
-                self
-            }
-
-            /// Write `WDT_INT_ENA` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_wdt_int_ena(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<2>(self.0);
-                self
-            }
-        }
-    }
-
-    /// The `INT_RAW_TIMERS` register.
-    ///
-    /// Raw interrupt status
-    pub mod int_raw_timers {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x00000007;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x74;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0xfffffff8;
-
-        /// Width of `T0_INT_RAW` in bits.
-        pub const T0_INT_RAW_WIDTH: u32 = 1;
-        /// Lowest bit of `T0_INT_RAW` in the register's word.
-        pub const T0_INT_RAW_START: u32 = 0;
-        /// Greatest unsigned image of `T0_INT_RAW`.
-        pub const T0_INT_RAW_MAX: u32 = 0x1;
-        /// Positioned bits of `T0_INT_RAW`.
-        pub const T0_INT_RAW_MASK: u32 = 0x1;
-
-        /// Width of `T1_INT_RAW` in bits.
-        pub const T1_INT_RAW_WIDTH: u32 = 1;
-        /// Lowest bit of `T1_INT_RAW` in the register's word.
-        pub const T1_INT_RAW_START: u32 = 1;
-        /// Greatest unsigned image of `T1_INT_RAW`.
-        pub const T1_INT_RAW_MAX: u32 = 0x1;
-        /// Positioned bits of `T1_INT_RAW`.
-        pub const T1_INT_RAW_MASK: u32 = 0x2;
-
-        /// Width of `WDT_INT_RAW` in bits.
-        pub const WDT_INT_RAW_WIDTH: u32 = 1;
-        /// Lowest bit of `WDT_INT_RAW` in the register's word.
-        pub const WDT_INT_RAW_START: u32 = 2;
-        /// Greatest unsigned image of `WDT_INT_RAW`.
-        pub const WDT_INT_RAW_MAX: u32 = 0x1;
-        /// Positioned bits of `WDT_INT_RAW`.
-        pub const WDT_INT_RAW_MASK: u32 = 0x4;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// The raw interrupt status bit of the TIMG_T0_INT interrupt.
-            #[inline]
-            pub const fn t0_int_raw(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
-            }
-
-            /// The raw interrupt status bit of the TIMG_T1_INT interrupt.
-            #[inline]
-            pub const fn t1_int_raw(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<1>(self.0).get() != 0
-            }
-
-            /// The raw interrupt status bit of the TIMG_WDT_INT interrupt.
-            #[inline]
-            pub const fn wdt_int_raw(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<2>(self.0).get() != 0
-            }
-        }
-
-        /// One sample of the register's asserted fields, to acknowledge once.
-        #[must_use = "a sampled write-one-to-clear set must be acknowledged"]
-        #[derive(Debug, Eq, PartialEq)]
-        pub struct Snapshot(pub(super) u32);
-
-        impl Snapshot {
-            /// Whether no declared field was asserted.
-            pub const fn is_clear(&self) -> bool {
-                self.0 == 0
-            }
-
-            /// The raw interrupt status bit of the TIMG_T0_INT interrupt.
-            #[inline]
-            pub const fn t0_int_raw(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
-            }
-
-            /// The snapshot without `T0_INT_RAW`: it is then not acknowledged.
-            pub const fn drop_t0_int_raw(self) -> Self {
-                Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<0>(self.0))
-            }
-
-            /// The snapshot without `T0_INT_RAW` unless `keep`: it is then not acknowledged.
-            pub const fn retain_t0_int_raw_if(self, keep: bool) -> Self {
-                if keep {
-                    self
-                } else {
-                    Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<0>(self.0))
-                }
-            }
-
-            /// The raw interrupt status bit of the TIMG_T1_INT interrupt.
-            #[inline]
-            pub const fn t1_int_raw(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<1>(self.0).get() != 0
-            }
-
-            /// The snapshot without `T1_INT_RAW`: it is then not acknowledged.
-            pub const fn drop_t1_int_raw(self) -> Self {
-                Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<1>(self.0))
-            }
-
-            /// The snapshot without `T1_INT_RAW` unless `keep`: it is then not acknowledged.
-            pub const fn retain_t1_int_raw_if(self, keep: bool) -> Self {
-                if keep {
-                    self
-                } else {
-                    Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<1>(self.0))
-                }
-            }
-
-            /// The raw interrupt status bit of the TIMG_WDT_INT interrupt.
-            #[inline]
-            pub const fn wdt_int_raw(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<2>(self.0).get() != 0
-            }
-
-            /// The snapshot without `WDT_INT_RAW`: it is then not acknowledged.
-            pub const fn drop_wdt_int_raw(self) -> Self {
-                Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<2>(self.0))
-            }
-
-            /// The snapshot without `WDT_INT_RAW` unless `keep`: it is then not acknowledged.
-            pub const fn retain_wdt_int_raw_if(self, keep: bool) -> Self {
-                if keep {
-                    self
-                } else {
-                    Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<2>(self.0))
-                }
-            }
-        }
-    }
-
-    /// The `INT_ST_TIMERS` register.
-    ///
-    /// Masked interrupt status
-    pub mod int_st_timers {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x00000007;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x78;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0xfffffff8;
-
-        /// Width of `T0_INT_ST` in bits.
-        pub const T0_INT_ST_WIDTH: u32 = 1;
-        /// Lowest bit of `T0_INT_ST` in the register's word.
-        pub const T0_INT_ST_START: u32 = 0;
-        /// Greatest unsigned image of `T0_INT_ST`.
-        pub const T0_INT_ST_MAX: u32 = 0x1;
-        /// Positioned bits of `T0_INT_ST`.
-        pub const T0_INT_ST_MASK: u32 = 0x1;
-
-        /// Width of `T1_INT_ST` in bits.
-        pub const T1_INT_ST_WIDTH: u32 = 1;
-        /// Lowest bit of `T1_INT_ST` in the register's word.
-        pub const T1_INT_ST_START: u32 = 1;
-        /// Greatest unsigned image of `T1_INT_ST`.
-        pub const T1_INT_ST_MAX: u32 = 0x1;
-        /// Positioned bits of `T1_INT_ST`.
-        pub const T1_INT_ST_MASK: u32 = 0x2;
-
-        /// Width of `WDT_INT_ST` in bits.
-        pub const WDT_INT_ST_WIDTH: u32 = 1;
-        /// Lowest bit of `WDT_INT_ST` in the register's word.
-        pub const WDT_INT_ST_START: u32 = 2;
-        /// Greatest unsigned image of `WDT_INT_ST`.
-        pub const WDT_INT_ST_MAX: u32 = 0x1;
-        /// Positioned bits of `WDT_INT_ST`.
-        pub const WDT_INT_ST_MASK: u32 = 0x4;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// The masked interrupt status bit of the TIMG_T0_INT interrupt.
-            #[inline]
-            pub const fn t0_int_st(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
-            }
-
-            /// The masked interrupt status bit of the TIMG_T1_INT interrupt.
-            #[inline]
-            pub const fn t1_int_st(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<1>(self.0).get() != 0
-            }
-
-            /// The masked interrupt status bit of the TIMG_WDT_INT interrupt.
-            #[inline]
-            pub const fn wdt_int_st(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<2>(self.0).get() != 0
-            }
-        }
-    }
-
-    /// The `INT_CLR_TIMERS` register.
-    ///
-    /// Interrupt clear bits
-    pub mod int_clr_timers {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x00000007;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x7c;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0xfffffff8;
-
-        /// The bits of the write-trigger fields: zero in every write but a
-        /// field's explicit trigger.
-        pub const TRIGGERS: u32 = 0x00000007;
-
-        /// Width of `T0_INT_CLR` in bits.
-        pub const T0_INT_CLR_WIDTH: u32 = 1;
-        /// Lowest bit of `T0_INT_CLR` in the register's word.
-        pub const T0_INT_CLR_START: u32 = 0;
-        /// Greatest unsigned image of `T0_INT_CLR`.
-        pub const T0_INT_CLR_MAX: u32 = 0x1;
-        /// Positioned bits of `T0_INT_CLR`.
-        pub const T0_INT_CLR_MASK: u32 = 0x1;
-
-        /// Width of `T1_INT_CLR` in bits.
-        pub const T1_INT_CLR_WIDTH: u32 = 1;
-        /// Lowest bit of `T1_INT_CLR` in the register's word.
-        pub const T1_INT_CLR_START: u32 = 1;
-        /// Greatest unsigned image of `T1_INT_CLR`.
-        pub const T1_INT_CLR_MAX: u32 = 0x1;
-        /// Positioned bits of `T1_INT_CLR`.
-        pub const T1_INT_CLR_MASK: u32 = 0x2;
-
-        /// Width of `WDT_INT_CLR` in bits.
-        pub const WDT_INT_CLR_WIDTH: u32 = 1;
-        /// Lowest bit of `WDT_INT_CLR` in the register's word.
-        pub const WDT_INT_CLR_START: u32 = 2;
-        /// Greatest unsigned image of `WDT_INT_CLR`.
-        pub const WDT_INT_CLR_MAX: u32 = 0x1;
-        /// Positioned bits of `WDT_INT_CLR`.
-        pub const WDT_INT_CLR_MASK: u32 = 0x4;
-
-        /// The write-trigger fields one write of the register sets together;
-        /// every other bit of the write is zero or its fixed value.
-        pub struct T(pub(super) u32);
-
-        impl T {
-            /// Set the write-trigger field `T0_INT_CLR`.
-            #[inline]
-            pub fn t0_int_clr(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<0>(self.0);
-                self
-            }
-
-            /// Set the write-trigger field `T1_INT_CLR`.
-            #[inline]
-            pub fn t1_int_clr(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<1>(self.0);
-                self
-            }
-
-            /// Set the write-trigger field `WDT_INT_CLR`.
-            #[inline]
-            pub fn wdt_int_clr(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<2>(self.0);
-                self
-            }
-        }
-    }
-
-    /// The `RTCCALICFG2` register.
-    ///
-    /// RTC frequency calculation configuration register 2
-    pub mod rtccalicfg2 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xfffffff9;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x80;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0x00000006;
-
-        /// Width of `RTC_CALI_TIMEOUT` in bits.
-        pub const RTC_CALI_TIMEOUT_WIDTH: u32 = 1;
-        /// Lowest bit of `RTC_CALI_TIMEOUT` in the register's word.
-        pub const RTC_CALI_TIMEOUT_START: u32 = 0;
-        /// Greatest unsigned image of `RTC_CALI_TIMEOUT`.
-        pub const RTC_CALI_TIMEOUT_MAX: u32 = 0x1;
-        /// Positioned bits of `RTC_CALI_TIMEOUT`.
-        pub const RTC_CALI_TIMEOUT_MASK: u32 = 0x1;
-
-        /// Width of `RTC_CALI_TIMEOUT_RST_CNT` in bits.
-        pub const RTC_CALI_TIMEOUT_RST_CNT_WIDTH: u32 = 4;
-        /// Lowest bit of `RTC_CALI_TIMEOUT_RST_CNT` in the register's word.
-        pub const RTC_CALI_TIMEOUT_RST_CNT_START: u32 = 3;
-        /// Greatest unsigned image of `RTC_CALI_TIMEOUT_RST_CNT`.
-        pub const RTC_CALI_TIMEOUT_RST_CNT_MAX: u32 = 0xf;
-        /// Positioned bits of `RTC_CALI_TIMEOUT_RST_CNT`.
-        pub const RTC_CALI_TIMEOUT_RST_CNT_MASK: u32 = 0x78;
-
-        /// Width of `RTC_CALI_TIMEOUT_THRES` in bits.
-        pub const RTC_CALI_TIMEOUT_THRES_WIDTH: u32 = 25;
-        /// Lowest bit of `RTC_CALI_TIMEOUT_THRES` in the register's word.
-        pub const RTC_CALI_TIMEOUT_THRES_START: u32 = 7;
-        /// Greatest unsigned image of `RTC_CALI_TIMEOUT_THRES`.
-        pub const RTC_CALI_TIMEOUT_THRES_MAX: u32 = 0x1ffffff;
-        /// Positioned bits of `RTC_CALI_TIMEOUT_THRES`.
-        pub const RTC_CALI_TIMEOUT_THRES_MASK: u32 = 0xffffff80;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Represents whether RTC frequency calculation is timeout. \\ 0: No timeout \\ 1: Timeout \\
-            #[inline]
-            pub const fn rtc_cali_timeout(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
-            }
-
-            /// Configures the cycles that reset frequency calculation timeout. \\ Measurement unit: XTAL_CLK \\
-            #[inline]
-            pub const fn rtc_cali_timeout_rst_cnt(self) -> oer_portable_bounded::bits::U32<4> {
-                oer_portable_bounded::bits::U32::<4>::field::<3>(self.0)
-            }
-
-            /// Configures the threshold value for the RTC frequency calculation timer. If the timer's value exceeds this threshold, a timeout is triggered.\\ Measurement unit: XTAL_CLK \\
-            #[inline]
-            pub const fn rtc_cali_timeout_thres(self) -> oer_portable_bounded::bits::U32<25> {
-                oer_portable_bounded::bits::U32::<25>::field::<7>(self.0)
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Represents whether RTC frequency calculation is timeout. \\ 0: No timeout \\ 1: Timeout \\
-            #[inline]
-            pub const fn rtc_cali_timeout(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
-            }
-
-            /// Configures the cycles that reset frequency calculation timeout. \\ Measurement unit: XTAL_CLK \\
-            #[inline]
-            pub const fn rtc_cali_timeout_rst_cnt(&self) -> oer_portable_bounded::bits::U32<4> {
-                oer_portable_bounded::bits::U32::<4>::field::<3>(self.0)
-            }
-
-            /// Configures the threshold value for the RTC frequency calculation timer. If the timer's value exceeds this threshold, a timeout is triggered.\\ Measurement unit: XTAL_CLK \\
-            #[inline]
-            pub const fn rtc_cali_timeout_thres(&self) -> oer_portable_bounded::bits::U32<25> {
-                oer_portable_bounded::bits::U32::<25>::field::<7>(self.0)
-            }
-
-            /// Set `RTC_CALI_TIMEOUT_RST_CNT`.
-            #[inline]
-            pub fn set_rtc_cali_timeout_rst_cnt(
-                &mut self,
-                value: oer_portable_bounded::bits::U32<4>,
-            ) -> &mut Self {
-                self.0 = value.place::<3>(self.0);
-                self
-            }
-
-            /// Set `RTC_CALI_TIMEOUT_THRES`.
-            #[inline]
-            pub fn set_rtc_cali_timeout_thres(
-                &mut self,
-                value: oer_portable_bounded::bits::U32<25>,
-            ) -> &mut Self {
-                self.0 = value.place::<7>(self.0);
-                self
-            }
-        }
-    }
-
-    /// The `NTIMERS_DATE` register.
-    ///
-    /// Timer version control register
-    pub mod ntimers_date {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x0fffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0xf8;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0xf0000000;
-
-        /// Width of `NTIMGS_DATE` in bits.
-        pub const NTIMGS_DATE_WIDTH: u32 = 28;
-        /// Lowest bit of `NTIMGS_DATE` in the register's word.
-        pub const NTIMGS_DATE_START: u32 = 0;
-        /// Greatest unsigned image of `NTIMGS_DATE`.
-        pub const NTIMGS_DATE_MAX: u32 = 0xfffffff;
-        /// Positioned bits of `NTIMGS_DATE`.
-        pub const NTIMGS_DATE_MASK: u32 = 0xfffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Version control register
-            #[inline]
-            pub const fn ntimgs_date(self) -> oer_portable_bounded::bits::U32<28> {
-                oer_portable_bounded::bits::U32::<28>::field::<0>(self.0)
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Version control register
-            #[inline]
-            pub const fn ntimgs_date(&self) -> oer_portable_bounded::bits::U32<28> {
-                oer_portable_bounded::bits::U32::<28>::field::<0>(self.0)
-            }
-
-            /// Set `NTIMGS_DATE`.
-            #[inline]
-            pub fn set_ntimgs_date(
-                &mut self,
-                value: oer_portable_bounded::bits::U32<28>,
-            ) -> &mut Self {
-                self.0 = value.place::<0>(self.0);
-                self
-            }
-        }
-    }
-
-    /// The `REGCLK` register.
-    ///
-    /// Timer group clock gate register
-    pub mod regclk {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x90000000;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0xfc;
-
-        /// The reserved bits: never a field, kept by every read-modify-write and
-        /// stored at their reset value by a write from zero.
-        pub const RESERVED: u32 = 0x6fffffff;
-
-        /// Width of `ETM_EN` in bits.
-        pub const ETM_EN_WIDTH: u32 = 1;
-        /// Lowest bit of `ETM_EN` in the register's word.
-        pub const ETM_EN_START: u32 = 28;
-        /// Greatest unsigned image of `ETM_EN`.
-        pub const ETM_EN_MAX: u32 = 0x1;
-        /// Positioned bits of `ETM_EN`.
-        pub const ETM_EN_MASK: u32 = 0x10000000;
-
-        /// Width of `CLK_EN` in bits.
-        pub const CLK_EN_WIDTH: u32 = 1;
-        /// Lowest bit of `CLK_EN` in the register's word.
-        pub const CLK_EN_START: u32 = 31;
-        /// Greatest unsigned image of `CLK_EN`.
-        pub const CLK_EN_MAX: u32 = 0x1;
-        /// Positioned bits of `CLK_EN`.
-        pub const CLK_EN_MASK: u32 = 0x80000000;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Configures whether to enable timer's ETM task and event. \\ 0: Disable \\ 1: Enable \\
-            #[inline]
-            pub const fn etm_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<28>(self.0).get() != 0
-            }
-
-            /// Configures whether to enable gate clock signal for registers. \\ 0: Force clock on for registers \\ 1: Support clock only when registers are read or written to by software. \\
-            #[inline]
-            pub const fn clk_en(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// Configures whether to enable timer's ETM task and event. \\ 0: Disable \\ 1: Enable \\
-            #[inline]
-            pub const fn etm_en(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<28>(self.0).get() != 0
-            }
-
-            /// Configures whether to enable gate clock signal for registers. \\ 0: Force clock on for registers \\ 1: Support clock only when registers are read or written to by software. \\
-            #[inline]
-            pub const fn clk_en(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
-            }
-
-            /// Set `ETM_EN` to one.
-            #[inline]
-            pub fn set_etm_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<28>(self.0);
-                self
-            }
-
-            /// Clear `ETM_EN` to zero.
-            #[inline]
-            pub fn clear_etm_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<28>(self.0);
-                self
-            }
-
-            /// Write `ETM_EN` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_etm_en(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<28>(self.0);
-                self
-            }
-
-            /// Set `CLK_EN` to one.
-            #[inline]
-            pub fn set_clk_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<31>(self.0);
-                self
-            }
-
-            /// Clear `CLK_EN` to zero.
-            #[inline]
-            pub fn clear_clk_en(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<31>(self.0);
-                self
-            }
-
-            /// Write `CLK_EN` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_clk_en(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<31>(self.0);
-                self
-            }
-        }
-    }
-
-    /// The `Timg0Wdt` part of `TIMG0`.
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_TIMG_WDT.
-    #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Timg0Wdt<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg0>,
-    >(oer_portable_mmio::Block<P, Timg0WdtWords>);
-
-    /// The words [`Timg0Wdt`] holds, as byte offsets from its instance's base.
-    pub struct Timg0WdtWords;
-
-    impl oer_portable_mmio::Registers for Timg0WdtWords {
-        type Sharing = oer_portable_mmio::sharing::Owned;
-        const WORDS: &'static [usize] = &[0x48, 0x4c, 0x50, 0x60, 0x64];
-    }
-
-    impl oer_portable_mmio::Words for Timg0WdtWords {
-        const OWNED: &'static [usize] = &[0x48, 0x4c, 0x50, 0x60, 0x64];
-        const OBSERVED: &'static [usize] = &[];
-    }
-
-    /// The part's device registers, as the PAC root claims them.
-    pub type Timg0WdtClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Timg0>, Timg0WdtWords>;
-
-    impl<P: oer_portable_mmio::Placement> Timg0Wdt<P> {
-        /// The owner of the part's words: the PAC root's claim of its device
-        /// registers, or a block over a test's memory.
-        #[inline]
-        pub fn new(block: oer_portable_mmio::Block<P, Timg0WdtWords>) -> Self {
-            Self(block)
-        }
-    }
-
-    impl<'a> Timg0Wdt<oer_portable_mmio::Host<'a>> {
-        /// The part over host memory, for tests of its accessors.
-        pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
-            oer_portable_mmio::Block::host(words).map(Self)
-        }
-    }
-
-    impl<P: oer_portable_mmio::Placement> Timg0Wdt<P> {
-        /// Read `WDTCONFIG0`.
-        #[inline]
-        pub fn read_wdtconfig0(&self) -> wdtconfig0::R {
-            wdtconfig0::R(self.0.read::<0x48>())
-        }
-
-        /// Write to the write-trigger field `WDT_CONF_UPDATE_EN` of `WDTCONFIG0`, starting its
-        /// hardware action once; every other field keeps the value read, every other trigger is zero.
-        #[inline]
-        pub fn trigger_wdtconfig0_wdt_conf_update_en(&mut self) {
-            self.0.write::<0x48>(
-                oer_portable_bounded::bits::U32::<1>::ZERO.place::<22>(self.0.read::<0x48>())
-                    | oer_portable_bounded::bits::U32::<1>::ONES.place::<22>(0),
-            );
-        }
-
-        /// Read `WDTCONFIG0`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_wdtconfig0(&mut self, change: impl FnOnce(&mut wdtconfig0::W)) {
-            let mut value = wdtconfig0::W(
-                oer_portable_bounded::bits::U32::<1>::ZERO.place::<22>(self.0.read::<0x48>()),
-            );
-            change(&mut value);
-            self.0.write::<0x48>(value.0);
-        }
-
-        /// Read `WDTCONFIG1`.
-        #[inline]
-        pub fn read_wdtconfig1(&self) -> wdtconfig1::R {
-            wdtconfig1::R(self.0.read::<0x4c>())
-        }
-
-        /// Write to the write-trigger field `WDT_DIVCNT_RST` of `WDTCONFIG1`, starting its
-        /// hardware action once; every other field keeps the value read, every other trigger is zero.
-        #[inline]
-        pub fn trigger_wdtconfig1_wdt_divcnt_rst(&mut self) {
-            self.0.write::<0x4c>(
-                oer_portable_bounded::bits::U32::<1>::ZERO.place::<0>(self.0.read::<0x4c>())
-                    | oer_portable_bounded::bits::U32::<1>::ONES.place::<0>(0),
-            );
-        }
-
-        /// Read `WDTCONFIG1`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_wdtconfig1(&mut self, change: impl FnOnce(&mut wdtconfig1::W)) {
-            let mut value = wdtconfig1::W(
-                oer_portable_bounded::bits::U32::<1>::ZERO.place::<0>(self.0.read::<0x4c>()),
-            );
-            change(&mut value);
-            self.0.write::<0x4c>(value.0);
-        }
-
-        /// Read `WDTCONFIG2`.
-        #[inline]
-        pub fn read_wdtconfig2(&self) -> wdtconfig2::R {
-            wdtconfig2::R(self.0.read::<0x50>())
-        }
-
-        /// Read `WDTCONFIG2`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_wdtconfig2(&mut self, change: impl FnOnce(&mut wdtconfig2::W)) {
-            let mut value = wdtconfig2::W(self.0.read::<0x50>());
-            change(&mut value);
-            self.0.write::<0x50>(value.0);
-        }
-
-        /// Write to the write-trigger field `WDT_FEED` of `WDTFEED`, starting its
-        /// hardware action once; every other bit is zero or its fixed value.
-        #[inline]
-        pub fn trigger_wdtfeed_wdt_feed(&mut self, value: u32) {
-            self.0.write::<0x60>(value);
-        }
-
-        /// Read `WDTWPROTECT`.
-        #[inline]
-        pub fn read_wdtwprotect(&self) -> wdtwprotect::R {
-            wdtwprotect::R(self.0.read::<0x64>())
-        }
-
-        /// Read `WDTWPROTECT`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_wdtwprotect(&mut self, change: impl FnOnce(&mut wdtwprotect::W)) {
-            let mut value = wdtwprotect::W(self.0.read::<0x64>());
-            change(&mut value);
-            self.0.write::<0x64>(value.0);
-        }
-    }
-
-    /// The `Timg1Wdt` part of `TIMG1`.
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_TIMG_WDT.
-    #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Timg1Wdt<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg1>,
-    >(oer_portable_mmio::Block<P, Timg1WdtWords>);
-
-    /// The words [`Timg1Wdt`] holds, as byte offsets from its instance's base.
-    pub struct Timg1WdtWords;
-
-    impl oer_portable_mmio::Registers for Timg1WdtWords {
-        type Sharing = oer_portable_mmio::sharing::Owned;
-        const WORDS: &'static [usize] = &[0x48, 0x4c, 0x50, 0x60, 0x64];
-    }
-
-    impl oer_portable_mmio::Words for Timg1WdtWords {
-        const OWNED: &'static [usize] = &[0x48, 0x4c, 0x50, 0x60, 0x64];
-        const OBSERVED: &'static [usize] = &[];
-    }
-
-    /// The part's device registers, as the PAC root claims them.
-    pub type Timg1WdtClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Timg1>, Timg1WdtWords>;
-
-    impl<P: oer_portable_mmio::Placement> Timg1Wdt<P> {
-        /// The owner of the part's words: the PAC root's claim of its device
-        /// registers, or a block over a test's memory.
-        #[inline]
-        pub fn new(block: oer_portable_mmio::Block<P, Timg1WdtWords>) -> Self {
-            Self(block)
-        }
-    }
-
-    impl<'a> Timg1Wdt<oer_portable_mmio::Host<'a>> {
-        /// The part over host memory, for tests of its accessors.
-        pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
-            oer_portable_mmio::Block::host(words).map(Self)
-        }
-    }
-
-    impl<P: oer_portable_mmio::Placement> Timg1Wdt<P> {
-        /// Read `WDTCONFIG0`.
-        #[inline]
-        pub fn read_wdtconfig0(&self) -> wdtconfig0::R {
-            wdtconfig0::R(self.0.read::<0x48>())
-        }
-
-        /// Write to the write-trigger field `WDT_CONF_UPDATE_EN` of `WDTCONFIG0`, starting its
-        /// hardware action once; every other field keeps the value read, every other trigger is zero.
-        #[inline]
-        pub fn trigger_wdtconfig0_wdt_conf_update_en(&mut self) {
-            self.0.write::<0x48>(
-                oer_portable_bounded::bits::U32::<1>::ZERO.place::<22>(self.0.read::<0x48>())
-                    | oer_portable_bounded::bits::U32::<1>::ONES.place::<22>(0),
-            );
-        }
-
-        /// Read `WDTCONFIG0`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_wdtconfig0(&mut self, change: impl FnOnce(&mut wdtconfig0::W)) {
-            let mut value = wdtconfig0::W(
-                oer_portable_bounded::bits::U32::<1>::ZERO.place::<22>(self.0.read::<0x48>()),
-            );
-            change(&mut value);
-            self.0.write::<0x48>(value.0);
-        }
-
-        /// Read `WDTCONFIG1`.
-        #[inline]
-        pub fn read_wdtconfig1(&self) -> wdtconfig1::R {
-            wdtconfig1::R(self.0.read::<0x4c>())
-        }
-
-        /// Write to the write-trigger field `WDT_DIVCNT_RST` of `WDTCONFIG1`, starting its
-        /// hardware action once; every other field keeps the value read, every other trigger is zero.
-        #[inline]
-        pub fn trigger_wdtconfig1_wdt_divcnt_rst(&mut self) {
-            self.0.write::<0x4c>(
-                oer_portable_bounded::bits::U32::<1>::ZERO.place::<0>(self.0.read::<0x4c>())
-                    | oer_portable_bounded::bits::U32::<1>::ONES.place::<0>(0),
-            );
-        }
-
-        /// Read `WDTCONFIG1`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_wdtconfig1(&mut self, change: impl FnOnce(&mut wdtconfig1::W)) {
-            let mut value = wdtconfig1::W(
-                oer_portable_bounded::bits::U32::<1>::ZERO.place::<0>(self.0.read::<0x4c>()),
-            );
-            change(&mut value);
-            self.0.write::<0x4c>(value.0);
-        }
-
-        /// Read `WDTCONFIG2`.
-        #[inline]
-        pub fn read_wdtconfig2(&self) -> wdtconfig2::R {
-            wdtconfig2::R(self.0.read::<0x50>())
-        }
-
-        /// Read `WDTCONFIG2`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_wdtconfig2(&mut self, change: impl FnOnce(&mut wdtconfig2::W)) {
-            let mut value = wdtconfig2::W(self.0.read::<0x50>());
-            change(&mut value);
-            self.0.write::<0x50>(value.0);
-        }
-
-        /// Write to the write-trigger field `WDT_FEED` of `WDTFEED`, starting its
-        /// hardware action once; every other bit is zero or its fixed value.
-        #[inline]
-        pub fn trigger_wdtfeed_wdt_feed(&mut self, value: u32) {
-            self.0.write::<0x60>(value);
-        }
-
-        /// Read `WDTWPROTECT`.
-        #[inline]
-        pub fn read_wdtwprotect(&self) -> wdtwprotect::R {
-            wdtwprotect::R(self.0.read::<0x64>())
-        }
-
-        /// Read `WDTWPROTECT`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_wdtwprotect(&mut self, change: impl FnOnce(&mut wdtwprotect::W)) {
-            let mut value = wdtwprotect::W(self.0.read::<0x64>());
-            change(&mut value);
-            self.0.write::<0x64>(value.0);
-        }
-    }
-
-    /// The `Timg0Timer0` part of `TIMG0`.
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, HW7_S31_TIMG0_20261026.
-    #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Timg0Timer0<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg0>,
-    >(oer_portable_mmio::Block<P, Timg0Timer0Words>);
-
-    /// The words [`Timg0Timer0`] holds, as byte offsets from its instance's base.
-    pub struct Timg0Timer0Words;
-
-    impl oer_portable_mmio::Registers for Timg0Timer0Words {
-        type Sharing = oer_portable_mmio::sharing::Owned;
-        const WORDS: &'static [usize] = &[0x0, 0x4, 0x8, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x70];
-    }
-
-    impl oer_portable_mmio::Words for Timg0Timer0Words {
-        const OWNED: &'static [usize] = &[0x0, 0x4, 0x8, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x70];
-        const OBSERVED: &'static [usize] = &[];
-    }
-
-    /// The part's device registers, as the PAC root claims them.
-    pub type Timg0Timer0Claim =
-        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Timg0>, Timg0Timer0Words>;
-
-    impl<P: oer_portable_mmio::Placement> Timg0Timer0<P> {
-        /// The owner of the part's words: the PAC root's claim of its device
-        /// registers, or a block over a test's memory.
-        #[inline]
-        pub fn new(block: oer_portable_mmio::Block<P, Timg0Timer0Words>) -> Self {
-            Self(block)
-        }
-    }
-
-    impl<'a> Timg0Timer0<oer_portable_mmio::Host<'a>> {
-        /// The part over host memory, for tests of its accessors.
-        pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
-            oer_portable_mmio::Block::host(words).map(Self)
-        }
-    }
-
-    /// The fixed policy image, before preservation of other lanes (`TIMG0.T0CONFIG`).
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, HW23_S31_TIMG0_RELOAD_20261027.
-    pub const CONFIGURE_TIMG0_TIMER0_STOPPED_IMAGE: u32 = 0x40051000;
-
-    /// The fixed policy image, before preservation of other lanes (`TIMG0.T0CONFIG`).
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, HW23_S31_TIMG0_COMPARATOR_20261027.
-    pub const CONFIGURE_TIMG0_TIMER0_STOPPED_ALARM_IMAGE: u32 = 0x40051400;
-
-    /// The fixed policy image, before preservation of other lanes (`TIMG0.T0CONFIG`).
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, HW23_S31_TIMG0_RELOAD_20261027.
-    pub const CONFIGURE_TIMG0_TIMER0_COUNTING_IMAGE: u32 = 0xc0051000;
-
-    /// The fixed policy image, before preservation of other lanes (`TIMG0.T0CONFIG`).
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, HW23_S31_TIMG0_RELOAD_20261027.
-    pub const CONFIGURE_TIMG0_TIMER0_ARMED_IMAGE: u32 = 0xc0051400;
-
-    /// The fixed policy image, before preservation of other lanes (`TIMG0.T0UPDATE`).
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL.
-    pub const CAPTURE_TIMG0_TIMER0_IMAGE: u32 = 0x80000000;
-
-    impl<P: oer_portable_mmio::Placement> Timg0Timer0<P> {
-        /// Read `T0CONFIG`.
-        #[inline]
-        pub fn read_t0config(&self) -> t0config::R {
-            t0config::R(self.0.read::<0x0>())
-        }
-
-        /// Read `T0LO`.
-        #[inline]
-        pub fn read_t0lo(&self) -> t0lo::R {
-            t0lo::R(self.0.read::<0x4>())
-        }
-
-        /// Read `T0HI`.
-        #[inline]
-        pub fn read_t0hi(&self) -> t0hi::R {
-            t0hi::R(self.0.read::<0x8>())
-        }
-
-        /// Read `T0UPDATE`.
-        #[inline]
-        pub fn read_t0update(&self) -> t0update::R {
-            t0update::R(self.0.read::<0xc>())
-        }
-
-        /// Read `T0ALARMLO`.
-        #[inline]
-        pub fn read_t0alarmlo(&self) -> t0alarmlo::R {
-            t0alarmlo::R(self.0.read::<0x10>())
-        }
-
-        /// Read `T0ALARMLO`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_t0alarmlo(&mut self, change: impl FnOnce(&mut t0alarmlo::W)) {
-            let mut value = t0alarmlo::W(self.0.read::<0x10>());
-            change(&mut value);
-            self.0.write::<0x10>(value.0);
-        }
-
-        /// Read `T0ALARMHI`.
-        #[inline]
-        pub fn read_t0alarmhi(&self) -> t0alarmhi::R {
-            t0alarmhi::R(self.0.read::<0x14>())
-        }
-
-        /// Read `T0ALARMHI`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_t0alarmhi(&mut self, change: impl FnOnce(&mut t0alarmhi::W)) {
-            let mut value = t0alarmhi::W(self.0.read::<0x14>());
-            change(&mut value);
-            self.0.write::<0x14>(value.0);
-        }
-
-        /// Read `T0LOADLO`.
-        #[inline]
-        pub fn read_t0loadlo(&self) -> t0loadlo::R {
-            t0loadlo::R(self.0.read::<0x18>())
-        }
-
-        /// Read `T0LOADLO`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_t0loadlo(&mut self, change: impl FnOnce(&mut t0loadlo::W)) {
-            let mut value = t0loadlo::W(self.0.read::<0x18>());
-            change(&mut value);
-            self.0.write::<0x18>(value.0);
-        }
-
-        /// Read `T0LOADHI`.
-        #[inline]
-        pub fn read_t0loadhi(&self) -> t0loadhi::R {
-            t0loadhi::R(self.0.read::<0x1c>())
-        }
-
-        /// Read `T0LOADHI`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_t0loadhi(&mut self, change: impl FnOnce(&mut t0loadhi::W)) {
-            let mut value = t0loadhi::W(self.0.read::<0x1c>());
-            change(&mut value);
-            self.0.write::<0x1c>(value.0);
-        }
-
-        /// Write to the write-trigger field `T_LOAD` of `T0LOAD`, starting its
-        /// hardware action once; every other bit is zero or its fixed value.
-        #[inline]
-        pub fn trigger_t0load_t_load(&mut self, value: u32) {
-            self.0.write::<0x20>(value);
-        }
-
-        /// Read `INT_ENA_TIMERS`.
-        #[inline]
-        pub fn read_int_ena_timers(&self) -> int_ena_timers::R {
-            int_ena_timers::R(self.0.read::<0x70>())
-        }
-
-        /// Read `INT_ENA_TIMERS`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_int_ena_timers(&mut self, change: impl FnOnce(&mut int_ena_timers::W)) {
-            let mut value = int_ena_timers::W(self.0.read::<0x70>());
-            change(&mut value);
-            self.0.write::<0x70>(value.0);
-        }
-
-        /// Apply the fixed configuration `0x40051000`, preserving undeclared and read-only bits (`TIMG0.T0CONFIG`).
-        ///
-        /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, HW23_S31_TIMG0_RELOAD_20261027.
-        #[inline]
-        pub fn configure_timg0_timer0_stopped(&mut self) {
-            self.0.write::<0x0>(
-                oer_portable_bounded::bits::U32::<20>::ZERO.place::<12>(
-                    oer_portable_bounded::bits::U32::<1>::ZERO.place::<10>(self.0.read::<0x0>()),
-                ) | CONFIGURE_TIMG0_TIMER0_STOPPED_IMAGE,
-            );
-        }
-
-        /// Apply the fixed configuration `0x40051400`, preserving undeclared and read-only bits (`TIMG0.T0CONFIG`).
-        ///
-        /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, HW23_S31_TIMG0_COMPARATOR_20261027.
-        #[inline]
-        pub fn configure_timg0_timer0_stopped_alarm(&mut self) {
-            self.0.write::<0x0>(
-                oer_portable_bounded::bits::U32::<20>::ZERO.place::<12>(
-                    oer_portable_bounded::bits::U32::<1>::ZERO.place::<10>(self.0.read::<0x0>()),
-                ) | CONFIGURE_TIMG0_TIMER0_STOPPED_ALARM_IMAGE,
-            );
-        }
-
-        /// Apply the fixed configuration `0xc0051000`, preserving undeclared and read-only bits (`TIMG0.T0CONFIG`).
-        ///
-        /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, HW23_S31_TIMG0_RELOAD_20261027.
-        #[inline]
-        pub fn configure_timg0_timer0_counting(&mut self) {
-            self.0.write::<0x0>(
-                oer_portable_bounded::bits::U32::<20>::ZERO.place::<12>(
-                    oer_portable_bounded::bits::U32::<1>::ZERO.place::<10>(self.0.read::<0x0>()),
-                ) | CONFIGURE_TIMG0_TIMER0_COUNTING_IMAGE,
-            );
-        }
-
-        /// Apply the fixed configuration `0xc0051400`, preserving undeclared and read-only bits (`TIMG0.T0CONFIG`).
-        ///
-        /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, HW23_S31_TIMG0_RELOAD_20261027.
-        #[inline]
-        pub fn configure_timg0_timer0_armed(&mut self) {
-            self.0.write::<0x0>(
-                oer_portable_bounded::bits::U32::<20>::ZERO.place::<12>(
-                    oer_portable_bounded::bits::U32::<1>::ZERO.place::<10>(self.0.read::<0x0>()),
-                ) | CONFIGURE_TIMG0_TIMER0_ARMED_IMAGE,
-            );
-        }
-
-        /// Apply the fixed configuration `0x80000000`, preserving undeclared and read-only bits (`TIMG0.T0UPDATE`).
-        ///
-        /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL.
-        #[inline]
-        pub fn capture_timg0_timer0(&mut self) {
-            self.0.write::<0xc>(
-                oer_portable_bounded::bits::U32::<1>::ZERO.place::<31>(self.0.read::<0xc>())
-                    | CAPTURE_TIMG0_TIMER0_IMAGE,
-            );
-        }
-    }
-
-    /// The `Timg0InterruptBank` part of `TIMG0`.
-    ///
-    /// The group's whole raw/masked status words and T0's acknowledgement strobe; the program owner holds the enable word. T0 is the only interrupt consumer; the watchdog uses reset actions, and T1/WDT CLR strobes remain unclaimed.
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, HW7_S31_TIMG0_20261026.
-    #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Timg0InterruptBank<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg0>,
-    >(oer_portable_mmio::Block<P, Timg0InterruptBankWords>);
-
-    /// The words [`Timg0InterruptBank`] holds, as byte offsets from its instance's base.
-    pub struct Timg0InterruptBankWords;
-
-    impl oer_portable_mmio::Registers for Timg0InterruptBankWords {
-        type Sharing = oer_portable_mmio::sharing::Owned;
-        const WORDS: &'static [usize] = &[0x74, 0x78, 0x7c];
-    }
-
-    impl oer_portable_mmio::Words for Timg0InterruptBankWords {
-        const OWNED: &'static [usize] = &[0x74, 0x78, 0x7c];
-        const OBSERVED: &'static [usize] = &[];
-    }
-
-    /// The part's device registers, as the PAC root claims them.
-    pub type Timg0InterruptBankClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::At<super::instances::Timg0>,
-        Timg0InterruptBankWords,
-    >;
-
-    impl<P: oer_portable_mmio::Placement> Timg0InterruptBank<P> {
-        /// The owner of the part's words: the PAC root's claim of its device
-        /// registers, or a block over a test's memory.
-        #[inline]
-        pub fn new(block: oer_portable_mmio::Block<P, Timg0InterruptBankWords>) -> Self {
-            Self(block)
-        }
-    }
-
-    impl<'a> Timg0InterruptBank<oer_portable_mmio::Host<'a>> {
-        /// The part over host memory, for tests of its accessors.
-        pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
-            oer_portable_mmio::Block::host(words).map(Self)
-        }
-    }
-
-    impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for Timg0InterruptBank<P> {
-        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(25);
-    }
-
-    impl<P: oer_portable_mmio::Placement> Timg0InterruptBank<P> {
-        /// Read `INT_RAW_TIMERS`.
-        #[inline]
-        pub fn read_int_raw_timers(&self) -> int_raw_timers::R {
-            int_raw_timers::R(self.0.read::<0x74>())
-        }
-
-        /// Sample `INT_RAW_TIMERS` once, keeping its declared fields, to acknowledge.
-        #[inline]
-        pub fn sample_int_raw_timers(&self) -> int_raw_timers::Snapshot {
-            int_raw_timers::Snapshot(
-                oer_portable_bounded::bits::U32::<29>::ZERO.place::<3>(self.0.read::<0x74>()),
-            )
-        }
-
-        /// Acknowledge exactly the sampled set: one to each bit the snapshot
-        /// holds, zero to every other field; the bits of no field keep the
-        /// value read now.
-        #[inline]
-        pub fn acknowledge_int_raw_timers(&mut self, snapshot: int_raw_timers::Snapshot) {
-            let kept = oer_portable_bounded::bits::U32::<3>::ZERO.place::<0>(self.0.read::<0x74>());
-            self.0.write::<0x74>(kept | snapshot.0);
-        }
-
-        /// Read `INT_ST_TIMERS`.
-        #[inline]
-        pub fn read_int_st_timers(&self) -> int_st_timers::R {
-            int_st_timers::R(self.0.read::<0x78>())
-        }
-
-        /// Write to the write-trigger field `T0_INT_CLR` of the split word `INT_CLR_TIMERS`,
-        /// starting its hardware action once; zero in every other bit, which
-        /// leaves the other holders' fields alone.
-        #[inline]
-        pub fn trigger_int_clr_timers_t0_int_clr(&mut self) {
-            self.0
-                .write::<0x7c>(oer_portable_bounded::bits::U32::<1>::ONES.place::<0>(0));
-        }
-    }
-
-    /// The `Timg1Timer0` part of `TIMG1`.
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL.
-    #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Timg1Timer0<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg1>,
-    >(oer_portable_mmio::Block<P, Timg1Timer0Words>);
-
-    /// The words [`Timg1Timer0`] holds, as byte offsets from its instance's base.
-    pub struct Timg1Timer0Words;
-
-    impl oer_portable_mmio::Registers for Timg1Timer0Words {
-        type Sharing = oer_portable_mmio::sharing::Owned;
-        const WORDS: &'static [usize] = &[0x0, 0x4, 0x8, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x70];
-    }
-
-    impl oer_portable_mmio::Words for Timg1Timer0Words {
-        const OWNED: &'static [usize] = &[0x0, 0x4, 0x8, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x70];
-        const OBSERVED: &'static [usize] = &[];
-    }
-
-    /// The part's device registers, as the PAC root claims them.
-    pub type Timg1Timer0Claim =
-        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Timg1>, Timg1Timer0Words>;
-
-    impl<P: oer_portable_mmio::Placement> Timg1Timer0<P> {
-        /// The owner of the part's words: the PAC root's claim of its device
-        /// registers, or a block over a test's memory.
-        #[inline]
-        pub fn new(block: oer_portable_mmio::Block<P, Timg1Timer0Words>) -> Self {
-            Self(block)
-        }
-    }
-
-    impl<'a> Timg1Timer0<oer_portable_mmio::Host<'a>> {
-        /// The part over host memory, for tests of its accessors.
-        pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
-            oer_portable_mmio::Block::host(words).map(Self)
-        }
-    }
-
-    /// The fixed policy image, before preservation of other lanes (`TIMG1.T0CONFIG`).
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL.
-    pub const CONFIGURE_TIMG1_TIMER0_STOPPED_IMAGE: u32 = 0x40051000;
-
-    /// The fixed policy image, before preservation of other lanes (`TIMG1.T0CONFIG`).
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL.
-    pub const CONFIGURE_TIMG1_TIMER0_ARMED_IMAGE: u32 = 0xc0051400;
-
-    /// The fixed policy image, before preservation of other lanes (`TIMG1.T0CONFIG`).
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL.
-    pub const CONFIGURE_TIMG1_TIMER0_ALARM_RUNNING_IMAGE: u32 = 0xc0050400;
-
-    impl<P: oer_portable_mmio::Placement> Timg1Timer0<P> {
-        /// Read `T0CONFIG`.
-        #[inline]
-        pub fn read_t0config(&self) -> t0config::R {
-            t0config::R(self.0.read::<0x0>())
-        }
-
-        /// Read `T0LO`.
-        #[inline]
-        pub fn read_t0lo(&self) -> t0lo::R {
-            t0lo::R(self.0.read::<0x4>())
-        }
-
-        /// Read `T0HI`.
-        #[inline]
-        pub fn read_t0hi(&self) -> t0hi::R {
-            t0hi::R(self.0.read::<0x8>())
-        }
-
-        /// Read `T0UPDATE`.
-        #[inline]
-        pub fn read_t0update(&self) -> t0update::R {
-            t0update::R(self.0.read::<0xc>())
-        }
-
-        /// Read `T0ALARMLO`.
-        #[inline]
-        pub fn read_t0alarmlo(&self) -> t0alarmlo::R {
-            t0alarmlo::R(self.0.read::<0x10>())
-        }
-
-        /// Read `T0ALARMLO`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_t0alarmlo(&mut self, change: impl FnOnce(&mut t0alarmlo::W)) {
-            let mut value = t0alarmlo::W(self.0.read::<0x10>());
-            change(&mut value);
-            self.0.write::<0x10>(value.0);
-        }
-
-        /// Read `T0ALARMHI`.
-        #[inline]
-        pub fn read_t0alarmhi(&self) -> t0alarmhi::R {
-            t0alarmhi::R(self.0.read::<0x14>())
-        }
-
-        /// Read `T0ALARMHI`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_t0alarmhi(&mut self, change: impl FnOnce(&mut t0alarmhi::W)) {
-            let mut value = t0alarmhi::W(self.0.read::<0x14>());
-            change(&mut value);
-            self.0.write::<0x14>(value.0);
-        }
-
-        /// Read `T0LOADLO`.
-        #[inline]
-        pub fn read_t0loadlo(&self) -> t0loadlo::R {
-            t0loadlo::R(self.0.read::<0x18>())
-        }
-
-        /// Read `T0LOADLO`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_t0loadlo(&mut self, change: impl FnOnce(&mut t0loadlo::W)) {
-            let mut value = t0loadlo::W(self.0.read::<0x18>());
-            change(&mut value);
-            self.0.write::<0x18>(value.0);
-        }
-
-        /// Read `T0LOADHI`.
-        #[inline]
-        pub fn read_t0loadhi(&self) -> t0loadhi::R {
-            t0loadhi::R(self.0.read::<0x1c>())
-        }
-
-        /// Read `T0LOADHI`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_t0loadhi(&mut self, change: impl FnOnce(&mut t0loadhi::W)) {
-            let mut value = t0loadhi::W(self.0.read::<0x1c>());
-            change(&mut value);
-            self.0.write::<0x1c>(value.0);
-        }
-
-        /// Write to the write-trigger field `T_LOAD` of `T0LOAD`, starting its
-        /// hardware action once; every other bit is zero or its fixed value.
-        #[inline]
-        pub fn trigger_t0load_t_load(&mut self, value: u32) {
-            self.0.write::<0x20>(value);
-        }
-
-        /// Read `INT_ENA_TIMERS`.
-        #[inline]
-        pub fn read_int_ena_timers(&self) -> int_ena_timers::R {
-            int_ena_timers::R(self.0.read::<0x70>())
-        }
-
-        /// Read `INT_ENA_TIMERS`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_int_ena_timers(&mut self, change: impl FnOnce(&mut int_ena_timers::W)) {
-            let mut value = int_ena_timers::W(self.0.read::<0x70>());
-            change(&mut value);
-            self.0.write::<0x70>(value.0);
-        }
-
-        /// Apply the fixed configuration `0x40051000`, preserving undeclared and read-only bits (`TIMG1.T0CONFIG`).
-        ///
-        /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL.
-        #[inline]
-        pub fn configure_timg1_timer0_stopped(&mut self) {
-            self.0.write::<0x0>(
-                oer_portable_bounded::bits::U32::<20>::ZERO.place::<12>(
-                    oer_portable_bounded::bits::U32::<1>::ZERO.place::<10>(self.0.read::<0x0>()),
-                ) | CONFIGURE_TIMG1_TIMER0_STOPPED_IMAGE,
-            );
-        }
-
-        /// Apply the fixed configuration `0xc0051400`, preserving undeclared and read-only bits (`TIMG1.T0CONFIG`).
-        ///
-        /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL.
-        #[inline]
-        pub fn configure_timg1_timer0_armed(&mut self) {
-            self.0.write::<0x0>(
-                oer_portable_bounded::bits::U32::<20>::ZERO.place::<12>(
-                    oer_portable_bounded::bits::U32::<1>::ZERO.place::<10>(self.0.read::<0x0>()),
-                ) | CONFIGURE_TIMG1_TIMER0_ARMED_IMAGE,
-            );
-        }
-
-        /// Apply the fixed configuration `0xc0050400`, preserving undeclared and read-only bits (`TIMG1.T0CONFIG`).
-        ///
-        /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL.
-        #[inline]
-        pub fn configure_timg1_timer0_alarm_running(&mut self) {
-            self.0.write::<0x0>(
-                oer_portable_bounded::bits::U32::<20>::ZERO.place::<12>(
-                    oer_portable_bounded::bits::U32::<1>::ZERO.place::<10>(self.0.read::<0x0>()),
-                ) | CONFIGURE_TIMG1_TIMER0_ALARM_RUNNING_IMAGE,
-            );
-        }
-    }
-
-    /// The `Timg1InterruptBank` part of `TIMG1`.
-    ///
-    /// The group's whole raw/masked status words and T0's acknowledgement strobe; the T0 program owner holds the enable word. The watchdog uses reset actions, and its CLR strobe remains unclaimed; T1's interrupt owner strobes T1's.
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL.
-    #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Timg1InterruptBank<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg1>,
-    >(oer_portable_mmio::Part<P, Timg1Division, Timg1InterruptBankWords>);
-
-    /// The words [`Timg1InterruptBank`] holds, observes and shares by field.
-    pub struct Timg1InterruptBankWords;
-
-    impl oer_portable_mmio::Words for Timg1InterruptBankWords {
-        const OWNED: &'static [usize] = &[0x74, 0x78];
-        const OBSERVED: &'static [usize] = &[];
-        const TRIGGERS: &'static [(usize, u32)] = &[(0x7c, 0x00000001)];
-    }
-
-    impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource for Timg1InterruptBank<P> {
-        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(28);
-    }
-
-    impl<P: oer_portable_mmio::Placement> Timg1InterruptBank<P> {
-        /// Read `INT_RAW_TIMERS`.
-        #[inline]
-        pub fn read_int_raw_timers(&self) -> int_raw_timers::R {
-            int_raw_timers::R(self.0.read::<0x74>())
-        }
-
-        /// Sample `INT_RAW_TIMERS` once, keeping its declared fields, to acknowledge.
-        #[inline]
-        pub fn sample_int_raw_timers(&self) -> int_raw_timers::Snapshot {
-            int_raw_timers::Snapshot(
-                oer_portable_bounded::bits::U32::<29>::ZERO.place::<3>(self.0.read::<0x74>()),
-            )
-        }
-
-        /// Acknowledge exactly the sampled set: one to each bit the snapshot
-        /// holds, zero to every other field; the bits of no field keep the
-        /// value read now.
-        #[inline]
-        pub fn acknowledge_int_raw_timers(&mut self, snapshot: int_raw_timers::Snapshot) {
-            let kept = oer_portable_bounded::bits::U32::<3>::ZERO.place::<0>(self.0.read::<0x74>());
-            self.0.write::<0x74>(kept | snapshot.0);
-        }
-
-        /// Read `INT_ST_TIMERS`.
-        #[inline]
-        pub fn read_int_st_timers(&self) -> int_st_timers::R {
-            int_st_timers::R(self.0.read::<0x78>())
-        }
-
-        /// Write to the write-trigger field `T0_INT_CLR` of the split word `INT_CLR_TIMERS`,
-        /// starting its hardware action once; zero in every other bit, which
-        /// leaves the other holders' fields alone.
-        #[inline]
-        pub fn trigger_int_clr_timers_t0_int_clr(&mut self) {
-            self.0
-                .write_trigger::<0x7c>(oer_portable_bounded::bits::U32::<1>::ONES.place::<0>(0));
-        }
-    }
-
-    /// The `Timg1Timer1` part of `TIMG1`.
-    ///
-    /// T1's counter, alarm and load words; its enable lane stays in the T0 program owner's ENA word.
-    ///
-    /// SOURCE: ESP_IDF_4D80C1B2_S31_TIMER1_LL.
-    #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Timg1Timer1<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg1>,
-    >(oer_portable_mmio::Block<P, Timg1Timer1Words>);
-
-    /// The words [`Timg1Timer1`] holds, as byte offsets from its instance's base.
-    pub struct Timg1Timer1Words;
-
-    impl oer_portable_mmio::Registers for Timg1Timer1Words {
-        type Sharing = oer_portable_mmio::sharing::Owned;
-        const WORDS: &'static [usize] = &[0x24, 0x28, 0x2c, 0x30, 0x34, 0x38, 0x3c, 0x40, 0x44];
-    }
-
-    impl oer_portable_mmio::Words for Timg1Timer1Words {
-        const OWNED: &'static [usize] = &[0x24, 0x28, 0x2c, 0x30, 0x34, 0x38, 0x3c, 0x40, 0x44];
-        const OBSERVED: &'static [usize] = &[];
-    }
-
-    /// The part's device registers, as the PAC root claims them.
-    pub type Timg1Timer1Claim =
-        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Timg1>, Timg1Timer1Words>;
-
-    impl<P: oer_portable_mmio::Placement> Timg1Timer1<P> {
-        /// The owner of the part's words: the PAC root's claim of its device
-        /// registers, or a block over a test's memory.
-        #[inline]
-        pub fn new(block: oer_portable_mmio::Block<P, Timg1Timer1Words>) -> Self {
-            Self(block)
-        }
-    }
-
-    impl<'a> Timg1Timer1<oer_portable_mmio::Host<'a>> {
-        /// The part over host memory, for tests of its accessors.
-        pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
-            oer_portable_mmio::Block::host(words).map(Self)
-        }
-    }
-
-    /// The fixed policy image, before preservation of other lanes (`TIMG1.T1CONFIG`).
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, ESP_IDF_4D80C1B2_S31_TIMER1_LL.
-    pub const CONFIGURE_TIMG1_TIMER1_STOPPED_IMAGE: u32 = 0x40051000;
-
-    /// The fixed policy image, before preservation of other lanes (`TIMG1.T1CONFIG`).
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, ESP_IDF_4D80C1B2_S31_TIMER1_LL.
-    pub const CONFIGURE_TIMG1_TIMER1_ARMED_IMAGE: u32 = 0xc0051400;
-
-    /// The fixed policy image, before preservation of other lanes (`TIMG1.T1CONFIG`).
-    ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, ESP_IDF_4D80C1B2_S31_TIMER1_LL.
-    pub const CONFIGURE_TIMG1_TIMER1_ALARM_RUNNING_IMAGE: u32 = 0xc0050400;
-
-    impl<P: oer_portable_mmio::Placement> Timg1Timer1<P> {
-        /// Read `T1CONFIG`.
-        #[inline]
-        pub fn read_t1config(&self) -> t1config::R {
-            t1config::R(self.0.read::<0x24>())
-        }
-
-        /// Read `T1LO`.
-        #[inline]
-        pub fn read_t1lo(&self) -> t1lo::R {
-            t1lo::R(self.0.read::<0x28>())
-        }
-
-        /// Read `T1HI`.
-        #[inline]
-        pub fn read_t1hi(&self) -> t1hi::R {
-            t1hi::R(self.0.read::<0x2c>())
-        }
-
-        /// Read `T1UPDATE`.
-        #[inline]
-        pub fn read_t1update(&self) -> t1update::R {
-            t1update::R(self.0.read::<0x30>())
-        }
-
-        /// Read `T1ALARMLO`.
-        #[inline]
-        pub fn read_t1alarmlo(&self) -> t1alarmlo::R {
-            t1alarmlo::R(self.0.read::<0x34>())
-        }
-
-        /// Read `T1ALARMLO`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_t1alarmlo(&mut self, change: impl FnOnce(&mut t1alarmlo::W)) {
-            let mut value = t1alarmlo::W(self.0.read::<0x34>());
-            change(&mut value);
-            self.0.write::<0x34>(value.0);
-        }
-
-        /// Read `T1ALARMHI`.
-        #[inline]
-        pub fn read_t1alarmhi(&self) -> t1alarmhi::R {
-            t1alarmhi::R(self.0.read::<0x38>())
-        }
-
-        /// Read `T1ALARMHI`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_t1alarmhi(&mut self, change: impl FnOnce(&mut t1alarmhi::W)) {
-            let mut value = t1alarmhi::W(self.0.read::<0x38>());
-            change(&mut value);
-            self.0.write::<0x38>(value.0);
-        }
-
-        /// Read `T1LOADLO`.
-        #[inline]
-        pub fn read_t1loadlo(&self) -> t1loadlo::R {
-            t1loadlo::R(self.0.read::<0x3c>())
-        }
-
-        /// Read `T1LOADLO`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_t1loadlo(&mut self, change: impl FnOnce(&mut t1loadlo::W)) {
-            let mut value = t1loadlo::W(self.0.read::<0x3c>());
-            change(&mut value);
-            self.0.write::<0x3c>(value.0);
-        }
-
-        /// Read `T1LOADHI`.
-        #[inline]
-        pub fn read_t1loadhi(&self) -> t1loadhi::R {
-            t1loadhi::R(self.0.read::<0x40>())
-        }
-
-        /// Read `T1LOADHI`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_t1loadhi(&mut self, change: impl FnOnce(&mut t1loadhi::W)) {
-            let mut value = t1loadhi::W(self.0.read::<0x40>());
-            change(&mut value);
-            self.0.write::<0x40>(value.0);
-        }
-
-        /// Write to the write-trigger field `T_LOAD` of `T1LOAD`, starting its
-        /// hardware action once; every other bit is zero or its fixed value.
-        #[inline]
-        pub fn trigger_t1load_t_load(&mut self, value: u32) {
-            self.0.write::<0x44>(value);
-        }
-
-        /// Apply the fixed configuration `0x40051000`, preserving undeclared and read-only bits (`TIMG1.T1CONFIG`).
-        ///
-        /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, ESP_IDF_4D80C1B2_S31_TIMER1_LL.
-        #[inline]
-        pub fn configure_timg1_timer1_stopped(&mut self) {
-            self.0.write::<0x24>(
-                oer_portable_bounded::bits::U32::<20>::ZERO.place::<12>(
-                    oer_portable_bounded::bits::U32::<1>::ZERO.place::<10>(self.0.read::<0x24>()),
-                ) | CONFIGURE_TIMG1_TIMER1_STOPPED_IMAGE,
-            );
-        }
-
-        /// Apply the fixed configuration `0xc0051400`, preserving undeclared and read-only bits (`TIMG1.T1CONFIG`).
-        ///
-        /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, ESP_IDF_4D80C1B2_S31_TIMER1_LL.
-        #[inline]
-        pub fn configure_timg1_timer1_armed(&mut self) {
-            self.0.write::<0x24>(
-                oer_portable_bounded::bits::U32::<20>::ZERO.place::<12>(
-                    oer_portable_bounded::bits::U32::<1>::ZERO.place::<10>(self.0.read::<0x24>()),
-                ) | CONFIGURE_TIMG1_TIMER1_ARMED_IMAGE,
-            );
-        }
-
-        /// Apply the fixed configuration `0xc0050400`, preserving undeclared and read-only bits (`TIMG1.T1CONFIG`).
-        ///
-        /// SOURCE: ESP_IDF_4D59230D_S31_TIMER0_LL, ESP_IDF_4D80C1B2_S31_TIMER1_LL.
-        #[inline]
-        pub fn configure_timg1_timer1_alarm_running(&mut self) {
-            self.0.write::<0x24>(
-                oer_portable_bounded::bits::U32::<20>::ZERO.place::<12>(
-                    oer_portable_bounded::bits::U32::<1>::ZERO.place::<10>(self.0.read::<0x24>()),
-                ) | CONFIGURE_TIMG1_TIMER1_ALARM_RUNNING_IMAGE,
-            );
-        }
-    }
-
-    /// The `Timg1Timer1Interrupt` part of `TIMG1`.
-    ///
-    /// T1's alarm handler strobes its own acknowledgement bit, zero in the others; the group's RAW/ST words stay with T0's interrupt owner.
-    ///
-    /// SOURCE: ESP_IDF_4D80C1B2_S31_TIMER1_LL.
-    #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Timg1Timer1Interrupt<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg1>,
-    >(oer_portable_mmio::Part<P, Timg1Division, Timg1Timer1InterruptWords>);
-
-    /// The words [`Timg1Timer1Interrupt`] holds, observes and shares by field.
-    pub struct Timg1Timer1InterruptWords;
-
-    impl oer_portable_mmio::Words for Timg1Timer1InterruptWords {
-        const OWNED: &'static [usize] = &[];
-        const OBSERVED: &'static [usize] = &[];
-        const TRIGGERS: &'static [(usize, u32)] = &[(0x7c, 0x00000002)];
-    }
-
-    impl<P: oer_portable_mmio::Placement> oer_portable_mmio::InterruptSource
-        for Timg1Timer1Interrupt<P>
-    {
-        const SOURCE: oer_portable_mmio::SourceNumber = oer_portable_mmio::SourceNumber::new(29);
-    }
-
-    impl<P: oer_portable_mmio::Placement> Timg1Timer1Interrupt<P> {
-        /// Write to the write-trigger field `T1_INT_CLR` of the split word `INT_CLR_TIMERS`,
-        /// starting its hardware action once; zero in every other bit, which
-        /// leaves the other holders' fields alone.
-        #[inline]
-        pub fn trigger_int_clr_timers_t1_int_clr(&mut self) {
-            self.0
-                .write_trigger::<0x7c>(oer_portable_bounded::bits::U32::<1>::ONES.place::<1>(0));
-        }
-    }
-
-    /// The `Timg0Calibration` part of `TIMG0`.
-    ///
-    /// SOURCE: ESP_IDF_4D80C1B2_S31_RTC_CLK_CAL.
-    #[must_use = "dropping a register owner permanently loses its register authority"]
-    pub struct Timg0Calibration<
-        P: oer_portable_mmio::Placement = oer_portable_mmio::At<super::instances::Timg0>,
-    >(oer_portable_mmio::Block<P, Timg0CalibrationWords>);
-
-    /// The words [`Timg0Calibration`] holds, as byte offsets from its instance's base.
-    pub struct Timg0CalibrationWords;
-
-    impl oer_portable_mmio::Registers for Timg0CalibrationWords {
-        type Sharing = oer_portable_mmio::sharing::Owned;
-        const WORDS: &'static [usize] = &[0x68, 0x6c, 0x80];
-    }
-
-    impl oer_portable_mmio::Words for Timg0CalibrationWords {
-        const OWNED: &'static [usize] = &[0x68, 0x6c, 0x80];
-        const OBSERVED: &'static [usize] = &[];
-    }
-
-    /// The part's device registers, as the PAC root claims them.
-    pub type Timg0CalibrationClaim = oer_portable_mmio::Block<
-        oer_portable_mmio::At<super::instances::Timg0>,
-        Timg0CalibrationWords,
-    >;
-
-    impl<P: oer_portable_mmio::Placement> Timg0Calibration<P> {
-        /// The owner of the part's words: the PAC root's claim of its device
-        /// registers, or a block over a test's memory.
-        #[inline]
-        pub fn new(block: oer_portable_mmio::Block<P, Timg0CalibrationWords>) -> Self {
-            Self(block)
-        }
-    }
-
-    impl<'a> Timg0Calibration<oer_portable_mmio::Host<'a>> {
-        /// The part over host memory, for tests of its accessors.
-        pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
-            oer_portable_mmio::Block::host(words).map(Self)
-        }
-    }
-
-    impl<P: oer_portable_mmio::Placement> Timg0Calibration<P> {
-        /// Read `RTCCALICFG`.
-        #[inline]
-        pub fn read_rtccalicfg(&self) -> rtccalicfg::R {
-            rtccalicfg::R(self.0.read::<0x68>())
-        }
-
-        /// Read `RTCCALICFG`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_rtccalicfg(&mut self, change: impl FnOnce(&mut rtccalicfg::W)) {
-            let mut value = rtccalicfg::W(self.0.read::<0x68>());
-            change(&mut value);
-            self.0.write::<0x68>(value.0);
-        }
-
-        /// Read `RTCCALICFG1`.
-        #[inline]
-        pub fn read_rtccalicfg1(&self) -> rtccalicfg1::R {
-            rtccalicfg1::R(self.0.read::<0x6c>())
-        }
-
-        /// Read `RTCCALICFG2`.
-        #[inline]
-        pub fn read_rtccalicfg2(&self) -> rtccalicfg2::R {
-            rtccalicfg2::R(self.0.read::<0x80>())
-        }
-
-        /// Read `RTCCALICFG2`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_rtccalicfg2(&mut self, change: impl FnOnce(&mut rtccalicfg2::W)) {
-            let mut value = rtccalicfg2::W(self.0.read::<0x80>());
-            change(&mut value);
-            self.0.write::<0x80>(value.0);
-        }
-    }
-
-    /// The words of `TIMG1` its parts [`Timg1InterruptBank`], [`Timg1Timer1Interrupt`] hold, which one block divides:
-    /// the parts observe or split each other's words.
-    pub struct Timg1Division;
-
-    impl oer_portable_mmio::Registers for Timg1Division {
-        type Sharing = oer_portable_mmio::sharing::Owned;
-        const WORDS: &'static [usize] = &[0x74, 0x78, 0x7c];
-    }
-
-    /// The divided words' device registers, as the PAC root claims them.
-    pub type Timg1DivisionClaim =
-        oer_portable_mmio::Block<oer_portable_mmio::At<super::instances::Timg1>, Timg1Division>;
-
-    /// Divide the block into its parts.
-    #[inline]
-    pub fn timg1_divide<P: oer_portable_mmio::Placement>(
-        block: oer_portable_mmio::Block<P, Timg1Division>,
-    ) -> (Timg1InterruptBank<P>, Timg1Timer1Interrupt<P>) {
-        let (timg1_interrupt_bank, timg1_timer1_interrupt) =
-            block.divide::<(Timg1InterruptBankWords, Timg1Timer1InterruptWords)>();
-        (
-            Timg1InterruptBank(timg1_interrupt_bank),
-            Timg1Timer1Interrupt(timg1_timer1_interrupt),
-        )
-    }
-
-    /// The parts over host memory: one owner per part.
-    pub type Timg1DivisionHostParts<'w> = (
-        Timg1InterruptBank<oer_portable_mmio::Host<'w>>,
-        Timg1Timer1Interrupt<oer_portable_mmio::Host<'w>>,
-    );
-
-    /// The parts over host memory, for tests of their accessors.
-    pub fn timg1_host(
-        words: &mut [u32],
-    ) -> Result<Timg1DivisionHostParts<'_>, oer_portable_mmio::HostTooSmall> {
-        oer_portable_mmio::Block::host(words).map(timg1_divide)
-    }
-}
-
 /// The `TRNG` block type.
 ///
 /// The true random number generator.
@@ -399511,12 +395554,16 @@ pub mod ownership {
         pub lp_aon_reset_cause: super::lp_aonclkrst::LpAonResetCause,
     }
 
-    /// The watchdogs' blocks, split into their devices: each timer group's main watchdog (ip/timg), the RTC and super watchdogs (ip/lp-wdt), and each group's clock/reset word (ip/hp-sys-clkrst) for the clock keeper. A group reset restores flash boot protection (WDT_FLASHBOOT_MOD_EN resets to one), so group zero's word has no reset, and group one runs from its reset once, by type, before its main watchdog's stop: no reset can follow the stop.
+    /// The watchdogs' blocks, split into their devices: each timer group's main watchdog (ip/espressif/timg), the RTC and super watchdogs (ip/lp-wdt), and each group's clock/reset word (ip/hp-sys-clkrst) for the clock keeper. A group reset restores flash boot protection (WDT_FLASHBOOT_MOD_EN resets to one), so group zero's word has no reset, and group one runs from its reset once, by type, before its main watchdog's stop: no reset can follow the stop.
     pub struct WatchdogPeripherals {
         /// The `Timg0Wdt` part.
-        pub timg0_wdt: super::timg::Timg0Wdt,
+        pub timg0_wdt: oer_ip_espressif_timg_block::registers::Watchdog<
+            oer_portable_mmio::At<super::instances::Timg0>,
+        >,
         /// The `Timg1Wdt` part.
-        pub timg1_wdt: super::timg::Timg1Wdt,
+        pub timg1_wdt: oer_ip_espressif_timg_block::registers::Watchdog<
+            oer_portable_mmio::At<super::instances::Timg1>,
+        >,
         /// The `HpSysClkrstTimg0` part.
         pub hp_sys_clkrst_timg0: super::hp_sys_clkrst::HpSysClkrstTimg0,
         /// The `HpSysClkrstTimg1` part.
@@ -399530,21 +395577,33 @@ pub mod ownership {
     /// Timer group zero's movable T0 program owner (counter, alarm, load and whole ENA word) and permanent interrupt owner (whole RAW/ST words and only T0 CLR). Each word has one owner. WatchdogPeripherals holds the group clock/reset word.
     pub struct TimerGroup0Peripherals {
         /// The `Timg0Timer0` part.
-        pub timg0_timer0: super::timg::Timg0Timer0,
+        pub timg0_timer0: oer_ip_espressif_timg_block::registers::Timer0<
+            oer_portable_mmio::At<super::instances::Timg0>,
+        >,
         /// The `Timg0InterruptBank` part.
-        pub timg0_interrupt_bank: super::timg::Timg0InterruptBank,
+        pub timg0_interrupt_bank: oer_ip_espressif_timg_block::registers::Timer0Interrupt<
+            oer_portable_mmio::At<super::instances::Timg0>,
+        >,
     }
 
     /// Timer group one's movable T0 program owner (counter, alarm, load and whole ENA word, T1's enable lane included), its permanent interrupt owner (whole RAW/ST words and only T0 CLR), T1's movable program owner (counter, alarm and load) and T1's interrupt owner (only T1 CLR). Each word has one owner. WatchdogPeripherals holds the group clock/reset word and the group's main watchdog.
     pub struct TimerGroup1Peripherals {
         /// The `Timg1Timer0` part.
-        pub timg1_timer0: super::timg::Timg1Timer0,
+        pub timg1_timer0: oer_ip_espressif_timg_block::registers::Timer0<
+            oer_portable_mmio::At<super::instances::Timg1>,
+        >,
         /// The `Timg1InterruptBank` part.
-        pub timg1_interrupt_bank: super::timg::Timg1InterruptBank,
+        pub timg1_interrupt_bank: oer_ip_espressif_timg_block::registers::Timer0Interrupt<
+            oer_portable_mmio::At<super::instances::Timg1>,
+        >,
         /// The `Timg1Timer1` part.
-        pub timg1_timer1: super::timg::Timg1Timer1,
+        pub timg1_timer1: oer_ip_espressif_timg_block::registers::Timer1<
+            oer_portable_mmio::At<super::instances::Timg1>,
+        >,
         /// The `Timg1Timer1Interrupt` part.
-        pub timg1_timer1_interrupt: super::timg::Timg1Timer1Interrupt,
+        pub timg1_timer1_interrupt: oer_ip_espressif_timg_block::registers::Timer1Interrupt<
+            oer_portable_mmio::At<super::instances::Timg1>,
+        >,
     }
 
     /// The system timer: the comparators the time driver programs and the shared counter latch every context reads.
@@ -400051,7 +396110,9 @@ pub mod ownership {
     /// Timer group zero's frequency calculation of a slow clock against XTAL_CLK: its three configuration words and the word that selects and divides the clock it counts. Owned by the bootstrap image, which measures RC_SLOW with it.
     pub struct SlowClockCalibrationPeripherals {
         /// The `Timg0Calibration` part.
-        pub timg0_calibration: super::timg::Timg0Calibration,
+        pub timg0_calibration: oer_ip_espressif_timg_block::registers::Calibration<
+            oer_portable_mmio::At<super::instances::Timg0>,
+        >,
         /// The `HpSysClkrstTimg0Calibration` part.
         pub hp_sys_clkrst_timg0_calibration: super::hp_sys_clkrst::HpSysClkrstTimg0Calibration,
     }
@@ -400174,283 +396235,271 @@ pub mod ownership {
                 super::lp_aonclkrst::LpAonResetCauseClaim,
             ),
             (
-                super::timg::Timg0WdtClaim,
-                super::timg::Timg1WdtClaim,
                 super::hp_sys_clkrst::HpSysClkrstTimg0Claim,
                 super::hp_sys_clkrst::HpSysClkrstTimg1Claim,
-            ),
-            (
                 super::rtc_wdt::LpWdtClaim,
                 super::rtc_wdt::LpWdtSwdClaim,
-                super::timg::Timg0Timer0Claim,
-                super::timg::Timg0InterruptBankClaim,
             ),
             (
-                super::timg::Timg1Timer0Claim,
-                super::timg::Timg1Timer1Claim,
                 super::systimer::SystimerClaim,
-            ),
-        ),
-        (
-            (
                 super::systimer::SystimerCounterClaim,
                 super::hp_system::FromCpu0Claim,
                 super::hp_system::FromCpu1Claim,
-                super::hp_system::FromCpu2Claim,
             ),
             (
+                super::hp_system::FromCpu2Claim,
                 super::hp_system::FromCpu3Claim,
                 super::clic::ClicPendingClaim,
-                super::clic::ClicPendingClaim,
-                super::clic::ClicEnablesClaim,
-            ),
-            (
-                super::clic::ClicEnablesClaim,
-                super::interrupt_core::InterruptCore0StatusClaim,
-                super::interrupt_core::InterruptCore1StatusClaim,
-                super::wifi_bb::WifiPhyRateOracleWifiBbClaim,
-            ),
-            (
-                super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxClaim,
-                super::wifi_mac::WifiMacAntennaInitClaim,
-                super::modem_pwr::WifiMacAuxTsfControlClaim,
-                super::wifi_mac::WifiMacBeaconIeCrcClaim,
-            ),
-            (
-                super::wifi_mac::WifiMacBeamformingFeedbackTestClaim,
-                super::wifi_mac::WifiMacBeamformingReportClaim,
-                super::wifi_mac::WifiMacBlockAckClaim,
-                super::wifi_mac::WifiMacBssidPolicyClaim,
-            ),
-            (
-                super::wifi_mac::WifiMacCoexInitClaim,
-                super::modem_pwr::WifiMacCoexRuntimeClaim,
-                super::wifi_mac::WifiMacColdHandshakeClaim,
-                super::wifi_mac::WifiMacControlClaim,
-            ),
-            (
-                super::wifi_mac::WifiMacCoreEnableClaim,
-                super::wifi_mac::WifiMacCryptoControlClaim,
-                super::wifi_mac::WifiMacCsiDumpClaim,
             ),
         ),
         (
             (
+                super::clic::ClicPendingClaim,
+                super::clic::ClicEnablesClaim,
+                super::clic::ClicEnablesClaim,
+                super::interrupt_core::InterruptCore0StatusClaim,
+            ),
+            (
+                super::interrupt_core::InterruptCore1StatusClaim,
+                super::wifi_bb::WifiPhyRateOracleWifiBbClaim,
+                super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxClaim,
+                super::wifi_mac::WifiMacAntennaInitClaim,
+            ),
+            (
+                super::modem_pwr::WifiMacAuxTsfControlClaim,
+                super::wifi_mac::WifiMacBeaconIeCrcClaim,
+                super::wifi_mac::WifiMacBeamformingFeedbackTestClaim,
+                super::wifi_mac::WifiMacBeamformingReportClaim,
+            ),
+            (
+                super::wifi_mac::WifiMacBlockAckClaim,
+                super::wifi_mac::WifiMacBssidPolicyClaim,
+                super::wifi_mac::WifiMacCoexInitClaim,
+                super::modem_pwr::WifiMacCoexRuntimeClaim,
+            ),
+            (
+                super::wifi_mac::WifiMacColdHandshakeClaim,
+                super::wifi_mac::WifiMacControlClaim,
+                super::wifi_mac::WifiMacCoreEnableClaim,
+                super::wifi_mac::WifiMacCryptoControlClaim,
+            ),
+            (
+                super::wifi_mac::WifiMacCsiDumpClaim,
                 super::wifi_mac::WifiMacDiagnosticStatisticsClaim,
                 super::wifi_mac::WifiMacHeBufferStatusClaim,
                 super::wifi_mac::WifiMacHeColorCollisionClaim,
-                super::wifi_mac::WifiMacHeInitPrefixClaim,
             ),
             (
+                super::wifi_mac::WifiMacHeInitPrefixClaim,
                 super::wifi_mac::WifiMacHeInitSuffixClaim,
                 super::wifi_mac::WifiMacHeMuEdcaTimerClaim,
-                super::wifi_mac::WifiMacHeObssNarrowBandRuClaim,
-                super::wifi_mac::WifiMacHeTbDiagnosticsClaim,
-            ),
-            (
-                super::wifi_mac::WifiMacHeTbStatisticsClaim,
-                super::wifi_mac::WifiMacHeTriggerRxDiagnosticsClaim,
-                super::wifi_mac::WifiMacInternalTxBlockAckClaim,
-                super::wifi_mac::WifiMacKeyTableClaim,
-            ),
-            (
-                super::wifi_mac::WifiMacLastRxBufferClaim,
-                super::modem_pwr::WifiMacRegdmaControlClaim,
-                super::modem_pwr::WifiMacRtcTimerUpdateClaim,
-                super::wifi_mac::WifiMacRxBssidListClaim,
-            ),
-            (
-                super::wifi_mac::WifiMacRxCsiControlClaim,
-                super::wifi_mac::WifiMacRxCustomTypeClaim,
-                super::wifi_mac::WifiMacRxEndStateClaim,
-                super::wifi_mac::WifiMacRxFilterClaim,
-            ),
-            (
-                super::wifi_mac::WifiMacRxHangStatisticsClaim,
-                super::wifi_mac::WifiMacRxPowerSaveClaim,
-                super::wifi_mac::WifiMacRxRuntimeResultsClaim,
-                super::wifi_mac::WifiMacRxStatisticsClaim,
-            ),
-            (
-                super::wifi_mac::WifiMacStaBeaconFilterClaim,
-                super::modem_pwr::WifiMacStaTbttTargetClaim,
-                super::modem_pwr::WifiMacTsfLoadClaim,
             ),
         ),
         (
             (
+                super::wifi_mac::WifiMacHeObssNarrowBandRuClaim,
+                super::wifi_mac::WifiMacHeTbDiagnosticsClaim,
+                super::wifi_mac::WifiMacHeTbStatisticsClaim,
+                super::wifi_mac::WifiMacHeTriggerRxDiagnosticsClaim,
+            ),
+            (
+                super::wifi_mac::WifiMacInternalTxBlockAckClaim,
+                super::wifi_mac::WifiMacKeyTableClaim,
+                super::wifi_mac::WifiMacLastRxBufferClaim,
+                super::modem_pwr::WifiMacRegdmaControlClaim,
+            ),
+            (
+                super::modem_pwr::WifiMacRtcTimerUpdateClaim,
+                super::wifi_mac::WifiMacRxBssidListClaim,
+                super::wifi_mac::WifiMacRxCsiControlClaim,
+                super::wifi_mac::WifiMacRxCustomTypeClaim,
+            ),
+            (
+                super::wifi_mac::WifiMacRxEndStateClaim,
+                super::wifi_mac::WifiMacRxFilterClaim,
+                super::wifi_mac::WifiMacRxHangStatisticsClaim,
+                super::wifi_mac::WifiMacRxPowerSaveClaim,
+            ),
+            (
+                super::wifi_mac::WifiMacRxRuntimeResultsClaim,
+                super::wifi_mac::WifiMacRxStatisticsClaim,
+                super::wifi_mac::WifiMacStaBeaconFilterClaim,
+                super::modem_pwr::WifiMacStaTbttTargetClaim,
+            ),
+            (
+                super::modem_pwr::WifiMacTsfLoadClaim,
                 super::modem_pwr::WifiMacTsfStatusClaim,
                 super::modem_pwr::WifiMacTsfTimerClaim,
                 super::wifi_mac::WifiMacTxrxCallbacksClaim,
-                super::wifi_mac::WifiMacTxrxPrefixClaim,
             ),
             (
+                super::wifi_mac::WifiMacTxrxPrefixClaim,
                 super::wifi_mac::WifiMacTxrxSuffixClaim,
                 super::wifi_mac::WifiMacTxCommonClaim,
-                super::wifi_mac::WifiMacTxCompletionClaim,
-                super::wifi_mac::WifiMacTxPowerInitClaim,
-            ),
-            (
-                super::wifi_mac::WifiMacTxQueueControlClaim,
-                super::wifi_mac::WifiMacTxQueueVectorClaim,
-                super::wifi_mac::WifiMacTxHighQueuesClaim,
-                super::wifi_mac::WifiMacTxStatisticsClaim,
-            ),
-            (
-                super::wifi_mac::WifiMacInterfaceAddressClaim,
-                super::wifi_mac::WifiMacRxDmaClaim,
-                super::wifi_mac::WifiMacInterruptEnableClaim,
-                super::wifi_mac::WifiMacInterruptEventsClaim,
-            ),
-            (
-                super::modem_pwr::WifiMacPowerInterruptClaim,
-                super::modem_pwr::WifiMacLocalTimeClaim,
-                super::pmu::PmuSleepStateClaim,
-                super::pmu::PmuSleepControlClaim,
-            ),
-            (
-                super::rtc_timer::RtcTimerWakeClaim,
-                super::pmu::PmuWakeStatusClaim,
-                super::modem_lpcon::ModemWakeStatusClaim,
-                super::interrupt_core::InterruptCore1Claim,
-            ),
-            (
-                super::lp_system_reg::LpWakeStubClaim,
-                super::cache::CacheAccessCountersClaim,
-                super::cache::CacheGeometryClaim,
             ),
         ),
         (
             (
+                super::wifi_mac::WifiMacTxCompletionClaim,
+                super::wifi_mac::WifiMacTxPowerInitClaim,
+                super::wifi_mac::WifiMacTxQueueControlClaim,
+                super::wifi_mac::WifiMacTxQueueVectorClaim,
+            ),
+            (
+                super::wifi_mac::WifiMacTxHighQueuesClaim,
+                super::wifi_mac::WifiMacTxStatisticsClaim,
+                super::wifi_mac::WifiMacInterfaceAddressClaim,
+                super::wifi_mac::WifiMacRxDmaClaim,
+            ),
+            (
+                super::wifi_mac::WifiMacInterruptEnableClaim,
+                super::wifi_mac::WifiMacInterruptEventsClaim,
+                super::modem_pwr::WifiMacPowerInterruptClaim,
+                super::modem_pwr::WifiMacLocalTimeClaim,
+            ),
+            (
+                super::pmu::PmuSleepStateClaim,
+                super::pmu::PmuSleepControlClaim,
+                super::rtc_timer::RtcTimerWakeClaim,
+                super::pmu::PmuWakeStatusClaim,
+            ),
+            (
+                super::modem_lpcon::ModemWakeStatusClaim,
+                super::interrupt_core::InterruptCore1Claim,
+                super::lp_system_reg::LpWakeStubClaim,
+                super::cache::CacheAccessCountersClaim,
+            ),
+            (
+                super::cache::CacheGeometryClaim,
                 super::hp_sys_clkrst::HpSysClkrstRadioClaim,
                 super::pmu::PmuRadioClaim,
                 super::pmu::PmuActiveCkPowerClaim,
-                super::modem_syscon::ModemSysconClockResetClaim,
             ),
             (
+                super::modem_syscon::ModemSysconClockResetClaim,
                 super::modem_syscon::ModemSysconRadioClaim,
                 super::fe::PhyAgcOracleFeClaim,
-                super::wifi_bb::PhyAgcOracleWifiBbClaim,
-                super::wifi_bb_brx::PhyAgcOracleWifiBbBrxClaim,
-            ),
-            (
-                super::wifi_bb::PhyAgcRecoveredGapsClaim,
-                super::fe::PhyBasebandConfigOracleFeClaim,
-                super::wifi_mac::PhyBasebandConfigOracleWifiMacClaim,
-                super::wifi_bb::PhyBasebandConfigOracleWifiBbClaim,
-            ),
-            (
-                super::wifi_bb::PhyBbRecoveredGapsClaim,
-                super::wifi_bb_brx::PhyBrxRecoveredGapsClaim,
-                super::bt_bb::PhyBtagcRecoveredClaim,
-                super::fe::PhyClockOracleFeClaim,
-            ),
-            (
-                super::wifi_bb::PhyClockOracleWifiBbClaim,
-                super::fe::PhyFectrlRecoveredClaim,
-                super::fe::PhyAdcDumpRecoveredFeClaim,
-                super::bt_bb::PhyAdcDumpRecoveredBtBbClaim,
-            ),
-            (
-                super::wifi_bb::PhyAdcDumpRecoveredWifiBbClaim,
-                super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpClaim,
-                super::fe::PhyFedataRecoveredClaim,
-                super::fe::PhyFedataWifiRecoveredClaim,
-            ),
-            (
-                super::fe::PhyFrequencyChannelOracleFeClaim,
-                super::wifi_mac::PhyFrequencyChannelOracleWifiMacClaim,
-                super::wifi_bb::PhyFrequencyChannelOracleWifiBbClaim,
             ),
         ),
         (
             (
+                super::wifi_bb::PhyAgcOracleWifiBbClaim,
+                super::wifi_bb_brx::PhyAgcOracleWifiBbBrxClaim,
+                super::wifi_bb::PhyAgcRecoveredGapsClaim,
+                super::fe::PhyBasebandConfigOracleFeClaim,
+            ),
+            (
+                super::wifi_mac::PhyBasebandConfigOracleWifiMacClaim,
+                super::wifi_bb::PhyBasebandConfigOracleWifiBbClaim,
+                super::wifi_bb::PhyBbRecoveredGapsClaim,
+                super::wifi_bb_brx::PhyBrxRecoveredGapsClaim,
+            ),
+            (
+                super::bt_bb::PhyBtagcRecoveredClaim,
+                super::fe::PhyClockOracleFeClaim,
+                super::wifi_bb::PhyClockOracleWifiBbClaim,
+                super::fe::PhyFectrlRecoveredClaim,
+            ),
+            (
+                super::fe::PhyAdcDumpRecoveredFeClaim,
+                super::bt_bb::PhyAdcDumpRecoveredBtBbClaim,
+                super::wifi_bb::PhyAdcDumpRecoveredWifiBbClaim,
+                super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpClaim,
+            ),
+            (
+                super::fe::PhyFedataRecoveredClaim,
+                super::fe::PhyFedataWifiRecoveredClaim,
+                super::fe::PhyFrequencyChannelOracleFeClaim,
+                super::wifi_mac::PhyFrequencyChannelOracleWifiMacClaim,
+            ),
+            (
+                super::wifi_bb::PhyFrequencyChannelOracleWifiBbClaim,
                 super::fe::PhyIqEstimatorOracleClaim,
                 super::modem_lpcon::BluetoothLpTimerClockClaim,
                 super::modem_lpcon::CoexLpClockClaim,
-                super::modem_lpcon::ModemLpconPowerClaim,
             ),
             (
+                super::modem_lpcon::ModemLpconPowerClaim,
                 super::modem_lpcon::ModemLpconPhyTickClaim,
                 super::lp_aonclkrst::LpAonRadioClockClaim,
-                super::lp_aonclkrst::LpAonClkrstClaim,
-                super::fe::PhyMemoryClaim,
-            ),
-            (
-                super::wifi_bb::PhyNrxRecoveredGapsClaim,
-                super::fe::PhyPbusClaim,
-                super::fe::PhyRxDcoOracleClaim,
-                super::coex::CoexPolicyTimersClaim,
-            ),
-            (
-                super::coex::PhyGrantProtectTimerClaim,
-                super::coex::CoexExternalClaim,
-                super::fe::PhyFecoexRecoveredClaim,
-                super::bt_mac::BleControllerAddressSlotsClaim,
-            ),
-            (
-                super::ble_accelerator::BleHwAcceleratorClaim,
-                super::bt_mac::BleHwCteRingControlClaim,
-                super::bt_mac::BleHwResolvingListClaim,
-                super::bt_mac::BleHwRuntimeControlClaim,
-            ),
-            (
-                super::bt_mac::BleIsoSchedulerNotifyClaim,
-                super::bt_mac::BleHwPositionalWord1ff0Claim,
-                super::modem_etm::BleHwPositionalWord891cClaim,
-                super::bt_mac::BleScanBackoffClaim,
-            ),
-            (
-                super::bt_mac::BleSyncPublicationClaim,
-                super::bt_mac::BluetoothControllerCoreClaim,
-                super::bt_mac::BluetoothResetIdleStatus0Claim,
             ),
         ),
         (
             (
+                super::lp_aonclkrst::LpAonClkrstClaim,
+                super::fe::PhyMemoryClaim,
+                super::wifi_bb::PhyNrxRecoveredGapsClaim,
+                super::fe::PhyPbusClaim,
+            ),
+            (
+                super::fe::PhyRxDcoOracleClaim,
+                super::coex::CoexPolicyTimersClaim,
+                super::coex::PhyGrantProtectTimerClaim,
+                super::coex::CoexExternalClaim,
+            ),
+            (
+                super::fe::PhyFecoexRecoveredClaim,
+                super::bt_mac::BleControllerAddressSlotsClaim,
+                super::ble_accelerator::BleHwAcceleratorClaim,
+                super::bt_mac::BleHwCteRingControlClaim,
+            ),
+            (
+                super::bt_mac::BleHwResolvingListClaim,
+                super::bt_mac::BleHwRuntimeControlClaim,
+                super::bt_mac::BleIsoSchedulerNotifyClaim,
+                super::bt_mac::BleHwPositionalWord1ff0Claim,
+            ),
+            (
+                super::modem_etm::BleHwPositionalWord891cClaim,
+                super::bt_mac::BleScanBackoffClaim,
+                super::bt_mac::BleSyncPublicationClaim,
+                super::bt_mac::BluetoothControllerCoreClaim,
+            ),
+            (
+                super::bt_mac::BluetoothResetIdleStatus0Claim,
                 super::btdm::BtdmSchedulerTableClaim,
                 super::bt_mac::BtmacBlePhyInitClaim,
                 super::bt_bb::BtV32CteClaim,
-                super::modem_pwr::BtdmRuntimeControlClaim,
             ),
             (
+                super::modem_pwr::BtdmRuntimeControlClaim,
                 super::modem_pwr::BtdmLpTimerStatusClaim,
                 super::bt_mac::BluetoothInterruptBankClaim,
-                super::bt_mac::BluetoothSchedulerInterruptRuntimeClaim,
-                super::bt_bb::BtV32BasebandClaim,
-            ),
-            (
-                super::bt_bb::BtV32BasebandRxInfoClaim,
-                super::wifi_mac::SharedRadioInitControlClaim,
-                super::ieee802154::SharedBasebandResetIdleStatusClaim,
-                super::bt_bb::SharedBasebandTxTimingClaim,
-            ),
-            (
-                super::bt_bb::ZbbbRadioControlClaim,
-                super::modem_lpcon::ModemLpconChipClocksClaim,
-                super::hp_sys_clkrst::HpSysClkrstPll160Claim,
-                super::hp_sys_clkrst::HpSysClkrstBootClockClaim,
-            ),
-            (
-                super::lp_aonclkrst::LpAonClkrstCpllClaim,
-                super::pmu::PmuBootClockClaim,
-                super::hp_alive_sys::HpAliveSysPllClockClaim,
-                super::spi_mem_c::Spi0FlashClaim,
-            ),
-            (
-                super::spi1_mem_c::Spi1FlashClaim,
-                super::spi_mem_s::Memspi2PsramClaim,
-                super::spi_mem_s::Memspi2PsramMmuClaim,
-                super::spi1_mem_s::Memspi3PsramClaim,
-            ),
-            (
-                super::iomux_mspi_pin::IomuxMspiPsramPinsClaim,
-                super::lp_ana::LpAnaBrownoutClaim,
-                super::lp_peri_clkrst::LpPericlkrstClaim,
             ),
         ),
         (
             (
+                super::bt_mac::BluetoothSchedulerInterruptRuntimeClaim,
+                super::bt_bb::BtV32BasebandClaim,
+                super::bt_bb::BtV32BasebandRxInfoClaim,
+                super::wifi_mac::SharedRadioInitControlClaim,
+            ),
+            (
+                super::ieee802154::SharedBasebandResetIdleStatusClaim,
+                super::bt_bb::SharedBasebandTxTimingClaim,
+                super::bt_bb::ZbbbRadioControlClaim,
+                super::modem_lpcon::ModemLpconChipClocksClaim,
+            ),
+            (
+                super::hp_sys_clkrst::HpSysClkrstPll160Claim,
+                super::hp_sys_clkrst::HpSysClkrstBootClockClaim,
+                super::lp_aonclkrst::LpAonClkrstCpllClaim,
+                super::pmu::PmuBootClockClaim,
+            ),
+            (
+                super::hp_alive_sys::HpAliveSysPllClockClaim,
+                super::spi_mem_c::Spi0FlashClaim,
+                super::spi1_mem_c::Spi1FlashClaim,
+                super::spi_mem_s::Memspi2PsramClaim,
+            ),
+            (
+                super::spi_mem_s::Memspi2PsramMmuClaim,
+                super::spi1_mem_s::Memspi3PsramClaim,
+                super::iomux_mspi_pin::IomuxMspiPsramPinsClaim,
+                super::lp_ana::LpAnaBrownoutClaim,
+            ),
+            (
+                super::lp_peri_clkrst::LpPericlkrstClaim,
                 super::tsens::LpTsensClaim,
                 super::pmu::PmuSarI2cClaim,
                 super::i2c_ana_mst::I2cAnaMstClaim,
@@ -400460,6 +396509,8 @@ pub mod ownership {
                 super::bus_monitor::DebugModeStatusClaim,
                 super::hp_sys_clkrst::CryptoClockClaim,
             ),
+        ),
+        (
             (
                 super::hp_sys_clkrst::AxiDmaClockClaim,
                 super::axi_dma::AxiDmaChannel0Claim,
@@ -400467,25 +396518,61 @@ pub mod ownership {
             ),
             (
                 super::aes::AesInterruptClaim,
-                super::timg::Timg0CalibrationClaim,
                 super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationClaim,
-            ),
-            (
                 super::trng::TrngDivisionClaim,
-                super::usb_serial_jtag::UsbDeviceDivisionClaim,
-                super::timg::Timg1DivisionClaim,
             ),
             (
+                super::usb_serial_jtag::UsbDeviceDivisionClaim,
                 super::systimer::SystimerDivisionClaim,
                 super::clic::ClicDivisionClaim,
-                super::clic::ClicDivisionClaim,
             ),
             (
+                super::clic::ClicDivisionClaim,
                 super::interrupt_core::InterruptCore0DivisionClaim,
                 super::cache::CacheDivisionClaim,
-                super::modem_etm::ModemEtmDivisionClaim,
             ),
-            (super::ieee802154::Ieee802154DivisionClaim,),
+            (
+                super::modem_etm::ModemEtmDivisionClaim,
+                super::ieee802154::Ieee802154DivisionClaim,
+                oer_portable_mmio::Block<
+                    oer_portable_mmio::At<super::instances::Timg0>,
+                    oer_ip_espressif_timg_block::registers::Timer0Words,
+                >,
+            ),
+            (
+                oer_portable_mmio::Block<
+                    oer_portable_mmio::At<super::instances::Timg0>,
+                    oer_ip_espressif_timg_block::registers::WatchdogWords,
+                >,
+                oer_portable_mmio::Block<
+                    oer_portable_mmio::At<super::instances::Timg0>,
+                    oer_ip_espressif_timg_block::registers::CalibrationWords,
+                >,
+                oer_portable_mmio::Block<
+                    oer_portable_mmio::At<super::instances::Timg0>,
+                    oer_ip_espressif_timg_block::registers::TimgDivision,
+                >,
+            ),
+            (
+                oer_portable_mmio::Block<
+                    oer_portable_mmio::At<super::instances::Timg1>,
+                    oer_ip_espressif_timg_block::registers::Timer0Words,
+                >,
+                oer_portable_mmio::Block<
+                    oer_portable_mmio::At<super::instances::Timg1>,
+                    oer_ip_espressif_timg_block::registers::Timer1Words,
+                >,
+                oer_portable_mmio::Block<
+                    oer_portable_mmio::At<super::instances::Timg1>,
+                    oer_ip_espressif_timg_block::registers::WatchdogWords,
+                >,
+            ),
+            (
+                oer_portable_mmio::Block<
+                    oer_portable_mmio::At<super::instances::Timg1>,
+                    oer_ip_espressif_timg_block::registers::TimgDivision,
+                >,
+            ),
         ),
     );
 
@@ -400498,73 +396585,73 @@ pub mod ownership {
                 (claim_5, claim_8, claim_9, claim_10),
                 (claim_11, claim_12, claim_13, claim_14),
                 (claim_15, claim_16, claim_17, claim_19),
-                (claim_20, claim_21, claim_22, claim_23),
-                (claim_24, claim_25, claim_26, claim_27),
-                (claim_28, claim_30, claim_32),
+                (claim_22, claim_23, claim_24, claim_25),
+                (claim_32, claim_33, claim_37, claim_38),
+                (claim_39, claim_40, claim_42_0),
             ),
             (
-                (claim_33, claim_37, claim_38, claim_39),
-                (claim_40, claim_42_0, claim_42_1, claim_43_0),
-                (claim_43_1, claim_47, claim_48, claim_49),
-                (claim_50, claim_51, claim_52, claim_53),
-                (claim_54, claim_55, claim_56, claim_57),
-                (claim_58, claim_59, claim_60, claim_61),
-                (claim_62, claim_63, claim_64),
+                (claim_42_1, claim_43_0, claim_43_1, claim_47),
+                (claim_48, claim_49, claim_50, claim_51),
+                (claim_52, claim_53, claim_54, claim_55),
+                (claim_56, claim_57, claim_58, claim_59),
+                (claim_60, claim_61, claim_62, claim_63),
+                (claim_64, claim_65, claim_66, claim_67),
+                (claim_68, claim_69, claim_70),
             ),
             (
-                (claim_65, claim_66, claim_67, claim_68),
-                (claim_69, claim_70, claim_71, claim_72),
-                (claim_73, claim_74, claim_75, claim_76),
-                (claim_77, claim_78, claim_79, claim_80),
-                (claim_81, claim_82, claim_83, claim_84),
-                (claim_85, claim_86, claim_87, claim_88),
-                (claim_89, claim_90, claim_91),
+                (claim_71, claim_72, claim_73, claim_74),
+                (claim_75, claim_76, claim_77, claim_78),
+                (claim_79, claim_80, claim_81, claim_82),
+                (claim_83, claim_84, claim_85, claim_86),
+                (claim_87, claim_88, claim_89, claim_90),
+                (claim_91, claim_92, claim_93, claim_94),
+                (claim_95, claim_96, claim_97),
             ),
             (
-                (claim_92, claim_93, claim_94, claim_95),
-                (claim_96, claim_97, claim_98, claim_99),
-                (claim_100, claim_101, claim_102, claim_103),
-                (claim_104, claim_105, claim_106, claim_107),
-                (claim_108, claim_109, claim_110, claim_111),
-                (claim_112, claim_113, claim_114, claim_115),
-                (claim_116, claim_118, claim_119),
+                (claim_98, claim_99, claim_100, claim_101),
+                (claim_102, claim_103, claim_104, claim_105),
+                (claim_106, claim_107, claim_108, claim_109),
+                (claim_110, claim_111, claim_112, claim_113),
+                (claim_114, claim_115, claim_116, claim_118),
+                (claim_119, claim_120, claim_121, claim_122),
+                (claim_123, claim_124, claim_125),
             ),
             (
-                (claim_120, claim_121, claim_122, claim_123),
-                (claim_124, claim_125, claim_126, claim_127),
-                (claim_128, claim_129, claim_130, claim_131),
-                (claim_132, claim_133, claim_134, claim_135),
-                (claim_136, claim_137, claim_138, claim_139),
-                (claim_140, claim_141, claim_142, claim_143),
-                (claim_144, claim_145, claim_146),
+                (claim_126, claim_127, claim_128, claim_129),
+                (claim_130, claim_131, claim_132, claim_133),
+                (claim_134, claim_135, claim_136, claim_137),
+                (claim_138, claim_139, claim_140, claim_141),
+                (claim_142, claim_143, claim_144, claim_145),
+                (claim_146, claim_147, claim_148, claim_149),
+                (claim_150, claim_151, claim_152),
             ),
             (
-                (claim_147, claim_148, claim_149, claim_150),
-                (claim_151, claim_152, claim_153, claim_154),
-                (claim_155, claim_156, claim_157, claim_158),
-                (claim_159, claim_160, claim_161, claim_162),
-                (claim_163, claim_164, claim_165, claim_166),
-                (claim_167, claim_168, claim_169, claim_170),
-                (claim_171, claim_172, claim_173),
+                (claim_153, claim_154, claim_155, claim_156),
+                (claim_157, claim_158, claim_159, claim_160),
+                (claim_161, claim_162, claim_163, claim_164),
+                (claim_165, claim_166, claim_167, claim_168),
+                (claim_169, claim_170, claim_171, claim_172),
+                (claim_173, claim_174, claim_175, claim_176),
+                (claim_177, claim_178, claim_179),
             ),
             (
-                (claim_174, claim_175, claim_176, claim_177),
-                (claim_178, claim_179, claim_180, claim_181),
-                (claim_182, claim_183, claim_184, claim_185),
-                (claim_186, claim_192, claim_193, claim_194),
-                (claim_195, claim_196, claim_197, claim_199),
-                (claim_200, claim_201, claim_202, claim_203),
-                (claim_204, claim_205, claim_206),
-            ),
-            (
-                (claim_207, claim_208, claim_209),
+                (claim_180, claim_181, claim_182, claim_183),
+                (claim_184, claim_185, claim_186, claim_192),
+                (claim_193, claim_194, claim_195, claim_196),
+                (claim_197, claim_199, claim_200, claim_201),
+                (claim_202, claim_203, claim_204, claim_205),
+                (claim_206, claim_207, claim_208, claim_209),
                 (claim_210, claim_211, claim_212),
+            ),
+            (
                 (claim_213, claim_214, claim_215),
-                (claim_216, claim_217, claim_218),
-                (division_0, division_1, division_2),
-                (division_3, division_4_0, division_4_1),
-                (division_5, division_6, division_7),
-                (division_8,),
+                (claim_216, claim_218, division_0),
+                (division_1, division_2, division_3_0),
+                (division_3_1, division_4, division_5),
+                (division_6, division_7, unit_0),
+                (unit_1, unit_2, unit_3),
+                (unit_4, unit_5, unit_6),
+                (unit_7,),
             ),
         ) = claims;
         let owner_0 = super::lp_apm::LpApmFilter::new(claim_0);
@@ -400583,16 +396670,10 @@ pub mod ownership {
         let owner_16 = super::hp_sys_clkrst::HpSysClkrstUart0::new(claim_16);
         let owner_17 = super::efuse::Efuse::new(claim_17);
         let owner_19 = super::lp_aonclkrst::LpAonResetCause::new(claim_19);
-        let owner_20 = super::timg::Timg0Wdt::new(claim_20);
-        let owner_21 = super::timg::Timg1Wdt::new(claim_21);
         let owner_22 = super::hp_sys_clkrst::HpSysClkrstTimg0::new(claim_22);
         let owner_23 = super::hp_sys_clkrst::HpSysClkrstTimg1::new(claim_23);
         let owner_24 = super::rtc_wdt::LpWdt::new(claim_24);
         let owner_25 = super::rtc_wdt::LpWdtSwd::new(claim_25);
-        let owner_26 = super::timg::Timg0Timer0::new(claim_26);
-        let owner_27 = super::timg::Timg0InterruptBank::new(claim_27);
-        let owner_28 = super::timg::Timg1Timer0::new(claim_28);
-        let owner_30 = super::timg::Timg1Timer1::new(claim_30);
         let owner_32 = super::systimer::Systimer::new(claim_32);
         let owner_33 = super::systimer::SystimerCounter::new(claim_33);
         let owner_37 = super::hp_system::FromCpu0::new(claim_37);
@@ -400766,18 +396847,24 @@ pub mod ownership {
         let owner_214 = super::axi_dma::AxiDmaChannel0::new(claim_214);
         let owner_215 = super::aes::AesProgram::new(claim_215);
         let owner_216 = super::aes::AesInterrupt::new(claim_216);
-        let owner_217 = super::timg::Timg0Calibration::new(claim_217);
         let owner_218 = super::hp_sys_clkrst::HpSysClkrstTimg0Calibration::new(claim_218);
         let (owner_3, owner_18) = super::trng::trng_divide(division_0);
         let (owner_6, owner_7) = super::usb_serial_jtag::usb_device_divide(division_1);
-        let (owner_29, owner_31) = super::timg::timg1_divide(division_2);
-        let (owner_34, owner_35, owner_36) = super::systimer::systimer_divide(division_3);
-        let (owner_41_0, owner_44_0) = super::clic::clic_divide(division_4_0);
-        let (owner_41_1, owner_44_1) = super::clic::clic_divide(division_4_1);
-        let (owner_45, owner_46) = super::interrupt_core::interrupt_core0_divide(division_5);
-        let (owner_117, owner_198) = super::cache::cache_divide(division_6);
-        let (owner_187, owner_188, owner_189) = super::modem_etm::modem_etm_divide(division_7);
-        let (owner_190, owner_191) = super::ieee802154::ieee802154_divide(division_8);
+        let (owner_34, owner_35, owner_36) = super::systimer::systimer_divide(division_2);
+        let (owner_41_0, owner_44_0) = super::clic::clic_divide(division_3_0);
+        let (owner_41_1, owner_44_1) = super::clic::clic_divide(division_3_1);
+        let (owner_45, owner_46) = super::interrupt_core::interrupt_core0_divide(division_4);
+        let (owner_117, owner_198) = super::cache::cache_divide(division_5);
+        let (owner_187, owner_188, owner_189) = super::modem_etm::modem_etm_divide(division_6);
+        let (owner_190, owner_191) = super::ieee802154::ieee802154_divide(division_7);
+        let owner_26 = oer_ip_espressif_timg_block::registers::Timer0::new(unit_0);
+        let owner_20 = oer_ip_espressif_timg_block::registers::Watchdog::new(unit_1);
+        let owner_217 = oer_ip_espressif_timg_block::registers::Calibration::new(unit_2);
+        let (owner_27, _) = oer_ip_espressif_timg_block::registers::timg_divide(unit_3);
+        let owner_28 = oer_ip_espressif_timg_block::registers::Timer0::new(unit_4);
+        let owner_30 = oer_ip_espressif_timg_block::registers::Timer1::new(unit_5);
+        let owner_21 = oer_ip_espressif_timg_block::registers::Watchdog::new(unit_6);
+        let (owner_29, owner_31) = oer_ip_espressif_timg_block::registers::timg_divide(unit_7);
         Partitions {
             soc: SocPeripherals {
                 lp_apm_filter: owner_0,
@@ -401083,10 +397170,10 @@ pub mod ownership {
 
     // Each hart reaches its own copy of a hart-local block at one address, so
     // each hart's context is checked alone: every other block with that hart's copies.
-    const _: () = if !oer_portable_mmio::check::disjoint_blocks(&[(<super::instances::LpApm as oer_portable_mmio::Instance>::BASE, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpApm as oer_portable_mmio::Instance>::BASE, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpMemApm as oer_portable_mmio::Instance>::BASE, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpPericlkrst as oer_portable_mmio::Instance>::BASE, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::UsbDevice as oer_portable_mmio::Instance>::BASE, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::CnntSys as oer_portable_mmio::Instance>::BASE, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::WORDS, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpSys as oer_portable_mmio::Instance>::BASE, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Efuse as oer_portable_mmio::Instance>::BASE, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::WORDS, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpWdt as oer_portable_mmio::Instance>::BASE, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpWdt as oer_portable_mmio::Instance>::BASE, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore0 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore1 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::RtcTimer as oer_portable_mmio::Instance>::BASE, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore1 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpSys as oer_portable_mmio::Instance>::BASE, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemSyscon as oer_portable_mmio::Instance>::BASE, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemSyscon as oer_portable_mmio::Instance>::BASE, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemDatadump as oer_portable_mmio::Instance>::BASE, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::WORDS, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::WORDS, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BleAccelerator as oer_portable_mmio::Instance>::BASE, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::WORDS, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemEtm as oer_portable_mmio::Instance>::BASE, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Btdm as oer_portable_mmio::Instance>::BASE, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::WORDS, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Ieee802154 as oer_portable_mmio::Instance>::BASE, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpAliveSys as oer_portable_mmio::Instance>::BASE, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Spi0 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Spi1 as oer_portable_mmio::Instance>::BASE, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi2 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi2 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi3 as oer_portable_mmio::Instance>::BASE, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::IomuxMspiPin as oer_portable_mmio::Instance>::BASE, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::WORDS, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAnaPeri as oer_portable_mmio::Instance>::BASE, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::WORDS, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpPericlkrst as oer_portable_mmio::Instance>::BASE, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpTsens as oer_portable_mmio::Instance>::BASE, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::WORDS, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::I2cAnaMst as oer_portable_mmio::Instance>::BASE, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::I2cAnaMstMem as oer_portable_mmio::Instance>::BASE, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BusMonitor as oer_portable_mmio::Instance>::BASE, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::AxiDma as oer_portable_mmio::Instance>::BASE, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::WORDS, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Aes as oer_portable_mmio::Instance>::BASE, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Aes as oer_portable_mmio::Instance>::BASE, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Trng as oer_portable_mmio::Instance>::BASE, <super::trng::TrngDivision as oer_portable_mmio::Registers>::WORDS, <super::trng::TrngDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::UsbDevice as oer_portable_mmio::Instance>::BASE, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg1Division as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Division as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore0 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheDivision as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemEtm as oer_portable_mmio::Instance>::BASE, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::Ieee802154 as oer_portable_mmio::Instance>::BASE, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicDivision as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicDivision as oer_portable_mmio::Registers>::BYTES)]) {
+    const _: () = if !oer_portable_mmio::check::disjoint_blocks(&[(<super::instances::LpApm as oer_portable_mmio::Instance>::BASE, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpApm as oer_portable_mmio::Instance>::BASE, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpMemApm as oer_portable_mmio::Instance>::BASE, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpPericlkrst as oer_portable_mmio::Instance>::BASE, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::UsbDevice as oer_portable_mmio::Instance>::BASE, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::CnntSys as oer_portable_mmio::Instance>::BASE, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::WORDS, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpSys as oer_portable_mmio::Instance>::BASE, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Efuse as oer_portable_mmio::Instance>::BASE, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::WORDS, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpWdt as oer_portable_mmio::Instance>::BASE, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpWdt as oer_portable_mmio::Instance>::BASE, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore0 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore1 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::RtcTimer as oer_portable_mmio::Instance>::BASE, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore1 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpSys as oer_portable_mmio::Instance>::BASE, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemSyscon as oer_portable_mmio::Instance>::BASE, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemSyscon as oer_portable_mmio::Instance>::BASE, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemDatadump as oer_portable_mmio::Instance>::BASE, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::WORDS, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::WORDS, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BleAccelerator as oer_portable_mmio::Instance>::BASE, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::WORDS, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemEtm as oer_portable_mmio::Instance>::BASE, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Btdm as oer_portable_mmio::Instance>::BASE, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::WORDS, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Ieee802154 as oer_portable_mmio::Instance>::BASE, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpAliveSys as oer_portable_mmio::Instance>::BASE, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Spi0 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Spi1 as oer_portable_mmio::Instance>::BASE, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi2 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi2 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi3 as oer_portable_mmio::Instance>::BASE, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::IomuxMspiPin as oer_portable_mmio::Instance>::BASE, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::WORDS, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAnaPeri as oer_portable_mmio::Instance>::BASE, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::WORDS, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpPericlkrst as oer_portable_mmio::Instance>::BASE, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpTsens as oer_portable_mmio::Instance>::BASE, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::WORDS, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::I2cAnaMst as oer_portable_mmio::Instance>::BASE, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::I2cAnaMstMem as oer_portable_mmio::Instance>::BASE, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BusMonitor as oer_portable_mmio::Instance>::BASE, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::AxiDma as oer_portable_mmio::Instance>::BASE, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::WORDS, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Aes as oer_portable_mmio::Instance>::BASE, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Aes as oer_portable_mmio::Instance>::BASE, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Trng as oer_portable_mmio::Instance>::BASE, <super::trng::TrngDivision as oer_portable_mmio::Registers>::WORDS, <super::trng::TrngDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::UsbDevice as oer_portable_mmio::Instance>::BASE, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore0 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheDivision as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemEtm as oer_portable_mmio::Instance>::BASE, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::Ieee802154 as oer_portable_mmio::Instance>::BASE, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <oer_ip_espressif_timg_block::registers::Timer0Words as oer_portable_mmio::Registers>::WORDS, <oer_ip_espressif_timg_block::registers::Timer0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <oer_ip_espressif_timg_block::registers::WatchdogWords as oer_portable_mmio::Registers>::WORDS, <oer_ip_espressif_timg_block::registers::WatchdogWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <oer_ip_espressif_timg_block::registers::CalibrationWords as oer_portable_mmio::Registers>::WORDS, <oer_ip_espressif_timg_block::registers::CalibrationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <oer_ip_espressif_timg_block::registers::TimgDivision as oer_portable_mmio::Registers>::WORDS, <oer_ip_espressif_timg_block::registers::TimgDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <oer_ip_espressif_timg_block::registers::Timer0Words as oer_portable_mmio::Registers>::WORDS, <oer_ip_espressif_timg_block::registers::Timer0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <oer_ip_espressif_timg_block::registers::Timer1Words as oer_portable_mmio::Registers>::WORDS, <oer_ip_espressif_timg_block::registers::Timer1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <oer_ip_espressif_timg_block::registers::WatchdogWords as oer_portable_mmio::Registers>::WORDS, <oer_ip_espressif_timg_block::registers::WatchdogWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <oer_ip_espressif_timg_block::registers::TimgDivision as oer_portable_mmio::Registers>::WORDS, <oer_ip_espressif_timg_block::registers::TimgDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicDivision as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicDivision as oer_portable_mmio::Registers>::BYTES)]) {
 panic!("no two claimed blocks of hart 0's context list the same word or byte")
 };
-    const _: () = if !oer_portable_mmio::check::disjoint_blocks(&[(<super::instances::LpApm as oer_portable_mmio::Instance>::BASE, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpApm as oer_portable_mmio::Instance>::BASE, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpMemApm as oer_portable_mmio::Instance>::BASE, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpPericlkrst as oer_portable_mmio::Instance>::BASE, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::UsbDevice as oer_portable_mmio::Instance>::BASE, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::CnntSys as oer_portable_mmio::Instance>::BASE, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::WORDS, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpSys as oer_portable_mmio::Instance>::BASE, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Efuse as oer_portable_mmio::Instance>::BASE, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::WORDS, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpWdt as oer_portable_mmio::Instance>::BASE, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpWdt as oer_portable_mmio::Instance>::BASE, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore0 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore1 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::RtcTimer as oer_portable_mmio::Instance>::BASE, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore1 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpSys as oer_portable_mmio::Instance>::BASE, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemSyscon as oer_portable_mmio::Instance>::BASE, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemSyscon as oer_portable_mmio::Instance>::BASE, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemDatadump as oer_portable_mmio::Instance>::BASE, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::WORDS, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::WORDS, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BleAccelerator as oer_portable_mmio::Instance>::BASE, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::WORDS, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemEtm as oer_portable_mmio::Instance>::BASE, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Btdm as oer_portable_mmio::Instance>::BASE, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::WORDS, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Ieee802154 as oer_portable_mmio::Instance>::BASE, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpAliveSys as oer_portable_mmio::Instance>::BASE, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Spi0 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Spi1 as oer_portable_mmio::Instance>::BASE, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi2 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi2 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi3 as oer_portable_mmio::Instance>::BASE, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::IomuxMspiPin as oer_portable_mmio::Instance>::BASE, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::WORDS, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAnaPeri as oer_portable_mmio::Instance>::BASE, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::WORDS, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpPericlkrst as oer_portable_mmio::Instance>::BASE, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpTsens as oer_portable_mmio::Instance>::BASE, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::WORDS, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::I2cAnaMst as oer_portable_mmio::Instance>::BASE, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::I2cAnaMstMem as oer_portable_mmio::Instance>::BASE, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BusMonitor as oer_portable_mmio::Instance>::BASE, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::AxiDma as oer_portable_mmio::Instance>::BASE, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::WORDS, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Aes as oer_portable_mmio::Instance>::BASE, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Aes as oer_portable_mmio::Instance>::BASE, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Trng as oer_portable_mmio::Instance>::BASE, <super::trng::TrngDivision as oer_portable_mmio::Registers>::WORDS, <super::trng::TrngDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::UsbDevice as oer_portable_mmio::Instance>::BASE, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <super::timg::Timg1Division as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Division as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore0 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheDivision as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemEtm as oer_portable_mmio::Instance>::BASE, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::Ieee802154 as oer_portable_mmio::Instance>::BASE, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicDivision as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicDivision as oer_portable_mmio::Registers>::BYTES)]) {
+    const _: () = if !oer_portable_mmio::check::disjoint_blocks(&[(<super::instances::LpApm as oer_portable_mmio::Instance>::BASE, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpApm as oer_portable_mmio::Instance>::BASE, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpMemApm as oer_portable_mmio::Instance>::BASE, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpPericlkrst as oer_portable_mmio::Instance>::BASE, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::UsbDevice as oer_portable_mmio::Instance>::BASE, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::CnntSys as oer_portable_mmio::Instance>::BASE, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::WORDS, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpSys as oer_portable_mmio::Instance>::BASE, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Efuse as oer_portable_mmio::Instance>::BASE, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::WORDS, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpWdt as oer_portable_mmio::Instance>::BASE, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpWdt as oer_portable_mmio::Instance>::BASE, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSys as oer_portable_mmio::Instance>::BASE, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore0 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore1 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::RtcTimer as oer_portable_mmio::Instance>::BASE, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore1 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpSys as oer_portable_mmio::Instance>::BASE, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemSyscon as oer_portable_mmio::Instance>::BASE, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemSyscon as oer_portable_mmio::Instance>::BASE, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBbBrx as oer_portable_mmio::Instance>::BASE, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemDatadump as oer_portable_mmio::Instance>::BASE, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::WORDS, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiBb as oer_portable_mmio::Instance>::BASE, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::WORDS, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Coex as oer_portable_mmio::Instance>::BASE, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Fe as oer_portable_mmio::Instance>::BASE, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BleAccelerator as oer_portable_mmio::Instance>::BASE, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::WORDS, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemEtm as oer_portable_mmio::Instance>::BASE, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Btdm as oer_portable_mmio::Instance>::BASE, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::WORDS, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemPwr as oer_portable_mmio::Instance>::BASE, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtMac as oer_portable_mmio::Instance>::BASE, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::WifiMac as oer_portable_mmio::Instance>::BASE, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Ieee802154 as oer_portable_mmio::Instance>::BASE, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BtBb as oer_portable_mmio::Instance>::BASE, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemLpcon as oer_portable_mmio::Instance>::BASE, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAonClkrst as oer_portable_mmio::Instance>::BASE, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpAliveSys as oer_portable_mmio::Instance>::BASE, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Spi0 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Spi1 as oer_portable_mmio::Instance>::BASE, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi2 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi2 as oer_portable_mmio::Instance>::BASE, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Memspi3 as oer_portable_mmio::Instance>::BASE, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::IomuxMspiPin as oer_portable_mmio::Instance>::BASE, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::WORDS, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpAnaPeri as oer_portable_mmio::Instance>::BASE, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::WORDS, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpPericlkrst as oer_portable_mmio::Instance>::BASE, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::LpTsens as oer_portable_mmio::Instance>::BASE, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::WORDS, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Pmu as oer_portable_mmio::Instance>::BASE, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::I2cAnaMst as oer_portable_mmio::Instance>::BASE, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::I2cAnaMstMem as oer_portable_mmio::Instance>::BASE, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::BusMonitor as oer_portable_mmio::Instance>::BASE, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::AxiDma as oer_portable_mmio::Instance>::BASE, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::WORDS, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Aes as oer_portable_mmio::Instance>::BASE, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Aes as oer_portable_mmio::Instance>::BASE, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::HpSysClkrst as oer_portable_mmio::Instance>::BASE, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Trng as oer_portable_mmio::Instance>::BASE, <super::trng::TrngDivision as oer_portable_mmio::Registers>::WORDS, <super::trng::TrngDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::UsbDevice as oer_portable_mmio::Instance>::BASE, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::Systimer as oer_portable_mmio::Instance>::BASE, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::InterruptCore0 as oer_portable_mmio::Instance>::BASE, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::BYTES), (<super::instances::Cache as oer_portable_mmio::Instance>::BASE, <super::cache::CacheDivision as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::ModemEtm as oer_portable_mmio::Instance>::BASE, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::Ieee802154 as oer_portable_mmio::Instance>::BASE, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <oer_ip_espressif_timg_block::registers::Timer0Words as oer_portable_mmio::Registers>::WORDS, <oer_ip_espressif_timg_block::registers::Timer0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <oer_ip_espressif_timg_block::registers::WatchdogWords as oer_portable_mmio::Registers>::WORDS, <oer_ip_espressif_timg_block::registers::WatchdogWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <oer_ip_espressif_timg_block::registers::CalibrationWords as oer_portable_mmio::Registers>::WORDS, <oer_ip_espressif_timg_block::registers::CalibrationWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg0 as oer_portable_mmio::Instance>::BASE, <oer_ip_espressif_timg_block::registers::TimgDivision as oer_portable_mmio::Registers>::WORDS, <oer_ip_espressif_timg_block::registers::TimgDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <oer_ip_espressif_timg_block::registers::Timer0Words as oer_portable_mmio::Registers>::WORDS, <oer_ip_espressif_timg_block::registers::Timer0Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <oer_ip_espressif_timg_block::registers::Timer1Words as oer_portable_mmio::Registers>::WORDS, <oer_ip_espressif_timg_block::registers::Timer1Words as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <oer_ip_espressif_timg_block::registers::WatchdogWords as oer_portable_mmio::Registers>::WORDS, <oer_ip_espressif_timg_block::registers::WatchdogWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Timg1 as oer_portable_mmio::Instance>::BASE, <oer_ip_espressif_timg_block::registers::TimgDivision as oer_portable_mmio::Registers>::WORDS, <oer_ip_espressif_timg_block::registers::TimgDivision as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::BYTES), (<super::instances::Clic as oer_portable_mmio::Instance>::BASE, <super::clic::ClicDivision as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicDivision as oer_portable_mmio::Registers>::BYTES)]) {
 panic!("no two claimed blocks of hart 1's context list the same word or byte")
 };
 }

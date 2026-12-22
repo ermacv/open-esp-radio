@@ -27,11 +27,16 @@ use oer_chips_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_chips_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, LpFastClock};
 use oer_chips_esp32s31_ip_pmu_block::{ActivePower, BootPower};
-use oer_chips_esp32s31_pac::ownership::{
-    BootPeripherals, InterruptMatrixPeripherals, MacLocalTimePeripherals, Partitions,
-    SocPeripherals, WatchdogPeripherals,
+use oer_chips_esp32s31_pac::{
+    instances,
+    ownership::{
+        BootPeripherals, InterruptMatrixPeripherals, MacLocalTimePeripherals, Partitions,
+        SocPeripherals, WatchdogPeripherals,
+    },
 };
+use oer_ip_espressif_timg_block::{FrequencyCounter, MainWatchdog};
 use oer_portable_memory::Occupied;
+use oer_portable_mmio::At;
 
 use crate::{
     peripherals::{
@@ -56,6 +61,13 @@ use crate::{
         core_control::{CoreControlRegisters, Uart0ClockRegisters},
     },
 };
+
+/// Timer group zero's main watchdog, which guards a boot from the flash.
+pub type MainWatchdog0 = MainWatchdog<At<instances::Timg0>>;
+/// Timer group one's main watchdog.
+pub type MainWatchdog1 = MainWatchdog<At<instances::Timg1>>;
+/// Timer group zero's frequency counter, which measures the slow clocks.
+pub type FrequencyCounter0 = FrequencyCounter<At<instances::Timg0>>;
 
 /// Each hart's CLIC pending and enable bytes, in the static place every
 /// context of that hart stores them from: claimed with the root, once.
@@ -171,7 +183,7 @@ impl Root {
                     radio_phy.modem_syscon_clock_reset,
                 ),
             ),
-            main_watchdog0: oer_chips_esp32s31_ip_timg_block::MainWatchdog0::new(timg0_wdt),
+            main_watchdog0: MainWatchdog::new(timg0_wdt),
             rtc_watchdog: oer_chips_esp32s31_ip_lp_wdt_block::RtcWatchdog::new(lp_wdt),
             super_watchdog: oer_chips_esp32s31_ip_lp_wdt_block::SuperWatchdog::new(lp_wdt_swd),
             clock: crate::system::boot::BootClockTree {
@@ -197,9 +209,7 @@ impl Root {
                 controller: oer_chips_esp32s31_ip_spi_mem_c_block::FlashController::new(spi0_flash),
                 port: oer_chips_esp32s31_ip_spi1_mem_c_block::FlashCommandPort::new(spi1_flash),
             },
-            frequency_counter: oer_chips_esp32s31_ip_timg_block::FrequencyCounter::new(
-                slow_clock_calibration.timg0_calibration,
-            ),
+            frequency_counter: FrequencyCounter::new(slow_clock_calibration.timg0_calibration),
             calibration_clock: oer_chips_esp32s31_ip_hp_sys_clkrst_block::CalibrationClock::new(
                 slow_clock_calibration.hp_sys_clkrst_timg0_calibration,
             ),
@@ -309,8 +319,8 @@ impl Root {
             },
             debug: adoption::DebugParts(debug),
             watchdogs: adoption::WatchdogParts {
-                main0: oer_chips_esp32s31_ip_timg_block::MainWatchdog0::new(timg0_wdt),
-                main1: oer_chips_esp32s31_ip_timg_block::MainWatchdog1::new(timg1_wdt),
+                main0: MainWatchdog::new(timg0_wdt),
+                main1: MainWatchdog::new(timg1_wdt),
                 group0: oer_chips_esp32s31_ip_hp_sys_clkrst_block::TimerGroup0Clock::new(
                     hp_sys_clkrst_timg0,
                 ),
@@ -386,7 +396,7 @@ pub struct Bootstrap {
     /// users of the analog registers.
     pub analog: AnalogBus,
     /// Timer group 0's main watchdog's IP device.
-    pub main_watchdog0: oer_chips_esp32s31_ip_timg_block::MainWatchdog0,
+    pub main_watchdog0: MainWatchdog0,
     /// The RTC watchdog's IP device, as the loader left it.
     pub rtc_watchdog: oer_chips_esp32s31_ip_lp_wdt_block::RtcWatchdog,
     /// The super watchdog's IP device.
@@ -406,7 +416,7 @@ pub struct Bootstrap {
     /// The flash's two controllers, for its driver.
     pub flash: BootFlashParts,
     /// Timer group zero's frequency counter, which measures RC_SLOW.
-    pub frequency_counter: oer_chips_esp32s31_ip_timg_block::FrequencyCounter,
+    pub frequency_counter: FrequencyCounter0,
     /// The frequency counter's target word.
     pub calibration_clock: oer_chips_esp32s31_ip_hp_sys_clkrst_block::CalibrationClock,
 }

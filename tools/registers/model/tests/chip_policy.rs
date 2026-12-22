@@ -668,7 +668,13 @@ impl Fixture {
             }],
             devices: Vec::new(),
         };
-        let model = ChipModel::load(&self.fs, &self.dir.join("root.toml"), &evidence, &facts)?;
+        let model = ChipModel::load(
+            &self.fs,
+            &self.dir,
+            &self.dir.join("root.toml"),
+            &evidence,
+            &facts,
+        )?;
         Ok((evidence, model))
     }
 

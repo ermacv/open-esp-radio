@@ -20,6 +20,10 @@ pub struct RootFile {
     #[serde(default)]
     pub definitions: Option<String>,
     pub types: Vec<String>,
+    /// The units the chip has instances of: each its directory below the
+    /// checkout (`ip/<vendor>/<unit>`), whose own facts hold its type.
+    #[serde(default)]
+    pub units: Vec<String>,
     #[serde(default)]
     pub layouts: Vec<String>,
     #[serde(default)]

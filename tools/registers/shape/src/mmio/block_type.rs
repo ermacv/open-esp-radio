@@ -687,6 +687,7 @@ fn check_register(
         }
     }
 
+    check_stored_whole(context, entity, register, width)?;
     check_ports(context, entity, register)?;
 
     if let Some(read_safe) = &register.read_safe {
@@ -887,6 +888,88 @@ fn check_ports(context: Context<'_>, entity: &str, register: &Register) -> Resul
     }
     for port in ports.into_iter().flatten() {
         context.sources(entity, &port.sources)?;
+    }
+    Ok(())
+}
+
+/// A word stored whole: a store gives every named field a value and keeps
+/// the reserved bits as read, so each bit is one or the other, the read is
+/// free of effects, and each field is one a store gives a value. It is the
+/// form of a word the hardware also changes; any other has its accessors.
+/// Each bit of it that is a field has its two values named.
+fn check_stored_whole(
+    context: Context<'_>,
+    entity: &str,
+    register: &Register,
+    width: Length<32>,
+) -> Result<(), Error> {
+    let Some(stored) = &register.stored_whole else {
+        return Ok(());
+    };
+    let fail = |reason: String| context.error(entity, ErrorKind::StoredWhole(reason));
+    if stored.reason.trim().is_empty() {
+        return Err(fail("needs its reason".to_owned()));
+    }
+    context.sources(entity, &stored.sources)?;
+    if register.fifo.is_some() || register.data_port.is_some() {
+        return Err(fail("a port has its own store".to_owned()));
+    }
+    if register.read_side_effect.is_some() {
+        return Err(fail(
+            "its reserved bits are kept by a read, and a read changes it".to_owned(),
+        ));
+    }
+    let mut accounted = register
+        .reserved
+        .as_ref()
+        .map_or(0, |reserved| u64::from(reserved.mask));
+    for field in &register.fields {
+        let (low, field_width) =
+            parse_bits(&field.bits).map_err(|kind| context.error(entity, kind))?;
+        accounted |= mask(low, field_width);
+        if !matches!(
+            field.class,
+            FieldClass::Plain
+                | FieldClass::WriteTrigger
+                | FieldClass::SelfClearing
+                | FieldClass::HardwareWritten
+        ) || field.pointer.is_some()
+            || field.family.is_some()
+        {
+            return Err(fail(format!(
+                "a store gives {} no value: it is {}, an address or an indexed field",
+                field.name,
+                field.class.label()
+            )));
+        }
+    }
+    // The store reads as a list of its fields, so a bit of it reads by
+    // name: several `bool`s side by side say nothing.
+    for field in &register.fields {
+        let (_, field_width) =
+            parse_bits(&field.bits).map_err(|kind| context.error(entity, kind))?;
+        if field_width == ONE_BIT && field.values.len() != 2 {
+            return Err(fail(format!(
+                "a store names what the bit {} says: its zero and its one need their values",
+                field.name
+            )));
+        }
+    }
+    let unnamed = u64::from(crate::bits::ones(bits(width))) & !accounted;
+    if unnamed != 0 {
+        return Err(fail(format!(
+            "the bits {unnamed:#x} are no field and not reserved, so a store would give them no value"
+        )));
+    }
+    if !register.fields.iter().any(|field| {
+        matches!(
+            field.class,
+            FieldClass::SelfClearing | FieldClass::HardwareWritten
+        )
+    }) {
+        return Err(fail(
+            "the hardware changes none of its fields: a read-modify-write writes it".to_owned(),
+        ));
     }
     Ok(())
 }
@@ -1294,9 +1377,11 @@ fn check_commands(
         if register.fifo.is_some()
             || register.data_port.is_some()
             || register.read_side_effect.is_some()
+            || register.stored_whole.is_some()
         {
             return Err(fail(
-                "is also a FIFO port, a data port or has a read side effect".to_owned(),
+                "is also a FIFO port, a data port, stored whole or has a read side effect"
+                    .to_owned(),
             ));
         }
         context.sources(&entity, &command.sources)?;
@@ -1339,9 +1424,10 @@ fn check_doorbells(
             || register.fifo.is_some()
             || register.data_port.is_some()
             || register.read_side_effect.is_some()
+            || register.stored_whole.is_some()
         {
             return Err(fail(
-                "its register is a command register, a FIFO or data port, or a read changes it",
+                "its register is a command register, a FIFO or data port or stored whole, or a read changes it",
             ));
         }
         if register.fields.iter().any(|field| {

@@ -313,6 +313,18 @@ pub fn device(fs: &dyn FileSystem, directory: &Path, print: Option<&Path>) -> Re
     Ok(device.name().to_owned())
 }
 
+/// Check the unit at `directory` in `fs` by itself, as [`device`] checks a
+/// device, its render `registers.rs`; its type's name.
+pub fn unit(fs: &dyn FileSystem, directory: &Path, print: Option<&Path>) -> Result<String> {
+    let unit = oer_tools_registers_shape::unit::Unit::load(fs, directory)?;
+    let text = unit.render()?;
+    if let Some(print) = print {
+        let path = host::destination(fs, &print.join("registers.rs"))?;
+        host::publish(fs, &[(&path, text)], false)?;
+    }
+    Ok(unit.name().to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

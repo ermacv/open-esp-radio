@@ -68,7 +68,7 @@ mod review_defaults;
 #[cfg(any(test, feature = "test-support"))]
 pub mod synthetic;
 
-pub use descriptions::{description_paths, descriptions};
+pub use descriptions::descriptions;
 pub use layouts::{
     LayoutAccess, LayoutArray, LayoutField, LayoutKind, LayoutPhase, LayoutUnit, LayoutWriter,
     MemoryLayout, PointerEncoding,
@@ -134,7 +134,7 @@ impl Chip {
         let evidence = RegisterEvidenceSet::load_all(fs, &catalogs)?;
         let facts = facts(fs, root, chip)?;
         let model =
-            chip_model::ChipModel::load(fs, &directory.join("chip.toml"), &evidence, &facts)?;
+            chip_model::ChipModel::load(fs, root, &directory.join("chip.toml"), &evidence, &facts)?;
         Ok(Self {
             directory,
             evidence,

@@ -1,12 +1,27 @@
-# Imported by `cargo registers import` from the pinned vendor SVD and
-# ESP-IDF headers (registers/import.toml), with the curated refinements
-# merged into it; this file, not the import, is the source of truth.
+# The timer group's registers: imported from the pinned vendor SVD and
+# ESP-IDF headers, with the curated refinements merged in. This file is the
+# source of truth; what it cites is in sources.toml.
 schema = 3
 
 [type]
 name = "TIMG"
 description = "A timer group: two general-purpose timers, the main watchdog and the RTC slow clock calibration."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD", "ESP_IDF_4D59230D_S31_TIMG_WDT"]
+
+[[interrupt-outputs]]
+name = "T0"
+description = "Timer 0's alarm."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"]
+
+[[interrupt-outputs]]
+name = "T1"
+description = "Timer 1's alarm."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"]
+
+[[interrupt-outputs]]
+name = "WDT"
+description = "A main watchdog stage whose action is an interrupt."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"]
 
 [review]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
@@ -89,18 +104,21 @@ name = "T0CONFIG"
 offset = 0x0
 description = "Timer 0 configuration register"
 reset = { value = 0x60002000 }
+stored-whole = { reason = "The word holds a self-clearing bit (T_ALARM_EN), a write trigger (T_DIVCNT_RST) and a bit the hardware also writes (T_EN): writing back what was read would repeat or undo what the hardware did.", sources = ["ESP_IDF_4D59230D_S31_TIMER0_LL", "HW23_S31_TIMG0_RELOAD_20261027", "HW23_S31_TIMG0_COMPARATOR_20261027"] }
 reserved = { mask = 0xbff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }
 
 [[registers.fields]]
 name = "T_ALARM_EN"
 bits = "10"
 class = "self-clearing"
+values = [{ name = "DISABLED", value = 0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }, { name = "ENABLED", value = 1, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }]
 description = "Enables timer0 alarm; one-shot expiry clears this bit while T_EN stays set and pending RAW remains until CLR. A past target armed after a zero-RAW control immediately produced the tested alarm. SOURCE: HW7_S31_TIMG0_20261026. SOURCE: HW23_S31_TIMG0_COMPARATOR_20261027 observes no RAW during 4096 cycles with T_EN=0 even for a target equal to or below stopped count10000; starting counting produces pending promptly for both, and a running past target0 also fires. This does not establish single-cycle comparator timing."
 
 [[registers.fields]]
 name = "T_DIVCNT_RST"
 bits = "12"
 class = "write-trigger"
+values = [{ name = "NO_EFFECT", value = 0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }, { name = "RESET", value = 1, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }]
 description = "Configures whether or not to reset the timer 0 's clock divider counter. \\\\ 0: No effect \\\\ 1: Reset \\\\"
 
 [[registers.fields]]
@@ -113,18 +131,21 @@ description = "Represents the timer 0 clock (T0_clk) prescaler value. SOURCE: HW
 name = "T_AUTORELOAD"
 bits = "29"
 class = "plain"
+values = [{ name = "DISABLED", value = 0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }, { name = "ENABLED", value = 1, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }]
 description = "Configures whether or not to enable the timer 0 auto-reload function at the time of alarm. \\\\ 0: No effect \\\\ 1: Enable \\\\"
 
 [[registers.fields]]
 name = "T_INCREASE"
 bits = "30"
 class = "plain"
+values = [{ name = "DECREMENT", value = 0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }, { name = "INCREMENT", value = 1, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }]
 description = "Configures the counting direction of the timer 0 time-base counter. \\\\ 0: Decrement \\\\ 1: Increment \\\\"
 
 [[registers.fields]]
 name = "T_EN"
 bits = "31"
 class = "hardware-written"
+values = [{ name = "DISABLED", value = 0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }, { name = "ENABLED", value = 1, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }]
 description = "Timer0 counter enable. Stopping the counter does not acknowledge an already-pending timer0 interrupt. The tested stopped counter was stable across two captures. SOURCE: HW7_S31_TIMG0_20261026."
 
 [[registers]]
@@ -234,18 +255,21 @@ name = "T1CONFIG"
 offset = 0x24
 description = "Timer 1 configuration register"
 reset = { value = 0x60002000 }
+stored-whole = { reason = "The word holds a self-clearing bit (T_ALARM_EN), a write trigger (T_DIVCNT_RST) and a bit the hardware also writes (T_EN): writing back what was read would repeat or undo what the hardware did.", sources = ["ESP_IDF_4D59230D_S31_TIMER0_LL", "ESP_IDF_4D80C1B2_S31_TIMER1_LL"] }
 reserved = { mask = 0xbff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }
 
 [[registers.fields]]
 name = "T_ALARM_EN"
 bits = "10"
 class = "self-clearing"
+values = [{ name = "DISABLED", value = 0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }, { name = "ENABLED", value = 1, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }]
 description = "Configures whether or not to enable the timer 1 alarm function. This bit will be automatically cleared once an alarm occurs.\\\\ 0: Disable \\\\ 1: Enable \\\\"
 
 [[registers.fields]]
 name = "T_DIVCNT_RST"
 bits = "12"
 class = "write-trigger"
+values = [{ name = "NO_EFFECT", value = 0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }, { name = "RESET", value = 1, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }]
 description = "Configures whether or not to reset the timer 1 's clock divider counter. \\\\ 0: No effect \\\\ 1: Reset \\\\"
 
 [[registers.fields]]
@@ -258,18 +282,21 @@ description = "Represents the timer 1 clock (T1_clk) prescaler value."
 name = "T_AUTORELOAD"
 bits = "29"
 class = "plain"
+values = [{ name = "DISABLED", value = 0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }, { name = "ENABLED", value = 1, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }]
 description = "Configures whether or not to enable the timer 1 auto-reload function at the time of alarm. \\\\ 0: No effect \\\\ 1: Enable \\\\"
 
 [[registers.fields]]
 name = "T_INCREASE"
 bits = "30"
 class = "plain"
+values = [{ name = "DECREMENT", value = 0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }, { name = "INCREMENT", value = 1, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }]
 description = "Configures the counting direction of the timer 1 time-base counter. \\\\ 0: Decrement \\\\ 1: Increment \\\\"
 
 [[registers.fields]]
 name = "T_EN"
 bits = "31"
 class = "hardware-written"
+values = [{ name = "DISABLED", value = 0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }, { name = "ENABLED", value = 1, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TIMER_GROUP_REG_H"] }]
 description = "Configures whether or not to enable the timer 1 time-base counter. \\\\ 0: Disable \\\\ 1: Enable \\\\"
 
 [[registers]]

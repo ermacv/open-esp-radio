@@ -12,7 +12,8 @@ use oer_tools_registers_shape::{
     Error,
     mmio::{
         bits,
-        render::{Call, Mode, Template, TypePlan, clean, render_methods, render_split_triggers},
+        owner::{self, Held, Reached},
+        render::{Mode, TypePlan, clean},
     },
     names::{self, push_doc},
 };
@@ -23,41 +24,6 @@ use crate::{
     chip_policy::{ChipPolicy, Claim, Holder, Part, PartId},
 };
 
-/// The words one part reaches, as byte offsets from its instance's base.
-pub(super) struct PartWords {
-    pub(super) owned: BTreeSet<Offset>,
-    pub(super) observed: BTreeSet<Offset>,
-    /// Words of write-trigger fields split by field: the part's fields.
-    pub(super) triggers: BTreeMap<Offset, BTreeSet<String>>,
-    /// Which of the owned and observed offsets are byte registers (8-bit
-    /// registers of their own inside a word): listed apart, reached by
-    /// byte accesses.
-    pub(super) bytes: BTreeSet<Offset>,
-    /// Byte registers of a shared part of the same instance the part only
-    /// reads: no division joins them, and the shared part's block claims
-    /// them.
-    pub(super) observed_shared: BTreeSet<Offset>,
-}
-
-impl PartWords {
-    /// The owned 32-bit words.
-    fn owned_words(&self) -> BTreeSet<Offset> {
-        self.owned.difference(&self.bytes).copied().collect()
-    }
-    /// The owned byte registers.
-    fn owned_bytes(&self) -> BTreeSet<Offset> {
-        self.owned.intersection(&self.bytes).copied().collect()
-    }
-    /// The observed 32-bit words.
-    fn observed_words(&self) -> BTreeSet<Offset> {
-        self.observed.difference(&self.bytes).copied().collect()
-    }
-    /// The observed byte registers.
-    fn observed_bytes(&self) -> BTreeSet<Offset> {
-        self.observed.intersection(&self.bytes).copied().collect()
-    }
-}
-
 /// One part and where it lives.
 pub(super) struct Owner<'p> {
     pub(super) id: PartId,
@@ -65,10 +31,13 @@ pub(super) struct Owner<'p> {
     pub(super) partition: &'p str,
     pub(super) type_name: String,
     pub(super) base: u64,
-    pub(super) words: PartWords,
+    pub(super) words: Reached,
     /// The division the part is a member of, if its instance's parts
     /// observe or split each other's words.
     pub(super) division: Option<usize>,
+    /// The part is a division of its instance's unit, whose crate has its
+    /// type and its accessors: the module of them and the division.
+    pub(super) unit: Option<(String, &'p str)>,
     /// The interrupt sources the policy names for the part.
     pub(super) sources: Vec<u16>,
     /// Whether each hart reaches its own copy of the part's words.
@@ -80,7 +49,7 @@ impl Owner<'_> {
         &self.part.name
     }
 
-    fn mode(&self) -> Mode {
+    pub(super) fn mode(&self) -> Mode {
         if self.part.shared {
             Mode::Shared
         } else if self.part.read_only {
@@ -90,26 +59,32 @@ impl Owner<'_> {
         }
     }
 
-    /// The bits the part writes of a split trigger word at `offset`.
-    pub(super) fn trigger_mask(&self, template: &Template<'_>, offset: Offset) -> u32 {
-        self.words.triggers.get(&offset).map_or(0, |fields| {
-            template
-                .fields
-                .iter()
-                .filter(|field| fields.contains(&field.field.name))
-                .fold(0, |mask, field| mask | field.mask())
-        })
-    }
-
-    /// The part's own words as its block lists them: held words and, for a
-    /// part alone on its block, the split trigger words it is the only
-    /// part to hold fields of.
-    fn listed(&self) -> BTreeSet<Offset> {
-        let mut words = self.words.owned.clone();
-        if self.division.is_none() {
-            words.extend(self.words.triggers.keys());
+    /// The part as the shape renders an owner; `acknowledged` are the clear
+    /// words of its snapshots.
+    fn shape(&self, ownership: &Ownership<'_>, acknowledged: BTreeSet<Offset>) -> owner::Owner<'_> {
+        owner::Owner {
+            entity: format!("{}.{}", self.partition, self.name()),
+            name: self.name(),
+            of: &self.part.instance,
+            description: self.part.description.as_deref(),
+            sources: &self.part.sources,
+            held: match self.mode() {
+                Mode::Shared => Held::Shared {
+                    hart_proof: self.part.hart_proof.is_some(),
+                },
+                Mode::Read => Held::Read {
+                    copy: self.part.copy,
+                },
+                Mode::Owned => Held::Owned,
+            },
+            words: &self.words,
+            division: self
+                .division
+                .and_then(|division| ownership.divisions.get(division))
+                .map(Division::camel),
+            place: Some(place(&self.part.instance)),
+            acknowledged,
         }
-        words
     }
 }
 
@@ -124,33 +99,6 @@ pub(super) struct Division {
 }
 
 impl Division {
-    fn words(&self, owners: &[Owner<'_>]) -> BTreeSet<Offset> {
-        let mut words = BTreeSet::new();
-        for owner in self.members.iter().filter_map(|member| owners.get(*member)) {
-            words.extend(&owner.words.owned);
-            words.extend(owner.words.triggers.keys());
-        }
-        words
-    }
-
-    /// The byte registers of the divided block.
-    fn bytes(&self, owners: &[Owner<'_>]) -> BTreeSet<Offset> {
-        let mut bytes = BTreeSet::new();
-        for owner in self.members.iter().filter_map(|member| owners.get(*member)) {
-            bytes.extend(owner.words.owned_bytes());
-        }
-        bytes
-    }
-
-    /// The bytes of a shared part the divided block's parts observe.
-    fn observed_shared(&self, owners: &[Owner<'_>]) -> BTreeSet<Offset> {
-        let mut bytes = BTreeSet::new();
-        for owner in self.members.iter().filter_map(|member| owners.get(*member)) {
-            bytes.extend(&owner.words.observed_shared);
-        }
-        bytes
-    }
-
     fn camel(&self) -> String {
         format!("{}Division", names::camel(&self.instance))
     }
@@ -242,14 +190,12 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
                 partition: &partition.name,
                 type_name: instance.block_type.clone(),
                 base: instance.base,
-                words: PartWords {
-                    owned: BTreeSet::new(),
-                    observed: BTreeSet::new(),
-                    triggers: BTreeMap::new(),
-                    bytes: BTreeSet::new(),
-                    observed_shared: BTreeSet::new(),
-                },
+                words: Reached::default(),
                 division: None,
+                unit: model
+                    .unit_of(&part.instance)
+                    .zip(part.division.as_deref())
+                    .map(|(placed, division)| (placed.module(), division)),
                 sources,
                 hart_local,
             });
@@ -372,6 +318,8 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
             }
         }
     }
+    // A unit's divisions share a block as their unit says.
+    links.retain(|(a, _)| owners.get(*a).is_none_or(|owner| owner.unit.is_none()));
     // Connected parts form one division.
     let mut root = (0..owners.len()).collect::<Vec<_>>();
     fn find(root: &mut [usize], mut node: usize) -> usize {
@@ -481,7 +429,21 @@ pub(super) fn render_type_owners(
     {
         claim(division.camel(), &division.instance)?;
         claim(format!("{}Claim", division.camel()), &division.instance)?;
-        render_division(output, division, &ownership.owners);
+        owner::render_division(
+            output,
+            &owner::Division {
+                name: division.camel(),
+                stem: division.snake(),
+                of: &division.instance,
+                place: Some(place(&division.instance)),
+                members: division
+                    .members
+                    .iter()
+                    .filter_map(|member| ownership.owners.get(*member))
+                    .map(|member| member.shape(ownership, BTreeSet::new()))
+                    .collect(),
+            },
+        );
     }
     Ok(())
 }
@@ -497,14 +459,6 @@ pub(super) fn offset_in(address: u64, base: u64, entity: &str) -> Result<Offset,
         .and_then(|offset| u32::try_from(offset).ok())
         .map(Offset::new)
         .ok_or_else(|| Error::new(entity, "lies outside its instance's 32-bit offsets"))
-}
-
-fn list(words: impl IntoIterator<Item = Offset>) -> String {
-    words
-        .into_iter()
-        .map(|word| format!("0x{word:x}"))
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// The instance `name`'s type, as a type's module sees it.
@@ -525,18 +479,6 @@ fn base(name: &str) -> String {
     )
 }
 
-/// A byte-register list constant, or nothing for none.
-fn byte_list(name: &str, bytes: &BTreeSet<Offset>) -> String {
-    if bytes.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "const {name}: &'static [usize] = &[{}];\n",
-            list(bytes.iter().copied())
-        )
-    }
-}
-
 fn render_owner(
     output: &mut String,
     plan: &TypePlan<'_>,
@@ -546,178 +488,18 @@ fn render_owner(
     policy: &ChipPolicy,
 ) -> Result<(), Error> {
     let name = owner.name();
-    let entity = format!("{}.{}", owner.partition, name);
-    let place = place(&owner.part.instance);
-    let words = format!("{name}Words");
-    let copy = owner.part.read_only && owner.part.copy;
-    let registers = match owner.division {
-        Some(division) => ownership
-            .divisions
-            .get(division)
-            .map_or_else(String::new, Division::camel),
-        None => words.clone(),
-    };
-    let inner = match (owner.division, copy) {
-        (_, true) => format!("oer_portable_mmio::Reader<P, {registers}, {words}>"),
-        (None, false) => format!("oer_portable_mmio::Block<P, {words}>"),
-        (Some(_), false) => format!("oer_portable_mmio::Part<P, {registers}, {words}>"),
-    };
-    // Every word the part reaches is a 32-bit word its block lists.
-    for offset in owner
-        .listed()
-        .iter()
-        .chain(&owner.words.observed)
-        .chain(&owner.words.observed_shared)
-        .chain(owner.words.triggers.keys())
-    {
-        let Some((template, element)) = plan.element(*offset) else {
-            return Err(Error::new(
-                &entity,
-                format!("no register lies at 0x{offset:x}"),
-            ));
-        };
-        // A byte register is reached by its own byte accesses; a 16-bit
-        // register by none yet: nothing uses one.
-        if template.narrow()
-            && (bits(template.width) != 8 || owner.words.triggers.contains_key(offset))
+    // A snapshot's clear word is written only by its acknowledgement.
+    let mut acknowledged = BTreeSet::new();
+    for snapshot in &policy.file().interrupt_snapshots {
+        if policy.owner(&snapshot.name) == Some(owner.id)
+            && let Some(register) = model.register(&snapshot.clear)
+            && let Location::Mmio { address } = register.location
         {
-            return Err(Error::new(
-                &entity,
-                format!(
-                    "it reaches the {}-bit word {}; an owner reaches 32-bit words and whole byte registers",
-                    bits(template.width),
-                    element.name
-                ),
-            ));
+            acknowledged.insert(offset_in(address, owner.base, &register.identity)?);
         }
     }
-    let _ = writeln!(
-        output,
-        "/// The `{}` part of `{}`.",
-        name, owner.part.instance
-    );
-    if let Some(description) = &owner.part.description {
-        output.push_str("///\n");
-        push_doc(output, &clean(description), "");
-    }
-    if !owner.part.sources.is_empty() {
-        let _ = writeln!(
-            output,
-            "///\n/// SOURCE: {}.",
-            owner.part.sources.join(", ")
-        );
-    }
-    let must_use = if copy {
-        ""
-    } else {
-        "#[must_use = \"dropping a register owner permanently loses its register authority\"]\n"
-    };
-    // A shared part with a hart's proof is one type a hart: its stores take
-    // that hart's proof.
-    let (hart, hart_use) = if owner.part.hart_proof.is_some() {
-        ("const H: u8, ", "H, ")
-    } else {
-        ("", "")
-    };
-    let _ = writeln!(
-        output,
-        "{must_use}pub struct {name}<{hart}P: oer_portable_mmio::Placement = {place}>({inner});\n"
-    );
-    if copy {
-        let _ = writeln!(
-            output,
-            "impl<P: oer_portable_mmio::Placement> Clone for {name}<P> {{\nfn clone(&self) -> Self {{\n*self\n}}\n}}\n\n\
-             impl<P: oer_portable_mmio::Placement> Copy for {name}<P> {{}}\n"
-        );
-    }
-    // The word lists and the policy marker that derives their sharing.
-    let sharing = if owner.part.shared { "Shared" } else { "Owned" };
-    let listed = owner.listed();
-    match owner.division {
-        None => {
-            let _ = writeln!(
-                output,
-                "/// The words [`{name}`] holds, as byte offsets from its instance's base.\n\
-                 pub struct {words};\n\n\
-                 impl oer_portable_mmio::Registers for {words} {{\ntype Sharing = oer_portable_mmio::sharing::{sharing};\nconst WORDS: &'static [usize] = &[{}];\n{bytes}{shared_bytes}}}\n\n\
-                 impl oer_portable_mmio::Words for {words} {{\nconst OWNED: &'static [usize] = &[{}];\nconst OBSERVED: &'static [usize] = &[];\n{owned_bytes}{shared_bytes}}}\n",
-                list(listed.difference(&owner.words.bytes).copied()),
-                list(listed.difference(&owner.words.bytes).copied()),
-                bytes = byte_list("BYTES", &owner.words.owned_bytes()),
-                owned_bytes = byte_list("OWNED_BYTES", &owner.words.owned_bytes()),
-                shared_bytes = byte_list("OBSERVED_SHARED_BYTES", &owner.words.observed_shared),
-            );
-            if owner.part.shared {
-                let _ = writeln!(
-                    output,
-                    "// SOURCE: {}. The shared part's words are side-effect-free reads,\n\
-                     // write-trigger strobes and one-field words stored whole.\n\
-                     // The sharing marker grants SharedRegisters and derives Sync.\n",
-                    owner.part.sources.join(", ")
-                );
-            }
-            let _ = writeln!(
-                output,
-                "/// The part's device registers, as the PAC root claims them.\n\
-                 pub type {name}Claim = oer_portable_mmio::Block<{place}, {words}>;\n"
-            );
-            let (wrap, wrap_host) = if copy {
-                (
-                    "Self(block.into_reader())".to_owned(),
-                    "oer_portable_mmio::Block::host(words).map(|block| Self(block.into_reader()))",
-                )
-            } else {
-                (
-                    "Self(block)".to_owned(),
-                    "oer_portable_mmio::Block::host(words).map(Self)",
-                )
-            };
-            let _ = writeln!(
-                output,
-                "impl<{hart}P: oer_portable_mmio::Placement> {name}<{hart_use}P> {{\n\
-                 /// The owner of the part's words: the PAC root's claim of its device\n\
-                 /// registers, or a block over a test's memory.\n\
-                 #[inline]\npub fn new(block: oer_portable_mmio::Block<P, {words}>) -> Self {{\n{wrap}\n}}\n}}\n\n\
-                 impl<'a, {hart}> {name}<{hart_use}oer_portable_mmio::Host<'a>> {{\n\
-                 /// The part over host memory, for tests of its accessors.\n\
-                 pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {{\n{wrap_host}\n}}\n}}\n"
-            );
-        }
-        Some(_) => {
-            let triggers = owner
-                .words
-                .triggers
-                .keys()
-                .map(|offset| {
-                    let mask = plan
-                        .element(*offset)
-                        .map_or(0, |(template, _)| owner.trigger_mask(template, *offset));
-                    format!("(0x{offset:x}, 0x{mask:08x})")
-                })
-                .collect::<Vec<_>>();
-            let triggers = if triggers.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "const TRIGGERS: &'static [(usize, u32)] = &[{}];\n",
-                    triggers.join(", ")
-                )
-            };
-            let _ = writeln!(
-                output,
-                "/// The words [`{name}`] holds, observes and shares by field.\n\
-                 pub struct {words};\n\n\
-                 impl oer_portable_mmio::Words for {words} {{\n\
-                 const OWNED: &'static [usize] = &[{}];\n\
-                 const OBSERVED: &'static [usize] = &[{}];\n{triggers}{owned_bytes}{observed_bytes}{shared_bytes}}}\n",
-                list(owner.words.owned_words().into_iter()),
-                list(owner.words.observed_words().into_iter()),
-                owned_bytes = byte_list("OWNED_BYTES", &owner.words.owned_bytes()),
-                observed_bytes = byte_list("OBSERVED_BYTES", &owner.words.observed_bytes()),
-                shared_bytes = byte_list("OBSERVED_SHARED_BYTES", &owner.words.observed_shared),
-            );
-        }
-    }
+    let shape = owner.shape(ownership, acknowledged);
+    owner::render_owner(output, plan, &shape)?;
     // One source names the part's `InterruptSource`; several, only its
     // `InterruptSources`, so the part never stands where one is expected.
     match owner.sources.as_slice() {
@@ -740,199 +522,21 @@ fn render_owner(
             );
         }
     }
-    // The accessors.
     let mut body = String::new();
-    let mode = owner.mode();
-    // A snapshot's clear word is written only by its acknowledgement.
-    let mut acknowledged = BTreeSet::new();
-    for snapshot in &policy.file().interrupt_snapshots {
-        if policy.owner(&snapshot.name) == Some(owner.id)
-            && let Some(register) = model.register(&snapshot.clear)
-            && let Location::Mmio { address } = register.location
-        {
-            acknowledged.insert(offset_in(address, owner.base, &register.identity)?);
-        }
-    }
-    for template in plan
-        .templates
-        .iter()
-        .filter(|_| owner.part.hart_proof.is_none())
-    {
-        let offsets = template
-            .elements
-            .iter()
-            .map(|element| element.offset)
-            .collect::<BTreeSet<_>>();
-        for (reached, mode) in [
-            (&owner.words.owned, mode),
-            (&owner.words.observed, Mode::Read),
-            (&owner.words.observed_shared, Mode::Read),
-        ] {
-            let held = offsets
-                .iter()
-                .filter(|offset| reached.contains(offset))
-                .collect::<Vec<_>>();
-            if held.is_empty() {
-                continue;
-            }
-            let whole = held.len() == offsets.len()
-                && !held.iter().any(|offset| acknowledged.contains(*offset));
-            match (template.array, whole, template.templated()) {
-                (Some((offset, stride, count)), true, _) => render_methods(
-                    &mut body,
-                    template,
-                    &template.stem,
-                    Call::Indexed {
-                        offset,
-                        stride,
-                        count,
-                    },
-                    mode,
-                )?,
-                (_, true, false) => {
-                    if let Some(offset) = held.first() {
-                        render_methods(
-                            &mut body,
-                            template,
-                            &template.stem,
-                            Call::Fixed(**offset),
-                            mode,
-                        )?;
-                    }
-                }
-                _ => {
-                    for element in template
-                        .elements
-                        .iter()
-                        .filter(|element| reached.contains(&element.offset))
-                    {
-                        render_methods(
-                            &mut body,
-                            template,
-                            &element.stem,
-                            Call::Fixed(element.offset),
-                            if acknowledged.contains(&element.offset) {
-                                Mode::Read
-                            } else {
-                                mode
-                            },
-                        )?;
-                    }
-                }
-            }
-        }
-        for element in &template.elements {
-            if let Some(fields) = owner.words.triggers.get(&element.offset)
-                && !acknowledged.contains(&element.offset)
-            {
-                let stem = if template.templated() {
-                    &element.stem
-                } else {
-                    &template.stem
-                };
-                if mode == Mode::Owned {
-                    render_split_triggers(
-                        &mut body,
-                        template,
-                        stem,
-                        element.offset,
-                        fields,
-                        owner.division.is_some(),
-                    );
-                }
-            }
-        }
-    }
+    owner::render_accessors(&mut body, plan, &shape)?;
     irreducible::render(&mut body, output, plan, owner, model, policy)?;
     if owner.part.hart_proof.is_none() {
-        controls::render(&mut body, plan, owner, mode, model, &acknowledged)?;
+        controls::render(
+            &mut body,
+            plan,
+            owner,
+            owner.mode(),
+            model,
+            &shape.acknowledged,
+        )?;
     }
-    if !body.is_empty() {
-        let _ = writeln!(
-            output,
-            "impl<{hart}P: oer_portable_mmio::Placement> {name}<{hart_use}P> {{\n{body}}}\n"
-        );
-    }
+    owner::render_impl(output, &shape, &body);
     Ok(())
-}
-
-fn render_division(output: &mut String, division: &Division, owners: &[Owner<'_>]) {
-    let division_bytes = division.bytes(owners);
-    let bytes = format!(
-        "{}{}",
-        byte_list("BYTES", &division_bytes),
-        byte_list("OBSERVED_SHARED_BYTES", &division.observed_shared(owners))
-    );
-    let name = division.camel();
-    let snake = division.snake();
-    let place = place(&division.instance);
-    let members = division
-        .members
-        .iter()
-        .filter_map(|member| owners.get(*member))
-        .collect::<Vec<_>>();
-    let parts = members
-        .iter()
-        .map(|owner| format!("{}<P>", owner.name()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let words = members
-        .iter()
-        .map(|owner| format!("{}Words", owner.name()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let bindings = members
-        .iter()
-        .map(|owner| names::camel_snake(owner.name()))
-        .collect::<Vec<_>>();
-    let wrapped = members
-        .iter()
-        .zip(&bindings)
-        .map(|(owner, binding)| {
-            if owner.part.read_only && owner.part.copy {
-                format!("{}({binding}.into_reader())", owner.name())
-            } else {
-                format!("{}({binding})", owner.name())
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    let _ = writeln!(
-        output,
-        "/// The words of `{}` its parts {} hold, which one block divides:\n\
-         /// the parts observe or split each other's words.\n\
-         pub struct {name};\n\n\
-         impl oer_portable_mmio::Registers for {name} {{\ntype Sharing = oer_portable_mmio::sharing::Owned;\nconst WORDS: &'static [usize] = &[{}];\n{bytes}}}\n\n\
-         /// The divided words' device registers, as the PAC root claims them.\n\
-         pub type {name}Claim = oer_portable_mmio::Block<{place}, {name}>;\n\n\
-         /// Divide the block into its parts.\n\
-         #[inline]\npub fn {snake}_divide<P: oer_portable_mmio::Placement>(block: oer_portable_mmio::Block<P, {name}>) -> ({parts},) {{\n\
-         let ({},) = block.divide::<({words},)>();\n\
-         ({wrapped},)\n}}\n\n\
-         /// The parts over host memory: one owner per part.\n\
-         pub type {name}HostParts<'w> = ({},);\n\n\
-         /// The parts over host memory, for tests of their accessors.\n\
-         pub fn {snake}_host(words: &mut [u32]) -> Result<{name}HostParts<'_>, oer_portable_mmio::HostTooSmall> {{\n\
-         oer_portable_mmio::Block::host(words).map({snake}_divide)\n}}\n",
-        division.instance,
-        members
-            .iter()
-            .map(|owner| format!("[`{}`]", owner.name()))
-            .collect::<Vec<_>>()
-            .join(", "),
-        list(
-            division
-                .words(owners)
-                .into_iter()
-                .filter(|offset| !division_bytes.contains(offset))
-        ),
-        bindings.join(", "),
-        members
-            .iter()
-            .map(|owner| format!("{}<oer_portable_mmio::Host<'w>>", owner.name()))
-            .collect::<Vec<_>>()
-            .join(", "),
-    );
 }
 
 /// A nested tuple of at most eight elements per level.
@@ -952,6 +556,7 @@ fn nest(items: &[String]) -> String {
 pub(super) fn render_root(
     output: &mut String,
     ownership: &Ownership<'_>,
+    model: &ChipModel,
     policy: &ChipPolicy,
     plans: &BTreeMap<&str, TypePlan<'_>>,
 ) -> Result<(), Error> {
@@ -1000,7 +605,12 @@ pub(super) fn render_root(
                     "its member name is another part's",
                 ));
             }
-            let path = format!("super::{}::{}", module(&owner.type_name), owner.name());
+            let path = match &owner.unit {
+                Some((module, division)) => {
+                    format!("{module}::{division}<{}>", place(&owner.part.instance))
+                }
+                None => format!("super::{}::{}", module(&owner.type_name), owner.name()),
+            };
             if owner.part.hart_proof.is_some() {
                 let copies = (0..ownership.harts)
                     .map(|hart| format!("{path}<{hart}>"))
@@ -1052,7 +662,7 @@ pub(super) fn render_root(
     let mut local = Vec::new();
     let mut statements = String::new();
     for (position, owner) in ownership.owners.iter().enumerate() {
-        if owner.division.is_some() {
+        if owner.division.is_some() || owner.unit.is_some() {
             continue;
         }
         let path = format!("super::{}::{}", module(&owner.type_name), owner.name());
@@ -1106,6 +716,62 @@ pub(super) fn render_root(
             local.extend(blocks);
         } else {
             common.extend(blocks);
+        }
+    }
+    // Each instance of a unit: the claims its unit states, those with an
+    // owned division. A division of such a claim no part names is given to
+    // nobody.
+    let mut claimed = 0_usize;
+    for instance in model.instances() {
+        let Some(placed) = model.units().get(&instance.block_type) else {
+            continue;
+        };
+        let owned = |division: &str| {
+            ownership.owners.iter().position(|owner| {
+                owner.part.instance == instance.name
+                    && owner.unit.as_ref().is_some_and(|(_, of)| *of == division)
+            })
+        };
+        let module = placed.module();
+        for claim in placed.unit.claims() {
+            let owners = claim
+                .divisions
+                .iter()
+                .map(|division| owned(division))
+                .collect::<Vec<_>>();
+            if owners.iter().all(Option::is_none) {
+                continue;
+            }
+            let binding = format!("unit_{claimed}");
+            claimed += 1;
+            let words = format!("{module}::{}", claim.words);
+            claims.push(format!(
+                "oer_portable_mmio::Block<{}, {words}>",
+                place(&instance.name)
+            ));
+            let given = owners
+                .iter()
+                .map(|owner| {
+                    owner.map_or_else(|| "_".to_owned(), |position| format!("owner_{position}"))
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = match &claim.divide {
+                Some(divide) => writeln!(
+                    statements,
+                    "let ({given},) = {module}::{divide}({binding});"
+                ),
+                None => writeln!(
+                    statements,
+                    "let {given} = {module}::{}::new({binding});",
+                    claim.divisions.join("")
+                ),
+            };
+            bindings.push(binding);
+            common.push(format!(
+                "({}, <{words} as oer_portable_mmio::Registers>::WORDS, <{words} as oer_portable_mmio::Registers>::BYTES)",
+                base(&instance.name)
+            ));
         }
     }
     let per_hart = if local.is_empty() {

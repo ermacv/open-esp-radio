@@ -68,6 +68,17 @@ checks the device's type by itself, as the recipe reads it, and with
 `--print` writes its render (`device.rs`) into that existing directory.
 It reads no file of a chip.
 
+A unit, a block inside the SoC bound to no chip (`ip/<vendor>/<unit>`), is
+rendered the same way (`oer_tools_registers_shape::unit::render_into`), and
+checked and printed by
+
+```console
+cargo registers unit --path ip/espressif/timg [--print <dir>]
+```
+
+whose print is `registers.rs`. What a chip adds, its instances, their
+interrupt sources and who owns which division, is in the PAC.
+
 ## Register checks
 
 `cargo registers check inventory --chip <chip>` checks vendor uses of register

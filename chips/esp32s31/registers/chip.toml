@@ -66,7 +66,6 @@ types = [
     "types/spi1-mem-c.toml",
     "types/spi1-mem-s.toml",
     "types/systimer.toml",
-    "types/timg.toml",
     "types/trng.toml",
     "types/tsens.toml",
     "types/txrf.toml",
@@ -76,6 +75,9 @@ types = [
     "types/wifi-bb-brx.toml",
     "types/wifi-bb.toml",
     "types/wifi-mac.toml",
+]
+units = [
+    "ip/espressif/timg",
 ]
 layouts = [
     "layouts/wifi-rx-rate-control-flags.toml",
@@ -939,36 +941,42 @@ sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L28", "ESP_PA
 name = "TIMERGRP0_T0"
 source = 25
 instance = "TIMG0"
+output = "T0"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L44", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 
 [[interrupts]]
 name = "TIMERGRP0_T1"
 source = 26
 instance = "TIMG0"
+output = "T1"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L45", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 
 [[interrupts]]
 name = "TIMERGRP0_WDT"
 source = 27
 instance = "TIMG0"
+output = "WDT"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L46", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 
 [[interrupts]]
 name = "TIMERGRP1_T0"
 source = 28
 instance = "TIMG1"
+output = "T0"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L47", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 
 [[interrupts]]
 name = "TIMERGRP1_T1"
 source = 29
 instance = "TIMG1"
+output = "T1"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L48", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 
 [[interrupts]]
 name = "TIMERGRP1_WDT"
 source = 30
 instance = "TIMG1"
+output = "WDT"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L49", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 
 [[interrupts]]

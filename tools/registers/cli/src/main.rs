@@ -50,6 +50,17 @@ enum Command {
         #[arg(long, value_name = "DIR")]
         print: Option<PathBuf>,
     },
+    /// Check a unit by itself (`ip/<vendor>/<unit>`, as its block crate's
+    /// recipe reads it); with `--print <dir>`, write its render into that
+    /// existing directory for a review to read. This writes nothing in the
+    /// tree.
+    Unit {
+        /// The unit's directory below the checkout.
+        #[arg(long)]
+        path: PathBuf,
+        #[arg(long, value_name = "DIR")]
+        print: Option<PathBuf>,
+    },
     /// Generate Blobray ABI contracts from pinned ESP-IDF headers.
     Signatures {
         #[arg(long)]
@@ -139,6 +150,17 @@ fn run(parent: oer_tools_os_process::Parent) -> oer_tools_registers_generate::Re
                 print.as_deref(),
             )?;
             println!("device {name} at {} valid", path.display());
+            if let Some(print) = print {
+                println!("its render printed into {}", print.display());
+            }
+        }
+        Command::Unit { path, print } => {
+            let name = oer_tools_registers_generate::unit(
+                &oer_tools_os_durable::Host,
+                &ctx.root.join(&path),
+                print.as_deref(),
+            )?;
+            println!("unit {name} at {} valid", path.display());
             if let Some(print) = print {
                 println!("its render printed into {}", print.display());
             }

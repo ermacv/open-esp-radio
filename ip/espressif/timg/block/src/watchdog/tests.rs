@@ -1,22 +1,25 @@
-//! The main watchdogs' stop over the journal, answered by a model of the
+//! The main watchdog's stop over the journal, answered by a model of the
 //! write protection: a store to a configuration word lands only while the
 //! write-protect word holds the key.
 
 use core::cell::Cell;
 use std::vec::Vec;
 
-use oer_chips_esp32s31_pac::timg::{
-    Timg0Wdt, Timg1Wdt, wdtconfig0, wdtconfig1, wdtconfig2, wdtwprotect,
-};
-use oer_chips_esp32s31_testing_models::regions;
-use oer_portable_address_space::Offset;
+use oer_portable_address_space::{Address, Offset};
 use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::Block;
 use oer_tools_test_journal::{
     Answers, Direction, JournalLog, Read, Region, Unmarked, Write, offset,
 };
 
-use super::{MainWatchdog0, MainWatchdog1};
+use super::MainWatchdog;
+use crate::registers::{SIZE, Watchdog, wdtconfig0, wdtconfig1, wdtconfig2, wdtwprotect};
+
+/// Where the test's group lies: a base of no chip.
+const GROUP: Region = match Region::new("group", Address::new(0x1000), SIZE) {
+    Some(region) => region,
+    None => panic!("the group lies in the address space"),
+};
 
 const KEY: Offset = offset!(wdtwprotect::OFFSET);
 const CONFIG0: Offset = offset!(wdtconfig0::OFFSET);
@@ -146,41 +149,36 @@ const STOP: [Step; 4] = [
     Step::Key(0),
 ];
 
-/// Stop `$device` over its group's words filled with `fill` under the
-/// protection's model: the journal, and the enable and flash boot
-/// protection the configuration word holds after it.
-macro_rules! stop {
-    ($device:ident, $part:ident, $region:expr, $fill:expr) => {{
-        let region = $region;
-        let mut log = JournalLog::new(Protection::new(region, $fill));
-        let memory = log.block(region, $fill);
-        $device::new($part::new(Block::hooked(&log, memory).expect("the words"))).stop();
-        let after = steps(&log);
-        let part = $part::new(Block::hooked(&log, memory).expect("the words"));
-        let config = part.read_wdtconfig0();
-        (after, (config.wdt_en(), config.wdt_flashboot_mod_en()))
-    }};
+/// Stop the watchdog over the group's words filled with `fill` under the
+/// protection's model: the stores, and the configuration word after them.
+fn stop(fill: u32) -> (Vec<Step>, wdtconfig0::R) {
+    let mut log = JournalLog::new(Protection::new(GROUP, fill));
+    let memory = log.block(GROUP, fill);
+    MainWatchdog::new(Watchdog::new(
+        Block::hooked(&log, memory).expect("the words"),
+    ))
+    .stop();
+    let done = steps(&log);
+    let part = Watchdog::new(Block::hooked(&log, memory).expect("the words"));
+    (done, part.read_wdtconfig0())
 }
 
 #[test]
-fn a_stop_clears_the_enable_and_the_protection_inside_the_key_in_each_group() {
+fn a_stop_clears_the_enable_and_the_protection_inside_the_key() {
     for fill in [0, u32::MAX] {
-        let (steps, running) = stop!(MainWatchdog0, Timg0Wdt, regions::timg0::REGION, fill);
+        let (steps, config) = stop(fill);
         assert_eq!(steps, STOP);
-        assert_eq!(running, (false, false));
-        let (steps, running) = stop!(MainWatchdog1, Timg1Wdt, regions::timg1::REGION, fill);
-        assert_eq!(steps, STOP);
-        assert_eq!(running, (false, false));
+        assert!(!config.wdt_en());
+        assert!(!config.wdt_flashboot_mod_en());
     }
 }
 
 #[test]
 fn a_store_without_the_key_is_lost() {
     // The model's own check: a locked group keeps its configuration.
-    let region = regions::timg0::REGION;
-    let mut log = JournalLog::new(Protection::new(region, u32::MAX));
-    let memory = log.block(region, u32::MAX);
-    let mut part = Timg0Wdt::new(Block::hooked(&log, memory).expect("the words"));
+    let mut log = JournalLog::new(Protection::new(GROUP, u32::MAX));
+    let memory = log.block(GROUP, u32::MAX);
+    let mut part = Watchdog::new(Block::hooked(&log, memory).expect("the words"));
     part.modify_wdtconfig0(|w| {
         w.clear_wdt_en();
     });
@@ -189,15 +187,7 @@ fn a_store_without_the_key_is_lost() {
 
 #[test]
 fn a_stop_keeps_the_stage_actions_and_reset_lengths() {
-    let region = regions::timg1::REGION;
-    let mut log = JournalLog::new(Protection::new(region, u32::MAX));
-    let memory = log.block(region, u32::MAX);
-    MainWatchdog1::new(Timg1Wdt::new(
-        Block::hooked(&log, memory).expect("the words"),
-    ))
-    .stop();
-    let part = Timg1Wdt::new(Block::hooked(&log, memory).expect("the words"));
-    let config = part.read_wdtconfig0();
+    let (_, config) = stop(u32::MAX);
     assert_eq!(config.wdt_stg0().get(), 3);
     assert_eq!(config.wdt_sys_reset_length().get(), 7);
 }

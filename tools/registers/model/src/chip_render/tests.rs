@@ -3,6 +3,8 @@
 //! memory, and the programs no owner may build, are the tests of
 //! `oer-tools-registers-model-rendered`.
 
+use std::path::Path;
+
 use oer_tools_os_durable::Memory;
 
 use oer_tools_registers_shape::{mmio::render::name_prefix, names};
@@ -14,6 +16,8 @@ use crate::{
     chip_policy::ChipPolicy,
     synthetic::{self, at},
 };
+
+mod units;
 
 /// The synthetic chip, each edit `(path, from, to)` applied.
 fn edited(edits: &[(&str, &str, &str)]) -> Memory {
@@ -126,6 +130,7 @@ fn a_policy_record_that_renders_nothing_is_refused() {
         .expect("the fixture evidence loads");
     let model = ChipModel::load(
         &plain_zero,
+        Path::new(synthetic::DIR),
         &at("chip.toml"),
         &evidence,
         &synthetic::facts_at(&plain_zero, &at("platform.toml")).expect("the fixture facts"),
@@ -187,6 +192,7 @@ fn observed_words_reject_other_policy_writes_even_in_mixed_words() {
                 .expect("evidence");
             let model = ChipModel::load(
                 &directory,
+                Path::new(synthetic::DIR),
                 &at("chip.toml"),
                 &evidence,
                 &synthetic::facts_at(&directory, &at("platform.toml")).expect("facts"),
@@ -492,7 +498,14 @@ fn instance_families_follow_one_and_three_harts() {
         ]);
         let evidence = RegisterEvidenceSet::load_all(&directory, &[at("evidence.toml")]).unwrap();
         let facts = synthetic::facts_at(&directory, &at("platform.toml")).unwrap();
-        let model = ChipModel::load(&directory, &at("chip.toml"), &evidence, &facts).unwrap();
+        let model = ChipModel::load(
+            &directory,
+            Path::new(synthetic::DIR),
+            &at("chip.toml"),
+            &evidence,
+            &facts,
+        )
+        .unwrap();
         assert_eq!(
             model
                 .instances()
@@ -657,7 +670,13 @@ fn model_rejection(edits: &[(&str, &str, &str)]) -> String {
     let evidence = RegisterEvidenceSet::load_all(&directory, &[at("evidence.toml")])
         .expect("the fixture evidence loads");
     let facts = synthetic::facts_at(&directory, &at("platform.toml")).expect("the fixture facts");
-    match ChipModel::load(&directory, &at("chip.toml"), &evidence, &facts) {
+    match ChipModel::load(
+        &directory,
+        Path::new(synthetic::DIR),
+        &at("chip.toml"),
+        &evidence,
+        &facts,
+    ) {
         Ok(_) => panic!("the edited fixture loads"),
         Err(error) => error.to_string(),
     }

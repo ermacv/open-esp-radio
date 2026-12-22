@@ -7,9 +7,9 @@ use std::vec::Vec;
 use oer_chips_esp32s31_pac::{
     hp_sys_clkrst::{HpSysClkrstTimg0, HpSysClkrstTimg1},
     rtc_wdt::{LpWdt, LpWdtSwd, config0, config1, feed, swd_config, swd_wprotect, wprotect},
-    timg::{Timg0Wdt, Timg1Wdt, wdtconfig0, wdtwprotect},
 };
 use oer_chips_esp32s31_testing_models::regions;
+use oer_ip_espressif_timg_block::registers::{Watchdog, wdtconfig0, wdtwprotect};
 use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::Block;
 use oer_tools_test_journal::{AsWritten, Direction, JournalBlock, JournalLog, offset};
@@ -159,7 +159,7 @@ fn the_bootstrap_takes_over_arms_its_own_backstop_and_disarms_it_last() {
     let (log, memories) = journal(0);
     {
         let watchdogs = take_over(
-            MainWatchdog0::new(Timg0Wdt::new(
+            MainWatchdog::new(Watchdog::new(
                 Block::hooked(&log, memories.timg0).expect("the words"),
             )),
             RtcWatchdog::new(LpWdt::new(
@@ -205,10 +205,10 @@ fn the_runtime_runs_the_groups_then_stops_both_main_watchdogs_then_arms_the_rtc_
         let group1 = TimerGroup1Clock::new(HpSysClkrstTimg1::new(
             Block::hooked(&log, memories.clkrst).expect("the words"),
         ));
-        let mut main0 = MainWatchdog0::new(Timg0Wdt::new(
+        let mut main0 = MainWatchdog::new(Watchdog::new(
             Block::hooked(&log, memories.timg0).expect("the words"),
         ));
-        let mut main1 = MainWatchdog1::new(Timg1Wdt::new(
+        let mut main1 = MainWatchdog::new(Watchdog::new(
             Block::hooked(&log, memories.timg1).expect("the words"),
         ));
         let rtc = RtcWatchdog::new(LpWdt::new(

@@ -72,7 +72,7 @@ caches' sync engine and drops its window's lines after it mapped them.
 LP-fast's source is selected by the chip's driver (`drivers/lp-clocks` on
 `ip/lp-aon-clkrst`), called by the binding's `BootProfile::select_lp_fast`.
 The S31 slow clock is measured by the same driver (`drivers/lp-clocks`
-on timer group zero's frequency counter, `ip/timg`, and its target word,
+on timer group zero's frequency counter, `ip/espressif/timg`, and its target word,
 `CalibrationClock` of `ip/hp-sys-clkrst`), called by the binding's
 `BootProfile::slow_clock`; the runner prints the rate and arms the RTC
 watchdog's hold from it. The driver's failure is the boot's

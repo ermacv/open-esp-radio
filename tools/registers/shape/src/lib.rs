@@ -18,6 +18,7 @@ pub mod mmio;
 pub mod names;
 pub mod review;
 pub mod source;
+pub mod unit;
 
 /// Why an entity of the shape was refused, or did not render.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]

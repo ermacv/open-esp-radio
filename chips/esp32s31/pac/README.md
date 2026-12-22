@@ -55,10 +55,13 @@ phase-specific owners. The PAC holds no boot or radio sequencing.
 
 The USB endpoint owns its raw interrupt observation alongside its enables and
 masked status. The system timer owner holds RAW/ST observation alongside the
-comparator configuration. Timer group zero's movable program part owns T0
-counter/configuration, alarm, load and the entire ENA word. Its separate
-permanent interrupt part owns the entire RAW/ST words and only T0's WT CLR
-field; T1/WDT CLR fields are unclaimed. There are no other
+comparator configuration. The timer groups are a unit
+(`ip/espressif/timg`): its crate has their registers and divisions, and the
+PAC their two instances, the sources of their interrupts and the claim of the
+divisions that have an owner. Timer group zero's movable program part is
+`Timer0`: T0's counter/configuration, alarm, load and the entire ENA word.
+Its separate permanent interrupt part, `Timer0Interrupt`, owns the entire
+RAW/ST words and only T0's WT CLR field. There are no other
 TIMG0 interrupt consumers: the watchdog uses reset actions. Plain and status
 words have one owner; the schema does not split their fields.
 

@@ -19,15 +19,6 @@
 //! let field: oer_portable_mmio::Bits<4>;
 //! ```
 //!
-//! T0's movable program part cannot acknowledge the permanent IRQ owner's cause:
-//!
-//! ```compile_fail,E0599
-//! # use oer_chips_esp32s31_pac::timg::Timg0Timer0;
-//! fn clear(mut timer: Timg0Timer0) {
-//!     timer.trigger_int_clr_timers_t0_int_clr();
-//! }
-//! ```
-//!
 //! The timer partition cannot reset the group and re-enable its watchdog:
 //!
 //! ```compile_fail,E0609
@@ -36,31 +27,6 @@
 //!     timer.hp_sys_clkrst_timg0.modify_timergrp0_ctrl0(|w| {
 //!         w.set_reg_timergrp0_rst_en(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted);
 //!     });
-//! }
-//! ```
-//!
-//! The permanent IRQ part cannot change the movable program owner's enable:
-//!
-//! ```compile_fail,E0599
-//! # use oer_chips_esp32s31_pac::timg::Timg0InterruptBank;
-//! fn enable(mut irq: Timg0InterruptBank) {
-//!     irq.modify_int_ena_timers(|w| { w.set_t0_int_ena(); });
-//! }
-//! ```
-//!
-//! The split CLR word exposes only T0's strobe:
-//!
-//! ```compile_fail,E0599
-//! # use oer_chips_esp32s31_pac::timg::Timg0InterruptBank;
-//! fn clear_watchdog(mut bank: Timg0InterruptBank) {
-//!     bank.trigger_int_clr_timers_wdt_int_clr();
-//! }
-//! ```
-//!
-//! ```compile_fail,E0599
-//! # use oer_chips_esp32s31_pac::timg::Timg0InterruptBank;
-//! fn clear_timer1(mut bank: Timg0InterruptBank) {
-//!     bank.trigger_int_clr_timers_t1_int_clr();
 //! }
 //! ```
 //!

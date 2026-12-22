@@ -58,6 +58,11 @@ pub struct Part {
     pub name: String,
     /// An MMIO instance of the root.
     pub instance: String,
+    /// The division of its instance's unit the part is, whose words and
+    /// interrupt output the unit's facts give; the part states nothing else
+    /// of it. Only and every part on a unit's instance names one.
+    #[serde(default)]
+    pub division: Option<String>,
     /// Element names below the instance (`STATUS`, `REGCLK_1`,
     /// `T1.CONFIG`) or template keys holding `%s` (`CH%s_EVENT`,
     /// `T%s.CONFIG`), which select every element of the template.

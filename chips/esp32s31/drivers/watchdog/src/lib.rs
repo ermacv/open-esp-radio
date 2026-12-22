@@ -57,8 +57,8 @@ use oer_chips_esp32s31_ip_lp_wdt_block::WdtStg0;
 pub use oer_chips_esp32s31_ip_lp_wdt_block::{
     ArmedRtcWatchdog, RtcWatchdog, SlowTicks, Stage0Hold, SuperWatchdog,
 };
-pub use oer_chips_esp32s31_ip_timg_block::{MainWatchdog0, MainWatchdog1};
 use oer_chips_family_boot::slow_clock::Hertz;
+pub use oer_ip_espressif_timg_block::MainWatchdog;
 use oer_portable_mmio::Placement;
 use oer_portable_time::Duration;
 
@@ -137,10 +137,10 @@ pub struct BootWatchdogs<M, R, S> {
 /// by the hardware, then timer group zero's main watchdog stopped; the RTC
 /// watchdog left as found.
 pub fn take_over<P: Placement, Q: Placement, R: Placement>(
-    mut main0: MainWatchdog0<P>,
+    mut main0: MainWatchdog<P>,
     rtc: RtcWatchdog<Q>,
     mut super_watchdog: SuperWatchdog<R>,
-) -> BootWatchdogs<MainWatchdog0<P>, RtcWatchdog<Q>, SuperWatchdog<R>> {
+) -> BootWatchdogs<MainWatchdog<P>, RtcWatchdog<Q>, SuperWatchdog<R>> {
     super_watchdog.feed_automatically();
     main0.stop();
     BootWatchdogs {
@@ -151,7 +151,7 @@ pub fn take_over<P: Placement, Q: Placement, R: Placement>(
 }
 
 impl<P: Placement, Q: Placement, R: Placement>
-    BootWatchdogs<MainWatchdog0<P>, RtcWatchdog<Q>, SuperWatchdog<R>>
+    BootWatchdogs<MainWatchdog<P>, RtcWatchdog<Q>, SuperWatchdog<R>>
 {
     /// Arm the RTC watchdog as the bootstrap's own backstop, `hold` from
     /// now: stage 0 resets the RTC domain, flash boot protection off. It
@@ -160,7 +160,7 @@ impl<P: Placement, Q: Placement, R: Placement>
     pub fn arm(
         self,
         hold: Stage0Hold,
-    ) -> BootWatchdogs<MainWatchdog0<P>, ArmedRtcWatchdog<Q>, SuperWatchdog<R>> {
+    ) -> BootWatchdogs<MainWatchdog<P>, ArmedRtcWatchdog<Q>, SuperWatchdog<R>> {
         let Self {
             main0,
             rtc,
@@ -175,7 +175,7 @@ impl<P: Placement, Q: Placement, R: Placement>
 }
 
 impl<P: Placement, Q: Placement, R: Placement>
-    BootWatchdogs<MainWatchdog0<P>, ArmedRtcWatchdog<Q>, SuperWatchdog<R>>
+    BootWatchdogs<MainWatchdog<P>, ArmedRtcWatchdog<Q>, SuperWatchdog<R>>
 {
     /// Disarm the RTC watchdog, the boot's last write before the jump to
     /// stage two, which takes the watchdogs over from the reset's claim.
@@ -197,8 +197,8 @@ impl<P: Placement, Q: Placement, R: Placement>
 pub fn arm_runtime<A: Placement, B: Placement, C: Placement, D: Placement, E: Placement>(
     group0: &mut TimerGroup0Clock<A>,
     group1: TimerGroup1Clock<B>,
-    main0: &mut MainWatchdog0<C>,
-    main1: &mut MainWatchdog1<D>,
+    main0: &mut MainWatchdog<C>,
+    main1: &mut MainWatchdog<D>,
     rtc: RtcWatchdog<E>,
 ) -> (TimerGroup1Running<B>, ArmedRtcWatchdog<E>) {
     group0.start_timer0_clock();

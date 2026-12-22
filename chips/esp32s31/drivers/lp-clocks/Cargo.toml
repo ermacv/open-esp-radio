@@ -10,8 +10,8 @@ description = "ESP32-S31 low-power clocks at boot: LP-fast's source with its swi
 [dependencies]
 oer-chips-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
 oer-chips-esp32s31-ip-lp-aon-clkrst-block = { path = "../../ip/lp-aon-clkrst/block" }
-oer-chips-esp32s31-ip-timg-block = { path = "../../ip/timg/block" }
 oer-chips-family-boot = { path = "../../../family/boot" }
+oer-ip-espressif-timg-block = { path = "../../../../ip/espressif/timg/block" }
 oer-portable-bounded = { path = "../../../../portable/bounded" }
 oer-portable-clock = { path = "../../../../portable/clock" }
 oer-portable-mmio = { path = "../../../../portable/mmio" }

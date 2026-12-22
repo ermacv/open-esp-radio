@@ -69,6 +69,8 @@ pub enum ErrorKind {
     Triggers(String),
     #[error("observes: {0}")]
     Observes(String),
+    #[error("division: {0}")]
+    Division(String),
     #[error("flags: {0}")]
     Flags(String),
     #[error("shared part: {0}")]

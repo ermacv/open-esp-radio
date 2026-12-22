@@ -220,7 +220,7 @@ where
 pub fn load(fs: &Memory) -> Result<(ChipModel, ChipPolicy), Error> {
     let evidence = RegisterEvidenceSet::load_all(fs, &[at("evidence.toml")])?;
     let facts = facts_at(fs, &at("platform.toml"))?;
-    let model = ChipModel::load(fs, &at("chip.toml"), &evidence, &facts)?;
+    let model = ChipModel::load(fs, Path::new(DIR), &at("chip.toml"), &evidence, &facts)?;
     let policy = ChipPolicy::load(fs, &at("policy.toml"), &model, &evidence)?;
     Ok((model, policy))
 }

@@ -41,10 +41,7 @@ use oer_tools_registers_shape::{
     Error,
     mmio::{
         Space, VendorNarrowing,
-        render::{
-            Region, TypePlan, clean, render_chip_definitions, render_dictionaries,
-            render_register_module,
-        },
+        render::{Region, TypePlan, clean, render_chip_definitions, render_type},
     },
     names::{self, push_doc},
 };
@@ -124,7 +121,8 @@ fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, Strin
     let ranges = crate::layouts::carried(model.layouts());
     let mut plans = BTreeMap::new();
     for (name, block) in model.types() {
-        if block.space() != Space::Mmio {
+        // A unit's type is its own crate's.
+        if block.space() != Space::Mmio || model.units().contains_key(name) {
             continue;
         }
         let plan = TypePlan::new(
@@ -197,26 +195,11 @@ fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, Strin
         output.push_str("///\n");
         push_doc(&mut output, &clean(&plan.block.file.header.description), "");
         let _ = writeln!(output, "pub mod {} {{", plan.module);
-        for value in &plan.block.file.geometry {
-            if let Some(description) = &value.description {
-                push_doc(&mut output, description, "");
-            }
-            let _ = writeln!(
-                output,
-                "/// Hardware geometry. SOURCE: {}.\npub const {}: u32 = {};",
-                value.sources.join(", "),
-                value.name,
-                value.value
-            );
-        }
-        render_dictionaries(&mut output, plan.block)?;
-        for template in &plan.templates {
-            render_register_module(&mut output, template);
-        }
+        render_type(&mut output, plan)?;
         owners::render_type_owners(&mut output, plan, &ownership, model, policy)?;
         output.push_str("}\n\n");
     }
-    owners::render_root(&mut output, &ownership, policy, &plans)?;
+    owners::render_root(&mut output, &ownership, model, policy, &plans)?;
     output.push_str(&analog::render(model)?);
     let regions = model
         .ram_regions()
@@ -302,17 +285,21 @@ fn render_interrupts(output: &mut String, model: &ChipModel) {
 fn render_instances(output: &mut String, model: &ChipModel, plans: &BTreeMap<&str, TypePlan<'_>>) {
     output.push_str("/// The MMIO instances of the root: their types, bases and interrupt sources.\npub mod instances {\n");
     for instance in model.instances() {
-        let Some(plan) = plans.get(instance.block_type.as_str()) else {
-            continue;
+        let of = match (
+            plans.get(instance.block_type.as_str()),
+            model.units().get(&instance.block_type),
+        ) {
+            (Some(plan), _) => format!("super::{}", plan.module),
+            (None, Some(placed)) => placed.module(),
+            (None, None) => continue,
         };
         let _ = writeln!(
             output,
-            "/// The `{}` instance of [`{}`](super::{}).\n///\n/// SOURCE: {}.\n\
+            "/// The `{}` instance of [`{}`]({of}).\n///\n/// SOURCE: {}.\n\
              pub mod {} {{\n/// The instance's base address.\npub const BASE: usize = 0x{:x};\n\
              /// The bytes of the instance's window.\npub const SIZE: usize = 0x{:x};\n",
             instance.name,
-            plan.name,
-            plan.module,
+            instance.block_type,
             instance.sources.join(", "),
             names::ident(&names::snake(&instance.name)),
             instance.base,
@@ -346,6 +333,30 @@ fn render_instances(output: &mut String, model: &ChipModel, plans: &BTreeMap<&st
             names::camel(&instance.name),
             names::ident(&names::snake(&instance.name)),
         );
+        if let Some(placed) = model.units().get(&instance.block_type)
+            && !placed.unit.outputs().is_empty()
+        {
+            let _ = writeln!(
+                output,
+                "impl {}::Outputs for {} {{",
+                placed.module(),
+                names::camel(&instance.name)
+            );
+            for interrupt in model
+                .interrupts()
+                .iter()
+                .filter(|interrupt| interrupt.instance == instance.name)
+            {
+                if let Some(bound) = &interrupt.output {
+                    let _ = writeln!(
+                        output,
+                        "const {bound}: oer_portable_mmio::SourceNumber = super::Interrupt::{}.source();",
+                        interrupt.name
+                    );
+                }
+            }
+            output.push_str("}\n\n");
+        }
     }
     output.push_str("}\n\n");
 }

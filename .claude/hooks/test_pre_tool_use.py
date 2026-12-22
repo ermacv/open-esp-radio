@@ -45,7 +45,7 @@ class Edits(unittest.TestCase):
         for path in [
             "/w/chips/esp32s31/pac/src/lib.rs",
             "/w/chips/esp32s31/registers/chip.toml",
-            "/w/chips/esp32s31/registers/types/timg.toml",
+            "/w/chips/esp32s31/registers/types/uart.toml",
             "/w/chips/esp32s31/registers/layouts/wifi-rx-dma-descriptor.toml",
             "/w/chips/esp32s31/registers/policy.toml",
             "/w/chips/esp32s31/vendor/artifacts.toml",

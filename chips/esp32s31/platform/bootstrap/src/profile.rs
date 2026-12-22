@@ -288,7 +288,10 @@ pub fn measure_slow_clock<C: oer_portable_clock::Clock + ?Sized>(
 }
 
 /// The two devices RC_SLOW is measured with: the counter and its target word.
-pub type SlowClockDevices = (slow::FrequencyCounter, slow::CalibrationClock);
+pub type SlowClockDevices = (
+    oer_chips_esp32s31_hal::system::root::FrequencyCounter0,
+    slow::CalibrationClock,
+);
 
 const _: () = {
     if !oer_chips_esp32s31_hal::system::boot::BOOT_BUDGET.admits(LP_FAST.settle)

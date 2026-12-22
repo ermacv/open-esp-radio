@@ -1,8 +1,9 @@
 //! Owned adapters of the family adoption driver. Startup order is not HAL policy.
 use super::{
     CacheCounters, ConsoleRegisters, CoreControlRegisters, EfuseRegisters, EntropyRegisters,
-    InterruptBlocks, RadioHardware, ResetCauseRegisters, SoftwareInterrupts, SystemTimer,
-    Timg0AlarmParts, Timg1AlarmParts, Uart0ClockRegisters, WifiInterruptBanks,
+    InterruptBlocks, MainWatchdog0, MainWatchdog1, RadioHardware, ResetCauseRegisters,
+    SoftwareInterrupts, SystemTimer, Timg0AlarmParts, Timg1AlarmParts, Uart0ClockRegisters,
+    WifiInterruptBanks,
 };
 use crate::system::cores;
 use oer_chips_esp32s31_ip_cache_block::L1Cache;
@@ -10,7 +11,6 @@ use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{
     TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running,
 };
 use oer_chips_esp32s31_ip_lp_wdt_block::{ArmedRtcWatchdog, RtcWatchdog, SuperWatchdog};
-use oer_chips_esp32s31_ip_timg_block::{MainWatchdog0, MainWatchdog1};
 use oer_chips_esp32s31_pac::ownership::DebugPeripherals;
 use oer_chips_family_boot::adoption::{self, InitError, Port};
 

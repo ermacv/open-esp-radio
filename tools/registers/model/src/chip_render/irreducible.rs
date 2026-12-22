@@ -95,7 +95,7 @@ impl Reached<'_, '_> {
         if owner.words.owned.contains(&self.offset) {
             return Ok(format!("self.0.write::<0x{:x}>({value})", self.offset));
         }
-        let mask = owner.trigger_mask(self.template, self.offset);
+        let mask = owner.words.trigger_mask(self.template, self.offset);
         if mask != 0 && bits & !mask == 0 {
             return Ok(if owner.division.is_some() {
                 format!("self.0.write_trigger::<0x{:x}>({value})", self.offset)
