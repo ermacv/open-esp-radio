@@ -16,9 +16,9 @@ use oer_portable_bounded::Index;
 use oer_portable_events::{EventSink, report};
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateEnd, AggregateOutcome, AggregatePpdu, DataPlanePort, Delivery, FrameSet,
-    Ieee80211Capabilities, PhyRate, PortBase, Sent, SentOf, Settlement, SingleEnd, SingleOutcome,
-    SinglePpdu, SupportedEdca, TxEstimate, TxOutcome, TxPort, Withdrawn,
+    AggregateEnd, AggregateOutcome, AggregatePpdu, ControlCommands, DataPlanePort, Delivery,
+    FrameSet, Ieee80211Capabilities, PhyRate, PortBase, Sent, SentOf, Settlement, SingleEnd,
+    SingleOutcome, SinglePpdu, SupportedEdca, TxEstimate, TxOutcome, TxPort, Withdrawn,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::acknowledges;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
@@ -69,17 +69,17 @@ where
 {
 }
 
-/// The port an engine of `PEERS` peers runs on: the data plane's port and
-/// its transmit side ([`EngineTx`]).
+/// The port an engine of `PEERS` peers runs on: the data plane's port, the
+/// group keys' writes and its transmit side ([`EngineTx`]).
 pub trait EnginePort<'id, const PEERS: usize, const BYTES: usize, const FRAMES: usize>:
-    DataPlanePort<'id> + EngineTx<'id, PEERS, BYTES, FRAMES>
+    DataPlanePort<'id> + ControlCommands<'id> + EngineTx<'id, PEERS, BYTES, FRAMES>
 {
 }
 
 impl<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>
     EnginePort<'id, PEERS, BYTES, FRAMES> for P
 where
-    P: DataPlanePort<'id> + EngineTx<'id, PEERS, BYTES, FRAMES>,
+    P: DataPlanePort<'id> + ControlCommands<'id> + EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
 }
 

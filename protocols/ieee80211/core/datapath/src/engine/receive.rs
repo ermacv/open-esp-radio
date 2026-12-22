@@ -56,7 +56,7 @@ use oer_protocols_ieee80211_contracts_port::{
 };
 use oer_protocols_ieee80211_core_installation::Rest;
 use oer_protocols_ieee80211_wire::ccmp::{
-    CCMP_HEADER_LEN, CcmpHeader, CcmpKeyId, CcmpPacketNumber,
+    CCMP_HEADER_LEN, CcmpHeader, CcmpKeyId, CcmpPacketNumber, GroupKeyId,
 };
 use oer_protocols_ieee80211_wire::data::{DataInterfaceRole, decapsulate_data_frames};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
@@ -240,10 +240,39 @@ pub(super) struct RxPeer<const PEERS: usize> {
 
 /// What a link remembers of its peer's frames, for the checks of the next.
 pub(super) struct Checks<'a> {
-    /// The installed pairwise key's receive frontiers; none without a key.
+    /// The receive frontiers of the key a protected frame names; none when
+    /// no such key is installed.
     pub(super) key: Option<&'a mut CcmpRxReplayState>,
     /// The last frame accepted in each sequence space.
     pub(super) accepted: &'a mut RxDuplicateFilter,
+}
+
+/// The key a protected frame's address and CCMP header name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum KeyName {
+    /// The peer's pairwise key.
+    Pairwise,
+    /// The group key of this ID.
+    Group(GroupKeyId),
+}
+
+/// What a round did, for the section that opened it.
+pub struct Rounded {
+    /// What comes after it.
+    pub(super) rest: Rest,
+    /// The units it staged from the ring.
+    pub(super) staged: usize,
+    /// Whether the ring held more.
+    pub(super) ring: Ring,
+}
+
+/// What a round left in the port's ring.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Ring {
+    /// Nothing.
+    Empty,
+    /// Units, or it was not read to its end.
+    Holds,
 }
 
 /// The linked peers a round's frames are from, as the form's links know
@@ -253,8 +282,9 @@ pub(super) trait Senders<const PEERS: usize> {
     /// of no link of ours.
     fn of(&self, header: &RxHeader) -> Option<RxPeer<PEERS>>;
 
-    /// What `peer`'s link remembers; `None` for a peer that is not linked.
-    fn checks(&mut self, peer: Peer<PEERS>) -> Option<Checks<'_>>;
+    /// What `peer`'s link remembers, for a frame `under` a key; `None` for a
+    /// peer that is not linked.
+    fn checks(&mut self, peer: Peer<PEERS>, under: Option<KeyName>) -> Option<Checks<'_>>;
 }
 
 /// Whether the data flows or stops, as a round reads it.
@@ -389,7 +419,7 @@ impl<'id> Receive<'id> {
         told: &mut C,
         now: Instant,
         links: Links<'_, 'id, S, K, BANKS, WINDOW>,
-    ) -> Rest
+    ) -> Rounded
     where
         P: DataPlanePort<'id, Caps = K>,
         N: Network<M, P::Lent>,
@@ -462,8 +492,10 @@ impl<'id> Receive<'id> {
             None,
         );
         // The ring is read in every round, whatever waits.
+        let mut staged: usize = 0;
         {
             while let Some(unit) = round.staged() {
+                staged = staged.saturating_add(1);
                 if flow == Flow::Stopping {
                     // A stopping data takes nothing: it goes back unread.
                     continue;
@@ -548,11 +580,12 @@ impl<'id> Receive<'id> {
             (None, second) => second,
         };
         // What waits wakes at the network's return or at the head's bound.
-        match rest {
-            PortRest::Round => Rest::Round,
-            PortRest::At(at) => Rest::Wake(earliest(soonest(Some(at), bound))),
-            PortRest::Signal => Rest::Wake(earliest(bound)),
-        }
+        let (rest, ring) = match rest {
+            PortRest::Round => (Rest::Round, Ring::Holds),
+            PortRest::At(at) => (Rest::Wake(earliest(soonest(Some(at), bound))), Ring::Holds),
+            PortRest::Signal => (Rest::Wake(earliest(bound)), Ring::Empty),
+        };
+        Rounded { rest, staged, ring }
     }
 
     /// A taken data unit or control frame through the reorder: delivered
@@ -963,6 +996,7 @@ const fn individual(header: &RxHeader) -> bool {
 
 /// What a protected frame counts in: its lane and its packet number.
 struct Numbered {
+    under: KeyName,
     lane: CcmpReplayLane,
     number: CcmpPacketNumber,
 }
@@ -981,11 +1015,13 @@ fn numbered<M>(view: &Received<'_, M>, header: &RxHeader) -> Result<Option<Numbe
         .and_then(|body| body.first_chunk::<CCMP_HEADER_LEN>())
         .and_then(|bytes| CcmpHeader::parse(*bytes).ok())
         .ok_or(RxRefusal::Undecapsulable)?;
-    // A group key is not the engine's yet.
-    if !individual(header) || ccmp.key_id() != CcmpKeyId::PAIRWISE {
-        return Err(RxRefusal::NoKey);
-    }
+    let under = if individual(header) {
+        (ccmp.key_id() == CcmpKeyId::PAIRWISE).then_some(KeyName::Pairwise)
+    } else {
+        GroupKeyId::new(ccmp.key_id().value()).map(KeyName::Group)
+    };
     Ok(Some(Numbered {
+        under: under.ok_or(RxRefusal::NoKey)?,
         lane: header
             .qos
             .map_or(CcmpReplayLane::NonQos, |qos| CcmpReplayLane::Tid(qos.tid())),
@@ -1006,7 +1042,9 @@ fn look<M, const PEERS: usize>(
 ) -> Result<(), RxRefusal> {
     let numbered = numbered(view, header)?;
     // The sender was found linked: `None` does not happen.
-    let Checks { key, accepted } = senders.checks(peer).ok_or(RxRefusal::LinkHeld)?;
+    let Checks { key, accepted } = senders
+        .checks(peer, numbered.as_ref().map(|numbered| numbered.under))
+        .ok_or(RxRefusal::LinkHeld)?;
     let key = match numbered {
         Some(numbered) => Some((numbered, key.ok_or(RxRefusal::NoKey)?)),
         None => None,
@@ -1026,7 +1064,7 @@ fn look<M, const PEERS: usize>(
     {
         return Err(RxRefusal::Duplicate);
     }
-    if let Some((Numbered { lane, number }, key)) = key {
+    if let Some((Numbered { lane, number, .. }, key)) = key {
         // The candidate is let go: nothing is committed.
         key.prepare(lane, number)
             .map(drop)
@@ -1048,8 +1086,10 @@ fn accept<M, const PEERS: usize>(
     };
     let numbered = numbered(view, header)?;
     // The sender was found linked: `None` does not happen.
-    let Checks { key, accepted } = senders.checks(peer).ok_or(RxRefusal::LinkHeld)?;
-    if let Some(Numbered { lane, number }) = numbered {
+    let Checks { key, accepted } = senders
+        .checks(peer, numbered.as_ref().map(|numbered| numbered.under))
+        .ok_or(RxRefusal::LinkHeld)?;
+    if let Some(Numbered { lane, number, .. }) = numbered {
         key.ok_or(RxRefusal::NoKey)?
             .commit_immediate(lane, number)
             .map_err(|_| RxRefusal::Replayed)?;
