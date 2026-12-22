@@ -126,10 +126,8 @@ reports final bounds, margins, guards, allocations and size sources per hart.
 The checks read actual storage from the ELF. HIL compares observed
 watermarks with the final ELF's proven bounds.
 
-The runtime's committed `runtime.x` places the stacks from the fact
+The runtime's `runtime.x` places the stacks from the fact
 geometry. It contains all N IRQ/task ranges and their assertions; a zero
 allocation reserves no storage. The runtime's generated address tables
 use that same geometry. `strict-placement.toml` keys task selections by hart,
 and the final pass verifies the complete inventory and each bound separately.
-Regenerate exact vector coverage with
-`cargo registers generate --chip esp32s31`.

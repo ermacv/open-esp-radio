@@ -171,7 +171,7 @@ Register source publication belongs to the independent
 policies, without loading an investigation or executing captured code.
 
 ```console
-cargo registers generate --chip <chip> --check
+cargo registers validate --chip <chip>
 ```
 
 The [architecture](blobray-docs/design/architecture.md), [contracts](blobray-docs/design/contracts.md)

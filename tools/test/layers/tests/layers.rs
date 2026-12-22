@@ -6626,9 +6626,6 @@ fn scan_hits(
                     |_| file.display().to_string(),
                     |file| file.display().to_string(),
                 );
-                if file.ends_with("generated.rs") {
-                    return;
-                }
                 match seen {
                     Seen::Unreadable => unreadable.push(file),
                     Seen::Attribute(tokens) => {

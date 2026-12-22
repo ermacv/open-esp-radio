@@ -8,8 +8,8 @@
 //! pinned rustc prints at the checkout's root.
 //! Its inputs stay in this process's memory:
 //! rustc reads its source on its standard input, lld its object and its
-//! scripts, the S31's generated `bootstrap.x` and its module's `module.x`
-//! by `include_str!` among them, from memfds.
+//! scripts, the S31's rendered `bootstrap.x` and its module's `module.x`
+//! among them, from memfds.
 #![allow(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
@@ -377,17 +377,12 @@ fn loader_fixture(
     let object = loader_object(profile);
     let memory = profile.facts.memory.as_ref().unwrap();
     let staged = profile.facts.staged.as_ref().unwrap();
-    // The bootstrap's script is the subject: the chip's generated one,
-    // compiled in, its module's part held beside it.
-    let (module, module_path) = held(
-        "module",
-        include_str!(
-            "../../../../chips/esp32s31/platform/layout/linker/modules/esp32-s31-wroom/module.x"
-        )
-        .as_bytes(),
-    );
+    // The bootstrap's script is the subject: the chip's rendered one,
+    // its module's part held beside it.
+    let (scripts, _) = oer_tools_chip_render::script::tracked("esp32s31").unwrap();
+    let (module, module_path) = held("module", scripts.module.as_bytes());
     let include = "INCLUDE \"module.x\"\n";
-    let entry = include_str!("../../../../chips/esp32s31/platform/layout/linker/bootstrap.x");
+    let entry = scripts.bootstrap;
     assert_eq!(entry.matches(include).count(), 1);
     let script = if split {
         entry.replace(include, &format!("INCLUDE \"{}\"\n", module_path.display()))

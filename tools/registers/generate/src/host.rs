@@ -94,32 +94,9 @@ pub(crate) fn write(fs: &dyn FileSystem, path: &Path, contents: &str) -> std::io
     file.write_all(contents.as_bytes())
 }
 
-/// Write `outputs` in `fs`, in order, or with `check` compare them with
-/// the files as they are. The outputs live in git and are rendered whole:
-/// a file a refused write leaves partly written shows in `git diff`, and
-/// the next run writes it again. A refusal names its file and the outputs
-/// written before it.
-pub(crate) fn publish(
-    fs: &dyn FileSystem,
-    outputs: &[(&PathBuf, String)],
-    check: bool,
-) -> Result<()> {
-    oer_tools_os_process::check_cancelled()?;
-    if check {
-        let mismatches: Vec<_> = outputs
-            .iter()
-            .filter(|(p, s)| fs.read(p).ok().as_deref() != Some(s.as_bytes()))
-            .map(|(p, _)| p.display().to_string())
-            .collect();
-        if !mismatches.is_empty() {
-            return Err(format!(
-                "generated outputs differ or are missing: {}",
-                mismatches.join(", ")
-            )
-            .into());
-        }
-        return Ok(());
-    }
+/// Write `outputs` in `fs`, in order. A refusal names its file and the
+/// outputs written before it.
+pub(crate) fn publish(fs: &dyn FileSystem, outputs: &[(PathBuf, String)]) -> Result<()> {
     for (written, (path, contents)) in outputs.iter().enumerate() {
         oer_tools_os_process::check_cancelled()?;
         if is_link(fs, path) {
@@ -161,40 +138,16 @@ mod tests {
     }
 
     #[test]
-    fn a_check_writes_nothing_and_names_each_output_that_differs_or_is_missing() {
-        let fs = Memory::new();
-        let (a, b) = (PathBuf::from("/out/a"), PathBuf::from("/out/b"));
-        fs.put(&a, b"same").unwrap();
-        publish(&fs, &[(&a, "same".into())], true).unwrap();
-        let error = publish(&fs, &[(&a, "same".into()), (&b, "new".into())], true)
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("/out/b") && !error.contains("/out/a"),
-            "{error}"
-        );
-        fs.put(&b, b"old").unwrap();
-        let error = publish(&fs, &[(&a, "other".into()), (&b, "new".into())], true)
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("/out/a") && error.contains("/out/b"),
-            "{error}"
-        );
-        assert_eq!(
-            (text(&fs, &a), text(&fs, &b)),
-            ("same".into(), "old".into())
-        );
-        assert_eq!(names(&fs, Path::new("/out")), ["a", "b"]);
-    }
-
-    #[test]
     fn a_publication_writes_every_output() {
         let fs = Memory::new();
         let (a, b) = (PathBuf::from("/out/a.rs"), PathBuf::from("/out/b.x"));
         fs.put(&a, b"an older and longer text").unwrap();
         fs.set_mode(&a, 0o600).unwrap();
-        publish(&fs, &[(&a, "new a".into()), (&b, "new b".into())], false).unwrap();
+        publish(
+            &fs,
+            &[(a.clone(), "new a".into()), (b.clone(), "new b".into())],
+        )
+        .unwrap();
         assert_eq!(text(&fs, &a), "new a");
         assert_eq!(text(&fs, &b), "new b");
         // An existing file keeps its mode; a new one is made at the
@@ -212,10 +165,10 @@ mod tests {
         let fs = Memory::new();
         let (a, b) = (PathBuf::from("/out/a"), PathBuf::from("/out/b"));
         fs.put(&a, b"old a").unwrap();
-        let outputs = [(&a, "new a".into()), (&b, "new b".into())];
+        let outputs = [(a.clone(), "new a".into()), (b.clone(), "new b".into())];
         // The second output's file cannot be made.
         fs.fail_after(Operation::CreateNew, 0, Fault::Refuse(Errno::IO));
-        let error = publish(&fs, &outputs, false).unwrap_err().to_string();
+        let error = publish(&fs, &outputs).unwrap_err().to_string();
         fs.heal();
         assert!(
             error.contains("write /out/b") && error.contains("1 outputs written before it"),
@@ -225,7 +178,7 @@ mod tests {
         assert_eq!(fs.kind(&b).unwrap(), None);
         // A missing directory refuses the first output.
         let missing = PathBuf::from("/missing/c");
-        let error = publish(&fs, &[(&missing, "c".into())], false)
+        let error = publish(&fs, &[(missing, "c".into())])
             .unwrap_err()
             .to_string();
         assert!(
@@ -247,7 +200,7 @@ mod tests {
         fs.create_symlink(Path::new("a"), Path::new("/real/b"))
             .unwrap();
         assert!(destination(&fs, Path::new("/real/b")).is_err());
-        let outputs = [(&PathBuf::from("/real/b"), "new".into())];
-        assert!(publish(&fs, &outputs, false).is_err());
+        let outputs = [(PathBuf::from("/real/b"), "new".into())];
+        assert!(publish(&fs, &outputs).is_err());
     }
 }

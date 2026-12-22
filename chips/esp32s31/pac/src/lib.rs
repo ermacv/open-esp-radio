@@ -128,7 +128,10 @@
 #[cfg(test)]
 extern crate std;
 
-mod generated;
+/// Rendered by the crate's recipe (`build.rs`).
+mod generated {
+    include!(concat!(env!("OUT_DIR"), "/pac.rs"));
+}
 
 pub use generated::*;
 

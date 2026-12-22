@@ -10,7 +10,7 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 #[derive(Parser)]
-#[command(about = "Validate a chip's register model and generate its PAC and linker scripts")]
+#[command(about = "Validate a chip's register model and print what its builds render")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -23,20 +23,16 @@ enum Command {
         #[arg(long)]
         chip: String,
     },
-    /// Render the chip's thin PAC (`chips/<chip>/pac/src/generated.rs`) from
-    /// its register model and its linker scripts
-    /// (`chips/<chip>/platform/layout/linker/`) from its facts; with
-    /// `--check`, compare instead of writing. With `--print <dir>`, write
-    /// instead into that existing directory what the builds render and
-    /// the tree does not hold (`section!`, the zeroed regions, the
-    /// bootstrap's entry, the stack coverage), for a review to diff.
+    /// Print what the chip's builds render and the tree does not hold into
+    /// the existing directory `--print <dir>`, for a review to diff: the PAC
+    /// (`pac.rs`), the linker scripts (`runtime.x`, `bootstrap.x`,
+    /// `module.x`), `section!`, the zeroed regions, the bootstrap's entry and
+    /// the stack coverage.
     Generate {
         #[arg(long)]
         chip: String,
-        #[arg(long, conflicts_with = "print")]
-        check: bool,
         #[arg(long, value_name = "DIR")]
-        print: Option<PathBuf>,
+        print: PathBuf,
     },
     /// Check a device's type by itself (`devices/<device>`, as its
     /// crate's recipe reads it); with `--print <dir>`, write its render
@@ -111,37 +107,18 @@ fn run(parent: oer_tools_os_process::Parent) -> oer_tools_registers_generate::Re
             oer_tools_registers_generate::validate(&oer_tools_os_durable::Host, &ctx.root, &chip)?;
             println!("register model of {chip} valid");
         }
-        Command::Generate {
-            chip,
-            print: Some(directory),
-            ..
-        } => {
-            oer_tools_registers_generate::print(&oer_tools_os_durable::Host, &chip, &directory)?;
-            println!(
-                "build outputs of {chip} printed into {}",
-                directory.display()
-            );
-        }
-        Command::Generate {
-            chip,
-            check,
-            print: None,
-        } => {
+        Command::Generate { chip, print } => {
             // rustfmt formats the whole PAC well within a minute of its
             // spawn.
-            let rustfmt_limit = std::time::Duration::from_secs(60);
-            oer_tools_registers_generate::generate(
+            let outputs = oer_tools_registers_generate::build_outputs(
                 parent,
                 &oer_tools_os_durable::Host,
                 &ctx.root,
                 &chip,
-                check,
-                rustfmt_limit,
+                std::time::Duration::from_secs(60),
             )?;
-            println!(
-                "register outputs of {chip} {}",
-                if check { "verified" } else { "written" }
-            );
+            oer_tools_registers_generate::print(&oer_tools_os_durable::Host, outputs, &print)?;
+            println!("build outputs of {chip} printed into {}", print.display());
         }
         Command::Device { path, print } => {
             let name = oer_tools_registers_generate::device(

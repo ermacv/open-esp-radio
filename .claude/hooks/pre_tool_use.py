@@ -3,8 +3,8 @@
 
 Reads the hook input JSON on stdin and blocks (exit 2, one line on stderr):
 
-- a Read of a large generated file (PAC API catalog, vendor fact registries,
-  header signatures, recorded PHY baselines), or a Bash command that prints
+- a Read of a large generated file (vendor fact registries, header
+  signatures), or a Bash command that prints
   one whole (cat, head, sed, ...): grep it with an explicit path;
 - an Edit or Write of such a file: regenerate it with its owner's command.
 
@@ -20,8 +20,7 @@ import sys
 
 GENERATED = re.compile(
     r"(?:^|/)(?:"
-    r"chips/[^/]+/pac/src/generated\.rs"
-    r"|chips/[^/]+/vendor/facts/(?:[^/]+/)*[^/]+\.toml"
+    r"chips/[^/]+/vendor/facts/(?:[^/]+/)*[^/]+\.toml"
     r")$"
 )
 GENERATED_HINT = (
@@ -31,12 +30,6 @@ GENERATED_HINT = (
 
 # Generated files and the command that writes each; never edited by hand.
 REGENERATED = [
-    (re.compile(r"(?:^|/)chips/[^/]+/(?:pac/src/generated\.rs"
-                r"|platform/layout/linker/(?:runtime|bootstrap)\.x"
-                r"|platform/layout/linker/modules/[^/]+/module\.x)$"),
-     "`cargo registers generate --chip <chip>` "
-     "after editing chips/<chip>/registers/ (chip.toml, types, layouts, evidence or policy.toml), "
-     "the chip's facts or the family's link rows (chips/family/facts/layers/family.toml)"),
     (re.compile(r"(?:^|/)chips/[^/]+/vendor/facts/idf-function-signatures(?:\.provenance)?\.toml$"),
      "`cargo registers signatures --chip <chip> --idf <checkout> --sdkconfig <sdkconfig.h>` "
      "from the pinned headers and explicit SDK configuration"),

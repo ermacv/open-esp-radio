@@ -223,10 +223,9 @@ forbids unsafe code and has no unsafe site of its own.
 
 ## Generated access and trusted handwritten code
 
-Typed register blocks are generated without `unsafe`: `cargo registers
-generate --chip <chip>` renders every MMIO block type of the chip's register
-model, with the owners of its policy's parts, into the chip PAC's
-`generated.rs`. The unsafe code under a typed block is `oer-portable-mmio`
+Typed register blocks are generated without `unsafe`: the chip PAC's recipe
+renders every MMIO block type of the chip's register model, with the owners
+of its policy's parts. The unsafe code under a typed block is `oer-portable-mmio`
 (`portable/mmio`) alone, and the PAC root's one claim. A policy
 `record-words` entry gives a register's read value `R` the method
 `record_word`, its complete `u32` for a diagnostic record, including
@@ -506,7 +505,7 @@ runtime code. The setter preserves every other bit. A dynamic field value
 uses the checked `with_<field>(value)` returning `Option`; declaring its
 caller `const fn` does not turn that admission into a compile-time proof.
 
-`esp32s31/pac/` is the generated PAC (`src/generated.rs`) and its root
+`esp32s31/pac/` is the generated PAC (its recipe, `build.rs`) and its root
 (`src/lib.rs`, the one claim); it has no handwritten module
 ([PAC](../chips/esp32s31/pac/README.md)).
 

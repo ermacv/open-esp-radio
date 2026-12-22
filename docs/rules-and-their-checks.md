@@ -118,7 +118,7 @@ fails it, and so does a stale entry.
 | Tests | That a test is hermetic (no file it creates, no program it starts but the package's own binary and the pinned toolchain's), checks behaviour and takes its time from `oer-portable-time-virtual` | review |
 | | That a test ends when the code it checks is broken: its own waits are bounded, and what did not come is a failed assertion | review |
 | Generated files | The build scripts' outputs, made at every build | build |
-| | The PAC (`generated.rs`) and the linker scripts (`runtime.x`, `bootstrap.x`, `module.x`) against the model and the facts: `tools/test/layers/tests/committed_register_outputs.rs` renders them and fails on a difference | build |
+| | What a change does to the PAC and the linker scripts: CI prints them for a pull request and for its base (`cargo registers generate --print`) and reports the difference | report |
 | Sources | `effective_licenses.rs`: the license of every crate an Apache consumer reaches | build |
 | | No vendor binary, disassembly or credential in git; facts only from unlicensed sources | review |
 | | That a vendor's operation which looks redundant carries its `REDUNDANT:` mark with its evidence and what is not known, and that a mark changes nothing | review |

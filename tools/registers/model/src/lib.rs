@@ -57,6 +57,7 @@ use std::{
 
 use oer_tools_os_durable::FileSystem;
 
+mod agreement;
 pub mod analog;
 pub mod chip_model;
 pub mod chip_policy;
@@ -85,6 +86,9 @@ pub struct Chip {
     pub directory: PathBuf,
     pub evidence: RegisterEvidenceSet,
     pub model: chip_model::ChipModel,
+    /// What the model is read from: its directory, and the facts of each
+    /// unit and device it takes.
+    pub inputs: Vec<PathBuf>,
 }
 
 /// Why a chip's register model did not load.
@@ -103,6 +107,14 @@ pub enum ChipError {
     /// its type or its sources.
     #[error("a device the chip's facts name: {0}")]
     Device(#[from] oer_tools_registers_shape::Error),
+    /// The model loads and its PAC does not render.
+    #[error("the PAC: {0}")]
+    Render(oer_tools_registers_shape::Error),
+    #[error("{path}: {source}", path = path.display())]
+    Write {
+        path: PathBuf,
+        source: std::io::Error,
+    },
 }
 
 impl Chip {
@@ -132,14 +144,40 @@ impl Chip {
         }
         catalogs.sort();
         let evidence = RegisterEvidenceSet::load_all(fs, &catalogs)?;
-        let facts = facts(fs, root, chip)?;
+        let (facts, chip_facts) = facts(fs, root, chip)?;
         let model =
             chip_model::ChipModel::load(fs, root, &directory.join("chip.toml"), &evidence, &facts)?;
+        if let Some(facts) = &chip_facts {
+            agreement::agrees_with_facts(&model, facts).map_err(ChipError::Facts)?;
+        }
+        let units = model
+            .units()
+            .values()
+            .map(|placed| placed.directory.as_str());
+        let devices = chip_facts.iter().flat_map(|facts| facts.device_units());
+        let inputs = core::iter::once(directory.clone())
+            .chain(
+                units
+                    .chain(devices)
+                    .map(|unit| root.join(unit).join("facts")),
+            )
+            .collect();
         Ok(Self {
             directory,
             evidence,
             model,
+            inputs,
         })
+    }
+
+    /// The PAC as its crate compiles it: every rule of the policy, read in
+    /// `fs`, checked.
+    ///
+    /// # Errors
+    ///
+    /// The policy is refused, or a record of it renders nothing.
+    pub fn pac(&self, fs: &dyn FileSystem) -> std::result::Result<String, ChipError> {
+        chip_render::render(&self.model, &self.policy(fs)?).map_err(ChipError::Render)
     }
 
     /// The ownership policy `policy.toml` over the root, in `fs`.
@@ -156,18 +194,39 @@ impl Chip {
     }
 }
 
+/// The PAC crate's recipe: `chip`'s PAC, read from the host's file system
+/// below the checkout `root`, written to `out/pac.rs`; the files and
+/// directories it comes from, for the recipe to track. The chip's facts are
+/// compiled into this crate, so a change of one builds the recipe anew.
+///
+/// # Errors
+///
+/// The model or the policy is refused, a record of the policy renders
+/// nothing, or the file is not written.
+pub fn render_into(
+    root: &Path,
+    chip: &str,
+    out: &Path,
+) -> std::result::Result<Vec<PathBuf>, ChipError> {
+    let chip = Chip::load(&oer_tools_os_durable::Host, root, chip)?;
+    let path = out.join("pac.rs");
+    std::fs::write(&path, chip.pac(&oer_tools_os_durable::Host)?)
+        .map_err(|source| ChipError::Write { path, source })?;
+    Ok(chip.inputs)
+}
+
 /// What the model takes from the facts of `chip` below `root` in `fs`
-/// (`oer-tools-chip-facts`, resolved through its layers); the default for
-/// a chip without facts.
+/// (`oer-tools-chip-facts`, resolved through its layers), and those facts;
+/// the default and none for a chip without facts.
 fn facts(
     fs: &dyn FileSystem,
     root: &Path,
     chip: &str,
-) -> std::result::Result<chip_model::Facts, ChipError> {
+) -> std::result::Result<(chip_model::Facts, Option<oer_tools_chip_facts::Facts>), ChipError> {
     let supported = oer_tools_chip_profile::supported(fs, root)
         .map_err(|error| ChipError::Facts(error.to_string()))?;
     if !supported.iter().any(|id| id == chip) {
-        return Ok(chip_model::Facts::default());
+        return Ok((chip_model::Facts::default(), None));
     }
     let facts = oer_tools_chip_profile::Profile::load(fs, root, chip)
         .map_err(|error| ChipError::Facts(error.to_string()))?
@@ -183,7 +242,7 @@ fn facts(
             unit,
         });
     }
-    Ok(model)
+    Ok((model, Some(facts)))
 }
 
 /// What the model takes from `facts` alone: the geometry of its

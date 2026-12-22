@@ -9,10 +9,9 @@ pipeline (`oer-tools-image-build`, for the links) and `cargo registers
 generate`.
 
 This crate turns the facts into the sources a person writing them could get
-wrong, each a pure function of the facts. Build scripts call it for what
-stays in their build directory; `cargo registers generate` calls it for the
-committed files named below (the linker scripts, the zeroed regions, the
-bootstrap's entry and the stack coverage). It is a host tool: a product crate's
+wrong, each a pure function of the facts. Build scripts and the image pipeline
+call it for what stays in their build directories, and `cargo registers
+generate --print` prints the same for a review. It is a host tool: a product crate's
 build script calls it in one line, and no product crate's code depends on
 it.
 
@@ -21,15 +20,14 @@ it.
   bootstrap's Flash text (`flash_xip` after the segment header) here, the
   runtime's PSRAM as the model's `Memory::runtime_psram`. `LAYOUT` is
   rendered from it, and the links read it;
-- `script`: a chip's committed linker scripts, each stage's entry
-  (`chips/<chip>/platform/layout/linker/runtime.x`, `bootstrap.x`) and its
-  module's part (`modules/<module>/module.x`: the module's PSRAM, and no
-  ROM symbol), from the facts' regions and the family's link rows (`[link]`
+- `script`: a chip's linker scripts, each stage's entry (`runtime.x`,
+  `bootstrap.x`) and its module's part (`module.x`: the module's PSRAM, and
+  no ROM symbol), from the facts' regions and the family's link rows (`[link]`
   of `chips/family/facts/layers/family.toml`), rendered by the engine
   (`oer-tools-link-script`). Every line names the fact and the file it
   comes from; what follows from the rows (a span's bounds, a copy's step,
-  each stack's place and checks, the DMA storage's low address bits from
-  the register model) is derived here, and the engine checks the entries
+  each stack's place and checks, the DMA storage off its region's origin) is
+  derived here, and the engine checks the entries
   with the parts an image may add;
 - `parts`: an image's two parts of the runtime's link, which the runtime's
   entry includes before its own sections: `image.x` (the hot levels the

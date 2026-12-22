@@ -16,19 +16,19 @@ and data included: it calls no ROM function, and its entry leaves the
 bootstrap's stack before it touches SRAM. The bootstrap's SRAM is the internal
 SRAM below the boot chain's reserve, clear of the ROM's data. The
 [S31 layout crate](../chips/esp32s31/platform/layout/src/lib.rs) generates its
-`LAYOUT` from those facts at build time; `cargo registers generate`
-renders the linker scripts from the same facts and the family's link rows
-([`runtime.x`](../chips/esp32s31/platform/layout/linker/runtime.x),
-[`bootstrap.x`](../chips/esp32s31/platform/layout/linker/bootstrap.x)),
-and the host checks read them too.
+`LAYOUT` from those facts at build time. Each link renders its scripts from the
+same facts and the family's link rows
+([render](../tools/chip/render/README.md)): `runtime.x`, `bootstrap.x` and the
+module's part `module.x`. No file of the tree holds them; `cargo registers
+generate --chip <chip> --print <dir>` writes them to read.
 
 | Region | Current use and source |
 | --- | --- |
-| SRAM | The complete bootstrap code and ordinary constants; runtime strict and hot code, interrupt stacks, critical state and DMA storage: [runtime sections](../chips/esp32s31/platform/layout/linker/runtime.x). |
-| PSRAM | Ordinary runtime code and data, and the per-hart task stacks where the chip's `[memory] stacks` names `psram` (the S31's): [runtime sections](../chips/esp32s31/platform/layout/linker/runtime.x). |
-| Flash XIP | Explicit bootstrap metadata, stage-two payload and tuning-reference data: [bootstrap sections](../chips/esp32s31/platform/layout/linker/bootstrap.x). |
-| ROM | Chip routines available to the images: the [S31 ROM facts](../chips/esp32s31/facts/rom-rev0.toml) name them, and the module's part ([`module.x`](../chips/esp32s31/platform/layout/linker/modules/esp32-s31-wroom/module.x)) declares them. |
-| RTC retained | Reset-retained records in `.retained.records`, below the boot's stage word; the stage word (`.retained.boot_stage`, [`boot_stage`](../chips/family/platform/layout/src/boot_stage.rs)) is the last word below the reserved tail, written by the bootstrap until it hands off and by the runtime once it has entered: [runtime sections](../chips/esp32s31/platform/layout/linker/runtime.x). |
+| SRAM | The complete bootstrap code and ordinary constants; runtime strict and hot code, interrupt stacks, critical state and DMA storage: `runtime.x`. |
+| PSRAM | Ordinary runtime code and data, and the per-hart task stacks where the chip's `[memory] stacks` names `psram` (the S31's): `runtime.x`. |
+| Flash XIP | Explicit bootstrap metadata, stage-two payload and tuning-reference data: `bootstrap.x`. |
+| ROM | Chip routines available to the images: the [S31 ROM facts](../chips/esp32s31/facts/rom-rev0.toml) name them, and the module's part (`module.x`) declares them. |
+| RTC retained | Reset-retained records in `.retained.records`, below the boot's stage word; the stage word (`.retained.boot_stage`, [`boot_stage`](../chips/family/platform/layout/src/boot_stage.rs)) is the last word below the reserved tail, written by the bootstrap until it hands off and by the runtime once it has entered: `runtime.x`. |
 
 ## Code placement
 
@@ -46,14 +46,14 @@ and the host checks read them too.
   `[package.metadata.open-radio] hot = N` (absent, none); the image linker
   writes the image's part `image.x` from it, which gives each level taken
   an output section `.hot.<N>.text` in SRAM, and the levels not taken fall into
-  `.text` ([runtime sections](../chips/esp32s31/platform/layout/linker/runtime.x)).
+  `.text` (`runtime.x`).
   The sizes report gives each level's bytes as its section's; the linker's
   limit of the SRAM holds them. Nothing is selected by name from a file.
   Today the S31 PHY's engine poll is level 1, and every image that links
   the PHY takes it.
 - The staged platform uses `.trap`, `.rwtext` and
-  `.flash.critical.text` conventions collected by the
-  [runtime linker script](../chips/esp32s31/platform/layout/linker/runtime.x).
+  `.flash.critical.text` conventions collected by the runtime's linker
+  script, `runtime.x`.
 
 ## Data placement
 
@@ -117,7 +117,7 @@ contracts: [Hardware memory](hardware-memory.md).
   the hart roots declared through `[package.metadata.open-radio] critical-section-hart`;
   a secondary hart's roots must not reach it.
 - The runtime's script places the stacks from the same hart geometry as
-  the vectors ([`runtime.x`](../chips/esp32s31/platform/layout/linker/runtime.x)):
+  the vectors (`runtime.x`):
   each interrupt stack in SRAM and each task stack in
   the region the chip's `[memory] stacks` names: `psram` after the
   runtime's uninitialized PSRAM, with BSS after the task ranges, or `sram`

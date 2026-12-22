@@ -1,56 +1,44 @@
 # Register outputs and checks
 
-`oer-tools-registers-generate` is the service behind `cargo registers`. It renders
-a chip's generated outputs from its register model
-(`chips/<chip>/registers/`: the root `chip.toml`, the block types and
-layouts it includes, every evidence catalog of `evidence/` and the ownership
-policy `policy.toml`; [format](../model/README.md)) and runs the register
-checks.
+`oer-tools-registers-generate` is the service behind `cargo registers`. It
+validates a chip's register model (`chips/<chip>/registers/`: the root
+`chip.toml`, the block types and layouts it includes, every evidence catalog
+of `evidence/` and the ownership policy `policy.toml`;
+[format](../model/README.md)), prints what the chip's builds render, and runs
+the register checks.
 
 ```console
 cargo registers validate --chip esp32s31
-cargo registers generate --chip esp32s31 --check
+cargo registers generate --chip esp32s31 --print <dir>
 ```
 
-`validate` loads the model and the policy and checks every rule of both.
-`generate` also refuses an instance whose words do not all lie in one
-window of the chip facts' `[pma-chain] ranges` that reads and writes
-(`instances_in_windows`): every hart's entry programs that chain and gives every address
-outside its windows no access.
-`generate` renders, formats and writes:
+`validate` loads the model and the policy, checks every rule of both and
+renders the PAC in memory. Loading also holds the model against the chip's
+facts (`Chip::load`): it refuses an instance whose words do not all lie in one
+window of `[pma-chain] ranges` that reads and writes, since every hart's entry
+programs that chain and gives every address outside its windows no access, and
+a `[reset-cause]` the model does not name.
 
-| Output | What it holds |
-| --- | --- |
-| `chips/<chip>/pac/src/generated.rs` | The thin PAC (`chip_render::render`): typed blocks, field accessors, value domains, typed pointers, interrupt sources, instances, ownership parts and partitions, the irreducible policy items, memory layouts and the analog-I2C dictionary |
-| `chips/<chip>/platform/layout/linker/runtime.x`, `bootstrap.x`, `modules/<module>/module.x` | Each stage's entry script and the module's part (`oer_tools_chip_render::script::scripts`), from the chip's facts, the family's link rows and the low address bits the model's DMA pointers keep (`ChipModel::dma_low_bits`) |
-
-`--print <dir>` writes nothing into the tree: it writes into that existing
-directory what the builds render from the facts and no file of the tree
-holds (`build_outputs`), for a review to diff between two revisions:
+`generate` writes into the existing directory `<dir>` what the builds render
+and no file of the tree holds (`build_outputs`):
 
 | File | What it holds | Who renders it in the build |
 | --- | --- | --- |
+| `pac.rs` | The thin PAC (`chip_render::render`): typed blocks, field accessors, value domains, typed pointers, interrupt sources, instances, ownership parts and partitions, the irreducible policy items, memory layouts and the analog-I2C dictionary | The PAC crate's recipe (`oer_tools_registers_model::render_into`), without the formatting |
+| `runtime.x`, `bootstrap.x`, `module.x` | Each stage's entry script and the module's part (`oer_tools_chip_render::script::scripts`), from the chip's facts and the family's link rows | Each link: a build script's, or the image pipeline's |
 | `sections.rs` | The layout crate's `section!`, the input section names the code writes, from the family's link rows (`oer_tools_chip_render::sections::section_names`) | The family layout crate's recipe |
 | `zeroed-regions.rs` | The runtime's zeroed and refused regions, from the family's `[[sections]]` (`oer_tools_chip_render::sections::zeroed_regions`) | The family layout crate's recipe |
 | `entry.s` | The bootstrap entry's stack top and clear, from the same table (`oer_tools_chip_render::sections::bootstrap_entry`) | The family bootstrap crate's recipe |
 | `stack-coverage.toml` | The stack analysis's coverage reviews (`oer_tools_chip_render::stacks::coverage`): the chip's vector entries and secondary entries from its facts, the bootstrap's text labels from the family's `[[sections]]`, the rest from `stack-coverage-reviews.toml` | The image checks, in memory (`CoveragePolicy::of`) |
 
-Every output is rendered (`render`) before any is written. Then each is
-written in place, in order, by a plain write: the file there is cut and
-written and keeps its mode, a new one is made at 0666 less the umask. The
-outputs live in git and are rendered whole, so a file a refused write
-leaves partly written shows in `git diff` and the next run writes it
-again; the refusal names its file and the outputs written before it. A
-destination that is a link is refused. `rustfmt` runs over memory files
-and must end within the limit the caller gives, counted from its spawn
-(`cargo registers generate`: 60 s). `--check` writes nothing and fails if
-an output is missing or differs. The layer test `committed_register_outputs`
-(`tools/test/layers`) renders the S31's outputs and compares them with the
-committed files, so the host tests fail when a committed output differs from
-what the model renders; a test of `oer-tools-chip-render` does the same for
-the two family outputs and for the coverage file, which it renders from the
-facts it holds. Every reader and writer takes the file system its
-caller passes: `Host` in production, `Memory` in a test. Host tools read the register model itself
+A review of a change prints both revisions, each from a worktree of its own,
+and diffs the two directories; CI's report does the same for a pull request.
+Every output is rendered before any is written. A destination that is a link
+is refused, and a refused write names its file and the outputs written before
+it. `rustfmt` formats the PAC over memory files and must end within the limit
+the caller gives, counted from its spawn (`cargo registers generate`: 60 s).
+Every reader and writer takes the file system its caller passes: `Host` in
+production, `Memory` in a test. Host tools read the register model itself
 (`oer_tools_registers_model::Chip::load`), each register's address, width and
 fields from `ChipModel::registers()`.
 

@@ -13,11 +13,8 @@ normal dependencies, including optional, target-specific, aliased and
 inherited entries; development dependencies are outside them, and build
 dependencies count only where a rule says so.
 
-The committed S31 register model is a subject too: it loads and its policy
-loads over it (`esp32s31_register_model`), and its committed outputs, the
-PAC and the DMA-window fragment, are what the generator renders from it now
-(`committed_register_outputs`, which runs the pinned `rustfmt` over memory
-files).
+The committed S31 register model is a subject too: it loads, its policy
+loads over it and it renders (`esp32s31_register_model`).
 
 ## Roles
 

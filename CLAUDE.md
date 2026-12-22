@@ -399,12 +399,12 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   placement) are generated from that source; only what the facts
   cannot express is written by hand.
 - **Hardware access.** MMIO only through typed accessors, the PAC's or a
-  unit's. A missing field is added to `chips/<chip>/registers/` and regenerated
-  (`cargo registers generate --chip <chip>`), or for a unit to its `facts/`,
-  which its own crate renders; it is never written as a local mask or shift.
-  Code preserves reserved and unknown bits; the one exception is a PAC policy
-  fixed image marked `whole-word`, a vendor's store of a whole word with its
-  `SOURCE:`. Write-trigger (WT/WTC) and `read-observed` words follow
+  unit's. A missing field is added to `chips/<chip>/registers/`, or for a unit
+  to its `facts/`, and the next build renders it; it is never written as a
+  local mask or shift. Code preserves reserved and unknown bits; the one
+  exception is a PAC policy fixed image marked `whole-word`, a vendor's store
+  of a whole word with its `SOURCE:`. Write-trigger (WT/WTC) and
+  `read-observed` words follow
   [tools/registers/model/README.md](tools/registers/model/README.md). A
   register the code wrote is not read again to decide anything, unless its
   `SOURCE:` does so.
@@ -449,28 +449,21 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   what is checked (a compile failure, a link, a reference disassembly).
   An existing test that creates a file or starts a program outside this
   exception is debt to remove, never a precedent to repeat.
-- **Generated files.** `chips/*/pac/src/generated.rs` and
-  `chips/*/vendor/facts/**/*.toml` (including TOML files directly in `facts/`)
-  are never read whole or edited by hand: grep them by path, regenerate them.
-  `cargo registers generate --chip <chip>` renders the PAC from
-  `chips/<chip>/registers/chip.toml`, `types/`, `layouts/`, `evidence/`, the
-  schema-7 `policy.toml` and the facts of the units `chip.toml` names, and the
-  chip's linker scripts (`chips/*/platform/layout/linker/`: `runtime.x`,
-  `bootstrap.x` and each module's `modules/<module>/module.x`) from the chip's
-  facts, the family's link rows (`[link]` of
-  `chips/family/facts/layers/family.toml`) and the model's DMA pointer bits;
-  the scripts may be read, never edited. What else is rendered from the facts
-  lies in no file of the tree: a unit's block renders its registers and
-  divisions in its recipe (`cargo registers unit --path ip/<vendor>/<unit>
-  --print <dir>` writes them for a review); the layout crate's recipe renders
-  its `section!` from the same link rows, the one source of every input section
-  name the code writes but `#[hot]`'s, which is `oer-portable-hot`'s own, and
-  its zeroed regions from the family's `[[sections]]`; the bootstrap crate's
-  recipe renders its entry's stack top and clear from that table; the image
-  checks render the stack analysis's coverage reviews in memory from the chip's
-  facts, that table and `stack-coverage-reviews.toml`. `cargo registers
-  generate --chip <chip> --print <dir>` writes the last four into a directory
-  for a review to diff.
+- **Generated files.** What a tool renders from the tree lies in no file of the
+  tree. A crate's recipe renders it at its build: the PAC, a unit's registers
+  and divisions, the layout's `section!` and zeroed regions, the bootstrap's
+  entry. Each link renders its scripts (`runtime.x`, `bootstrap.x`,
+  `module.x`), and the image checks render the stack analysis's coverage
+  reviews in memory. `cargo registers generate --chip <chip> --print <dir>`,
+  and for a unit `cargo registers unit --path ip/<vendor>/<unit> --print
+  <dir>`, write them into a directory for a review to diff; the printed PAC is
+  18 MB, so it is grepped, never read whole. The family's link rows (`[link]`
+  of `chips/family/facts/layers/family.toml`) are the one source of every input
+  section name the code writes but `#[hot]`'s, which is `oer-portable-hot`'s
+  own. What a tool extracts from a vendor's pinned files,
+  `chips/*/vendor/facts/**/*.toml`, and the regulatory tables
+  (`protocols/radio/regulatory/src/generated.rs`) are never read whole or
+  edited by hand: grep them by path, regenerate them.
 - **Sources.** No vendor binaries, disassembly or credentials in git. A
   recovered value carries its `SOURCE:`. From sources without a license only
   facts, never code or verbatim tables

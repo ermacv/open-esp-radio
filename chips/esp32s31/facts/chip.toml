@@ -247,7 +247,7 @@ hart = 1
 # cycle: the board lost power only if it reads a power-on reset. The field
 # and its values are the chip root's (chips/esp32s31/registers/chip.toml),
 # with their evidence; `power-on` names the power-on reset's value, and
-# `cargo registers generate` refuses a field or a name the root lacks.
+# the register model does not load when the root lacks the field or the name.
 [reset-cause]
 field = "LP_AON_CLKRST.LP_AONCLKRST_HPCORE0_RESET_CAUSE.LP_AONCLKRST_HPCORE_RESET_CAUSE"
 power-on = "CHIP_POWER_ON"

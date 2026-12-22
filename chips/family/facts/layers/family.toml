@@ -253,8 +253,8 @@ id = "unsupported"
 bounds = ["__bootstrap_unsupported_start", "__bootstrap_unsupported_end"]
 at-boot = "refused"
 
-# The images' linker scripts, rendered by `cargo registers generate` into
-# chips/<chip>/platform/layout/linker (tools/chip/render/src/script.rs).
+# The images' linker scripts, rendered where each link is made
+# (tools/chip/render/src/script.rs).
 #
 # An entry's directives: its architecture, its entry symbol, the symbols it
 # keeps without a reference in the image and the scripts it includes from
@@ -356,10 +356,16 @@ access = "rx"
 absent = ["cached"]
 consumer = "hot code runs from it without a cache miss"
 
+# A pointer the radio's DMA reads keeps the low bits of an address, and zero
+# there says "none" (the S31 model's `WIFI_MAC.CONTROL%s.DESCRIPTOR_ADDRESS_LOW`).
+# The register model refuses a pointer whose memory crosses the bits it does not
+# keep (its test `pointers_require_placed_aligned_targets_and_one_address_prefix`),
+# so one address of that memory at most has zero low bits: its first.
 [[link.requirements]]
 name = "dma"
 access = "rw"
 present = ["dma"]
+off-origin = true
 consumer = "the radio's DMA reads and writes it"
 
 [[link.requirements]]
@@ -843,7 +849,7 @@ requires = "constants"
 inputs = [[".esp.metadata", ".esp.metadata.*"]]
 
 
-# The staged runtime's placement contract (its link: chips/<chip>/platform/layout/linker/runtime.x):
+# The staged runtime's placement contract (its link: `runtime.x`):
 # code and data in PSRAM; the per-hart task stacks in the region the chip's
 # `[memory] stacks` names (a range rule's `region = "stacks"`);
 # interrupt entries, vector tables, interrupt stacks, critical code and data,

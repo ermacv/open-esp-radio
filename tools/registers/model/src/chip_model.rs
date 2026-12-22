@@ -21,7 +21,7 @@ use oer_tools_os_durable::FileSystem;
 use oer_tools_registers_shape::{
     mmio::{
         self, BlockType, Context, DMA_REGION, Definitions, ExpansionBudget, FieldClass, Register,
-        Reset, Space, Value, bits, check_dictionary, check_flags, check_name, parse_bits,
+        Reset, Space, Value, check_dictionary, check_flags, check_name, parse_bits,
     },
     review::ReviewAnnotation,
     unit::Unit,
@@ -98,14 +98,6 @@ pub struct ExpandedRegister {
     pub reserved: u32,
     pub fields: Vec<ExpandedField>,
     pub review: ReviewAnnotation,
-}
-
-/// The low address bits a DMA pointer keeps, and its field. Ordered by
-/// `bits`, then by `field`, so the least is the narrowest pointer.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct DmaLowBits {
-    pub bits: u32,
-    pub field: String,
 }
 
 /// A unit the chip has instances of: a type that lies in its own directory
@@ -320,28 +312,6 @@ impl ChipModel {
     /// bounds, or a range the root states with its view and sources.
     pub fn ram_regions(&self) -> &[RamRegion] {
         &self.ram_regions
-    }
-
-    /// The low address bits a DMA address keeps in the narrowest pointer
-    /// that holds only low bits of an address in the DMA window, with that
-    /// pointer's field; `None` when no pointer holds only low bits.
-    pub fn dma_low_bits(&self) -> Option<DmaLowBits> {
-        self.types
-            .values()
-            .flat_map(|block| {
-                block.templates.iter().flat_map(move |(key, register)| {
-                    register.fields.iter().filter_map(move |field| {
-                        let pointer = field.pointer.as_ref()?;
-                        (pointer.placement == DMA_REGION && pointer.encoding.low_bits).then(|| {
-                            DmaLowBits {
-                                bits: bits(pointer.encoding.width),
-                                field: format!("{}.{key}.{}", block.name(), field.name),
-                            }
-                        })
-                    })
-                })
-            })
-            .min()
     }
 
     /// The chip's shared dictionaries and flag sets.

@@ -6,60 +6,22 @@ error[E0277]: `*const ()` cannot be sent between threads safely
    |     |
    |     required by a bound introduced by this call
    |
-   = help: within `UsbEndpoint<P>`, the trait `Send` is not implemented for `*const ()`
+   = help: within `UsbEndpoint`, the trait `Send` is not implemented for `*const ()`
 note: required because it appears within the type `PhantomData<*const ()>`
   --> $RUST/core/src/marker.rs
    |
    | pub struct PhantomData<T: PointeeSized>;
    |            ^^^^^^^^^^^
-note: required because it appears within the type `UsbEndpoint<P>`
+note: required because it appears within the type `UsbEndpoint`
   --> src/peripherals/usb_serial_jtag.rs
    |
    | pub struct UsbEndpoint<P: Placement = UsbSerialJtagPlacement>(Endpoint<P>, ThisHart);
    |            ^^^^^^^^^^^
 note: required by a bound in `other_hart`
-  --> tests/ui/usb_console_parts_stay_on_their_hart.rs:5:18
+  --> tests/ui/usb_console_parts_stay_on_their_hart.rs:4:18
    |
- 5 | fn other_hart<T: Send>(_: T) {}
+ 4 | fn other_hart<T: Send>(_: T) {}
    |                  ^^^^ required by this bound in `other_hart`
-
-error[E0277]: `P` cannot be sent between threads safely
-  --> tests/ui/usb_console_parts_stay_on_their_hart.rs:11:16
-   |
-11 |     other_hart(endpoint); // ui-error: E0277
-   |     ---------- ^^^^^^^^ `P` cannot be sent between threads safely
-   |     |
-   |     required by a bound introduced by this call
-   |
-note: required because it appears within the type `Part<P, oer_chips_esp32s31_pac::generated::usb_serial_jtag::UsbDeviceDivision, oer_chips_esp32s31_pac::generated::usb_serial_jtag::UsbSerialJtagTaskWords>`
-      --> $WORKSPACE/portable/mmio/src/lib.rs
-       |
-       | pub struct Part<P: Placement, R: Registers, W: Words> {
-       |            ^^^^
-note: required because it appears within the type `oer_chips_esp32s31_pac::generated::usb_serial_jtag::UsbSerialJtagTask<P>`
-      --> $WORKSPACE/chips/esp32s31/pac/src/generated.rs
-       |
-       |     pub struct UsbSerialJtagTask<
-       |                ^^^^^^^^^^^^^^^^^
-note: required because it appears within the type `Endpoint<P>`
-      --> src/peripherals/usb_serial_jtag.rs
-       |
-       | pub struct Endpoint<P: Placement = UsbSerialJtagPlacement>(UsbSerialJtagTask<P>);
-       |            ^^^^^^^^
-note: required because it appears within the type `UsbEndpoint<P>`
-      --> src/peripherals/usb_serial_jtag.rs
-       |
-       | pub struct UsbEndpoint<P: Placement = UsbSerialJtagPlacement>(Endpoint<P>, ThisHart);
-       |            ^^^^^^^^^^^
-note: required by a bound in `other_hart`
-      --> tests/ui/usb_console_parts_stay_on_their_hart.rs:5:18
-       |
- 5 | fn other_hart<T: Send>(_: T) {}
-   |                  ^^^^ required by this bound in `other_hart`
-help: consider further restricting type parameter `P` with trait `Send`
-       |
- 7 | pub fn keep<P: Placement + core::marker::Send>(endpoint: UsbEndpoint<P>, pads: UsbPads<P>) {
-   |                          ++++++++++++++++++++
 
 error[E0277]: `*const ()` cannot be sent between threads safely
   --> tests/ui/usb_console_parts_stay_on_their_hart.rs:13:16
@@ -69,52 +31,19 @@ error[E0277]: `*const ()` cannot be sent between threads safely
    |     |
    |     required by a bound introduced by this call
    |
-   = help: within `UsbPads<P>`, the trait `Send` is not implemented for `*const ()`
+   = help: within `UsbPads`, the trait `Send` is not implemented for `*const ()`
 note: required because it appears within the type `PhantomData<*const ()>`
   --> $RUST/core/src/marker.rs
    |
    | pub struct PhantomData<T: PointeeSized>;
    |            ^^^^^^^^^^^
-note: required because it appears within the type `UsbPads<P>`
+note: required because it appears within the type `UsbPads`
   --> src/peripherals/usb_serial_jtag.rs
    |
    | pub struct UsbPads<
    |            ^^^^^^^
 note: required by a bound in `other_hart`
-  --> tests/ui/usb_console_parts_stay_on_their_hart.rs:5:18
+  --> tests/ui/usb_console_parts_stay_on_their_hart.rs:4:18
    |
- 5 | fn other_hart<T: Send>(_: T) {}
+ 4 | fn other_hart<T: Send>(_: T) {}
    |                  ^^^^ required by this bound in `other_hart`
-
-error[E0277]: `P` cannot be sent between threads safely
-  --> tests/ui/usb_console_parts_stay_on_their_hart.rs:13:16
-   |
-13 |     other_hart(pads); // ui-error: E0277
-   |     ---------- ^^^^ `P` cannot be sent between threads safely
-   |     |
-   |     required by a bound introduced by this call
-   |
-note: required because it appears within the type `oer_portable_mmio::Block<P, oer_chips_esp32s31_pac::generated::usb_serial_jtag::UsbSerialJtagPadsWords>`
-      --> $WORKSPACE/portable/mmio/src/lib.rs
-       |
-       | pub struct Block<P: Placement, R: Registers> {
-       |            ^^^^^
-note: required because it appears within the type `oer_chips_esp32s31_pac::generated::usb_serial_jtag::UsbSerialJtagPads<P>`
-      --> $WORKSPACE/chips/esp32s31/pac/src/generated.rs
-       |
-       |     pub struct UsbSerialJtagPads<
-       |                ^^^^^^^^^^^^^^^^^
-note: required because it appears within the type `UsbPads<P>`
-      --> src/peripherals/usb_serial_jtag.rs
-       |
-       | pub struct UsbPads<
-       |            ^^^^^^^
-note: required by a bound in `other_hart`
-      --> tests/ui/usb_console_parts_stay_on_their_hart.rs:5:18
-       |
- 5 | fn other_hart<T: Send>(_: T) {}
-   |                  ^^^^ required by this bound in `other_hart`
-help: consider further restricting type parameter `P` with trait `Send`
-       |
- 7 | pub fn keep<P: Placement + core::marker::Send>(endpoint: UsbEndpoint<P>, pads: UsbPads<P>) {
-   |                          ++++++++++++++++++++
