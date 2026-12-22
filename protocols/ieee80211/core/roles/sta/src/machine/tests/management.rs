@@ -138,7 +138,6 @@ fn assert_released(world: &mut World<'_>) {
     assert!(matches!(world.station.state, State::Idle));
     assert!(world.link.is_none());
     assert!(world.station.keys.clear());
-    assert!(matches!(world.station.keys.group, GroupOperation::Idle));
     assert!(world.submitted.is_empty() && world.pending_installs.is_empty());
 }
 
@@ -353,7 +352,7 @@ fn addba_on_a_pmf_link_requires_authentication_and_responds_with_protection_once
 }
 
 #[test]
-fn same_igtk_rekey_keeps_its_ipn_and_a_new_igtk_activates_at_the_terminal() {
+fn same_igtk_rekey_keeps_its_ipn_and_a_new_igtk_activates_with_its_group_key() {
     installed(|mint| {
         let (mut world, ptk, _) = connected(mint);
         world.receive(at(40), &wire(GROUP_ACTION)); // authenticates IPN 5
@@ -363,23 +362,19 @@ fn same_igtk_rekey_keeps_its_ipn_and_a_new_igtk_activates_at_the_terminal() {
             world.station.is_connected(),
             "same IGTK did not reset IPN 5"
         );
-        world.switches.on(Switch::HoldKeyInstalls);
-        world.receive_verified(at(43), &rekey(&ptk, 4, 0x44, 0x66));
-        assert!(!world.pending_installs.is_empty());
-        world.receive(at(44), &wire(GROUP_DEAUTH_NEW_KEY));
+        world
+            .deliver(at(43), &rekey(&ptk, 4, 0x44, 0x66), verified_meta())
+            .unwrap();
+        let _ = world.deliver(at(44), &wire(GROUP_DEAUTH_NEW_KEY), meta());
         assert!(
             world.station.is_connected(),
-            "new IGTK not active before terminal"
+            "new IGTK not active before its group key is asked for"
         );
-        world.switches.off(Switch::HoldKeyInstalls);
-        for input in world.pending_installs.drain(..).collect::<Vec<_>>() {
-            world.input(at(45), input);
-        }
         world.run(at(45));
         world.receive(at(46), &wire(GROUP_DEAUTH_NEXT));
         assert!(
             world.station.is_connected(),
-            "old IGTK cannot disconnect after terminal"
+            "old IGTK cannot disconnect after it"
         );
         world.receive(at(47), &wire(GROUP_DEAUTH_NEW_KEY));
         assert_released(&mut world);

@@ -236,12 +236,9 @@ fn a_refused_message4_mic_ends_the_handshake_and_removes_its_keys() {
         // The pairwise key, then the group key: the engine refuses once
         // both are in.
         let pairwise = world.pending_installs.pop().unwrap();
-        world.input(at(35), pairwise);
-        world.run(at(35));
-        let group = world.pending_installs.pop().unwrap();
         world.switches.off(Switch::HoldKeyInstalls);
         world.station.config.callbacks.blocks.refuse = true;
-        world.input(at(36), group);
+        world.input(at(35), pairwise);
         world.run(at(36));
         world.station.config.callbacks.blocks.refuse = false;
         world.run(at(37));

@@ -10,9 +10,6 @@ use oer_protocols_ieee80211_contracts_port::{SingleEnd, SingleOutcome, TxOutcome
 /// One decision of the station core.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StaEvent {
-    /// A place of the group table came back to its full pool and was
-    /// dropped: it was not out, whose number the pool's creation checks.
-    PlaceLost,
     /// The connected station dropped one RSN input and kept its link.
     RsnInputDropped(RsnDrop),
     /// The station heard one well-formed beacon or probe response while
@@ -169,8 +166,6 @@ pub enum RsnDrop {
     KeyUnwrapFailed,
     /// The group key data exceeded the station's bound.
     KeyDataTooLong,
-    /// An unwrapped group key did not install.
-    GroupInstallFailed,
 }
 
 /// What the scan table did with one beacon or probe response.

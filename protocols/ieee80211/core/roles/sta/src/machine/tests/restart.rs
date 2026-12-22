@@ -122,12 +122,16 @@ fn a_frame_out_at_a_finish_holds_its_place_across_the_restart_until_its_end() {
 fn a_removal_out_at_the_stop_has_no_end_and_the_restart_waits_for_none() {
     installed(|mint| {
         let (mut world, _) = wpa2_connected::<2>(mint);
-        world.switches.on(Switch::HoldGroupRemovals);
+        world.switches.on(Switch::HoldPairwiseRemoval);
         world.command(at(50), 2, StaCommand::Disconnect).unwrap();
         world.run(at(50));
-        assert_eq!(world.pending_removals.len(), 1, "the group removal is out");
+        assert_eq!(
+            world.pending_removals.len(),
+            1,
+            "the pairwise removal is out"
+        );
         let mut world = restarted(world);
-        world.switches.off(Switch::HoldGroupRemovals);
+        world.switches.off(Switch::HoldPairwiseRemoval);
         world.take();
         world.run(at(51));
         assert_eq!(world.take(), []);

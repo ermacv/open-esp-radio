@@ -216,7 +216,7 @@ is read as a proof that borrows the place (`KeyNow::{Empty, Installed}`,
 write is the proof's method: it lends the slot's right to the port's
 sealed write (`LinkCommands::install_pairwise`, `remove_pairwise`,
 `add_agreement`, `end_agreement`; `ControlCommands::install_group`,
-`replace_group`, `select_group`, `remove_group`, `set_receive`,
+`remove_group`, `set_receive`,
 `change_receive`, `end_receive`), which answers at once, and writes the
 successor in the place. Nothing of a slot is begun and polled, and no
 right leaves its place (`tests/ui/a_key_write_is_the_places.rs`). When a

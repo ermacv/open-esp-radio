@@ -1,9 +1,9 @@
-//! One receive boundary for station Data and EAPOL.
+//! A station's reading of a data MPDU, before its MSDUs are told apart. Its
+//! packet number is the data engine's to check.
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
-use crate::ccmp::{CcmpRxProtection, CcmpRxReplayEpoch};
-use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
+use oer_protocols_ieee802_wire::Eui48Kind;
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
     ccmp::CcmpHeader,
@@ -20,8 +20,9 @@ pub enum RxDropReason {
     Fragmented,
     Protection,
     Integrity,
-    Replay,
     Payload,
+    /// Data, where only EAPOL is taken.
+    Data,
     NotConnected,
 }
 
@@ -33,23 +34,21 @@ pub enum Integrity {
 }
 
 /// A data MPDU admitted once, before demultiplexing its MSDUs by EtherType.
-/// The private fields preserve its header, crypto and replay checks.
+/// The private fields preserve its header and crypto checks.
 pub struct AdmittedData<'a> {
     header: DecodedHeader<'a>,
     payload: &'a [u8],
     protected: bool,
 }
 impl<'a> AdmittedData<'a> {
-    /// Admit one infrastructure downlink. Protected MPDUs require a current
-    /// replay owner and explicit integrity evidence; checking commits PN once.
-    /// Null, QoS Null and other subtypes without an MSDU are rejected before
-    /// replay admission, even when bytes resembling LLC/SNAP follow the header.
+    /// Admit one infrastructure downlink. Protected MPDUs require explicit
+    /// integrity evidence. Null, QoS Null and other subtypes without an MSDU
+    /// are rejected, even when bytes resembling LLC/SNAP follow the header.
     pub fn admit(
         header: DecodedHeader<'a>,
         local: OwnAddress,
         bssid: Bssid,
         integrity: Integrity,
-        replay: Option<&mut CcmpRxReplayEpoch>,
     ) -> Result<Self, RxDropReason> {
         let control = header.control();
         let fields = control.fields();
@@ -70,19 +69,10 @@ impl<'a> AdmittedData<'a> {
             if integrity != Integrity::DecryptedAndVerified {
                 return Err(RxDropReason::Integrity);
             }
-            let replay = replay.ok_or(RxDropReason::Protection)?;
             let (bytes, rest) = payload
                 .split_first_chunk::<{ oer_protocols_ieee80211_wire::ccmp::CCMP_HEADER_LEN }>()
                 .ok_or(RxDropReason::Header)?;
-            let ccmp = CcmpHeader::parse(*bytes).map_err(|_| RxDropReason::Header)?;
-            let protection = if receiver == local.get() {
-                CcmpRxProtection::Pairwise
-            } else {
-                CcmpRxProtection::Group
-            };
-            replay
-                .check(protection, header.qos().map(|qos| qos.tid()), ccmp)
-                .map_err(|_| RxDropReason::Replay)?;
+            CcmpHeader::parse(*bytes).map_err(|_| RxDropReason::Header)?;
             payload = rest;
         }
         Ok(Self {
@@ -91,56 +81,7 @@ impl<'a> AdmittedData<'a> {
             protected: control.protected(),
         })
     }
-    /// Admit one uplink of an access point's BSS: a To-DS data MPDU from
-    /// `peer` addressed to the BSS. A protected MPDU requires explicit
-    /// integrity evidence and the peer's replay owner, which checking
-    /// advances once, under its pairwise lane; a peer sends nothing under
-    /// the group key. Null, QoS Null and other subtypes without an MSDU are
-    /// rejected before replay admission.
-    pub fn admit_uplink(
-        header: DecodedHeader<'a>,
-        bssid: Bssid,
-        peer: Eui48,
-        integrity: Integrity,
-        replay: Option<&mut CcmpRxReplayEpoch>,
-    ) -> Result<Self, RxDropReason> {
-        let control = header.control();
-        let fields = control.fields();
-        if !control.is_data() || fields.no_data() || fields.from_ds() || !fields.to_ds() {
-            return Err(RxDropReason::FrameKind);
-        }
-        if header.receiver() != bssid.get() || header.transmitter() != peer {
-            return Err(RxDropReason::Address);
-        }
-        if control.more_fragments() || header.sequence_control().fragment() != 0 {
-            return Err(RxDropReason::Fragmented);
-        }
-        let mut payload = header.body();
-        if control.protected() {
-            if integrity != Integrity::DecryptedAndVerified {
-                return Err(RxDropReason::Integrity);
-            }
-            let replay = replay.ok_or(RxDropReason::Protection)?;
-            let (bytes, rest) = payload
-                .split_first_chunk::<{ oer_protocols_ieee80211_wire::ccmp::CCMP_HEADER_LEN }>()
-                .ok_or(RxDropReason::Header)?;
-            let ccmp = CcmpHeader::parse(*bytes).map_err(|_| RxDropReason::Header)?;
-            replay
-                .check(
-                    CcmpRxProtection::Pairwise,
-                    header.qos().map(|qos| qos.tid()),
-                    ccmp,
-                )
-                .map_err(|_| RxDropReason::Replay)?;
-            payload = rest;
-        }
-        Ok(Self {
-            header,
-            payload,
-            protected: control.protected(),
-        })
-    }
-    /// Whether this MPDU passed CCMP integrity and replay admission.
+    /// Whether this MPDU was protected, its integrity verified.
     pub const fn protected(&self) -> bool {
         self.protected
     }
@@ -161,8 +102,8 @@ impl<'a> AdmittedData<'a> {
 mod tests {
     extern crate std;
     use super::*;
-    use oer_protocols_ieee802_wire::{EtherType, IndividualAddress};
-    use oer_protocols_ieee80211_wire::ccmp::{CcmpKeyId, CcmpPacketNumber, GroupKeyId};
+    use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
+    use oer_protocols_ieee80211_wire::ccmp::{CcmpKeyId, CcmpPacketNumber};
     use oer_protocols_ieee80211_wire::data::PeerQos;
     use oer_protocols_ieee80211_wire::security::LinkProtection;
     use std::vec::Vec;
@@ -205,127 +146,20 @@ mod tests {
         frame.extend_from_slice(&[0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e, 1, 2, 3]);
         frame
     }
-    fn admit<'a>(
-        frame: &'a [u8],
-        integrity: Integrity,
-        replay: &mut CcmpRxReplayEpoch,
-    ) -> Result<AdmittedData<'a>, RxDropReason> {
+    fn admit<'a>(frame: &'a [u8], integrity: Integrity) -> Result<AdmittedData<'a>, RxDropReason> {
         AdmittedData::admit(
             DecodedHeader::decode(frame).ok_or(RxDropReason::Header)?,
             OwnAddress::new(IndividualAddress::new(Eui48::new([2; 6])).unwrap()),
             Bssid::new(IndividualAddress::new(Eui48::new([4; 6])).unwrap()).unwrap(),
             integrity,
-            Some(replay),
         )
     }
-    /// An uplink of `peer` [4; 6] to the BSS [2; 6] for [6; 6].
-    fn uplink(protection: LinkProtection, number: u64) -> Vec<u8> {
-        let protected = protection == LinkProtection::Ccmp;
-        let mut frame = std::vec![0; 24];
-        let control: u16 = 0x0108 | if protected { 0x4000 } else { 0 };
-        frame[..2].copy_from_slice(&control.to_le_bytes());
-        frame[4..10].copy_from_slice(&[2; 6]);
-        frame[10..16].copy_from_slice(&[4; 6]);
-        frame[16..22].copy_from_slice(&[6; 6]);
-        if protected {
-            frame.extend_from_slice(
-                &CcmpHeader::new(
-                    CcmpPacketNumber::new(number).unwrap(),
-                    CcmpKeyId::new(0).unwrap(),
-                )
-                .encode(),
-            );
-        }
-        frame.extend_from_slice(&[0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x00, 9, 8]);
-        frame
-    }
-
-    fn admit_uplink<'a>(
-        frame: &'a [u8],
-        peer: [u8; 6],
-        integrity: Integrity,
-        replay: Option<&mut CcmpRxReplayEpoch>,
-    ) -> Result<AdmittedData<'a>, RxDropReason> {
-        AdmittedData::admit_uplink(
-            DecodedHeader::decode(frame).ok_or(RxDropReason::Header)?,
-            Bssid::new(IndividualAddress::new(Eui48::new([2; 6])).unwrap()).unwrap(),
-            Eui48::new(peer),
-            integrity,
-            replay,
-        )
-    }
-
-    #[test]
-    fn an_uplink_names_its_peer_and_the_bss_and_passes_its_replay_owner_once() {
-        let mut replay =
-            CcmpRxReplayEpoch::new([0; 8], GroupKeyId::new(1).unwrap(), [0; 8]).unwrap();
-        let frame = uplink(LinkProtection::Ccmp, 5);
-        // Another transmitter, a downlink and an unverified frame are refused.
-        assert!(matches!(
-            admit_uplink(
-                &frame,
-                [5; 6],
-                Integrity::DecryptedAndVerified,
-                Some(&mut replay)
-            ),
-            Err(RxDropReason::Address)
-        ));
-        assert!(matches!(
-            admit_uplink(
-                &packet(PeerQos::NonQos, HtControl::Absent, LinkProtection::Open),
-                [4; 6],
-                Integrity::Unverified,
-                None
-            ),
-            Err(RxDropReason::FrameKind)
-        ));
-        assert!(matches!(
-            admit_uplink(&frame, [4; 6], Integrity::Unverified, Some(&mut replay)),
-            Err(RxDropReason::Integrity)
-        ));
-        let admitted = admit_uplink(
-            &frame,
-            [4; 6],
-            Integrity::DecryptedAndVerified,
-            Some(&mut replay),
-        )
-        .unwrap();
-        assert!(admitted.protected());
-        let msdu = admitted.msdus().unwrap().next().unwrap().unwrap();
-        assert_eq!(msdu.ether_type, EtherType::new(0x0800));
-        assert_eq!(msdu.payload, [9, 8]);
-        assert_eq!(msdu.destination, Eui48::new([6; 6]));
-        assert_eq!(msdu.source, Eui48::new([4; 6]));
-        // The same packet number again is a replay.
-        assert!(matches!(
-            admit_uplink(
-                &frame,
-                [4; 6],
-                Integrity::DecryptedAndVerified,
-                Some(&mut replay)
-            ),
-            Err(RxDropReason::Replay)
-        ));
-        // An open uplink needs no replay owner.
-        assert!(
-            admit_uplink(
-                &uplink(LinkProtection::Open, 0),
-                [4; 6],
-                Integrity::Unverified,
-                None
-            )
-            .is_ok()
-        );
-    }
-
     #[test]
     fn a_downlink_is_the_bss_s_to_this_station_or_to_a_group() {
         let address = |at: usize, octets: [u8; 6]| {
             let mut frame = packet(PeerQos::NonQos, HtControl::Absent, LinkProtection::Open);
             frame[at..at + 6].copy_from_slice(&octets);
-            let mut replay =
-                CcmpRxReplayEpoch::new([0; 8], GroupKeyId::new(1).unwrap(), [0; 8]).unwrap();
-            admit(&frame, Integrity::Unverified, &mut replay).err()
+            admit(&frame, Integrity::Unverified).err()
         };
         assert_eq!(address(4, [2; 6]), None);
         assert_eq!(address(4, [0xff; 6]), None);
@@ -342,24 +176,16 @@ mod tests {
         ] {
             for protected in [LinkProtection::Open, LinkProtection::Ccmp] {
                 let frame = packet(qos, ht, protected);
-                let mut replay =
-                    CcmpRxReplayEpoch::new([0; 8], GroupKeyId::new(1).unwrap(), [0; 8]).unwrap();
                 if protected == LinkProtection::Ccmp {
                     assert!(matches!(
-                        admit(&frame, Integrity::Unverified, &mut replay),
+                        admit(&frame, Integrity::Unverified),
                         Err(RxDropReason::Integrity)
                     ));
                 }
-                let admitted = admit(&frame, Integrity::DecryptedAndVerified, &mut replay).unwrap();
+                let admitted = admit(&frame, Integrity::DecryptedAndVerified).unwrap();
                 let parts = admitted.msdus().unwrap().next().unwrap().unwrap();
                 assert_eq!(parts.ether_type, EtherType::new(0x888e));
                 assert_eq!(parts.payload, [1, 2, 3]);
-                if protected == LinkProtection::Ccmp {
-                    assert!(matches!(
-                        admit(&frame, Integrity::DecryptedAndVerified, &mut replay),
-                        Err(RxDropReason::Replay)
-                    ));
-                }
             }
         }
     }
@@ -379,16 +205,9 @@ mod tests {
             6, 6, 6, 6, 6, 6, // Injected source.
             0, 10, 0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x06, 0xde, 0xad,
         ]);
-        let mut replay =
-            CcmpRxReplayEpoch::new([0; 8], GroupKeyId::new(1).unwrap(), [0; 8]).unwrap();
-        let admitted = admit(&frame, Integrity::DecryptedAndVerified, &mut replay).unwrap();
+        let admitted = admit(&frame, Integrity::DecryptedAndVerified).unwrap();
         assert!(admitted.protected());
         assert!(matches!(admitted.msdus(), Err(RxDropReason::Payload)));
-        // The rejected payload cannot be retried with its already admitted PN.
-        assert!(matches!(
-            admit(&frame, Integrity::DecryptedAndVerified, &mut replay),
-            Err(RxDropReason::Replay)
-        ));
     }
 
     #[test]
@@ -405,9 +224,7 @@ mod tests {
                     protected,
                 );
                 frame[0] = 0x08 | (subtype << 4);
-                let mut replay =
-                    CcmpRxReplayEpoch::new([0; 8], GroupKeyId::new(1).unwrap(), [0; 8]).unwrap();
-                let result = admit(&frame, Integrity::DecryptedAndVerified, &mut replay);
+                let result = admit(&frame, Integrity::DecryptedAndVerified);
                 if matches!(subtype, 0..=3 | 8..=11) {
                     let admitted = result.unwrap();
                     let parts = admitted.msdus().unwrap().next().unwrap().unwrap();
@@ -418,29 +235,18 @@ mod tests {
                         matches!(result, Err(RxDropReason::FrameKind)),
                         "subtype {subtype}"
                     );
-                    // Rejected Null/reserved bodies cannot consume the PN of
-                    // a subsequent real data frame on the same replay lane.
-                    frame[0] = if subtype >= 8 { 0x88 } else { 0x08 };
-                    assert!(admit(&frame, Integrity::DecryptedAndVerified, &mut replay).is_ok());
                 }
             }
         }
     }
     #[test]
-    fn a_short_header_never_reaches_replay_admission() {
+    fn a_short_header_is_refused() {
         let frame = packet(PeerQos::Qos, HtControl::Present, LinkProtection::Ccmp);
         for length in 0..38 {
-            let mut replay =
-                CcmpRxReplayEpoch::new([0; 8], GroupKeyId::new(1).unwrap(), [0; 8]).unwrap();
             assert!(matches!(
-                admit(
-                    &frame[..length],
-                    Integrity::DecryptedAndVerified,
-                    &mut replay
-                ),
+                admit(&frame[..length], Integrity::DecryptedAndVerified),
                 Err(RxDropReason::Header)
             ));
-            assert!(admit(&frame, Integrity::DecryptedAndVerified, &mut replay).is_ok());
         }
     }
 
@@ -450,14 +256,11 @@ mod tests {
             return;
         };
         for integrity in [Integrity::Unverified, Integrity::DecryptedAndVerified] {
-            let mut replay =
-                CcmpRxReplayEpoch::new([0; 8], GroupKeyId::new(1).unwrap(), [0; 8]).unwrap();
             let Ok(admitted) = AdmittedData::admit(
                 header,
                 OwnAddress::new(IndividualAddress::new(Eui48::new([2; 6])).unwrap()),
                 Bssid::new(IndividualAddress::new(Eui48::new([4; 6])).unwrap()).unwrap(),
                 integrity,
-                Some(&mut replay),
             ) else {
                 continue;
             };

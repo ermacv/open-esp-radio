@@ -1795,30 +1795,6 @@ impl<'id, L: Served, const PLACES: usize, R> ControlCommands<'id> for ModelPort<
         self.stamp_key(I::ROLE, slot.index(), KeyOf::Group(key_id));
     }
 
-    fn replace_group<I: InterfaceRole>(
-        &mut self,
-        _token: Sealed,
-        installed: &InstalledGroup<'id, I>,
-        key_id: GroupKeyId,
-        _key: &Ccmp128Key,
-    ) {
-        self.call();
-        self.set_group::<I>(installed.index(), Slot::Held);
-        self.unstamp_key(I::ROLE, installed.index(), |of| {
-            matches!(of, KeyOf::Group(_))
-        });
-        self.stamp_key(I::ROLE, installed.index(), KeyOf::Group(key_id));
-    }
-
-    fn select_group<I: InterfaceRole>(
-        &mut self,
-        _token: Sealed,
-        installed: &InstalledGroup<'id, I>,
-    ) {
-        self.call();
-        self.set_group::<I>(installed.index(), Slot::Held);
-    }
-
     fn remove_group<I: InterfaceRole>(
         &mut self,
         _token: Sealed,
