@@ -9,10 +9,11 @@ execute its typed transmit and key-install requests.
 | Module | Responsibility |
 | --- | --- |
 | `akm` | Key descriptor version, PTK expansion and EAPOL-Key MIC of each `oer_protocols_ieee80211_wire::security::rsn::Akm` |
-| `sae` | The station's SAE, computed inside its step, and what both sides share: the password, the keys and the Confirm; the Commit and Confirm body codecs are `oer_protocols_ieee80211_wire::sae` |
+| `sae` | What both sides of SAE share: the password, the keys and the Confirm; the Commit and Confirm body codecs are `oer_protocols_ieee80211_wire::sae` |
+| `sae::station` | A station's three computations: its Commit, the check of the access point's, the keys |
 | `sae::responder`, `sae::anti_clogging` | An access point's SAE exchanges with its stations, and the anti-clogging tokens |
 | `sae::computation`, `sae::token` | SAE's computation as operations of a curve engine, one at a time: the three parts of an exchange, and a network's password token |
-| `bip`, `management_ccmp` | BIP IPN allocation and replay, and the management CCMP receiver over the stateless transforms in `oer-protocols-ieee80211-core-security-cipher`; the management receiver's PN frontier is `oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayFrontier`; their receive errors add `Replay` to the transform's refusals |
+| `bip`, `management_ccmp` | BIP replay, and the management CCMP receiver over the stateless transforms in `oer-protocols-ieee80211-core-security-cipher`; the management receiver's PN frontier is `oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayFrontier`; their receive errors add `Replay` to the transform's refusals |
 | `element` | Association RSN element policy and selection of its first supported suite; wire syntax is `oer_protocols_ieee80211_wire::security::rsn` |
 | `crypto` | Zeroizing PMK/PTK owners, PSK passphrase derivation and the association security binding |
 | `nonce` | Boot-seeded ChaCha20 owner for fresh nonces and a run's group key: a role's `oer_portable_crypto::random::RandomSource` |
@@ -152,17 +153,13 @@ frame cannot roll it back. The station owns the bounded deferred-frame policy
 and TX ordering.
 
 
-`BipTransmitter` retains the last protected `BipPacketNumber`, a distinct
-48-bit domain from a CCMP PN. It returns `BipTransmitError::Exhausted` when
-no larger IPN remains (the IGTK must be replaced), or `InvalidFrame` for an
-invalid length or insufficient output capacity. Refusal consumes no IPN and
-leaves the frame unchanged. `BipReceiver` rejects repeats and rollbacks and
-commits its frontier only after MIC verification; repeated delivery of the
-same IGTK can only raise that frontier. Both use upper-MAC's typed
-`packet_number` mechanism, shared with CCMP. The IPN frontiers are public
-values and are not zeroized; IGTK material still zeroizes on drop. The IGTK
-epoch's owner retains its transmit state across an AP restart or channel
-move rather than reusing IPNs under the same key.
+`BipReceiver` retains the last accepted `BipPacketNumber`, a distinct 48-bit
+domain from a CCMP PN. It rejects repeats and rollbacks and commits its
+frontier only after MIC verification; repeated delivery of the same IGTK can
+only raise that frontier. It uses upper-MAC's typed `packet_number` mechanism,
+shared with CCMP. The IPN frontier is a public value and is not zeroized; IGTK
+material zeroizes on drop. No role sends a robust group-addressed frame, and
+the sender the tests use is theirs.
 
 IEEE Std 802.11-2020 9.4.2.54 defines the MME's six-octet IPN;
 12.5.4.4-.6 require strictly increasing 48-bit IPNs and rejection of a
@@ -180,13 +177,12 @@ array types; owned variable-length bytes use zeroizing bounded vectors.
 Public frame/element views return their typed parse errors instead of relying
 on a successful earlier parse. All callers propagate or handle these errors.
 
-The station's SAE (`sae.rs`) computes with `p256`'s points. Its field and point conversions retain `CtOption` validity through both H2E
-maps, inversions, square roots and constant-time coordinate selection. Only
-the final invariant validity is converted to `SaeError::Crypto` at the public
-operation boundary; intermediate values never cause a secret-dependent early
-return. Commit secrets retain validated scalar types. Point conversion uses
-`DecompressPoint` and checked field coordinates without the SEC1 tag parser.
-Encoding a commit reconstructs y with a field square root, adding one exponentiation.
+SAE's own arithmetic (`sae/arithmetic.rs`) is modulo the curve's prime and
+order, by the same steps for every value. A secret decides no branch: what a
+round of hunting and pecking or a candidate of the map gave is kept by
+constant-time selection. Points, roots and inverses are operations of a curve
+engine. The tests compute SAE a second time with `p256`'s whole points
+(`sae/whole.rs`), a peer that shares no step of the product's computation.
 Tests retain local allowances for assertions and fixture construction. The
 `test-support` feature exposes owned-buffer invalidation only for caller
 regressions; production owners have no such mutator.
@@ -212,7 +208,6 @@ names its PMK by the PMKID KDE.
 
 ## Known defects
 
-- **The station ignores the groups an access point names as rejected.**
-  `sae.rs::SaeCommit::process` always derives the keyseed with a zero salt.
-  The station offers one group, so an access point has none to name.
-- **The station's SAE holds its step** for whole computations on the curve.
+- **The station ignores the groups an access point names as rejected**
+  (`sae/station.rs::SaeCommitted::offered`): its keyseed's salt is zeros. The
+  station offers one group, so an access point has none to name.

@@ -2835,6 +2835,7 @@ dependencies = [
  "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-crypto",
+ "oer-portable-curve-software",
  "oer-portable-events",
  "oer-portable-memory",
  "oer-portable-time",

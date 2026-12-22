@@ -1,10 +1,10 @@
 use super::*;
-use oer_protocols_ieee80211_core_security_rsn::{
-    Ptk, PtkContext, frames::RsnTxFrame, sae::SaeKeys,
-};
+use crate::join::sae::peer::{AccessPoint, Curve, credential};
+use oer_protocols_ieee80211_core_security_rsn::{Ptk, PtkContext, frames::RsnTxFrame};
 use oer_protocols_ieee80211_wire::sae::SaeCommitValues;
 use oer_protocols_ieee80211_wire::security::SaePwe;
 use oer_protocols_ieee80211_wire::security::rsn::{Akm, RsnElement};
+use oer_protocols_ieee80211_wire::status::StatusCode;
 use std::vec;
 
 /// Whether a WPA3 network also admits WPA2's PSK: its transition mode.
@@ -27,15 +27,6 @@ fn advertised(transition: Transition, pwe: SaePwe) -> Vec<u8> {
         beacon.extend_from_slice(&[244, 1, 0x20]);
     }
     beacon
-}
-
-fn personal() -> StaSecurity {
-    StaSecurity::Personal {
-        password: SaePassword::new(b"password").unwrap(),
-        // Deliberately unrelated to the SAE password: a SAE handshake must
-        // prove the negotiated PMK, never this provisioned PSK.
-        pmk: Pmk::from_bytes(PMK),
-    }
 }
 
 fn begin(world: &mut World<'_>, beacon: &[u8], start: u32, request: u64) {
@@ -84,7 +75,16 @@ fn peer_authentication(transaction: u16, status: u16, body: &[u8]) -> Vec<u8> {
     wire
 }
 
-fn commit(world: &mut World<'_>, pwe: SaePwe, now: u32) -> SaeKeys {
+/// What the station and the access point share after both Confirms.
+struct Proven {
+    pmk: Pmk,
+    pmkid: oer_protocols_ieee80211_wire::security::Pmkid,
+    /// The access point's Confirm.
+    confirm: Vec<u8>,
+}
+
+/// Answer the station's Commit and take its Confirm, which verifies.
+fn commit(world: &mut World<'_>, pwe: SaePwe, now: u32) -> Proven {
     let commit_wire = world.frames.last().unwrap();
     let (status, body) = outgoing_authentication(commit_wire, 3, 1);
     assert_eq!(
@@ -94,40 +94,25 @@ fn commit(world: &mut World<'_>, pwe: SaePwe, now: u32) -> SaeKeys {
             SaePwe::HuntingAndPecking => 0,
         }
     );
-    let station = SaeCommitValues::parse(body, pwe).unwrap();
-    let element = match pwe {
-        SaePwe::HashToElement => SaePasswordToken::derive(SSID, b"password", None)
-            .unwrap()
-            .password_element(Eui48::new(BSSID), Eui48::new(LOCAL)),
-        SaePwe::HuntingAndPecking => SaePasswordElement::hunting_and_pecking(
-            b"password",
-            Eui48::new(BSSID),
-            Eui48::new(LOCAL),
-        )
-        .unwrap(),
-    };
-    let peer = SaeCommit::new(
-        &element,
-        &SaeCommitSecret::new([0x40; 32]),
-        &SaeCommitSecret::new([0x41; 32]),
-    )
-    .unwrap();
-    let keys = peer.process(station).unwrap();
-    let mut body = [0; oer_protocols_ieee80211_wire::sae::SAE_COMMIT_LEN];
-    let length = peer.values().encode(None, pwe, &mut body).unwrap();
-    world.receive(at(now), &peer_authentication(1, status, &body[..length]));
+    let mut peer = AccessPoint::new(BSSID, LOCAL, credential(SSID, b"password"));
+    let reply = peer.commit(StatusCode::new(status), body);
+    world.receive(
+        at(now),
+        &peer_authentication(1, status, reply.body.as_bytes()),
+    );
     let (status, confirm) = outgoing_authentication(world.frames.last().unwrap(), 3, 2);
     assert_eq!(status, 0);
-    assert_eq!(keys.verify_peer_confirm(confirm), Ok(1));
-    keys
+    let (accepted, confirm) = peer.confirm(confirm);
+    Proven {
+        pmk: accepted.pmk,
+        pmkid: accepted.pmkid,
+        confirm,
+    }
 }
 
-fn authenticate(world: &mut World<'_>, pwe: SaePwe, now: u32) -> SaeKeys {
+fn authenticate(world: &mut World<'_>, pwe: SaePwe, now: u32) -> Proven {
     let keys = commit(world, pwe, now);
-    world.receive(
-        at(now + 1),
-        &peer_authentication(2, 0, &keys.own_confirm(1)),
-    );
+    world.receive(at(now + 1), &peer_authentication(2, 0, &keys.confirm));
     keys
 }
 
@@ -243,7 +228,7 @@ fn a_refused_message4_mic_ends_the_handshake_and_removes_its_keys() {
         let beacon = advertised(Transition::SaeOnly, SaePwe::HuntingAndPecking);
         begin(&mut world, &beacon, 0, 91);
         let keys = authenticate(&mut world, SaePwe::HuntingAndPecking, 30);
-        let pmk = keys.pmk().duplicate();
+        let pmk = keys.pmk.duplicate();
         let (_, message3) = handshake_message3(&mut world, &beacon, Akm::Sae, &pmk, 32);
         let eapol = world.eapol.len();
         world.switches.on(Switch::HoldKeyInstalls);
@@ -324,7 +309,7 @@ fn wire_peer_connects_sae_only_transition_and_resumes_pmksa() {
                         0, 0x0f, 0xac, 2
                     ])
                 ));
-                let pmk = keys.pmk().duplicate();
+                let pmk = keys.pmk.duplicate();
                 finish_handshake(&mut world, &beacon, Akm::Sae, &pmk, 32);
                 world.command(at(40), 92, StaCommand::Disconnect).unwrap();
                 world.run(at(40));
@@ -334,7 +319,7 @@ fn wire_peer_connects_sae_only_transition_and_resumes_pmksa() {
                 world.answer_authentication(at(130), 0);
                 let association = association_rsn(&world);
                 let rsn = RsnElement::parse(&association).unwrap();
-                assert_eq!(rsn.pmkids().collect::<Vec<_>>(), [keys.pmkid()]);
+                assert_eq!(rsn.pmkids().collect::<Vec<_>>(), [keys.pmkid]);
                 assert!(rsn.akm_suites().contains(
                     oer_protocols_ieee80211_wire::security::rsn::AkmSuite::from_octets([
                         0, 0x0f, 0xac, 8
@@ -373,7 +358,7 @@ fn invalid_confirm_returns_credits_and_never_caches_the_pmk() {
         let beacon = advertised(Transition::WithPsk, SaePwe::HuntingAndPecking);
         begin(&mut world, &beacon, 0, 91);
         let keys = commit(&mut world, SaePwe::HuntingAndPecking, 30);
-        let mut confirm = keys.own_confirm(1);
+        let mut confirm = keys.confirm;
         confirm[2] ^= 1;
         world.receive(at(31), &peer_authentication(2, 0, &confirm));
         assert!(world.seen.contains(&Seen::Notify(StaNotice::Disconnected(
@@ -432,32 +417,163 @@ fn anti_clogging_response_waits_for_the_commit_out_without_extending_the_deadlin
     });
 }
 
+/// The one completion the engine holds.
+fn held(world: &mut World<'_>) -> Completion<StationAsker> {
+    let CurveEngine::Holds(held) = &mut world.curve else {
+        panic!("the engine holds");
+    };
+    assert_eq!(held.len(), 1, "one operation is out at a time");
+    held.pop().unwrap()
+}
+
+/// A stop of the engine, at our Commit and at the keys, ends the attempt by
+/// a reason of its own, and the next attempt goes through.
 #[test]
-fn password_element_invariant_is_a_local_fault_with_its_peer_and_derivation() {
-    for pwe in [
-        oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
-        oer_protocols_ieee80211_wire::security::SaePwe::HashToElement,
-    ] {
-        assert_eq!(
-            sae_derivation_failure(
-                oer_protocols_ieee80211_core_security_rsn::sae::SaeError::Crypto,
-                BSSID,
-                pwe
-            ),
-            StaDisconnectReason::Sae(StaSaeFailure::Crypto {
-                peer: BSSID,
-                pwe: pwe.into()
-            })
+fn a_stopped_curve_engine_ends_one_attempt_and_nothing_else() {
+    for (stop, commits) in [(0, 0), (1, 0), (2, 1), (5, 1)] {
+        installed(|mint| {
+            let mut world = World::with_security(mint, 3, personal());
+            let beacon = advertised(Transition::SaeOnly, SaePwe::HashToElement);
+            world.curve = CurveEngine::Runs(Curve {
+                stop: Some(stop),
+                asked: 0,
+            });
+            begin(&mut world, &beacon, 0, 91);
+            if commits == 1 {
+                let (status, body) = outgoing_authentication(world.frames.last().unwrap(), 3, 1);
+                let mut peer = AccessPoint::new(BSSID, LOCAL, credential(SSID, b"password"));
+                let reply = peer.commit(StatusCode::new(status), body);
+                world.receive(
+                    at(30),
+                    &peer_authentication(1, status, reply.body.as_bytes()),
+                );
+            }
+            assert!(
+                world.seen.contains(&Seen::Notify(StaNotice::Disconnected(
+                    StaDisconnectReason::Sae(StaSaeFailure::EngineStopped)
+                ))),
+                "{stop}"
+            );
+            assert!(matches!(world.station.state, State::Idle));
+            assert_eq!(world.station.curve, CurveUse::None);
+            begin(&mut world, &beacon, 100, 92);
+            let keys = authenticate(&mut world, SaePwe::HashToElement, 130);
+            finish_handshake(&mut world, &beacon, Akm::Sae, &keys.pmk, 132);
+        });
+    }
+}
+
+/// While the keys are computed no deadline of the join's runs: an engine that
+/// takes a minute is not an access point that is silent.
+#[test]
+fn a_slow_engine_is_not_told_as_a_silent_access_point() {
+    installed(|mint| {
+        let mut world = World::with_security(mint, 3, personal());
+        let beacon = advertised(Transition::SaeOnly, SaePwe::HashToElement);
+        begin(&mut world, &beacon, 0, 91);
+        assert!(world.station.poll_deadline().is_some());
+        let (status, body) = outgoing_authentication(world.frames.last().unwrap(), 3, 1);
+        let mut peer = AccessPoint::new(BSSID, LOCAL, credential(SSID, b"password"));
+        let reply = peer.commit(StatusCode::new(status), body);
+        world.curve = CurveEngine::Holds(Vec::new());
+        world.receive(
+            at(30),
+            &peer_authentication(1, status, reply.body.as_bytes()),
         );
-        assert_eq!(
-            sae_derivation_failure(
-                oer_protocols_ieee80211_core_security_rsn::sae::SaeError::NoPasswordElement,
-                BSSID,
-                pwe
-            ),
-            StaDisconnectReason::Sae(StaSaeFailure::Protocol(
-                oer_protocols_ieee80211_core_security_rsn::sae::SaeError::NoPasswordElement
-            ))
-        );
+        for operation in 1..=4 {
+            let now = at(30 + 15_000 * operation);
+            assert_eq!(world.station.poll_deadline(), None);
+            world.input(now, StaInput::Tick);
+            world.run(now);
+            let completion = held(&mut world);
+            world.input(now, StaInput::Computed(completion));
+            world.run(now);
+        }
+        let (_, confirm) = outgoing_authentication(world.frames.last().unwrap(), 3, 2);
+        drop(peer.confirm(confirm));
+        assert_eq!(world.station.poll_deadline(), Some(at(60_030 + 2_000)));
+    });
+}
+
+/// An operation that outlives its join says nothing to the next one, which
+/// sends nothing and asks for nothing until it came, and then computes its
+/// own.
+#[test]
+fn a_new_attempt_waits_for_the_operation_of_the_one_given_up() {
+    /// How the first attempt ends.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum GivenUp {
+        Command,
+        PortStop,
+        /// Its access point sends it away while the keys are computed.
+        Peer,
+    }
+    for given_up in [GivenUp::Command, GivenUp::PortStop, GivenUp::Peer] {
+        installed(|mint| {
+            let mut world = World::with_security(mint, 3, personal());
+            let beacon = advertised(Transition::SaeOnly, SaePwe::HashToElement);
+            if given_up == GivenUp::Peer {
+                begin(&mut world, &beacon, 0, 91);
+                let (status, body) = outgoing_authentication(world.frames.last().unwrap(), 3, 1);
+                let mut peer = AccessPoint::new(BSSID, LOCAL, credential(SSID, b"password"));
+                let reply = peer.commit(StatusCode::new(status), body);
+                world.curve = CurveEngine::Holds(Vec::new());
+                world.receive(
+                    at(30),
+                    &peer_authentication(1, status, reply.body.as_bytes()),
+                );
+            } else {
+                world.curve = CurveEngine::Holds(Vec::new());
+                begin(&mut world, &beacon, 0, 91);
+            }
+            let late = held(&mut world);
+            assert_eq!(world.station.curve, CurveUse::None, "it is the exchange's");
+            match given_up {
+                GivenUp::PortStop => world = restarted(world),
+                GivenUp::Command => {
+                    world.command(at(40), 92, StaCommand::Disconnect).unwrap();
+                    world.run(at(40));
+                }
+                GivenUp::Peer => {
+                    let mut away = peer_authentication(3, 0, &[]);
+                    away[0] = 0xc0;
+                    world.receive(at(40), &away);
+                }
+            }
+            assert!(matches!(world.station.state, State::Idle));
+            assert_eq!(world.station.curve, CurveUse::Abandoned, "{given_up:?}");
+            let frames = world.frames.len();
+            begin(&mut world, &beacon, 100, 93);
+            assert!(matches!(
+                world.station.state,
+                State::Join(Join {
+                    step: JoinStep::Sae(_),
+                    ..
+                })
+            ));
+            assert_eq!(world.station.poll_deadline(), None);
+            world.input(at(9_000), StaInput::Tick);
+            world.run(at(9_000));
+            let CurveEngine::Holds(held) = &world.curve else {
+                panic!("the engine holds");
+            };
+            assert!(held.is_empty(), "nothing is asked for");
+            // The probes alone.
+            assert!(
+                world.frames[frames..]
+                    .iter()
+                    .all(|frame| frame[0] & 0xfc == 0x40)
+            );
+            world.curve = CurveEngine::Runs(Curve::default());
+            world.input(at(9_001), StaInput::Computed(late));
+            world.run(at(9_001));
+            assert_eq!(world.station.curve, CurveUse::None);
+            let CurveEngine::Runs(curve) = &world.curve else {
+                panic!("the engine runs");
+            };
+            assert_eq!(curve.asked, 2, "the new attempt computes its own Commit");
+            let keys = authenticate(&mut world, SaePwe::HashToElement, 9_002);
+            finish_handshake(&mut world, &beacon, Akm::Sae, &keys.pmk, 9_004);
+        });
     }
 }

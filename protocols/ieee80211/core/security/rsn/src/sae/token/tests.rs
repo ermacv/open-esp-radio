@@ -2,7 +2,7 @@ use std::vec::Vec;
 
 use oer_portable_crypto::block::EngineStopped;
 
-use super::super::{SaePasswordToken, element_bytes};
+use super::super::whole::{SaePasswordToken, element_bytes, sswu};
 use super::*;
 
 /// An engine that stops at the operation `stop`, counted from zero, and
@@ -81,10 +81,9 @@ const SEQUENCE: [&str; 9] = [
     "inverse", "root", "root", "check", "inverse", "root", "root", "check", "add",
 ];
 
-/// Against the station's derivation, which computes with whole points inside
-/// one step, for names, passwords and an identifier.
+/// Against the derivation with whole points inside one step, for names, passwords and an identifier.
 #[test]
-fn a_token_is_the_one_the_station_derives_and_asks_the_same_of_every_password() {
+fn a_token_is_the_one_of_whole_points_and_asks_the_same_of_every_password() {
     for (ssid, password, identifier) in [
         (
             &b"byteme"[..],
@@ -143,8 +142,7 @@ fn a_derivation_asks_nothing_after_its_end() {
 /// The map's exceptional value, whose number to invert is zero, and values
 /// whose first candidate has a root and has none.
 #[test]
-fn the_map_of_any_value_is_the_station_s() {
-    use super::super::sswu;
+fn the_map_of_any_value_is_the_one_of_whole_points() {
     let map = |u: FieldElement| {
         let engine = |base: FieldElement, exponent| {
             let base = operand(&base);

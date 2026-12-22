@@ -1,5 +1,5 @@
-//! The exchanges through their public inputs, against the station's own SAE
-//! (`super::super::SaeCommit`, `SaeKeys`), which computes with whole points
+//! The exchanges through their public inputs, against SAE with whole points
+//! (`super::super::whole`), which computes with whole points
 //! inside one step.
 
 use std::string::{String, ToString};
@@ -10,8 +10,11 @@ use oer_protocols_ieee80211_wire::sae::{
     SAE_COMMIT_LEN, SaeCommitValues, anti_clogging_token, element_coordinates,
 };
 
+use super::super::SaePassword;
 use super::super::token::tests::{Curve, derive};
-use super::super::{SaeCommit, SaeCommitSecret, SaePassword, SaePasswordElement, SaePasswordToken};
+use super::super::whole::{
+    SaeCommit, SaeCommitSecret, SaePasswordElement, SaePasswordToken, engine_scalar,
+};
 use super::*;
 use oer_portable_crypto::random::RandomRefused;
 
@@ -622,8 +625,8 @@ fn the_groups_a_station_was_refused_before_are_the_keyseed_s_salt() {
         // The station's side, written out: its secret, and HKDF-Extract under
         // the groups.
         let theirs = SaeCommitValues::parse(ours.body.as_bytes(), SaePwe::HashToElement).unwrap();
-        let scalar = super::super::scalar_from(&theirs.scalar).unwrap();
-        let element = super::super::peer_element(&theirs.element).unwrap();
+        let scalar = super::super::whole::scalar_from(&theirs.scalar).unwrap();
+        let element = super::super::whole::peer_element(&theirs.element).unwrap();
         let secret = ((station.commit.pwe.0 * scalar) + element) * station.commit.rand;
         let mut salt = [0; 64];
         if groups.len() > 64 {
@@ -636,8 +639,8 @@ fn the_groups_a_station_was_refused_before_are_the_keyseed_s_salt() {
         let keys = SaeKeys::derive(
             &super::super::KeyseedSalt(salt),
             &k,
-            station.commit.own_scalar,
-            scalar,
+            &engine_scalar(station.commit.own_scalar),
+            &engine_scalar(scalar),
             station.commit.values(),
             theirs,
         );
@@ -1004,5 +1007,6 @@ fn the_sizes_of_an_exchange() {
         size_of::<OwnCommit>(),
         size_of::<SaeResponder<4>>(),
     );
-    assert!(size_of::<Exchange>() <= size_of::<Computing>() + 16);
+    let largest = size_of::<Computing>().max(size_of::<SaeKeys>() + size_of::<OwnCommit>());
+    assert!(size_of::<Exchange>() <= largest + 40);
 }

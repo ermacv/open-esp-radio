@@ -161,17 +161,7 @@ fn late_authentication_terminal_overflow_finishes_connect_once_with_all_credits(
 fn handshake_deadline_overflow_finishes_connect_without_sending_eapol() {
     for message1 in [false, true] {
         installed(|mint| {
-            let mut world = World::with_groups::<2>(
-                mint,
-                3,
-                StaSecurity::Personal {
-                    password: oer_protocols_ieee80211_core_security_rsn::sae::SaePassword::new(
-                        b"password",
-                    )
-                    .unwrap(),
-                    pmk: Pmk::from_bytes(PMK),
-                },
-            );
+            let mut world = World::with_groups::<2>(mint, 3, personal());
             world.command(at(0), 404, StaCommand::Connect).unwrap();
             world.run(at(0));
             world.advance();

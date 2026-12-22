@@ -1,0 +1,221 @@
+//! A station's side of SAE: its three computations, as operations of a curve
+//! engine, one at a time.
+//!
+//! A station makes its own Commit ([`SaeCommitting`]), holds it while the
+//! access point's is awaited ([`SaeCommitted`]) and computes the keys of both
+//! ([`SaeKeying`]), the access point's point checked first. Each is given up
+//! for the next one, and any of them by being dropped: its secrets erase.
+//! Frames, time and who owns an operation that outlives its exchange are the
+//! role's.
+
+use oer_portable_crypto::curve::{Completion, Operation};
+use oer_portable_crypto::random::RandomSource;
+use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_wire::sae::SaeCommitValues;
+use oer_protocols_ieee80211_wire::security::SaePwe;
+
+use super::computation::{
+    Asking, Claimed, ElementPart, KeysPart, OwnCommit, OwnPart, PeerCommit, Progress,
+    SaeCredential, SaeFailure,
+};
+use super::{SaeError, SaeKeys};
+
+/// The asker of a station's operations.
+pub struct StationAsker(());
+
+/// Whether a computation has an operation on its way.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SaeComputing {
+    /// The next one is owed.
+    Owed,
+    /// Its completion comes.
+    Out,
+}
+
+impl From<Asking> for SaeComputing {
+    fn from(asking: Asking) -> Self {
+        match asking {
+            Asking::Owed => Self::Owed,
+            Asking::Out => Self::Out,
+        }
+    }
+}
+
+/// The station's Commit, being computed.
+pub struct SaeCommitting {
+    local: Eui48,
+    peer: Eui48,
+    part: OwnPart,
+    asking: Asking,
+    asker: StationAsker,
+}
+
+impl SaeCommitting {
+    /// The Commit of the station `local` to the access point `peer`, by the
+    /// password element of `method`.
+    ///
+    /// # Errors
+    ///
+    /// The addresses give no element.
+    pub fn new(
+        credential: &SaeCredential,
+        method: SaePwe,
+        local: Eui48,
+        peer: Eui48,
+    ) -> Result<Self, SaeFailure> {
+        Ok(Self {
+            local,
+            peer,
+            part: OwnPart::Element(ElementPart::new(method, credential, local, peer)?),
+            asking: Asking::Owed,
+            asker: StationAsker(()),
+        })
+    }
+
+    pub fn computing(&self) -> SaeComputing {
+        self.asking.into()
+    }
+
+    /// The next operation; `None` while one is on its way.
+    pub fn operation<'a>(
+        &'a mut self,
+        credential: &'a SaeCredential,
+    ) -> Option<Operation<'a, StationAsker>> {
+        self.asking.hand_out()?;
+        Some(self.part.operation(&self.asker, credential))
+    }
+
+    /// The operation ended. The Commit's two numbers are drawn from `random`
+    /// once its password element is there.
+    ///
+    /// # Errors
+    ///
+    /// The exchange is over.
+    pub fn completed<R: RandomSource>(
+        self,
+        completion: Completion<StationAsker>,
+        credential: &SaeCredential,
+        random: &mut R,
+    ) -> Result<Progress<Self, SaeCommitted>, SaeFailure> {
+        let Self {
+            local,
+            peer,
+            part,
+            asker,
+            ..
+        } = self;
+        Ok(
+            match part.completed(completion, credential, local, peer, random)? {
+                Progress::Next(part) => Progress::Next(Self {
+                    local,
+                    peer,
+                    part,
+                    asking: Asking::Owed,
+                    asker,
+                }),
+                Progress::Done(own) => Progress::Done(SaeCommitted { own, asker }),
+            },
+        )
+    }
+}
+
+/// The station's Commit, made.
+pub struct SaeCommitted {
+    own: OwnCommit,
+    asker: StationAsker,
+}
+
+/// An access point's Commit whose numbers are in their ranges: one to compute
+/// with, its point still to be checked.
+pub struct SaeClaim(Claimed);
+
+impl SaeCommitted {
+    /// The Commit's scalar and element.
+    pub const fn values(&self) -> &SaeCommitValues {
+        &self.own.values
+    }
+
+    /// Look at the access point's Commit; nothing is computed.
+    ///
+    /// # Errors
+    ///
+    /// It is the station's own, sent back ([`SaeError::Reflection`]), which
+    /// answers nothing; or a number is out of its range.
+    pub fn offered(&self, peer: SaeCommitValues) -> Result<SaeClaim, SaeError> {
+        if peer == self.own.values {
+            return Err(SaeError::Reflection);
+        }
+        // The station offers one group: no other was refused before.
+        Claimed::new(peer, &[]).map(SaeClaim)
+    }
+
+    /// Compute the keys with the access point's Commit.
+    pub fn keying(self, SaeClaim(claimed): SaeClaim) -> SaeKeying {
+        SaeKeying {
+            own: self.own,
+            step: Step::Check(claimed),
+            asking: Asking::Owed,
+            asker: self.asker,
+        }
+    }
+}
+
+/// What of the keys is next.
+enum Step {
+    /// Whether the access point's element is a point.
+    Check(Claimed),
+    Keys(PeerCommit, KeysPart),
+}
+
+/// The keys of both Commits, being computed.
+pub struct SaeKeying {
+    own: OwnCommit,
+    step: Step,
+    asking: Asking,
+    asker: StationAsker,
+}
+
+impl SaeKeying {
+    pub fn computing(&self) -> SaeComputing {
+        self.asking.into()
+    }
+
+    /// The next operation; `None` while one is on its way.
+    pub fn operation(&mut self) -> Option<Operation<'_, StationAsker>> {
+        self.asking.hand_out()?;
+        Some(match &self.step {
+            Step::Check(claimed) => claimed.operation(&self.asker),
+            Step::Keys(peer, part) => part.operation(&self.asker, &self.own, peer),
+        })
+    }
+
+    /// The operation ended.
+    ///
+    /// # Errors
+    ///
+    /// The exchange is over.
+    pub fn completed(
+        self,
+        completion: Completion<StationAsker>,
+    ) -> Result<Progress<Self, SaeKeys>, SaeFailure> {
+        let Self {
+            own, step, asker, ..
+        } = self;
+        let step = match step {
+            Step::Check(claimed) => Step::Keys(claimed.completed(completion)?, KeysPart::Product),
+            Step::Keys(peer, part) => match part.completed(completion, &own, &peer)? {
+                Progress::Next(part) => Step::Keys(peer, part),
+                Progress::Done(keys) => return Ok(Progress::Done(keys)),
+            },
+        };
+        Ok(Progress::Next(Self {
+            own,
+            step,
+            asking: Asking::Owed,
+            asker,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests;

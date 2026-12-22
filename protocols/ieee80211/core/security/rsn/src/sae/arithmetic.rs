@@ -73,15 +73,18 @@ pub(super) fn commit_scalar(
     first: &curve::Scalar,
     second: &curve::Scalar,
 ) -> Option<curve::Scalar> {
-    above_one(
-        &core::ops::Add::add(scalar(first), scalar(second))
-            .to_bytes()
-            .into(),
-    )
+    above_one(&scalar_sum(first, second))
+}
+
+/// `first + second` modulo n.
+pub(super) fn scalar_sum(first: &curve::Scalar, second: &curve::Scalar) -> [u8; SAE_PRIME_LEN] {
+    core::ops::Add::add(scalar(first), scalar(second))
+        .to_bytes()
+        .into()
 }
 
 /// `scalar` for this arithmetic.
-pub(super) fn scalar(scalar: &curve::Scalar) -> Scalar {
+fn scalar(scalar: &curve::Scalar) -> Scalar {
     // Below n by its type.
     Option::from(Scalar::from_repr(FieldBytes::from(*scalar.octets()))).unwrap_or(Scalar::ZERO)
 }

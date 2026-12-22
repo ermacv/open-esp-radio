@@ -237,8 +237,7 @@ computed in software after it. The software engine
 (`portable/curve-software`) is a composition's choice where there is no
 block, and it is where the points of the `p256` crate are;
 `core/security/rsn` keeps that crate's arithmetic modulo the prime and the
-order, and its points for the station's SAE alone, which still computes
-inside its step.
+order, and its points for a test's second opinion alone.
 
 Protocol cores are **sans-IO**: frames, completed operations and the current
 time enter as values; actions and the next deadline leave as values. They

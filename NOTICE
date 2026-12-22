@@ -136,11 +136,6 @@ License:   BSD-3-Clause (text below)
 
 Partly ported and modified:
 
-- protocols/ieee80211/core/security/rsn/src/sae.rs: src/common/sae.c and
-  dragonfly.c
-- protocols/ieee80211/core/security/rsn/src/pmksa.rs: src/ap/pmksa_cache_auth.c
-  and src/ap/wpa_auth.c (the authenticator's cache), src/rsn_supp/pmksa_cache.c
-  and src/rsn_supp/wpa.c (the supplicant's)
 - protocols/ieee80211/core/roles/sta/src/machine/deferred_eapol.rs: behaviour of
   src/rsn_supp/wpa.c
 
