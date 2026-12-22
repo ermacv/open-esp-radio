@@ -349,14 +349,31 @@ pub struct EapolKey<'a> {
 const ZERO_MIC: [u8; EAPOL_KEY_MIC_LEN] = [0; EAPOL_KEY_MIC_LEN];
 
 impl<'a> EapolKey<'a> {
-    /// Check one complete EAPOL-Key packet: its type, its descriptor and
-    /// both of its lengths.
+    /// Check the EAPOL-Key packet `bytes` begins with: its type, its
+    /// descriptor and both of its lengths. What follows its Packet Body is
+    /// none of it.
+    ///
+    /// SOURCE: IEEE Std 802.1X-2020, 11.4 (Validation of received EAPOL PDUs:
+    /// f) the Packet Body lies within the frame, and octets behind it are
+    /// ignored).
     pub fn parse(bytes: &'a [u8]) -> Result<Self, EapolParseError> {
         let () = GEOMETRY;
-        let mut reader = oer_portable_wire::Reader::new(bytes);
         let truncated = |_| EapolParseError::Truncated;
         let [protocol_version, packet_type, length_high, length_low] =
-            reader.read::<EAPOL_HEADER_LEN>().map_err(truncated)?;
+            oer_portable_wire::Reader::new(bytes)
+                .read::<EAPOL_HEADER_LEN>()
+                .map_err(truncated)?;
+        let body_len = usize::from(EapolLength::from_bytes([length_high, length_low]).value());
+        if packet_type != EAPOL_PACKET_TYPE_KEY {
+            return Err(EapolParseError::NotKeyPacket);
+        }
+        if body_len < EAPOL_KEY_FIXED_LEN {
+            return Err(EapolParseError::LengthMismatch);
+        }
+        let packet_len = EAPOL_HEADER_LEN.saturating_add(body_len);
+        let bytes = bytes.get(..packet_len).unwrap_or(bytes);
+        let mut reader = oer_portable_wire::Reader::new(bytes);
+        let _header = reader.array::<EAPOL_HEADER_LEN>().map_err(truncated)?;
         let [descriptor] = reader.read::<1>().map_err(truncated)?;
         let key_information = KeyInformation::from_bytes(reader.read::<2>().map_err(truncated)?);
         let key_length = EapolLength::from_bytes(reader.read().map_err(truncated)?);
@@ -368,14 +385,7 @@ impl<'a> EapolKey<'a> {
         let mic = reader.array::<EAPOL_KEY_MIC_LEN>().map_err(truncated)?;
         let key_data_len = usize::from(reader.u16_be().map_err(truncated)?);
         let key_data = reader.remaining();
-        if packet_type != EAPOL_PACKET_TYPE_KEY {
-            return Err(EapolParseError::NotKeyPacket);
-        }
-        let body_len = usize::from(EapolLength::from_bytes([length_high, length_low]).value());
-        let packet_len = EAPOL_HEADER_LEN
-            .checked_add(body_len)
-            .ok_or(EapolParseError::LengthMismatch)?;
-        if packet_len != bytes.len() || body_len < EAPOL_KEY_FIXED_LEN {
+        if packet_len != bytes.len() {
             return Err(EapolParseError::LengthMismatch);
         }
         if descriptor != RSN_KEY_DESCRIPTOR_TYPE {
@@ -1065,6 +1075,19 @@ mod tests {
         assert_eq!(input, zeroed);
     }
 
+    /// A frame may carry octets behind the packet: whoever sent it, a bridge or
+    /// the access point itself. They are ignored, and are not in the MIC's input.
+    #[test]
+    fn what_follows_the_packet_body_is_none_of_it() {
+        let packet = message4();
+        let bytes = packet.as_bytes();
+        let mut padded = bytes.to_vec();
+        padded.extend([0xa5; 7]);
+        let key = EapolKey::parse(&padded).unwrap();
+        assert_eq!(key.bytes(), bytes);
+        assert_eq!(Ok(key), EapolKey::parse(bytes));
+    }
+
     #[test]
     fn a_packet_refuses_what_it_cannot_be() {
         let packet = message4();
@@ -1083,7 +1106,7 @@ mod tests {
             Err(EapolParseError::NotRsnKeyDescriptor)
         );
         let mut longer = bytes.to_vec();
-        longer.push(0);
+        longer[3] += 1;
         assert_eq!(
             EapolKey::parse(&longer),
             Err(EapolParseError::LengthMismatch)
