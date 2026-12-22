@@ -59,7 +59,7 @@ and the runtime's `drive` carries its steps out on the port.
 | `wire/src/extensions/wmm.rs` | WMM AC parameters and vendor IE parsing |
 | `core/roles/sta/src/events.rs` | The station core's events: lost tokens, dropped RSN input, scan table outcomes |
 | `core/datapath/src/events.rs` (`DataEvent`) | The data plane's events: lost data and how each aggregate settled |
-| `core/upper-mac/src/block_ack/banks.rs` (`RxBlockAckEvent`) | The receive agreements' events: containment, reorder decisions, agreement start and stop |
+| `core/upper-mac/src/block_ack/banks.rs` (`RxBlockAckEvent`) | The receive agreements' events: the requests, reorder decisions, agreement start and stop |
 
 Frame builders, sequence owners and reorder windows use
 `wire::sequence::SequenceNumber`, validating the twelve-bit range at

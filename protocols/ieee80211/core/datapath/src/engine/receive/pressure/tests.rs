@@ -132,10 +132,11 @@ enum Then {
     Nothing,
     /// The next unit from the ring, offered as a newcomer.
     Newcomer,
-    /// The next unit from the ring, retained by the reorder.
+    /// The next unit from the ring, retained by the reorder; in the last
+    /// place, what waited before it is let go, and it behind them.
     Retained,
-    /// The next unit from the ring, offered as a newcomer, then every
-    /// retained one let go in its place: the frame that closes the hole.
+    /// The next unit from the ring, the frame that closes the hole: let go,
+    /// and every retained one behind it.
     Closes,
     /// The next one, which is copied, whole from its fragments: it holds no
     /// place.
@@ -294,14 +295,14 @@ impl World {
                 if self.core.retain_room(self.retained.len(), self.staging) == RetainRoom::Free {
                     self.retained.push(unit);
                 } else {
-                    // The reorder found no room: its window moves, and the
-                    // unit and what it retained are let go.
-                    self.closes(unit, &mut room, problems);
+                    self.retained.push(unit);
+                    self.let_go(&mut room, problems);
                 }
             }
             Then::Closes => {
                 let unit = self.arrive();
-                self.closes(unit, &mut room, problems);
+                self.retained.insert(0, unit);
+                self.let_go(&mut room, problems);
             }
             Then::Msdu => {
                 let unit = self.arrive();
@@ -315,28 +316,19 @@ impl World {
                     self.now,
                     &mut room,
                 );
-                self.carried(unit, decision, Origin::InPlace, problems);
+                self.carried(unit, decision, Origin::Aside, problems);
             }
         }
         self.copy = room.copy;
         self.closed(room, problems);
     }
 
-    /// `unit` closes the hole: offered as a newcomer, then what the reorder
-    /// retained, each in its place.
-    fn closes(&mut self, unit: u8, room: &mut Room, problems: &mut Problems) {
-        self.offer(unit, room, problems);
-        for unit in core::mem::take(&mut self.retained) {
-            let decision = self.core.offer(
-                unit,
-                Self::need(unit),
-                self.link,
-                Taken::InPlace,
-                self.staging,
-                self.now,
-                room,
-            );
-            self.carried(unit, decision, Origin::InPlace, problems);
+    /// The reorder lets go of all it retained, in its order, each offered
+    /// from the place it is in.
+    fn let_go(&mut self, room: &mut Room, problems: &mut Problems) {
+        while !self.retained.is_empty() {
+            let unit = self.retained.remove(0);
+            self.offer(unit, room, problems);
         }
     }
 
@@ -357,12 +349,12 @@ impl World {
             unit,
             Self::need(unit),
             self.link,
-            Taken::Newcomer { outside },
+            Taken::Place { outside },
             self.staging,
             self.now,
             room,
         );
-        self.carried(unit, decision, Origin::Newcomer { last }, problems);
+        self.carried(unit, decision, Origin::Place { last }, problems);
     }
 
     /// A decision about `unit`, carried out on the world's record, and the
@@ -419,8 +411,8 @@ impl World {
         }
         match decision {
             Decision::Lend(unit, (), _) => {
-                if let Origin::Newcomer { last: true } = origin {
-                    problems.push("P6 a newcomer was lent at the last place");
+                if let Origin::Place { last: true } = origin {
+                    problems.push("P6 a unit was lent at the last place");
                 }
                 self.lent.insert(unit);
             }
@@ -440,9 +432,7 @@ impl World {
             }
             Decision::Refused(unit, reason) => {
                 match reason {
-                    RxRefusal::NoPlaceToWait
-                        if !matches!(origin, Origin::Newcomer { last: true }) =>
-                    {
+                    RxRefusal::NoPlaceToWait if !matches!(origin, Origin::Place { last: true }) => {
                         problems
                             .push("P7 a unit was refused for no place to wait with places free");
                     }
@@ -489,8 +479,8 @@ impl World {
                 if head {
                     problems.push("P1 the drain ended on a head it took");
                 }
-                if let Origin::Newcomer { last: true } = origin {
-                    problems.push("P6 a newcomer waits at the last place");
+                if let Origin::Place { last: true } = origin {
+                    problems.push("P6 a unit waits at the last place");
                 }
                 self.waits.push((unit, self.now));
             }
@@ -600,9 +590,10 @@ impl World {
 #[derive(Clone, Copy, Debug)]
 enum Origin {
     Head,
-    InPlace,
-    /// A newcomer, `last` when the world finds it at the last free place.
-    Newcomer {
+    /// From no place: an MSDU whole from its fragments.
+    Aside,
+    /// From a place, `last` when the world finds it in the last free one.
+    Place {
         last: bool,
     },
 }
