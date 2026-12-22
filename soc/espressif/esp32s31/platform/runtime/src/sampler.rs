@@ -1,277 +1,410 @@
-//! A program-counter sampler on a TIMG1 timer, for any image that selects
+//! A sampler of the program counter on a TIMG1 timer, for an image that takes
 //! it: T0 for hart 0, T1 for hart 1.
 //!
-//! The image binds the timer's interrupt above every level it wants to see
-//! and names the [`oer_portable_trace::Observer`] that receives the samples. A
-//! session runs only between [`Sampler::start`] and [`Sampler::stop`];
-//! otherwise the timer is stopped and masked: no tick, no handler entry.
+//! The image binds the timer's interrupt above every level it wants to see. A
+//! session runs between [`Sampler::start`] and [`Sampler::stop`]; outside it
+//! the timer is stopped, and nothing enters the handler.
 //!
 //! The schedule is absolute: tick `k` is due `(k + 1) * period` after the
 //! start on the timer's own counter, which runs on from zero without
 //! reloads. Each tick moves the alarm one period on, so the handler's
-//! latency never shifts later ticks, and a tick whose time passed while
-//! the hart's interrupts were masked fires as soon as they open, at the
-//! code that opened them. Every scheduled tick reports one
-//! [`oer_portable_trace::profile::PcSample`] and, in a trace build, right after it a
-//! [`oer_portable_trace::profile::ReturnSample`] of the interrupted `ra`, which the
-//! staged runtime's interrupt entry recorded
-//! (`oer_soc_espressif_family_platform_runtime::stacks::interrupted_ra`): in a leaf
-//! function such as a memory copy it names the caller. Ticks requested to
-//! stop report none.
+//! latency never shifts later ticks. Ticks that fall into a stretch with the
+//! hart's interrupts masked fire where it opens, one after another: a masked
+//! stretch is counted by its length, at the code that ended it.
 //!
-//! Starting hands the timer's program part and binding to the handler as
-//! one session through a one-slot queue, with the hart's interrupts masked
-//! so that the first tick finds it; stopping asks the handler to hand it
-//! back at its next tick. The handler and the starting task share only the
-//! queues and two atomics, never a lock.
+//! What crosses between the handler and the task is a datum in a queue:
+//!
+//! - the **session**, which is the timer's program with the schedule and the
+//!   account: to the handler at the start, and back at its end. There is one,
+//!   and a queue of one holds it;
+//! - the **stop**, which the handler finds at its next tick;
+//! - the **samples**, of which the task takes what waits. One that finds the
+//!   queue full is left out and counted: it is not left out at random, as a
+//!   full queue means a busy hart, so an account with many missed gives no
+//!   shares.
 
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use oer_portable_bounded::bits::U32;
+use oer_portable_hand_over::{AffineSpscQueue, AffineSpscReceiver, AffineSpscSender};
+use oer_portable_time::Duration;
 
-use oer_portable_hand_over::{AffineSpscReceiver, AffineSpscSender};
-use oer_portable_trace::profile::{PcSample, ReturnSample};
+/// The time between two ticks, within what a sampler runs at.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Period(Duration);
 
-/// The schedule's program: the timer's operations a session needs.
-pub trait Alarm {
-    /// Start the counter from zero with its first alarm `period_us` on.
-    fn start(&mut self, period_us: u64) -> bool;
-    /// Move the alarm to `target_us` on the running counter.
-    fn alarm_at(&mut self, target_us: u64) -> bool;
-    /// Stop and mask the timer.
-    fn disarm(&mut self);
+/// A period no session runs at.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PeriodRefused;
+
+impl Period {
+    /// The shortest: the handler's own run stays a small part of it.
+    pub const LEAST: Duration = Duration::from_micros(50);
+    /// The longest: a stop waits for a tick.
+    pub const MOST: Duration = Duration::from_millis(100);
+
+    /// `period`, from [`Self::LEAST`] to [`Self::MOST`].
+    ///
+    /// # Errors
+    ///
+    /// It lies outside.
+    pub const fn new(period: Duration) -> Result<Self, PeriodRefused> {
+        if period.as_micros() < Self::LEAST.as_micros()
+            || period.as_micros() > Self::MOST.as_micros()
+        {
+            return Err(PeriodRefused);
+        }
+        Ok(Self(period))
+    }
+
+    /// The time between two ticks.
+    pub const fn duration(self) -> Duration {
+        self.0
+    }
 }
 
-/// The timer's program part and the handler's binding, with the schedule.
+/// The timer a session runs on.
+pub trait Alarm {
+    /// Start the counter from zero with its first alarm at `target`.
+    ///
+    /// # Errors
+    ///
+    /// The timer takes no such target.
+    fn start(&mut self, target: Duration) -> Result<(), TargetRefused>;
+    /// Move the alarm to `target` on the running counter.
+    ///
+    /// # Errors
+    ///
+    /// The timer takes no such target.
+    fn alarm_at(&mut self, target: Duration) -> Result<(), TargetRefused>;
+    /// Stop the timer.
+    fn disarm(&mut self);
+    /// `body` with the hart's interrupts masked.
+    fn masked<R>(body: impl FnOnce() -> R) -> R;
+}
+
+/// The timer's counter does not reach the target.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TargetRefused;
+
+/// Where a tick interrupted the hart: three words.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Sample {
+    pc: u32,
+    /// Zero for none: no code lies there.
+    caller: u32,
+    /// The tick above the level's octet.
+    mark: u32,
+}
+
+/// The number of a tick in its session. A session ends with the last.
+type TickNumber = U32<24>;
+
+impl Sample {
+    const fn new(tick: TickNumber, at: Interrupted) -> Self {
+        Self {
+            pc: at.pc,
+            caller: match at.caller {
+                Some(caller) => caller,
+                None => 0,
+            },
+            mark: tick.place::<8>(at.level as u32),
+        }
+    }
+
+    /// The tick, from the session's first.
+    pub const fn tick(self) -> u32 {
+        TickNumber::field::<8>(self.mark).get()
+    }
+
+    /// The interrupted instruction's address.
+    pub const fn pc(self) -> u32 {
+        self.pc
+    }
+
+    /// The interrupted return address register, which names the caller of a
+    /// function that calls nothing; none in an image without the class
+    /// `profile`.
+    pub const fn caller(self) -> Option<u32> {
+        if self.caller == 0 {
+            None
+        } else {
+            Some(self.caller)
+        }
+    }
+
+    /// The interrupted code's raw level.
+    pub const fn level(self) -> u8 {
+        let [level, ..] = self.mark.to_le_bytes();
+        level
+    }
+}
+
+/// What a tick interrupted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Interrupted {
+    pub pc: u32,
+    pub caller: Option<u32>,
+    pub level: u8,
+}
+
+/// Why a session ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum End {
+    /// It was stopped.
+    Stopped,
+    /// The ticks' numbers, or the timer's range, ended before the stop: what
+    /// ran after has no samples.
+    RanOut,
+}
+
+/// A session's account.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Account {
+    /// The ticks of its schedule that came.
+    pub ticks: u32,
+    /// Those whose sample found the queue full.
+    pub missed: u32,
+    pub end: End,
+}
+
+/// The timer's program with the schedule and the account.
 pub struct Session<A> {
     alarm: A,
-    period_us: u64,
-    next_us: u64,
-    tick: u32,
-    /// The alarm refused a target: the session stopped before it was asked.
-    cut: bool,
+    period: Period,
+    /// The running tick's target.
+    due: Duration,
+    ticks: u32,
+    missed: u32,
+    end: End,
 }
 
-impl<A> Session<A> {
-    pub const fn new(alarm: A) -> Self {
-        Self {
-            alarm,
-            period_us: 0,
-            next_us: 0,
-            tick: 0,
-            cut: false,
-        }
-    }
+/// The stop of the session that runs.
+#[derive(Clone, Copy, Debug)]
+pub struct Stop;
+
+/// What the handler and the task hand over, for `N` samples.
+pub struct Queues<A, const N: usize> {
+    sessions: AffineSpscQueue<Session<A>, 1>,
+    stops: AffineSpscQueue<Stop, 1>,
+    ended: AffineSpscQueue<Session<A>, 1>,
+    samples: AffineSpscQueue<Sample, N>,
 }
 
-type Sender<A> = AffineSpscSender<'static, Session<A>, 1>;
-type Receiver<A> = AffineSpscReceiver<'static, Session<A>, 1>;
-
-/// What the handler and the starting task share.
-pub struct Shared {
-    stop: AtomicBool,
-    stray: AtomicU32,
-}
-
-impl Shared {
+impl<A: Alarm, const N: usize> Queues<A, N> {
     pub const fn new() -> Self {
         Self {
-            stop: AtomicBool::new(false),
-            stray: AtomicU32::new(0),
+            sessions: AffineSpscQueue::new(),
+            stops: AffineSpscQueue::new(),
+            ended: AffineSpscQueue::new(),
+            samples: AffineSpscQueue::new(),
         }
     }
 
-    /// Ticks that found no session: stale timer events.
-    pub fn stray(&self) -> u32 {
-        self.stray.load(Ordering::Relaxed)
+    /// The task's sampler on `alarm`, which stands still, and the handler.
+    pub fn split(&mut self, alarm: A) -> (Sampler<'_, A, N>, Handler<'_, A, N>) {
+        let (sessions, started) = self.sessions.split();
+        let (stops, stopped) = self.stops.split();
+        let (ends, ended) = self.ended.split();
+        let (sent, samples) = self.samples.split();
+        (
+            Sampler {
+                state: State::Idle(alarm),
+                sessions,
+                stops,
+                ended,
+                samples,
+            },
+            Handler {
+                running: Running::No,
+                sessions: started,
+                stops: stopped,
+                ended: ends,
+                samples: sent,
+            },
+        )
     }
 }
 
-impl Default for Shared {
+impl<A: Alarm, const N: usize> Default for Queues<A, N> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// One reported tick: its sample and, when the interrupted `ra` is known,
-/// its return sample.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Tick {
-    pub sample: PcSample,
-    pub ret: Option<ReturnSample>,
-}
-
-/// The handler's state: the running session and its ends of the queues.
-pub struct Handler<A: 'static> {
-    active: Option<Session<A>>,
-    receive: Receiver<A>,
-    send: Sender<A>,
-}
-
-impl<A: Alarm + 'static> Handler<A> {
-    pub fn new(receive: Receiver<A>, send: Sender<A>) -> Self {
-        Self {
-            active: None,
-            receive,
-            send,
-        }
+/// Lay `value` in a queue that has a cell for every value that can enter it:
+/// there is one session, and one stop a session.
+fn put<T>(queue: &AffineSpscSender<'_, T, 1>, value: T) {
+    match queue.try_send(value) {
+        Ok(()) | Err(_) => {}
     }
+}
 
-    /// One timer event, `pending` as acknowledged, which interrupted `pc`
-    /// at raw level `level` with return address `ra`, when known: the due
-    /// tick's sample to report, with the alarm moved on; or, when asked, no
-    /// sample, the timer stopped and the session handed back.
-    pub fn tick(
-        &mut self,
-        shared: &Shared,
-        pending: bool,
-        pc: u32,
-        level: u8,
-        ra: Option<u32>,
-    ) -> Option<Tick> {
-        if !pending {
-            return None;
+enum Running<A> {
+    No,
+    Session(Session<A>),
+}
+
+/// The interrupt handler's end.
+pub struct Handler<'q, A, const N: usize> {
+    running: Running<A>,
+    sessions: AffineSpscReceiver<'q, Session<A>, 1>,
+    stops: AffineSpscReceiver<'q, Stop, 1>,
+    ended: AffineSpscSender<'q, Session<A>, 1>,
+    samples: AffineSpscSender<'q, Sample, N>,
+}
+
+impl<A: Alarm, const N: usize> Handler<'_, A, N> {
+    /// The timer's event, which interrupted the hart at `at`: send the due
+    /// tick's sample and move the alarm on; or, when a stop waits, send none,
+    /// stop the timer and hand the session back.
+    pub fn tick(&mut self, at: Interrupted) {
+        if let (Running::No, Ok(session)) = (&self.running, self.sessions.try_receive()) {
+            // A stop that still waits was the last session's, which ended by
+            // itself.
+            while self.stops.try_receive().is_ok() {}
+            self.running = Running::Session(session);
         }
-        let Some(mut session) = self
-            .active
-            .take()
-            .or_else(|| self.receive.try_receive().ok())
-        else {
-            let stray = shared.stray.load(Ordering::Relaxed);
-            shared.stray.store(stray.wrapping_add(1), Ordering::Relaxed);
-            return None;
+        let Running::Session(session) = &mut self.running else {
+            return;
         };
-        let mut sample = None;
-        if !shared.stop.load(Ordering::Acquire) {
-            sample = PcSample::new(session.tick, pc, level).map(|sample| Tick {
-                sample,
-                ret: ra.and_then(|ra| ReturnSample::new(sample.tick(), ra)),
-            });
-            session.tick = session.tick.saturating_add(1);
-            session.next_us = session.next_us.saturating_add(session.period_us);
-            if session.alarm.alarm_at(session.next_us) {
-                self.active = Some(session);
-                return sample;
+        if self.stops.try_receive().is_err() {
+            if session.report(at, &self.samples).is_ok() {
+                return;
             }
-            session.cut = true;
+            session.end = End::RanOut;
         }
         session.alarm.disarm();
-        if let Err(refused) = self.send.try_send(session) {
-            // The reply slot is taken: keep the stopped session; the task
-            // finds the sampler gone.
-            self.active = Some(refused.0);
+        if let Running::Session(session) = core::mem::replace(&mut self.running, Running::No) {
+            put(&self.ended, session);
         }
-        sample
     }
 }
 
-/// How a session ended.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Ended {
-    /// The ticks it reported.
-    pub ticks: u32,
-    /// The alarm refused a target before the stop: the window's end has
-    /// no samples.
-    pub cut: bool,
-}
-
-/// Why the sampler did not start.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StartError {
-    /// A session runs, or the handler kept the last one.
-    Unavailable,
-    /// The timer refused the period.
-    Period,
-}
-
-/// The handler did not hand the session back: the sampler is gone for the
-/// rest of the image's run.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Lost;
-
-/// The starting task's end of the sampler.
-pub struct Sampler<A: 'static> {
-    idle: Option<Session<A>>,
-    send: Sender<A>,
-    receive: Receiver<A>,
-    shared: &'static Shared,
-}
-
-impl<A: Alarm + 'static> Sampler<A> {
-    pub fn new(alarm: A, send: Sender<A>, receive: Receiver<A>, shared: &'static Shared) -> Self {
+impl<A: Alarm> Session<A> {
+    const fn new(alarm: A, period: Period) -> Self {
         Self {
-            idle: Some(Session::new(alarm)),
-            send,
-            receive,
-            shared,
+            alarm,
+            period,
+            due: period.duration(),
+            ticks: 0,
+            missed: 0,
+            end: End::Stopped,
         }
     }
 
-    /// Whether no session runs and one can start.
-    pub fn available(&self) -> bool {
-        self.idle.is_some()
+    const fn account(&self) -> Account {
+        Account {
+            ticks: self.ticks,
+            missed: self.missed,
+            end: self.end,
+        }
     }
 
-    /// Start a session of one tick every `period_us`. `masked` runs its
-    /// closure with the hart's interrupts masked, so that the first tick
-    /// cannot find the timer started and the session not yet queued.
+    /// Send the due tick's sample and move the alarm to the next one.
     ///
     /// # Errors
-    /// [`StartError`]; the sampler stays idle.
-    pub fn start(
+    ///
+    /// There is no next one.
+    fn report<const N: usize>(
         &mut self,
-        period_us: u32,
-        masked: impl FnOnce(&mut dyn FnMut()),
-    ) -> Result<(), StartError> {
-        let Some(mut session) = self.idle.take() else {
-            return Err(StartError::Unavailable);
+        at: Interrupted,
+        samples: &AffineSpscSender<'_, Sample, N>,
+    ) -> Result<(), TargetRefused> {
+        let tick = TickNumber::new(self.ticks).map_err(|_| TargetRefused)?;
+        self.ticks = self.ticks.saturating_add(1);
+        if samples.try_send(Sample::new(tick, at)).is_err() {
+            self.missed = self.missed.saturating_add(1);
+        }
+        self.due = self
+            .due
+            .checked_add(self.period.duration())
+            .ok_or(TargetRefused)?;
+        self.alarm.alarm_at(self.due)
+    }
+}
+
+/// Why a session did not start.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StartRefused {
+    /// One runs.
+    Running,
+    /// The timer takes no such period.
+    Target,
+}
+
+enum State<A> {
+    Idle(A),
+    Running(Period),
+}
+
+/// The task's end.
+pub struct Sampler<'q, A, const N: usize> {
+    state: State<A>,
+    sessions: AffineSpscSender<'q, Session<A>, 1>,
+    stops: AffineSpscSender<'q, Stop, 1>,
+    ended: AffineSpscReceiver<'q, Session<A>, 1>,
+    samples: AffineSpscReceiver<'q, Sample, N>,
+}
+
+impl<A: Alarm, const N: usize> Sampler<'_, A, N> {
+    /// Start a session. Samples of an earlier one that still wait are let go.
+    ///
+    /// # Errors
+    ///
+    /// [`StartRefused`]; what was there stays.
+    pub fn start(&mut self, period: Period) -> Result<(), StartRefused> {
+        let alarm = match core::mem::replace(&mut self.state, State::Running(period)) {
+            State::Idle(alarm) => alarm,
+            running @ State::Running(_) => {
+                self.state = running;
+                return Err(StartRefused::Running);
+            }
         };
-        let period = u64::from(period_us);
-        session.period_us = period;
-        session.next_us = period;
-        session.tick = 0;
-        session.cut = false;
-        self.shared.stop.store(false, Ordering::Release);
-        let mut session = Some(session);
-        let mut refused = None;
-        masked(&mut || {
-            let Some(mut started) = session.take() else {
-                return;
-            };
-            if !started.alarm.start(period) {
-                refused = Some((started, StartError::Period));
-                return;
+        while self.samples.try_receive().is_ok() {}
+        let mut session = Session::new(alarm, period);
+        // The first tick finds the session: no interrupt falls between the
+        // timer's start and the queue.
+        let refused = A::masked(|| match session.alarm.start(session.due) {
+            Ok(()) => {
+                put(&self.sessions, session);
+                None
             }
-            if let Err(full) = self.send.try_send(started) {
-                refused = Some((full.0, StartError::Unavailable));
-            }
+            Err(TargetRefused) => Some(session),
         });
         match refused {
             None => Ok(()),
-            Some((mut session, error)) => {
+            Some(mut session) => {
                 session.alarm.disarm();
-                self.idle = Some(session);
-                Err(error)
+                self.state = State::Idle(session.alarm);
+                Err(StartRefused::Target)
             }
         }
     }
 
-    /// Ask the handler to stop at its next tick.
-    pub fn request_stop(&self) {
-        self.shared.stop.store(true, Ordering::Release);
+    /// The next sample that waits.
+    pub fn sample(&mut self) -> Option<Sample> {
+        self.samples.try_receive().ok()
     }
 
-    /// The session back from the handler, once it handed it back.
-    pub fn take_back(&mut self) -> Option<Ended> {
-        let session = self.receive.try_receive().ok()?;
-        let ended = Ended {
-            ticks: session.tick,
-            cut: session.cut,
+    /// Stop the session that runs and take its account; `None` when none
+    /// does. The samples that wait stay for [`Self::sample`].
+    ///
+    /// `period` waits out one of its session's: the handler hands the session
+    /// back at its next tick, and while it has it the timer runs.
+    pub async fn stop(&mut self, mut period: impl AsyncFnMut(Duration)) -> Option<Account> {
+        let State::Running(of) = self.state else {
+            return None;
         };
-        self.idle = Some(session);
-        Some(ended)
-    }
-
-    pub fn shared(&self) -> &'static Shared {
-        self.shared
+        // One that ran out by itself, or does so now, leaves the stop to the
+        // next session's first tick, which lets it go.
+        put(&self.stops, Stop);
+        loop {
+            if let Ok(session) = self.ended.try_receive() {
+                let account = session.account();
+                self.state = State::Idle(session.alarm);
+                return Some(account);
+            }
+            period(of.duration()).await;
+        }
     }
 }
 
@@ -280,12 +413,9 @@ pub use chip::{SamplerTimer, Storage, Timer, Timer0, Timer1};
 
 #[cfg(target_arch = "riscv32")]
 mod chip {
-    use super::{Alarm, Ended, Handler, Lost, Sampler, Session, Shared, StartError};
-    use core::marker::PhantomData;
+    use super::{Account, Alarm, Handler, Interrupted, Queues, Sampler, TargetRefused};
     use oer_portable_clock::Timer as _;
-    use oer_portable_hand_over::AffineSpscQueue;
-    use oer_portable_time::{Duration, Instant};
-    use oer_portable_trace::Observer;
+    use oer_portable_time::Duration;
     use oer_soc_espressif_esp32s31_hal::peripherals::timg1_alarm::{
         Timg1AlarmInterrupt, Timg1AlarmParts, Timg1AlarmProgram, Timg1Timer1Interrupt,
         Timg1Timer1Parts, Timg1Timer1Program,
@@ -305,14 +435,14 @@ mod chip {
         fn quiet(parts: Self::Parts) -> (Self::Program, Self::Interrupt);
         fn arm_after(
             program: &mut Self::Program,
-            period_us: u64,
+            target: Duration,
             authority: &impl EventAuthority<Self::Interrupt>,
-        ) -> bool;
+        ) -> Result<(), TargetRefused>;
         fn alarm_at(
             program: &mut Self::Program,
-            target_us: u64,
+            target: Duration,
             authority: &impl EventAuthority<Self::Interrupt>,
-        ) -> bool;
+        ) -> Result<(), TargetRefused>;
         fn disarm(program: &mut Self::Program);
         /// Acknowledge the handler's event; whether it was pending.
         fn acknowledge(interrupt: &mut Self::Interrupt) -> bool;
@@ -336,21 +466,21 @@ mod chip {
         }
         fn arm_after(
             program: &mut Timg1AlarmProgram,
-            period_us: u64,
+            target: Duration,
             authority: &impl EventAuthority<Timg1AlarmInterrupt>,
-        ) -> bool {
+        ) -> Result<(), TargetRefused> {
             program
-                .arm_after(Duration::from_micros(period_us), authority)
-                .is_ok()
+                .arm_after(target, authority)
+                .map_err(|_| TargetRefused)
         }
         fn alarm_at(
             program: &mut Timg1AlarmProgram,
-            target_us: u64,
+            target: Duration,
             authority: &impl EventAuthority<Timg1AlarmInterrupt>,
-        ) -> bool {
+        ) -> Result<(), TargetRefused> {
             program
-                .alarm_at(Duration::from_micros(target_us), authority)
-                .is_ok()
+                .alarm_at(target, authority)
+                .map_err(|_| TargetRefused)
         }
         fn disarm(program: &mut Timg1AlarmProgram) {
             program.disarm();
@@ -379,21 +509,21 @@ mod chip {
         }
         fn arm_after(
             program: &mut Timg1Timer1Program,
-            period_us: u64,
+            target: Duration,
             authority: &impl EventAuthority<Timg1Timer1Interrupt>,
-        ) -> bool {
+        ) -> Result<(), TargetRefused> {
             program
-                .arm_after(Duration::from_micros(period_us), authority)
-                .is_ok()
+                .arm_after(target, authority)
+                .map_err(|_| TargetRefused)
         }
         fn alarm_at(
             program: &mut Timg1Timer1Program,
-            target_us: u64,
+            target: Duration,
             authority: &impl EventAuthority<Timg1Timer1Interrupt>,
-        ) -> bool {
+        ) -> Result<(), TargetRefused> {
             program
-                .alarm_at(Duration::from_micros(target_us), authority)
-                .is_ok()
+                .alarm_at(target, authority)
+                .map_err(|_| TargetRefused)
         }
         fn disarm(program: &mut Timg1Timer1Program) {
             program.disarm();
@@ -413,50 +543,48 @@ mod chip {
     }
 
     impl<I: Entry<Part = T::Interrupt> + 'static, T: SamplerTimer> Alarm for Timer<I, T> {
-        fn start(&mut self, period_us: u64) -> bool {
-            T::arm_after(&mut self.program, period_us, &self.bound)
+        fn start(&mut self, target: Duration) -> Result<(), TargetRefused> {
+            T::arm_after(&mut self.program, target, &self.bound)
         }
 
-        fn alarm_at(&mut self, target_us: u64) -> bool {
-            T::alarm_at(&mut self.program, target_us, &self.bound)
+        fn alarm_at(&mut self, target: Duration) -> Result<(), TargetRefused> {
+            T::alarm_at(&mut self.program, target, &self.bound)
         }
 
         fn disarm(&mut self) {
             T::disarm(&mut self.program);
         }
+
+        fn masked<R>(body: impl FnOnce() -> R) -> R {
+            oer_portable_riscv::interrupt_free(body)
+        }
     }
 
-    type Queue<I, T> = AffineSpscQueue<Session<Timer<I, T>>, 1>;
+    type ChipHandler<I, T, const N: usize> = Handler<'static, Timer<I, T>, N>;
 
-    struct Cells<I: Entry<Part = T::Interrupt> + 'static, T: SamplerTimer> {
-        request: Queue<I, T>,
-        reply: Queue<I, T>,
+    /// The sampler's storage, for `N` samples of three words: place it once in
+    /// the image's critical data, as the handler reaches it. `T` is the timer
+    /// it ticks on.
+    pub struct Storage<
+        I: Entry<Part = T::Interrupt> + 'static,
+        const N: usize,
+        T: SamplerTimer = Timer0,
+    > {
+        queues: StaticCell<Queues<Timer<I, T>, N>>,
+        state: StaticCell<ChipHandler<I, T, N>>,
+        handler: HandlerCell<ChipHandler<I, T, N>>,
     }
 
-    /// The sampler's storage: place it once in the image's critical data,
-    /// as the handler reaches it. `O` receives the samples; `T` is the
-    /// timer it ticks on.
-    pub struct Storage<I: Entry<Part = T::Interrupt> + 'static, O, T: SamplerTimer = Timer0> {
-        cells: StaticCell<Cells<I, T>>,
-        state: StaticCell<Handler<Timer<I, T>>>,
-        handler: HandlerCell<Handler<Timer<I, T>>>,
-        shared: Shared,
-        observer: PhantomData<fn() -> O>,
-    }
-
-    impl<I, O, T> Storage<I, O, T>
+    impl<I, const N: usize, T> Storage<I, N, T>
     where
         I: Entry<Part = T::Interrupt> + 'static,
-        O: Observer + Default,
         T: SamplerTimer,
     {
         pub const fn new() -> Self {
             Self {
-                cells: StaticCell::new(),
+                queues: StaticCell::new(),
                 state: StaticCell::new(),
                 handler: HandlerCell::new(),
-                shared: Shared::new(),
-                observer: PhantomData,
             }
         }
 
@@ -467,71 +595,50 @@ mod chip {
             parts: T::Parts,
             router: &mut Router<impl Controller, H, Tb>,
             token: I,
-        ) -> Option<Sampler<Timer<I, T>>>
+        ) -> Option<Sampler<'static, Timer<I, T>, N>>
         where
             I: Entry<Table = Tb>,
         {
             let (program, interrupt) = T::quiet(parts);
-            let cells = self.cells.try_init_with(|| Cells {
-                request: Queue::new(),
-                reply: Queue::new(),
-            })?;
-            let (send, receive) = cells.request.split();
-            let (reply, replies) = cells.reply.split();
-            let state = self.state.try_init_with(|| Handler::new(receive, reply))?;
-            if self.handler.install(state).is_err() {
-                return None;
-            }
+            let queues = self.queues.try_init_with(Queues::new)?;
             let bound = router.bind(token, interrupt).unwrap_or_else(|error| {
                 oer_soc_espressif_family_platform_runtime::interrupts::reset_binding::<
                     oer_soc_espressif_esp32s31_hal::system::platform::Port,
                     _,
                 >(error)
             });
-            Some(Sampler::new(
-                Timer { program, bound },
-                send,
-                replies,
-                &self.shared,
-            ))
+            // The timer stands still: no tick comes before a session.
+            let (sampler, handler) = queues.split(Timer { program, bound });
+            let state = self.state.try_init_with(|| handler)?;
+            self.handler.install(state).ok()?;
+            Some(sampler)
         }
 
         /// The interrupt: the image's table entry calls it with its part.
-        #[cfg_attr(
-            not(oer_trace),
-            expect(unused_variables, reason = "only a trace build reports samples")
-        )]
         pub fn interrupt(&self, part: &mut T::Interrupt) {
             // SOURCE: RISC-V CLIC specification 3f8ee744, "mcause" (`mpil`
             // in bits 23:16), and the staged entry (`vectors.s`), which
             // restores `mepc` and `mcause` only on exit: with no level
             // above this one bound, nothing traps in between.
-            let pc = oer_portable_riscv::read_mepc() as u32;
-            let level = (oer_portable_riscv::read_mcause() >> 16) as u8;
-            // The entry of this handler, at the hart's highest bound level,
-            // recorded the interrupted `ra` last.
-            #[cfg(oer_trace)]
-            let ra = oer_soc_espressif_family_platform_runtime::stacks::interrupted_ra();
-            #[cfg(not(oer_trace))]
-            let ra = None;
-            let pending = T::acknowledge(part);
-            let observer = O::default();
-            if let Some(Some(tick)) = self
-                .handler
-                .with(|handler| handler.tick(&self.shared, pending, pc, level, ra))
-            {
-                oer_portable_trace::observe!(observer, tick.sample);
-                if let Some(ret) = tick.ret {
-                    oer_portable_trace::observe!(observer, ret);
-                }
+            let at = Interrupted {
+                pc: oer_portable_riscv::read_mepc() as u32,
+                // The entry of this handler, at the hart's highest bound
+                // level, recorded the interrupted `ra` last.
+                #[cfg(oer_profile)]
+                caller: oer_soc_espressif_family_platform_runtime::stacks::interrupted_ra(),
+                #[cfg(not(oer_profile))]
+                caller: None,
+                level: (oer_portable_riscv::read_mcause() >> 16) as u8,
+            };
+            if T::acknowledge(part) {
+                let _ticked = self.handler.with(|handler| handler.tick(at));
             }
         }
     }
 
-    impl<I, O, T> Default for Storage<I, O, T>
+    impl<I, const N: usize, T> Default for Storage<I, N, T>
     where
         I: Entry<Part = T::Interrupt> + 'static,
-        O: Observer + Default,
         T: SamplerTimer,
     {
         fn default() -> Self {
@@ -539,42 +646,17 @@ mod chip {
         }
     }
 
-    impl<I: Entry<Part = T::Interrupt> + 'static, T: SamplerTimer> Sampler<Timer<I, T>> {
-        /// Start a session of one tick every `period_us`.
-        ///
-        /// # Errors
-        /// [`StartError`]; the sampler stays idle.
-        pub fn start_masked(&mut self, period_us: u32) -> Result<(), StartError> {
-            self.start(period_us, |body| oer_portable_riscv::interrupt_free(body))
-        }
-
-        /// Stop the running session and take it back, waiting at most four
-        /// periods and 10 ms of `period_us`; `Ok(None)` when none ran.
-        ///
-        /// # Errors
-        /// [`Lost`] when the handler did not hand it back.
-        pub async fn stop(&mut self, period_us: u32) -> Result<Option<Ended>, Lost> {
-            if self.available() {
-                return Ok(None);
-            }
-            self.request_stop();
-            let period = u64::from(period_us);
-            let now = oer_portable_embassy_time::now_micros;
-            let deadline = now().saturating_add(period.saturating_mul(4).saturating_add(10_000));
-            loop {
-                if let Some(ended) = self.take_back() {
-                    return Ok(Some(ended));
-                }
-                let at = now();
-                if at >= deadline {
-                    return Err(Lost);
-                }
-                oer_portable_embassy_time::EmbassyClock
-                    .wait_until(Instant::from_micros(
-                        at.saturating_add(period).min(deadline),
-                    ))
+    impl<I: Entry<Part = T::Interrupt> + 'static, const N: usize, T: SamplerTimer>
+        Sampler<'_, Timer<I, T>, N>
+    {
+        /// [`Sampler::stop`] on the image's time.
+        pub async fn stopped(&mut self) -> Option<Account> {
+            self.stop(async |period| {
+                let _passed = oer_portable_embassy_time::EmbassyClock
+                    .wait_for(period)
                     .await;
-            }
+            })
+            .await
         }
     }
 }

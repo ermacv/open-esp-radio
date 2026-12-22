@@ -1,82 +1,106 @@
 use super::*;
-use core::cell::RefCell;
-use oer_portable_hand_over::AffineSpscQueue;
-use std::rc::Rc;
+use core::{
+    cell::RefCell,
+    pin::pin,
+    task::{Context, Poll, Waker},
+};
 
 /// What the fake timer was asked, in order.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Call {
     Start(u64),
     At(u64),
     Disarm,
 }
 
-#[derive(Clone, Default)]
-struct Fake {
-    calls: Rc<RefCell<Vec<Call>>>,
-    refuse_at: Option<u64>,
-    refuse_start: bool,
+/// A timer that takes no target from `ends` on.
+struct Fake<'a> {
+    calls: &'a RefCell<Vec<Call>>,
+    ends: u64,
 }
 
-impl Alarm for Fake {
-    fn start(&mut self, period_us: u64) -> bool {
-        self.calls.borrow_mut().push(Call::Start(period_us));
-        !self.refuse_start
+impl Fake<'_> {
+    fn target(&self, call: Call, target: Duration) -> Result<(), TargetRefused> {
+        self.calls.borrow_mut().push(call);
+        if target.as_micros() < self.ends {
+            Ok(())
+        } else {
+            Err(TargetRefused)
+        }
     }
-    fn alarm_at(&mut self, target_us: u64) -> bool {
-        self.calls.borrow_mut().push(Call::At(target_us));
-        self.refuse_at != Some(target_us)
+}
+
+impl Alarm for Fake<'_> {
+    fn start(&mut self, target: Duration) -> Result<(), TargetRefused> {
+        self.target(Call::Start(target.as_micros()), target)
     }
+
+    fn alarm_at(&mut self, target: Duration) -> Result<(), TargetRefused> {
+        self.target(Call::At(target.as_micros()), target)
+    }
+
     fn disarm(&mut self) {
         self.calls.borrow_mut().push(Call::Disarm);
     }
+
+    fn masked<R>(body: impl FnOnce() -> R) -> R {
+        body()
+    }
 }
 
-type Queue = AffineSpscQueue<Session<Fake>, 1>;
+const N: usize = 4;
+type Q<'a> = Queues<Fake<'a>, N>;
 
-fn sampler(fake: Fake) -> (Sampler<Fake>, Handler<Fake>, &'static Shared) {
-    let request: &'static mut Queue = Box::leak(Box::new(Queue::new()));
-    let reply: &'static mut Queue = Box::leak(Box::new(Queue::new()));
-    let shared: &'static Shared = Box::leak(Box::new(Shared::new()));
-    let (send, receive) = request.split();
-    let (back, replies) = reply.split();
-    (
-        Sampler::new(fake, send, replies, shared),
-        Handler::new(receive, back),
-        shared,
-    )
+fn period(micros: u64) -> Period {
+    Period::new(Duration::from_micros(micros)).unwrap()
 }
 
-fn unmasked(body: &mut dyn FnMut()) {
-    body();
+fn at(pc: u32) -> Interrupted {
+    Interrupted {
+        pc,
+        caller: None,
+        level: 3,
+    }
+}
+
+/// The stop's account, `each` run at every period it waits, at most three.
+fn stop(sampler: &mut Sampler<'_, Fake<'_>, N>, mut each: impl FnMut()) -> Option<Account> {
+    let mut waits = 0;
+    let mut stop = pin!(sampler.stop(async |_| {
+        waits += 1;
+        assert!(waits < 4, "the handler hands it back at its next tick");
+        each();
+    }));
+    match stop.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(account) => account,
+        Poll::Pending => panic!("the test's periods are over at once"),
+    }
+}
+
+fn samples(sampler: &mut Sampler<'_, Fake<'_>, N>) -> Vec<(u32, u32)> {
+    core::iter::from_fn(|| sampler.sample())
+        .map(|sample| (sample.tick(), sample.pc()))
+        .collect()
 }
 
 #[test]
 fn every_tick_is_due_a_whole_period_after_the_last_whatever_the_latency() {
-    let fake = Fake::default();
-    let (mut sampler, mut handler, shared) = sampler(fake.clone());
-    sampler.start(1000, unmasked).unwrap();
-    assert!(!sampler.available());
-    let samples: Vec<_> = (0..3)
-        .map(|pc| {
-            handler
-                .tick(shared, true, 0x4000_0000 + pc, 3, None)
-                .unwrap()
-        })
-        .collect();
+    let calls = RefCell::new(Vec::new());
+    let mut queues = Q::new();
+    let (mut sampler, mut handler) = queues.split(Fake {
+        calls: &calls,
+        ends: u64::MAX,
+    });
+    sampler.start(period(1000)).unwrap();
+    for pc in 0..3 {
+        handler.tick(at(0x4000_0000 + pc));
+    }
     assert_eq!(
-        samples
-            .iter()
-            .map(|tick| (tick.sample.tick(), tick.sample.pc(), tick.sample.level()))
-            .collect::<Vec<_>>(),
-        [
-            (0, 0x4000_0000, 3),
-            (1, 0x4000_0001, 3),
-            (2, 0x4000_0002, 3)
-        ]
+        samples(&mut sampler),
+        [(0, 0x4000_0000), (1, 0x4000_0001), (2, 0x4000_0002)]
     );
     assert_eq!(
-        *fake.calls.borrow(),
+        *calls.borrow(),
         [
             Call::Start(1000),
             Call::At(2000),
@@ -87,95 +111,122 @@ fn every_tick_is_due_a_whole_period_after_the_last_whatever_the_latency() {
 }
 
 #[test]
-fn a_stop_takes_no_sample_and_hands_the_stopped_session_back() {
-    let fake = Fake::default();
-    let (mut sampler, mut handler, shared) = sampler(fake.clone());
-    sampler.start(500, unmasked).unwrap();
-    assert!(handler.tick(shared, true, 1, 0, None).is_some());
-    sampler.request_stop();
-    assert_eq!(
-        sampler.take_back(),
-        None,
-        "the handler keeps it until its tick"
+fn a_sample_keeps_its_address_its_caller_and_its_level() {
+    let known = Sample::new(
+        TickNumber::ONES,
+        Interrupted {
+            pc: u32::MAX,
+            caller: Some(0x4000_2004),
+            level: 0xf7,
+        },
     );
-    assert_eq!(handler.tick(shared, true, 2, 0, None), None);
-    assert_eq!(fake.calls.borrow().last(), Some(&Call::Disarm));
     assert_eq!(
-        sampler.take_back(),
-        Some(Ended {
-            ticks: 1,
-            cut: false
-        })
+        (known.tick(), known.pc(), known.caller(), known.level()),
+        (0x00ff_ffff, u32::MAX, Some(0x4000_2004), 0xf7)
     );
-    assert!(sampler.available());
-    // The next session counts from zero again.
-    sampler.start(500, unmasked).unwrap();
-    assert_eq!(
-        handler
-            .tick(shared, true, 3, 0, None)
-            .unwrap()
-            .sample
-            .tick(),
-        0
-    );
+    assert_eq!(Sample::new(TickNumber::ONES, at(1)).caller(), None);
+    assert_eq!(size_of::<Sample>(), 12);
 }
 
 #[test]
-fn a_known_return_address_is_reported_with_its_tick() {
-    let (mut sampler, mut handler, shared) = sampler(Fake::default());
-    sampler.start(1000, unmasked).unwrap();
-    let first = handler
-        .tick(shared, true, 0x4000_0010, 0, Some(0x4000_2004))
-        .unwrap();
-    assert_eq!(first.sample.tick(), 0);
-    let ret = first.ret.unwrap();
-    assert_eq!((ret.tick(), ret.ra()), (0, 0x4000_2004));
-    let second = handler.tick(shared, true, 0x4000_0010, 0, None).unwrap();
-    assert_eq!((second.sample.tick(), second.ret), (1, None));
+fn a_stop_takes_no_sample_and_the_next_session_counts_from_zero() {
+    let calls = RefCell::new(Vec::new());
+    let mut queues = Q::new();
+    let (mut sampler, mut handler) = queues.split(Fake {
+        calls: &calls,
+        ends: u64::MAX,
+    });
+    assert_eq!(stop(&mut sampler, || {}), None, "none runs");
+    for _ in 0..2 {
+        sampler.start(period(500)).unwrap();
+        assert_eq!(sampler.start(period(500)), Err(StartRefused::Running));
+        handler.tick(at(7));
+        let account = stop(&mut sampler, || handler.tick(at(8)));
+        assert_eq!(
+            account,
+            Some(Account {
+                ticks: 1,
+                missed: 0,
+                end: End::Stopped
+            })
+        );
+        assert_eq!(calls.borrow().last(), Some(&Call::Disarm));
+        assert_eq!(samples(&mut sampler), [(0, 7)]);
+    }
 }
 
 #[test]
-fn a_tick_without_a_session_or_pending_event_reports_nothing() {
-    let (_sampler, mut handler, shared) = sampler(Fake::default());
-    assert_eq!(handler.tick(shared, false, 1, 0, None), None);
-    assert_eq!(shared.stray(), 0);
-    assert_eq!(handler.tick(shared, true, 1, 0, None), None);
-    assert_eq!(shared.stray(), 1);
-}
-
-#[test]
-fn a_refused_target_cuts_the_session_and_hands_it_back() {
-    let fake = Fake {
-        refuse_at: Some(3000),
-        ..Fake::default()
-    };
-    let (mut sampler, mut handler, shared) = sampler(fake.clone());
-    sampler.start(1000, unmasked).unwrap();
-    assert!(handler.tick(shared, true, 1, 0, None).is_some());
-    assert!(
-        handler.tick(shared, true, 2, 0, None).is_some(),
-        "the due tick is still reported"
-    );
+fn a_sample_that_finds_the_queue_full_is_counted_and_the_schedule_goes_on() {
+    let calls = RefCell::new(Vec::new());
+    let mut queues = Q::new();
+    let (mut sampler, mut handler) = queues.split(Fake {
+        calls: &calls,
+        ends: u64::MAX,
+    });
+    sampler.start(period(100)).unwrap();
+    for pc in 0..6 {
+        handler.tick(at(pc));
+    }
+    assert_eq!(samples(&mut sampler), [(0, 0), (1, 1), (2, 2), (3, 3)]);
+    handler.tick(at(6));
+    assert_eq!(samples(&mut sampler), [(6, 6)], "the ticks tell the gap");
+    let account = stop(&mut sampler, || handler.tick(at(0)));
     assert_eq!(
-        sampler.take_back(),
-        Some(Ended {
-            ticks: 2,
-            cut: true
+        account,
+        Some(Account {
+            ticks: 7,
+            missed: 2,
+            end: End::Stopped
         })
     );
 }
 
 #[test]
-fn a_refused_period_or_a_running_session_leaves_the_sampler_as_it_was() {
-    let fake = Fake {
-        refuse_start: true,
-        ..Fake::default()
-    };
-    let (mut sampler, _handler, _) = sampler(fake.clone());
-    assert_eq!(sampler.start(1000, unmasked), Err(StartError::Period));
-    assert!(sampler.available());
-    assert_eq!(fake.calls.borrow().last(), Some(&Call::Disarm));
-    let (mut running, _handler, _) = self::sampler(Fake::default());
-    running.start(1000, unmasked).unwrap();
-    assert_eq!(running.start(1000, unmasked), Err(StartError::Unavailable));
+fn a_session_that_ran_out_waits_for_its_stop_and_the_next_one_runs() {
+    let calls = RefCell::new(Vec::new());
+    let mut queues = Q::new();
+    let (mut sampler, mut handler) = queues.split(Fake {
+        calls: &calls,
+        ends: 3000,
+    });
+    sampler.start(period(1000)).unwrap();
+    handler.tick(at(1));
+    handler.tick(at(2));
+    assert_eq!(calls.borrow().last(), Some(&Call::Disarm));
+    let ran_out = Some(Account {
+        ticks: 2,
+        missed: 0,
+        end: End::RanOut,
+    });
+    assert_eq!(
+        stop(&mut sampler, || panic!("it needs no tick")),
+        ran_out,
+        "it waits already"
+    );
+    // The stop it did not need is not the next session's.
+    sampler.start(period(1000)).unwrap();
+    handler.tick(at(5));
+    assert_eq!(samples(&mut sampler), [(0, 5)]);
+}
+
+#[test]
+fn a_refused_first_target_leaves_the_sampler_idle() {
+    let calls = RefCell::new(Vec::new());
+    let mut queues = Q::new();
+    let (mut sampler, mut handler) = queues.split(Fake {
+        calls: &calls,
+        ends: 700,
+    });
+    assert_eq!(sampler.start(period(1000)), Err(StartRefused::Target));
+    assert_eq!(calls.borrow().last(), Some(&Call::Disarm));
+    handler.tick(at(1));
+    assert_eq!(samples(&mut sampler), []);
+    assert_eq!(sampler.start(period(500)), Ok(()));
+}
+
+#[test]
+fn a_period_lies_within_its_bounds() {
+    for (micros, taken) in [(49, false), (50, true), (100_000, true), (100_001, false)] {
+        assert_eq!(Period::new(Duration::from_micros(micros)).is_ok(), taken);
+    }
 }

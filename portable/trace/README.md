@@ -44,16 +44,6 @@ oer_portable_trace::observe!(self.observer, Step { state: self.state, at: clock.
 that declares the `trace` instrumentation class. Instrumentation is never a
 Cargo feature of a library; `oer-tools-test-layers` checks feature names.
 
-## Profiles
-
-`profile::PcSample` is one tick of a program-counter sampler: its number
-from the window's first (below 2^24), the interrupted program counter and
-the interrupted raw level, encoded as the event's two words.
-`profile::ReturnSample` (same channel) is the same tick's interrupted return
-address register, where the platform records it: a sampler reports it
-right after the tick's `PcSample`, and it names the caller of a leaf
-function such as a memory copy.
-
 ## Checks
 
 - Const item: `Noop` size, alignment and drop glue.

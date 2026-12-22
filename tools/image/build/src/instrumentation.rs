@@ -7,6 +7,7 @@
 //! | `debug-control` | knobs that force execution paths | `oer_debug_control` |
 //! | `fault-injection` | a one-shot fault on a real path, nothing else | `oer_fault_injection` |
 //! | `cpu-load` | each hart's idle account: two clock reads and three stores a wake, nothing a poll or a frame | `oer_cpu_load` |
+//! | `profile` | who called the code a sampler interrupted: one store at every interrupt's entry, and four octets of SRAM a hart | `oer_profile` |
 //!
 //! An application package declares them as
 //! `[package.metadata.open-radio] instrumentation = ["trace"]` (what holds
@@ -33,14 +34,16 @@ pub enum Class {
     DebugControl,
     FaultInjection,
     CpuLoad,
+    Profile,
 }
 
 impl Class {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::Trace,
         Self::DebugControl,
         Self::FaultInjection,
         Self::CpuLoad,
+        Self::Profile,
     ];
 
     /// The class's name in a manifest.
@@ -50,6 +53,7 @@ impl Class {
             Self::DebugControl => "debug-control",
             Self::FaultInjection => "fault-injection",
             Self::CpuLoad => "cpu-load",
+            Self::Profile => "profile",
         }
     }
 
@@ -60,6 +64,7 @@ impl Class {
             Self::DebugControl => "oer_debug_control",
             Self::FaultInjection => "oer_fault_injection",
             Self::CpuLoad => "oer_cpu_load",
+            Self::Profile => "oer_profile",
         }
     }
 
@@ -263,20 +268,32 @@ mod tests {
     }
 
     #[test]
-    fn the_cpu_load_is_a_class_of_its_own_beside_the_trace() {
-        let declared = Instrumentation::of_metadata(
-            &metadata(serde_json::json!(["cpu-load"])),
-            "image",
-            &[],
-            true,
-        )
-        .unwrap();
-        assert_eq!(declared.classes().collect::<Vec<_>>(), [Class::CpuLoad]);
-        assert_eq!(
-            declared.rustflags().collect::<Vec<_>>(),
-            ["--cfg oer_cpu_load"]
-        );
-        assert_eq!(declared.cache_name(), "cargo-cpu-load");
+    fn the_cpu_load_and_the_profile_are_classes_of_their_own_beside_the_trace() {
+        for (name, class, cfg, cache) in [
+            (
+                "cpu-load",
+                Class::CpuLoad,
+                "--cfg oer_cpu_load",
+                "cargo-cpu-load",
+            ),
+            (
+                "profile",
+                Class::Profile,
+                "--cfg oer_profile",
+                "cargo-profile",
+            ),
+        ] {
+            let declared = Instrumentation::of_metadata(
+                &metadata(serde_json::json!([name])),
+                "image",
+                &[],
+                true,
+            )
+            .unwrap();
+            assert_eq!(declared.classes().collect::<Vec<_>>(), [class]);
+            assert_eq!(declared.rustflags().collect::<Vec<_>>(), [cfg]);
+            assert_eq!(declared.cache_name(), cache);
+        }
     }
 
     #[test]
@@ -293,7 +310,7 @@ mod tests {
     fn a_malformed_declaration_fails_the_build() {
         for (declared, expected) in [
             (serde_json::json!(["probe"]), "no instrumentation class"),
-            (serde_json::json!(["profile"]), "no instrumentation class"),
+            (serde_json::json!(["profiles"]), "no instrumentation class"),
             (serde_json::json!(["trace", "trace"]), "twice"),
             (serde_json::json!("trace"), "a list of class names"),
         ] {

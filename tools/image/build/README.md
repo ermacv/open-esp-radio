@@ -196,12 +196,14 @@ An application package may declare instrumentation classes in its manifest,
 `[package.metadata.open-radio] instrumentation = ["trace"]`: `trace` (what
 happened and execution cost: values and events collected by the image),
 `debug-control` (knobs that force execution paths), `fault-injection` (a
-one-shot fault on a real path, nothing else) and `cpu-load` (each hart's
+one-shot fault on a real path, nothing else), `cpu-load` (each hart's
 idle account: two clock reads and three stores a wake, nothing a poll or a
-frame). The
+frame) and `profile` (who called the code that a sampler of the program
+counter interrupted: one store at every interrupt's entry, and four octets of
+SRAM a hart). The
 pipeline reads the declaration with `cargo metadata` and compiles the
 runtime and the bootstrap with the classes' cfgs (`oer_trace`,
-`oer_debug_control`, `oer_fault_injection`, `oer_cpu_load`) in a compile cache of their own
+`oer_debug_control`, `oer_fault_injection`, `oer_cpu_load`, `oer_profile`) in a compile cache of their own
 (`target/fw/cargo-<class>-…`); an image that declares none compiles none, in
 `target/fw/cargo`. Probes are no class: `cargo fw probe` sets
 `cfg(oer_probe)` for its own builds alone, no production crate reads it, no

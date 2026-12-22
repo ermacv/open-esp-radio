@@ -2126,7 +2126,6 @@ dependencies = [
 name = "oer-portable-trace"
 version = "0.1.0"
 dependencies = [
- "oer-portable-bounded",
  "tempfile",
 ]
 
@@ -3102,6 +3101,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "embedded-io-async",
+ "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-diagnostics",
  "oer-portable-embassy-time",
@@ -3109,7 +3109,6 @@ dependencies = [
  "oer-portable-memory",
  "oer-portable-riscv",
  "oer-portable-time",
- "oer-portable-trace",
  "oer-soc-espressif-esp32s31-drivers-aes",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",

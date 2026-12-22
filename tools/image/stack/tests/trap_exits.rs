@@ -75,7 +75,7 @@ fn runtime(vectors: &str, chip: &Vectors) -> Vec<u8> {
     runtime_built(vectors, chip, false)
 }
 
-/// [`runtime`] as a `cfg(oer_trace)` build assembles it when `trace`: each
+/// [`runtime`] as a `cfg(oer_profile)` build assembles it when `trace`: each
 /// entry also records the interrupted `ra` in the hart's word.
 fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
     let generated = held("generated.s", vectors::assembly(chip).as_bytes());
@@ -161,8 +161,8 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
     let (assembly, record) = if trace {
         (
             assembly
-                .replace("#[cfg(oer_trace)]", "#[cfg(all())]")
-                .replace("#[cfg(not(oer_trace))]", "#[cfg(any())]"),
+                .replace("#[cfg(oer_profile)]", "#[cfg(all())]")
+                .replace("#[cfg(not(oer_profile))]", "#[cfg(any())]"),
             "static INTERRUPTED_RA: [core::sync::atomic::AtomicU32; HARTS] = \
              [const { core::sync::atomic::AtomicU32::new(0) }; HARTS];\n\
              use core::sync::atomic::AtomicU32;",
