@@ -81,6 +81,7 @@ mod stand;
 
 pub use build::{Build, Group};
 pub use finish::Cleanup;
+pub use oer_analysis_profile::{Permille, Table};
 pub use oer_tools_image_bundle::BuildChoice;
 pub use run::{Outcome, Verdict};
 
@@ -133,6 +134,9 @@ pub struct Scenario {
     /// alone), shared when they turn a radio on, exclusive when they
     /// measure it.
     pub(crate) air: Option<oer_tools_lab_records::claims::Mode>,
+    /// The period of its profile in microseconds, where its cases judge it:
+    /// it has one whether the run asks for it or not.
+    profile: Option<u32>,
 }
 
 impl Scenario {
@@ -148,6 +152,7 @@ impl Scenario {
             name,
             devices: Devices::One(Role::new("dut", image, services)),
             air: None,
+            profile: None,
         }
     }
 
@@ -158,6 +163,16 @@ impl Scenario {
             name,
             devices: Devices::Roles(roles),
             air: None,
+            profile: None,
+        }
+    }
+
+    /// The scenario, each of whose cases is profiled by a tick every
+    /// `period_micros`, for cases that judge it ([`Cx::profile`]).
+    pub const fn profiled(self, period_micros: u32) -> Self {
+        Self {
+            profile: Some(period_micros),
+            ..self
         }
     }
 
@@ -310,6 +325,11 @@ impl<'a> Cx<'a> {
         self.only_mut()?.call(request, timeout)
     }
 
+    /// [`DeviceCx::profile`] on the device.
+    pub fn profile(&mut self) -> Result<Table, Failure> {
+        self.only_mut()?.profile()
+    }
+
     /// [`DeviceCx::reset`] on the device.
     pub fn reset(&mut self) -> Result<&Boot, Failure> {
         self.only_mut()?.reset()
@@ -397,6 +417,17 @@ impl<'a> DeviceCx<'a> {
             left = left.saturating_sub(profile::SLICE);
         }
         self.linked()?.wait(&self.boot, posted, left)
+    }
+
+    /// End the profile of the case so far and count it, for a case that judges
+    /// it; nothing of the case after it is profiled. Without one the case is
+    /// incomplete: the run's `--profile` or the scenario's own period
+    /// ([`Scenario::profiled`]) asks for it.
+    pub fn profile(&mut self) -> Result<Table, Failure> {
+        self.dut
+            .profile(&self.boot)
+            .unwrap_or_else(|| Err("the case has no profile".to_owned()))
+            .map_err(Failure::Incomplete)
     }
 
     /// The link, for a request.
@@ -593,6 +624,7 @@ fn scenario_main(
         }
     };
     let mut out = std::io::stdout();
+    let profiled = arguments.profile.or(scenario.profile);
     let mut ran = None;
     let choice = stand::Choice {
         features,
@@ -615,7 +647,7 @@ fn scenario_main(
                 let codes = devices
                     .iter()
                     .map(|device| {
-                        arguments.profile?;
+                        profiled?;
                         profile::code(&root, device.chip(), device.elfs())
                             .inspect_err(|error| eprintln!("hil: no profile: {error}"))
                             .ok()
@@ -635,8 +667,7 @@ fn scenario_main(
                         )
                         .with_images(device.images())
                         .with_profile(
-                            arguments
-                                .profile
+                            profiled
                                 .zip(code.as_ref())
                                 .map(|(period, code)| profile::Profile::new(period, code)),
                         )

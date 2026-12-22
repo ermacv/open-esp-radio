@@ -304,17 +304,21 @@ fn run_cases(
             }
             for ((dut, role), boot) in duts.iter_mut().zip(roles).zip(&began) {
                 if let Some(report) = dut.end_profile(boot) {
+                    let text = match report {
+                        Ok(table) => table.to_string(),
+                        Err(why) => format!("no table: {why}\n"),
+                    };
                     let _ = writeln!(
                         out,
                         "profile of {}, {}:\n{}",
                         case.name,
                         device_name(roles, role),
-                        report.text
+                        text
                     );
                     measurements.push(Measurement {
                         case: case.name,
                         name: format!("{}/profile", role.name),
-                        value: report.text.lines().collect::<Vec<_>>().into(),
+                        value: text.lines().collect::<Vec<_>>().into(),
                     });
                 }
             }

@@ -42,11 +42,8 @@ enum Taking {
     Lost(String),
 }
 
-/// What a case's profile came to.
-pub(crate) struct Report {
-    /// The table, or why there is none.
-    pub text: String,
-}
+/// What a case's profile came to: the table, or why there is none.
+pub(crate) type Report = Result<Table, String>;
 
 impl<'a> Profile<'a> {
     /// A session of one tick every `period_micros` a case, its addresses named
@@ -108,18 +105,19 @@ impl<'a> Profile<'a> {
     pub(crate) fn end(&mut self, link: &Link, boot: &Boot) -> Report {
         let account = self.last(link, boot);
         let session = core::mem::replace(&mut self.session, Taking::None);
-        let text = match (session, account) {
+        match (session, account) {
             (Taking::Runs(samples), Some(account)) => {
-                match Table::of(account, &samples, self.code) {
-                    Ok(table) => table.to_string(),
-                    Err(error) => format!("no table: {error}\n"),
-                }
+                Table::of(account, &samples, self.code).map_err(|error| error.to_string())
             }
-            (Taking::Runs(_), None) => "no table: the session did not end\n".to_owned(),
-            (Taking::Lost(why), _) => format!("no table: {why}\n"),
-            (Taking::None, _) => "no table: no session was started\n".to_owned(),
-        };
-        Report { text }
+            (Taking::Runs(_), None) => Err("the session did not end".to_owned()),
+            (Taking::Lost(why), _) => Err(why),
+            (Taking::None, _) => Err("no session was started".to_owned()),
+        }
+    }
+
+    /// Whether a session of the case is still to be ended.
+    pub(crate) fn is_open(&self) -> bool {
+        !matches!(self.session, Taking::None)
     }
 
     /// Stop the session and take the rest of it.

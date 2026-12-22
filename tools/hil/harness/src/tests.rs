@@ -1098,6 +1098,9 @@ impl crate::dut::Device for Counting<'_> {
     fn built(&self) -> &oer_tools_image_bundle::BuildChoice {
         &self.built
     }
+    fn profile(&mut self, _: &oer_tools_hil_link::Boot) -> Option<crate::profile::Report> {
+        None
+    }
     fn collect(&mut self, _: &oer_tools_hil_link::Boot) -> crate::dut::Collected {
         self.collected
             .fetch_add(1, core::sync::atomic::Ordering::SeqCst);

@@ -1,6 +1,8 @@
 //! The HIL console over the platform runtime's USB console on the
 //! ESP32-S31: the one mount of probes and of images on the entry alike.
 
+pub mod profile;
+
 use core::convert::Infallible;
 
 use oer_protocols_hil_agent::base::Intake;

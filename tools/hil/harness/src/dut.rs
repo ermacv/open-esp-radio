@@ -113,7 +113,7 @@ impl<'a> Dut<'a> {
     /// End it, on the boot it began on.
     pub(crate) fn end_profile(&mut self, boot: &Boot) -> Option<crate::profile::Report> {
         match (&mut self.profile, &self.link) {
-            (Some(profile), Some(link)) => Some(profile.end(link, boot)),
+            (Some(profile), Some(link)) if profile.is_open() => Some(profile.end(link, boot)),
             _ => None,
         }
     }
@@ -274,6 +274,8 @@ pub(crate) trait Device {
     fn reopen_console(&mut self) -> Result<(Boot, usize), Reopening>;
     /// What the image the device runs was built with.
     fn built(&self) -> &oer_tools_image_bundle::BuildChoice;
+    /// End the case's profile, for a case that judges it.
+    fn profile(&mut self, boot: &Boot) -> Option<crate::profile::Report>;
     /// Take what the case's profile has, between two waits of the case.
     fn collect(&mut self, boot: &Boot) -> Collected;
 }
@@ -293,6 +295,10 @@ impl Device for Dut<'_> {
 
     fn built(&self) -> &oer_tools_image_bundle::BuildChoice {
         &self.built
+    }
+
+    fn profile(&mut self, boot: &Boot) -> Option<crate::profile::Report> {
+        self.end_profile(boot)
     }
 
     fn collect(&mut self, boot: &Boot) -> Collected {
