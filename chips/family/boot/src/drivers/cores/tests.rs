@@ -51,13 +51,13 @@ impl Fake {
 impl Registers for Fake {
     type Secondary = usize;
     const SECONDARIES: &'static [usize] = &[1, 2];
-    fn request_stall(&mut self, _: Access<'_>, hart: usize) {
+    fn request_stall(&mut self, hart: usize) {
         self.event(Event::Stall(hart));
     }
-    fn hold(&mut self, _: Access<'_>, hart: usize) {
+    fn hold(&mut self, hart: usize) {
         self.event(Event::Hold(hart));
     }
-    fn clear_boot_address(&mut self, _: Access<'_>, hart: usize) {
+    fn clear_boot_address(&mut self, hart: usize) {
         self.event(Event::Clear(hart));
     }
 }
@@ -72,46 +72,46 @@ impl RuntimeRegisters for Fake {
     fn save_stop(stops: &mut Self::Stops, hart: usize, stopped: Stopped) {
         *stops.get_mut(hart).expect("fake hart exists") = Some(stopped);
     }
-    fn fence(&self, _: Access<'_>) {
+    fn fence(&self) {
         self.event(Event::Fence);
     }
-    fn held(&self, _: Access<'_>, hart: usize) -> bool {
+    fn held(&self, hart: usize) -> bool {
         self.event(Event::Held(hart));
         *self.held.get(hart).expect("fake hart exists")
     }
-    fn is_stalled(&self, _: Access<'_>, hart: usize) -> bool {
+    fn is_stalled(&self, hart: usize) -> bool {
         self.event(Event::Status(hart));
         self.samples
             .borrow_mut()
             .pop_front()
             .expect("sample budget")
     }
-    fn request_peer_stall(&mut self, _: Access<'_>, hart: usize) {
+    fn request_peer_stall(&mut self, hart: usize) {
         self.event(Event::Stall(hart));
     }
-    fn request_run(&mut self, _: Access<'_>, hart: usize) {
+    fn request_run(&mut self, hart: usize) {
         self.event(Event::Run(hart));
     }
-    fn reset_core(&mut self, _: Access<'_>, hart: usize) {
+    fn reset_core(&mut self, hart: usize) {
         self.event(Event::Reset(hart));
     }
 }
 impl LaunchRegisters for Fake {
-    fn enable_cpu_clock(&mut self, _: Access<'_>, hart: usize) {
+    fn enable_cpu_clock(&mut self, hart: usize) {
         self.event(Event::CpuClock(hart));
     }
-    fn enable_clic_clock(&mut self, _: Access<'_>, hart: usize) {
+    fn enable_clic_clock(&mut self, hart: usize) {
         self.event(Event::ClicClock(hart));
     }
-    fn release_reset(&mut self, _: Access<'_>, hart: usize) {
+    fn release_reset(&mut self, hart: usize) {
         self.event(Event::Release(hart));
     }
-    fn set_boot_address(&mut self, _: Access<'_>, hart: usize, entry: u32) {
+    fn set_boot_address(&mut self, hart: usize, entry: u32) {
         self.event(Event::BootWord(hart, entry));
         *self.boot_words.get_mut(hart).expect("fake hart exists") =
             self.stuck_boot_word.unwrap_or(entry);
     }
-    fn boot_address(&self, _: Access<'_>, hart: usize) -> u32 {
+    fn boot_address(&self, hart: usize) -> u32 {
         *self.boot_words.get(hart).expect("fake hart exists")
     }
 }

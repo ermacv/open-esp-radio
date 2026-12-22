@@ -37,11 +37,10 @@ error[E0599]: no method named `release` found for mutable reference `&mut CoreCo
 24 |     registers.release(hart); // ui-error: E0599
    |               ^^^^^^^
    |
-help: there is a method `release_reset` with a similar name, but with different arguments
-  --> $WORKSPACE/chips/family/boot/src/drivers/cores.rs
+help: there is a method `release_reset` with a similar name
    |
-   |     fn release_reset(&mut self, access: Access<'_>, hart: Self::Secondary);
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+24 |     registers.release_reset(hart); // ui-error: E0599
+   |                      ++++++
 
 error[E0382]: use of moved value: `permit`
   --> tests/ui/secondary_start_consumes_the_root_permit.rs:10:35

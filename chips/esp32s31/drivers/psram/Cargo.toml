@@ -9,6 +9,7 @@ description = "ESP32-S31 octal PSRAM: its cold bring-up over its IP blocks, its 
 
 [dependencies]
 oer-chips-esp32s31-knowledge = { path = "../../knowledge" }
+oer-chips-esp32s31-ip-cache-block = { path = "../../ip/cache/block" }
 oer-chips-esp32s31-ip-hp-alive-sys-block = { path = "../../ip/hp-alive-sys/block" }
 oer-chips-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
 oer-chips-esp32s31-ip-i2c-ana-mst-block = { path = "../../ip/i2c-ana-mst/block" }
@@ -25,6 +26,7 @@ oer-portable-mmio = { path = "../../../../portable/mmio" }
 oer-portable-time = { path = "../../../../portable/time" }
 
 [dev-dependencies]
+oer-chips-esp32s31-ip-cache-model = { path = "../../ip/cache/model" }
 oer-chips-esp32s31-ip-memspi3-model = { path = "../../ip/memspi3/model" }
 oer-devices-ap-octal-psram-model = { path = "../../../../devices/ap-octal-psram/model" }
 oer-chips-esp32s31-pac = { path = "../../pac" }

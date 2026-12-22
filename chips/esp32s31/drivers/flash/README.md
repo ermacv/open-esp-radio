@@ -18,8 +18,10 @@ pages and the sweep of the timing.
   the clock tree's keeper (`ip/hp-sys-clkrst`), so one owner holds both
   blocks and is lent the keeper. Each block answers whether its words read
   as its set-up writes them, and the flash clock is compared with the
-  start's (the crystal, undivided). All equal, the driver writes nothing.
-  Otherwise, under one suspended fetch:
+  start's (the crystal, undivided). All equal, the driver writes nothing
+  (`Flash::compare` answers `Found::AsWanted`). Otherwise it answers the
+  difference, whose set-up (`Difference::set_up`) takes the proof that core
+  0's fetch is suspended (`Suspended` of `ip/cache`), which its caller made:
   1. it closes the cache's interface, so that no transfer enters;
   2. it waits, by a named wait with its own bound, for the cache-side
      controller at rest (every queue empty, its state machine idle). A
@@ -49,6 +51,10 @@ pages and the sweep of the timing.
   candidate read must then read back. The region is an array of pages, one a
   candidate and at least three more: another shape does not build. The
   controllers are brought to rest at the clock's change and at each timing.
+  The whole sweep, the two reads of its reference among it, runs under one
+  suspended fetch, whose proof it is lent; the pages read through the cache
+  meanwhile are data. The reference is the call's own local: its stack holds
+  the region's bytes.
 - **The sweep's way back** is the take's set-up after the same wait and
   reset, then the start's clock, before the interface opens: nothing read
   before the sweep is written back. Without the controllers at rest neither
@@ -69,8 +75,8 @@ pages and the sweep of the timing.
   and the reset clears them.
 
 Its tests run the take, the reads, the map and the sweep over the journal
-of register accesses, with the command port's model (`ip/spi1-mem-c/model`), the
-controllers' reset as the stand showed it, and a cache-side controller
+of register accesses, with the command port's model (`ip/spi1-mem-c/model`), the caches'
+(`ip/cache/model`), the controllers' reset as the stand showed it, and a cache-side controller
 whose transfers end some reads after its interface is closed, or never. The
 stand fails a write that needs the controllers at rest and does not find
 them so.

@@ -45,3 +45,11 @@ description = "An MSPI bus clock: divided from its source, or equal to it (one-d
 width = 1
 values = [{ name = "DIVIDED", value = 0x0, description = "The bus clock is divided from its source.", sources = ["ESP_IDF_4D80C1B2_S31_MSPI_CLK_EQU_SYSCLK", "ESP_IDF_4D80C1B2_S31_PSRAM_BUS_CLOCK"] }, { name = "UNDIVIDED", value = 0x1, description = "The bus clock equals its source.", sources = ["ESP_IDF_4D80C1B2_S31_MSPI_CLK_EQU_SYSCLK", "ESP_IDF_4D80C1B2_S31_PSRAM_BUS_CLOCK"] }]
 sources = ["ESP_IDF_4D80C1B2_S31_MSPI_CLK_EQU_SYSCLK", "ESP_IDF_4D80C1B2_S31_PSRAM_BUS_CLOCK"]
+
+[[flags]]
+name = "L1_CACHE_MAP"
+flag = "L1_CACHE"
+description = "The L1 caches one sync command acts on."
+width = 6
+bits = [{ name = "INSTRUCTION_0", bit = 0, sources = ["ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP"] }, { name = "INSTRUCTION_1", bit = 1, sources = ["ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP"] }, { name = "DATA", bit = 4, sources = ["ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP"] }]
+sources = ["ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP"]

@@ -1502,6 +1502,71 @@ pub mod dictionaries {
             self.0
         }
     }
+
+    /// The L1 caches one sync command acts on.
+    ///
+    /// One flag of [`L1CacheMap`].
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub enum L1Cache {
+        /// SOURCE: ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP.
+        Instruction0,
+        /// SOURCE: ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP.
+        Instruction1,
+        /// SOURCE: ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP.
+        Data,
+    }
+
+    impl L1Cache {
+        /// The flag's bit in the set.
+        const fn mask(self) -> u32 {
+            match self {
+                Self::Instruction0 => 0x1,
+                Self::Instruction1 => 0x2,
+                Self::Data => 0x10,
+            }
+        }
+    }
+
+    /// The L1 caches one sync command acts on.
+    ///
+    /// A set of [`L1Cache`]s: a union of flags is its only combination,
+    /// and the bits no flag names are kept as read.
+    ///
+    /// SOURCE: ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP.
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub struct L1CacheMap(u32);
+
+    impl L1CacheMap {
+        /// No flag.
+        pub const EMPTY: Self = Self(0);
+
+        /// The set with `flag` too.
+        #[must_use]
+        pub const fn with(self, flag: L1Cache) -> Self {
+            Self(self.0 | flag.mask())
+        }
+
+        /// The flags of either set.
+        #[must_use]
+        pub const fn union(self, other: Self) -> Self {
+            Self(self.0 | other.0)
+        }
+
+        /// Whether the set holds `flag`.
+        pub const fn contains(self, flag: L1Cache) -> bool {
+            self.0 & flag.mask() != 0
+        }
+
+        /// The set a field's bits read as.
+        pub(crate) const fn from_field(bits: u32) -> Self {
+            Self(bits)
+        }
+
+        /// The set's bits, for its field's setter.
+        pub(crate) const fn field_bits(self) -> u32 {
+            self.0
+        }
+    }
 }
 
 /// The `AES` block type.
@@ -54249,8 +54314,10 @@ pub mod cache {
         impl R {
             /// Configures which cache to perform the locking or the unlocking operation.\\Other bits: Reserved\\
             #[inline]
-            pub const fn sync_map(self) -> oer_portable_bounded::bits::U32<6> {
-                oer_portable_bounded::bits::U32::<6>::field::<0>(self.0)
+            pub const fn sync_map(self) -> super::super::dictionaries::L1CacheMap {
+                super::super::dictionaries::L1CacheMap::from_field(
+                    oer_portable_bounded::bits::U32::<6>::field::<0>(self.0).get(),
+                )
             }
         }
 
@@ -54260,14 +54327,20 @@ pub mod cache {
         impl W {
             /// Configures which cache to perform the locking or the unlocking operation.\\Other bits: Reserved\\
             #[inline]
-            pub const fn sync_map(&self) -> oer_portable_bounded::bits::U32<6> {
-                oer_portable_bounded::bits::U32::<6>::field::<0>(self.0)
+            pub const fn sync_map(&self) -> super::super::dictionaries::L1CacheMap {
+                super::super::dictionaries::L1CacheMap::from_field(
+                    oer_portable_bounded::bits::U32::<6>::field::<0>(self.0).get(),
+                )
             }
 
             /// Set `SYNC_MAP`.
             #[inline]
-            pub fn set_sync_map(&mut self, value: oer_portable_bounded::bits::U32<6>) -> &mut Self {
-                self.0 = value.place::<0>(self.0);
+            pub fn set_sync_map(
+                &mut self,
+                value: super::super::dictionaries::L1CacheMap,
+            ) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<6>::field::<0>(value.field_bits())
+                    .place::<0>(self.0);
                 self
             }
         }
@@ -68441,7 +68514,7 @@ pub mod cache {
 
     impl oer_portable_mmio::Words for CacheBootWords {
         const OWNED: &'static [usize] = &[
-            0x0, 0x30, 0x8c, 0x9c, 0xa0, 0xa4, 0xa8, 0xac, 0xb8, 0xe8, 0xfc,
+            0x0, 0x30, 0x8c, 0x9c, 0xa0, 0xa4, 0xa8, 0xac, 0xb8, 0xe8, 0xfc, 0x138,
         ];
         const OBSERVED: &'static [usize] = &[];
     }
@@ -68694,6 +68767,24 @@ pub mod cache {
             change(&mut value);
             self.0.write::<0xfc>(value.0);
         }
+
+        /// Read `L1_DCACHE_AUTOLOAD_CTRL`.
+        #[inline]
+        pub fn read_l1_dcache_autoload_ctrl(&self) -> l1_dcache_autoload_ctrl::R {
+            l1_dcache_autoload_ctrl::R(self.0.read::<0x138>())
+        }
+
+        /// Read `L1_DCACHE_AUTOLOAD_CTRL`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_l1_dcache_autoload_ctrl(
+            &mut self,
+            change: impl FnOnce(&mut l1_dcache_autoload_ctrl::W),
+        ) {
+            let mut value = l1_dcache_autoload_ctrl::W(self.0.read::<0x138>());
+            change(&mut value);
+            self.0.write::<0x138>(value.0);
+        }
     }
 
     /// The words of `CACHE` its parts [`CacheBusObserver`], [`CacheBoot`] hold, which one block divides:
@@ -68703,7 +68794,7 @@ pub mod cache {
     impl oer_portable_mmio::Registers for CacheDivision {
         type Sharing = oer_portable_mmio::sharing::Owned;
         const WORDS: &'static [usize] = &[
-            0x0, 0x4, 0x30, 0x8c, 0x9c, 0xa0, 0xa4, 0xa8, 0xac, 0xb8, 0xe8, 0xfc,
+            0x0, 0x4, 0x30, 0x8c, 0x9c, 0xa0, 0xa4, 0xa8, 0xac, 0xb8, 0xe8, 0xfc, 0x138,
         ];
     }
 

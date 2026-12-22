@@ -1166,6 +1166,7 @@ reserved = { mask = 0xffffffc0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 name = "SYNC_MAP"
 bits = "5:0"
 class = "plain"
+flags = "L1_CACHE_MAP"
 description = "Configures which cache to perform the locking or the unlocking operation.\\\\Other bits: Reserved\\\\"
 
 [[registers]]

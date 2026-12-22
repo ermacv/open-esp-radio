@@ -14,23 +14,29 @@
 //! direct read between two of them goes through the command port, which
 //! nothing shows to work behind a closed interface.
 //!
+//! Core 0's instruction fetch is suspended for the whole sweep, its first
+//! reads and its way back included: the caller lends the suspension's
+//! proof. The cache's reads go through the data bus, which the suspension
+//! leaves running.
+//!
 //! Any failure brings the controllers to rest, resets them, sets both up
-//! and writes the start's clock under a suspended fetch, then fails the
-//! boot: nothing is kept from before the sweep to be written back, and
-//! nothing falls back to the take's clock. Where fetch cannot be suspended
-//! again, nothing is written and the boot fails as `RollbackUnsuspended`;
-//! where the controllers do not come to rest, their words and the clock
-//! stay as the sweep left them and the boot fails with that wait's name.
+//! and writes the start's clock, then fails the boot: nothing is kept from
+//! before the sweep to be written back, and nothing falls back to the
+//! take's clock. Where the controllers do not come to rest, their words
+//! and the clock stay as the sweep left them and the boot fails with that
+//! wait's name.
 //!
 //! SOURCE: esp-hal 1f646c5 `esp-hal/src/flash/timing.rs:183-383` (the
 //! sweep) and `esp-hal/src/flash/tuning.rs:6-53` (its pages and
-//! `select_window`, ported here).
+//! `select_window`, ported here). The loads under a shut instruction bus:
+//! stand run `evidence/711/2026-12-22-q3-bus-shut-run-2.md` (core 0's
+//! loads of the flash window with its instruction bus shut, equal to those
+//! with it open).
 
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_chips_esp32s31_ip_spi_mem_c_block::InputTiming;
 use oer_chips_family_boot::{
-    BootFailure, FlashFailure, WaitFailure,
-    cache::{FetchSuspendRegisters, SuspendedFetch, resume_fetch, suspend_fetch},
+    BootFailure, FlashFailure,
     flash::FlashTiming,
     wait::{BootDeadline, BootWait},
 };
@@ -38,7 +44,7 @@ use oer_portable_bounded::Index;
 use oer_portable_clock::Clock;
 use oer_portable_mmio::{Placement, read_volatile};
 
-use crate::{FLASH_START, Flash, FlashGeometry, Lent, TakeWaits, read, rest::TimedReads};
+use crate::{FLASH_START, FetchSuspended, Flash, FlashGeometry, read, rest::TimedReads};
 
 /// The bytes of a page of the sweep.
 ///
@@ -57,9 +63,6 @@ pub struct TuningRegion<'a, const PAGES: usize> {
     pub flash_address: u32,
     /// The pages in the flash's window, as the cache reads them.
     pub mapped: &'a [TuningPage; PAGES],
-    /// Where the sweep reads the pages to through the command port before
-    /// it changes the clock.
-    pub reference: &'a mut [TuningPage; PAGES],
 }
 
 /// The named waits of the sweep.
@@ -67,9 +70,19 @@ pub struct TuningRegion<'a, const PAGES: usize> {
 pub struct TuningWaits {
     /// One user command.
     pub command: BootWait,
-    /// The take's: the fetch suspension, here around the direct reads,
-    /// and the controllers at rest before each write.
-    pub take: TakeWaits,
+    /// The controllers at rest, before each write.
+    pub idle: BootWait,
+}
+
+/// What the sweep tries, on what flash and by what waits.
+#[derive(Clone, Copy)]
+pub struct TuningProfile<'a, const CANDIDATES: usize> {
+    /// The flash's size.
+    pub flash: FlashGeometry,
+    /// The candidates, in the sweep's order.
+    pub timings: &'a [InputTiming; CANDIDATES],
+    /// The sweep's waits.
+    pub waits: TuningWaits,
 }
 
 /// The pages of `pages` no candidate reads, the first ones: at least three
@@ -126,14 +139,12 @@ fn reads_back(mapped: &TuningPage, reference: &TuningPage) -> bool {
         .all(|(mapped, reference)| read_volatile(mapped) == *reference)
 }
 
-/// What the sweep compares its reads with, and by what waits.
+/// What the sweep compares its reads with.
 struct Sweep<'a, const PAGES: usize, const CANDIDATES: usize> {
-    flash: FlashGeometry,
-    timings: &'a [InputTiming; CANDIDATES],
+    profile: TuningProfile<'a, CANDIDATES>,
     prefix: &'a [u32; PREFIX_WORDS],
     mapped: &'a [TuningPage; PAGES],
     reference: &'a [TuningPage; PAGES],
-    waits: TuningWaits,
 }
 
 impl<const PAGES: usize, const CANDIDATES: usize> Sweep<'_, PAGES, CANDIDATES> {
@@ -150,121 +161,103 @@ impl<const PAGES: usize, const CANDIDATES: usize> Sweep<'_, PAGES, CANDIDATES> {
 }
 
 impl<P: Placement, Q: Placement> Flash<P, Q> {
-    /// Sweep `timings` at the flash clock's tuning rate and apply the
-    /// chosen one, comparing against `region` read into its reference
-    /// first. The region's pages are one for each candidate and at least
-    /// three more: another shape does not build.
+    /// Sweep the profile's timings at the flash clock's tuning rate and
+    /// apply the chosen one, comparing against `region` read through the
+    /// command port first. The region's pages are one for each candidate
+    /// and at least three more: another shape does not build.
     ///
     /// The caller runs from internal SRAM with interrupts masked and the
-    /// branch predictor off: instruction fetch from flash is suspended
-    /// while the timing changes.
+    /// branch predictor off. Its stack holds the region's bytes: what the
+    /// sweep compares with is this call's own.
     ///
     /// # Errors
     ///
     /// A read, a wait or the comparison failed, as the module says: the
-    /// controllers and the clock are the take's again, but where fetch
-    /// could not be suspended or the controllers did not come to rest.
+    /// controllers and the clock are the take's again, but where the
+    /// controllers did not come to rest.
     pub fn tune<K, S, C, const PAGES: usize, const CANDIDATES: usize>(
         &mut self,
-        mut lent: Lent<'_, K, S>,
-        flash: FlashGeometry,
+        suspended: &FetchSuspended<'_, S>,
+        keeper: &mut BootClocks<K>,
         region: TuningRegion<'_, PAGES>,
-        timings: &[InputTiming; CANDIDATES],
-        waits: TuningWaits,
+        profile: TuningProfile<'_, CANDIDATES>,
         deadline: &BootDeadline<'_, C>,
     ) -> Result<FlashTiming, BootFailure>
     where
         K: Placement,
-        S: FetchSuspendRegisters,
+        S: Placement,
         C: Clock + ?Sized,
     {
         let TuningRegion {
             flash_address,
             mapped,
-            reference,
         } = region;
         let mut prefix = [0_u32; PREFIX_WORDS];
         read(
             &mut self.port,
-            flash,
+            profile.flash,
             0,
             &mut prefix,
-            waits.command,
+            profile.waits.command,
             deadline,
         )?;
+        let mut reference: [TuningPage; PAGES] = [[0; _]; PAGES];
         read(
             &mut self.port,
-            flash,
+            profile.flash,
             flash_address,
             reference.as_flattened_mut(),
-            waits.command,
+            profile.waits.command,
             deadline,
         )?;
+        let idle = profile.waits.idle;
         let sweep = Sweep {
-            flash,
-            timings,
+            profile,
             prefix: &prefix,
             mapped,
-            reference,
-            waits,
+            reference: &reference,
         };
-        let mut suspended = Some(suspend_fetch(lent.cache, waits.take.suspend, deadline)?);
-        let swept = self.sweep(&mut lent, &sweep, &mut suspended, deadline);
-        let timing = match swept {
-            Ok(timing) => timing,
-            Err(failure) => {
-                self.roll_back(&mut lent, suspended.take(), waits.take, deadline)?;
-                return Err(failure);
-            }
-        };
-        if let Some(suspended) = suspended.take() {
-            resume_fetch(lent.cache, suspended);
+        let swept = self.sweep(suspended, keeper, &sweep, deadline);
+        if swept.is_err() {
+            // The way back: the take's one set-up, the controllers' reset
+            // first, and the start's clock, known values and nothing read
+            // before the sweep.
+            let mut rest = self.at_rest(suspended, keeper, idle, deadline)?;
+            rest.set_up();
+            rest.set_clock(FLASH_START);
         }
-        // The pages no candidate read, through the cache at the chosen
-        // timing.
-        if sweep
-            .pages()
-            .take(Sweep::<PAGES, CANDIDATES>::UNTOUCHED)
-            .all(|(mapped, reference)| reads_back(mapped, reference))
-        {
-            Ok(timing)
-        } else {
-            self.roll_back(&mut lent, None, waits.take, deadline)?;
-            Err(FlashFailure::CacheMismatch.into())
-        }
+        swept
     }
 
-    /// The clock's change and the candidates' reads, fetch suspended on
-    /// entry; on return `suspended` holds the suspension if one is in
-    /// force.
+    /// The clock's change, the candidates' reads, the chosen one applied
+    /// and the pages no candidate read compared.
     fn sweep<K, S, C, const PAGES: usize, const CANDIDATES: usize>(
         &mut self,
-        lent: &mut Lent<'_, K, S>,
+        suspended: &FetchSuspended<'_, S>,
+        keeper: &mut BootClocks<K>,
         sweep: &Sweep<'_, PAGES, CANDIDATES>,
-        suspended: &mut Option<SuspendedFetch>,
         deadline: &BootDeadline<'_, C>,
     ) -> Result<FlashTiming, BootFailure>
     where
         K: Placement,
-        S: FetchSuspendRegisters,
+        S: Placement,
         C: Clock + ?Sized,
     {
-        let waits = sweep.waits;
-        self.at_rest(lent.keeper, waits.take.idle, deadline)?
+        let TuningProfile {
+            flash,
+            timings,
+            waits,
+        } = sweep.profile;
+        self.at_rest(suspended, keeper, waits.idle, deadline)?
             .select_tuning_clock();
         let mut direct_mask = 0_u16;
-        for (&timing, bit) in sweep.timings.iter().zip(bits()) {
-            self.apply(
-                lent.keeper,
-                timing,
-                TimedReads::CommandPort,
-                waits,
-                deadline,
-            )?;
+        for (&timing, bit) in timings.iter().zip(bits()) {
+            self.at_rest(suspended, keeper, waits.idle, deadline)?
+                .apply(timing, TimedReads::CommandPort);
             let mut received = [0_u32; PREFIX_WORDS];
             read(
                 &mut self.port,
-                sweep.flash,
+                flash,
                 0,
                 &mut received,
                 waits.command,
@@ -277,81 +270,35 @@ impl<P: Placement, Q: Placement> Flash<P, Q> {
         // Each candidate reads its own untouched page, so no cache hit
         // passes it falsely.
         let mut cache_mask = 0_u16;
-        let candidates = sweep.timings.iter().zip(bits());
+        let candidates = timings.iter().zip(bits());
         let pages = sweep.pages().skip(Sweep::<PAGES, CANDIDATES>::UNTOUCHED);
         for ((&timing, bit), (mapped, reference)) in candidates.zip(pages) {
             if direct_mask & bit == 0 {
                 continue;
             }
-            let reads = TimedReads::CommandPortAndCache;
-            self.apply(lent.keeper, timing, reads, waits, deadline)?;
-            if let Some(held) = suspended.take() {
-                resume_fetch(lent.cache, held);
-            }
+            self.at_rest(suspended, keeper, waits.idle, deadline)?
+                .apply(timing, TimedReads::CommandPortAndCache);
             if reads_back(mapped, reference) {
                 cache_mask |= bit;
             }
-            *suspended = Some(suspend_fetch(lent.cache, waits.take.suspend, deadline)?);
         }
         let best = select_window::<CANDIDATES>(cache_mask).ok_or(FlashFailure::NoStableWindow)?;
-        let chosen = best.read(sweep.timings);
-        let reads = TimedReads::CommandPortAndCache;
-        self.apply(lent.keeper, chosen, reads, waits, deadline)?;
-        Ok(FlashTiming {
-            index: best.to_u8(),
-            direct_mask,
-            cache_mask,
-        })
-    }
-
-    /// One candidate applied with the controllers at rest, the interface
-    /// open again on return.
-    fn apply<K: Placement, C: Clock + ?Sized>(
-        &mut self,
-        keeper: &mut BootClocks<K>,
-        timing: InputTiming,
-        reads: TimedReads,
-        waits: TuningWaits,
-        deadline: &BootDeadline<'_, C>,
-    ) -> Result<(), WaitFailure> {
-        self.at_rest(keeper, waits.take.idle, deadline)?
-            .apply(timing, reads);
-        Ok(())
-    }
-
-    /// The way back: the take's one set-up, the controllers' reset first,
-    /// and the start's clock, known values and nothing read before the
-    /// sweep. `suspended` is the suspension in force, if one is.
-    ///
-    /// # Errors
-    ///
-    /// Fetch could not be suspended again (a failed suspension undid
-    /// itself and left fetch running), or the controllers did not come to
-    /// rest: nothing is written, and fetch runs.
-    fn roll_back<K, S, C>(
-        &mut self,
-        lent: &mut Lent<'_, K, S>,
-        suspended: Option<SuspendedFetch>,
-        waits: TakeWaits,
-        deadline: &BootDeadline<'_, C>,
-    ) -> Result<(), BootFailure>
-    where
-        K: Placement,
-        S: FetchSuspendRegisters,
-        C: Clock + ?Sized,
-    {
-        let suspended = match suspended {
-            Some(held) => held,
-            None => suspend_fetch(lent.cache, waits.suspend, deadline)
-                .map_err(|_| FlashFailure::RollbackUnsuspended)?,
-        };
-        let back = self
-            .at_rest(lent.keeper, waits.idle, deadline)
-            .map(|mut rest| {
-                rest.set_up();
-                rest.set_clock(FLASH_START);
-            });
-        resume_fetch(lent.cache, suspended);
-        Ok(back?)
+        self.at_rest(suspended, keeper, waits.idle, deadline)?
+            .apply(best.read(timings), TimedReads::CommandPortAndCache);
+        // The pages no candidate read, through the cache at the chosen
+        // timing.
+        if sweep
+            .pages()
+            .take(Sweep::<PAGES, CANDIDATES>::UNTOUCHED)
+            .all(|(mapped, reference)| reads_back(mapped, reference))
+        {
+            Ok(FlashTiming {
+                index: best.to_u8(),
+                direct_mask,
+                cache_mask,
+            })
+        } else {
+            Err(FlashFailure::CacheMismatch.into())
+        }
     }
 }

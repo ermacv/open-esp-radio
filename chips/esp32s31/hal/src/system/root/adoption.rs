@@ -4,7 +4,8 @@ use super::{
     InterruptBlocks, RadioHardware, ResetCauseRegisters, SoftwareInterrupts, SystemTimer,
     Timg0AlarmParts, Timg1AlarmParts, Uart0ClockRegisters, WifiInterruptBanks,
 };
-use crate::system::{boot::CacheRegisters, cores};
+use crate::system::cores;
+use oer_chips_esp32s31_ip_cache_block::L1Cache;
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{
     TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running,
 };
@@ -66,7 +67,7 @@ pub struct RuntimeResources {
     pub(super) wifi_interrupts: WifiInterruptBanks,
     pub(super) radio: RadioHardware,
     pub(super) flash: FlashParts,
-    pub(super) cache: CacheRegisters,
+    pub(super) cache: L1Cache,
 }
 
 /// The flash's two controllers' partitions, at rest: the cache's side
@@ -122,9 +123,9 @@ pub struct Hardware {
     pub clocks: oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks,
     /// The flash's controllers' partitions, at rest.
     pub flash: FlashParts,
-    /// The L1 cache's fetch suspension and sync engine, at rest. The
+    /// The L1 caches' suspension and sync engine, at rest. The
     /// runtime calls neither; a probe reads the flash under it.
-    pub cache: CacheRegisters,
+    pub cache: L1Cache,
 }
 
 impl Port for RuntimePort {

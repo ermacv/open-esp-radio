@@ -20,10 +20,7 @@ use oer_chips_esp32s31_pac::{
     hp_apm::HpApmFilter, hp_mem_apm::HpMemApmFilter, instances, lp_apm::LpApmFilter,
     lp_peri_clkrst::LpPericlkrstRngInit, trng::TrngInit,
 };
-use oer_chips_family_boot::{
-    Access,
-    drivers::{access_control, cores, entropy},
-};
+use oer_chips_family_boot::drivers::{access_control, cores, entropy};
 use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
 
@@ -72,20 +69,20 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement> cores
 {
     type Secondary = SecondaryHart;
     const SECONDARIES: &'static [SecondaryHart] = &Hart::SECONDARIES;
-    fn request_stall(&mut self, _: Access<'_>, hart: SecondaryHart) {
+    fn request_stall(&mut self, hart: SecondaryHart) {
         self.cores.request_stall(hart.hart());
     }
-    fn hold(&mut self, _: Access<'_>, hart: SecondaryHart) {
+    fn hold(&mut self, hart: SecondaryHart) {
         self.cores.hold(hart);
     }
-    fn clear_boot_address(&mut self, _: Access<'_>, hart: SecondaryHart) {
+    fn clear_boot_address(&mut self, hart: SecondaryHart) {
         self.cores.set_boot_address(hart, 0);
     }
 }
 impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement, C>
     access_control::Registers for Soc<P, Q, R, S, T, C>
 {
-    fn open_lp_filter(&mut self, _: Access<'_>) {
+    fn open_lp_filter(&mut self) {
         self.lp_apm.modify_func_ctrl(|w| {
             w.clear_m0_func_en()
                 .clear_m1_func_en()
@@ -93,7 +90,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement, C>
                 .clear_m3_func_en();
         });
     }
-    fn open_hp_filter(&mut self, _: Access<'_>) {
+    fn open_hp_filter(&mut self) {
         self.hp_apm.modify_func_ctrl(|w| {
             w.clear_m0_func_en()
                 .clear_m1_func_en()
@@ -104,7 +101,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement, C>
                 .clear_m6_func_en();
         });
     }
-    fn open_memory_filter(&mut self, _: Access<'_>) {
+    fn open_memory_filter(&mut self) {
         self.hp_mem_apm.modify_func_ctrl(|w| {
             w.clear_m0_func_en()
                 .clear_m1_func_en()
@@ -120,31 +117,27 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement, C> en
 {
     type Noise = U32<5>;
     type Cutoff = U32<9>;
-    fn open_bus_clock(&mut self, _: Access<'_>) {
+    fn open_bus_clock(&mut self) {
         self.rng_clock.modify_rng_ctrl(|w| {
             w.set_lp_rng_clk_en(oer_chips_esp32s31_pac::dictionaries::ClockGate::Enabled);
         });
     }
-    fn open_clock(&mut self, _: Access<'_>) {
+    fn open_clock(&mut self) {
         self.trng.modify_date(|w| {
             w.set_clk_en();
         });
     }
-    fn assert_reset(&mut self, _: Access<'_>) {
+    fn assert_reset(&mut self) {
         self.rng_clock.modify_rng_ctrl(|w| {
             w.set_lp_rng_rst_en(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted);
         });
     }
-    fn release_reset(&mut self, _: Access<'_>) {
+    fn release_reset(&mut self) {
         self.rng_clock.modify_rng_ctrl(|w| {
             w.set_lp_rng_rst_en(oer_chips_esp32s31_pac::dictionaries::Reset::Released);
         });
     }
-    fn configure_noise(
-        &mut self,
-        _: Access<'_>,
-        profile: &entropy::Profile<Self::Noise, Self::Cutoff>,
-    ) {
+    fn configure_noise(&mut self, profile: &entropy::Profile<Self::Noise, Self::Cutoff>) {
         self.trng.modify_conf(|w| {
             w.set_noise_source_sel(profile.noise_source)
                 .set_noise_pos_sel(profile.noise_position)
@@ -152,21 +145,21 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement, C> en
                 .set_adpative_value_c(profile.adaptive_cutoff);
         });
     }
-    fn configure_health_test(&mut self, _: Access<'_>, samples: u16) {
+    fn configure_health_test(&mut self, samples: u16) {
         self.trng.modify_debug_conf(|w| {
             w.set_startup_test_limit(samples).set_health_test_bypass(
                 oer_chips_esp32s31_pac::trng::debug_conf::HealthTestBypass::NotBypassed,
             );
         });
     }
-    fn enable_sampling(&mut self, _: Access<'_>) {
+    fn enable_sampling(&mut self) {
         self.trng.modify_conf(|w| {
             w.set_random_output_mode()
                 .set_noise_crc_en()
                 .set_sample_enable();
         });
     }
-    fn start_health_test(&mut self, _: Access<'_>) {
+    fn start_health_test(&mut self) {
         self.trng.trigger_debug_conf_startup_test_start();
     }
 }

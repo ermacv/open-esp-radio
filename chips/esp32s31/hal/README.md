@@ -185,21 +185,22 @@ No image binds the alarm's interrupt today.
 
 ## Platform clocks
 
-The bootstrap's `boot::LpFastClock` implements the family's LP-fast selector
-port. `oer-chips-esp32s31-platform-bootstrap` generates the selection from `lp-fast-source` in
-tracked chip/profile facts (currently XTAL) and supplies its sourced 3 µs
-settle. `oer-chips-family-boot::drivers::clock` writes the selector and holds
-the settle under the common boot deadline, as the vendor's
-`rtc_clk_fast_src_set` writes and waits; it does not read the selector back.
-Every neighboring field of `ROOT_CLK_CONF` is preserved. The existing
-`LpAonRadioClock` part moves into this bootstrap owner; runtime PHY receives
-its part through the separate runtime root. RC_FAST has no startup profile.
+LP-fast's source selector is the IP device `LpFastClock` of
+`oer-chips-esp32s31-ip-lp-aon-clkrst-block`, which the split makes for the
+bootstrap. `oer-chips-esp32s31-platform-bootstrap` generates the selection
+from `lp-fast-source` in tracked chip/profile facts (currently XTAL) and
+supplies its sourced 3 µs settle; `oer-chips-esp32s31-drivers-lp-clocks`
+writes the selector and holds the settle under the common boot deadline, as
+the vendor's `rtc_clk_fast_src_set` writes and waits; it does not read the
+selector back. Every neighboring field of `ROOT_CLK_CONF` is preserved. The
+runtime's PHY receives the same part, `LpAonRadioClock`, through the
+separate runtime root. RC_FAST has no startup profile.
 
 Timer group zero's frequency counter is the IP block
 `oer-chips-esp32s31-ip-timg-block` (`FrequencyCounter`), and its target word is
 `CalibrationClock` of `oer-chips-esp32s31-ip-hp-sys-clkrst-block`: the split makes
-both for the bootstrap, whose binding lends them to the chip's slow clock
-driver.
+both for the bootstrap, whose binding lends them to the chip's low-power
+clocks' driver.
 
 The brownout detector is the IP block `oer-chips-esp32s31-ip-lp-ana-block`: the
 split makes its device (`BrownoutDetector`) for the bootstrap, whose binding
@@ -208,14 +209,14 @@ lends it to the chip's brownout driver.
 command memory and the master's clock (`boot::AnalogMasterClock`).
 `AnalogBus::on` switches the clock on and lends the master as
 `boot::AnalogBusOn`, whose end switches the clock off; the bootstrap's
-runner lends that to the brownout's driver, which takes the master from it
-(`AnalogBusOn::master`), and to the memory PLL's owner. `AnalogBusOn` (and the master) implement the family's field port
-(`analog::FieldBus`) by the bus's field write, each of its waits a poll of
-the user's wait under the deadline; the bus itself names nothing of the
-boot. The memory PLL's owner (`boot::BootClockTree`, the clock tree's IP
+runner lends that to the brownout's driver and, for its whole start, to the
+PSRAM's, each of which is lent the master from it (`AnalogBusOn::master`).
+The bus names nothing of the boot: each wait of a field's write is a poll of
+the user's wait under the deadline. The clock tree (`boot::BootClockTree`, its IP
 devices, which the bootstrap lends to the CPU clock's, the PSRAM's and the
-flash's drivers) writes
-`boot::MEMORY_PLL_IR_CAL_EXT_CAP` (3) through it before the PLL is powered. The brownout's threshold field is the detector's IP block's
+flash's drivers) is no user of the bus; the PSRAM's driver writes
+`boot::MEMORY_PLL_IR_CAL_EXT_CAP` (3) through it before the memory PLL is
+powered. The brownout's threshold field is the detector's IP block's
 (`THRESHOLD`); its level is the bootstrap profile's const. Order and timeout
 live in `oer-chips-esp32s31-drivers-brownout`; the chip's waits,
 thresholds and actions live in `oer-chips-esp32s31-platform-bootstrap`.

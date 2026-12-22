@@ -74,18 +74,20 @@ image                boot (chosen peripherals and services), application tasks
                      hardware-free knowledge
 ```
 
-The family's `oer-chips-family-boot::drivers` holds LP-fast,
+The family's `oer-chips-family-boot::drivers` holds
 secondary containment and release, access-filter and TRNG startup operations
 over register ports implemented by the HAL's owned boot parts. `oer-chips-esp32s31-platform-bootstrap` supplies
-S31 profiles, including the generated LP-fast source. This chip binding sits
+S31 profiles, including the generated LP-fast source, which the chip's
+`drivers/lp-clocks` selects on the selector's IP device. This chip binding sits
 above HAL and family drivers so neither HAL nor chip knowledge chooses or
 executes those policies. The family platform-bootstrap cold-start runner owns
 claim/console/time startup through the deadline, LP-fast and SoC, the
 watchdogs' takeover (the chip's `drivers/watchdog` on the timer groups' and
-the LP watchdog block's IP devices), the slow clock's measurement (the chip's `drivers/slow-clock` on
+the LP watchdog block's IP devices), the slow clock's measurement (the chip's `drivers/lp-clocks` on
 timer group zero's frequency counter and its target word) and brownout
 (the chip's `drivers/brownout` on the detector's IP
-block and the analog bus's master), the flash take, the CPU clock (the chip's
+block and the analog bus's master), the caches' take (the chip's
+`drivers/cache` on their IP block), the flash take, the CPU clock (the chip's
 `drivers/cpu-clock` on its IP blocks, given the profile's root, dividers and
 CPLL dividers by the chip binding), PSRAM, staging/CRC, flash tuning and publication
 through the final RTC disable and jump. The S31 boot binding supplies its
@@ -1181,7 +1183,8 @@ defines the scan's scope and limits.
   payload loan until the cache publication and stage-two jump.
   The chip's flash driver takes the flash's controllers, maps the image's
   pages and tunes the timing. The tuning region is an array of pages whose
-  number is checked at compile time; its SRAM scratch is claimed fallibly.
+  number is checked at compile time; what the sweep compares them with is
+  the tuning's own local, on the bootstrap's stack.
   All polling stays under the common boot deadline; failures use the
   bootstrap's existing terminal report. It writes bounded decimal observations
   directly, without formatter dispatch or another retained allocation.

@@ -79,6 +79,15 @@ pub fn cpu_clock_started<C: EarlyText>(start: &'static str) {
     print::<C>("\r\n");
 }
 
+/// Print the caches' `OER_BOOT` line: `start`, the chip driver's word for
+/// whether the caches it took loaded ahead by themselves.
+#[cfg(target_arch = "riscv32")]
+pub fn caches_taken<C: EarlyText>(start: &'static str) {
+    print::<C>("OER_BOOT cache-autoload=");
+    print::<C>(start);
+    print::<C>("\r\n");
+}
+
 /// Print the flash driver's `OER_BOOT` line: whether its take kept the
 /// controllers' set-up and the flash clock it found, or set each up.
 #[cfg(target_arch = "riscv32")]
@@ -373,8 +382,8 @@ pub fn hand_off<C: EarlyText, const ENTRY: usize>(
     published: oer_chips_family_boot::cache::PublishedCode,
     finish_boot: impl FnOnce(),
 ) -> ! {
-    if published.range().start() as usize != staged.load_address()
-        || (published.range().size() as usize) < staged.payload_len()
+    if published.start() as usize != staged.load_address()
+        || (published.bytes() as usize) < staged.payload_len()
     {
         fail::<C>("OER_BOOT bootstrap=FAIL reason=psram-code-range\r\n");
     }

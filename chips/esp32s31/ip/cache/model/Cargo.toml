@@ -1,0 +1,21 @@
+[package]
+name = "oer-chips-esp32s31-ip-cache-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+description = "ESP32-S31 CACHE's host model: the engines' idle flags, each cache's freeze and its done flag, the sync engine's commands to their end, and what never answers when a test says so"
+
+[dependencies]
+oer-chips-esp32s31-pac = { path = "../../../pac" }
+oer-portable-address-space = { path = "../../../../../portable/address-space" }
+oer-portable-mmio = { path = "../../../../../portable/mmio" }
+oer-tools-test-journal = { path = "../../../../../tools/test/journal" }
+
+[dev-dependencies]
+oer-portable-mmio = { path = "../../../../../portable/mmio", features = ["test-support"] }
+
+[lints]
+workspace = true

@@ -1,7 +1,6 @@
 use oer_chips_esp32s31_hal::system::platform::Port;
 use oer_chips_esp32s31_platform_layout::LAYOUT;
 use oer_chips_family_platform_bootstrap::{self as staged, startup};
-use static_cell::ConstStaticCell;
 
 // The bootstrap's reports and panic go through the HAL's early writer.
 staged::panic_handler!(Port);
@@ -44,10 +43,6 @@ static FLASH_TUNING_REFERENCE: profile::TuningPages = const {
     pages
 };
 
-// The full-page sweep reference is owned static SRAM, never the boot stack.
-static FLASH_TUNING_SCRATCH: ConstStaticCell<profile::TuningPages> =
-    ConstStaticCell::new([[0; _]; _]);
-
 // The export is sound: the reset entry calls this symbol after stack/BSS
 // initialization and its PMA program, with that program's outcome in its
 // four argument registers, and no other definition has its name.
@@ -60,6 +55,5 @@ extern "C" fn bootstrap_main(pma: u32, index: u32, written: u32, read: u32) -> !
         flash_capacity: FLASH_CAPACITY_BYTES,
         flash_image: FLASH_IMAGE,
         pma: startup::pma_outcome(pma, index, written, read),
-        scratch: || FLASH_TUNING_SCRATCH.try_take(),
     })
 }

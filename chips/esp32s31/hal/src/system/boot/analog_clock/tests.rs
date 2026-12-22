@@ -74,10 +74,7 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
         i2c_ana_mst::I2cAnaMst, i2c_ana_mst::dictionaries::ReadWrite,
         i2c_ana_mst_mem::PhyI2cCommandRam,
     };
-    use oer_chips_family_boot::{
-        analog::{AnalogBus as _, FieldBus},
-        wait::{BootBudget, BootDeadline, BootWait},
-    };
+    use oer_chips_family_boot::wait::{BootBudget, BootDeadline, BootWait};
     use oer_portable_time::{Duration, Instant};
 
     /// The boot's clock over the test's virtual time: each reading one
@@ -115,7 +112,14 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
             on._clock.fields(),
             (ClockGate::Enabled, ClkI2cMstSel160m::I2cMst160m)
         );
-        assert_eq!(on.write_field(FIELD, deadline.bounded(wait)), Ok(()));
+        assert_eq!(
+            oer_chips_esp32s31_ip_i2c_ana_mst_block::write_field(
+                on.master(),
+                FIELD,
+                deadline.bounded(wait)
+            ),
+            Ok(())
+        );
     }
     let command = I2cAnaMst::host(&mut master)
         .expect("memory holds the block")

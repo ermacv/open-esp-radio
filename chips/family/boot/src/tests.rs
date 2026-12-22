@@ -6,7 +6,6 @@ use oer_portable_clock::Clock;
 use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualClock;
 
-mod cache;
 mod flash;
 mod mmu;
 mod slow_clock;

@@ -10,23 +10,17 @@
 //! stated with the poll it replaces; a first-boot stand run confirms it.
 
 mod analog_clock;
-mod cache;
 mod clock;
 mod clock_tree;
 mod soc;
 
-pub use analog_clock::{
-    AnalogBus, AnalogBusOn, AnalogFault, AnalogMasterClock, AnalogMasterClockOn,
-};
-pub use cache::{CacheMap, CacheRegisters, IbusAccess};
+pub use analog_clock::{AnalogBus, AnalogBusOn, AnalogMasterClock, AnalogMasterClockOn};
 pub use clock::{
-    CPU_RATES, FASTEST_CPU, LpFastClock, LpFastSource, MEMORY_PLL_IR_CAL_EXT_CAP, RuntimeCpuClock,
-    SLOWEST_CPU, XTAL_HZ,
+    CPU_RATES, FASTEST_CPU, MEMORY_PLL_IR_CAL_EXT_CAP, RuntimeCpuClock, SLOWEST_CPU, XTAL_HZ,
 };
 pub use clock_tree::BootClockTree;
 pub use oer_chips_family_boot::{
     BootFailure,
-    cache::{CacheGeometry, SuspendWaits},
     wait::{BootBudget, BootDeadline, BootWait},
 };
 pub use soc::Soc;
@@ -236,75 +230,6 @@ pub const BOOT_BUDGET: BootBudget =
         None => panic!("the boot budget lies below the bootloader's RTC watchdog"),
     };
 
-/// The L1 cache's publication geometry: 64-byte lines, the data cache
-/// written back twice, both instruction caches invalidated.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_rom/esp32s31/include/esp32s31/rom/cache.h:31,45,160-166`
-/// (64-byte lines, data map 0x10, instruction map 0x03);
-/// `components/esp_rom/patches/esp_rom_cache_writeback_esp32p4_esp32s31.c:39-50`;
-/// `components/soc/esp32s31/register/soc/cache_reg.h:1633-1660`
-/// (`SYNC_MAP`; `SYNC_SIZE` 28 bits).
-pub const CACHE_GEOMETRY: CacheGeometry<CacheMap> = CacheGeometry {
-    line_bytes: oer_chips_esp32s31_pac::cache::LINE_BYTES,
-    data: CacheMap::Data,
-    writeback_passes: 2,
-    instruction: Some(CacheMap::BothInstructionCaches),
-};
-
-/// One sync command over a range of at most the stage-two image. ESP-IDF
-/// 4d80c1b2 `components/esp_rom/patches/esp_rom_cache_writeback_esp32p4_esp32s31.c:39-50`
-/// polls `SYNC_DONE` without a limit.
-pub const CACHE_SYNC: BootWait = const {
-    match BootWait::new("cache-sync", Duration::from_millis(50)) {
-        Ok(wait) => wait,
-        Err(_) => panic!("a boot wait has a nonzero bound"),
-    }
-};
-
-/// The fetch suspension's waits: each replaces an unbounded poll of the
-/// pinned rev0 ROM's `Cache_Suspend_L1_CORE0_ICache` and its callees
-/// (`oer_chips_family_boot::cache`), and the same polls of
-/// `Cache_Suspend_L1_CORE1_ICache` when the bootstrap opens hart 1's bus.
-pub const SUSPEND_WAITS: SuspendWaits = SuspendWaits {
-    autoload: const {
-        match BootWait::new("icache-autoload", Duration::from_millis(1)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
-    preload: const {
-        match BootWait::new("icache-preload", Duration::from_millis(1)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
-    sync: const {
-        match BootWait::new("cache-sync-idle", Duration::from_millis(50)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
-    lock: const {
-        match BootWait::new("cache-lock-idle", Duration::from_millis(1)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
-    freeze: const {
-        match BootWait::new("icache-freeze", Duration::from_millis(1)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
-    thaw: const {
-        match BootWait::new("icache-thaw", Duration::from_millis(1)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
-};
-
 /// One user command of the flash's command port: 64 bytes at the
 /// bootloader's 80 MHz take microseconds. The
 /// ROM's `Wait_SPI_Idle` and `SPI_read_data` poll `CMD.USR` without a
@@ -352,26 +277,5 @@ const _: () = {
     let budget = BOOT_BUDGET;
     if !(budget.admits(COMMAND_WAIT)) {
         panic!("build-time check: budget.admits(COMMAND_WAIT)")
-    };
-    if !(budget.admits(CACHE_SYNC)) {
-        panic!("build-time check: budget.admits(CACHE_SYNC)")
-    };
-    if !(budget.admits(SUSPEND_WAITS.autoload)) {
-        panic!("build-time check: budget.admits(SUSPEND_WAITS.autoload)")
-    };
-    if !(budget.admits(SUSPEND_WAITS.preload)) {
-        panic!("build-time check: budget.admits(SUSPEND_WAITS.preload)")
-    };
-    if !(budget.admits(SUSPEND_WAITS.sync)) {
-        panic!("build-time check: budget.admits(SUSPEND_WAITS.sync)")
-    };
-    if !(budget.admits(SUSPEND_WAITS.lock)) {
-        panic!("build-time check: budget.admits(SUSPEND_WAITS.lock)")
-    };
-    if !(budget.admits(SUSPEND_WAITS.freeze)) {
-        panic!("build-time check: budget.admits(SUSPEND_WAITS.freeze)")
-    };
-    if !(budget.admits(SUSPEND_WAITS.thaw)) {
-        panic!("build-time check: budget.admits(SUSPEND_WAITS.thaw)")
     };
 };

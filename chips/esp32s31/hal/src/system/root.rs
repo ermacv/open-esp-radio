@@ -22,9 +22,10 @@
 //! ```
 
 use core::mem::MaybeUninit;
+use oer_chips_esp32s31_ip_cache_block::L1Cache;
 use oer_chips_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
-use oer_chips_esp32s31_ip_lp_aon_clkrst_block::CpllDivider;
+use oer_chips_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, LpFastClock};
 use oer_chips_esp32s31_ip_pmu_block::{ActivePower, BootPower};
 use oer_chips_esp32s31_pac::ownership::{
     BootPeripherals, InterruptMatrixPeripherals, MacLocalTimePeripherals, Partitions,
@@ -48,9 +49,7 @@ use crate::{
     radio::ieee80211::registers::{MacLocalTime, WifiMacPartition, WifiRxDmaRegisters},
     radio::modem::SharedRadioRegisters,
     radio::phy::{RadioPhyRegisters, registration::PhyRegistration, route::PhyRouteState},
-    system::boot::{
-        AnalogBus, CacheRegisters, FlashParts as BootFlashParts, LpFastClock, PsramParts, Soc,
-    },
+    system::boot::{AnalogBus, FlashParts as BootFlashParts, PsramParts, Soc},
     system::owner::WifiInterruptBanks,
     system::platform::{
         InterruptBlocks,
@@ -193,7 +192,7 @@ impl Root {
                 ),
                 mmu: oer_chips_esp32s31_ip_memspi2_block::PsramMmu::new(memspi2_psram_mmu),
             },
-            cache: CacheRegisters::new(cache_boot),
+            cache: L1Cache::new(cache_boot),
             flash: BootFlashParts {
                 controller: oer_chips_esp32s31_ip_spi_mem_c_block::FlashController::new(spi0_flash),
                 port: oer_chips_esp32s31_ip_spi1_mem_c_block::FlashCommandPort::new(spi1_flash),
@@ -352,7 +351,7 @@ impl Root {
                     cache_side: boot.spi0_flash,
                     command_port: boot.spi1_flash,
                 },
-                cache: CacheRegisters::new(boot.cache_boot),
+                cache: L1Cache::new(boot.cache_boot),
                 radio: RadioHardware::new(RadioPartitions::compose(RadioParts {
                     wifi_mac,
                     wifi_mac_interface,
@@ -402,8 +401,8 @@ pub struct Bootstrap {
     pub active_power: ActivePower<oer_chips_esp32s31_ip_pmu_block::Plls>,
     /// The PSRAM's controller, command port, pads and MMU.
     pub psram: PsramParts,
-    /// The L1 cache's fetch suspension and sync engine.
-    pub cache: CacheRegisters,
+    /// The L1 caches, which their driver takes.
+    pub cache: L1Cache,
     /// The flash's two controllers, for its driver.
     pub flash: BootFlashParts,
     /// Timer group zero's frequency counter, which measures RC_SLOW.

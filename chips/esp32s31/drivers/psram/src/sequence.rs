@@ -2,16 +2,14 @@
 //! the chip, where [`bring_up`] runs them, and for the tests, which run
 //! [`start`] over the register journal.
 
+use oer_chips_esp32s31_ip_cache_block::{Caches, Command, Lines, SyncEngine};
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{ReferenceDivider, ReferenceDividers, Reset};
-use oer_chips_esp32s31_ip_i2c_ana_mst_block::{FieldValue, Request};
+use oer_chips_esp32s31_ip_i2c_ana_mst_block::write_field;
 use oer_chips_esp32s31_ip_memspi2_block::{self as memspi2, EntryIndex, PsramMmu};
 use oer_chips_esp32s31_ip_memspi3_block::{self as memspi3, Ended, PsramCommandPort};
 use oer_chips_esp32s31_ip_pmu_block::{CurrentLimit, PsramSupplyLevel};
 use oer_chips_esp32s31_knowledge::devices::PSRAM_CHIP_SELECT;
 use oer_chips_family_boot::{
-    Access, BootFailure,
-    analog::{AnalogBus, FieldBus},
-    cache::{CacheGeometry, CacheSyncRegisters, invalidate_data},
     mmu::{self, MappedRange, MmuRegisters, MmuWindow},
     wait::{BootDeadline, BootWait, WaitFailure},
 };
@@ -30,7 +28,6 @@ use oer_portable_mmio::Placement;
 
 use crate::{
     MEMORY_PLL, NotMapped, PSRAM_CLOCK, PsramDevices, PsramProfile, PsramStartFailure, PsramWaits,
-    Size,
 };
 
 /// The divisor from the memory PLL to the PSRAM's clock: the PLL's rate a
@@ -197,11 +194,7 @@ pub(crate) struct Mmu<'a, P: Placement>(pub(crate) &'a mut PsramMmu<P>);
 impl<P: Placement> MmuRegisters<{ memspi2::ENTRIES }, { memspi2::PAGE_BITS }> for Mmu<'_, P> {
     const WINDOW: MmuWindow<{ memspi2::ENTRIES }, { memspi2::PAGE_BITS }> = WINDOW;
 
-    fn read_entry(
-        &mut self,
-        _: Access<'_>,
-        index: EntryIndex,
-    ) -> mmu::Entry<{ memspi2::PAGE_BITS }> {
+    fn read_entry(&mut self, index: EntryIndex) -> mmu::Entry<{ memspi2::PAGE_BITS }> {
         match self.0.read_entry(index) {
             memspi2::Entry::Free => mmu::Entry::Free,
             memspi2::Entry::Page(page) => mmu::Entry::Page(page),
@@ -209,7 +202,7 @@ impl<P: Placement> MmuRegisters<{ memspi2::ENTRIES }, { memspi2::PAGE_BITS }> fo
         }
     }
 
-    fn write_entry(&mut self, _: Access<'_>, index: EntryIndex, page: memspi2::Page) {
+    fn write_entry(&mut self, index: EntryIndex, page: memspi2::Page) {
         self.0.write_entry(index, page);
     }
 }
@@ -226,12 +219,11 @@ impl<P: Placement> MmuRegisters<{ memspi2::ENTRIES }, { memspi2::PAGE_BITS }> fo
 pub fn bring_up<A, B, C, D, E, F, G, N, S, K>(
     devices: PsramDevices<'_, A, B, C, D, E, F, G, N>,
     mmu: PsramMmu,
-    cache: &mut S,
-    geometry: CacheGeometry<S::Map>,
+    cache: SyncEngine<'_, S>,
     profile: PsramProfile,
     waits: PsramWaits,
     deadline: &BootDeadline<'_, K>,
-) -> Result<&'static mut [u8], NotMapped<N::Fault>>
+) -> Result<&'static mut [u8], NotMapped>
 where
     A: Placement,
     B: Placement,
@@ -240,12 +232,11 @@ where
     E: Placement,
     F: Placement,
     G: Placement,
-    N: AnalogBus<Value = FieldValue<Request>>,
-    N::Fault: Copy,
-    S: CacheSyncRegisters,
+    N: Placement,
+    S: Placement,
     K: Clock + ?Sized,
 {
-    let Mapped { mmu, range } = start(devices, mmu, cache, geometry, profile, waits, deadline)?;
+    let Mapped { mmu, range } = start(devices, mmu, cache, profile, waits, deadline)?;
     // The MMU's one owner ends before the loan: nothing maps the window
     // again while the slice lives.
     drop(mmu);
@@ -281,18 +272,17 @@ pub(crate) struct Mapped<P: Placement> {
 
 /// What [`start`] ends with: the mapping, or the failure with the MMU's
 /// owner given back.
-pub(crate) type Started<F, P> = Result<Mapped<P>, NotMapped<F, PsramMmu<P>>>;
+pub(crate) type Started<P> = Result<Mapped<P>, NotMapped<PsramMmu<P>>>;
 
 /// Steps 1 to 7: the PSRAM up and mapped, the MMU's owner with the range.
 pub(crate) fn start<A, B, C, D, E, F, G, N, S, K, P>(
     devices: PsramDevices<'_, A, B, C, D, E, F, G, N>,
     mmu: PsramMmu<P>,
-    cache: &mut S,
-    geometry: CacheGeometry<S::Map>,
+    cache: SyncEngine<'_, S>,
     profile: PsramProfile,
     waits: PsramWaits,
     deadline: &BootDeadline<'_, K>,
-) -> Started<N::Fault, P>
+) -> Started<P>
 where
     A: Placement,
     B: Placement,
@@ -301,15 +291,22 @@ where
     E: Placement,
     F: Placement,
     G: Placement,
-    N: AnalogBus<Value = FieldValue<Request>>,
-    S: CacheSyncRegisters,
+    N: Placement,
+    S: Placement,
     K: Clock + ?Sized,
     P: Placement,
 {
     let mut mmu = mmu;
     let mapped = initialize(devices, profile, waits, deadline).and_then(|()| {
-        map(&mut mmu, profile.size(), cache, geometry, waits, deadline)
-            .map_err(PsramStartFailure::Mapping)
+        let range = mmu::map(
+            &mut Mmu(&mut mmu),
+            WINDOW.virtual_base(),
+            0,
+            profile.size().to_u32(),
+        )
+        .map_err(PsramStartFailure::Mapping)?;
+        invalidate(cache, profile.window, waits.cache_sync, deadline)?;
+        Ok(range)
     });
     match mapped {
         Ok(range) => Ok(Mapped { mmu, range }),
@@ -317,34 +314,26 @@ where
     }
 }
 
-/// Step 7: `size` bytes of PSRAM mapped into the window from its first
-/// page, then the window's lines dropped from the data cache.
+/// The end of step 7: the lines the mapping shows dropped from the data
+/// cache, which served the window before it.
 ///
 /// SOURCE: esp-hal 1f646c5 `esp-hal/src/psram/esp32s31.rs:136-187` (the
 /// mapping after the density, then the cache's invalidation).
-fn map<P, S, K>(
-    mmu: &mut PsramMmu<P>,
-    size: Size,
-    cache: &mut S,
-    geometry: CacheGeometry<S::Map>,
-    waits: PsramWaits,
+fn invalidate<S, K>(
+    cache: SyncEngine<'_, S>,
+    window: Lines,
+    wait: BootWait,
     deadline: &BootDeadline<'_, K>,
-) -> Result<MappedRange, BootFailure>
+) -> Result<(), WaitFailure>
 where
-    P: Placement,
-    S: CacheSyncRegisters,
+    S: Placement,
     K: Clock + ?Sized,
 {
-    let range = mmu::map(&mut Mmu(mmu), WINDOW.virtual_base(), 0, size.to_u32())?;
-    invalidate_data(
-        cache,
-        geometry,
-        range.virtual_start,
-        range.len,
-        waits.cache_sync,
-        deadline,
-    )?;
-    Ok(range)
+    let idle = deadline.carry(wait, cache, |engine| engine.idle())?;
+    let running = deadline.carry(wait, idle, |idle| {
+        idle.start(Command::Invalidate, Caches::Data, window)
+    })?;
+    deadline.carry(wait, running, |running| running.ended().map(drop))
 }
 
 /// Steps 1 to 6.
@@ -353,7 +342,7 @@ fn initialize<A, B, C, D, E, F, G, N, K>(
     profile: PsramProfile,
     waits: PsramWaits,
     deadline: &BootDeadline<'_, K>,
-) -> Result<(), PsramStartFailure<N::Fault>>
+) -> Result<(), PsramStartFailure>
 where
     A: Placement,
     B: Placement,
@@ -362,7 +351,7 @@ where
     E: Placement,
     F: Placement,
     G: Placement,
-    N: AnalogBus<Value = FieldValue<Request>>,
+    N: Placement,
     K: Clock + ?Sized,
 {
     let PsramDevices {
@@ -388,13 +377,12 @@ where
     power.limit_psram_supply_current(CurrentLimit::Unlimited);
     deadline.hold(waits.supply_settle)?;
 
-    analog
-        .on()
-        .write_field(
-            profile.memory_pll_analog(),
-            deadline.bounded(waits.memory_pll_analog),
-        )
-        .map_err(PsramStartFailure::Analog)?;
+    write_field(
+        analog,
+        profile.memory_pll_analog(),
+        deadline.bounded(waits.memory_pll_analog),
+    )
+    .map_err(PsramStartFailure::Analog)?;
     clocks.set_memory_pll_references(REFERENCE_DIVIDERS);
     power.tie_memory_pll();
     gates.open_mpll_500m();

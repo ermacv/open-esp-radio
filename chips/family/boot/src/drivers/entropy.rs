@@ -1,6 +1,5 @@
 //! Start the noise source and its health tests without waiting for them.
 //! SOURCE: ESP-IDF 4d80c1b2 `hal/esp32s31/include/hal/rng_ll.h:163-178`.
-use crate::Access;
 
 pub struct Profile<N, C> {
     pub noise_source: N,
@@ -13,25 +12,25 @@ pub struct Profile<N, C> {
 pub trait Registers {
     type Noise: Copy;
     type Cutoff: Copy;
-    fn open_bus_clock(&mut self, access: Access<'_>);
-    fn open_clock(&mut self, access: Access<'_>);
+    fn open_bus_clock(&mut self);
+    fn open_clock(&mut self);
     /// Assert the generator's reset.
-    fn assert_reset(&mut self, access: Access<'_>);
+    fn assert_reset(&mut self);
     /// Release the generator's reset.
-    fn release_reset(&mut self, access: Access<'_>);
-    fn configure_noise(&mut self, access: Access<'_>, profile: &Profile<Self::Noise, Self::Cutoff>);
-    fn configure_health_test(&mut self, access: Access<'_>, samples: u16);
-    fn enable_sampling(&mut self, access: Access<'_>);
-    fn start_health_test(&mut self, access: Access<'_>);
+    fn release_reset(&mut self);
+    fn configure_noise(&mut self, profile: &Profile<Self::Noise, Self::Cutoff>);
+    fn configure_health_test(&mut self, samples: u16);
+    fn enable_sampling(&mut self);
+    fn start_health_test(&mut self);
 }
 
 pub fn start<R: Registers>(registers: &mut R, profile: &Profile<R::Noise, R::Cutoff>) {
-    registers.open_bus_clock(Access::new());
-    registers.open_clock(Access::new());
-    registers.assert_reset(Access::new());
-    registers.release_reset(Access::new());
-    registers.configure_noise(Access::new(), profile);
-    registers.configure_health_test(Access::new(), profile.startup_samples);
-    registers.enable_sampling(Access::new());
-    registers.start_health_test(Access::new());
+    registers.open_bus_clock();
+    registers.open_clock();
+    registers.assert_reset();
+    registers.release_reset();
+    registers.configure_noise(profile);
+    registers.configure_health_test(profile.startup_samples);
+    registers.enable_sampling();
+    registers.start_health_test();
 }

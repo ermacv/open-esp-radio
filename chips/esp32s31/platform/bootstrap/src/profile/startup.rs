@@ -1,6 +1,8 @@
 //! The S31 binding: owned parts, unchanged profiles and narrow HAL adapters.
+use oer_chips_esp32s31_drivers_cache as cache;
 use oer_chips_esp32s31_drivers_cpu_clock as cpu_clock;
 use oer_chips_esp32s31_drivers_flash as flash;
+use oer_chips_esp32s31_drivers_lp_clocks::fast;
 use oer_chips_esp32s31_drivers_psram as psram;
 use oer_chips_esp32s31_drivers_watchdog as watchdog;
 use oer_chips_esp32s31_hal::{
@@ -40,12 +42,13 @@ impl BootProfile for S31 {
     type Soc = boot::Soc;
     type Brownout = oer_chips_esp32s31_drivers_brownout::BrownoutDetector;
     type AnalogBus = boot::AnalogBus;
-    type LpFast = boot::LpFastClock;
+    type AnalogBusOn<'a> = boot::AnalogBusOn<'a>;
+    type LpFast = fast::LpFastClock;
     type Clock = boot::BootClockTree;
     type Active =
         oer_chips_esp32s31_ip_pmu_block::ActivePower<oer_chips_esp32s31_ip_pmu_block::Plls>;
     type Psram = boot::PsramParts;
-    type Cache = boot::CacheRegisters;
+    type Caches = cache::L1Cache;
     type Flash = flash::Flash;
     type TuningPages = super::TuningPages;
     type WatchdogParts = WatchdogParts;
@@ -54,15 +57,10 @@ impl BootProfile for S31 {
     type SlowClock = super::SlowClockDevices;
 
     const BUDGET: boot::BootBudget = boot::BOOT_BUDGET;
-    const LP_FAST: oer_chips_family_boot::drivers::clock::LpFastProfile<boot::LpFastSource> =
-        super::LP_FAST;
     const ENTROPY: oer_chips_family_boot::drivers::entropy::Profile<
         oer_portable_bounded::bits::U32<5>,
         oer_portable_bounded::bits::U32<9>,
     > = super::ENTROPY;
-    const CACHE: boot::CacheGeometry<boot::CacheMap> = boot::CACHE_GEOMETRY;
-    const CACHE_SYNC: boot::BootWait = boot::CACHE_SYNC;
-    const SECONDARY_FETCH_WAITS: boot::SuspendWaits = boot::SUSPEND_WAITS;
 
     fn claim() -> Option<Root> {
         Root::take()
@@ -96,7 +94,7 @@ impl BootProfile for S31 {
             clock,
             active: active_power,
             psram,
-            cache,
+            caches: cache,
             flash: flash::Flash::new(flash.controller, flash.port),
             watchdogs: (main_watchdog0, rtc_watchdog, super_watchdog),
             slow_clock: (frequency_counter, calibration_clock),
@@ -107,6 +105,15 @@ impl BootProfile for S31 {
     }
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck> {
         Monotonic::start_initial_latch_check(timer.open_clock())
+    }
+    fn select_lp_fast(
+        clock: &mut Self::LpFast,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<(), oer_chips_family_boot::BootFailure> {
+        Ok(fast::select(clock, &super::LP_FAST, deadline)?)
+    }
+    fn analog_on(bus: &mut Self::AnalogBus) -> Self::AnalogBusOn<'_> {
+        bus.on()
     }
     fn take_watchdogs((main0, rtc, super_watchdog): WatchdogParts) -> Watchdogs {
         watchdog::take_over(main0, rtc, super_watchdog)
@@ -122,17 +129,26 @@ impl BootProfile for S31 {
             .ok_or(oer_chips_family_boot::BootFailure::RtcWatchdogHold)?;
         Ok(watchdogs.arm(hold))
     }
+    fn take_caches(caches: &mut Self::Caches) -> &'static str {
+        cache::take(caches).word()
+    }
     fn take_flash(
         flash: &mut Self::Flash,
         clock: &mut Self::Clock,
-        cache: &mut Self::Cache,
+        caches: &mut Self::Caches,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<oer_chips_family_boot::flash::FlashStart, oer_chips_family_boot::BootFailure> {
-        let lent = flash::Lent {
-            keeper: &mut clock.clocks,
-            cache,
-        };
-        flash.take(lent, super::TUNING_WAITS.take, deadline)
+        match flash.compare(&mut clock.clocks) {
+            flash::Found::AsWanted(start) => Ok(start),
+            flash::Found::Differs(difference) => {
+                let suspended = cache::suspend(
+                    caches.instruction_cache::<{ cache::CORE_0 }>(),
+                    &cache::SUSPEND,
+                    deadline,
+                )?;
+                Ok(difference.set_up(&suspended, flash::IDLE_WAIT, deadline)?)
+            }
+        }
     }
     fn map_image(
         flash: &mut Self::Flash,
@@ -145,25 +161,29 @@ impl BootProfile for S31 {
     fn tune_flash(
         flash: &mut Self::Flash,
         clock: &mut Self::Clock,
-        cache: &mut Self::Cache,
+        caches: &mut Self::Caches,
         tuning: Tuning<Self::TuningPages>,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<oer_chips_family_boot::flash::FlashTiming, oer_chips_family_boot::BootFailure> {
+        let suspended = cache::suspend(
+            caches.instruction_cache::<{ cache::CORE_0 }>(),
+            &cache::SUSPEND,
+            deadline,
+        )?;
         flash.tune(
-            flash::Lent {
-                keeper: &mut clock.clocks,
-                cache,
-            },
-            flash::FlashGeometry {
-                capacity: tuning.capacity,
-            },
+            &suspended,
+            &mut clock.clocks,
             flash::TuningRegion {
                 flash_address: tuning.flash_address,
                 mapped: tuning.mapped,
-                reference: tuning.scratch,
             },
-            &boot::FLASH_TIMING_CANDIDATES,
-            super::TUNING_WAITS,
+            flash::TuningProfile {
+                flash: flash::FlashGeometry {
+                    capacity: tuning.capacity,
+                },
+                timings: &boot::FLASH_TIMING_CANDIDATES,
+                waits: super::TUNING_WAITS,
+            },
             deadline,
         )
     }
@@ -197,6 +217,26 @@ impl BootProfile for S31 {
     {
         super::measure_slow_clock(owner, deadline)
     }
+    fn publish(
+        caches: &mut Self::Caches,
+        start: u32,
+        bytes: u32,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<oer_chips_family_boot::cache::PublishedCode, oer_chips_family_boot::BootFailure>
+    {
+        let lines = cache::Lines::cover(start, bytes).map_err(super::lines_refused)?;
+        Ok(cache::publish(caches, lines, cache::SYNC, deadline)?)
+    }
+    fn open_secondary_fetch(
+        caches: &mut Self::Caches,
+        harts: u32,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<(), oer_chips_family_boot::BootFailure> {
+        if super::uses_second_core(harts) {
+            cache::open_second_core(caches, &cache::SUSPEND, deadline)?;
+        }
+        Ok(())
+    }
     fn brownout(
         owner: &mut Self::Brownout,
         bus: &mut boot::AnalogBusOn<'_>,
@@ -207,9 +247,9 @@ impl BootProfile for S31 {
     fn psram(
         parts: boot::PsramParts,
         clock: &mut Self::Clock,
-        analog: &mut Self::AnalogBus,
+        analog: &mut Self::AnalogBusOn<'_>,
         active: &mut Self::Active,
-        cache: &mut Self::Cache,
+        caches: &mut Self::Caches,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
     ) -> Result<&'static mut [u8], oer_chips_family_boot::BootFailure> {
         let boot::PsramParts {
@@ -224,14 +264,13 @@ impl BootProfile for S31 {
                 power: &mut clock.power,
                 gates: &mut clock.gates,
                 active,
-                analog,
+                analog: analog.master(),
                 controller: &mut controller,
                 port: &mut port,
                 pads: &mut pads,
             },
             mmu,
-            cache,
-            Self::CACHE,
+            caches.sync_engine(),
             super::PSRAM,
             super::PSRAM_WAITS,
             deadline,

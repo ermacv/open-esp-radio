@@ -54,9 +54,10 @@
 #[cfg(test)]
 extern crate std;
 
+use oer_chips_esp32s31_ip_cache_block::{Lines, LinesRefused};
 use oer_chips_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
-use oer_chips_esp32s31_ip_i2c_ana_mst_block::{FieldValue, Request};
+use oer_chips_esp32s31_ip_i2c_ana_mst_block::{Fault, FieldValue, Master, Request};
 use oer_chips_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
 use oer_chips_esp32s31_ip_memspi2_block::{self as memspi2, PsramController, PsramMmu};
 use oer_chips_esp32s31_ip_memspi3_block::PsramCommandPort;
@@ -142,6 +143,8 @@ pub const TRANSACTION_WAIT: BootWait = const {
 pub struct PsramProfile {
     /// The PSRAM's size: the board's, which MR2's density must name.
     size: Size,
+    /// The size's lines in the window, where the mapping shows it.
+    window: Lines,
     /// The memory PLL's analog setting, written before it is powered.
     memory_pll_analog: FieldValue<Request>,
 }
@@ -160,10 +163,22 @@ impl PsramProfile {
     /// The octal PSRAM of `size` bytes, its memory PLL's analog setting
     /// `memory_pll_analog`. Its supply, clocks and latencies are this
     /// driver's ([`MEMORY_PLL`], [`PSRAM_CLOCK`]).
-    pub const fn octal(size: Size, memory_pll_analog: FieldValue<Request>) -> Self {
-        Self {
-            size,
-            memory_pll_analog,
+    ///
+    /// # Errors
+    ///
+    /// No byte: the window's lines a mapping would drop from the data
+    /// cache are none.
+    pub const fn octal(
+        size: Size,
+        memory_pll_analog: FieldValue<Request>,
+    ) -> Result<Self, LinesRefused> {
+        match Lines::cover(memspi2::WINDOW_BASE, size.to_u32()) {
+            Ok(window) => Ok(Self {
+                size,
+                window,
+                memory_pll_analog,
+            }),
+            Err(refused) => Err(refused),
         }
     }
 }
@@ -178,7 +193,8 @@ pub struct PsramWaits {
     /// Each poll of a mode register transaction, the port idle and its
     /// end, each from its own start ([`TRANSACTION_WAIT`] the driver's).
     pub transaction: BootWait,
-    /// The data cache's invalidation of the window.
+    /// Each poll of the data cache's invalidation of the window: the sync
+    /// engine idle, its start and its end.
     pub cache_sync: BootWait,
 }
 
@@ -192,6 +208,7 @@ where
     E: Placement,
     F: Placement,
     G: Placement,
+    N: Placement,
 {
     /// The controller's bus and function clocks, its reset and the memory
     /// PLL's references.
@@ -202,9 +219,9 @@ where
     pub gates: &'a mut PllGates<C>,
     /// The memory PLL's power in the PMU's active state.
     pub active: &'a mut ActivePower<Plls, D>,
-    /// The analog bus, lent off: the bring-up switches it on for the
-    /// memory PLL's analog setting alone.
-    pub analog: &'a mut N,
+    /// The analog bus's master, its clock on, for the memory PLL's analog
+    /// setting.
+    pub analog: Master<'a, N>,
     /// The cache's controller.
     pub controller: &'a mut PsramController<E>,
     /// The command port.
@@ -215,20 +232,20 @@ where
 
 /// Why the PSRAM did not come up.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PsramStartFailure<F> {
+pub enum PsramStartFailure {
     /// A named wait passed its bound or the boot's deadline.
     Wait(WaitFailure),
     /// The memory PLL's analog write did not end: the bus's fault.
-    Analog(F),
+    Analog(Fault<WaitFailure>),
     /// MR2 holds a density code the model does not name.
     UnsupportedDensity(u8),
     /// MR2's density, in bytes, differs from the profile's size.
     DensityMismatch { found: u32 },
-    /// The mapping or the cache's invalidation failed.
+    /// The mapping failed.
     Mapping(BootFailure),
 }
 
-impl<F> From<WaitFailure> for PsramStartFailure<F> {
+impl From<WaitFailure> for PsramStartFailure {
     fn from(failure: WaitFailure) -> Self {
         Self::Wait(failure)
     }
@@ -236,19 +253,19 @@ impl<F> From<WaitFailure> for PsramStartFailure<F> {
 
 /// A bring-up that lent nothing: the MMU's owner, kept, and why.
 #[derive(Debug, Eq, PartialEq)]
-pub struct NotMapped<F, M = PsramMmu> {
+pub struct NotMapped<M = PsramMmu> {
     pub(crate) mmu: M,
-    pub(crate) failure: PsramStartFailure<F>,
+    pub(crate) failure: PsramStartFailure,
 }
 
-impl<F: Copy, M> NotMapped<F, M> {
+impl<M> NotMapped<M> {
     /// Why the bring-up stopped.
-    pub const fn failure(&self) -> PsramStartFailure<F> {
+    pub const fn failure(&self) -> PsramStartFailure {
         self.failure
     }
 
     /// The MMU's owner and the failure.
-    pub fn into_parts(self) -> (M, PsramStartFailure<F>) {
+    pub fn into_parts(self) -> (M, PsramStartFailure) {
         (self.mmu, self.failure)
     }
 }
