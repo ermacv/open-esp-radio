@@ -421,10 +421,10 @@ impl<'a> Segment<'a> {
     }
 
     /// SEG.LEN: the sequence numbers the segment takes, its SYN or FIN with
-    /// its text. An IP packet's text is far below the longest span.
+    /// its text.
     ///
     /// # Errors
-    /// [`SpanTooLong`].
+    /// [`SpanTooLong`]: a text no IP packet carries.
     pub fn span(&self) -> Result<Span, SpanTooLong> {
         let control = match self.fields.control {
             Control::Synchronize(_)
@@ -437,7 +437,7 @@ impl<'a> Segment<'a> {
                 ..
             } => Span::ZERO,
         };
-        Span::of(self.text)?.and(control)
+        Span::up_to(self.text.len()).and(control)
     }
 }
 
