@@ -8,95 +8,39 @@ README or its crate documentation covers its API.
 
 | Root | Contents |
 | --- | --- |
-| `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). A product crate's build recipe (`build.rs`, `[build-dependencies]`) depends on tools alone and compiles no crate of `soc/`, `protocols/`, `oer/`, `hil/` or `examples/` for the host; its code (`[dependencies]`) depends on no other tool. Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)). |
+| `build/` | How does an image come of facts and code: the chips' facts, their model and renders (`chip/`), the register model (`registers/`), the linker scripts' engine (`link/`), the image's pipeline, checks and stack analysis (`image/`), the vendor's second stage and partitions an image is laid out for (`boot-chain/`), the regulatory table's render (`regulatory/`) and the pins of what comes from outside (`pins/`). It stands on `portable/`, `analysis/`, `tools/os` and `tools/repository`. A product crate's build recipe (`build.rs`, `[build-dependencies]`) names packages of `build/` alone and reaches nothing that opens a network or a vendor's file or starts a program (`pins/`, `image/esp-idf`, `tools/os/process`) |
 | `analysis/` | What does this binary do: a general-purpose analyzer, ELF, RV32 decoding, lifting, value analysis and Blobray's command line over them. It names no vendor, no chip and nothing of this repository but `portable/`; what is specific to a vendor or to this repository lives in `tools/vendor/`, `cargo blobray` (`tools/vendor/blobray`) among it |
 | `board/` | How does one speak with a board that is plugged into this computer: its identity (`identity`), and its port, console, resets and flash (`device`); see [board](../board/README.md). It knows of no stand file, lease or hub: those are `lab/`'s, which stands on it |
-| `portable/` | Libraries bound to no chip, no vendor, no radio and no image: values and time, formats and records, the architecture's instructions and volatile access, memory and the hand-over |
+| `lab/` | Which boards does a laboratory have, who uses them and since when: the LAB service, its client and records, the stand's hub, router, fixtures and ESP-IDF peers; see [lab](../lab/README.md). It asks nothing of who has no laboratory |
+| `tools/` | Is the repository in order, and do we agree with the vendor: the programs over the other roots and the checks, by domain; see [tools](../tools/README.md). `os/` and `repository/` stand under all host code. A product package's code (`[dependencies]`) takes of it only `tools/test/journal`, the register journal's test support: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)) |
+| `portable/` | Libraries bound to no chip, no vendor, no radio and no image, in groups that answer one question each ([below](#the-groups-of-portable)) |
 | `protocols/` | Radio and network formats, ports, cores, runtimes, host models and the HIL protocol and agent |
 | `ip/` | The pieces of hardware that name no chip. Each `ip/<vendor>/<unit>` is a unit that holds its parts: `facts/`, its facts, hand-written (its registers and commands with their access forms, how its words divide among owners, what it asks of what carries it, and the sources they cite); `block/`, its devices and operations, whose recipe renders the facts; and `model/`, its host model. A unit is a block inside a SoC, whose instances, their bindings and the owners of their divisions are the chip's, or a part that a package, a module or a board carries beside the SoC (its type says `space = "byte-registers"`), whose operations are sans-IO over a transport's interface of `portable/` and whose driver, which joins it to a chip's blocks, is the chip's. The vendor is who defines the registers or commands, the maker or the body of the standard it follows, and the unit is named after its type, never after an instance |
-| `soc/` | The hardware layers of a chip: `<vendor>/family/` what every chip of the vendor's family shares, `<vendor>/<soc>/` one chip's register model, PAC, HAL, PHY, drivers, its own blocks and those with no facts of their own yet (`ip`), compositions, bootstrap and application entry (`app`) |
+| `soc/` | The hardware layers of a chip: `<vendor>/family/` what every chip of the vendor's family shares, `<vendor>/<soc>/` one chip's register model, PAC, HAL, PHY, drivers, its own blocks and those with no facts of their own yet (`ip`), compositions, bootstrap and application entry (`entry`) |
 | `oer/` | The application entry an image uses (`oer`), its chip selected by the build |
 | `examples/` | Examples on the application entry |
-| `hil/` | Checks on hardware: images on the entry (`images/`), probes below it (`probes/`), test-only service vocabularies (`services/`), the HIL agent that probes and images mount (`agent/`) and one host program per scenario (`scenarios/`). A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. |
+| `hil/` | Checks on hardware: images on the entry (`images/`), probes below it (`probes/`), test-only service vocabularies (`services/`), the HIL agent that probes and images mount (`agent/`), one host program per scenario (`scenarios/`) and what they run by on the host (`host/`: the link, the harness and `cargo hil`). A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. |
 | `docs/` | Cross-cutting documents; see the [index](README.md) |
 
-## Workspace packages
+The host's roots stand on one another in one direction: `portable/`, `analysis/`,
+`build/`, `board/`, `lab/`, `hil/host/`; the programs of `tools/` stand on all.
+`cargo metadata --no-deps` lists the packages.
 
-Each path below contains a `Cargo.toml`. Braces list sibling package
-folders. This inventory corresponds to `cargo metadata --no-deps`.
+## The groups of `portable/`
 
-```text
-analysis/{blobray, blobray-analysis, blobray-application, blobray-artifacts,
-    blobray-domain, cli, elf, function-identity, profile,
-    riscv-analysis, riscv-decode, riscv-execute, riscv-lift, riscv-model,
-    riscv-program}/
-board/{device, identity}/
-build/chip/{facts, profile, render}/
-hil/host/{cli, harness, link}/
-build/image/{build, bundle, checks, cli, compiler-facts, esp-idf, linker,
-    stack, taken}/
-lab/{arbiter, board, cli, client, fixture, fixture-helpers, model,
-    records, router, service}/
-build/link/script/
-tools/os/{clock, durable, process, serial}/
-build/pins/{artifacts, cli}/
-build/registers/{cli, contracts, generate, model, shape}/
-tools/repository/{checkout, command-tree, toolchain}/
-build/regulatory/generate/
-tools/test/{journal, layers, ui-cases}/
-tools/vendor/{blobray, cli, journal-run, lineage, provenance, run}/
-portable/{address-space, aes-software, bounded, byte-registers, clock,
-    command-port, crypto, curve-software, diagnostics, events, hand-over, hot, memory,
-    mmio, receive-keeper, riscv, riscv-isa, settle, sync, time, time-virtual, trace,
-    waker, wire}/
-portable/embassy/time/
-protocols/bridges/ieee80211-ethernet/
-protocols/hil/{agent, protocol}/
-protocols/ieee802/wire/
-protocols/ieee80211/{runtime, wire}/
-protocols/ieee80211/contracts/{port, security}/
-protocols/ieee80211/core/{arbiter, datapath, installation, upper-mac}/
-protocols/ieee80211/core/roles/{ap, sta}/
-protocols/ieee80211/core/security/{cipher, rsn}/
-protocols/ieee80211/testing/{conformance, model}/
-protocols/network/{core, port, runtime, wire}/
-protocols/network/testing/model/
-protocols/radio/{coex, port, regulatory}/
-ip/ap-memory/octal-psram/{facts, block, model}/
-ip/jedec/spi-nor/{facts, block}/
-ip/espressif/{aes, ecc, timg}/{facts, block}/
-ip/espressif/ecc/model/
-soc/espressif/esp32s31/{entry, hal, knowledge, pac}/
-soc/espressif/esp32s31/drivers/{aes, brownout, cache, cpu-clock, ecc, flash, lp-clocks,
-    psram, watchdog}/
-soc/espressif/esp32s31/ip/{cache, hp-alive-sys, hp-sys, hp-sys-clkrst, i2c-ana-mst,
-    iomux-mspi-pin, lp-ana, lp-aon-clkrst, lp-wdt, memspi2, memspi3, pmu, spi-mem-c,
-    spi1-mem-c}/block/
-soc/espressif/esp32s31/ip/{cache, memspi3, spi1-mem-c}/model/
-soc/espressif/esp32s31/platform/{board, bootstrap, layout, runtime}/
-soc/espressif/esp32s31/drivers/radio/phy/
-soc/espressif/esp32s31/drivers/radio/ieee80211/port/
-soc/espressif/esp32s31/drivers/radio/session/
-soc/espressif/esp32s31/testing/models/
-soc/espressif/family/{boot, entry}/
-soc/espressif/family/drivers/{efuse, pmu, receive-list, regi2c, system-timer,
-    usb-serial-jtag, watchdog}/
-soc/espressif/family/registers/analog-i2c/
-soc/espressif/family/platform/{bootstrap, executor, interrupt-table, layout, port,
-    runtime}/
-soc/espressif/family/radio/{coex, modem-clock, phy, power}/
-soc/espressif/family/radio/ieee80211/policy/
-oer/
-hil/agent/
-hil/images/aes/
-hil/probes/{esp32s31-boot-smoke, esp32s31-case-c-sender, esp32s31-hart-extensions,
-    esp32s31-ecc-facts, esp32s31-peer-overdue, esp32s31-profile-shares,
-    esp32s31-rx-ring,
-    esp32s31-timer-facts}/
-hil/scenarios/{aes, ecc-facts, hart-extensions, profile-shares, radio-pair, timer-facts}/
-hil/services/{aes, ecc-facts, hart-extensions, profile, profile-shares, radio-pair,
-    timer-facts}/
-```
+| Group | The question | Holds | What its path says |
+| --- | --- | --- | --- |
+| `values/` | What is data said in? | bounded values, time, wire formats, addresses, byte registers, the names of RISC-V | anybody may name it |
+| `ports/` | What do the surroundings give? | the clock and its timers, a driver's bounded settle, a command port | a sans-IO core names none |
+| `records/` | What is told outside? | events, traces, diagnostics | the product reads none back |
+| `crypto/` | Who computes, and by which contract? | the engine's contract and what is computed over it, the software engines | `software/` alone takes a cipher from outside |
+| `memory/` | Where does it lie, and who may touch it now? | placement, memory shared with DMA, the hand-over between contexts, the waker | a home of `unsafe` |
+| `machine/` | How is the processor spoken to? | its instructions, volatile registers, a function's place | hardware layers alone name the first two, whose `unsafe` it holds |
+
+Each group stands on `values/` and on itself, which the layer tests hold. A
+library that answers none of the questions lies with its reader.
+`portable/embassy/time`, the adapter of the executor's clock, stands outside the
+groups.
 
 Of Bluetooth LE and IEEE 802.15.4 the tree holds the register model's facts
 (`soc/espressif/esp32s31/registers/`, what the PAC generates from them, the chip
@@ -124,7 +68,7 @@ crate's module tree:
 ## Data and supporting files
 
 - `soc/espressif/family/facts/layers/` holds family and ISA fact layers. Their
-  model (types, reading and queries) is the host tool `build/chip/facts`:
+  model (types, reading and queries) is the host's `build/chip/facts`:
   the facts are data about the chip, read on the host, and `soc/` holds
   what runs on the chip.
 - `build/chip/render/` holds the sources generated from the facts (the

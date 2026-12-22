@@ -184,12 +184,9 @@ const BELOW_THE_BOUNDARY: &[&str] = &[
     "soc/espressif/family/platform/layout",
     "soc/espressif/family/platform/runtime",
     "soc/espressif/family/platform/executor",
-    "portable/memory/hand-over",
-    "portable/memory/dma",
-    "portable/memory/placement",
+    "portable/memory/",
     "portable/machine/mmio",
     "portable/machine/riscv",
-    "portable/memory/waker",
     "soc/espressif/family/platform/interrupt-table",
     "tools/os/process",
     "tools/os/serial",
@@ -1392,6 +1389,10 @@ const ROLES: &[(&str, Role)] = &[
     ("soc/espressif/esp32s31/hal", Role::Hal),
     ("soc/espressif/family/registers/analog-i2c", Role::Facts),
     (
+        "soc/espressif/family/drivers/receive-keeper",
+        Role::HardwareDriver,
+    ),
+    (
         "soc/espressif/family/drivers/receive-list",
         Role::HardwareDriver,
     ),
@@ -1501,17 +1502,25 @@ const ROLES: &[(&str, Role)] = &[
     // `test-support` names it for the device models it gives its own and
     // the radio crates' tests.
     ("tools/test/journal", Role::TestSupport),
+    ("tools/test/time-virtual", Role::TestSupport),
 ];
 
 /// Roles fixed before their package exists, with what creates it. When the
 /// package joins the workspace its entry moves to [`ROLES`].
 const AWAITED_ROLES: &[(&str, Role, &str)] = &[];
 
+/// The groups of `portable/`, a question each: what data is said in, what the
+/// surroundings give, what is told outside, who computes and by which contract,
+/// where memory lies and who may touch it, how the processor is spoken to.
+const PORTABLE_GROUPS: [&str; 6] = ["values", "ports", "records", "crypto", "memory", "machine"];
+
 /// Whether `path` is a package that [`ROLES`] must name.
 fn listed_role_required(path: &str) -> bool {
     path.starts_with("soc/")
         || path.starts_with("protocols/hil/")
-        || (path.starts_with("hil/") && !path.starts_with("hil/probes/"))
+        || (path.starts_with("hil/")
+            && !path.starts_with("hil/probes/")
+            && !path.starts_with("hil/host/"))
         || path.rsplit('/').next() == Some("hil")
 }
 
@@ -1551,11 +1560,14 @@ fn role(path: &str) -> Option<Role> {
         (Some("protocols"), Some("radio" | "network")) => Role::SharedVocabulary,
         (Some("protocols"), Some("bridges")) => Role::Bridge,
         (Some("protocols"), _) => Role::Protocol(protocol_role(path)?),
-        (Some("portable"), Some("mmio" | "riscv")) => Role::HardwareAccess,
+        // Each group of `portable/` answers one question, and a package lies
+        // in one; a function's place is a library's, not an instruction.
+        (Some("portable"), Some("machine")) if parts.next() != Some("hot") => Role::HardwareAccess,
         (Some("portable"), Some("embassy")) => Role::EmbassyAdapter,
-        (Some("portable"), _) => Role::Portable,
+        (Some("portable"), Some(group)) if PORTABLE_GROUPS.contains(&group) => Role::Portable,
         (Some("examples"), _) | (Some("hil"), Some("probes")) => Role::Image,
-        (Some("tools" | "analysis" | "board"), _) => Role::Tool,
+        (Some("tools" | "build" | "analysis" | "board" | "lab"), _)
+        | (Some("hil"), Some("host")) => Role::Tool,
         _ => return None,
     })
 }
@@ -1659,8 +1671,12 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                         | Role::ChipModels
                 )
         }
-        // Test support records what hooked placements load and store.
-        Role::TestSupport => matches!(to, Role::HardwareAccess | Role::Portable),
+        // Test support records what hooked placements load and store, and
+        // takes the tests' time.
+        Role::TestSupport => {
+            matches!(to, Role::HardwareAccess | Role::Portable)
+                || to_path == "tools/test/time-virtual"
+        }
         // A chip's models answer the journal over the PAC's words, and
         // read the commands of a unit beside the SoC as the unit builds them.
         // The chip's composition of its units' host models.
@@ -1750,8 +1766,7 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                     | Role::ObservationContract
                     | Role::SharedVocabulary
                     | Role::Protocol(Wire | Port | Runtime)
-            ) || (to == Role::Portable
-                && !["portable/ports/clock", "tools/test/time-virtual"].contains(&to_path))
+            ) || (to == Role::Portable && !to_path.starts_with("portable/ports/"))
         }
         // A HIL image is an application of the entry: besides it, only the
         // HIL agent on the entry, the HIL protocol and agent and its
@@ -2230,10 +2245,7 @@ pause = { package = "oer-portable-ports-settle", version = "1", optional = true 
 /// and the settle. A core takes time as a value and never reads a clock,
 /// waits on a timer or holds the CPU.
 fn waits_by_its_dependencies(name: &str) -> bool {
-    matches!(
-        name,
-        "oer-portable-ports-clock" | "oer-portable-ports-settle"
-    )
+    name.starts_with("oer-portable-ports-")
 }
 
 /// The packages that must not wait whose normal or build dependencies name
@@ -3168,13 +3180,13 @@ fn external_crate_allowed(path: &str, role: Role, dependency: &str) -> bool {
         "bt-hci" => false,
         // The RustCrypto cipher is a product dependency of the software AES
         // engine alone; a host tool may take it as its reference.
-        "aes" => path == "portable/crypto/software/aes" || role == Role::Tool,
+        "aes" => path.starts_with("portable/crypto/software/") || role == Role::Tool,
         // P-256 is the software curve engine's alone. The security core's
         // tests take it for a second computation, the accelerator's host
         // model computes by it, and the ECC facts probe measures it beside
         // the accelerator.
         "p256" => {
-            path == "portable/crypto/software/curve"
+            path.starts_with("portable/crypto/software/")
                 || path == "ip/espressif/ecc/model"
                 || path == "hil/probes/esp32s31-ecc-facts"
                 || role == Role::Tool
@@ -3991,9 +4003,10 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
 /// chip or is part of an image's sources. `portable/` libraries are outside:
 /// a tool may build on them.
 fn compiled_for_a_product(path: &str) -> bool {
-    ["soc/", "protocols/", "hil/", "examples/"]
+    (["soc/", "protocols/", "hil/", "examples/"]
         .iter()
         .any(|root| path.starts_with(root))
+        && !on_the_developers_machine(path))
         || path == "oer"
         || path.starts_with("oer/")
 }
@@ -4103,11 +4116,19 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
     );
 }
 
-/// Whether `path` lies in a root of the developer's machine alone.
+/// Whether `path` lies in a root of the developer's machine alone, or in the
+/// host's half of the checks on hardware.
 fn on_the_developers_machine(path: &str) -> bool {
-    ["tools/", "analysis/", "board/"]
-        .iter()
-        .any(|root| path.starts_with(root))
+    [
+        "tools/",
+        "build/",
+        "analysis/",
+        "board/",
+        "lab/",
+        "hil/host/",
+    ]
+    .iter()
+    .any(|root| path.starts_with(root))
 }
 
 /// Whether a package under `analysis/` may depend on the workspace package at
@@ -4242,7 +4263,10 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
 /// Whether a package under `board/` may depend on the workspace package at
 /// `path`: anything of the host's but the laboratory.
 fn board_may_take(path: &str) -> bool {
-    path.starts_with("portable/") || (on_the_developers_machine(path) && !path.starts_with("lab/"))
+    path.starts_with("portable/")
+        || (on_the_developers_machine(path)
+            && !path.starts_with("lab/")
+            && !path.starts_with("hil/host/"))
 }
 
 /// Who has a board and no laboratory needs nothing of `lab/`: no package
@@ -4260,9 +4284,197 @@ fn a_board_needs_no_laboratory() {
     );
     assert!(found.is_empty(), "{found:?}");
     assert!(board_may_take("build/image/bundle") && board_may_take("board/identity"));
-    for refused in ["lab/model", "soc/espressif/esp32s31/hal", "oer"] {
+    for refused in [
+        "lab/model",
+        "hil/host/link",
+        "soc/espressif/esp32s31/hal",
+        "oer",
+    ] {
         assert!(!board_may_take(refused), "{refused}");
     }
+}
+
+/// Whether a package under `build/` may depend on the workspace package at
+/// `path`: what an image is made with stands on the analyzer, `portable/` and
+/// the two domains under all host code. What only its tests take lies in
+/// `tools/test/`.
+fn build_may_take(path: &str) -> bool {
+    [
+        "build/",
+        "analysis/",
+        "portable/",
+        "tools/os/",
+        "tools/repository/",
+        "tools/test/",
+    ]
+    .iter()
+    .any(|root| path.starts_with(root))
+}
+
+/// The edges from `build/` into a chip's code. The staged format's checksum,
+/// which the image is packed with and the chip checks, goes when `tasks/709`
+/// changes the format; the other two are tests that hold what the tool renders
+/// against what the chip's code has.
+const BUILD_ON_A_CHIP: [&str; 3] = [
+    "build/chip/profile [dev-dependencies]: oer-soc-espressif-esp32s31-platform-layout (soc/espressif/esp32s31/platform/layout)",
+    "build/chip/profile [dev-dependencies]: oer-soc-espressif-family-platform-layout (soc/espressif/family/platform/layout)",
+    "build/image/build [dependencies]: oer-soc-espressif-family-platform-layout (soc/espressif/family/platform/layout)",
+];
+
+/// How an image comes of facts and code needs no board, no laboratory and no
+/// comparison with a vendor.
+#[test]
+fn what_an_image_is_made_with_stands_below_every_program() {
+    let root = root();
+    let workspace = read_toml(&root.join("Cargo.toml"));
+    let found = root_breaches(
+        "build/",
+        build_may_take,
+        &packages(&root),
+        &workspace["workspace"],
+        &workspace_package_paths(),
+    );
+    assert_eq!(found, BUILD_ON_A_CHIP.map(str::to_owned).into());
+    for refused in [
+        "board/device",
+        "lab/model",
+        "hil/host/link",
+        "tools/fw",
+        "tools/vendor/run",
+        "soc/espressif/esp32s31/hal",
+    ] {
+        assert!(!build_may_take(refused), "{refused}");
+    }
+}
+
+/// The group of `portable/` that holds the package at `path`.
+fn portable_group(path: &str) -> Option<&str> {
+    path.strip_prefix("portable/")?.split('/').next()
+}
+
+/// Whether a package of `portable/` at `from` may stand on the one at `to`:
+/// on what data is said in, and on its own group; the adapter on any.
+fn group_may_take(from: &str, to: &str) -> bool {
+    let group = portable_group(to);
+    group.is_none()
+        || group == Some("values")
+        || group == portable_group(from)
+        || portable_group(from) == Some("embassy")
+}
+
+/// Each group of `portable/` stands on `values/` and on itself.
+#[test]
+fn a_group_of_portable_stands_on_values_and_itself() {
+    let found = forbidden_edges(&with_build_edges(workspace_members()), |from, to| {
+        from.path.starts_with("portable/") && !group_may_take(&from.path, &to.path)
+    });
+    assert!(found.is_empty(), "{found:?}");
+    for (from, to, may) in [
+        ("portable/ports/clock", "portable/values/time", true),
+        ("portable/memory/hand-over", "portable/memory/waker", true),
+        ("portable/values/time", "portable/ports/clock", false),
+        ("portable/records/trace", "portable/machine/mmio", false),
+        ("portable/embassy/time", "portable/ports/clock", true),
+    ] {
+        assert_eq!(group_may_take(from, to), may, "{from} -> {to}");
+    }
+}
+
+/// `portable/` holds its groups and, until step 17, the one adapter.
+#[test]
+fn a_library_of_portable_lies_in_a_group() {
+    let outside = packages(&root())
+        .into_keys()
+        .filter(|path| portable_group(path).is_some_and(|group| !PORTABLE_GROUPS.contains(&group)))
+        .collect::<Vec<_>>();
+    assert_eq!(outside, ["portable/embassy/time"]);
+}
+
+/// What a recipe may not reach: what fetches from a network, reads a vendor's
+/// file or starts a program.
+fn no_recipe_reaches(path: &str) -> bool {
+    path.starts_with("build/pins/") || path == "build/image/esp-idf" || path == "tools/os/process"
+}
+
+/// The recipes of `members` against their rule: a recipe of a package that is
+/// no host code names packages of `build/` alone, and none reaches what
+/// [`no_recipe_reaches`] names.
+fn recipe_breaches(members: &[Member]) -> BTreeSet<Edge> {
+    let by_name = members
+        .iter()
+        .map(|member| (member.name.as_str(), member))
+        .collect::<BTreeMap<_, _>>();
+    let mut found = BTreeSet::new();
+    for recipe in members
+        .iter()
+        .filter(|member| !on_the_developers_machine(&member.path))
+    {
+        let mut next = recipe
+            .build_dependencies
+            .iter()
+            .filter_map(|name| by_name.get(name.as_str()))
+            .collect::<Vec<_>>();
+        for named in &next {
+            if !named.path.starts_with("build/") {
+                found.insert((recipe.path.clone(), named.path.clone()));
+            }
+        }
+        let mut seen = BTreeSet::new();
+        while let Some(member) = next.pop() {
+            if !seen.insert(member.path.as_str()) {
+                continue;
+            }
+            if no_recipe_reaches(&member.path) {
+                found.insert((recipe.path.clone(), member.path.clone()));
+            }
+            next.extend(
+                member
+                    .dependencies
+                    .iter()
+                    .filter_map(|name| by_name.get(name.as_str())),
+            );
+        }
+    }
+    found
+}
+
+#[test]
+fn a_recipe_names_what_an_image_is_made_with_and_opens_nothing_outside() {
+    let found = recipe_breaches(&workspace_members());
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn the_recipe_rule_refuses_another_root_and_a_pin_behind_a_render() {
+    let with = |path: &str, dependencies: &[&str], build: &[&str]| Member {
+        build_dependencies: build.iter().map(|name| (*name).to_owned()).collect(),
+        ..member(path, path, Built::Library, dependencies)
+    };
+    let members = [
+        with("soc/a", &[], &["build/chip/render"]),
+        with("soc/b", &[], &["tools/vendor/run", "cc"]),
+        with("ip/c", &[], &["build/registers/shape"]),
+        with("tools/fw", &[], &["tools/vendor/run"]),
+        with("build/chip/render", &["build/chip/facts"], &[]),
+        with("build/chip/facts", &["tools/os/durable"], &[]),
+        with("build/registers/shape", &["build/registers/model"], &[]),
+        with("build/registers/model", &["build/pins/artifacts"], &[]),
+        with("build/pins/artifacts", &["tools/os/process"], &[]),
+        with("tools/os/process", &[], &[]),
+        with("tools/os/durable", &[], &[]),
+        with("tools/vendor/run", &[], &[]),
+    ];
+    assert_eq!(
+        recipe_breaches(&members),
+        BTreeSet::from(
+            [
+                ("soc/b", "tools/vendor/run"),
+                ("ip/c", "build/pins/artifacts"),
+                ("ip/c", "tools/os/process"),
+            ]
+            .map(|(from, to)| (from.to_owned(), to.to_owned()))
+        )
+    );
 }
 
 #[test]
@@ -4603,7 +4815,13 @@ fn test_support_breaches(
             Some(Role::TestSupport | Role::ChipModels | Role::BlockModel | Role::UnitModel)
         ) || matches!(
             role(path),
-            Some(Role::Tool | Role::ChipModels | Role::BlockModel | Role::UnitModel)
+            Some(
+                Role::Tool
+                    | Role::TestSupport
+                    | Role::ChipModels
+                    | Role::BlockModel
+                    | Role::UnitModel
+            )
         ) {
             continue;
         }
