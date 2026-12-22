@@ -183,7 +183,7 @@ The chip profile's boot kind selects the pipeline:
 | Boot | Module | Bootloader and partition table |
 | --- | --- | --- |
 | `staged` (esp32s31) | `staged` | The ROM-readable DIO bootloader from the `espflash` library's resources, the partition table the image pipeline writes from the vendor SDK's rows, the `ota_0` selection |
-| `esp-idf-bootloader` (an ESP-IDF catalog image) | `esp_idf` | The catalog project's own bootloader and partition table, built against the pinned ESP-IDF (`esp_idf::catalog`, `esp_idf::idf`); its `flasher_args.json` must place them where the chip's boot chain reads them; the ROM is the chip profile's, or for an ESP-IDF peer chip without a profile (`esp32c5`) its `chips/<chip>/facts/peer.toml` |
+| `esp-idf-bootloader` (an ESP-IDF catalog image) | `esp_idf` | The catalog project's own bootloader and partition table, built against the pinned ESP-IDF (`esp_idf::catalog`, `esp_idf::idf`); its `flasher_args.json` must place them where the chip's boot chain reads them; the ROM is the chip profile's, or for an ESP-IDF peer chip without a profile (`esp32c5`) its `soc/<vendor>/<soc>/facts/peer.toml` |
 
 An application package names the highest hot level it takes,
 `[package.metadata.open-radio] hot = N` (1 to 3, the levels `#[hot(N)]`
@@ -278,9 +278,9 @@ An image's chip boots through three owners, which the pipeline reads apart
 
 | Owner | File | What the pipeline takes |
 | --- | --- | --- |
-| the ROM, the first-stage loader | `[rom.boot]` of the chip's ROM layer ([`oer-tools-chip-facts`](../../../tools/chip/facts/README.md)), or `[rom.boot]` of `chips/<chip>/facts/peer.toml` for an ESP-IDF peer chip without a profile (`esp32c5`, schema 4) | where the bootloader lies, the mode it is read in, how a written image starts |
-| the vendor SDK's second stage | `chips/<chip>/vendor/esp-idf/second-stage.toml` ([`oer-tools-vendor-boot-chain`](../../vendor/boot-chain/README.md)) | where the partition table lies, the application header, the mapped segments the loader maps |
-| the vendor SDK's partition table | `chips/<chip>/vendor/esp-idf/partitions/applications.csv` (the same crate) | where the application and the OTA selection lie, the binary table |
+| the ROM, the first-stage loader | `[rom.boot]` of the chip's ROM layer ([`oer-tools-chip-facts`](../../../tools/chip/facts/README.md)), or `[rom.boot]` of `soc/<vendor>/<soc>/facts/peer.toml` for an ESP-IDF peer chip without a profile (`esp32c5`, schema 4) | where the bootloader lies, the mode it is read in, how a written image starts |
+| the vendor SDK's second stage | `soc/<vendor>/<soc>/vendor/esp-idf/second-stage.toml` ([`oer-tools-vendor-boot-chain`](../../vendor/boot-chain/README.md)) | where the partition table lies, the application header, the mapped segments the loader maps |
+| the vendor SDK's partition table | `soc/<vendor>/<soc>/vendor/esp-idf/partitions/applications.csv` (the same crate) | where the application and the OTA selection lie, the binary table |
 
 The flash size is the module's. A chip names its ROM once: a chip with a
 profile and a peer file is refused. The boot chain is host data: no target
@@ -332,7 +332,7 @@ The separate frame reports list counts, current frames, ceilings, spare bytes
 and reasons, including warnings or configuration errors. This report changes no compiler
 flags, frame coverage, IRQ guards, stack allocations or stack bounds.
 
-The policy is a chip's `chips/<chip>/facts/stack.toml` (schema 6), extended
+The policy is a chip's `soc/<vendor>/<soc>/facts/stack.toml` (schema 6), extended
 by the HIL target's policy. A secondary hart runs only in an image that
 declares it, from its launch template's root (the image's
 `secondary_entry!`), where it may run its own executor's tasks. Each stack names the function that
@@ -448,7 +448,7 @@ at every level and the exception. Both `Required::Product` and
 negative spare remains visible in the table.
 Its placement summary lines separate strict code in cached memory by hart/level
 from executor task code in PSRAM and name the task roots. A level's class is
-its table entries' (`oer_chips_family_platform_interrupt_table::Class`): the level of an `Executor`
+its table entries' (`oer_soc_espressif_family_platform_interrupt_table::Class`): the level of an `Executor`
 entry is the executor's, every other level is hardware. Only an executor's
 level has a task boundary; it comes from
 the executor's task poll sites (`task_poll_sites`) through `Analysis::reached_cut`; each level
@@ -548,12 +548,12 @@ report or inspection error is explicit. The image JSON envelope and each
 crate's compiler facts have independent schema versions.
 
 The stage-two header, checksum and address map come from the
-[platform layout](../../../chips/family/platform/layout/README.md), which application
+[platform layout](../../../soc/espressif/family/platform/layout/README.md), which application
 build scripts also use to configure the linker.
 
 The staged runtime's placement audit (`staged::placement`) checks the
 PSRAM/SRAM placement contract of the
-[platform layout](../../../chips/family/platform/layout/README.md) and that each
+[platform layout](../../../soc/espressif/family/platform/layout/README.md) and that each
 PSRAM trap and interrupt entry first swaps to its SRAM stack; the caller's
 audit runs beside it.
 

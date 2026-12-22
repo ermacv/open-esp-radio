@@ -4,15 +4,15 @@
 //! (`TxDcPwdetFields`) set up and taken down around the one access of the
 //! vendor's own between the edges, from the same models.
 
-use oer_chips_esp32s31_hal::radio::phy::power_detector;
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
-use oer_chips_esp32s31_radio_phy::{TxDcPwdetFields, within};
-use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
-use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
-use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_portable_address_space::Offset;
+use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
+use oer_soc_espressif_esp32s31_radio_phy::{TxDcPwdetFields, within};
+use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
+use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_tools_analysis_journal_run::planes::Mark;
 use oer_tools_analysis_riscv_execute::Reg;
 use oer_tools_test_journal::{Access, AsWritten, Direction, JournalLog};
@@ -35,7 +35,7 @@ const CASES: [Use; 2] = [Use::Registration, Use::Bluetooth];
 pub const PAIR: Pair<Use> = Pair {
     name: "txdc-pwdet",
     vendor: "phy_txdc_cal_pwdet_init",
-    ours: "oer_chips_esp32s31_radio_phy::{TxDcPwdetFields, within}",
+    ours: "oer_soc_espressif_esp32s31_radio_phy::{TxDcPwdetFields, within}",
     start: Start::InLibrary,
     arguments,
     structures: None,
@@ -112,7 +112,7 @@ fn run_ours<'c>(
     with_sensed_hardware(log, memories, |hardware| {
         within(TxDcPwdetFields::new(hardware), |level| {
             power_detector::configure_txdc_sar(level.registers());
-            Ok::<(), oer_chips_esp32s31_radio_phy::fault::PhyFault>(())
+            Ok::<(), oer_soc_espressif_esp32s31_radio_phy::fault::PhyFault>(())
         })
         .map_err(|fault| format!("{fault:?}"))
     })
@@ -148,7 +148,7 @@ fn of_fe(step: &Step, offset: Offset, direction: Direction) -> bool {
 /// level was made. From this pair's start (every word zero) the vendor
 /// writes back zero, so the difference is seen.
 fn expected(_case: Use, vendor: &[Step]) -> Vec<Step> {
-    use oer_chips_esp32s31_hal::radio::phy::baseband::{
+    use oer_soc_espressif_esp32s31_hal::radio::phy::baseband::{
         POWER_DETECTOR_REGISTRATION_CALIBRATION as CALIBRATION,
         POWER_DETECTOR_REGISTRATION_TABLE as TABLE,
     };

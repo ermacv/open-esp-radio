@@ -11,7 +11,7 @@ off.
 
 Two catalog entries build this application against the ESP-IDF revision and
 ESP32-S31 archives pinned in
-[`chips/esp32s31/vendor/artifacts.toml`](../../../../chips/esp32s31/vendor/artifacts.toml),
+[`soc/espressif/esp32s31/vendor/artifacts.toml`](../../../../soc/espressif/esp32s31/vendor/artifacts.toml),
 with the flash size of the chip facts' module and the chip's one partition
 table at its offset (the application in its application partition), which
 `cargo fw idf build` renders into a fragment the projects' `CMakeLists.txt`

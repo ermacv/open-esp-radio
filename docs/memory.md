@@ -5,7 +5,7 @@ contracts; details live with their owners.
 
 ## Regions
 
-The [shared layout](../chips/family/platform/layout/README.md) defines the
+The [shared layout](../soc/espressif/family/platform/layout/README.md) defines the
 regions; their addresses and sizes are the
 [chip facts](../tools/chip/facts/README.md): the chip layer's internal
 SRAM, flash window and retained memory with each region's attributes, the
@@ -15,7 +15,7 @@ internal SRAM. Stage two owns the whole internal SRAM, the ROM's boot stacks
 and data included: it calls no ROM function, and its entry leaves the
 bootstrap's stack before it touches SRAM. The bootstrap's SRAM is the internal
 SRAM below the boot chain's reserve, clear of the ROM's data. The
-[S31 layout crate](../chips/esp32s31/platform/layout/src/lib.rs) generates its
+[S31 layout crate](../soc/espressif/esp32s31/platform/layout/src/lib.rs) generates its
 `LAYOUT` from those facts at build time. Each link renders its scripts from the
 same facts and the family's link rows
 ([render](../tools/chip/render/README.md)): `runtime.x`, `bootstrap.x` and the
@@ -27,8 +27,8 @@ generate --chip <chip> --print <dir>` writes them to read.
 | SRAM | The complete bootstrap code and ordinary constants; runtime strict and hot code, interrupt stacks, critical state and DMA storage: `runtime.x`. |
 | PSRAM | Ordinary runtime code and data, and the per-hart task stacks where the chip's `[memory] stacks` names `psram` (the S31's): `runtime.x`. |
 | Flash XIP | Explicit bootstrap metadata, stage-two payload and tuning-reference data: `bootstrap.x`. |
-| ROM | Chip routines available to the images: the [S31 ROM facts](../chips/esp32s31/facts/rom-rev0.toml) name them, and the module's part (`module.x`) declares them. |
-| RTC retained | Reset-retained records in `.retained.records`, below the boot's stage word; the stage word (`.retained.boot_stage`, [`boot_stage`](../chips/family/platform/layout/src/boot_stage.rs)) is the last word below the reserved tail, written by the bootstrap until it hands off and by the runtime once it has entered: `runtime.x`. |
+| ROM | Chip routines available to the images: the [S31 ROM facts](../soc/espressif/esp32s31/facts/rom-rev0.toml) name them, and the module's part (`module.x`) declares them. |
+| RTC retained | Reset-retained records in `.retained.records`, below the boot's stage word; the stage word (`.retained.boot_stage`, [`boot_stage`](../soc/espressif/family/platform/layout/src/boot_stage.rs)) is the last word below the reserved tail, written by the bootstrap until it hands off and by the runtime once it has entered: `runtime.x`. |
 
 ## Code placement
 
@@ -58,9 +58,9 @@ generate --chip <chip> --print <dir>` writes them to read.
 ## Data placement
 
 - `placed_static!` selects SRAM sections `.critical.data`, `.isr.rodata`
-  and `.dma.data`: [placement rustdoc](../chips/family/platform/runtime/src/placement.rs).
+  and `.dma.data`: [placement rustdoc](../soc/espressif/family/platform/runtime/src/placement.rs).
 - `retained_static!` places reset-retained RTC records with a claim in
-  zeroed SRAM: [placement rustdoc](../chips/family/platform/runtime/src/placement.rs)
+  zeroed SRAM: [placement rustdoc](../soc/espressif/family/platform/runtime/src/placement.rs)
   and [retained storage](../portable/memory/src/retained.rs).
 - `zeroed_static!` provides an all-zero initializer for statics in regions
   the boot clears: [zeroed storage rustdoc](../portable/memory/src/zeroed.rs)
@@ -101,7 +101,7 @@ contracts: [Hardware memory](hardware-memory.md).
   routes or storage that would use them. The bootstrap contains every
   secondary hart: it stalls them, gates their clocks, holds their resets and
   clears their ROM boot addresses
-  ([secondary boot](../chips/esp32s31/facts/README.md#secondary-hart-launch-and-containment)),
+  ([secondary boot](../soc/espressif/esp32s31/facts/README.md#secondary-hart-launch-and-containment)),
   and opens a declared hart's instruction bus after it published the
   runtime's code, with the ROM's suspension and resumption of that hart's
   instruction cache: the data cache keeps running and keeps the PSRAM lines
@@ -112,7 +112,7 @@ contracts: [Hardware memory](hardware-memory.md).
   interrupt handlers and exception root have complete stack bounds, and its
   interrupt stack is sized by the image linker like the boot hart's. The runtime's critical section masks only its
   executing hart and takes no cross-hart lock
-  ([critical-section rustdoc](../chips/family/platform/runtime/src/critical.rs)).
+  ([critical-section rustdoc](../soc/espressif/family/platform/runtime/src/critical.rs)).
   The staged build/run check confines linked critical-section entry points to
   the hart roots declared through `[package.metadata.open-radio] critical-section-hart`;
   a secondary hart's roots must not reach it.
@@ -164,7 +164,7 @@ contracts: [Hardware memory](hardware-memory.md).
   [image linker](../tools/image/linker/README.md).
 - Stack roots, storage, the margin, the guards and the analysis
   placeholders are policy inputs:
-  [S31 policy](../chips/esp32s31/facts/stack.toml).
+  [S31 policy](../soc/espressif/esp32s31/facts/stack.toml).
 - Static bounds and their assumptions are described in [execution in the
   architecture](architecture.md#execution) and the
   [RV32 stack analyzer](../tools/image/stack/README.md).
@@ -172,7 +172,7 @@ contracts: [Hardware memory](hardware-memory.md).
 ## Panic
 
 The panic handler records a bounded RTC record without formatting and
-resets the chip: [panic rustdoc](../chips/family/platform/runtime/src/panic.rs).
+resets the chip: [panic rustdoc](../soc/espressif/family/platform/runtime/src/panic.rs).
 
 ## Checks and reports
 

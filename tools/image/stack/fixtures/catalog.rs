@@ -130,7 +130,7 @@ pub(crate) const FIXTURES: &[Fixture] = &[
         "executor-inlined",
         Build::Library {
             debuginfo: "2",
-            library: "oer_chips_family_platform_executor",
+            library: "oer_soc_espressif_family_platform_executor",
             program: "image"
         },
         ["shared.rs", "main.rs"]
@@ -139,7 +139,7 @@ pub(crate) const FIXTURES: &[Fixture] = &[
         "executor-marked",
         Build::Library {
             debuginfo: "2",
-            library: "oer_chips_family_platform_executor",
+            library: "oer_soc_espressif_family_platform_executor",
             program: "image"
         },
         ["shared.rs", "main.rs"]
@@ -148,7 +148,7 @@ pub(crate) const FIXTURES: &[Fixture] = &[
         "executor-renamed",
         Build::Library {
             debuginfo: "2",
-            library: "oer_chips_family_platform_executor",
+            library: "oer_soc_espressif_family_platform_executor",
             program: "image"
         },
         ["shared.rs", "main.rs"]
@@ -157,7 +157,7 @@ pub(crate) const FIXTURES: &[Fixture] = &[
         "executor-taken",
         Build::Library {
             debuginfo: "2",
-            library: "oer_chips_family_platform_executor",
+            library: "oer_soc_espressif_family_platform_executor",
             program: "image"
         },
         ["shared.rs", "main.rs"]
@@ -166,7 +166,7 @@ pub(crate) const FIXTURES: &[Fixture] = &[
         "executor-unmarked",
         Build::Library {
             debuginfo: "2",
-            library: "oer_chips_family_platform_executor",
+            library: "oer_soc_espressif_family_platform_executor",
             program: "image"
         },
         ["shared.rs", "main.rs"]

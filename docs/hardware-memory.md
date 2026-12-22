@@ -60,7 +60,7 @@ it; the HAL says in which order and who owns it.
 ### 1. Layout: the register model and the generated PAC
 
 A **memory layout** describes RAM beside the MMIO block types:
-`chips/<chip>/registers/layouts/<name>.toml`, included by the chip root
+`soc/<vendor>/<soc>/registers/layouts/<name>.toml`, included by the chip root
 `chip.toml`, whose `[[layout-placements]]` place it in RAM regions.
 
 A field may declare `values = [{ name = "COMMON_TX", value = 2 }]` for
@@ -324,7 +324,7 @@ carries no frames.
 
 ## Model access
 
-S31 layouts live in `chips/esp32s31/registers/layouts/` and are included by
+S31 layouts live in `soc/espressif/esp32s31/registers/layouts/` and are included by
 `chip.toml`. Host tools load the same register model through
 `oer_tools_registers_model::Chip::load`; generated layout accessors live in the
 PAC.

@@ -126,7 +126,7 @@ pub fn runtime_entry(layout: &Layout) -> String {
 
 /// The first lines of a file rendered from the table: its source.
 const RENDERED: &str = "// @generated from the `[[sections]]` of\n\
-     // chips/family/facts/layers/family.toml.\n";
+     // soc/espressif/family/facts/layers/family.toml.\n";
 
 /// The bootstrap's `entry.s`, which its recipe renders:
 /// `BOOTSTRAP_STACK_TOP reg` loads the top of its `stack` span, and the
@@ -254,7 +254,7 @@ pub fn section_names(layout: &Layout) -> String {
     }
     let mut text = String::from(
         "// @generated from the `[link]` rows of\n\
-         // chips/family/facts/layers/family.toml.\n\
+         // soc/espressif/family/facts/layers/family.toml.\n\
          /// An input section's name as the links place it: `section!(\".name\")`,\n\
          /// or `section!(\".name\", \"tail\")` for `.name.tail` where a row takes\n\
          /// `.name.*`. A name no row places has no arm and fails to compile.\n\

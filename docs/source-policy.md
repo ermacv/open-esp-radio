@@ -6,10 +6,10 @@ knowledge it uses.
 Included:
 
 - the radio libraries: protocols, PAC, HAL, PHY and drivers;
-- reviewed hardware descriptions (`chips/<chip>/registers/`) and the PAC generated from them;
+- reviewed hardware descriptions (`soc/<vendor>/<soc>/registers/`) and the PAC generated from them;
 - recovered hardware tables and calibration coefficients, including values
   recovered from vendor binaries, represented in production source;
-- recovered facts and research notes as data (`chips/<chip>/notes/`, `vendor/`);
+- recovered facts and research notes as data (`soc/<vendor>/<soc>/notes/`, `vendor/`);
 - architecture, API contracts, operating instructions and capability limits.
 
 Excluded:
@@ -40,8 +40,8 @@ names the pinned artifact (library and member, or ROM), the symbol, and the
 chips whose pinned artifacts the facts describe, in parentheses after the
 marker: `SOURCE(esp32s31):`. A block under a chip's own directory may omit the
 list. The pinned artifacts are listed in
-`chips/<chip>/vendor/artifacts.toml` (`esp32s31`, `esp32c5`); reviewed
-function fingerprints are in `chips/<chip>/vendor/facts/provenance.toml`, and
+`soc/<vendor>/<soc>/vendor/artifacts.toml` (`esp32s31`, `esp32c5`); reviewed
+function fingerprints are in `soc/<vendor>/<soc>/vendor/facts/provenance.toml`, and
 the names of functions the vendor renamed are recovered by
 `cargo vendor-check lineage` ([lineage](../tools/vendor/lineage/README.md)).
 State unknown

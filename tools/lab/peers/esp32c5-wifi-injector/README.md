@@ -13,7 +13,7 @@ format, and the peer tells whether that receiver acknowledged them.
 The peer is an ESP-IDF firmware catalog entry (`cargo fw idf list`)
 (`firmware.toml`), built against the ESP-IDF revision and ESP32-C5 archives
 pinned in
-[`chips/esp32c5/vendor/artifacts.toml`](../../../../chips/esp32c5/vendor/artifacts.toml).
+[`soc/espressif/esp32c5/vendor/artifacts.toml`](../../../../soc/espressif/esp32c5/vendor/artifacts.toml).
 The ESP32-S31 vendor reference
 [`wifi-injector-reference`](../../../vendor/references/esp32s31/wifi-injector-reference)
 builds the same application for an S31 board of the stand:

@@ -14,17 +14,17 @@ use crate::{Error, Result};
 /// The facts of the units its root names are its too ([`descriptions`]).
 fn description_paths(chip: &str) -> Vec<PathBuf> {
     vec![
-        PathBuf::from(format!("chips/{chip}/registers/evidence")),
-        PathBuf::from(format!("chips/{chip}/registers/types")),
-        PathBuf::from(format!("chips/{chip}/registers/layouts")),
-        PathBuf::from(format!("chips/{chip}/registers/dictionaries.toml")),
+        PathBuf::from(format!("soc/espressif/{chip}/registers/evidence")),
+        PathBuf::from(format!("soc/espressif/{chip}/registers/types")),
+        PathBuf::from(format!("soc/espressif/{chip}/registers/layouts")),
+        PathBuf::from(format!("soc/espressif/{chip}/registers/dictionaries.toml")),
     ]
 }
 
 /// The facts of the units `chip`'s root names, relative to the repository
 /// root; none for a chip without a root.
 fn unit_facts(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<Vec<PathBuf>> {
-    let path = root.join(format!("chips/{chip}/registers/chip.toml"));
+    let path = root.join(format!("soc/espressif/{chip}/registers/chip.toml"));
     if !is(fs, &path, Kind::File) {
         return Ok(Vec::new());
     }
@@ -147,7 +147,7 @@ mod tests {
     fn descriptions_are_found_at_any_depth_and_names_are_not() {
         let fs = oer_tools_os_durable::Memory::new();
         let root = Path::new("/repository");
-        let model = root.join("chips/chip/registers/types/radio");
+        let model = root.join("soc/espressif/chip/registers/types/radio");
         fs.put(
             &model.join("a.toml"),
             b"[[sources]]\ndescription = \"complete bt_bb_v2_init_cmplx\"\n\
@@ -161,20 +161,20 @@ mod tests {
         // A file of another kind than TOML holds no description.
         fs.put(&model.join("notes.txt"), b"description = \"not read\"\n")
             .unwrap();
-        fs.create_dir(&root.join("chips/chip/registers/layouts"))
+        fs.create_dir(&root.join("soc/espressif/chip/registers/layouts"))
             .unwrap();
         fs.put(
-            &root.join("chips/chip/registers/evidence/e.toml"),
+            &root.join("soc/espressif/chip/registers/evidence/e.toml"),
             b"[[source]]\nid = \"x\"\ndescription = \"libpp[pm.o]::pm_on\"\n",
         )
         .unwrap();
         fs.put(
-            &root.join("chips/chip/registers/dictionaries.toml"),
+            &root.join("soc/espressif/chip/registers/dictionaries.toml"),
             b"[[flags]]\nname = \"MAP\"\ndescription = \"BIT(PMU_HP_ICG_MODEM_CODE_SLEEP)\"\n",
         )
         .unwrap();
         fs.put(
-            &root.join("chips/chip/registers/chip.toml"),
+            &root.join("soc/espressif/chip/registers/chip.toml"),
             b"units = [\"ip/vendor/unit\"]\n",
         )
         .unwrap();
@@ -186,9 +186,9 @@ mod tests {
             .unwrap();
         }
         let unit = PathBuf::from("ip/vendor/unit/facts/type.toml");
-        let model = PathBuf::from("chips/chip/registers/types/radio/a.toml");
-        let evidence = PathBuf::from("chips/chip/registers/evidence/e.toml");
-        let definitions = PathBuf::from("chips/chip/registers/dictionaries.toml");
+        let model = PathBuf::from("soc/espressif/chip/registers/types/radio/a.toml");
+        let evidence = PathBuf::from("soc/espressif/chip/registers/evidence/e.toml");
+        let definitions = PathBuf::from("soc/espressif/chip/registers/dictionaries.toml");
         assert_eq!(
             descriptions(&fs, root, "chip").unwrap(),
             [

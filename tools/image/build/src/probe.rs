@@ -373,7 +373,7 @@ mod tests {
         let fs = oer_tools_os_durable::Memory::new();
         fs.put(
             &root.join(profile.stack_policy()),
-            include_bytes!("../../../../chips/esp32s31/facts/stack.toml"),
+            include_bytes!("../../../../soc/espressif/esp32s31/facts/stack.toml"),
         )
         .unwrap();
         let metadata = serde_json::json!({"packages": [

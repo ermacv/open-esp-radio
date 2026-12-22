@@ -23,7 +23,7 @@ description = "SOURCE: pinned ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, 
 
 [[sources]]
 id = "ESP_IDF_4D80C1B2_S31_TIMER_LL_H_L279"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_timg/esp32s31/include/hal/timer_ll.h:279-283 (timer_ll_set_alarm_value, sha256 a7aabaddd1d16d008e848e48c211fb50103801ce9f3294d88d67f51209724fa7), pinned in chips/esp32s31/vendor/artifacts.toml (Apache-2.0). The vendor stores `(uint32_t)(alarm_value >> 32)` into the 22-bit ALARMHI bitfield and `(uint32_t)alarm_value` into ALARMLO: its 64-bit alarm is cut to the timer's 54 bits by the stores."
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_timg/esp32s31/include/hal/timer_ll.h:279-283 (timer_ll_set_alarm_value, sha256 a7aabaddd1d16d008e848e48c211fb50103801ce9f3294d88d67f51209724fa7), pinned in soc/espressif/esp32s31/vendor/artifacts.toml (Apache-2.0). The vendor stores `(uint32_t)(alarm_value >> 32)` into the 22-bit ALARMHI bitfield and `(uint32_t)alarm_value` into ALARMLO: its 64-bit alarm is cut to the timer's 54 bits by the stores."
 
 [[sources]]
 id = "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"
@@ -31,12 +31,12 @@ description = "Vendor SVD pinned in artifacts.toml: https://github.com/ermacv/es
 
 [[sources]]
 id = "HW23_S31_TIMG0_COMPARATOR_20261027"
-description = "SOURCE: s31-a rev0, hw23-20261027-timg-arbitration-01 selections193..194, probee4016ef7: alarm9999/10000/11000 at stopped count10000 stays quiet4096cycles with T_EN0; below/equal expires promptly after T_EN1. Running count10001 armed for0 also expires. ALARM_EN clears while T_EN remains1. No exact comparator equation or running-equality alignment. Details: oer-notes/evidence/chips-notes/chips/esp32s31/registers/evidence/hw-timg-arbitration.toml (source HW23_S31_TIMG0_COMPARATOR_20261027)."
+description = "SOURCE: s31-a rev0, hw23-20261027-timg-arbitration-01 selections193..194, probee4016ef7: alarm9999/10000/11000 at stopped count10000 stays quiet4096cycles with T_EN0; below/equal expires promptly after T_EN1. Running count10001 armed for0 also expires. ALARM_EN clears while T_EN remains1. No exact comparator equation or running-equality alignment. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-timg-arbitration.toml (source HW23_S31_TIMG0_COMPARATOR_20261027)."
 
 [[sources]]
 id = "HW23_S31_TIMG0_RELOAD_20261027"
-description = "SOURCE: s31-a rev0, hw23-20261027-timg-arbitration-01 selections190..192, probee4016ef7: XTAL/div40, 40MHz CPU. LOAD strobe loads both halves; LOADHI/LO writes alone do not. Stop/mask/load-zero/strobe/start produces10/100/1000-tick RAW; observed rate agrees with1MHz. Rearm retains old RAW/ST until separate CLR. Poll brackets do not establish exact comparator/IRQ latency, clear-arrival priority, wrap or load guarantees. Details: oer-notes/evidence/chips-notes/chips/esp32s31/registers/evidence/hw-timg-arbitration.toml (source HW23_S31_TIMG0_RELOAD_20261027)."
+description = "SOURCE: s31-a rev0, hw23-20261027-timg-arbitration-01 selections190..192, probee4016ef7: XTAL/div40, 40MHz CPU. LOAD strobe loads both halves; LOADHI/LO writes alone do not. Stop/mask/load-zero/strobe/start produces10/100/1000-tick RAW; observed rate agrees with1MHz. Rearm retains old RAW/ST until separate CLR. Poll brackets do not establish exact comparator/IRQ latency, clear-arrival priority, wrap or load guarantees. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-timg-arbitration.toml (source HW23_S31_TIMG0_RELOAD_20261027)."
 
 [[sources]]
 id = "HW7_S31_TIMG0_20261026"
-description = "SOURCE: s31-a rev0, hw7-20261026-generic-03 timer0.json:XTAL/div40, increasing one-shot count agrees nominal1MHz. Expiry clearsALARM_EN but retains counter/pending; stop/mask retainsRAW, reenable redelivers; CLR works at ENA0/1 and future rearm succeeds. Past target0 fires after zeroRAW control. WDT configuration/source/gate/IRQ and T1 gate unchanged; no active-WDT, other-divider or reload qualification (see HW23). Details: oer-notes/evidence/chips-notes/chips/esp32s31/registers/evidence/irq-generic.toml (source HW7_S31_TIMG0_20261026)."
+description = "SOURCE: s31-a rev0, hw7-20261026-generic-03 timer0.json:XTAL/div40, increasing one-shot count agrees nominal1MHz. Expiry clearsALARM_EN but retains counter/pending; stop/mask retainsRAW, reenable redelivers; CLR works at ENA0/1 and future rearm succeeds. Past target0 fires after zeroRAW control. WDT configuration/source/gate/IRQ and T1 gate unchanged; no active-WDT, other-divider or reload qualification (see HW23). Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/irq-generic.toml (source HW7_S31_TIMG0_20261026)."

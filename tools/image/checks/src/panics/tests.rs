@@ -52,7 +52,11 @@ fn program_with_panic(entry: &'static str, protocol_target: u32) -> Image {
                 ],
                 frame: Some(16),
             },
-            caller("oer_chips_esp32s31_hal::register::write", HAL, PANIC),
+            caller(
+                "oer_soc_espressif_esp32s31_hal::register::write",
+                HAL,
+                PANIC,
+            ),
             caller("oer_ieee80211_mac::receive", PROTOCOL, protocol_target),
             caller(entry, PANIC, PANIC_FMT),
             Code {
@@ -87,7 +91,10 @@ fn contract(runtime: &[(Layer, usize)]) -> Contract {
 fn contract_with(runtime: &[(Layer, usize)], hardware: usize) -> Contract {
     Contract {
         layers: Layers::of_packages([
-            ("oer-chips-esp32s31-hal", Path::new("chips/esp32s31/hal")),
+            (
+                "oer-soc-espressif-esp32s31-hal",
+                Path::new("soc/espressif/esp32s31/hal"),
+            ),
             ("oer-ieee80211-mac", Path::new("protocols/ieee80211/mac")),
         ]),
         budget: Budget {
@@ -127,7 +134,7 @@ fn a_reachable_panic_counts_once_in_the_layer_of_its_caller() {
     assert!(text.contains("protocols\t1\t1"), "{text}");
     assert!(text.contains("CPU0: 2 (hal 1, protocols 1)"), "{text}");
     assert!(
-        text.contains("oer_chips_esp32s31_hal::register::write at 0x00001024 calls core::panicking::panic\t[CPU0, T0]"),
+        text.contains("oer_soc_espressif_esp32s31_hal::register::write at 0x00001024 calls core::panicking::panic\t[CPU0, T0]"),
         "{text}"
     );
 }
@@ -159,7 +166,7 @@ fn compiler_resumed_checks_have_a_separate_row_and_keep_their_locations() {
             "compiler-async-fn-resumed\t1\texcluded",
             "CPU0 (hardware): 1 (protocols 1); compiler-async-fn-resumed 1",
             "T0: 1 (protocols 1); compiler-async-fn-resumed 1",
-            "compiler-async-fn-resumed\toer_chips_esp32s31_hal::register::write at 0x00001024 calls core::panicking::panic_const::panic_const_async_fn_resumed\t[CPU0, T0]",
+            "compiler-async-fn-resumed\toer_soc_espressif_esp32s31_hal::register::write at 0x00001024 calls core::panicking::panic_const::panic_const_async_fn_resumed\t[CPU0, T0]",
             "protocols\toer_ieee80211_mac::receive at 0x0000103c calls core::panicking::panic_fmt\t[CPU0, T0]",
         ] {
             assert!(text.contains(expected), "missing {expected:?}: {text}");
@@ -203,7 +210,7 @@ fn ordinary_panics_are_not_classified_by_a_similar_callee_or_the_caller_name() {
         let mut labels = image.names.labels();
         labels.insert(
             Address::new(HAL),
-            "oer_chips_esp32s31_hal::panic_const_async_fn_resumed".into(),
+            "oer_soc_espressif_esp32s31_hal::panic_const_async_fn_resumed".into(),
         );
         image.names = labels.into_iter().collect();
         let report = Report {
@@ -220,7 +227,7 @@ fn ordinary_panics_are_not_classified_by_a_similar_callee_or_the_caller_name() {
             "{text}"
         );
         assert!(
-            text.contains("hal\toer_chips_esp32s31_hal::panic_const_async_fn_resumed"),
+            text.contains("hal\toer_soc_espressif_esp32s31_hal::panic_const_async_fn_resumed"),
             "{text}"
         );
         assert!(text.contains("hardware\t2\t2"), "{text}");
@@ -306,7 +313,10 @@ fn the_pac_layer_is_budgeted_like_the_others() {
     };
     let pac = |declared: serde_json::Value| Contract {
         layers: Layers::of_packages([
-            ("oer-chips-esp32s31-hal", Path::new("chips/esp32s31/pac")),
+            (
+                "oer-soc-espressif-esp32s31-hal",
+                Path::new("soc/espressif/esp32s31/pac"),
+            ),
             ("oer-ieee80211-mac", Path::new("protocols/ieee80211/mac")),
         ]),
         budget: Budget::parse(Some(&declared)).unwrap(),
@@ -420,16 +430,25 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
 #[test]
 fn a_function_takes_the_layer_of_the_crate_its_name_starts_with() {
     let layers = Layers::of_packages([
-        ("oer-chips-esp32s31-pac", Path::new("chips/esp32s31/pac")),
-        ("oer-esp32s31-pac-raw", Path::new("chips/esp32s31/pac-raw")),
+        (
+            "oer-soc-espressif-esp32s31-pac",
+            Path::new("soc/espressif/esp32s31/pac"),
+        ),
+        (
+            "oer-esp32s31-pac-raw",
+            Path::new("soc/espressif/esp32s31/pac-raw"),
+        ),
         (
             "oer-espressif-ieee80211-pac",
-            Path::new("chips/family/ieee80211-pac"),
+            Path::new("soc/espressif/family/ieee80211-pac"),
         ),
-        ("oer-chips-esp32s31-hal", Path::new("chips/esp32s31/hal")),
         (
-            "oer-chips-family-platform-executor",
-            Path::new("chips/family/platform/executor"),
+            "oer-soc-espressif-esp32s31-hal",
+            Path::new("soc/espressif/esp32s31/hal"),
+        ),
+        (
+            "oer-soc-espressif-family-platform-executor",
+            Path::new("soc/espressif/family/platform/executor"),
         ),
         ("oer-portable-time", Path::new("portable/time")),
         (
@@ -445,14 +464,17 @@ fn a_function_takes_the_layer_of_the_crate_its_name_starts_with() {
         ("oer-tools-image-checks", Path::new("tools/image/checks")),
     ]);
     for (name, layer) in [
-        ("oer_chips_esp32s31_pac::Block::read", Layer::Pac),
+        ("oer_soc_espressif_esp32s31_pac::Block::read", Layer::Pac),
         ("oer_esp32s31_pac_raw::x", Layer::Pac),
         ("oer_espressif_ieee80211_pac::x", Layer::Pac),
         (
-            "<oer_chips_esp32s31_hal::Uart as core::fmt::Write>::write_str",
+            "<oer_soc_espressif_esp32s31_hal::Uart as core::fmt::Write>::write_str",
             Layer::Hal,
         ),
-        ("oer_chips_family_platform_executor::poll", Layer::Chips),
+        (
+            "oer_soc_espressif_family_platform_executor::poll",
+            Layer::Chips,
+        ),
         (
             "<&oer_portable_time::Instant as core::fmt::Debug>::fmt",
             Layer::Portable,
@@ -497,7 +519,11 @@ fn program_aliased(alias: &'static str, function: &'static str) -> Image {
             ],
             frame: Some(16),
         },
-        caller("oer_chips_esp32s31_hal::register::write", HAL, PANIC),
+        caller(
+            "oer_soc_espressif_esp32s31_hal::register::write",
+            HAL,
+            PANIC,
+        ),
         caller("oer_ieee80211_mac::receive", PROTOCOL, PANIC),
         caller("core::panicking::panic", PANIC, PANIC_FMT),
         Code {

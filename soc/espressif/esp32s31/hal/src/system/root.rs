@@ -1,0 +1,782 @@
+//! The reset root: [`Root::take`] claims the chip once
+//! ([`oer_soc_espressif_esp32s31_pac::take`]) and splits its partitions by domain, for
+//! the bootstrap image ([`Root::into_bootstrap`]) or for stage two
+//! ([`Root::into_runtime`]). Each image has its own root; stage two adopts
+//! the platform the bootstrap initialized without repeating cold boot.
+//!
+//! The radio's partitions stay together in [`RadioHardware`], the
+//! protocol-neutral radio root: [`RadioHardware::split`] hands every
+//! protocol partition out at once and places the shared partitions in one
+//! [`RadioDomain`]; [`RadioHardware::reunite`] reunites them only after the
+//! shared restore obligations are complete.
+//!
+//! Only one root exists per image:
+//!
+//! ```
+//! use oer_soc_espressif_esp32s31_hal::system::root::Root;
+//! # fn image() {
+//! let first = Root::take();
+//! assert!(Root::take().is_none(), "the chip is claimed once");
+//! # drop(first);
+//! # }
+//! ```
+
+use core::mem::MaybeUninit;
+use oer_ip_espressif_timg_block::{FrequencyCounter, MainWatchdog};
+use oer_portable_memory::Occupied;
+use oer_portable_mmio::At;
+use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
+use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
+use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, LpFastClock};
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower};
+use oer_soc_espressif_esp32s31_pac::{
+    instances,
+    ownership::{
+        BootPeripherals, InterruptMatrixPeripherals, MacLocalTimePeripherals, Partitions,
+        SocPeripherals, WatchdogPeripherals,
+    },
+};
+
+use crate::{
+    peripherals::{
+        cache_counters::CacheCounters,
+        efuse::EfuseRegisters,
+        entropy::EntropyRegisters,
+        reset_cause::ResetCauseRegisters,
+        software_interrupt::SoftwareInterrupts,
+        system_timer::{BootstrapTimer, SystemTimer},
+        timg0_alarm::Timg0AlarmParts,
+        timg1_alarm::Timg1AlarmParts,
+        usb_serial_jtag::ConsoleRegisters,
+    },
+    radio::domain::{CoexAbsent, RadioDomain, WifiMember},
+    radio::ieee80211::registers::{MacLocalTime, WifiMacPartition, WifiRxDmaRegisters},
+    radio::modem::SharedRadioRegisters,
+    radio::phy::{RadioPhyRegisters, registration::PhyRegistration, route::PhyRouteState},
+    system::boot::{AnalogBus, FlashParts as BootFlashParts, PsramParts, Soc},
+    system::owner::WifiInterruptBanks,
+    system::platform::{
+        InterruptBlocks,
+        core_control::{CoreControlRegisters, Uart0ClockRegisters},
+    },
+};
+
+/// Timer group zero's main watchdog, which guards a boot from the flash.
+pub type MainWatchdog0 = MainWatchdog<At<instances::Timg0>>;
+/// Timer group one's main watchdog.
+pub type MainWatchdog1 = MainWatchdog<At<instances::Timg1>>;
+/// Timer group zero's frequency counter, which measures the slow clocks.
+pub type FrequencyCounter0 = FrequencyCounter<At<instances::Timg0>>;
+
+/// Each hart's CLIC pending and enable bytes, in the static place every
+/// context of that hart stores them from: claimed with the root, once.
+type PendingPlace = (
+    (
+        oer_soc_espressif_esp32s31_pac::clic::ClicPending<0>,
+        oer_soc_espressif_esp32s31_pac::clic::ClicPending<1>,
+    ),
+    (
+        oer_soc_espressif_esp32s31_pac::clic::ClicEnables<0>,
+        oer_soc_espressif_esp32s31_pac::clic::ClicEnables<1>,
+    ),
+);
+
+static PENDING: static_cell::StaticCell<PendingPlace> = static_cell::StaticCell::new();
+
+/// The chip's reset root: every claimed part, once.
+#[must_use = "dropping the root permanently loses every register authority"]
+pub struct Root {
+    partitions: Partitions,
+    /// The place of the pending bytes, claimed with the root.
+    pending: &'static mut core::mem::MaybeUninit<PendingPlace>,
+}
+
+mod adoption;
+pub use adoption::{
+    FlashParts, Hardware, PlatformParts, RuntimePort, RuntimeResources, WatchdogParts, Watchdogs,
+};
+
+impl Root {
+    /// The root, the first time it is called in an image; `None` after.
+    /// The pending bytes' static place is claimed with it: the root's one
+    /// take holds both, so neither is asked for again.
+    pub fn take() -> Option<Self> {
+        let pending = PENDING.try_uninit()?;
+        oer_soc_espressif_esp32s31_pac::take().map(|partitions| Self {
+            partitions,
+            pending,
+        })
+    }
+
+    /// Split the reset claim into bootstrap owners without installing the
+    /// console, opening clocks or checking the timer. Startup belongs to the
+    /// family platform-bootstrap runner. Unused partitions are dropped.
+    pub fn into_bootstrap(self) -> Bootstrap {
+        let Partitions {
+            usb_serial_jtag,
+            core_control,
+            watchdog,
+            system_timer,
+            radio_phy,
+            boot,
+            soc,
+            analog_bus,
+            slow_clock_calibration,
+            chip_clocks,
+            ..
+        } = self.partitions;
+        let console = ConsoleRegisters::new(usb_serial_jtag);
+        let SocPeripherals {
+            lp_apm_filter,
+            hp_apm_filter,
+            hp_mem_apm_filter,
+            trng_init,
+            lp_periclkrst_rng_init,
+            hp_sys_clkrst_systimer,
+        } = soc;
+        let SystemTimer { counter, .. } = SystemTimer::new(system_timer);
+        let timer = BootstrapTimer::new(hp_sys_clkrst_systimer, counter);
+        let BootPeripherals {
+            hp_sys_clkrst_boot_clock,
+            lp_aon_clkrst_cpll,
+            pmu_boot_clock,
+            hp_alive_sys_pll_clock,
+            cache_boot,
+            spi0_flash,
+            spi1_flash,
+            memspi2_psram,
+            memspi2_psram_mmu,
+            memspi3_psram,
+            iomux_mspi_psram_pins,
+            lp_ana_brownout,
+        } = boot;
+        // The bootstrap leaves timer group one and both groups' clock words
+        // alone: their partition's parts end here.
+        let WatchdogPeripherals {
+            timg0_wdt,
+            lp_wdt,
+            lp_wdt_swd,
+            timg1_wdt: _,
+            hp_sys_clkrst_timg0: _,
+            hp_sys_clkrst_timg1: _,
+        } = watchdog;
+        Bootstrap {
+            console,
+            timer,
+            soc: Soc::new(
+                lp_apm_filter,
+                hp_apm_filter,
+                hp_mem_apm_filter,
+                trng_init,
+                lp_periclkrst_rng_init,
+                CoreControlRegisters::new(core_control),
+            ),
+            brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutDetector::new(
+                lp_ana_brownout,
+            ),
+            analog: AnalogBus::new(
+                oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(
+                    analog_bus.i2c_ana_mst,
+                    analog_bus.phy_i2c_command_ram,
+                ),
+                crate::system::boot::AnalogMasterClock::new(
+                    chip_clocks.modem_lpcon_chip_clocks,
+                    radio_phy.modem_syscon_clock_reset,
+                ),
+            ),
+            main_watchdog0: MainWatchdog::new(timg0_wdt),
+            rtc_watchdog: oer_soc_espressif_esp32s31_ip_lp_wdt_block::RtcWatchdog::new(lp_wdt),
+            super_watchdog: oer_soc_espressif_esp32s31_ip_lp_wdt_block::SuperWatchdog::new(
+                lp_wdt_swd,
+            ),
+            clock: crate::system::boot::BootClockTree {
+                clocks: BootClocks::new(hp_sys_clkrst_boot_clock),
+                divider: CpllDivider::new(lp_aon_clkrst_cpll),
+                gates: PllGates::new(hp_alive_sys_pll_clock),
+                power: BootPower::new(pmu_boot_clock),
+            },
+            active_power: ActivePower::new(radio_phy.pmu_active_ck_power),
+            lp_fast_clock: LpFastClock::new(radio_phy.lp_aon_radio_clock),
+            psram: PsramParts {
+                controller: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramController::new(
+                    memspi2_psram,
+                ),
+                port: oer_soc_espressif_esp32s31_ip_memspi3_block::PsramCommandPort::new(
+                    memspi3_psram,
+                ),
+                pads: oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads::new(
+                    iomux_mspi_psram_pins,
+                ),
+                mmu: oer_soc_espressif_esp32s31_ip_memspi2_block::PsramMmu::new(memspi2_psram_mmu),
+            },
+            cache: L1Cache::new(cache_boot),
+            flash: BootFlashParts {
+                controller: oer_soc_espressif_esp32s31_ip_spi_mem_c_block::FlashController::new(
+                    spi0_flash,
+                ),
+                port: oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort::new(
+                    spi1_flash,
+                ),
+            },
+            frequency_counter: FrequencyCounter::new(slow_clock_calibration.timg0_calibration),
+            calibration_clock:
+                oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CalibrationClock::new(
+                    slow_clock_calibration.hp_sys_clkrst_timg0_calibration,
+                ),
+        }
+    }
+
+    /// Split the claim into unstarted runtime owners. No register access,
+    /// global installation, clock adoption or watchdog arming occurs here.
+    /// The family adoption driver consumes these owners; staged images use
+    /// it through the platform-runtime runner. Cold boot is never repeated.
+    pub fn into_runtime(self) -> oer_soc_espressif_family_boot::adoption::Owners<RuntimePort> {
+        let Partitions {
+            usb_serial_jtag,
+            core_control,
+            uart0_clock,
+            efuse,
+            entropy,
+            reset_cause,
+            watchdog,
+            system_timer,
+            software_interrupt_0,
+            software_interrupt_1,
+            software_interrupt_2,
+            software_interrupt_3,
+            interrupt_matrix,
+            wifi_mac,
+            wifi_mac_interface,
+            wifi_rx_dma,
+            wifi_interrupts,
+            mac_local_time,
+            // No production PMU wake observer is installed.
+            pmu_wake: _,
+            radio_phy,
+            coexistence,
+            bluetooth: _,
+            bluetooth_modem_lp_timer: _,
+            bluetooth_interrupts: _,
+            shared_radio,
+            modem_etm: _,
+            ieee802154: _,
+            boot,
+            soc,
+            analog_bus,
+            temperature_sensor,
+            debug,
+            chip_clocks,
+            timer_group0,
+            timer_group1,
+            aes,
+            ecc,
+            crypto_clock,
+            axi_dma,
+            secondary_launch,
+            cache_counters,
+            sleep,
+            // The bootstrap measures RC_SLOW; no runtime reader of the
+            // calibration is installed.
+            slow_clock_calibration: _,
+        } = self.partitions;
+        let WatchdogPeripherals {
+            timg0_wdt,
+            timg1_wdt,
+            hp_sys_clkrst_timg0,
+            hp_sys_clkrst_timg1,
+            lp_wdt,
+            lp_wdt_swd,
+        } = watchdog;
+        // Each hart's CLIC parts go with its own route bank: hart 0's to the
+        // interrupt blocks, hart 1's to the launch permit.
+        let (timg1_alarm, timg1_timer1) = Timg1AlarmParts::new(timer_group1);
+        let InterruptMatrixPeripherals {
+            clic: [clic0, clic1],
+            clic_observer: [clic_observer0, clic_observer1],
+            clic_pending,
+            clic_enables,
+            interrupt_core0,
+            interrupt_core0_observer,
+            interrupt_core0_status,
+            interrupt_core1_status,
+        } = interrupt_matrix;
+        // Each hart's pending bytes in their static place, which every
+        // context of that hart reaches: hart 0's to its grant and to its
+        // pend lines, hart 1's to the launch permit (both, for hart 1).
+        let ((pending0, pending1), (enables0, enables1)) =
+            &*self.pending.write((clic_pending, clic_enables));
+        let interrupt_matrix = crate::system::platform::interrupt_controller::MatrixParts {
+            clic: clic0,
+            clic_observer: clic_observer0,
+            clic_pending: pending0,
+            clic_enables: enables0,
+            interrupt_core0,
+            interrupt_core0_observer,
+            interrupt_core0_status,
+            interrupt_core1_status,
+        };
+        // The runtime writes neither the PLLs' immediate ties and PSRAM
+        // supply nor the PLLs' gates: their partitions end here.
+        let _ = (boot.pmu_boot_clock, boot.hp_alive_sys_pll_clock);
+        oer_soc_espressif_family_boot::adoption::Owners {
+            cpu_clock: crate::system::boot::RuntimeCpuClock::new(
+                BootClocks::new(boot.hp_sys_clkrst_boot_clock),
+                CpllDivider::new(boot.lp_aon_clkrst_cpll),
+            ),
+            console: ConsoleRegisters::new(usb_serial_jtag),
+            core_control: adoption::CoreParts {
+                core: CoreControlRegisters::new(core_control),
+                uart0: Uart0ClockRegisters::new(uart0_clock),
+            },
+            debug: adoption::DebugParts(debug),
+            watchdogs: adoption::WatchdogParts {
+                main0: MainWatchdog::new(timg0_wdt),
+                main1: MainWatchdog::new(timg1_wdt),
+                group0: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::TimerGroup0Clock::new(
+                    hp_sys_clkrst_timg0,
+                ),
+                group1: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::TimerGroup1Clock::new(
+                    hp_sys_clkrst_timg1,
+                ),
+                rtc: oer_soc_espressif_esp32s31_ip_lp_wdt_block::RtcWatchdog::new(lp_wdt),
+                super_watchdog: oer_soc_espressif_esp32s31_ip_lp_wdt_block::SuperWatchdog::new(
+                    lp_wdt_swd,
+                ),
+            },
+            resources: RuntimeResources {
+                aes: crate::peripherals::aes::AesParts::new(aes, crypto_clock, axi_dma),
+                ecc: crate::peripherals::ecc::EccParts::new(ecc),
+                system_timer: SystemTimer::new(system_timer),
+                timg0_alarm: Timg0AlarmParts::new(timer_group0),
+                timg1_alarm,
+                timg1_timer1,
+                cache_counters: CacheCounters::new(cache_counters),
+                software_interrupts: SoftwareInterrupts::new(
+                    software_interrupt_0,
+                    software_interrupt_1,
+                    software_interrupt_2,
+                    software_interrupt_3,
+                ),
+                interrupt_matrix,
+                pend_lines: crate::system::platform::PendLines::new(pending0),
+                efuse: EfuseRegisters::new(efuse),
+                entropy: EntropyRegisters::new(entropy, soc.lp_periclkrst_rng_init),
+                sleep: crate::power::sleep::SleepRegisters::new(sleep),
+                reset_cause: ResetCauseRegisters::new(reset_cause),
+                hart1: crate::system::cores::LaunchPermit::new(
+                    secondary_launch,
+                    clic1,
+                    clic_observer1,
+                    pending1,
+                    enables1,
+                ),
+                wifi_interrupts: WifiInterruptBanks::new(wifi_interrupts),
+                flash: adoption::FlashParts {
+                    cache_side: boot.spi0_flash,
+                    command_port: boot.spi1_flash,
+                },
+                cache: L1Cache::new(boot.cache_boot),
+                radio: RadioHardware::new(RadioPartitions::compose(RadioParts {
+                    wifi_mac,
+                    wifi_mac_interface,
+                    wifi_rx_dma,
+                    mac_local_time,
+                    radio_phy,
+                    coexistence,
+                    shared_radio,
+                    analog_bus,
+                    temperature_sensor,
+                    chip_clocks,
+                })),
+            },
+        }
+    }
+}
+
+/// The bootstrap's unstarted owners: console, timer, the SoC initializer,
+/// the brownout detector, the analog bus, the three watchdogs the bootstrap takes over, the
+/// clock, PLL power, PSRAM, cache and flash owners, and the MMU windows.
+#[must_use = "the bootstrap's owners bring the chip up"]
+pub struct Bootstrap {
+    /// The early writer's parts, not yet installed.
+    pub console: ConsoleRegisters,
+    /// The timer clock and latch, not yet started.
+    pub timer: BootstrapTimer,
+    /// The SoC initialization.
+    pub soc: Soc,
+    /// The brownout detector's IP device.
+    pub brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutDetector,
+    /// The analog bus with its master's clock, off, for the bootstrap's
+    /// users of the analog registers.
+    pub analog: AnalogBus,
+    /// Timer group 0's main watchdog's IP device.
+    pub main_watchdog0: MainWatchdog0,
+    /// The RTC watchdog's IP device, as the loader left it.
+    pub rtc_watchdog: oer_soc_espressif_esp32s31_ip_lp_wdt_block::RtcWatchdog,
+    /// The super watchdog's IP device.
+    pub super_watchdog: oer_soc_espressif_esp32s31_ip_lp_wdt_block::SuperWatchdog,
+    /// The clock tree's boot devices: the CPU clock's root, dividers,
+    /// update and PLL, the flash clock, the memory PLL and the PSRAM
+    /// supply.
+    pub clock: crate::system::boot::BootClockTree,
+    /// Explicit LP-fast root selection, before any LP consumer starts.
+    pub lp_fast_clock: LpFastClock,
+    /// The PLLs' active-state power.
+    pub active_power: ActivePower<oer_soc_espressif_esp32s31_ip_pmu_block::Plls>,
+    /// The PSRAM's controller, command port, pads and MMU.
+    pub psram: PsramParts,
+    /// The L1 caches, which their driver takes.
+    pub cache: L1Cache,
+    /// The flash's two controllers, for its driver.
+    pub flash: BootFlashParts,
+    /// Timer group zero's frequency counter, which measures RC_SLOW.
+    pub frequency_counter: FrequencyCounter0,
+    /// The frequency counter's target word.
+    pub calibration_clock: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CalibrationClock,
+}
+
+/// The radio's partitions of the root, as `take()` hands them out.
+struct RadioParts {
+    wifi_mac: oer_soc_espressif_esp32s31_pac::ownership::WifiMacPeripherals,
+    wifi_mac_interface: oer_soc_espressif_esp32s31_pac::ownership::WifiMacInterfacePeripherals,
+    wifi_rx_dma: oer_soc_espressif_esp32s31_pac::ownership::WifiRxDmaPeripherals,
+    mac_local_time: MacLocalTimePeripherals,
+    radio_phy: oer_soc_espressif_esp32s31_pac::ownership::RadioPhyPeripherals,
+    coexistence: oer_soc_espressif_esp32s31_pac::ownership::CoexistencePeripherals,
+    shared_radio: oer_soc_espressif_esp32s31_pac::ownership::SharedRadioPeripherals,
+    analog_bus: oer_soc_espressif_esp32s31_pac::ownership::AnalogBusPeripherals,
+    temperature_sensor: oer_soc_espressif_esp32s31_pac::ownership::TemperatureSensorPeripherals,
+    chip_clocks: oer_soc_espressif_esp32s31_pac::ownership::ChipClockPeripherals,
+}
+
+/// The radio's owners: the shared radio owner and the protocol partitions.
+pub(crate) struct RadioPartitions {
+    pub(crate) shared: SharedRadioRegisters,
+    pub(crate) wifi: WifiPartition,
+    pub(crate) analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus,
+    pub(crate) sensor: crate::peripherals::temperature_sensor::TemperatureDevice,
+}
+
+impl RadioPartitions {
+    /// The radio's owners of a fictitious host-test root
+    /// ([`RadioHardware::for_host_test`]): no test reaches a register
+    /// through them.
+    #[cfg(test)]
+    pub(crate) fn for_host_test() -> Self {
+        RadioHardware::for_host_test().partitions
+    }
+
+    /// Compose the radio's owners from the root's partitions. This performs
+    /// no MMIO.
+    ///
+    /// The MAC local-time counter is a `Copy` reader: the radio PHY (its
+    /// SDM-stability deadline) and the Wi-Fi MAC (its receive timestamps)
+    /// each hold one. The shared baseband's RSSI word moves to the IEEE
+    /// 802.15.4 partition; the modem ETM channels go to their protocols.
+    fn compose(parts: RadioParts) -> Self {
+        let RadioParts {
+            wifi_mac,
+            wifi_mac_interface,
+            wifi_rx_dma,
+            mac_local_time,
+            radio_phy,
+            coexistence,
+            shared_radio,
+            analog_bus,
+            temperature_sensor,
+            chip_clocks,
+        } = parts;
+        let local_time = MacLocalTime::new(mac_local_time);
+        let shared = SharedRadioRegisters::new(
+            RadioPhyRegisters::new(radio_phy, local_time),
+            coexistence,
+            shared_radio,
+            chip_clocks,
+        );
+        Self {
+            shared,
+            wifi: WifiPartition {
+                mac: WifiMacPartition::new(wifi_mac, wifi_mac_interface, local_time),
+                rx_dma: WifiRxDmaRegisters::new(wifi_rx_dma),
+            },
+            analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(
+                analog_bus.i2c_ana_mst,
+                analog_bus.phy_i2c_command_ram,
+            ),
+            sensor: crate::peripherals::temperature_sensor::TemperatureDevice::new(
+                temperature_sensor,
+            ),
+        }
+    }
+}
+
+/// Unique protocol-neutral owner of every ESP32-S31 radio partition.
+///
+/// It can be consumed by exactly one concurrent split, which cannot
+/// manufacture a second owner. The split returns the complete root after
+/// every partition and the domain have been reunited. Protocol-specific
+/// cached state is deliberately not retained in this neutral owner.
+///
+/// ```compile_fail,E0382
+/// use core::mem::MaybeUninit;
+/// use oer_soc_espressif_esp32s31_hal::{radio::domain::RadioDomain, system::root::RadioHardware};
+///
+/// # fn split_twice(hardware: RadioHardware) {
+/// let (mut first, mut second) = (MaybeUninit::<RadioDomain>::uninit(), MaybeUninit::<RadioDomain>::uninit());
+/// let _first = hardware.split(&mut first);
+/// let _second = hardware.split(&mut second);
+/// # }
+/// ```
+#[must_use = "dropping the radio root permanently loses the unique hardware capability"]
+pub struct RadioHardware {
+    partitions: RadioPartitions,
+    phy_registration: PhyRegistration,
+}
+
+impl RadioHardware {
+    /// The temperature sensor's SAR power and reset word, before the
+    /// split ([`TemperatureDevice::observe_power_word`]). Writes nothing.
+    ///
+    /// [`TemperatureDevice::observe_power_word`]: crate::peripherals::temperature_sensor::TemperatureDevice::observe_power_word
+    pub fn observe_sensor_power_word(&self) -> u32 {
+        self.partitions.sensor.observe_power_word()
+    }
+
+    /// The radio's power, clock and reset words and the modem bus, as the
+    /// domain observes them ([`RadioDomain::observe_power`]), before the
+    /// split. Writes nothing.
+    pub fn observe_power(
+        &self,
+    ) -> (
+        crate::radio::phy::power_words::RadioPowerWords,
+        crate::radio::phy::power_words::ModemBus<'_>,
+    ) {
+        self.partitions.shared.radio_phy().observe_power()
+    }
+
+    /// The Wi-Fi baseband open behind the open modem register bus `bus`,
+    /// as the PHY's registers observe it ([`RadioPhyRegisters::observe_baseband`]),
+    /// before the split: its proof, or what keeps it closed. Writes nothing.
+    ///
+    /// [`RadioPhyRegisters::observe_baseband`]: crate::radio::phy::RadioPhyRegisters::observe_baseband
+    pub fn observe_baseband<'a>(
+        &'a self,
+        bus: &crate::radio::phy::power_words::ModemBusOpen<'a>,
+    ) -> Result<
+        crate::radio::phy::power_words::BasebandOpen<'a>,
+        crate::radio::phy::power_words::BasebandClosed,
+    > {
+        self.partitions.shared.radio_phy().observe_baseband(bus)
+    }
+
+    /// The AGC's antenna control word behind the open Wi-Fi baseband
+    /// `baseband`, as the PHY's registers observe it, before the split.
+    /// Writes nothing.
+    pub fn observe_agc_antenna_control(
+        &self,
+        baseband: &crate::radio::phy::power_words::BasebandOpen<'_>,
+    ) -> oer_soc_espressif_esp32s31_pac::wifi_bb::agc_antenna_control::R {
+        self.partitions
+            .shared
+            .radio_phy()
+            .observe_agc_antenna_control(baseband)
+    }
+
+    /// The platform clock words, as the domain observes them
+    /// ([`RadioDomain::observe_platform_clocks`]), before the split. Writes
+    /// nothing.
+    pub fn observe_platform_clocks(
+        &self,
+        bus: &crate::radio::phy::power_words::ModemBus<'_>,
+    ) -> crate::power::ChipClockWords {
+        self.partitions.shared.platform.observe(bus)
+    }
+
+    fn new(partitions: RadioPartitions) -> Self {
+        Self {
+            partitions,
+            phy_registration: PhyRegistration::new(),
+        }
+    }
+
+    /// A fictitious complete radio root for one host test: no MMIO exists
+    /// behind it, and no test reaches a register through it.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn for_host_test() -> Self {
+        #[expect(
+            unsafe_code,
+            clippy::disallowed_methods,
+            reason = "a host-test root claims the typed blocks of its fictitious chip"
+        )]
+        // SAFETY: only host tests build this root. It is fictitious: no
+        // device registers exist behind the claimed addresses on the host
+        // and no test accesses one through it, so the claim need not be
+        // unique.
+        let claims = unsafe {
+            oer_portable_mmio::assume_owned::<oer_soc_espressif_esp32s31_pac::ownership::Claims>()
+        };
+        Self::of_partitions(oer_soc_espressif_esp32s31_pac::ownership::partition(claims))
+    }
+
+    /// The radio root of `partitions`, the rest dropped.
+    #[cfg(any(test, feature = "test-support"))]
+    fn of_partitions(partitions: Partitions) -> Self {
+        let Partitions {
+            wifi_mac,
+            wifi_mac_interface,
+            wifi_rx_dma,
+            mac_local_time,
+            radio_phy,
+            coexistence,
+            shared_radio,
+            analog_bus,
+            temperature_sensor,
+            chip_clocks,
+            ..
+        } = partitions;
+        Self::new(RadioPartitions::compose(RadioParts {
+            wifi_mac,
+            wifi_mac_interface,
+            wifi_rx_dma,
+            mac_local_time,
+            radio_phy,
+            coexistence,
+            shared_radio,
+            analog_bus,
+            temperature_sensor,
+            chip_clocks,
+        }))
+    }
+
+    /// Reassemble the neutral root from a returning route.
+    ///
+    /// Leaving the route retires the current PHY registration, so a
+    /// registration result held apart from its hardware cannot describe a
+    /// later route.
+    fn returned(partitions: RadioPartitions, phy: PhyRouteState) -> Self {
+        Self {
+            partitions,
+            phy_registration: phy.into_registration(),
+        }
+    }
+}
+
+/// The Wi-Fi MAC's partitions, taken from a concurrent split.
+#[must_use = "dropping a radio partition permanently loses its register authority"]
+pub struct WifiPartition {
+    mac: WifiMacPartition,
+    rx_dma: WifiRxDmaRegisters,
+}
+
+impl WifiPartition {
+    /// The Wi-Fi MAC local-time counter: the clock of receive timestamps.
+    pub const fn mac_local_time(&self) -> MacLocalTime {
+        self.mac.mac_local_time()
+    }
+
+    pub(crate) fn into_parts(self) -> (WifiMacPartition, WifiRxDmaRegisters) {
+        (self.mac, self.rx_dma)
+    }
+
+    pub(crate) const fn from_parts(mac: WifiMacPartition, rx_dma: WifiRxDmaRegisters) -> Self {
+        Self { mac, rx_dma }
+    }
+}
+
+/// Protocol partitions of a split radio root.
+///
+/// Each field can move to its own protocol driver; the shared radio stays in
+/// the [`RadioDomain`] returned beside it.
+/// Each protocol also receives its coexistence state, outside coexistence;
+/// it returns with the partition when the split reunites.
+pub struct ProtocolPartitions {
+    pub wifi: WifiPartition,
+    pub wifi_coex: CoexAbsent<WifiMember>,
+    /// The right to the PHY's one state place, and to hold the PHY's
+    /// modem clocks.
+    pub phy: crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
+    /// The analog bus: a PHY's registration is lent it for its life.
+    pub analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus,
+    /// The temperature sensor's device: its owner powers it and lends the
+    /// powered sensor to what reads it.
+    pub sensor: crate::peripherals::temperature_sensor::TemperatureDevice,
+}
+
+/// A test's place for a split's domain, its own memory for the test's
+/// length and after.
+#[cfg(test)]
+pub(crate) fn host_place<T>() -> &'static mut MaybeUninit<T> {
+    std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::uninit()))
+}
+
+impl RadioHardware {
+    /// Split the root for concurrently running protocols into `place`. This
+    /// performs no MMIO.
+    ///
+    /// The shared radio partitions and the shared PHY state are built in
+    /// the place its owner gives, as the [`RadioDomain`] the returned
+    /// handle reaches, and every protocol partition goes to
+    /// [`ProtocolPartitions`]. The two are separate owners, so a protocol
+    /// driver takes its partition while the radio system owns the domain.
+    ///
+    /// It cannot refuse.
+    pub fn split<'d>(
+        self,
+        place: &'d mut MaybeUninit<RadioDomain>,
+    ) -> (Occupied<'d, RadioDomain>, ProtocolPartitions) {
+        let RadioPartitions {
+            shared,
+            wifi,
+            analog,
+            sensor,
+        } = self.partitions;
+        (
+            Occupied::fill(
+                place,
+                RadioDomain::new(shared, PhyRouteState::new(self.phy_registration)),
+            ),
+            ProtocolPartitions {
+                wifi,
+                wifi_coex: CoexAbsent::issued(),
+                phy: crate::radio::domain::PhyStateRight::issued(),
+                analog,
+                sensor,
+            },
+        )
+    }
+
+    /// Reunite a split into the neutral root, emptying the domain's place.
+    /// This performs no MMIO and cannot refuse: the PHY's right comes back
+    /// only from the PHY's take-down, which ended every restore obligation
+    /// and the grant-protect request.
+    ///
+    /// Leaving retires the PHY registration, as every route return does.
+    pub fn reunite(shared: Occupied<'_, RadioDomain>, partitions: ProtocolPartitions) -> Self {
+        // The domain leaves its place by value once, at the reunion: what
+        // it held becomes the root's again.
+        let (domain, _place) = shared.vacate();
+        let (registers, phy) = domain.into_released_parts();
+        let ProtocolPartitions {
+            wifi,
+            wifi_coex: _,
+            phy: right,
+            analog,
+            sensor,
+        } = partitions;
+        right.returned();
+        Self::returned(
+            RadioPartitions {
+                shared: registers,
+                wifi,
+                analog,
+                sensor,
+            },
+            phy,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests;

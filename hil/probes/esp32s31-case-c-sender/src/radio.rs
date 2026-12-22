@@ -8,10 +8,17 @@
 
 use core::mem::MaybeUninit;
 
-use oer_chips_esp32s31_hal::peripherals::temperature_sensor::{
+use oer_hil_services_radio_pair as service;
+use oer_portable_clock::Clock as _;
+use oer_portable_embassy_time::EmbassyClock;
+use oer_portable_memory::Occupied;
+use oer_portable_memory::arena::Brand;
+use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
+use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
     PoweredTemperature, TemperatureDevice,
 };
-use oer_chips_esp32s31_hal::{
+use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
     radio::domain::RadioDomain,
     radio::ieee80211::{
@@ -28,10 +35,10 @@ use oer_chips_esp32s31_hal::{
     system::owner::{MacInterruptEnable, MacPowerInterruptRegisters, RadioAccess},
     types::{MacTxPowerEntry, MacTxPowerPair},
 };
-use oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
-use oer_chips_esp32s31_platform_board as board;
-use oer_chips_esp32s31_radio_ieee80211_port::{Masked, run::PowerEvents};
-use oer_chips_esp32s31_radio_phy::{
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
+use oer_soc_espressif_esp32s31_platform_board as board;
+use oer_soc_espressif_esp32s31_radio_ieee80211_port::{Masked, run::PowerEvents};
+use oer_soc_espressif_esp32s31_radio_phy::{
     ChannelRequest, NoopPhyObserver, PhyChannelWidth, PhyObserver, PhyTxTargetPowerProfile, Rf,
     TableFrequency,
     owner::{ChipPhy, PhyStateRight, Tracking, tracking_due},
@@ -39,13 +46,6 @@ use oer_chips_esp32s31_radio_phy::{
     tracking::{Branch, TemperatureShift, TrackingDecision, TrackingInputs},
     wait::{Polled, Seen, WaitTally, Waited},
 };
-use oer_hil_services_radio_pair as service;
-use oer_portable_clock::Clock as _;
-use oer_portable_embassy_time::EmbassyClock;
-use oer_portable_memory::Occupied;
-use oer_portable_memory::arena::Brand;
-use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
-use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 
 /// Both boards' channel with `ht40`: 9 and 13, the primary 9.
 #[cfg(feature = "ht40")]
@@ -97,21 +97,22 @@ const _: () = {
 
 pub(crate) type Radio = RadioDomain;
 /// The PHY's guard, over the session's parts.
-pub(crate) type Phy<'p, 'a, 't> = oer_chips_esp32s31_radio_phy::Phy<'p, 'a, RadioTimer<'t>>;
+pub(crate) type Phy<'p, 'a, 't> = oer_soc_espressif_esp32s31_radio_phy::Phy<'p, 'a, RadioTimer<'t>>;
 /// The view of open RF, lent from the guard.
-pub(crate) type RfOpen<'g, 'a, 't> = oer_chips_esp32s31_radio_phy::RfOpen<'g, 'a, RadioTimer<'t>>;
+pub(crate) type RfOpen<'g, 'a, 't> =
+    oer_soc_espressif_esp32s31_radio_phy::RfOpen<'g, 'a, RadioTimer<'t>>;
 /// The PHY's one place in the session's frame.
-pub(crate) type Place<'a, 't> = oer_chips_esp32s31_radio_phy::PhyPlace<'a, RadioTimer<'t>>;
+pub(crate) type Place<'a, 't> = oer_soc_espressif_esp32s31_radio_phy::PhyPlace<'a, RadioTimer<'t>>;
 /// The radio level's one timer: TIMG0 T0's deadline, read on the
 /// application's clock.
-pub(crate) type TaskTimer = oer_chips_family_platform_executor::LevelTimer<EmbassyClock>;
+pub(crate) type TaskTimer = oer_soc_espressif_family_platform_executor::LevelTimer<EmbassyClock>;
 /// The executor's cooperative timer beside the settle counter at the adopted
 /// CPU rate, counting its waits in the session's book: what the PHY's
 /// operations take.
-pub(crate) type RadioTimer<'t> = oer_chips_esp32s31_radio_phy::wait::PhyTimer<
+pub(crate) type RadioTimer<'t> = oer_soc_espressif_esp32s31_radio_phy::wait::PhyTimer<
     't,
     TaskTimer,
-    oer_chips_esp32s31_hal::system::cycles::CycleCounter,
+    oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
     &'t WaitBook,
 >;
 
@@ -199,7 +200,7 @@ impl FirstDac {
 impl PhyObserver for &FirstDac {
     fn temperature_completed(
         &mut self,
-        outcome: oer_chips_esp32s31_radio_phy::PhyTemperatureOutcome,
+        outcome: oer_soc_espressif_esp32s31_radio_phy::PhyTemperatureOutcome,
     ) {
         self.seen(outcome.found_dac);
     }
@@ -380,19 +381,19 @@ pub(crate) mod phase {
 /// What the session is given at boot.
 pub(crate) struct SessionParts {
     /// The radio's root, which the session splits in its own frame.
-    pub(crate) radio: oer_chips_esp32s31_hal::system::root::RadioHardware,
+    pub(crate) radio: oer_soc_espressif_esp32s31_hal::system::root::RadioHardware,
     pub(crate) mac_irq: MacInterruptEnable,
     pub(crate) power_irq: MacPowerInterruptRegisters,
     pub(crate) seed: u32,
     pub(crate) station: [u8; 6],
     pub(crate) ap: [u8; 6],
     /// The settle counter at the adopted CPU rate.
-    pub(crate) cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
+    pub(crate) cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
 }
 
 /// The platform values the MAC cold start reads.
 ///
-/// SOURCE: `oer-chips-esp32s31-radio-client` `wifi::MacColdSources` and
+/// SOURCE: `oer-soc-espressif-esp32s31-radio-client` `wifi::MacColdSources` and
 /// `MAC_COEX_EVENTS` (the four events in `MacColdCoexPti::query` order), at
 /// the tag `legacy-wifi-2026-11-20`.
 pub(crate) struct Sources {
@@ -435,7 +436,7 @@ impl MacTxPowerSource for Sources {
         // calls `hal_init_tx_pwr` after each switch.
         let pair = self.tx_power.pair(
             entry,
-            oer_chips_esp32s31_radio_phy::PhyChannelPowerCap::None,
+            oer_soc_espressif_esp32s31_radio_phy::PhyChannelPowerCap::None,
         );
         MacTxPowerPair {
             primary: pair.primary,
@@ -496,7 +497,7 @@ pub(crate) async fn register<'p, 'a, 't>(
     place: &'p mut Place<'a, 't>,
     sensor: &PoweredTemperature<'_>,
 ) -> Result<(Phy<'p, 'a, 't>, u32), Failure> {
-    let registration = core::pin::pin!(oer_chips_esp32s31_radio_phy::register(
+    let registration = core::pin::pin!(oer_soc_espressif_esp32s31_radio_phy::register(
         place,
         sensor,
         NoopPhyObserver,
@@ -590,7 +591,7 @@ pub(crate) fn track(
     let (open, outcome) = open
         .track(sensor, observer, decided)
         .map_err(|_| (phase::MAINTAIN, 0))?;
-    use oer_chips_esp32s31_radio_phy::tracking::{Commit, Updated};
+    use oer_soc_espressif_esp32s31_radio_phy::tracking::{Commit, Updated};
     let child = |updated: Updated| match updated {
         Updated::Updated => service::Child::Updated,
         Updated::Unchanged => service::Child::Unchanged,
@@ -635,8 +636,8 @@ pub(crate) fn tune(
 /// power and clock words right after Wi-Fi's power-up and clocks.
 pub(crate) struct Held {
     pub(crate) coex: Option<
-        oer_chips_esp32s31_hal::radio::domain::Coexisting<
-            oer_chips_esp32s31_hal::radio::domain::WifiMember,
+        oer_soc_espressif_esp32s31_hal::radio::domain::Coexisting<
+            oer_soc_espressif_esp32s31_hal::radio::domain::WifiMember,
         >,
     >,
     pub(crate) powered: crate::pair::PowerReadings,
@@ -696,9 +697,9 @@ pub(crate) struct Placed<'p> {
 
 /// The session's parts the bring-up takes beside the radio and the PHY.
 pub(crate) struct Rest {
-    pub(crate) wifi: oer_chips_esp32s31_hal::system::root::WifiPartition,
-    pub(crate) coex: oer_chips_esp32s31_hal::radio::domain::CoexAbsent<
-        oer_chips_esp32s31_hal::radio::domain::WifiMember,
+    pub(crate) wifi: oer_soc_espressif_esp32s31_hal::system::root::WifiPartition,
+    pub(crate) coex: oer_soc_espressif_esp32s31_hal::radio::domain::CoexAbsent<
+        oer_soc_espressif_esp32s31_hal::radio::domain::WifiMember,
     >,
     pub(crate) mac_irq: MacInterruptEnable,
     pub(crate) seed: u32,
@@ -718,7 +719,7 @@ pub(crate) fn place(parts: SessionParts, radio_memory: &mut MaybeUninit<Radio>) 
         cycles: _,
     } = parts;
     let (radio, partitions) = radio.split(radio_memory);
-    let oer_chips_esp32s31_hal::system::root::ProtocolPartitions {
+    let oer_soc_espressif_esp32s31_hal::system::root::ProtocolPartitions {
         wifi,
         wifi_coex: coex,
         phy: right,
@@ -940,7 +941,7 @@ fn station_policy(access: &mut RadioAccess) {
 /// The MAC's run of either image: the port's, its power bank open while it
 /// lives. No line of either image routes the power source.
 pub(crate) type MacRun<'e> =
-    oer_chips_esp32s31_radio_ieee80211_port::run::MacRun<'e, MacPowerInterruptRegisters>;
+    oer_soc_espressif_esp32s31_radio_ieee80211_port::run::MacRun<'e, MacPowerInterruptRegisters>;
 
 /// The power bank, masked.
 pub(crate) type PowerMasked<'e> = Masked<'e, MacPowerInterruptRegisters>;
@@ -1008,7 +1009,7 @@ pub(crate) fn stop_after_edge<'p, 'e, B, const BYTES: usize, const N: usize>(
     bank: &Masked<'_, MacInterruptEnable>,
     ring: Occupied<'p, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
     edge: WalkerEdge,
-    cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
+    cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
 ) -> Stopped<'p, 'e, B, BYTES, N>
 where
     B: Brand<Window = DmaWindow>,
@@ -1070,15 +1071,15 @@ pub(crate) const fn handover<Q, A, N: oer_portable_memory::QueueNotify>(
 /// the second start with what the end gave back, and the task's polls
 /// counted after a settle of a millisecond each.
 pub(crate) async fn restart<H, S: 'static, K>(
-    line: &mut oer_chips_family_platform_executor::LevelLine<H, K>,
+    line: &mut oer_soc_espressif_family_platform_executor::LevelLine<H, K>,
     hart: &oer_portable_riscv::OnHart<0>,
     pend: impl Fn(&oer_portable_riscv::OnHart<0>),
     polls: &core::sync::atomic::AtomicU32,
     disabled: service::DisabledPend,
 ) -> service::LevelRestarted
 where
-    H: oer_chips_family_platform_executor::level::LevelHost<Start = S, Output = S>,
-    K: oer_chips_family_platform_interrupt_table::TaskLineControl<0>,
+    H: oer_soc_espressif_family_platform_executor::level::LevelHost<Start = S, Output = S>,
+    K: oer_soc_espressif_family_platform_interrupt_table::TaskLineControl<0>,
 {
     use core::sync::atomic::Ordering::Relaxed;
     let (ended, start) = line.ended().await;

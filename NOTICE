@@ -28,13 +28,13 @@ License:   Apache-2.0 (LICENSE-APACHE)
 Ported and modified by Vladislav Ermachenkov; each file carries the
 modification notice:
 
-- chips/family/radio/modem-clock (Apache-2.0):
+- soc/espressif/family/radio/modem-clock (Apache-2.0):
   components/esp_hw_support/modem/modem_clock.c
 
 Facts only (register sequences, values, call order) in the ESP32-S31 HAL and
 PAC, cited by SOURCE lines and evidence identifiers.
 
-AES register/clock facts in chips/esp32s31/registers/{types,evidence}/aes.toml,
+AES register/clock facts in soc/espressif/esp32s31/registers/{types,evidence}/aes.toml,
 the generated PAC, HAL peripherals/aes.rs and the crypto driver come from
 ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d (aes_reg.h,
 aes_struct.h and aes_ll.h) and ESP32-S31 TRM pre-release v0.1 chapter 10.
@@ -42,7 +42,7 @@ Only facts (including register order and software-key byte order) are used;
 no implementation code or verbatim tables are copied.
 
 Native analog-I2C geometry facts in the analog-I2C block types of
-chips/esp32s31/registers/types/, from the pinned ESP-IDF regi2c headers:
+soc/espressif/esp32s31/registers/types/, from the pinned ESP-IDF regi2c headers:
 S31 at 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d (Apache-2.0 OR MIT),
 and the S31 regi2c_impl.c block identifiers (Apache-2.0). The evidence
 catalogs cite exact paths and hashes;
@@ -57,7 +57,7 @@ Source:    https://github.com/esp-rs/esp-pacs at a1f6cf68e,
 Copyright: Espressif Systems (Shanghai) PTE LTD
 License:   Apache-2.0
 
-- chips/esp32s31/registers/types/: the ESP32-S31 block types take register
+- soc/espressif/esp32s31/registers/types/: the ESP32-S31 block types take register
   and field names, interrupt bindings and resets from esp32s31.base.svd as
   facts, each citing it; the SVD itself is not in this repository.
 
@@ -79,12 +79,12 @@ ESP32-C5).
 Translated and modified by Vladislav Ermachenkov; each function names the
 vendor function it follows:
 
-- chips/esp32s31/radio/phy and the PHY modules of chips/esp32s31/hal and
-  chips/esp32s31/pac: libphy.a calibration, tracking and analog-bus
+- soc/espressif/esp32s31/radio/phy and the PHY modules of soc/espressif/esp32s31/hal and
+  soc/espressif/esp32s31/pac: libphy.a calibration, tracking and analog-bus
   algorithms
-- chips/family/radio/ieee80211/policy: libpp.a and libnet80211.a rate
+- soc/espressif/family/radio/ieee80211/policy: libpp.a and libnet80211.a rate
   schedules, rate control, retry ladder and LMAC limits
-- chips/family/radio/coex: libcoexist.a coexistence schedule and event
+- soc/espressif/family/radio/coex: libcoexist.a coexistence schedule and event
   requests
 
 
@@ -99,8 +99,8 @@ License:   Apache-2.0 (the repository's LICENSE, which its README applies
 
 Translated and modified by Vladislav Ermachenkov: the ROM's PHY functions
 (`phy_linear_to_db`, `phy_chan_to_freq`, `phy_rxdc_est_min`,
-`phy_rxiq_cover_mg_mp` and others) in chips/esp32s31/radio/phy and the PHY modules
-of chips/esp32s31/hal; each names the ROM function it follows.
+`phy_rxiq_cover_mg_mp` and others) in soc/espressif/esp32s31/radio/phy and the PHY modules
+of soc/espressif/esp32s31/hal; each names the ROM function it follows.
 
 
 5. esp32s31-bt-lib
@@ -111,7 +111,7 @@ License:   Apache-2.0 (current binary distribution)
 
 The repository records only facts from the library, from this pin and from
 the earlier unlicensed revision 10c50778: values, layouts, addresses, order
-of operations and names (the PAC and chips/esp32s31/registers/evidence). It
+of operations and names (the PAC and soc/espressif/esp32s31/registers/evidence). It
 records neither code
 nor verbatim data blocks.
 
@@ -150,7 +150,7 @@ PROVIDE(interruptN = DefaultHandler) symbol interface.
 
 From the pinned fork https://github.com/ermacv/esp-hal at
 1f646c5af4f4ca2774f493783581237fea2379dc, ported and modified by Vladislav
-Ermachenkov: chips/esp32s31/drivers/flash/src/tuning.rs
+Ermachenkov: soc/espressif/esp32s31/drivers/flash/src/tuning.rs
 (`untouched_pages`, `select_window`), esp-hal/src/flash/tuning.rs.
 
 

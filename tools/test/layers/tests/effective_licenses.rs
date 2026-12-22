@@ -5,7 +5,7 @@ use std::{
     path::Path,
 };
 
-const KNOWLEDGE: &str = "oer-chips-esp32s31-knowledge";
+const KNOWLEDGE: &str = "oer-soc-espressif-esp32s31-knowledge";
 
 fn normal_dependencies(value: &toml::Value, workspace: &toml::Value) -> BTreeSet<String> {
     let mut tables = vec![value];
@@ -95,7 +95,7 @@ fn the_chip_facts_stay_below_execution_and_apache_consumers_state_the_license() 
     let dependencies = normal_closure(&graph, KNOWLEDGE);
     let forbidden = dependencies
         .iter()
-        .filter(|name| name.as_str() == "oer-chips-esp32s31-hal")
+        .filter(|name| name.as_str() == "oer-soc-espressif-esp32s31-hal")
         .collect::<Vec<_>>();
     assert!(forbidden.is_empty(), "{KNOWLEDGE} reaches {forbidden:?}");
     assert_eq!(

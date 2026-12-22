@@ -262,7 +262,7 @@ fn region_of(regions: &[Region], address: u32) -> Option<&str> {
 }
 
 /// The chip's register model and its MMIO instance windows: every
-/// register element of the chip root (`chips/<chip>/registers/chip.toml`)
+/// register element of the chip root (`soc/<vendor>/<soc>/registers/chip.toml`)
 /// and every instance's window.
 pub fn model(root: &Path, chip: &str) -> Result<(Vec<DeclaredRegister>, Vec<Region>)> {
     let chip = oer_tools_registers_model::Chip::load(&oer_tools_os_durable::Host, root, chip)?;

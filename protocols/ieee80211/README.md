@@ -112,7 +112,7 @@ numbers each fresh protected MPDU before the port takes it (the station's
 pairwise key in `core/roles/sta/src/port.rs` holds it); the backend encrypts with the
 supplied number. Its `sequence.rs` owns the transmit sequence spaces of every
 role. Espressif policy parameters live in
-[`oer-chips-family-radio-ieee80211-policy`](../../chips/family/radio/ieee80211/policy/README.md).
+[`oer-soc-espressif-family-radio-ieee80211-policy`](../../soc/espressif/family/radio/ieee80211/policy/README.md).
 
 ESP-NOW's wire formats (the wire's `extensions/espressif`), NDP
 Announcement (the wire's `ndpa.rs`), Trigger frames (`trigger.rs`) and the monitor's channel sequence

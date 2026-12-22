@@ -137,7 +137,7 @@ fn the_walk_ends_at_both_ends_of_the_bound() {
     assert_eq!(Index::<32>::constant::<4>().coarse::<16>().get(), 2);
 }
 
-// Moved from `chips/family/drivers/receive-list`'s own index (tasks/635).
+// Moved from `soc/espressif/family/drivers/receive-list`'s own index (tasks/635).
 
 #[test]
 fn positions_wrap_and_keep_their_distance() {

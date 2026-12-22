@@ -201,7 +201,7 @@ pub struct PmaChain {
 }
 
 /// The `[reset-cause]` table: the field of the chip's register model
-/// (`chips/<id>/registers/chip.toml`) that holds why the core last left
+/// (`soc/<vendor>/<id>/registers/chip.toml`) that holds why the core last left
 /// reset, which the stand reads through JTAG after a power cycle, and the
 /// name of its power-on code among the field's values.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -472,7 +472,7 @@ pub struct MappedRegion {
 }
 
 /// The address map host tools check images against and the chip's layout
-/// crate (`chips/<id>/platform/layout`) generates its `LAYOUT` from.
+/// crate (`soc/<vendor>/<id>/platform/layout`) generates its `LAYOUT` from.
 ///
 /// The chip names its internal SRAM, its flash window, where PSRAM lies, its
 /// retained memory and the attributes of each region; the module names the
@@ -652,11 +652,11 @@ pub struct InterruptContract {
     /// The CPU line the entry's source is routed to.
     pub table_line: [u32; 2],
     pub table_level: [u32; 2],
-    /// The entry's handler class (`oer_chips_family_platform_interrupt_table::Class`).
+    /// The entry's handler class (`oer_soc_espressif_family_platform_interrupt_table::Class`).
     pub table_class: [u32; 2],
     pub table_core: [u32; 2],
     pub table_handler: u32,
-    /// The image's level tasks (`oer_chips_family_platform_interrupt_table::TaskBinding`):
+    /// The image's level tasks (`oer_soc_espressif_family_platform_interrupt_table::TaskBinding`):
     /// a table of their own, with no source and no class.
     pub task_table_symbol: String,
     pub task_entry_bytes: u32,
@@ -814,7 +814,7 @@ pub struct StagedBoot {
 }
 
 /// The `[staged.bootstrap]` table: the bootstrap's entries, as its assembly
-/// (chips/family/platform/bootstrap `entry.rs`) names them.
+/// (soc/espressif/family/platform/bootstrap `entry.rs`) names them.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct BootstrapEntries {
@@ -945,7 +945,7 @@ pub struct Rom {
     /// The chip revision whose mask ROM this is: one of the chip's
     /// `revisions`.
     pub revision: String,
-    /// The id of the pinned ROM ELF in `chips/<id>/vendor/artifacts.toml`
+    /// The id of the pinned ROM ELF in `soc/<vendor>/<id>/vendor/artifacts.toml`
     /// (`oer-vendor-pins`) the stack analyses run with.
     pub elf: String,
     /// What the ROM uses of the internal SRAM, `start..end`, and while it
@@ -1344,7 +1344,7 @@ pub struct CommandPortAttach {
 
 /// One of a memory controller's two chip selects.
 ///
-/// SOURCE: chips/esp32s31/registers/types/spi1-mem-s.toml (`MISC`'s
+/// SOURCE: soc/espressif/esp32s31/registers/types/spi1-mem-s.toml (`MISC`'s
 /// `CS0_DIS`, `CS1_DIS`) and spi1-mem-c.toml (`SPI_MEM_CS0_DIS`,
 /// `SPI_MEM_CS1_DIS`): the command ports' two chip-select lines.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]

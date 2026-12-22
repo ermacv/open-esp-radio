@@ -34,7 +34,7 @@ targets by its own `transmit_targets`. The pair's figures in the notes up
 to `tasks/622`'s session are of a sender at the code 0.
 
 It sends through the port's transmit device (`TxDevice`) and the book
-(`oer-chips-family-radio-ieee80211-transmit-book`): a frame is laid in one
+(`oer-soc-espressif-family-radio-ieee80211-transmit-book`): a frame is laid in one
 of eight placed buffers of 1 544 octets (64 with `buffers-64`), published on queue 0 as a single of
 the best-effort category (AIFSN 2, no backoff drawn, a lifetime of 20 TU),
 and settled from the book when its completion or its expiry comes. A

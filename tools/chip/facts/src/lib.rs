@@ -1,12 +1,12 @@
 //! The facts of the Espressif chips, in one layered model.
 //!
 //! Each fact has one layer (README): the family
-//! (`chips/family/facts/layers/family.toml`), the chip
-//! (`chips/<id>/facts/chip.toml`), its ROM revision
-//! (`chips/<id>/facts/rom-<revision>.toml`), the part, with what its
-//! package holds (`chips/<id>/facts/parts/`), the module that carries the
-//! part (`chips/<id>/facts/modules/`) and the board that carries the module
-//! (`chips/<id>/facts/boards/`). A layer `extends` the layers below it
+//! (`soc/espressif/family/facts/layers/family.toml`), the chip
+//! (`soc/<vendor>/<id>/facts/chip.toml`), its ROM revision
+//! (`soc/<vendor>/<id>/facts/rom-<revision>.toml`), the part, with what its
+//! package holds (`soc/<vendor>/<id>/facts/parts/`), the module that carries the
+//! part (`soc/<vendor>/<id>/facts/modules/`) and the board that carries the module
+//! (`soc/<vendor>/<id>/facts/boards/`). A layer `extends` the layers below it
 //! ([`resolve`]); [`load`] resolves a chip from its board and
 //! [`Facts::from_table`] reads the result, derives what follows from it
 //! (the PSRAM's size from the part, the flash's from the module,
@@ -94,7 +94,7 @@ pub type Result<T> = core::result::Result<T, Error>;
 /// The platform data directory of chip `id`, relative to the root: its
 /// chip layer, modules, boards and stack policy.
 pub fn platform_dir(id: &str) -> String {
-    format!("chips/{id}/facts")
+    format!("soc/espressif/{id}/facts")
 }
 
 /// The chip layer of `id`, relative to the root.
@@ -904,7 +904,7 @@ pub(crate) mod tests {
             assert!(layers.files[4].contains("/modules/"), "{id}");
             assert_eq!(
                 layers.files[2],
-                format!("chips/{id}/facts/rom-{revision}.toml")
+                format!("soc/espressif/{id}/facts/rom-{revision}.toml")
             );
             assert!(layers.top().contains("/boards/"), "{id}");
             let facts = tracked(id);
@@ -1554,12 +1554,12 @@ pub(crate) mod tests {
         let mut none = Boards(Vec::new());
         assert_eq!(
             top_layer(&mut none, "x").as_deref(),
-            Ok("chips/x/facts/chip.toml")
+            Ok("soc/espressif/x/facts/chip.toml")
         );
         let mut one = Boards(alloc::vec!["b.toml".into(), "README.md".into()]);
         assert_eq!(
             top_layer(&mut one, "x").as_deref(),
-            Ok("chips/x/facts/boards/b.toml")
+            Ok("soc/espressif/x/facts/boards/b.toml")
         );
         let mut two = Boards(alloc::vec!["b.toml".into(), "a.toml".into()]);
         let error = top_layer(&mut two, "x").expect_err("two boards");
@@ -1572,7 +1572,7 @@ pub(crate) mod tests {
         impl Source for Stray {
             fn read(&mut self, path: &str) -> Result<String> {
                 match path {
-                    "chips/x/facts/boards/b.toml" => Ok("schema = 2\n".into()),
+                    "soc/espressif/x/facts/boards/b.toml" => Ok("schema = 2\n".into()),
                     _ => Err(format!("no {path}").into()),
                 }
             }
@@ -1584,7 +1584,7 @@ pub(crate) mod tests {
         assert!(
             error
                 .to_string()
-                .contains("does not extend chips/x/facts/chip.toml"),
+                .contains("does not extend soc/espressif/x/facts/chip.toml"),
             "{error}"
         );
     }

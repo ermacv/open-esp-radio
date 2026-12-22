@@ -328,7 +328,7 @@ what rests behind it, so every frame laid is accounted for once.
 
 The plane's host consumer over the product's book
 (`src/plane/tests/book.rs`) lays, publishes and settles through
-`oer-chips-family-radio-ieee80211-transmit-book` over a model of its
+`oer-soc-espressif-family-radio-ieee80211-transmit-book` over a model of its
 device.
 
 The data plane's publications and their retry stages follow the BSS's HE

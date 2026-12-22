@@ -1,0 +1,285 @@
+//! The S31 binding: owned parts, unchanged profiles and narrow HAL adapters.
+use oer_soc_espressif_esp32s31_drivers_cache as cache;
+use oer_soc_espressif_esp32s31_drivers_cpu_clock as cpu_clock;
+use oer_soc_espressif_esp32s31_drivers_flash as flash;
+use oer_soc_espressif_esp32s31_drivers_lp_clocks::fast;
+use oer_soc_espressif_esp32s31_drivers_psram as psram;
+use oer_soc_espressif_esp32s31_drivers_watchdog as watchdog;
+use oer_soc_espressif_esp32s31_hal::{
+    peripherals::{system_timer, usb_serial_jtag},
+    system::boot,
+    system::root::{Bootstrap, MainWatchdog0, Root},
+};
+use oer_soc_espressif_family_drivers_system_timer::{LatchStuck, Monotonic};
+use oer_soc_espressif_family_platform_bootstrap::startup::{BootProfile, Owners, Tuning};
+
+type WatchdogParts = (
+    MainWatchdog0,
+    watchdog::RtcWatchdog,
+    watchdog::SuperWatchdog,
+);
+type Watchdogs =
+    watchdog::BootWatchdogs<MainWatchdog0, watchdog::RtcWatchdog, watchdog::SuperWatchdog>;
+type ArmedWatchdogs =
+    watchdog::BootWatchdogs<MainWatchdog0, watchdog::ArmedRtcWatchdog, watchdog::SuperWatchdog>;
+
+/// The S31 cold-start profile, at the default CPU clock.
+pub struct S31;
+
+impl BootProfile for S31 {
+    type Port = oer_soc_espressif_esp32s31_hal::system::platform::Port;
+    type Root = Root;
+    type Console = usb_serial_jtag::ConsoleRegisters;
+    type Timer = system_timer::BootstrapTimer;
+    type Monotonic =
+        Monotonic<system_timer::SystimerCounter, { system_timer::TICKS_PER_MICROSECOND }>;
+    type Soc = boot::Soc;
+    type Brownout = oer_soc_espressif_esp32s31_drivers_brownout::BrownoutDetector;
+    type AnalogBus = boot::AnalogBus;
+    type AnalogBusOn<'a> = boot::AnalogBusOn<'a>;
+    type LpFast = fast::LpFastClock;
+    type Clock = boot::BootClockTree;
+    type Active = oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower<
+        oer_soc_espressif_esp32s31_ip_pmu_block::Plls,
+    >;
+    type Psram = boot::PsramParts;
+    type Caches = cache::L1Cache;
+    type Flash = flash::Flash;
+    type TuningPages = super::TuningPages;
+    type WatchdogParts = WatchdogParts;
+    type Watchdogs = Watchdogs;
+    type ArmedWatchdogs = ArmedWatchdogs;
+    type SlowClock = super::SlowClockDevices;
+
+    const BUDGET: boot::BootBudget = boot::BOOT_BUDGET;
+    const ENTROPY: oer_soc_espressif_family_boot::drivers::entropy::Profile<
+        oer_portable_bounded::bits::U32<5>,
+        oer_portable_bounded::bits::U32<9>,
+    > = super::ENTROPY;
+
+    fn claim() -> Option<Root> {
+        Root::take()
+    }
+    fn split(root: Root) -> Owners<Self> {
+        let Bootstrap {
+            console,
+            timer,
+            soc,
+            brownout,
+            analog,
+            main_watchdog0,
+            rtc_watchdog,
+            super_watchdog,
+            clock,
+            lp_fast_clock,
+            active_power,
+            psram,
+            cache,
+            flash,
+            frequency_counter,
+            calibration_clock,
+        } = root.into_bootstrap();
+        Owners {
+            console,
+            timer,
+            soc,
+            brownout,
+            analog,
+            lp_fast: lp_fast_clock,
+            clock,
+            active: active_power,
+            psram,
+            caches: cache,
+            flash: flash::Flash::new(flash.controller, flash.port),
+            watchdogs: (main_watchdog0, rtc_watchdog, super_watchdog),
+            slow_clock: (frequency_counter, calibration_clock),
+        }
+    }
+    fn install_console(console: Self::Console) -> Result<(), &'static str> {
+        usb_serial_jtag::install(console).map_err(|_| "console-installed")
+    }
+    fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck> {
+        Monotonic::start_initial_latch_check(timer.open_clock())
+    }
+    fn select_lp_fast(
+        clock: &mut Self::LpFast,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<(), oer_soc_espressif_family_boot::BootFailure> {
+        Ok(fast::select(clock, &super::LP_FAST, deadline)?)
+    }
+    fn analog_on(bus: &mut Self::AnalogBus) -> Self::AnalogBusOn<'_> {
+        bus.on()
+    }
+    fn take_watchdogs((main0, rtc, super_watchdog): WatchdogParts) -> Watchdogs {
+        watchdog::take_over(main0, rtc, super_watchdog)
+    }
+    fn hand_off_watchdogs(watchdogs: ArmedWatchdogs) {
+        watchdogs.hand_off();
+    }
+    fn arm_rtc_watchdog(
+        watchdogs: Watchdogs,
+        rate: oer_soc_espressif_family_boot::slow_clock::SlowClockRate,
+    ) -> Result<ArmedWatchdogs, oer_soc_espressif_family_boot::BootFailure> {
+        let hold = watchdog::stage0_hold(rate.rate(), super::RTC_WATCHDOG_TIMEOUT)
+            .ok_or(oer_soc_espressif_family_boot::BootFailure::RtcWatchdogHold)?;
+        Ok(watchdogs.arm(hold))
+    }
+    fn take_caches(caches: &mut Self::Caches) -> &'static str {
+        cache::take(caches).word()
+    }
+    fn take_flash(
+        flash: &mut Self::Flash,
+        clock: &mut Self::Clock,
+        caches: &mut Self::Caches,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<
+        oer_soc_espressif_family_boot::flash::FlashStart,
+        oer_soc_espressif_family_boot::BootFailure,
+    > {
+        match flash.compare(&mut clock.clocks) {
+            flash::Found::AsWanted(start) => Ok(start),
+            flash::Found::Differs(difference) => {
+                let suspended = cache::suspend(
+                    caches.instruction_cache::<{ cache::CORE_0 }>(),
+                    &cache::SUSPEND,
+                    deadline,
+                )?;
+                Ok(difference.set_up(&suspended, flash::IDLE_WAIT, deadline)?)
+            }
+        }
+    }
+    fn map_image(
+        flash: &mut Self::Flash,
+        image: oer_soc_espressif_family_boot::mmu::FlashImage,
+        start: u32,
+        end: u32,
+    ) -> Result<
+        oer_soc_espressif_family_boot::mmu::MappedImage,
+        oer_soc_espressif_family_boot::BootFailure,
+    > {
+        flash.map_image(image, start, end)
+    }
+    fn tune_flash(
+        flash: &mut Self::Flash,
+        clock: &mut Self::Clock,
+        caches: &mut Self::Caches,
+        tuning: Tuning<Self::TuningPages>,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<
+        oer_soc_espressif_family_boot::flash::FlashTiming,
+        oer_soc_espressif_family_boot::BootFailure,
+    > {
+        let suspended = cache::suspend(
+            caches.instruction_cache::<{ cache::CORE_0 }>(),
+            &cache::SUSPEND,
+            deadline,
+        )?;
+        flash.tune(
+            &suspended,
+            &mut clock.clocks,
+            flash::TuningRegion {
+                flash_address: tuning.flash_address,
+                mapped: tuning.mapped,
+            },
+            flash::TuningProfile {
+                flash: flash::FlashGeometry {
+                    capacity: tuning.capacity,
+                },
+                timings: &boot::FLASH_TIMING_CANDIDATES,
+                waits: super::TUNING_WAITS,
+            },
+            deadline,
+        )
+    }
+    fn cpu_clock(
+        clock: &mut Self::Clock,
+        active: &mut Self::Active,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<&'static str, oer_soc_espressif_family_boot::BootFailure> {
+        let profile = boot::CpuProfile::DEFAULT.clock();
+        let start = cpu_clock::bring_up(
+            cpu_clock::CpuClockDevices {
+                clocks: &mut clock.clocks,
+                divider: &mut clock.divider,
+                gates: &mut clock.gates,
+                power: &mut clock.power,
+                active,
+            },
+            profile.root,
+            profile.dividers,
+            profile.pll,
+            super::CLOCK_WAITS,
+            deadline,
+        )
+        .map_err(super::cpu_clock_failure)?;
+        Ok(start.word())
+    }
+    fn slow_clock(
+        owner: &mut Self::SlowClock,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<
+        oer_soc_espressif_family_boot::slow_clock::SlowClockRate,
+        oer_soc_espressif_family_boot::BootFailure,
+    > {
+        super::measure_slow_clock(owner, deadline)
+    }
+    fn publish(
+        caches: &mut Self::Caches,
+        start: u32,
+        bytes: u32,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<(), oer_soc_espressif_family_boot::BootFailure> {
+        let lines = cache::Lines::cover(start, bytes).map_err(super::lines_refused)?;
+        Ok(cache::publish(caches, lines, cache::SYNC, deadline)?)
+    }
+    fn open_secondary_fetch(
+        caches: &mut Self::Caches,
+        harts: u32,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<(), oer_soc_espressif_family_boot::BootFailure> {
+        if super::uses_second_core(harts) {
+            cache::open_second_core(caches, &cache::SUSPEND, deadline)?;
+        }
+        Ok(())
+    }
+    fn brownout(
+        owner: &mut Self::Brownout,
+        bus: &mut boot::AnalogBusOn<'_>,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<(), oer_soc_espressif_family_boot::BootFailure> {
+        super::apply_brownout(owner, bus, deadline)
+    }
+    fn psram(
+        parts: boot::PsramParts,
+        clock: &mut Self::Clock,
+        analog: &mut Self::AnalogBusOn<'_>,
+        active: &mut Self::Active,
+        caches: &mut Self::Caches,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<&'static mut [u8], oer_soc_espressif_family_boot::BootFailure> {
+        let boot::PsramParts {
+            mut controller,
+            mut port,
+            mut pads,
+            mmu,
+        } = parts;
+        psram::bring_up(
+            psram::PsramDevices {
+                clocks: &mut clock.clocks,
+                power: &mut clock.power,
+                gates: &mut clock.gates,
+                active,
+                analog: analog.master(),
+                controller: &mut controller,
+                port: &mut port,
+                pads: &mut pads,
+            },
+            mmu,
+            caches.sync_engine(),
+            super::PSRAM,
+            super::PSRAM_WAITS,
+            deadline,
+        )
+        .map_err(|not_mapped| super::psram_failure(not_mapped.failure()))
+    }
+}

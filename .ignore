@@ -1,4 +1,4 @@
 # ripgrep, and Claude Code's Grep built on it, skip these generated files in
 # tree-wide searches; a search that names one of them as its path still reads
 # it. Git does not read this file. See CLAUDE.md, "Generated files".
-/chips/*/vendor/facts/**
+/soc/*/*/vendor/facts/**

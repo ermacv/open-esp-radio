@@ -33,12 +33,12 @@ use oer_tools_image_report::panics::COMPILER_RESUMED;
 /// The crate layer a function belongs to.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Layer {
-    /// Generated register access: `chips/**/pac`, `pac-raw`, `*-pac`,
+    /// Generated register access: `soc/**/pac`, `pac-raw`, `*-pac`,
     /// `*-pac-raw`.
     Pac,
-    /// `chips/<chip>/hal`.
+    /// `soc/<vendor>/<soc>/hal`.
     Hal,
-    /// Every other crate below `chips/`: drivers, platform, adapters.
+    /// Every other crate below `soc/`: drivers, platform, adapters.
     Chips,
     Portable,
     Protocols,
@@ -123,7 +123,7 @@ impl std::fmt::Display for Layer {
     }
 }
 
-/// The layer of each workspace crate, by its Rust name (`oer_chips_esp32s31_hal`).
+/// The layer of each workspace crate, by its Rust name (`oer_soc_espressif_esp32s31_hal`).
 #[derive(Clone, Debug, Default)]
 pub struct Layers {
     crates: BTreeMap<String, Layer>,

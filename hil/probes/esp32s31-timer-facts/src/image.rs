@@ -5,21 +5,6 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use oer_chips_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every};
-use oer_chips_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
-use oer_chips_esp32s31_hal::peripherals::system_timer::{
-    SystimerAlarm0, SystimerAlarm1, SystimerAlarm2,
-};
-use oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
-use oer_chips_esp32s31_hal::system::cores::Cores;
-use oer_chips_esp32s31_hal::system::cycles::CycleCounter;
-use oer_chips_esp32s31_hal::system::platform::Port;
-use oer_chips_esp32s31_hal::system::root::Root;
-use oer_chips_esp32s31_platform_board as board;
-use oer_chips_esp32s31_platform_runtime::Esp32s31;
-use oer_chips_family_platform_executor::Executor;
-use oer_chips_family_platform_port::AlarmPart as _;
-use oer_chips_family_platform_runtime::SecondaryHandoff;
 use oer_hil_services_timer_facts::{
     self as service, ACT_AFTER, AFTER_ALARM_AHEAD, APART_AHEAD, APART_LOW, Apart, Attempt,
     Calibrated, Case, Concurrent, EARLIER_BEFORE_STANDING, LATER_PAST_STANDING, LOOP_STEP, Looped,
@@ -32,29 +17,46 @@ use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
 use oer_portable_settle::{SettleCounter as _, SettleLimit};
 use oer_portable_time::Duration;
+use oer_soc_espressif_esp32s31_drivers_watchdog::{
+    ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
+};
+use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
+use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::{
+    SystimerAlarm0, SystimerAlarm1, SystimerAlarm2,
+};
+use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
+use oer_soc_espressif_esp32s31_hal::system::cores::Cores;
+use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_hal::system::platform::Port;
+use oer_soc_espressif_esp32s31_hal::system::root::Root;
+use oer_soc_espressif_esp32s31_platform_board as board;
+use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
+use oer_soc_espressif_family_platform_executor::Executor;
+use oer_soc_espressif_family_platform_port::AlarmPart as _;
+use oer_soc_espressif_family_platform_runtime::SecondaryHandoff;
 
 use crate::comparators::{One, Ticks, Two};
 use crate::trial::{Rate, Seen, before, classify, offset};
 use crate::usb;
 
-oer_chips_family_platform_interrupt_table::interrupt_table! {
-    lines: oer_chips_family_platform_runtime::interrupts::LINES,
+oer_soc_espressif_family_platform_interrupt_table::interrupt_table! {
+    lines: oer_soc_espressif_family_platform_runtime::interrupts::LINES,
     handler_attributes: [];
     contexts { app: 1; }
-    wake: WakeToken = FromCpu0Irq => oer_chips_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
+    wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
-    alarm: AppAlarm = SystimerAlarm0 => oer_chips_family_platform_executor::alarm_interrupt::<AppTasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
+    alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<AppTasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
 }
 
-oer_chips_family_platform_executor::tasks! {
+oer_soc_espressif_family_platform_executor::tasks! {
     AppTasks: Executor<Esp32s31, 0> {
         watchdog(watchdog: ArmedRtcWatchdog) = feed_watchdog;
         host(host: Host) = host_task;
     }
 }
-oer_chips_family_platform_executor::time_driver!(Esp32s31);
-oer_chips_family_platform_runtime::entry!(main, Port);
-oer_chips_family_platform_runtime::secondary_entry!(1, HART1: Port, Hart1Parts => hart1_main);
+oer_soc_espressif_family_platform_executor::time_driver!(Esp32s31);
+oer_soc_espressif_family_platform_runtime::entry!(main, Port);
+oer_soc_espressif_family_platform_runtime::secondary_entry!(1, HART1: Port, Hart1Parts => hart1_main);
 
 /// The bound of one alarm's wait: 1 ms, far above every target's distance.
 const ALARM_BOUND_MICROS: u32 = 1_000;
@@ -63,7 +65,7 @@ const RATE_BOUND_MICROS: u32 = 20_000;
 /// Hart 1's answer to a stop: 20 waits of 1 ms, far above one bounded poll.
 const HART1_ANSWER_WAITS: u32 = 20;
 
-oer_chips_family_platform_runtime::placed_static! {
+oer_soc_espressif_family_platform_runtime::placed_static! {
     /// The boot hart's latest request to hart 1: odd runs its loop, the next
     /// even number stops it. Written by the boot hart.
     static REQUEST: AtomicU32 = AtomicU32::new(0), in critical_data "hart_exchange";
@@ -86,19 +88,20 @@ struct Hart1Parts {
     per_micro: u32,
 }
 
-fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
+fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! {
     let Some(root) = Root::take() else {
         fail(name!("root"; 32));
     };
     let ((timer, software, watchdogs, reset_causes, hart1, cycles, entropy), _psram, mut adopted) =
-        match oer_chips_family_platform_runtime::adoption::run::<Esp32s31, _, _, _>(
+        match oer_soc_espressif_family_platform_runtime::adoption::run::<Esp32s31, _, _, _>(
             handoff,
             root.into_runtime(),
             InterruptTable,
             board::BootstrapPsram,
             |hardware| {
-                let reset_causes =
-                    oer_chips_esp32s31_platform_runtime::reset_causes::read(hardware.reset_cause);
+                let reset_causes = oer_soc_espressif_esp32s31_platform_runtime::reset_causes::read(
+                    hardware.reset_cause,
+                );
                 (
                     hardware.system_timer,
                     hardware.software_interrupts,
@@ -116,8 +119,8 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
     let Some(interrupts) = Interrupts::take() else {
         fail(name!("interrupts"; 32));
     };
-    let timers = oer_chips_family_platform_executor::init::<Esp32s31, 0, _, _, _, _>(
-        oer_chips_family_platform_executor::systimer::SystemTimer {
+    let timers = oer_soc_espressif_family_platform_executor::init::<Esp32s31, 0, _, _, _, _>(
+        oer_soc_espressif_family_platform_executor::systimer::SystemTimer {
             comparators: timer.comparators,
             counter: timer.counter,
         },
@@ -141,20 +144,21 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
         per_micro,
     };
     let rate = bench.calibrate();
-    let mut rng = oer_chips_esp32s31_hal::peripherals::entropy::Entropy::new(entropy, cycles);
+    let mut rng =
+        oer_soc_espressif_esp32s31_hal::peripherals::entropy::Entropy::new(entropy, cycles);
     let boot = match (rng.random(), rng.random()) {
         (Ok(high), Ok(low)) => (u64::from(high) << 32) | u64::from(low),
         _ => fail(name!("entropy"; 32)),
     };
     let records = oer_hil_agent::Records {
-        reset_cause: reset_causes.of(oer_chips_esp32s31_hal::system::platform::BOOT_HART),
+        reset_cause: reset_causes.of(oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART),
         previous_panic: None,
         previous_exception: None,
     };
     let Ok(Some(mut cores)) = Cores::take() else {
         fail(name!("cores"; 32));
     };
-    let _hart1 = oer_chips_esp32s31_platform_runtime::secondary::launch_hart1(
+    let _hart1 = oer_soc_espressif_esp32s31_platform_runtime::secondary::launch_hart1(
         &mut cores,
         hart1,
         reset_causes,
@@ -212,8 +216,8 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
 }
 
 fn fail<const B: usize>(reason: Name<B>) -> ! {
-    oer_chips_family_platform_runtime::fatal::boot_failure::<Port>(reason.as_str(), || {
-        let _note = oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
+    oer_soc_espressif_family_platform_runtime::fatal::boot_failure::<Port>(reason.as_str(), || {
+        let _note = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
             &oer_portable_diagnostics::Note::runtime_fail(reason),
         );
     })

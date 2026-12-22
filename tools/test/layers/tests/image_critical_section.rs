@@ -15,7 +15,7 @@ use std::{
 use oer_tools_os_durable::{FileSystem, Host, Memory};
 
 /// The package whose dependents are runtime images.
-const RUNTIME: &str = "oer-chips-family-platform-runtime";
+const RUNTIME: &str = "oer-soc-espressif-family-platform-runtime";
 
 /// The key an image declares its critical-section hart by.
 const KEY: &str = "critical-section-hart";
@@ -155,9 +155,9 @@ fn discovery_includes_new_target_and_inherited_dependencies_without_metadata() {
     let root = Path::new("/tree");
     let workspace = r#"
 [workspace]
-members = ["examples/new", "hil/probes/new", "tools/host", "chips/adapter"]
+members = ["examples/new", "hil/probes/new", "tools/host", "soc/espressif/adapter"]
 [workspace.dependencies]
-rt = { package = "oer-chips-family-platform-runtime", version = "0.1" }
+rt = { package = "oer-soc-espressif-family-platform-runtime", version = "0.1" }
 "#;
     fs.put(&root.join("Cargo.toml"), workspace.as_bytes())
         .expect("the workspace manifest");
@@ -177,11 +177,11 @@ adapter = "0.1"
 [package]
 name = "new-probe"
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-rt = { package = "oer-chips-family-platform-runtime", version = "0.1" }
+rt = { package = "oer-soc-espressif-family-platform-runtime", version = "0.1" }
 "#,
         ),
         (
-            "chips/adapter",
+            "soc/espressif/adapter",
             r#"
 [package]
 name = "adapter"
@@ -195,7 +195,7 @@ rt.workspace = true
 [package]
 name = "host-tool"
 [dependencies]
-oer-chips-family-platform-runtime = "0.1"
+oer-soc-espressif-family-platform-runtime = "0.1"
 "#,
         ),
     ] {

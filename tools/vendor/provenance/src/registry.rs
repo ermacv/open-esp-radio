@@ -41,7 +41,7 @@ fn registry_path(root: &Path, chip: &str) -> Result<String> {
 const PRODUCTION: [&str; 4] = ["protocols", "portable", "chips", "firmware"];
 
 /// Whether `file` is generated data, which holds no recovered fact of its
-/// own: the fact files below `chips/<chip>/vendor/facts/`.
+/// own: the fact files below `soc/<vendor>/<soc>/vendor/facts/`.
 fn generated(file: &str) -> bool {
     let mut parts = file.split('/');
     parts.next() == Some("chips")

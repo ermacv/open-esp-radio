@@ -1,6 +1,6 @@
 use super::*;
-use oer_chips_esp32s31_hal::radio::phy::i2c::Host;
-use oer_chips_esp32s31_testing_models::regions;
+use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Host;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_tools_test_journal::{Access, Direction, Width};
 
 fn command(direction: ReadWrite, dac: u8) -> Step {

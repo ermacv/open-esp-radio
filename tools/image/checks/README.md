@@ -129,7 +129,7 @@ under every policy, by function, site and address
 moves what it reaches into SRAM (below), so a reference left is one no input
 section holds.
 
-Each interrupt table entry declares its class (`oer_chips_family_platform_interrupt_table::Class`,
+Each interrupt table entry declares its class (`oer_soc_espressif_family_platform_interrupt_table::Class`,
 the byte at `table-class`); the level of a hart's `Executor` entry is the
 executor's level, every other level is a hardware level. The class, never a
 level number or a handler's name, decides the rules:
@@ -187,9 +187,9 @@ hart's exception), each used hart's task entry and each task root in the
 runtime, and the bootstrap root; it runs with the stack and interrupts
 checks, over their bounds' `reached` inventories. A site belongs to the
 layer of the crate its function's demangled name starts with (the self type
-of `<T as Trait>`): workspace crates by directory (`chips/*/pac` is `pac`;
-`chips/*/hal` is `hal`; the rest
-of `chips/` is `chips`; `portable`, `protocols`, `firmware`), then `core`
+of `<T as Trait>`): workspace crates by directory (`soc/*/*/pac` is `pac`;
+`soc/*/*/hal` is `hal`; the rest
+of `soc/` is `chips`; `portable`, `protocols`, `firmware`), then `core`
 (core, alloc, compiler_builtins), `embassy` (`embassy_*`), `third-party` (every other crate) and `unnamed` (names
 without a crate: `#[no_mangle]` and assembly symbols). An inlined call counts in the function it is inlined into.
 
@@ -452,7 +452,7 @@ a `stop` requires a question to the owner. The build README gives a boot-smoke e
 ## Reachability reports
 
 The family's `observed-functions`
-([`family.toml`](../../../chips/family/facts/layers/family.toml)) and an
+([`family.toml`](../../../soc/espressif/family/facts/layers/family.toml)) and an
 image stack policy's `observed_functions` select demangled linked function
 names, examining every alias and the analysed ROM companions. `*` matches
 any substring; every other character is literal. An extending image policy

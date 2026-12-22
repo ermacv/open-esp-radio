@@ -15,12 +15,14 @@ use crate::{Result, Source, second_stage::SecondStage};
 /// to the root and its text.
 pub const FILES: &[(&str, &str)] = &[
     (
-        "chips/esp32s31/vendor/esp-idf/second-stage.toml",
-        include_str!("../../../../chips/esp32s31/vendor/esp-idf/second-stage.toml"),
+        "soc/espressif/esp32s31/vendor/esp-idf/second-stage.toml",
+        include_str!("../../../../soc/espressif/esp32s31/vendor/esp-idf/second-stage.toml"),
     ),
     (
-        "chips/esp32s31/vendor/esp-idf/partitions/applications.csv",
-        include_str!("../../../../chips/esp32s31/vendor/esp-idf/partitions/applications.csv"),
+        "soc/espressif/esp32s31/vendor/esp-idf/partitions/applications.csv",
+        include_str!(
+            "../../../../soc/espressif/esp32s31/vendor/esp-idf/partitions/applications.csv"
+        ),
     ),
 ];
 
@@ -92,7 +94,10 @@ mod tests {
     #[test]
     fn the_tracked_second_stage_names_its_file() {
         let (stage, file) = second_stage("esp32s31").unwrap();
-        assert_eq!(file, "chips/esp32s31/vendor/esp-idf/second-stage.toml");
+        assert_eq!(
+            file,
+            "soc/espressif/esp32s31/vendor/esp-idf/second-stage.toml"
+        );
         assert_eq!(stage.file, file);
         assert!(second_stage("chip-x").is_err());
     }

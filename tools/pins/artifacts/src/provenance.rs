@@ -1,5 +1,5 @@
 //! The registry of reviewed vendor-function fingerprints,
-//! `chips/<chip>/vendor/facts/provenance.toml`: its format and its
+//! `soc/<vendor>/<soc>/vendor/facts/provenance.toml`: its format and its
 //! reader. `oer-tools-vendor-provenance` maintains and checks it; the register
 //! inventory reads which functions it registers.
 use crate::Result;
@@ -94,7 +94,8 @@ mod tests {
 
     #[test]
     fn this_checkout_registers_functions() {
-        let registry = include_str!("../../../../chips/esp32s31/vendor/facts/provenance.toml");
+        let registry =
+            include_str!("../../../../soc/espressif/esp32s31/vendor/facts/provenance.toml");
         assert!(!parse(registry).unwrap().is_empty());
     }
 }

@@ -19,7 +19,7 @@ import sys
 
 GENERATED = re.compile(
     r"(?:^|/)(?:"
-    r"chips/[^/]+/vendor/facts/(?:[^/]+/)*[^/]+\.toml"
+    r"soc/[^/]+/[^/]+/vendor/facts/(?:[^/]+/)*[^/]+\.toml"
     r")$"
 )
 GENERATED_HINT = (
@@ -29,7 +29,7 @@ GENERATED_HINT = (
 
 # Generated files and the command that writes each; never edited by hand.
 REGENERATED = [
-    (re.compile(r"(?:^|/)chips/[^/]+/vendor/facts/(?:[^/]+/)*[^/]+\.toml$"),
+    (re.compile(r"(?:^|/)soc/[^/]+/[^/]+/vendor/facts/(?:[^/]+/)*[^/]+\.toml$"),
      "no tool in this repository writes it: a machine-written vendor fact registry "
      "changes only by re-deriving it, which the owner decides"),
 ]

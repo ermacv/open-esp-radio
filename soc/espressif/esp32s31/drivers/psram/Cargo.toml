@@ -1,0 +1,41 @@
+[package]
+name = "oer-soc-espressif-esp32s31-drivers-psram"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+description = "ESP32-S31 octal PSRAM: its cold bring-up over its IP blocks, its mapping and the one loan of its bytes"
+
+[dependencies]
+oer-soc-espressif-esp32s31-knowledge = { path = "../../knowledge" }
+oer-soc-espressif-esp32s31-ip-cache-block = { path = "../../ip/cache/block" }
+oer-soc-espressif-esp32s31-ip-hp-alive-sys-block = { path = "../../ip/hp-alive-sys/block" }
+oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
+oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../ip/i2c-ana-mst/block" }
+oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block = { path = "../../ip/iomux-mspi-pin/block" }
+oer-soc-espressif-esp32s31-ip-memspi2-block = { path = "../../ip/memspi2/block" }
+oer-soc-espressif-esp32s31-ip-memspi3-block = { path = "../../ip/memspi3/block" }
+oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../../ip/pmu/block" }
+oer-soc-espressif-family-boot = { path = "../../../family/boot" }
+oer-devices-ap-octal-psram-device = { path = "../../../../../devices/ap-octal-psram/device" }
+oer-portable-bounded = { path = "../../../../../portable/bounded" }
+oer-portable-clock = { path = "../../../../../portable/clock" }
+oer-portable-command-port = { path = "../../../../../portable/command-port" }
+oer-portable-mmio = { path = "../../../../../portable/mmio" }
+oer-portable-time = { path = "../../../../../portable/time" }
+
+[dev-dependencies]
+oer-soc-espressif-esp32s31-ip-cache-model = { path = "../../ip/cache/model" }
+oer-soc-espressif-esp32s31-ip-memspi3-model = { path = "../../ip/memspi3/model" }
+oer-devices-ap-octal-psram-model = { path = "../../../../../devices/ap-octal-psram/model" }
+oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
+oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
+oer-portable-address-space = { path = "../../../../../portable/address-space" }
+oer-portable-time-virtual = { path = "../../../../../portable/time-virtual" }
+oer-tools-test-journal = { path = "../../../../../tools/test/journal" }
+oer-tools-test-ui-cases = { path = "../../../../../tools/test/ui-cases" }
+tempfile = "=3.27.0"
+
+[lints]
+workspace = true

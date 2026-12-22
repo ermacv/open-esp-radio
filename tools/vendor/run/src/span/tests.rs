@@ -62,7 +62,7 @@ fn spans_with(
 
 /// Two analog registers.
 fn registers() -> (Address, Address) {
-    use oer_chips_esp32s31_hal::radio::phy::i2c::analog_i2c::rfpll;
+    use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c::rfpll;
     (
         rfpll::charge_pump_calibration_enable::ADDRESS,
         rfpll::charge_pump_lock_status::ADDRESS,

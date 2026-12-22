@@ -55,7 +55,8 @@ fn held(name: &str, bytes: &[u8]) -> (std::fs::File, String) {
 }
 
 /// The runtime's hand-written trap assembly: the common entry and exit.
-const VECTORS: &str = include_str!("../../../../chips/family/platform/runtime/src/vectors.s");
+const VECTORS: &str =
+    include_str!("../../../../soc/espressif/family/platform/runtime/src/vectors.s");
 
 /// The vectors the runtime's build generates for chip `id`.
 fn chip(id: &str) -> Vectors {
@@ -118,17 +119,19 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
     );
     let tcontrol = held(
         "tcontrol.rs",
-        include_str!("../../../../chips/family/platform/runtime/src/stacks/tcontrol.rs").as_bytes(),
+        include_str!("../../../../soc/espressif/family/platform/runtime/src/stacks/tcontrol.rs")
+            .as_bytes(),
     );
     let (riscv, volatile, tcontrol) = (&riscv.1, &volatile.1, &tcontrol.1);
     // Compile the runtime's frame declaration and assembly invocation verbatim:
     // adding or changing an operand must affect this fixture as well. Only the
     // includes change, to this test's generated files and mutations.
-    let trap = include_str!("../../../../chips/family/platform/runtime/src/trap.rs")
+    let trap = include_str!("../../../../soc/espressif/family/platform/runtime/src/trap.rs")
         .split_once("\n/// Vectors of a hart's CLIC")
         .unwrap()
         .0;
-    let layout_source = include_str!("../../../../chips/family/platform/runtime/src/layout.rs");
+    let layout_source =
+        include_str!("../../../../soc/espressif/family/platform/runtime/src/layout.rs");
     let layout = layout_source
         .split_once("\n/// The linked image's sections and stacks")
         .unwrap()
@@ -140,9 +143,10 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
         .unwrap()
         .0;
     let layout = format!("{layout}\nfn range({range}\n}}\n");
-    let (_, assembly) = include_str!("../../../../chips/family/platform/runtime/src/stacks.rs")
-        .split_once("core::arch::global_asm!(")
-        .unwrap();
+    let (_, assembly) =
+        include_str!("../../../../soc/espressif/family/platform/runtime/src/stacks.rs")
+            .split_once("core::arch::global_asm!(")
+            .unwrap();
     let assembly = format!("core::arch::global_asm!({assembly}")
         .replace(
             "include_str!(concat!(env!(\"OUT_DIR\"), \"/vectors.s\"))",

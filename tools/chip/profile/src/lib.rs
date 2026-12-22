@@ -2,12 +2,12 @@
 //! (`oer-tools-chip-facts`), and the stack policy of their image families
 //! ([`policy`]).
 //!
-//! Every supported chip has `chips/<id>/facts/chip.toml`, its chip layer:
+//! Every supported chip has `soc/<vendor>/<id>/facts/chip.toml`, its chip layer:
 //! it extends the ISA of its harts and its family, and its module and board
 //! extend it. A [`Profile`] is the resolved facts of the chip's board and the
 //! image registry its chip layer holds (`[packages]`).
 //! Everything else follows the id by convention
-//! (`hil/probes/<id>-<name>`, `chips/<id>/registers`), and a capability exists
+//! (`hil/probes/<id>-<name>`, `soc/<vendor>/<id>/registers`), and a capability exists
 //! where its directory does.
 //! Host tools resolve a chip through [`Profile::load`] instead of matching
 //! chip names, so an unknown chip is refused with the supported ones.
@@ -52,7 +52,7 @@ use serde::{Deserialize, Serialize};
 /// each chip's platform data.
 const CHIPS: &str = "chips";
 
-/// The platform data directory of chip `id` (`chips/<id>/facts`),
+/// The platform data directory of chip `id` (`soc/<vendor>/<id>/facts`),
 /// relative to the root: its layers and stack policy.
 pub fn platform_dir(id: &str) -> PathBuf {
     PathBuf::from(oer_tools_chip_facts::platform_dir(id))
@@ -213,7 +213,7 @@ impl Profile {
             .collect()
     }
 
-    /// `<root>/chips/<id>/<directory>`, such as `chips/<id>/vendor`.
+    /// `<root>/soc/<vendor>/<id>/<directory>`, such as `soc/<vendor>/<id>/vendor`.
     pub fn directory(&self, root: &Path, directory: &str) -> PathBuf {
         root.join(CHIPS).join(&self.facts.id).join(directory)
     }
@@ -221,10 +221,10 @@ impl Profile {
     /// The bootstrap package the staged boot builds into every image beside
     /// its runtime.
     pub fn bootstrap_package(&self) -> String {
-        format!("oer-chips-{}-platform-bootstrap", self.facts.id)
+        format!("oer-soc-espressif-{}-platform-bootstrap", self.facts.id)
     }
 
-    /// The chip's own stack policy (`chips/<id>/facts/stack.toml`), relative
+    /// The chip's own stack policy (`soc/<vendor>/<id>/facts/stack.toml`), relative
     /// to the root: the move limit and reserves of every image of the chip.
     pub fn stack_policy(&self) -> PathBuf {
         platform_dir(&self.facts.id).join("stack.toml")
@@ -277,8 +277,8 @@ const SERVICE_PARTS: [&str; 3] = ["facts", "registers", "vendor/esp-idf"];
 const UNITS: &str = "ip";
 
 /// The files below `root` the LAB service reads, relative to `root` and
-/// sorted: every file of each `chips/<dir>/facts`, `chips/<dir>/registers`
-/// and `chips/<dir>/vendor/esp-idf`, and of the `facts/` of each device a
+/// sorted: every file of each `soc/<vendor>/<dir>/facts`, `soc/<vendor>/<dir>/registers`
+/// and `soc/<vendor>/<dir>/vendor/esp-idf`, and of the `facts/` of each device a
 /// chip's layers name ([`Facts::devices`]: `devices/<device>/facts`) and of
 /// each unit (`ip/<vendor>/<unit>/facts`), whose types the register model
 /// reads.
@@ -374,9 +374,12 @@ mod tests {
     fn the_service_s_inputs_hold_every_file_a_profile_reads() {
         let fs = repository();
         let root = Path::new(ROOT);
-        fs.put(&root.join("chips/esp32s31/registers/chip.toml"), b"")
-            .unwrap();
-        fs.put(&root.join("chips/esp32s31/pac/src/lib.rs"), b"")
+        fs.put(
+            &root.join("soc/espressif/esp32s31/registers/chip.toml"),
+            b"",
+        )
+        .unwrap();
+        fs.put(&root.join("soc/espressif/esp32s31/pac/src/lib.rs"), b"")
             .unwrap();
         // The device the part names: its type, not its code.
         for file in ["facts/type.toml", "facts/sources.toml", "device/src/lib.rs"] {
@@ -392,14 +395,14 @@ mod tests {
         assert!(inputs.contains(&PathBuf::from("ip/espressif/timg/facts/type.toml")));
         assert!(inputs.contains(&PathBuf::from("ip/espressif/timg/facts/unit.toml")));
         assert!(!inputs.contains(&PathBuf::from("ip/espressif/timg/block/src/lib.rs")));
-        assert!(inputs.contains(&PathBuf::from("chips/esp32s31/registers/chip.toml")));
+        assert!(inputs.contains(&PathBuf::from("soc/espressif/esp32s31/registers/chip.toml")));
         assert!(inputs.contains(&PathBuf::from("devices/ap-octal-psram/facts/type.toml")));
         assert!(inputs.contains(&PathBuf::from("devices/ap-octal-psram/facts/sources.toml")));
         assert!(!inputs.contains(&PathBuf::from("devices/ap-octal-psram/device/src/lib.rs")));
         assert!(
             !inputs
                 .iter()
-                .any(|path| path.starts_with("chips/esp32s31/pac"))
+                .any(|path| path.starts_with("soc/espressif/esp32s31/pac"))
         );
         let mut sorted = inputs.clone();
         sorted.sort();
@@ -471,12 +474,12 @@ mod tests {
         Profile::load_with_inputs(&fs, root, "esp32s31", &mut inputs).unwrap();
         let read: Vec<PathBuf> = inputs.into_digests().into_keys().collect();
         let mut expected: Vec<PathBuf> = [
-            "chips/family/facts/layers/family.toml",
-            "chips/esp32s31/facts/chip.toml",
-            "chips/esp32s31/facts/rom-rev0.toml",
-            "chips/esp32s31/facts/parts/esp32-s31nrv16.toml",
-            "chips/esp32s31/facts/modules/esp32-s31-wroom.toml",
-            "chips/esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml",
+            "soc/espressif/family/facts/layers/family.toml",
+            "soc/espressif/esp32s31/facts/chip.toml",
+            "soc/espressif/esp32s31/facts/rom-rev0.toml",
+            "soc/espressif/esp32s31/facts/parts/esp32-s31nrv16.toml",
+            "soc/espressif/esp32s31/facts/modules/esp32-s31-wroom.toml",
+            "soc/espressif/esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml",
         ]
         .iter()
         .map(|path| root.join(path))
@@ -493,8 +496,10 @@ mod tests {
             .interrupts
             .unwrap();
         assert!(contract.isr_stack_guard_bytes.is_empty());
-        let policy: crate::policy::StackPolicy =
-            toml::from_str(include_str!("../../../../chips/esp32s31/facts/stack.toml")).unwrap();
+        let policy: crate::policy::StackPolicy = toml::from_str(include_str!(
+            "../../../../soc/espressif/esp32s31/facts/stack.toml"
+        ))
+        .unwrap();
         policy.validate().unwrap();
         assert_eq!(
             policy.isr_stack_guard_bytes,
@@ -506,7 +511,7 @@ mod tests {
     fn a_chip_with_duplicate_harts_is_refused() {
         let fs = repository();
         let root = Path::new(ROOT);
-        let path = root.join("chips/esp32s31/facts/chip.toml");
+        let path = root.join("soc/espressif/esp32s31/facts/chip.toml");
         let source = text(&fs, &path);
         assert!(source.contains("harts = [0, 1]"));
         fs.put(
@@ -523,7 +528,7 @@ mod tests {
     fn a_registry_key_outside_the_registry_is_refused() {
         let fs = repository();
         let root = Path::new(ROOT);
-        let path = root.join("chips/esp32s31/facts/chip.toml");
+        let path = root.join("soc/espressif/esp32s31/facts/chip.toml");
         let source = text(&fs, &path);
         fs.put(
             &path,

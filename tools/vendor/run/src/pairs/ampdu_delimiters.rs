@@ -11,25 +11,6 @@
 
 use core::mem::MaybeUninit;
 
-use oer_chips_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
-use oer_chips_esp32s31_hal::radio::ieee80211::dma::space::HostDma;
-use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::{
-    TX_ENTRY_BYTES, TxInstallation, TxPlace,
-};
-use oer_chips_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
-use oer_chips_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
-use oer_chips_esp32s31_hal::radio::ieee80211::registers::{
-    MAC_TX_POWER_ENTRY_COUNT, MacTxPowerPair, MacTxPowerTable,
-};
-use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::TxQueues;
-use oer_chips_esp32s31_hal::system::memory::dma_static::Placed;
-use oer_chips_esp32s31_radio_ieee80211_port::transmit::{
-    TX_QUEUES, TxAir, TxDevice, TxIndication, TxLink,
-};
-use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
-use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_chips_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
-use oer_chips_family_radio_ieee80211_transmit_book::{Device as _, Free as _};
 use oer_portable_address_space::{Address, Image as Space, Offset};
 use oer_portable_bounded::{Index, Length};
 use oer_portable_memory::zeroed::ZeroedStatic;
@@ -38,6 +19,25 @@ use oer_protocols_ieee80211_contracts_port::{AggregatePpdu, PhyRate, Protection,
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtMcs, HtRate, PpduBandwidth};
+use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::space::HostDma;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
+    TX_ENTRY_BYTES, TxInstallation, TxPlace,
+};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
+    MAC_TX_POWER_ENTRY_COUNT, MacTxPowerPair, MacTxPowerTable,
+};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::TxQueues;
+use oer_soc_espressif_esp32s31_hal::system::memory::dma_static::Placed;
+use oer_soc_espressif_esp32s31_radio_ieee80211_port::transmit::{
+    TX_QUEUES, TxAir, TxDevice, TxIndication, TxLink,
+};
+use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
+use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
+use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Device as _, Free as _};
 use oer_tools_analysis_journal_run::planes::Mark;
 use oer_tools_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_tools_test_journal::{AsWritten, JournalLog};
@@ -170,7 +170,7 @@ const fn case(at: usize) -> Case {
 pub const PAIR: Pair<Case> = Pair {
     name: "ampdu-delimiters",
     vendor: "ppProcTxSecFrame",
-    ours: "oer_chips_esp32s31_radio_ieee80211_port::transmit::TxFree::link_aggregate",
+    ours: "oer_soc_espressif_esp32s31_radio_ieee80211_port::transmit::TxFree::link_aggregate",
     start: Start::RomInLibrary,
     arguments: |_| vec![(Reg::A0, FRAME.get())],
     structures: Some(Structures { given, left }),
@@ -289,7 +289,7 @@ fn run_ours<'c>(
     case: Case,
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
+    memories: oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
 ) -> Result<Made, String> {
     let linked = with_port(|port| {
         let rate = case.rate.wire().ok_or("no such rate")?;
@@ -326,7 +326,7 @@ fn link<'c, 'id>(
     ppdu: &AggregatePpdu<'id, Minted>,
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
-    memories: oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
+    memories: oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
 ) -> Result<[u8; TX_ENTRY_BYTES], String> {
     let place: &'static ZeroedStatic<TxPlace<FRAMES, ROOM>> =
         Box::leak(Box::new(ZeroedStatic::new()));

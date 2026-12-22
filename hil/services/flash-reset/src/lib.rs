@@ -98,7 +98,7 @@ pub enum Controller {
 pub struct Pulse;
 
 /// Run the flash driver's take, the one the bootstrap runs before the
-/// tuning (`Flash::take` of `oer-chips-esp32s31-drivers-flash`), and then
+/// tuning (`Flash::take` of `oer-soc-espressif-esp32s31-drivers-flash`), and then
 /// once more, with the hart's interrupts masked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Take;
