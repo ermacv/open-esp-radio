@@ -1,0 +1,46 @@
+# oer-soc-espressif-esp32s31-drivers-radio-session
+
+The ESP32-S31 radio's session: one task of the application's level that owns the
+radio's domain, the PHY, the sensor's use and Wi-Fi's power and clocks, and
+answers the port, which runs the MAC on the radio's level.
+
+It is a crate of its own because it joins the PHY and the port, and neither
+depends on the other.
+
+- **Its life** (`session`) never ends. The PHY is registered when the port asks
+  for its MAC. Between two runs RF closes after the policy's idle time, the
+  registration stays, and the sensor is off while RF is closed. The PHY goes down
+  when an operation of it failed, after the MAC is home, or when the application
+  asks the radio back (`Release`), which is looked at between runs.
+- **One run** (`Run`, whole in `serve`) is the body of Wi-Fi's level (`WifiOff::on`): RF woken
+  when it was closed, a due tracking pass, the MAC's block reset and the MAC lent;
+  then the port's channels, the policy's passes and the halted MAC's reset, until
+  the MAC is home.
+- **The link** is the port's (`link` of
+  `oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port`): the port asks four
+  questions, each in a place of its own, and the session tells it one thing
+  unasked, that a stop is needed.
+- **A failure is named** (`NoRadio`, `TuneFailed`) and not tried again: whoever
+  asked decides on the next. What was observed is in the PHY's record. After a
+  failure nothing more is asked of the PHY.
+- **Its numbers are the application's** (`Policy`): the tracking's period, the
+  shifts of the temperature at which a pass's branches run, and how long RF stays
+  open with nobody needing it. `Policy::vendor` has the vendor's.
+
+An image that reads the hardware between the scopes, or between a run's turns,
+composes them itself, of `Run` and the PHY's own registration, in `session`'s
+order. A turn waits for nothing but what comes next, so the image may wait for
+something of its own beside it.
+
+A future of the session let go in the middle of a run takes the levels down and
+loses the port's MAC; its task's output is `Infallible`, and nothing races it.
+
+## Tests
+
+They run the session over the real PHY, Wi-Fi's level and the devices' models on
+a journal of register accesses, and compare the journal with the same operations
+written out in their order:
+
+```console
+cargo test -p oer-soc-espressif-esp32s31-drivers-radio-session
+```

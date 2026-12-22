@@ -47,7 +47,7 @@ tools/regulatory/generate/
 tools/test/{journal, layers, ui-cases}/
 tools/vendor/{blobray, cli, journal-run, lineage, provenance, run}/
 portable/{address-space, aes-software, bounded, byte-registers, clock,
-    command-port, cooperate, crypto, curve-software, diagnostics, events, hand-over, hot, memory,
+    command-port, crypto, curve-software, diagnostics, events, hand-over, hot, memory,
     mmio, receive-keeper, riscv, riscv-isa, settle, sync, time, time-virtual, trace,
     waker, wire}/
 portable/embassy/time/
@@ -76,6 +76,7 @@ soc/espressif/esp32s31/ip/{cache, memspi3, spi1-mem-c}/model/
 soc/espressif/esp32s31/platform/{board, bootstrap, layout, runtime}/
 soc/espressif/esp32s31/drivers/radio/phy/
 soc/espressif/esp32s31/drivers/radio/ieee80211/port/
+soc/espressif/esp32s31/drivers/radio/session/
 soc/espressif/esp32s31/testing/models/
 soc/espressif/family/{boot, entry}/
 soc/espressif/family/drivers/{efuse, pmu, receive-list, regi2c, system-timer,

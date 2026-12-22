@@ -1,0 +1,28 @@
+[package]
+name = "oer-soc-espressif-esp32s31-drivers-radio-session"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish.workspace = true
+description = "The ESP32-S31 radio's session: the PHY's registration, Wi-Fi's level and the port's questions as one task's life"
+readme = "README.md"
+
+[dependencies]
+oer-portable-clock = { path = "../../../../../../portable/clock" }
+oer-portable-memory = { path = "../../../../../../portable/memory" }
+oer-portable-settle = { path = "../../../../../../portable/settle" }
+oer-portable-time = { path = "../../../../../../portable/time" }
+oer-protocols-ieee80211-wire = { path = "../../../../../../protocols/ieee80211/wire" }
+oer-soc-espressif-esp32s31-hal = { path = "../../../hal" }
+oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port = { path = "../ieee80211/port" }
+oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../phy" }
+
+[dev-dependencies]
+oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-support"] }
+oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
+oer-tools-test-journal = { path = "../../../../../../tools/test/journal" }
+
+[lints]
+workspace = true

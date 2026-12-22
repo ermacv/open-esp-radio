@@ -66,7 +66,7 @@ pub use claim_cell::{Claim, ClaimCell, Held, HoldKey, KEYS, KeyOutOfRange};
 pub use context_cell::{ContextCell, ContextProof};
 pub use dma_address::{DmaLayout, DmaRef, DmaWindow, DmaWindowAddress};
 pub use dma_bytes::DmaBytes;
-pub use exchange::{Answered, Answering, Asking, Exchange, Reply};
+pub use exchange::{Answering, Asked, Asking, Exchange, Given, Reply};
 #[cfg(any(test, feature = "test-support"))]
 pub use execution_context::HostContext;
 pub use execution_context::{Entered, ExecutionContext, Never};

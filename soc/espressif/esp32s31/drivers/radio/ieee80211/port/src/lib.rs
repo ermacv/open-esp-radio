@@ -56,6 +56,7 @@ use oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEnable;
 use oer_soc_espressif_family_drivers_receive_list::{Anomaly, RebindBlocked};
 use oer_soc_espressif_family_platform_port::LevelRun;
 
+pub mod link;
 mod mac;
 mod port;
 mod ring;

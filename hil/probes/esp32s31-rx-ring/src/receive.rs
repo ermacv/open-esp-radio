@@ -74,6 +74,19 @@ fn keeper_future(start: KeeperStart, own: OwnLevel) -> KeeperRun {
     }
 }
 
+/// The most units one service took since the last window began: what the ring
+/// held completed at its start. A chain counts as one, though it holds more
+/// places. Written by the keeper, taken by the radio task's window, on hart 0.
+static MOST_TAKEN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// The fewest places of the ring that held no completed unit at a service's
+/// start since the last call, and the count begun anew.
+pub(crate) fn least_free() -> u8 {
+    let most = MOST_TAKEN.swap(0, core::sync::atomic::Ordering::Relaxed);
+    let ring = u32::try_from(RING).unwrap_or(u32::MAX);
+    u8::try_from(ring.saturating_sub(most)).unwrap_or(u8::MAX)
+}
+
 /// The port's ring, each of its services stamped for the probe's record.
 pub(crate) struct Stamped(PortRing);
 
@@ -136,6 +149,10 @@ impl port::KeeperRing<REPORT> for Stamped {
         let began = oer_portable_riscv::cycle32();
         let spares = ends.spares.len();
         let service = self.0.serve(ends);
+        MOST_TAKEN.fetch_max(
+            service.served.rebound.saturating_add(service.served.joined),
+            core::sync::atomic::Ordering::Relaxed,
+        );
         stamps::served(
             cause,
             began,

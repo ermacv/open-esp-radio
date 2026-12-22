@@ -37,6 +37,7 @@
 //! registers apart from what the exception hook read after the stop.
 
 pub use oer_protocols_hil_agent::console::Writer;
+pub use oer_protocols_hil_agent::line;
 pub use oer_protocols_hil_agent::serve::{self, After, Trap};
 
 #[cfg(target_arch = "riscv32")]

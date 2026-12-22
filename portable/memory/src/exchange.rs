@@ -1,58 +1,48 @@
-//! One request in work at a time between an asking task and an answering
+//! One question in work at a time between an asking task and an answering
 //! task, and its one answer back.
 //!
-//! An [`Exchange`] is two places of depth one, built of [`WakingSpscQueue`]
-//! alone: requests one way, answers the other. It splits once into the
-//! asking end ([`Asking`]) and the answering end ([`Answering`]), each held
-//! by its one task. The answering end gives each request with its
-//! [`Reply`], which is that end while it owes the answer: answering consumes
-//! it and gives the end back, so no next request is taken before it is
-//! answered or dropped. One value crosses into whatever answers later, and
-//! the next request is asked of what the answer gave back. The asker hands a request while none is in work
-//! and takes its answer before it hands the next, so the answer's place is
-//! free whenever a reply exists: answering neither waits nor fails.
+//! An [`Exchange`] is two places of depth one: questions one way, answers the
+//! other. It splits into the asking end ([`Asking`]) and the answering end
+//! ([`Answering`]), each held by its one task.
 //!
-//! A [`Reply`] has no `Drop` and holds no slot. The answering end records
-//! what it owes from the moment it takes a request; a reply dropped without
-//! an answer (by its task, or in a future cancelled at an await) leaves the
-//! request owed, and the next [`Answering::next`] pays it first as
-//! [`Answered::Unanswered`]. The asker knows which request it asked: the
-//! exchange carries no identity.
+//! **Each end is spent while a question is in work.** Asking takes the asking
+//! end and gives [`Asked`], which offers nothing but the answer, and the answer
+//! comes with the end. The answering end gives each question with its
+//! [`Reply`], which is that end while it owes the answer: answering consumes it
+//! and gives the end back. So a second question before the answer, a second
+//! question taken before the first is answered, and an answer without a question
+//! do not compile, and both places are free whenever they are written: nothing
+//! waits for room, and nothing is refused.
 //!
-//! The ends wake through their notifies: `N` the answering end's (a request
-//! arrived, the answer's place was freed), `M` the asking end's (an answer
-//! arrived, the request's place was freed). [`AtomicWaker`] is the default;
-//! an end woken from a level below its own names a
+//! The question of a [`Reply`] that is dropped is never answered, and its asker
+//! waits: whoever takes a question answers it.
+//!
+//! The ends wake through their notifies: `N` the answering end's (a question
+//! arrived), `M` the asking end's (its answer arrived). [`AtomicWaker`] is the
+//! default; an end woken from a level below its own names a
 //! [`PriorityWaker`](oer_portable_sync::PriorityWaker) instead.
 
+use core::future::poll_fn;
+use core::task::{Context, Poll};
+
+use oer_portable_hand_over::{AffineSpscQueue, AffineSpscReceiver, AffineSpscSender};
 use oer_portable_waker::AtomicWaker;
 
-use crate::{QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
+use crate::QueueNotify;
 
-/// What came back for a request.
-#[derive(Debug, Eq, PartialEq)]
-pub enum Answered<A> {
-    Given(A),
-    /// Its reply was dropped without an answer.
-    Unanswered,
-}
-
-/// The two places, for requests `Q` and answers `A`. The composition places
+/// The two places, for questions `Q` and answers `A`. The composition places
 /// it once and splits it once.
 pub struct Exchange<Q, A, N = AtomicWaker, M = AtomicWaker> {
-    requests: WakingSpscQueue<Q, 1, N, M>,
-    answers: WakingSpscQueue<Answered<A>, 1, M, N>,
+    questions: AffineSpscQueue<Q, 1>,
+    answers: AffineSpscQueue<A, 1>,
+    asked: N,
+    answered: M,
 }
 
 impl<Q, A> Exchange<Q, A> {
     /// An exchange whose two ends wake through ordinary wakers.
     pub const fn new() -> Self {
-        Self::with_notifies(
-            AtomicWaker::new(),
-            AtomicWaker::new(),
-            AtomicWaker::new(),
-            AtomicWaker::new(),
-        )
+        Self::with_notifies(AtomicWaker::new(), AtomicWaker::new())
     }
 }
 
@@ -62,105 +52,162 @@ impl<Q, A> Default for Exchange<Q, A> {
     }
 }
 
+/// The two ends of one exchange, as [`Exchange::split`] gives them.
+pub type Ends<'a, Q, A, N, M> = (Asking<'a, Q, A, N, M>, Answering<'a, Q, A, N, M>);
+
 impl<Q, A, N: QueueNotify, M: QueueNotify> Exchange<Q, A, N, M> {
-    /// An exchange whose answering end wakes through `requests_arrive` and
-    /// `answer_room`, and whose asking end through `answers_arrive` and
-    /// `request_room`.
-    pub const fn with_notifies(
-        requests_arrive: N,
-        answer_room: N,
-        answers_arrive: M,
-        request_room: M,
-    ) -> Self {
+    /// An exchange whose answering end wakes through `asked`, and whose
+    /// asking end through `answered`.
+    pub const fn with_notifies(asked: N, answered: M) -> Self {
         Self {
-            requests: WakingSpscQueue::across_harts(requests_arrive, request_room),
-            answers: WakingSpscQueue::across_harts(answers_arrive, answer_room),
+            questions: AffineSpscQueue::new(),
+            answers: AffineSpscQueue::new(),
+            asked,
+            answered,
         }
     }
 
-    /// The asking end and the answering end.
+    /// The asking end and the answering end, nothing in work: what an earlier
+    /// pair of ends left in the places is dropped here.
     pub fn split(&mut self) -> Ends<'_, Q, A, N, M> {
-        let (requests, taken) = self.requests.split();
-        let (answers, back) = self.answers.split();
+        let (question, asked) = self.questions.split();
+        let (answer, answered) = self.answers.split();
+        drop((asked.try_receive(), answered.try_receive()));
         (
             Asking {
-                requests,
-                answers: back,
+                questions: question,
+                answers: answered,
+                asked: &self.asked,
+                answered: &self.answered,
             },
             Answering {
-                requests: taken,
-                answers,
-                debt: Debt::Paid,
+                questions: asked,
+                answers: answer,
+                asked: &self.asked,
+                answered: &self.answered,
             },
         )
     }
 }
 
-/// The two ends of one exchange, as [`Exchange::split`] gives them.
-pub type Ends<'a, Q, A, N, M> = (Asking<'a, Q, A, N, M>, Answering<'a, Q, A, N, M>);
-
-/// The asking end: it hands requests and takes their answers.
-pub struct Asking<'a, Q, A, N = AtomicWaker, M = AtomicWaker> {
-    requests: WakingSpscSender<'a, Q, 1, N, M>,
-    answers: WakingSpscReceiver<'a, Answered<A>, 1, M, N>,
+/// Puts `value` into a place its writer knows to be free.
+fn put<T>(place: &AffineSpscSender<'_, T, 1>, value: T) {
+    match place.try_send(value) {
+        // The place is free by the ends' types: a question is put only with
+        // the end its last answer came back with, an answer only for a
+        // question whose asker took the one before. There is no refusal.
+        Ok(()) | Err(_) => {}
+    }
 }
 
-impl<Q, A, N: QueueNotify, M: QueueNotify> Asking<'_, Q, A, N, M> {
-    /// Hands `request` to the answering end without waiting.
+/// Takes the value of `place` once it is there.
+fn poll_arrived<T, N: QueueNotify>(
+    place: &AffineSpscReceiver<'_, T, 1>,
+    notify: &N,
+    cx: &mut Context<'_>,
+) -> Poll<T> {
+    // ORDERING: the registration, then the test of the place; the other side
+    // puts the value, then notifies. Both the registration (`Acquire`) and the
+    // notify (`Release`) change the waker's one word by a read-modify-write, so
+    // one of them is first in it. The notify first: the registration acquires
+    // what it released, and the test below finds the value. The registration
+    // first: the notify takes this waker and wakes it. A test before the
+    // registration would lose the value put between them, and its notify, which
+    // found no waker. No fence is needed: nothing is decided from two words. A
+    // level's line keeps its pend, whenever it came.
+    notify.register(cx);
+    match place.try_receive() {
+        Ok(value) => Poll::Ready(value),
+        Err(_) => Poll::Pending,
+    }
+}
+
+/// The asking end, no question of its in work.
+#[must_use = "the asking end is the only way to ask"]
+pub struct Asking<'a, Q, A, N = AtomicWaker, M = AtomicWaker> {
+    questions: AffineSpscSender<'a, Q, 1>,
+    answers: AffineSpscReceiver<'a, A, 1>,
+    asked: &'a N,
+    answered: &'a M,
+}
+
+impl<'a, Q, A, N: QueueNotify, M: QueueNotify> Asking<'a, Q, A, N, M> {
+    /// Asks `question`. The end is spent until the answer comes.
+    ///
+    /// ```compile_fail,E0382
+    /// use oer_portable_memory::Exchange;
+    /// let mut exchange = Exchange::<u8, u8>::new();
+    /// let (asking, _answering) = exchange.split();
+    /// let first = asking.ask(1);
+    /// let second = asking.ask(2);
+    /// drop((first, second));
+    /// ```
+    pub fn ask(self, question: Q) -> Asked<'a, Q, A, N, M> {
+        put(&self.questions, question);
+        self.asked.notify();
+        Asked { end: self }
+    }
+}
+
+/// An answer, with the asking end it gives back.
+pub type Given<'a, Q, A, N, M> = (A, Asking<'a, Q, A, N, M>);
+
+/// The asking end while its question is in work.
+#[must_use = "the answer gives the asking end back"]
+pub struct Asked<'a, Q, A, N = AtomicWaker, M = AtomicWaker> {
+    end: Asking<'a, Q, A, N, M>,
+}
+
+impl<'a, Q, A, N: QueueNotify, M: QueueNotify> Asked<'a, Q, A, N, M> {
+    /// The answer and the asking end, once it is there.
     ///
     /// # Errors
-    /// The request back while the previous one still lies in its place: the
-    /// asker hands one while none is in work.
-    pub fn hand(&self, request: Q) -> Result<(), Q> {
-        self.requests.try_send(request).map_err(|refused| refused.0)
-    }
-
-    /// Waits until the answer of the request in work lies in its place,
-    /// without taking it: a loop that selects on it takes the answer where
-    /// it uses it ([`Self::take`]), so no future's output carries it.
-    pub async fn arrived(&mut self) {
-        self.answers.ready().await;
-    }
-
-    /// The answer in its place, taken; `None` before it arrived.
-    pub fn take(&self) -> Option<Answered<A>> {
-        self.answers.try_receive()
-    }
-
-    /// The answer of the request in work, once it comes back: for an asker
-    /// that only awaits it.
-    pub async fn answered(&mut self) -> Answered<A> {
-        loop {
-            self.arrived().await;
-            if let Some(answered) = self.take() {
-                return answered;
-            }
+    ///
+    /// No answer yet: the question stays in work, and `cx` is woken by its
+    /// answer.
+    pub fn poll(self, cx: &mut Context<'_>) -> Result<Given<'a, Q, A, N, M>, Self> {
+        match poll_arrived(&self.end.answers, self.end.answered, cx) {
+            Poll::Ready(answer) => Ok((answer, self.end)),
+            Poll::Pending => Err(self),
         }
     }
+
+    /// The answer and the asking end, waited for.
+    pub async fn answered(self) -> Given<'a, Q, A, N, M> {
+        let Self { end } = self;
+        let answer = poll_fn(|cx| poll_arrived(&end.answers, end.answered, cx)).await;
+        (answer, end)
+    }
 }
 
-/// What the answering end owes the asker.
-#[derive(Clone, Copy)]
-enum Debt {
-    Paid,
-    /// A request was taken and its reply not answered.
-    Owed,
-}
-
-/// The answering end: each request with the permit of its answer.
+/// The answering end: each question with the right to answer it.
 pub struct Answering<'a, Q, A, N = AtomicWaker, M = AtomicWaker> {
-    requests: WakingSpscReceiver<'a, Q, 1, N, M>,
-    answers: WakingSpscSender<'a, Answered<A>, 1, M, N>,
-    debt: Debt,
+    questions: AffineSpscReceiver<'a, Q, 1>,
+    answers: AffineSpscSender<'a, A, 1>,
+    asked: &'a N,
+    answered: &'a M,
 }
 
 impl<'q, Q, A, N: QueueNotify, M: QueueNotify> Answering<'q, Q, A, N, M> {
-    /// The next request and its [`Reply`], once the asker hands one. The
-    /// reply borrows this end: no next request before it is consumed.
-    ///
-    /// A reply dropped without an answer leaves its request owed: this call
-    /// pays it first, as [`Answered::Unanswered`]. A task that drops a reply
-    /// and never asks again leaves the asker waiting.
+    /// Waits until a question lies in its place, without taking it: a task that
+    /// waits for something else beside it takes the question where it uses it
+    /// ([`Self::next`], which then ends at once).
+    pub async fn arrived(&mut self) {
+        poll_fn(|cx| {
+            // ORDERING: the registration, then the test, as in `poll_arrived`.
+            self.asked.register(cx);
+            if self.questions.is_empty() {
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        })
+        .await;
+    }
+
+    /// The next question and its [`Reply`], once the asker asks. The reply
+    /// borrows this end: no next question before it is consumed. A call let
+    /// go before a question came has taken nothing.
     ///
     /// ```compile_fail,E0499
     /// use oer_portable_memory::Exchange;
@@ -173,7 +220,7 @@ impl<'q, Q, A, N: QueueNotify, M: QueueNotify> Answering<'q, Q, A, N, M> {
     /// }
     /// ```
     ///
-    /// A reply comes only from here: an answer without a request does not
+    /// A reply comes only from here: an answer without a question does not
     /// compile.
     ///
     /// ```compile_fail,E0451
@@ -183,46 +230,24 @@ impl<'q, Q, A, N: QueueNotify, M: QueueNotify> Answering<'q, Q, A, N, M> {
     /// }
     /// ```
     pub async fn next(&mut self) -> (Q, Reply<'_, 'q, Q, A, N, M>) {
-        if let Debt::Owed = self.debt {
-            // The asker waits for this answer before it hands another
-            // request, so the place is free.
-            self.answers.ready().await.send(Answered::Unanswered);
-            self.debt = Debt::Paid;
-        }
-        let request = loop {
-            self.requests.ready().await;
-            if let Some(request) = self.requests.try_receive() {
-                break request;
-            }
-        };
-        // Owed from the moment the request is taken: a call dropped while it
-        // waits for the place leaves the debt for the next call to pay.
-        self.debt = Debt::Owed;
-        // Waited for here, so that answering does not: the place stays free
-        // while the reply holds this end, its one sender.
-        drop(self.answers.ready().await);
-        (request, Reply { end: self })
+        let question = poll_fn(|cx| poll_arrived(&self.questions, self.asked, cx)).await;
+        (question, Reply { end: self })
     }
 }
 
-/// The answering end while it owes the answer of one request. Dropped
-/// without an answer, it leaves the request owed, and the next request pays
-/// it as unanswered ([`Answering::next`]).
-#[must_use = "answer the request; a dropped reply is paid as unanswered at the next request"]
+/// The answering end while it owes the answer of one question.
+#[must_use = "answer the question: its asker waits for it"]
 pub struct Reply<'e, 'q, Q, A, N = AtomicWaker, M = N> {
     end: &'e mut Answering<'q, Q, A, N, M>,
 }
 
 impl<'e, 'q, Q, A, N: QueueNotify, M: QueueNotify> Reply<'e, 'q, Q, A, N, M> {
-    /// Answers the request, and gives the end back for the next one. A task
+    /// Answers the question, and gives the end back for the next one. A task
     /// that keeps the end itself lets it go.
     pub fn answer(self, answer: A) -> &'e mut Answering<'q, Q, A, N, M> {
         let Self { end } = self;
-        // The place is free ([`Answering::next`] waited for it). Were it not,
-        // the request stays owed, and the next call pays it as unanswered.
-        if end.answers.try_send(Answered::Given(answer)).is_ok() {
-            end.debt = Debt::Paid;
-        }
+        put(&end.answers, answer);
+        end.answered.notify();
         end
     }
 }

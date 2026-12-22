@@ -27,9 +27,9 @@ use std::{
 
 use oer_hil_services_radio_pair::{
     self as service, BringUp, BroughtUp, Counters, Expect, Expecting, HandOver, HandedOver,
-    LastPass, PassThreshold, PhyRecord, PhySearches, ReceiveCounters, ReceiverRequest, Record,
-    RegistrationWaits, Round, SenderRequest, Sent, SnapshotCold, SnapshotPage, SnapshotUp, Stall,
-    Stood, Stop, Stopped, Target, Targeted, Turn, TurnKind, Turned, TurnedRf, Window, Windowed,
+    PhyRecord, PhySearches, ReceiveCounters, ReceiverRequest, Record, RegistrationWaits, Round,
+    SenderRequest, Sent, SnapshotCold, SnapshotPage, SnapshotUp, Stall, Stood, Stop, Stopped,
+    Target, Targeted, Turn, TurnKind, Turned, TurnedRf, Window, Windowed,
 };
 use oer_protocols_hil_protocol::Service as _;
 use oer_tools_hil_harness::{Case, Cx, Failure, Role, Scenario, check};
@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 19] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -101,6 +101,10 @@ const CASES: [Case; 18] = [
     Case {
         name: "move",
         run: move_channel::move_channel,
+    },
+    Case {
+        name: "tracked",
+        run: tracked::tracked,
     },
     Case {
         name: "take-down",
@@ -243,17 +247,15 @@ const ROUNDS_TIMEOUT: Duration = Duration::from_millis(3 * RECEIVER_SCHEDULE_MS 
 /// 93.7 s against the receiver's schedule of 76.7 s, which the margin
 /// covers.
 const COUNTED_ROUND_MICROS: u32 = 7_000;
-/// What a turn takes beside its two windows: its stop, cold start, RF's
-/// close and wake or power turn, and the request's way (the stand run of
-/// `evidence/477`: 453 ms a turn for 400 ms of windows).
-const TURN_OVERHEAD_MS: u32 = 60;
+/// What a turn takes beside its two windows: its stop, the next run's start,
+/// RF's close and wake, the request's way (the stand run of `evidence/477`:
+/// 453 ms a turn for 400 ms of windows) and the words read after it, a request a
+/// page.
+const TURN_OVERHEAD_MS: u32 = 120;
 /// The receiver's schedule after the rounds' post, in milliseconds: R1 and
-/// R2's window, R3's stall and window, and R4 to R7's turns, R6V's among
-/// them.
-const RECEIVER_SCHEDULE_MS: u32 = WINDOW_MS
-    + STALL_MS
-    + EXIT_MS
-    + (TURNS + TURNS + 2 * TRACKED_TURNS + POWER_TURNS) * (2 * TURN_MS + TURN_OVERHEAD_MS);
+/// R2's window, R3's stall and window, and R4's and R7's turns.
+const RECEIVER_SCHEDULE_MS: u32 =
+    WINDOW_MS + STALL_MS + EXIT_MS + (TURNS + POWER_TURNS) * (2 * TURN_MS + TURN_OVERHEAD_MS);
 
 /// The receiver's windows (`tasks/277`, `281`).
 const WINDOW_MS: u32 = 2_000;
@@ -262,9 +264,6 @@ const STALL_MS: u32 = 100;
 const DRAIN_MS: u32 = 100;
 const EXIT_MS: u32 = 1_000;
 const TURNS: u32 = 50;
-/// R6's turns, each a tracking pass with both branches due, and R6V's, each
-/// at the vendor's threshold.
-const TRACKED_TURNS: u32 = 10;
 const TURN_MS: u32 = 200;
 /// The pass thresholds of `tasks/277` and `281`.
 const R1_UNITS: u32 = 1_000;
@@ -295,8 +294,8 @@ fn differ(of: &[service::Reading], against: &[service::Reading]) -> Vec<serde_js
 
 /// The receiver's power and clock words at each point, kept, and what
 /// `tasks/450` and `tasks/454` compare: the last power-down against the
-/// cold snapshot, the last power-up against the bring-up's powered words,
-/// and the first turn's against the last's.
+/// cold snapshot, and the last power-up against the bring-up's powered words.
+/// Each turn's words against its kind's first are the turns' own verdict.
 fn power_words(cx: &mut Cx<'_>) -> Result<(), Failure> {
     use service::PowerPoint;
     let cold = snapshot(cx, RECEIVER, Snapshot::Cold)?;
@@ -307,8 +306,6 @@ fn power_words(cx: &mut Cx<'_>) -> Result<(), Failure> {
     };
     let powered = at(cx, PowerPoint::BroughtPowered, "power-brought")?;
     let _woken = at(cx, PowerPoint::Woken, "power-woken")?;
-    let first_down = at(cx, PowerPoint::FirstDown, "r7-first-down")?;
-    let first_up = at(cx, PowerPoint::FirstUp, "r7-first-up")?;
     let last_down = at(cx, PowerPoint::LastDown, "r7-last-down")?;
     let last_up = at(cx, PowerPoint::LastUp, "r7-last-up")?;
     keep(
@@ -322,18 +319,6 @@ fn power_words(cx: &mut Cx<'_>) -> Result<(), Failure> {
         RECEIVER,
         "r7-up-against-powered",
         &differ(&last_up, &powered),
-    );
-    keep(
-        cx,
-        RECEIVER,
-        "r7-down-against-first",
-        &differ(&last_down, &first_down),
-    );
-    keep(
-        cx,
-        RECEIVER,
-        "r7-up-against-first",
-        &differ(&last_up, &first_up),
     );
     Ok(())
 }
@@ -364,6 +349,7 @@ mod ring_full;
 mod silent;
 mod stream;
 mod take_down;
+mod tracked;
 mod whole_list;
 
 /// The case of the receiver built with `restore-fields`: the restore
@@ -531,17 +517,27 @@ fn bring_up(cx: &mut Cx<'_>) -> Result<(), Failure> {
         match cx.device(role)?.call(BringUp, BRING_UP)? {
             BroughtUp::Up {
                 station: up,
-                register_micros,
+                lent_micros,
                 channel_micros,
-                temperature_dac,
-                record,
+                phy,
                 ..
             } => {
                 *station = up;
+                keep(cx, role, "lent-micros", &lent_micros);
+                keep(cx, role, "channel-micros", &channel_micros);
+                // The sender's PHY is the session's own: it has no reading of it.
+                let Some(phy) = phy else {
+                    continue;
+                };
+                let service::BroughtUpPhy {
+                    register_micros,
+                    temperature_dac,
+                    record,
+                    ..
+                } = phy;
                 keep(cx, role, "register-micros", &register_micros);
                 let waits = cx.device(role)?.call(RegistrationWaits, STEP)?;
                 keep(cx, role, "register-waits", &waits);
-                keep(cx, role, "channel-micros", &channel_micros);
                 keep(cx, role, "temperature-dac", &temperature_dac);
                 keep(cx, role, "phy-record", &record);
                 let searches = cx.device(role)?.call(PhySearches, STEP)?;
@@ -672,8 +668,8 @@ fn handled(interrupts: &service::Interrupts) -> Result<(), String> {
 
 /// `count` turns of `kind` on the receiver, kept as `<name>-turns`, then
 /// the receiver's counters as `counters-<name>`. Each turn passes R4's
-/// thresholds, whatever its kind; a tracked turn's conversions were all
-/// read ready, and there was at least one.
+/// thresholds, whatever its kind, and the power and clock words after its
+/// power-down and its power-up are the first turn's of the kind.
 fn turns(
     cx: &mut Cx<'_>,
     timeline: &mut Timeline,
@@ -683,8 +679,7 @@ fn turns(
     name: &str,
 ) -> Result<(), Failure> {
     let mut turns = Vec::new();
-    // Each turn's tracking pass: its temperature and what each child did.
-    let mut passes = Vec::new();
+    let mut first: Option<[Vec<service::Reading>; 2]> = None;
     for turn in 0..count {
         let began = timeline.now();
         let turned = cx.device(RECEIVER)?.call(
@@ -714,22 +709,11 @@ fn turns(
                     && after.mismatched == 0
                     && anomalies(before) == 0
                     && anomalies(after) == 0
-                    && match (kind, rf) {
-                        (TurnKind::Restart, TurnedRf::Kept)
-                        | (TurnKind::CloseAndWake, TurnedRf::ClosedAndWoken { .. })
-                        | (TurnKind::PowerTurn, TurnedRf::PowerTurned { .. }) => true,
-                        (
-                            TurnKind::CloseWakeAndTrack(PassThreshold::Zero),
-                            TurnedRf::Tracked { conversions, .. },
-                        ) => conversions.ready > 0 && conversions.not_ready == 0,
-                        // The light pass runs the power detector only if its
-                        // transmit branch became due.
-                        (
-                            TurnKind::CloseWakeAndTrack(PassThreshold::Vendor),
-                            TurnedRf::Tracked { conversions, .. },
-                        ) => conversions.not_ready == 0,
-                        _ => false,
-                    }
+                    && matches!(
+                        (kind, rf),
+                        (TurnKind::Restart, TurnedRf::Kept { .. })
+                            | (TurnKind::PowerTurn, TurnedRf::PowerTurned { .. })
+                    )
             }
             _ => false,
         };
@@ -741,10 +725,23 @@ fn turns(
         if ended {
             break;
         }
-        passes.push(cx.device(RECEIVER)?.call(LastPass, STEP)?);
+        let words = [
+            snapshot(cx, RECEIVER, Snapshot::Power(service::PowerPoint::LastDown))?,
+            snapshot(cx, RECEIVER, Snapshot::Power(service::PowerPoint::LastUp))?,
+        ];
+        let against = first.get_or_insert_with(|| words.clone());
+        for (at, (words, against)) in ["down", "up"].iter().zip(words.iter().zip(against.iter())) {
+            let differs = differ(words, against);
+            if !differs.is_empty() {
+                failed.push(format!(
+                    "{} turn {turn}: words after the power went {at} differ from the first's: {}",
+                    name.to_uppercase(),
+                    serde_json::json!(differs)
+                ));
+            }
+        }
     }
     keep(cx, RECEIVER, &format!("{name}-turns"), &turns);
-    keep(cx, RECEIVER, &format!("{name}-passes"), &passes);
     let searches = cx.device(RECEIVER)?.call(PhySearches, STEP)?;
     keep(cx, RECEIVER, &format!("{name}-phy-searches"), &searches);
     counters(cx, RECEIVER, &format!("counters-{name}"))
@@ -850,8 +847,8 @@ fn case_c(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
         (stood, exit) => failed.push(format!("R3: {stood:?}, {exit:?}")),
     }
-    // R4: the turns, RF kept open; R5: the turns with RF closed and woken;
-    // R6: R5's with a tracking pass whose both branches are due.
+    // R4: runs asked again at once: Wi-Fi's power goes off and on with RF open,
+    // and nothing wakes.
     turns(
         cx,
         &mut timeline,
@@ -859,32 +856,6 @@ fn case_c(cx: &mut Cx<'_>) -> Result<(), Failure> {
         TurnKind::Restart,
         TURNS,
         "r4",
-    )?;
-    turns(
-        cx,
-        &mut timeline,
-        &mut failed,
-        TurnKind::CloseAndWake,
-        TURNS,
-        "r5",
-    )?;
-    turns(
-        cx,
-        &mut timeline,
-        &mut failed,
-        TurnKind::CloseWakeAndTrack(PassThreshold::Zero),
-        TRACKED_TURNS,
-        "r6",
-    )?;
-    // R6V: R6's turns at the vendor's threshold, the references R6 left
-    // fresh: the light pass.
-    turns(
-        cx,
-        &mut timeline,
-        &mut failed,
-        TurnKind::CloseWakeAndTrack(PassThreshold::Vendor),
-        TRACKED_TURNS,
-        "r6v",
     )?;
     // R7: turns of power with RF woken, then the words of the points.
     turns(

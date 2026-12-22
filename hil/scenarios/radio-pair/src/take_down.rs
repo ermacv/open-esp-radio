@@ -137,16 +137,14 @@ fn brought(cx: &mut Cx<'_>) -> Result<Result<([u8; 6], Registration), String>, F
     Ok(match cx.device(RECEIVER)?.call(BringUp, BRING_UP)? {
         BroughtUp::Up {
             station,
-            register_polls,
-            register_micros,
-            record,
+            phy: Some(phy),
             ..
-        } => crate::phy_clean(record).map(|()| {
+        } => crate::phy_clean(phy.record).map(|()| {
             (
                 station,
                 Registration {
-                    polls: register_polls,
-                    micros: register_micros,
+                    polls: phy.register_polls,
+                    micros: phy.register_micros,
                 },
             )
         }),

@@ -1321,6 +1321,10 @@ const ROLES: &[(&str, Role)] = &[
         "soc/espressif/esp32s31/drivers/radio/ieee80211/port",
         Role::ChipAdapter,
     ),
+    (
+        "soc/espressif/esp32s31/drivers/radio/session",
+        Role::ChipAdapter,
+    ),
     ("soc/espressif/esp32s31/drivers/aes", Role::HardwareDriver),
     ("soc/espressif/esp32s31/ip/cache/block", Role::Ip),
     ("soc/espressif/esp32s31/ip/hp-sys-clkrst/block", Role::Ip),
@@ -3551,7 +3555,6 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("protocols/ieee80211/runtime", true),
         ("protocols/ieee80211/contracts/port", true),
         ("protocols/network/testing/model", true),
-        ("portable/cooperate", true),
         ("portable/embassy/net", true),
         ("hil/probes/esp32s31-peer-overdue", true),
         ("tools/lab/fixture-helpers", true),
@@ -9183,6 +9186,10 @@ const HIDDEN_BOOL_PARAMETERS: &[(&str, usize, &str)] = &[];
 /// `Option` wrapped in a newtype). The list only shrinks.
 const OPTION_SLOTS: &[(&str, &str)] = &[
     (
+        "protocols/hil/agent/src/line.rs::Line.end",
+        "correct: the asking end a poll gives away through `&mut self` and puts back in the same poll, as its site says; the console lends its commanding value by reference (tasks/717)",
+    ),
+    (
         "soc/espressif/esp32s31/entry/src/lib.rs::Boot.app_alarm",
         BY_PUMP,
     ),
@@ -10372,25 +10379,19 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_PROBE,
     ),
     (
-        "hil/probes/esp32s31-rx-ring/src/image.rs",
-        "clippy::infinite_loop",
-        1,
-        "every step is refused until the next boot; the task's type is `Result<Infallible, Ended>`",
-    ),
-    (
-        "hil/probes/esp32s31-rx-ring/src/image.rs",
+        "hil/probes/esp32s31-rx-ring/src/session.rs",
         "clippy::large_enum_variant",
         1,
-        "the hand-over's outcome is one answer by value or the hand-over's two cycle marks; its place is sized for the answer",
+        "the session's answer to its owner is one answer by value; its place is sized for the largest",
     ),
     (
-        "hil/probes/esp32s31-rx-ring/src/image.rs",
+        "hil/probes/esp32s31-rx-ring/src/phy.rs",
         "clippy::disallowed_methods",
         1,
         "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest",
     ),
     (
-        "hil/probes/esp32s31-rx-ring/src/image.rs",
+        "hil/probes/esp32s31-rx-ring/src/phy.rs",
         "unsafe_code",
         1,
         "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest",

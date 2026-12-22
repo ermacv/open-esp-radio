@@ -77,7 +77,10 @@ fn boot(cx: &mut Cx<'_>, name: &str) -> Result<Result<(), String>, Failure> {
         if !matches!(device.call(BringUp, BRING_UP)?, BroughtUp::Up { .. }) {
             return Ok(Err(format!("{name}: start {start} not brought up")));
         }
-        let taken = device.call(
+        if !tracked(cx)? {
+            return Ok(Err(format!("{name}: start {start}: no pass was made")));
+        }
+        let taken = cx.device(RECEIVER)?.call(
             TakeDown {
                 kind: TakeDownKind::FromOpen,
             },
@@ -98,6 +101,37 @@ fn boot(cx: &mut Cx<'_>, name: &str) -> Result<Result<(), String>, Failure> {
     );
     Ok(complete(&table).map_err(|reason| format!("{name}: {reason}")))
 }
+
+/// A tracking pass at threshold zero after the bring-up's channel, the vendor's
+/// policy set again after it.
+fn tracked(cx: &mut Cx<'_>) -> Result<bool, Failure> {
+    use service::{PassThreshold, Passes, PassesSet, SetPasses};
+    let passes = Passes::Every {
+        millis: 1,
+        threshold: PassThreshold::Zero,
+    };
+    let device = cx.device(RECEIVER)?;
+    device.call(SetPasses { passes }, STEP)?;
+    // The passes since the last answer: some once the first has ended.
+    for _ in 0..PASS_ANSWERS {
+        if let PassesSet::Set(tally) = device.call(SetPasses { passes }, STEP)?
+            && tally.passes > 0
+        {
+            device.call(
+                SetPasses {
+                    passes: Passes::Vendor,
+                },
+                STEP,
+            )?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The answers a pass may take: each is a request's way, a millisecond at least,
+/// and a pass that recalibrates takes some tens.
+const PASS_ANSWERS: u32 = 200;
 
 /// This boot, then the next after a harness reset.
 pub(crate) fn restore_fields(cx: &mut Cx<'_>) -> Result<(), Failure> {
