@@ -258,14 +258,26 @@ impl<'m, M: MacPlacement> Bench<'_, 'm, M> {
         minimum: MacMinimumMpduLength,
         chain: Chain,
     ) {
+        let mut device = self.device();
+        let laid = frames.map(|(at, length)| {
+            let length = Length::new(length).expect("the buffer holds it");
+            (at, lay(&mut device, at, link, length))
+        });
+        self.start_aggregate(queue, laid, minimum, chain);
+    }
+
+    /// Link the frames laid as `frames` tells, in that order, as one
+    /// aggregate and start it.
+    fn start_aggregate<const F: usize>(
+        &mut self,
+        queue: Index<TX_QUEUES>,
+        frames: [(Index<COUNT>, TxLaid<BYTES>); F],
+        minimum: MacMinimumMpduLength,
+        chain: Chain,
+    ) {
         let (contention, lifetime) = contention();
         let mut device = self.device();
-        let mut frames = frames
-            .map(|(at, length)| {
-                let length = Length::new(length).expect("the buffer holds it");
-                (at, lay(&mut device, at, link, length))
-            })
-            .into_iter();
+        let mut frames = frames.into_iter();
         let free = Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, Burst>::free(&mut device, queue)
             .expect("the queue is free");
         let head = frames.next().expect("a head");
@@ -910,34 +922,43 @@ fn an_aggregates_length_holds_the_mic_the_mac_appends() {
     });
 }
 
-/// A frame that goes again is linked anew: nothing of the chain it went in
-/// is left in its entry or its link word.
+/// Frames that go again without a lay between are linked anew: nothing of
+/// the chain they went in is left in an entry or a link word, whether a
+/// frame becomes the last of an aggregate or goes alone.
 #[test]
-fn a_frame_kept_of_an_aggregate_goes_alone_without_its_delimiters_and_its_link() {
+fn a_kept_frame_is_linked_anew_without_the_delimiters_and_the_link_it_had() {
     bench(|bench| {
         let second = Index::constant::<1>();
-        bench.send_aggregate::<Station, 2>(
-            QUEUE,
-            [(FIRST, 24), (second, 24)],
-            &TxLink::OPEN,
-            MINIMUM,
-            1,
-        );
+        let laid = {
+            let mut device = bench.device();
+            [FIRST, second].map(|at| {
+                let length = Length::constant::<24>();
+                (at, lay(&mut device, at, &TxLink::<Station>::OPEN, length))
+            })
+        };
+        let end = |bench: &mut Bench<'_, '_, _>, chain| {
+            bench.queues.take_on_air(MODEL_QUEUE);
+            bench.queues.end(MODEL_QUEUE);
+            assert!(matches!(bench.end(), Ending::Aggregate(ended, _) if ended == chain));
+        };
+        bench.start_aggregate(QUEUE, laid, MINIMUM, 1);
         assert_eq!(bench.frame(FIRST), (7, 7, false, Some(second)));
-        bench.queues.take_on_air(MODEL_QUEUE);
-        bench.queues.end(MODEL_QUEUE);
-        assert!(matches!(bench.end(), Ending::Aggregate(1, _)));
+        assert_eq!(bench.frame(second), (0, 0, false, None));
+        end(bench, 1);
+
+        let [first, last] = laid;
+        bench.start_aggregate(QUEUE, [last, first], MINIMUM, 2);
+        assert_eq!(bench.frame(second), (7, 7, false, Some(FIRST)));
+        assert_eq!(bench.frame(FIRST), (0, 0, false, None));
+        end(bench, 2);
+
         let (contention, lifetime) = contention();
         let mut device = bench.device();
-        let laid = TxLaid {
-            interface: MacInterface::Station,
-            psdu: TxPsdu::of(Length::constant::<24>(), TxMic::None),
-        };
         let free = Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, Burst>::free(&mut device, QUEUE)
             .expect("the queue is free");
-        free.link_single((FIRST, laid), &Plan(Solicits::Ack, 2))
-            .start(2, contention, lifetime);
-        assert_eq!(bench.frame(FIRST), (0, 0, false, None));
+        free.link_single(last, &Plan(Solicits::Ack, 3))
+            .start(3, contention, lifetime);
+        assert_eq!(bench.frame(second), (0, 0, false, None));
     });
 }
 

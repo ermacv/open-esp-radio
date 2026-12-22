@@ -71,6 +71,7 @@ pub const PAIR: Pair<Case> = Pair {
     ours: "oer_chips_esp32s31_radio_phy::observe_temperature_with_hal",
     start: Start::RomInLibrary,
     arguments: |_| Vec::new(),
+    structures: None,
     cases: &CASES,
     models,
     run_ours,
@@ -108,7 +109,7 @@ fn run_ours<'c>(
         oer_tools_analysis_journal_run::planes::Mark,
     >,
     memories: oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
-) -> Result<usize, String> {
+) -> Result<super::Made, String> {
     let mut state = PhyState::new(PhyConfig::production());
     oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware(
         log,
@@ -120,7 +121,7 @@ fn run_ours<'c>(
     )
     .map_err(|error| format!("{error:?}"))
     .and_then(|ended| ended)
-    .map(|()| log.entries().len())
+    .map(|()| super::Made::accesses(log))
 }
 
 /// Whether `step` is a command of the DAC's register.

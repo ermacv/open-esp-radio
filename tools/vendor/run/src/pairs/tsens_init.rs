@@ -39,6 +39,7 @@ pub const PAIR: Pair<Cold> = Pair {
     ours: "oer_chips_esp32s31_hal::peripherals::temperature_sensor::TemperatureDevice::power_on_for_registration",
     start: Start::InLibrary,
     arguments,
+    structures: None,
     cases: &CASES,
     models,
     run_ours,
@@ -76,12 +77,12 @@ fn run_ours<'c>(
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
     memories: RadioMemories,
-) -> Result<usize, String> {
+) -> Result<super::Made, String> {
     with_temperature_device(log, memories, |device| {
         let _powered = device.power_on_for_registration(|| {
             oer_chips_esp32s31_radio_phy::wait::short_settle(counter, SAR_I2C_RESET_SETTLE);
         });
-        log.entries().len()
+        super::Made::accesses(log)
     })
     .map_err(|error| format!("{error:?}"))
 }

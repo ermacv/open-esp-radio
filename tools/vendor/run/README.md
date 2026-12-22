@@ -165,6 +165,11 @@ names of its stated differences, and its expectation.
   their first read: a host busy for a time is each side's clock's
   convention (ours samples its settle before its first read, the vendor's
   machine reads at once), and a wait would show on one side alone.
+- **The structures** (`Pair::structures`): where the function works over
+  memory the hardware reads and not over registers, the pair gives the
+  vendor's side its structures at the pair's addresses and reads, after the
+  return, the octets it compares; ours gives the same octets of its own.
+  They follow the side's other steps.
 - **The answered calls** (`Pair::answered`): where the departure lies in a
   level's set-up and take-down, the pair is the level's frame. The
   vendor's function runs with the procedure between the frame's edges
@@ -186,6 +191,7 @@ and the expectation. Exit 0 where every case holds, 1 where one parts.
 | --- | --- | --- | --- |
 | `tsens-temp-read` | the ROM's `phy_tsens_temp_read` | `observe_temperature_with_hal` | the DAC at reset (0) primed to DAC 5; each side selects from the range it entered with |
 | `txdc-pwdet` | `phy_txdc_cal_pwdet_init`, every call it makes answered | `TxDcPwdetFields` within, the SAR's mode between | the two fields not read at the entry; the exit writes 0x64 and 0x50 in place of the read ones |
+| `ampdu-delimiters` | the ROM's `ppProcTxSecFrame`, the count of an HT subframe's empty delimiters | the port's `TxFree::link_aggregate` | the minimum is what the aggregate's rate sends in the spacing; the count is rounded up |
 | `bt-tx-pwctrl` | `phy_bt_tx_pwctrl_init`, the TX power's search and its index answered | `BluetoothTxPowerLevel` within, its paths and DC codes between | the control's two bytes not read at the entry; the exit writes the registration's byte in place of the read ones |
 
 **The one rule of the whole run.** The vendor's run marks each call of a

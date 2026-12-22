@@ -38,6 +38,7 @@ pub const PAIR: Pair<Use> = Pair {
     ours: "oer_chips_esp32s31_radio_phy::{TxDcPwdetFields, within}",
     start: Start::InLibrary,
     arguments,
+    structures: None,
     cases: &CASES,
     models,
     run_ours,
@@ -104,7 +105,7 @@ fn run_ours<'c>(
     _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
     memories: RadioMemories,
-) -> Result<usize, String> {
+) -> Result<super::Made, String> {
     with_sensed_hardware(log, memories, |hardware| {
         within(TxDcPwdetFields::new(hardware), |level| {
             power_detector::configure_txdc_sar(level.registers());
@@ -114,7 +115,7 @@ fn run_ours<'c>(
     })
     .map_err(|error| format!("{error:?}"))
     .and_then(|ended| ended)
-    .map(|()| log.entries().len())
+    .map(|()| super::Made::accesses(log))
 }
 
 /// Whether `step` accesses `fe` at `offset` in `direction`.

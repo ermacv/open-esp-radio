@@ -12,6 +12,12 @@ description = "cargo vendor-run: the vendor's procedure executed from its pinned
 oer-portable-address-space = { path = "../../../portable/address-space" }
 oer-tools-analysis-riscv-program = { path = "../../analysis/riscv-program" }
 oer-chips-esp32s31-hal = { path = "../../../chips/esp32s31/hal", features = ["test-support"] }
+oer-chips-esp32s31-radio-ieee80211-port = { path = "../../../chips/esp32s31/radio/ieee80211/port" }
+oer-chips-family-radio-ieee80211-transmit-book = { path = "../../../chips/family/radio/ieee80211/transmit-book" }
+oer-portable-bounded = { path = "../../../portable/bounded" }
+oer-portable-memory = { path = "../../../portable/memory" }
+oer-protocols-ieee80211-contracts-port = { path = "../../../protocols/ieee80211/contracts/port" }
+oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
 oer-chips-esp32s31-radio-phy = { path = "../../../chips/esp32s31/radio/phy" }
 oer-chips-esp32s31-testing-models = { path = "../../../chips/esp32s31/testing/models" }
 oer-portable-clock = { path = "../../../portable/clock" }
