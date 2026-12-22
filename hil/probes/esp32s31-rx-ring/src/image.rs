@@ -633,6 +633,41 @@ struct Counts {
     named: heapless::Vec<service::ForeignUnit, { service::FOREIGN }>,
 }
 
+/// The marks of a window's Probe Requests, in the ring's order.
+#[derive(Default)]
+struct AirMarks {
+    /// Every one of the window's, those past the list too.
+    seen: u16,
+    kept: heapless::Vec<u16, { service::WINDOW_MARKS }>,
+}
+
+impl AirMarks {
+    fn clear(&mut self) {
+        self.seen = 0;
+        self.kept.clear();
+    }
+
+    fn take(&mut self, mark: u16) {
+        self.seen = self.seen.saturating_add(1);
+        // The marks past the list are counted alone.
+        let _kept = self.kept.push(mark);
+    }
+
+    /// Page `page` of the marks kept: one past the last is empty.
+    fn page(&self, page: u8) -> service::Marked {
+        service::Marked::Page {
+            seen: self.seen,
+            marks: self
+                .kept
+                .iter()
+                .skip(usize::from(page).saturating_mul(service::PAGE_MARKS))
+                .take(service::PAGE_MARKS)
+                .copied()
+                .collect(),
+        }
+    }
+}
+
 impl Counts {
     /// The counts in the service's words.
     fn to_service(&self) -> service::Counts {
@@ -730,8 +765,9 @@ enum Seen {
     /// A frame of the sender's `stream`.
     Stream { retried: Retried, content: Content },
     /// The sender's broadcast Probe Request ([`service::To::ProbeRequest`]):
-    /// a frame nobody acknowledges.
-    Group,
+    /// a frame nobody acknowledges, with its mark, when it is long enough to
+    /// hold one ([`service::MARK_AT`]).
+    Group { mark: Option<u16> },
 }
 
 /// Whether a frame went again: its Retry bit.
@@ -778,7 +814,12 @@ fn check(frame: &[u8], written: usize, station: [u8; 6], sender: [u8; 6]) -> See
         return Seen::Foreign;
     };
     if kind == PROBE_REQUEST && to == BROADCAST && from == sender {
-        return Seen::Group;
+        let mark = frame
+            .get(..written.min(frame.len()))
+            .and_then(|frame| frame.get(service::MARK_AT..service::MARK_AT + 2))
+            .and_then(|octets| <[u8; 2]>::try_from(octets).ok())
+            .map(u16::from_le_bytes);
+        return Seen::Group { mark };
     }
     if to == station && from == sender && kind == 0x88 && flags & !(RETRY | PROTECTED) == TO_DS {
         return stream(frame, written, flags);
@@ -938,6 +979,7 @@ async fn window(
     service: &mut Service<'_>,
     millis: u32,
     mut chains: Option<&mut ChainRecord>,
+    mut marks: Option<&mut AirMarks>,
     timer: &RadioTimer<'_>,
 ) -> Result<Counts, Failure> {
     let end = timer
@@ -973,7 +1015,11 @@ async fn window(
                     let seen = check(frame, len, station, sender);
                     match seen {
                         Seen::Foreign => name(&mut counts, frame, len, service::UnitKind::Single),
-                        Seen::Group => {}
+                        Seen::Group { mark } => {
+                            if let (Some(marks), Some(mark)) = (marks.as_deref_mut(), mark) {
+                                marks.take(mark);
+                            }
+                        }
                         Seen::Sender { .. } | Seen::Pattern { .. } => {
                             rate(&mut counts, &arena.floor(&buffer).copy::<FLOOR>());
                         }
@@ -1107,7 +1153,7 @@ async fn entry_or(timer: &RadioTimer<'_>, end: Instant) {
 fn tally(seen: Seen, counts: &mut Counts) {
     match seen {
         Seen::Foreign => counts.foreign = counts.foreign.saturating_add(1),
-        Seen::Group => counts.group = counts.group.saturating_add(1),
+        Seen::Group { .. } => counts.group = counts.group.saturating_add(1),
         Seen::Pattern { written } => {
             counts.patterns = counts.patterns.saturating_add(1);
             counts.pattern_written = u32::try_from(written).unwrap_or(u32::MAX);
@@ -1309,11 +1355,18 @@ pub(crate) enum Answer {
     RestoreTable(service::RestoreTable),
     LastPassed(service::LastPassed),
     Agreed(service::Agreed),
+    Marked(service::Marked),
 }
 
 impl From<service::Agreed> for Answer {
     fn from(answer: service::Agreed) -> Self {
         Self::Agreed(answer)
+    }
+}
+
+impl From<service::Marked> for Answer {
+    fn from(answer: service::Marked) -> Self {
+        Self::Marked(answer)
     }
 }
 
@@ -1465,6 +1518,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::RestoreTable(answer) => frame.write(answer),
             Self::LastPassed(answer) => frame.write(answer),
             Self::Agreed(answer) => frame.write(answer),
+            Self::Marked(answer) => frame.write(answer),
         }
     }
 }
@@ -2064,6 +2118,7 @@ fn refuse(
             answer(identity, || service::RestoreTable::Refused(refusal));
         }
         ReceiverCommand::LastPass(_) => answer(identity, || service::LastPassed::Refused(refusal)),
+        ReceiverCommand::Marks(_) => answer(identity, || service::Marked::Refused(refusal)),
         ReceiverCommand::Agreement(_) => answer(identity, || service::Agreed::Refused(refusal)),
     }
 }
@@ -2578,6 +2633,8 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
     let mut record = PowerRecord::default();
     // The last turn's tracking pass: absent when it ran none.
     let mut last_pass: Option<service::TrackingPass> = None;
+    // The last window's marks, written by the window where they are kept.
+    let mut marks = AirMarks::default();
     let mut receiving = Receiving::Up {
         running,
         open,
@@ -2833,6 +2890,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                     },
                 }));
             }
+            ReceiverCommand::Marks(request) => answer(id, || marks.page(request.page)),
             ReceiverCommand::LastPass(_) => answer(id, || match last_pass {
                 Some(pass) => service::LastPassed::Passed(pass),
                 None => service::LastPassed::NoPass,
@@ -2895,7 +2953,16 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                             service::Record::Chains => Some(&mut record),
                             service::Record::Counts => None,
                         };
-                        match window(&mut service, request.millis, chains, timer).await {
+                        marks.clear();
+                        match window(
+                            &mut service,
+                            request.millis,
+                            chains,
+                            Some(&mut marks),
+                            timer,
+                        )
+                        .await
+                        {
                             Ok(counts) => answer(id, || service::Windowed::Counted {
                                 counts: counts.to_service(),
                                 signal: counts.signal,
@@ -2987,7 +3054,8 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                     | ReceiverCommand::LevelWait(_)
                     | ReceiverCommand::LevelRestart(_)
                     | ReceiverCommand::RestoreFields(_)
-                    | ReceiverCommand::LastPass(_) => {}
+                    | ReceiverCommand::LastPass(_)
+                    | ReceiverCommand::Marks(_) => {}
                 }
             }
         }
@@ -3170,7 +3238,7 @@ async fn turn<'h, 'q, 'p, 'e>(
             sender,
             own,
         };
-        window(&mut service, request.millis, None, timer).await
+        window(&mut service, request.millis, None, None, timer).await
     };
     let before = match before {
         Ok(before) => before,
@@ -3372,7 +3440,7 @@ async fn turn<'h, 'q, 'p, 'e>(
             sender,
             own,
         };
-        window(&mut service, request.millis, None, timer).await
+        window(&mut service, request.millis, None, None, timer).await
     };
     let after = match after {
         Ok(after) => after,

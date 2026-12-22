@@ -923,6 +923,10 @@ impl Place {
                     // The client has its response: an RSN association starts
                     // its handshake, an open one is authorized.
                     let (peer, facts, power) = (client.peer, client.facts, client.power);
+                    // The start moves into the client's next state, and what
+                    // is borrowed gives a value up only for another:
+                    // `Start::Open` holds nothing and lies there until the
+                    // assignment that this expression ends in.
                     self.client = match core::mem::replace(&mut client.start, Start::Open) {
                         Start::Open => Client::Authorized(Authorized::new(
                             peer,

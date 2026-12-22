@@ -127,11 +127,12 @@ use oer_protocols_ieee80211_contracts_port::{
     ArbiterAuthority, Ieee80211Capabilities, SupportedChannel,
 };
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
+use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 use oer_protocols_radio_port::{PoolPath, Root};
 
 use coordinator::{
-    ApFollowPolicy, ApSchedule, ApSearchPolicy, BeaconInterval, ChannelCoordinator,
-    CoordinatorAction, CoordinatorActions, JoinAway, UpstreamLossPolicy,
+    ApFollowPolicy, ApSchedule, ApSearchPolicy, ChannelCoordinator, CoordinatorAction,
+    CoordinatorActions, JoinAway, UpstreamLossPolicy,
 };
 
 /// The longest air reservation: the Duration field's limit, in
@@ -1315,7 +1316,7 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
             match self.coordinator.station_joining_away(request.channel, now) {
                 JoinAway::Follow { count } => {
                     let Some((at, deadline)) = schedule.switch_at(now, count).and_then(|at| {
-                        at.checked_add(schedule.beacon_interval.duration())
+                        at.checked_add(schedule.beacon_interval.span())
                             .map(|deadline| (at, deadline))
                     }) else {
                         return Answer::Refused(Refusal::ScheduleExhausted, place);
@@ -1373,7 +1374,7 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
                 {
                     let dense = since.saturating_add(self.policy.search.dense_period);
                     let spacing = if last < dense {
-                        schedule.beacon_interval.duration()
+                        schedule.beacon_interval.span()
                     } else {
                         self.policy.search.sparse_interval
                     };
@@ -2208,11 +2209,9 @@ fn slot<K>(schedule: ApSchedule<K>, earliest: Instant, guard: Duration) -> Optio
     if earliest <= first {
         return Some(first);
     }
-    let late = earliest.checked_duration_since(first)?.as_micros();
-    let interval = schedule.beacon_interval.as_micros();
-    let steps = schedule.beacon_interval.intervals_covering(late);
-    let offset = steps.checked_mul(interval)?;
-    first.checked_add(Duration::from_micros(offset))
+    let interval = schedule.beacon_interval;
+    let steps = interval.covering(earliest.checked_duration_since(first)?);
+    first.checked_add(interval.span().checked_mul(steps)?)
 }
 
 #[cfg(test)]

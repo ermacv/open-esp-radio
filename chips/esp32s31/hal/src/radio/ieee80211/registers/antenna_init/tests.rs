@@ -77,7 +77,13 @@ fn antenna_init_from_ones_clears_only_the_vendor_bits() {
         let control = mac.wifi_mac_antenna_init.read_bank_control(element(bank));
         assert!(control.bit_5_opaque());
         assert!(!(control.bit_2_opaque() || control.bit_3_opaque() || control.bit_4_opaque()));
-        assert_eq!(control.bits_6_31_opaque().get(), (1 << 26) - 1);
+        // Every bit from 6 on stays as it was.
+        assert_eq!(control.rts_rate(), u8::MAX);
+        assert_eq!(control.bits_14_21_opaque(), u8::MAX);
+        assert_eq!(control.ht20_eof_count().get(), 0x3);
+        assert_eq!(control.ht20_txop_count().get(), 0xf);
+        assert_eq!(control.txop_list_select().get(), 0x3);
+        assert_eq!(control.bits_30_31_opaque().get(), 0x3);
     }
     let common = mac.wifi_mac_antenna_init.read_common_control();
     assert!(common.bit_5_opaque() && !common.bit_2_opaque());

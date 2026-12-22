@@ -9,10 +9,20 @@ use oer_protocols_ieee80211_contracts_port::{
 };
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
+use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_protocols_radio_port::{Mint, branded};
 use std::vec::Vec;
 
 mod regressions;
+
+/// The access point's beacon interval: 100 time units, 102.4 ms.
+const BEACONS: BeaconInterval = BeaconInterval::new(TimeUnits::new(100)).unwrap();
+
+/// `after` milliseconds after the TBTT `n` of the access point [`running`]
+/// starts, whose first is at 50 ms.
+fn tbtt(n: u64, after: u64) -> Instant {
+    Instant::from_micros(50_000 + n * 102_400 + after * 1_000)
+}
 
 fn installed<R>(body: impl for<'id> FnOnce(Mint<'id, ArbiterPool>) -> R) -> R {
     let future = core::pin::pin!(branded(async |mint, _grant| body(mint)));
@@ -188,8 +198,7 @@ fn running(arbiter: &mut TestArbiter<'_, impl ReservationMode>) {
         AccessPointFact::Running {
             channel: channel(1),
             next_tbtt: at(50),
-            beacon_interval: crate::coordinator::BeaconInterval::new(Duration::from_millis(100))
-                .unwrap(),
+            beacon_interval: BEACONS,
         },
     );
 }
@@ -355,17 +364,17 @@ fn a_released_lease_always_ends_or_is_cancelled() {
 
         // While the port retunes onto its channel.
         let moving = lease(arbiter.request(at(100), scan(6, 10), self::place()));
-        let Some(ArbiterAction::CloseGate { .. }) = arbiter.poll_action(at(152)) else {
+        let Some(ArbiterAction::CloseGate { .. }) = arbiter.poll_action(tbtt(1, 2)) else {
             panic!("the fixture expects a gate-closing action");
         };
         arbiter.gate_closed();
-        let Some(ArbiterAction::Retune(pending)) = arbiter.poll_action(at(152)) else {
+        let Some(ArbiterAction::Retune(pending)) = arbiter.poll_action(tbtt(1, 2)) else {
             panic!("a gate told closed yields the retune token");
         };
         assert_eq!(pending.channel(), channel(6));
         arbiter.release(moving);
         arbiter.retuned(pending);
-        let seen = run(&mut arbiter, at(152));
+        let seen = run(&mut arbiter, tbtt(1, 2));
         assert_eq!(
             seen.last(),
             Some(&Seen::Station(StationNotice::LeaseEnded(self::place())))
@@ -632,7 +641,7 @@ fn a_lost_upstream_is_searched_for_in_absences_and_its_loss_stops_the_access_poi
         let _ = first;
         // The next absence follows one beacon interval later while dense.
         let second = lease(arbiter.request(at(64), search(11), place));
-        assert_eq!(second.from(), at(152));
+        assert_eq!(second.from(), tbtt(1, 2));
         arbiter.release(second);
         run(&mut arbiter, at(64));
         // Past the loss policy's 30 s the access point stops, and the
@@ -681,16 +690,17 @@ fn a_failed_upstream_join_does_not_restart_dense_search() {
             },
         };
         let first = lease(arbiter.request(at(410), search(6), place));
-        assert_eq!(first.from(), at(452));
-        run(&mut arbiter, at(452));
-        let seen = run(&mut arbiter, at(464));
+        assert_eq!(first.from(), tbtt(4, 2));
+        run(&mut arbiter, tbtt(4, 2));
+        let seen = run(&mut arbiter, tbtt(4, 14));
         let Some(Seen::Station(StationNotice::LeaseEnded(place))) = seen.into_iter().last() else {
             panic!("the search absence returns its place");
         };
-        let second = lease(arbiter.request(at(464), search(11), place));
-        assert_eq!(second.from(), at(1452));
+        let second = lease(arbiter.request(tbtt(4, 14), search(11), place));
+        // The sparse interval, 1 s, ends in the fourteenth beacon interval.
+        assert_eq!(second.from(), tbtt(14, 2));
         arbiter.release(second);
-        run(&mut arbiter, at(464));
+        run(&mut arbiter, tbtt(4, 14));
     });
 }
 
@@ -708,7 +718,7 @@ fn a_join_away_from_the_access_point_starts_with_its_announced_move_and_it_stays
         let lease = lease(arbiter.request(at(0), connect(6), place));
         // Five beacons announce the move; the switch is due at the TBTT after
         // the last of them.
-        assert_eq!(lease.from(), at(550));
+        assert_eq!(lease.from(), tbtt(5, 0));
         assert_eq!(lease.until(), None);
         let id = lease.id();
         assert_eq!(
@@ -720,11 +730,11 @@ fn a_join_away_from_the_access_point_starts_with_its_announced_move_and_it_stays
             })]
         );
         // Nothing moves before the access point's switch.
-        assert_eq!(run(&mut arbiter, at(549)), []);
+        assert_eq!(run(&mut arbiter, tbtt(4, 102)), []);
         assert_eq!(arbiter.channel(), Some(channel(1)));
-        arbiter.access_point(at(550), AccessPointFact::SwitchDue(channel(6)));
+        arbiter.access_point(tbtt(5, 0), AccessPointFact::SwitchDue(channel(6)));
         assert_eq!(
-            run(&mut arbiter, at(550)),
+            run(&mut arbiter, tbtt(5, 0)),
             [
                 Seen::CloseGate(()),
                 Seen::Retune(6),
@@ -753,8 +763,8 @@ fn a_second_join_elsewhere_within_the_follow_interval_is_refused_and_the_access_
         let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         let lease = lease(arbiter.request(at(0), connect(6), place));
         run(&mut arbiter, at(0));
-        arbiter.access_point(at(550), AccessPointFact::SwitchDue(channel(6)));
-        run(&mut arbiter, at(550));
+        arbiter.access_point(tbtt(5, 0), AccessPointFact::SwitchDue(channel(6)));
+        run(&mut arbiter, tbtt(5, 0));
         arbiter.release(lease);
         let place = match run(&mut arbiter, at(600)).pop() {
             Some(Seen::Station(StationNotice::LeaseEnded(place))) => place,
@@ -1017,10 +1027,10 @@ fn a_connected_stations_absence_waits_for_its_readiness_and_returns_home() {
         // At 45 ms the preparation window ends at 55 ms, past the slot at
         // 52 ms: the absence follows the next TBTT.
         let late = absence(arbiter.request_absence(at(45), scan(6, 10), &home, place));
-        assert_eq!(late.from(), at(152));
+        assert_eq!(late.from(), tbtt(1, 2));
         // The station never said it was ready: cancelled at its start.
         assert_eq!(
-            run(&mut arbiter, at(152)),
+            run(&mut arbiter, tbtt(1, 2)),
             [Seen::Station(StationNotice::AbsenceCancelled(
                 CancelReason::NotReady,
                 absence_place()
@@ -1028,10 +1038,10 @@ fn a_connected_stations_absence_waits_for_its_readiness_and_returns_home() {
         );
         let _ = late;
         let ready = absence(arbiter.request_absence(at(200), scan(6, 10), &home, absence_place()));
-        assert_eq!(ready.from(), at(252));
+        assert_eq!(ready.from(), tbtt(2, 2));
         arbiter.ready(ready.id());
         assert_eq!(
-            run(&mut arbiter, at(252)),
+            run(&mut arbiter, tbtt(2, 2)),
             [
                 Seen::CloseGate(()),
                 Seen::Retune(6),
@@ -1040,7 +1050,7 @@ fn a_connected_stations_absence_waits_for_its_readiness_and_returns_home() {
             ]
         );
         assert_eq!(
-            run(&mut arbiter, at(264)),
+            run(&mut arbiter, tbtt(2, 14)),
             [
                 Seen::CloseGate(()),
                 Seen::Retune(1),
@@ -1298,10 +1308,7 @@ fn an_old_channel_tbtt_during_a_move_does_not_change_the_return_channel() {
             AccessPointFact::Running {
                 channel: channel(1),
                 next_tbtt: at(150),
-                beacon_interval: crate::coordinator::BeaconInterval::new(Duration::from_millis(
-                    100,
-                ))
-                .unwrap(),
+                beacon_interval: BEACONS,
             },
         );
         arbiter.gate_closed();
@@ -1331,10 +1338,10 @@ fn a_due_move_cancels_a_waiting_absence_before_closing_its_gate() {
         );
         run(&mut arbiter, at(10));
         let away = absence(arbiter.request_absence(at(240), scan(6, 5), &home, place));
-        assert_eq!(away.from(), at(252));
+        assert_eq!(away.from(), tbtt(2, 2));
         arbiter.ready(away.id());
-        arbiter.access_point(at(250), AccessPointFact::SwitchDue(channel(11)));
-        let events = run(&mut arbiter, at(250));
+        arbiter.access_point(tbtt(2, 0), AccessPointFact::SwitchDue(channel(11)));
+        let events = run(&mut arbiter, tbtt(2, 0));
         assert_eq!(
             events,
             [
@@ -1528,46 +1535,58 @@ fn beacon_slots_match_the_tbtt_grid_and_guard_without_iteration() {
     let schedule = ApSchedule {
         channel: channel(1),
         next_tbtt: at(50),
-        beacon_interval: BeaconInterval::new(Duration::from_millis(100)).unwrap(),
+        beacon_interval: BEACONS,
     };
-    for earliest in [0, 49, 50, 51, 52, 53, 151, 152, 153, 10_053] {
-        let expected = (0..200)
-            .map(|n| at(52 + n * 100))
-            .find(|&at| at >= self::at(earliest))
-            .unwrap();
+    // Around the first slot, 2 ms after the first TBTT, the second one, and
+    // the hundredth.
+    for earliest in [
+        at(0),
+        at(49),
+        at(50),
+        at(51),
+        at(52),
+        at(53),
+        tbtt(1, 1),
+        tbtt(1, 2),
+        tbtt(1, 3),
+        tbtt(100, 3),
+    ] {
+        let expected = (0..200).map(|n| tbtt(n, 2)).find(|&at| at >= earliest);
+        assert_eq!(slot(schedule, earliest, Duration::from_millis(2)), expected);
         assert_eq!(
-            slot(schedule, at(earliest), Duration::from_millis(2)),
-            Some(expected)
-        );
-        assert_eq!(
-            schedule.switch_at(at(earliest), 0),
-            slot(schedule, at(earliest), Duration::ZERO)
+            schedule.switch_at(earliest, 0),
+            slot(schedule, earliest, Duration::ZERO)
         );
     }
+    // The shortest interval of the air, 1 024 us, to the end of time: its
+    // last slot there, and none after it.
     let schedule = ApSchedule {
         channel: channel(1),
         next_tbtt: Instant::from_micros(0),
-        beacon_interval: BeaconInterval::new(Duration::from_micros(1)).unwrap(),
+        beacon_interval: BeaconInterval::new(TimeUnits::new(1)).unwrap(),
     };
-    assert_eq!(
-        slot(schedule, Instant::from_micros(u64::MAX), Duration::ZERO),
-        Some(Instant::from_micros(u64::MAX))
-    );
-    let schedule = ApSchedule {
-        beacon_interval: BeaconInterval::new(Duration::from_micros(2)).unwrap(),
-        ..schedule
-    };
-    assert_eq!(
-        slot(schedule, Instant::from_micros(u64::MAX), Duration::ZERO),
-        None
-    );
+    let last = Instant::from_micros(u64::MAX - 1_023);
+    for (earliest, expected) in [
+        (
+            u64::MAX - 2_047,
+            Some(Instant::from_micros(u64::MAX - 2_047)),
+        ),
+        (u64::MAX - 2_046, Some(last)),
+        (u64::MAX - 1_023, Some(last)),
+        (u64::MAX - 1_022, None),
+        (u64::MAX, None),
+    ] {
+        assert_eq!(
+            slot(schedule, Instant::from_micros(earliest), Duration::ZERO),
+            expected
+        );
+    }
     let schedule = ApSchedule {
         next_tbtt: Instant::from_micros(u64::MAX),
         ..schedule
     };
     assert_eq!(slot(schedule, at(0), Duration::from_micros(1)), None);
     assert_eq!(schedule.switch_at(at(0), 1), None);
-    assert!(BeaconInterval::new(Duration::ZERO).is_none());
 }
 
 #[test]
@@ -1579,7 +1598,7 @@ fn an_unrepresentable_beacon_slot_returns_the_admission_place() {
             AccessPointFact::Running {
                 channel: channel(1),
                 next_tbtt: Instant::from_micros(u64::MAX),
-                beacon_interval: BeaconInterval::new(Duration::from_millis(100)).unwrap(),
+                beacon_interval: BEACONS,
             },
         );
         assert!(matches!(

@@ -2168,6 +2168,7 @@ dependencies = [
  "oer-chips-esp32s31-drivers-watchdog",
  "oer-chips-esp32s31-hal",
  "oer-chips-esp32s31-ip-i2c-ana-mst-block",
+ "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-platform-board",
  "oer-chips-esp32s31-platform-runtime",
  "oer-chips-esp32s31-radio-ieee80211-port",
@@ -2550,6 +2551,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-portable-curve-software"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-crypto",
+ "p256",
+]
+
+[[package]]
 name = "oer-portable-diagnostics"
 version = "0.1.0"
 dependencies = [
@@ -2869,6 +2878,7 @@ dependencies = [
  "oer-portable-aes-software",
  "oer-portable-bounded",
  "oer-portable-crypto",
+ "oer-portable-curve-software",
  "oer-portable-time",
  "oer-portable-wire",
  "oer-protocols-ieee802-wire",

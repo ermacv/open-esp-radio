@@ -1,22 +1,24 @@
 //! The access point's side of SAE Authentication frame bodies: a station's
-//! Commit as the access point receives it, and the leading fields it reads.
+//! Commit as the access point receives it, and what it answers a Commit
+//! with besides its own.
 //!
-//! This file is outside the build: no `mod` names it. Its one consumer, the
-//! access point's SAE responder
-//! (`oer-protocols-ieee80211-core-security-rsn`, `authenticator/sae.rs`), is
-//! outside the build too, until the access point's role serves SAE. It is
-//! written as a child of `crate::sae` (`use super::*`) and returns there with
-//! the responder.
+//! Received bytes reach this module; nothing here panics on them.
 
-use super::*;
+use oer_portable_bounded::Length;
+
+use super::{
+    ElementIdExtension, Reader, SAE_ANTI_CLOGGING_TOKEN_LEN, SAE_COMMIT_LEN, SAE_COMMIT_VALUES_LEN,
+    SAE_CONFIRM_LEN, SAE_FIELD_LEN, SAE_GROUP_P256, SaeCommitValues, SaeField, SaePwe,
+    anti_clogging_token_container_header, contains_offered_group, extension_element_at,
+};
 
 /// Why an access point refuses a station's commit before any computation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SaeCommitRefusal {
-    /// A group other than 19: status 77.
-    UnsupportedGroup,
-    /// A truncated body, a scalar outside 1 < scalar < r, an element off the
-    /// curve or a malformed trailing element: status 1.
+    /// A group other than 19: status 77 with that group.
+    UnsupportedGroup(u16),
+    /// A truncated body, a malformed trailing element or a rejection of the
+    /// one group offered: status 1.
     Unspecified,
 }
 
@@ -26,10 +28,9 @@ pub struct SaeReceivedCommit<'a> {
     pub values: SaeCommitValues,
     /// The anti-clogging token the station echoed.
     pub token: Option<&'a [u8]>,
-    /// The station named a password identifier.
-    pub password_identifier: bool,
-    /// The Rejected Groups payload of an H2E commit: little-endian groups.
-    pub rejected_groups: Option<&'a [u8]>,
+    /// The groups the station was refused before this one, an H2E Commit's
+    /// Rejected Groups element: little-endian numbers, none when it is empty.
+    pub rejected_groups: &'a [u8],
 }
 
 impl<'a> SaeReceivedCommit<'a> {
@@ -38,92 +39,150 @@ impl<'a> SaeReceivedCommit<'a> {
     /// scalar and element are the anti-clogging token when at least
     /// [`SAE_ANTI_CLOGGING_TOKEN_LEN`]; under H2E, a Password Identifier, a
     /// Rejected Groups element and an Anti-Clogging Token Container may follow
-    /// the element. Whether the scalar and element are valid is for the
+    /// the element. A Password Identifier is skipped: this access point has
+    /// one password, which such a station does not name, and its Confirm
+    /// does not verify. Whether the scalar and element are valid is for the
     /// cryptography to decide.
+    ///
+    /// # Errors
+    ///
+    /// The refusal the station is told.
     pub fn parse(body: &'a [u8], pwe: SaePwe) -> Result<Self, SaeCommitRefusal> {
         let h2e = pwe == SaePwe::HashToElement;
         let mut reader = Reader::new(body);
         let group = reader.u16_le().map_err(|_| SaeCommitRefusal::Unspecified)?;
         if group != SAE_GROUP_P256 {
-            return Err(SaeCommitRefusal::UnsupportedGroup);
+            return Err(SaeCommitRefusal::UnsupportedGroup(group));
         }
         let mut token = None;
+        let mut rejected_groups = &[][..];
         if !h2e
             && let Some(extra) = reader.remaining().len().checked_sub(SAE_COMMIT_VALUES_LEN)
-            && extra > 0
             && extra >= SAE_ANTI_CLOGGING_TOKEN_LEN
             && let Ok(echoed) = reader.take(extra)
         {
             token = Some(echoed);
         }
         let values = SaeCommitValues::read(&mut reader).ok_or(SaeCommitRefusal::Unspecified)?;
-        let mut commit = Self {
-            values,
-            token,
-            password_identifier: false,
-            rejected_groups: None,
-        };
         let mut rest = reader.remaining();
-        if let Some((_, tail)) = extension_element(rest, PASSWORD_IDENTIFIER_EXTENSION_ID, 1) {
-            commit.password_identifier = true;
+        if let Some((_, tail)) = element(rest, ElementIdExtension::PASSWORD_IDENTIFIER) {
             rest = tail;
         }
         if h2e {
-            if let Some((value, tail)) = extension_element(rest, REJECTED_GROUPS_EXTENSION_ID, 2) {
-                if !value.len().is_multiple_of(2) {
+            // An empty list is none, as the vendor reads it.
+            if let Some((groups, tail)) = element(rest, ElementIdExtension::REJECTED_GROUPS)
+                && !groups.is_empty()
+            {
+                if !groups.len().is_multiple_of(SAE_FIELD_LEN) || contains_offered_group(groups) {
                     return Err(SaeCommitRefusal::Unspecified);
                 }
-                commit.rejected_groups = Some(value);
+                rejected_groups = groups;
                 rest = tail;
             }
             if let Some((value, _)) =
-                extension_element(rest, ANTI_CLOGGING_TOKEN_CONTAINER_EXTENSION_ID, 1)
+                element(rest, ElementIdExtension::ANTI_CLOGGING_TOKEN_CONTAINER)
             {
-                commit.token = Some(value);
+                token = Some(value);
             }
         }
-        Ok(commit)
+        Ok(Self {
+            values,
+            token,
+            rejected_groups,
+        })
     }
-
-    /// Whether the station rejected group 19, the only group offered.
-    pub fn rejects_offered_group(&self) -> bool {
-        self.rejected_groups.is_some_and(contains_offered_group)
-    }
 }
 
-/// The Finite Cyclic Group field of an SAE Commit body; `None` for a body
-/// shorter than the field.
-pub fn finite_cyclic_group(body: &[u8]) -> Option<u16> {
-    body.first_chunk::<SAE_FIELD_LEN>()
-        .map(|&field| SaeField::from_bytes(field).value())
-}
-
-/// The Send-Confirm field of an SAE Confirm body; `None` for a body shorter
-/// than the field.
-pub fn send_confirm(body: &[u8]) -> Option<u16> {
-    body.first_chunk::<SAE_FIELD_LEN>()
-        .map(|&field| SaeField::from_bytes(field).value())
-}
-
-/// The Finite Cyclic Group field of `group`, little-endian.
-///
-/// SOURCE: IEEE Std 802.11-2020, 9.4.1.38 (Finite Cyclic Group field).
-pub const fn finite_cyclic_group_field(group: u16) -> [u8; SAE_FIELD_LEN] {
-    SaeField::of(group).to_bytes()
-}
-
-/// The extension element `extension` at the start of `bytes`, whose length
-/// field is at least `minimum_length`, and the bytes after it; `None` when
-/// another element or nothing starts there.
-fn extension_element(bytes: &[u8], extension: u8, minimum_length: u8) -> Option<(&[u8], &[u8])> {
+/// The extension element `extension` at the start of `bytes`: its value and
+/// the bytes after it; `None` when another element or nothing starts there.
+fn element(bytes: &[u8], extension: ElementIdExtension) -> Option<(&[u8], &[u8])> {
     let (found, value, tail) = extension_element_at(bytes)?;
-    // The length field counts the Element ID Extension and the value.
-    (found == extension && value.len() >= usize::from(minimum_length).saturating_sub(1))
-        .then_some((value, tail))
+    (found == extension).then_some((value, tail))
+}
+
+/// The body of an access point's SAE frame: its place, as long as the
+/// longest, and its length there.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SaeBody {
+    octets: [u8; SAE_COMMIT_LEN],
+    length: Length<SAE_COMMIT_LEN>,
+}
+
+/// The header of the container of a token under H2E.
+const CONTAINER: [u8; 3] = match anti_clogging_token_container_header(SAE_ANTI_CLOGGING_TOKEN_LEN) {
+    Some(header) => header,
+    None => panic!("the anti-clogging token fits its container"),
+};
+
+const _: () = {
+    if SAE_FIELD_LEN + CONTAINER.len() + SAE_ANTI_CLOGGING_TOKEN_LEN > SAE_COMMIT_LEN
+        || SAE_CONFIRM_LEN > SAE_COMMIT_LEN
+    {
+        panic!("an access point's own Commit is its longest SAE body");
+    }
+};
+
+impl SaeBody {
+    /// A refusal that says no more than its status.
+    pub const EMPTY: Self = Self {
+        octets: [0; SAE_COMMIT_LEN],
+        length: Length::ZERO,
+    };
+
+    /// `parts`, which are together no longer than a Commit.
+    fn of<const N: usize>(parts: [&[u8]; N]) -> Self {
+        let mut octets = [0; SAE_COMMIT_LEN];
+        let length = crate::encoding::FrameParts(parts).fit(&mut octets);
+        Self { octets, length }
+    }
+
+    /// The access point's own Commit. It carries no token and no element.
+    pub fn commit(values: &SaeCommitValues) -> Self {
+        Self::of([
+            &SaeField::of(SAE_GROUP_P256).to_bytes(),
+            &values.scalar,
+            &values.element,
+        ])
+    }
+
+    /// The access point's own Confirm.
+    pub fn confirm(confirm: &[u8; SAE_CONFIRM_LEN]) -> Self {
+        Self::of([confirm])
+    }
+
+    /// The refusal of a Commit of `group`, which it repeats (IEEE Std
+    /// 802.11-2020, 12.4.7.4).
+    pub fn unsupported_group(group: u16) -> Self {
+        Self::of([&SaeField::of(group).to_bytes()])
+    }
+
+    /// The request to send the Commit again with `token`: after the group,
+    /// and under H2E in its container.
+    pub fn token(token: &[u8; SAE_ANTI_CLOGGING_TOKEN_LEN], pwe: SaePwe) -> Self {
+        Self::of([
+            &SaeField::of(SAE_GROUP_P256).to_bytes(),
+            match pwe {
+                SaePwe::HashToElement => &CONTAINER,
+                SaePwe::HuntingAndPecking => &[],
+            },
+            token,
+        ])
+    }
+
+    /// The body's place and its length there.
+    pub const fn bounded(&self) -> (&[u8; SAE_COMMIT_LEN], Length<SAE_COMMIT_LEN>) {
+        (&self.octets, self.length)
+    }
+
+    /// The body.
+    pub fn as_bytes(&self) -> &[u8] {
+        self.length.prefix(&self.octets)
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::{SAE_ELEMENT_LEN, SAE_PRIME_LEN, anti_clogging_token};
     use super::*;
 
     const VALUES: SaeCommitValues = SaeCommitValues {
@@ -141,13 +200,22 @@ mod tests {
     }
 
     #[test]
-    fn leading_fields_read_little_endian_and_refuse_short_bodies() {
-        assert_eq!(finite_cyclic_group(&[19, 0, 0xaa]), Some(19));
-        assert_eq!(send_confirm(&[1, 2]), Some(0x0201));
-        assert_eq!(finite_cyclic_group(&[19]), None);
-        assert_eq!(send_confirm(&[]), None);
-        assert_eq!(finite_cyclic_group_field(SAE_GROUP_P256), [19, 0]);
-        assert_eq!(finite_cyclic_group_field(0x0201), [1, 2]);
+    fn a_body_is_the_commit_the_confirm_or_the_refusal_it_was_made_of() {
+        assert_eq!(SaeBody::EMPTY.as_bytes(), []);
+        assert_eq!(SaeBody::commit(&VALUES).as_bytes(), commit_body());
+        let confirm = [0x33; SAE_CONFIRM_LEN];
+        assert_eq!(SaeBody::confirm(&confirm).as_bytes(), confirm);
+        assert_eq!(SaeBody::unsupported_group(0x0201).as_bytes(), [1, 2]);
+        // The station reads the token it is asked for, by either method.
+        let token = [0x5a; SAE_ANTI_CLOGGING_TOKEN_LEN];
+        for (pwe, length) in [
+            (SaePwe::HuntingAndPecking, 2 + 32),
+            (SaePwe::HashToElement, 2 + 3 + 32),
+        ] {
+            let body = SaeBody::token(&token, pwe);
+            assert_eq!(body.as_bytes().len(), length);
+            assert_eq!(anti_clogging_token(body.as_bytes(), pwe), Ok(&token[..]));
+        }
     }
 
     #[test]
@@ -175,7 +243,6 @@ mod tests {
         let received = SaeReceivedCommit::parse(&body[..len], SaePwe::HashToElement).unwrap();
         assert_eq!(received.values, VALUES);
         assert_eq!(received.token, Some(&token[..]));
-        assert!(!received.rejects_offered_group());
     }
 
     #[test]
@@ -184,10 +251,16 @@ mod tests {
         let mut body = [0; SAE_COMMIT_LEN + 12];
         body[..SAE_COMMIT_LEN].copy_from_slice(&commit);
         body[SAE_COMMIT_LEN..].copy_from_slice(&[255, 5, 92, 20, 0, 19, 0, 255, 2, 93, 7, 0]);
+        // Rejecting group 19 refuses the one group there is.
+        let refused = Err(SaeCommitRefusal::Unspecified);
+        assert_eq!(
+            SaeReceivedCommit::parse(&body, SaePwe::HashToElement),
+            refused
+        );
+        body[SAE_COMMIT_LEN + 5] = 21;
         let received = SaeReceivedCommit::parse(&body, SaePwe::HashToElement).unwrap();
-        assert_eq!(received.rejected_groups, Some(&[20, 0, 19, 0][..]));
-        assert!(received.rejects_offered_group());
         assert_eq!(received.token, Some(&[7][..]));
+        assert_eq!(received.rejected_groups, [20, 0, 21, 0]);
 
         let mut odd = body;
         odd[SAE_COMMIT_LEN + 1] = 4;
@@ -199,21 +272,20 @@ mod tests {
         other_group[0] = 20;
         assert_eq!(
             SaeReceivedCommit::parse(&other_group, SaePwe::HuntingAndPecking),
-            Err(SaeCommitRefusal::UnsupportedGroup)
+            Err(SaeCommitRefusal::UnsupportedGroup(20))
         );
         assert_eq!(
             SaeReceivedCommit::parse(&commit[..SAE_COMMIT_LEN - 1], SaePwe::HuntingAndPecking),
             Err(SaeCommitRefusal::Unspecified)
         );
-        // A password identifier is reported, not refused.
+        // A password identifier is skipped, not refused.
         let mut named = [0; SAE_COMMIT_LEN + 4];
         named[..SAE_COMMIT_LEN].copy_from_slice(&commit);
         named[SAE_COMMIT_LEN..].copy_from_slice(&[255, 2, 33, b'x']);
-        assert!(
-            SaeReceivedCommit::parse(&named, SaePwe::HuntingAndPecking)
-                .unwrap()
-                .password_identifier
-        );
+        for pwe in [SaePwe::HuntingAndPecking, SaePwe::HashToElement] {
+            let received = SaeReceivedCommit::parse(&named, pwe).unwrap();
+            assert_eq!((received.values, received.token), (VALUES, None));
+        }
     }
 
     #[test]

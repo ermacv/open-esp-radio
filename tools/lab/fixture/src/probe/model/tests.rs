@@ -61,7 +61,10 @@ fn generated_frames_are_accepted_by_the_production_probe_parser() {
             ),
             Some(
                 oer_protocols_ieee80211_wire::ap::ApManagementRequest::Probe {
-                    peer: oer_protocols_ieee802_wire::Eui48::new(r.source),
+                    peer: oer_protocols_ieee802_wire::IndividualAddress::new(
+                        oer_protocols_ieee802_wire::Eui48::new(r.source)
+                    )
+                    .unwrap(),
                     ssid: b"test"
                 }
             )

@@ -9,7 +9,9 @@ execute its typed transmit and key-install requests.
 | Module | Responsibility |
 | --- | --- |
 | `akm` | Key descriptor version, PTK expansion and EAPOL-Key MIC of each `oer_protocols_ieee80211_wire::security::rsn::Akm` |
-| `sae` | SAE commit/confirm cryptography, hunting-and-pecking and hash-to-element password elements; the Commit and Confirm body codecs are `oer_protocols_ieee80211_wire::sae` |
+| `sae` | The station's SAE, computed inside its step, and what both sides share: the password, the keys and the Confirm; the Commit and Confirm body codecs are `oer_protocols_ieee80211_wire::sae` |
+| `sae::responder`, `sae::comeback` | An access point's SAE exchanges with its stations, and the anti-clogging tokens |
+| `sae::computation`, `sae::token` | SAE's computation as operations of a curve engine, one at a time: the three parts of an exchange, and a network's password token |
 | `bip`, `management_ccmp` | BIP IPN allocation and replay, and the management CCMP receiver over the stateless transforms in `oer-protocols-ieee80211-core-security-cipher`; the management receiver's PN frontier is `oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayFrontier`; their receive errors add `Replay` to the transform's refusals |
 | `element` | Association RSN element policy and selection of its first supported suite; wire syntax is `oer_protocols_ieee80211_wire::security::rsn` |
 | `crypto` | Zeroizing PMK/PTK owners, PSK passphrase derivation and the association security binding |
@@ -31,13 +33,43 @@ call's typed `Engine` error, never a software fallback. The AAD, nonce and Manag
 are `oer-protocols-ieee80211-wire`'s (`ccmp::protected`, `bip`). Key data is bounded by
 `RSN_KEY_DATA_CAPACITY`. It has no handshake state, replay frontier or clock.
 
-The crate is Apache-2.0: `authenticator/sae.rs` ports the ESP-IDF access
-point's SAE handling (`NOTICE`). The access point's SAE responder is outside
-the build until the access point's role serves SAE: `authenticator/sae.rs`,
-the validity of a station's Commit and the anti-clogging tokens
-(`sae/access_point.rs`) and the wire's received Commit
-(`oer_protocols_ieee80211_wire`'s `sae/access_point.rs`) are kept as files no
-`mod` names.
+The crate is Apache-2.0: `sae/responder.rs` derives from the ESP-IDF access
+point's SAE handling (`NOTICE`).
+
+## The access point's SAE
+
+`sae::responder::SaeResponder` holds the exchanges of an access point's
+stations, a sum by how far each is. No role composes it yet: the access
+point's offers WPA2 and Open only.
+
+- **It computes nothing on the curve.** It asks a curve engine for one
+  operation at a time (`oer_portable_crypto::curve`) and takes the completion
+  as an input. How long an operation takes on a chip is **not measured**, in
+  hardware or in software; the form does not depend on it.
+- **The sequence is the method's, not the password's.** Hash to element: a
+  check of the station's point, two multiplications for our Commit, then a
+  multiplication, an addition and a multiplication for the keys: six. Hunting
+  and pecking has 40 powers and a check in place of the first
+  multiplication: 46. A Commit that is repeated reuses ours: four. The
+  network's token is nine operations, once, before the network serves
+  (`sae::token::SaeTokenDerivation`).
+- **A stop of the engine ends the exchange** with status 1; the station
+  repeats its Commit. Nothing is asked again by itself. Stops, bad points
+  and Confirms that do not verify are counted apart (`SaeCounts`).
+- **An exchange given up while its operation runs** keeps its place as
+  `Abandoned` until the completion comes, which says nothing. The owner that
+  stops the network waits while `computing` answers yes.
+- **A flood costs a bounded amount**: from the policy's number of open
+  exchanges on, or without a free place, a Commit needs an anti-clogging
+  token; a point is checked before any multiplication; one operation is out at
+  a time.
+
+The vendor's numbers for `SaePolicy`: tokens from 2 open exchanges on
+(`src/ap/ap_config.h`, `SAE_ANTI_CLOGGING_THRESHOLD`; hostapd 5), a station's
+node kept 15 s. Three departures are signed in the code
+(`git grep -n "DEPARTURE:"`): an answered exchange that does not go on gives
+its place to a station with a token, our stored Confirm answers any later one,
+and a Confirm without keys is dropped.
 
 `PmkDerivation::new` validates and owns the password/SSID; `step` evaluates
 one HMAC-SHA1 and yields the PMK exactly once after 8192 steps (two blocks,
@@ -144,7 +176,7 @@ array types; owned variable-length bytes use zeroizing bounded vectors.
 Public frame/element views return their typed parse errors instead of relying
 on a successful earlier parse. All callers propagate or handle these errors.
 
-SAE field and point conversions retain `CtOption` validity through both H2E
+The station's SAE (`sae.rs`) computes with `p256`'s points. Its field and point conversions retain `CtOption` validity through both H2E
 maps, inversions, square roots and constant-time coordinate selection. Only
 the final invariant validity is converted to `SaeError::Crypto` at the public
 operation boundary; intermediate values never cause a secret-dependent early
@@ -175,12 +207,9 @@ the last one the installed GTK has handed out.
 
 ## Known defects
 
-- **SAE H2E ignores the Rejected Groups salt.** `sae.rs::SaeCommit::process`
-  always derives the keyseed with a zero salt; `rejected_groups` is only
-  parsed. H2E with a rejected group does not interoperate.
-- **The SAE responder, outside the build, can be exhausted with spoofed
-  MACs.** `authenticator/sae.rs::receive_commit` allocates a session before
-  checking status, token or commit; sessions have no expiry or
-  retransmission timer.
+- **The station ignores the groups an access point names as rejected.**
+  `sae.rs::SaeCommit::process` always derives the keyseed with a zero salt.
+  The station offers one group, so an access point has none to name.
+- **The station's SAE holds its step** for whole computations on the curve.
 - **Non-constant-time comparison** of IGTK material in
   `bip.rs::BipReceiver::rekey`.

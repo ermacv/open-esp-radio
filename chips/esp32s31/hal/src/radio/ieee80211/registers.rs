@@ -30,9 +30,9 @@ use oer_chips_esp32s31_pac::{
         WifiMacKeyTable, WifiMacLastRxBuffer, WifiMacRxBssidList, WifiMacRxCsiControl,
         WifiMacRxCustomType, WifiMacRxDma, WifiMacRxEndState, WifiMacRxFilter,
         WifiMacRxHangStatistics, WifiMacRxPowerSave, WifiMacRxRuntimeResults, WifiMacRxStatistics,
-        WifiMacStaBeaconFilter, WifiMacTxCommon, WifiMacTxCompletion, WifiMacTxPowerInit,
-        WifiMacTxQueueControl, WifiMacTxQueueVector, WifiMacTxStatistics, WifiMacTxrxCallbacks,
-        WifiMacTxrxPrefix, WifiMacTxrxSuffix,
+        WifiMacStaBeaconFilter, WifiMacTxCommon, WifiMacTxCompletion, WifiMacTxHighQueues,
+        WifiMacTxPowerInit, WifiMacTxQueueControl, WifiMacTxQueueVector, WifiMacTxStatistics,
+        WifiMacTxrxCallbacks, WifiMacTxrxPrefix, WifiMacTxrxSuffix,
     },
 };
 use oer_portable_bounded::Index;
@@ -265,6 +265,8 @@ mac_blocks! {
     wifi_mac_txrx_suffix: WifiMacTxrxSuffix => Mac / wifi_mac,
     wifi_mac_tx_common: WifiMacTxCommon => Mac / wifi_mac,
     wifi_mac_tx_completion: WifiMacTxCompletion => Mac / wifi_mac,
+    // Queues 4 to 7: no operation of the HAL reaches them.
+    wifi_mac_tx_high_queues: WifiMacTxHighQueues => Mac / wifi_mac,
     wifi_mac_tx_power_init: WifiMacTxPowerInit => Mac / wifi_mac,
     wifi_mac_tx_queue_control: WifiMacTxQueueControl => Mac / wifi_mac,
     wifi_mac_tx_queue_vector: WifiMacTxQueueVector => Mac / wifi_mac,

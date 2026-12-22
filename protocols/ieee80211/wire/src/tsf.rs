@@ -77,9 +77,15 @@ impl BeaconInterval {
         NonZeroU64::from(self.0).saturating_mul(MICROS)
     }
 
-    /// The interval as a span of the TSF.
-    pub fn span(self) -> TsfDuration {
-        TsfDuration::from_micros(self.micros().get())
+    /// The interval as a span of the domain `D`: the TSF's, or that of a
+    /// clock the target beacon transmission times are followed on.
+    pub fn span<D>(self) -> DomainDuration<D> {
+        DomainDuration::from_micros(self.micros().get())
+    }
+
+    /// How many intervals reach over `span`: none over no time.
+    pub fn covering<D>(self, span: DomainDuration<D>) -> u64 {
+        NonZeroU64::new(span.as_micros()).map_or(0, |span| span.div_ceil(self.micros()).get())
     }
 }
 
@@ -156,6 +162,33 @@ mod tests {
             u64::from(u32::MAX) * 1024
         );
         assert_eq!(ComebackTime::new(3).get(), 3);
+    }
+
+    /// The intervals over a span are rounded up, to the end of time.
+    #[test]
+    fn a_beacon_interval_covers_a_span_and_is_never_zero() {
+        assert_eq!(BeaconInterval::new(TimeUnits::ZERO), None);
+        let covering = |units, span| {
+            BeaconInterval::new(TimeUnits::new(units))
+                .unwrap()
+                .covering(TsfDuration::from_micros(span))
+        };
+        let longest = u64::from(u16::MAX) * 1_024;
+        for (units, span, expected) in [
+            (1, 0, 0),
+            (1, 1, 1),
+            (1, 1_024, 1),
+            (1, 1_025, 2),
+            (100, 102_400, 1),
+            (100, 102_401, 2),
+            (u16::MAX, longest, 1),
+            (u16::MAX, longest + 1, 2),
+            (1, u64::MAX, 1 << 54),
+        ] {
+            assert_eq!(covering(units, span), expected, "{units} over {span}");
+        }
+        let interval = BeaconInterval::new(TimeUnits::new(100)).unwrap();
+        assert_eq!(interval.span::<Ieee80211Tsf>().as_micros(), 102_400);
     }
 
     #[test]

@@ -30,7 +30,7 @@ modification notice:
 
 - chips/family/radio/modem-clock (Apache-2.0):
   components/esp_hw_support/modem/modem_clock.c
-- protocols/ieee80211/core/security/rsn/src/authenticator/sae.rs (crate Apache-2.0):
+- protocols/ieee80211/core/security/rsn/src/sae/responder.rs (crate Apache-2.0):
   components/wpa_supplicant/esp_supplicant/src/esp_wpa3.c
 
 Facts only (register sequences, values, call order) in the ESP32-S31 HAL and
