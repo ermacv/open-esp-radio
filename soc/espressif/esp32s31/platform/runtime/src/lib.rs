@@ -1,8 +1,4 @@
 #![expect(
-    clippy::fn_params_excessive_bools,
-    reason = "the CPU exception path as one module"
-)]
-#![expect(
     clippy::cast_possible_truncation,
     reason = "the CPU exception path as one module"
 )]

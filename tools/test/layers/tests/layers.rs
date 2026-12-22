@@ -9889,12 +9889,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_EXCEPTION_PATH,
     ),
     (
-        "soc/espressif/esp32s31/platform/runtime/src/lib.rs",
-        "clippy::fn_params_excessive_bools",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
         "portable/bounded/src/copy.rs",
         "clippy::disallowed_methods",
         1,
