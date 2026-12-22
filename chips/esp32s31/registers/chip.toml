@@ -77,6 +77,7 @@ types = [
     "types/wifi-mac.toml",
 ]
 units = [
+    "ip/espressif/ecc",
     "ip/espressif/timg",
 ]
 layouts = [
@@ -730,6 +731,12 @@ resets = [
 
 
 [[shared-controls]]
+name = "CRYPTO_CTRL0_REG_CRYPTO_CLK_SRC_SEL"
+field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL"
+instances = ["AES", "ECC"]
+sources = ["TRM_S31_V02_CRYPTO_CLOCKS"]
+
+[[shared-controls]]
 name = "FLASH_CTRL0_REG_FLASH_CORE_CLK_EN"
 field = "HP_SYS_CLKRST.FLASH_CTRL0.REG_FLASH_CORE_CLK_EN"
 instances = ["SPI0", "SPI1"]
@@ -900,6 +907,11 @@ sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L419", "ESP_IDF_4D59230D_S31_P
 [[clock-sources]]
 name = "OSC_SLOW"
 sources = ["ESP_IDF_4D59230D_S31_CLK_TREE_LL_H_L936", "ESP_IDF_4D59230D_S31_CLK_TREE_LL_H_L937"]
+
+[[clock-sources]]
+name = "PLL_F240M"
+frequency-hz = 240000000
+sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"]
 
 [[clock-sources]]
 name = "RC32K"
@@ -1425,10 +1437,11 @@ name = "SHA"
 reason = "No binding to an imported instance and output is established."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L75"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 57
 name = "ECC"
-reason = "No binding to an imported instance and output is established."
+instance = "ECC"
+output = "DONE"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L76"]
 
 [[unbound-interrupts]]
@@ -2266,6 +2279,17 @@ extent = { size = 0xd8, partial = true, sources = ["ESP_IDF_4D80C1B2_S31_AES"] }
 sources = ["ESP_IDF_4D80C1B2_S31_AES"]
 clocks = [{ role = "bus", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_AES_CLK_EN", sources = ["ESP_IDF_4D80C1B2_S31_AES"] }]
 resets = [{ role = "module", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_AES_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_AES"] }]
+muxes = [{ role = "bus", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "PLL_F240M", 3 = "CPLL" }, sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] }]
+
+[[instances]]
+name = "ECC"
+type = "ECC"
+base = 0x2050b000
+extent = { size = 0x1000 }
+sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"]
+clocks = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_ECC_CLK_EN", sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] }]
+resets = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_ECC_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS"] }]
+muxes = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "PLL_F240M", 3 = "CPLL" }, sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] }]
 
 # Two observed bus views of the same fixed beacon memory, not independent allocations.
 # SOURCE: BLOB_MAC_BEACON_RX_MEMORY_20261103. No allocator or alias access owner is exposed.

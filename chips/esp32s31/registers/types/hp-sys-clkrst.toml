@@ -880,12 +880,14 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_ECC_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "12"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_ECC_RST_EN"
+values = { dictionary = "RESET" }
 bits = "13"
 class = "plain"
 description = "need_des"

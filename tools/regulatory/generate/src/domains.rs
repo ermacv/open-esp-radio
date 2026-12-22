@@ -251,4 +251,22 @@ mod tests {
         assert!(error.contains("a flag twice"), "{error}");
         assert!(Domains::parse(&rule("[\"NO-HT40\"]")).is_err());
     }
+
+    #[test]
+    fn a_key_the_format_lacks_is_refused_at_every_level() {
+        let file = "revision = \"abc\"\n[[countries]]\ncode = \"DE\"\nrules = [{ khz = [1, 2], bandwidth-khz = 1, eirp-mbm = 0, flags = [\"DFS\"] }]\n";
+        assert!(Domains::parse(file).is_ok());
+        for (right, misspelt) in [
+            (
+                "revision = \"abc\"\n",
+                "revision = \"abc\"\nsource = \"abc\"\n",
+            ),
+            ("code = \"DE\"\n", "code = \"DE\"\nrule = []\n"),
+            // Read as no flag, it would open a radar's channel.
+            ("flags", "flag"),
+        ] {
+            let error = Domains::parse(&file.replacen(right, misspelt, 1)).unwrap_err();
+            assert!(error.contains("unknown field"), "{error}");
+        }
+    }
 }

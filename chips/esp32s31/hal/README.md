@@ -423,6 +423,13 @@ domain's loan and the sensor alone: the MAC is quiet around it, which is its
 own owner's to see to (`WifiMacHal::quiet`). Letting a loan go gives nothing
 back, because nothing left the domain.
 
+## The ECC accelerator
+
+`Hardware::ecc` has the unit's `Accelerator` (`ip/espressif/ecc`), its
+interrupt's part (source 57) and the power of its memories (`EccMemories`).
+Its gate, its reset and the source of its clock lie in the crypto word, which
+goes with AES. No driver is over it.
+
 ## Typical AES
 
 `Hardware::aes`, transferred through the root's adoption resources, owns

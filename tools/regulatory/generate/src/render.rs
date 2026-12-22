@@ -141,4 +141,43 @@ mod tests {
         assert!(source.contains("RegulatoryDomain { country, rules: DE }"));
         assert!(source.contains("at abc"));
     }
+
+    #[test]
+    fn each_flag_of_a_rule_reaches_the_table_by_its_own_name() {
+        let none = Rule {
+            low_khz: 1,
+            high_khz: 2,
+            max_bandwidth_khz: 1,
+            max_eirp_mbm: 0,
+            no_ir: false,
+            dfs: false,
+            no_outdoor: false,
+        };
+        for (rule, expression) in [
+            (none.clone(), "Set::EMPTY"),
+            (
+                Rule {
+                    no_ir: true,
+                    ..none.clone()
+                },
+                "RuleFlag::NoIr.set()",
+            ),
+            (
+                Rule {
+                    dfs: true,
+                    ..none.clone()
+                },
+                "RuleFlag::Dfs.set()",
+            ),
+            (
+                Rule {
+                    no_outdoor: true,
+                    ..none
+                },
+                "RuleFlag::NoOutdoor.set()",
+            ),
+        ] {
+            assert_eq!(flags(&rule), expression);
+        }
+    }
 }

@@ -1,0 +1,27 @@
+# How the ECC accelerator divides between its driver and its interrupt's
+# handler, and what it asks of the SoC around it. A chip binds the roles and
+# the output for its instance. A chip may have further gates before the
+# block's own, or resets that hold it: those are the chip's to name.
+
+[inputs]
+clocks = ["block"]
+resets = ["block"]
+sources = ["ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"]
+
+[[divisions]]
+name = "Engine"
+description = "The configuration and start, the hold against the ECDSA block, the interrupt's enable and the memories of the operands and the results."
+registers = ["CONF", "FREE", "INT_ENA", "K%s", "PX%s", "PY%s", "QX%s", "QY%s", "QZ%s"]
+sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL"]
+
+[[divisions]]
+name = "Interrupt"
+description = "The raw and the masked status and the clear: the owner is the interrupt's handler, and enables nothing."
+registers = ["INT_RAW", "INT_ST"]
+triggers = [{ register = "INT_CLR", fields = ["CALC_DONE_INT_CLR"] }]
+interrupt = "DONE"
+sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"]
+
+[undivided]
+registers = ["DATE"]
+reason = "No owner: no code reads the version."
