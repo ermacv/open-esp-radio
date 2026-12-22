@@ -205,7 +205,7 @@ impl<'w, 'id> World<'w, 'id> {
             right,
         } = run;
         Self {
-            engine: StationEngine::place(slot, BUDGET, POLICY, rights, gate),
+            engine: StationEngine::place(slot, BUDGET, POLICY, rights, gate, &mut []),
             around: Around::new(port, live, Net::new()),
             running: Some(running),
             right,

@@ -2181,3 +2181,416 @@ fn an_access_points_clients_are_checked_each_by_itself() {
         );
     });
 }
+
+// MSDUs in fragments (tasks/725, point 2). What the engine adds to the
+// contexts' own rules (`upper-mac`'s `fragmentation`): the checks before
+// them, whose contexts they are, and the way of a whole MSDU to the network.
+
+/// A station's engine with room for one MSDU in fragments, which each test
+/// so finds free again, its link protected and its key installed.
+fn on_fragments(
+    test: impl for<'e, 'id> FnOnce(&'e mut StationEngine<'id, 8>, Around<'id, StationModel>),
+) {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around, _, _) = station_over(run, &mut slot, 8, 8, HOUR, contexts::<1>());
+        protect(&mut *engine, &mut around);
+        test(engine, around);
+    });
+}
+
+/// The fragments of the data MPDU `plain`, its MSDU cut into `parts`: each
+/// with its number and, but for the last, More Fragments.
+fn cut(plain: &[u8], parts: u8) -> Vec<Vec<u8>> {
+    let body = if plain[0] == 0x88 { 26 } else { 24 };
+    let msdu = &plain[body..];
+    let size = msdu.len().div_ceil(usize::from(parts));
+    msdu.chunks(size)
+        .zip(0_u8..)
+        .map(|(part, number)| {
+            let mut frame = plain[..body].to_vec();
+            frame[22] = (frame[22] & 0xf0) | number;
+            if number + 1 < parts {
+                frame[1] |= 0x04;
+            }
+            frame.extend_from_slice(part);
+            frame
+        })
+        .collect()
+}
+
+/// The same, protected with packet numbers from `number` on.
+fn cut_ciphered(plain: &[u8], parts: u8, number: u8) -> Vec<Vec<u8>> {
+    cut(plain, parts)
+        .iter()
+        .zip(number..)
+        .map(|(part, number)| ciphered(part, number))
+        .collect()
+}
+
+/// Land `frames`, decrypted if protected, and read them.
+fn read_all<'id>(
+    engine: &mut StationEngine<'id, 8>,
+    around: &mut Around<'id, StationModel>,
+    frames: &[Vec<u8>],
+) -> Rest {
+    let mut rest = Rest::Wake(None);
+    for frame in frames {
+        let meta = if frame[1] & 0x40 != 0 {
+            verified()
+        } else {
+            meta()
+        };
+        around.port.land(frame, meta);
+        rest = engine.received(&mut around.turn());
+    }
+    rest
+}
+
+fn fragment_refusals(count: u16) -> RxRefusals {
+    RxRefusals {
+        fragment: count,
+        ..RxRefusals::default()
+    }
+}
+
+/// An MSDU in fragments reaches the network once, whole, as the frame it was
+/// cut from, and none of its fragments keeps a place of the port.
+#[test]
+fn an_msdu_in_fragments_is_delivered_whole() {
+    on_fragments(|engine, mut around| {
+        let mut parts = cut_ciphered(&qos_data(7, 5), 3, 1);
+        let last = parts.pop().unwrap();
+        let _ = read_all(engine, &mut around, &parts);
+        assert_eq!(around.port.places_held(), 0);
+        assert!(around.net.received.is_empty());
+        let _ = read_all(engine, &mut around, &[last]);
+        assert_eq!(around.net.received, [Got::Copied(ethernet(IPV4, 5))]);
+        assert_eq!(around.port.places_held(), 0);
+        // The next frame of the lane counts on from the last fragment.
+        let _ = read_all(
+            engine,
+            &mut around,
+            &[ciphered(&qos_data(8, 6), 3), ciphered(&qos_data(9, 7), 4)],
+        );
+        assert_eq!(tags(&around), [5, 7]);
+        assert_eq!(refusals(&mut *engine).replayed, 1);
+    });
+}
+
+/// A whole MSDU that finds no room waits in its context, behind what waits
+/// and before what comes after, with its own bound; it holds no place.
+#[test]
+fn a_whole_msdu_waits_in_its_order_and_holds_no_place() {
+    on_fragments(|engine, mut around| {
+        around.net.lend_limit = 0;
+        around.net.copy_room = 0;
+        let _ = read_all(engine, &mut around, &[ciphered(&data(1, IPV4, 1), 1)]);
+        let _ = read_all(engine, &mut around, &cut_ciphered(&data(2, IPV4, 2), 2, 2));
+        let _ = read_all(engine, &mut around, &[ciphered(&data(3, IPV4, 3), 4)]);
+        assert_eq!(around.port.places_held(), 2, "the two units'");
+        around.net.copy_room = 3;
+        let _ = engine.returned(&mut around.turn());
+        assert_eq!(tags(&around), [1, 2, 3]);
+    });
+    // Alone, it arms its own bound, and is refused at it.
+    on_fragments(|engine, mut around| {
+        around.net.lend_limit = 0;
+        around.net.copy_room = 0;
+        let parts = cut_ciphered(&data(2, IPV4, 2), 2, 1);
+        let rest = read_all(engine, &mut around, &parts);
+        let bound = Instant::from_micros(around.micros + LATE.as_micros());
+        assert_eq!(rest, Rest::Wake(Some(bound)));
+        around.pass(LATE.as_micros());
+        let _ = engine.due(&mut around.turn());
+        assert_eq!(
+            refusals(&mut *engine),
+            RxRefusals {
+                late: 1,
+                ..RxRefusals::default()
+            }
+        );
+        // Its context is free again, and so is every one.
+        around.net.copy_room = 8;
+        for (sequence, number) in [(3, 3), (4, 5), (5, 7)] {
+            let parts = cut_ciphered(&data(sequence, IPV4, sequence as u8), 2, number);
+            let _ = read_all(engine, &mut around, &parts);
+        }
+        assert_eq!(tags(&around), [3, 4, 5]);
+    });
+}
+
+/// A whole MSDU that waits is its link's: refused once the link is held, and
+/// given back, uncounted, at the data's stop.
+#[test]
+fn a_whole_msdu_that_waits_goes_with_its_link() {
+    on_fragments(|engine, mut around| {
+        around.net.lend_limit = 0;
+        around.net.copy_room = 0;
+        let _ = read_all(engine, &mut around, &cut_ciphered(&data(1, IPV4, 1), 2, 1));
+        linked(&mut *engine, |peer| {
+            let _ = peer.hold(&mut around.turn());
+        });
+        assert_eq!(refusals(&mut *engine).link_held, 1);
+        linked(&mut *engine, |peer| {
+            let _ = peer.release(&mut around.turn());
+        });
+        let _ = read_all(engine, &mut around, &cut_ciphered(&data(2, IPV4, 2), 2, 3));
+        around.net.copy_room = 8;
+        assert_eq!(engine.rx_held(), (1, 0));
+        station_flowing(&mut *engine).stop(&mut around.turn());
+        assert_eq!(engine.rx_held(), (0, 0));
+        assert!(around.net.received.is_empty());
+        assert_eq!(engine.rx_refusals().link_held, 1);
+    });
+}
+
+/// CVE-2020-26146, 26147, 26143, 26142: on a protected link nothing is
+/// delivered of an MSDU whose packet numbers do not follow, of one with an
+/// unprotected part, of one all unprotected, nor of a part alone.
+#[test]
+fn a_protected_msdu_is_whole_and_consecutive_or_nothing() {
+    let plain = data(7, IPV4, 5);
+    let parts = cut_ciphered(&plain, 2, 1);
+    let open = cut(&plain, 2);
+    let skipped = std::vec![parts[0].clone(), cut_ciphered(&plain, 2, 2)[1].clone()];
+    let cases: [(&str, Vec<Vec<u8>>, RxRefusals); 6] = [
+        ("numbers that skip one", skipped, fragment_refusals(1)),
+        (
+            "an open last",
+            std::vec![parts[0].clone(), open[1].clone()],
+            RxRefusals {
+                unverified: 1,
+                ..RxRefusals::default()
+            },
+        ),
+        (
+            "an open first",
+            std::vec![open[0].clone(), parts[1].clone()],
+            RxRefusals {
+                unverified: 1,
+                fragment: 1,
+                ..RxRefusals::default()
+            },
+        ),
+        (
+            "all open",
+            open,
+            RxRefusals {
+                unverified: 2,
+                ..RxRefusals::default()
+            },
+        ),
+        (
+            "a first alone",
+            std::vec![parts[0].clone()],
+            RxRefusals::default(),
+        ),
+        (
+            "a last alone",
+            std::vec![parts[1].clone()],
+            fragment_refusals(1),
+        ),
+    ];
+    for (name, frames, refused) in cases {
+        on_fragments(|engine, mut around| {
+            let _ = read_all(engine, &mut around, &frames);
+            assert!(around.net.received.is_empty(), "{name}");
+            assert_eq!(refusals(&mut *engine), refused, "{name}");
+        });
+    }
+}
+
+/// CVE-2020-26145: a group frame never comes in fragments, open or under the
+/// group's key; and an A-MSDU does not either.
+#[test]
+fn no_fragment_is_a_groups_or_an_a_msdus() {
+    on_fragments(|engine, mut around| {
+        group_key(engine, &mut around, 1, GroupAsk::Install(0));
+        let parts = cut(&data(7, IPV4, 5), 2);
+        let mut open = parts[1].clone();
+        open[4..10].fill(0xff);
+        let mut frames = std::vec![open];
+        frames.extend(parts.iter().zip(1..).map(|(part, n)| to_all(part, n, 1)));
+        let _ = read_all(engine, &mut around, &frames);
+        let mut aggregate = cut_ciphered(&qos_data(8, 6), 2, 1);
+        for part in &mut aggregate {
+            part[24] |= 0x80;
+        }
+        let _ = read_all(engine, &mut around, &aggregate);
+        assert!(around.net.received.is_empty());
+        assert_eq!(
+            refusals(&mut *engine),
+            RxRefusals {
+                unverified: 1,
+                fragment: 4,
+                ..RxRefusals::default()
+            }
+        );
+    });
+}
+
+/// CVE-2020-24587: a part decrypted under one key goes on with nothing
+/// under the next, though its number would follow.
+#[test]
+fn an_msdu_is_of_one_keys_installation() {
+    on_fragments(|engine, mut around| {
+        let parts = cut_ciphered(&data(7, IPV4, 5), 2, 1);
+        let _ = read_all(engine, &mut around, &parts[..1]);
+        let _ = remove_key(&mut *engine, &mut around);
+        let _ = install_key(&mut *engine, &mut around, 2);
+        let _ = read_all(engine, &mut around, &parts[1..]);
+        assert!(around.net.received.is_empty());
+        assert_eq!(refusals(&mut *engine), fragment_refusals(1));
+    });
+}
+
+/// CVE-2020-24586: nor one that came before the link's end, on an open link,
+/// where nothing but the end tells the two apart.
+#[test]
+fn an_msdu_is_of_one_link() {
+    for ended in [false, true] {
+        running::<StationModel, _>(|run| {
+            let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+            let (engine, mut around, _, _) =
+                station_over(run, &mut slot, 8, 8, HOUR, contexts::<1>());
+            let parts = cut(&data(7, IPV4, 5), 2);
+            let _ = read_all(engine, &mut around, &parts[..1]);
+            if ended {
+                let mut flowing = station_flowing(&mut *engine);
+                let PeerPlace::Linked(peer) = flowing.peer(ACCESS_POINT) else {
+                    panic!("the peer is linked");
+                };
+                let _ = peer.unlink(&mut around.turn());
+                let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
+                    panic!("the peer is free");
+                };
+                let _ = free.link(station_link(2, HOUR), &mut around.turn());
+            }
+            let _ = read_all(engine, &mut around, &parts[1..]);
+            assert_eq!(around.net.received.is_empty(), ended);
+            assert_eq!(refusals(&mut *engine), fragment_refusals(u16::from(ended)));
+        });
+    }
+}
+
+/// A fragment of a TID that an agreement orders is refused before its number
+/// is taken: the frames the reorder holds are of lower numbers and are
+/// delivered.
+#[test]
+fn a_fragment_under_an_agreement_is_refused_and_bars_nothing() {
+    on_fragments(|engine, mut around| {
+        agreed(&mut *engine, &mut around, 100);
+        let mut frames = std::vec![ciphered(&qos_data(101, 2), 2)];
+        frames.extend(cut_ciphered(&qos_data(102, 9), 2, 5));
+        frames.push(ciphered(&qos_data(100, 1), 1));
+        let _ = read_all(engine, &mut around, &frames);
+        assert_eq!(tags(&around), [1, 2]);
+        assert_eq!(refusals(&mut *engine), fragment_refusals(2));
+        // Another TID has none, and its MSDU is whole.
+        let other: Vec<Vec<u8>> = cut(&of_tid(qos_data(5, 3), 6), 2)
+            .iter()
+            .zip(1..)
+            .map(|(part, number)| ciphered(part, number))
+            .collect();
+        let _ = read_all(engine, &mut around, &other);
+        assert_eq!(tags(&around), [1, 2, 3]);
+    });
+}
+
+/// A fragment's retry is a duplicate, and the MSDU goes on.
+#[test]
+fn a_fragments_retry_is_a_duplicate() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around, _, _) = station_over(run, &mut slot, 8, 8, HOUR, contexts::<1>());
+        let parts = cut(&data(7, IPV4, 5), 3);
+        let frames: Vec<Vec<u8>> = parts
+            .iter()
+            .flat_map(|part| [part.clone(), retry(part.clone())])
+            .collect();
+        let _ = read_all(engine, &mut around, &frames);
+        assert_eq!(tags(&around), [5]);
+        assert_eq!(
+            refusals(&mut *engine),
+            RxRefusals {
+                duplicate: 3,
+                ..RxRefusals::default()
+            }
+        );
+    });
+}
+
+/// EAPOL in fragments reaches neither the network nor the controller, which
+/// reads frames of the ring.
+#[test]
+fn eapol_in_fragments_goes_nowhere() {
+    on_fragments(|engine, mut around| {
+        let parts = cut_ciphered(&as_eapol(data(7, IPV4, 5)), 2, 1);
+        let _ = read_all(engine, &mut around, &parts);
+        assert!(around.net.received.is_empty());
+        assert!(around.told.frames.is_empty());
+        assert_eq!(refusals(&mut *engine), fragment_refusals(1));
+        // Its context is free: two more MSDUs are put together at once.
+        for number in [3, 5] {
+            let parts = cut_ciphered(&data(8, IPV4, number), 2, number);
+            let _ = read_all(engine, &mut around, &parts);
+        }
+        assert_eq!(tags(&around), [3, 5]);
+    });
+}
+
+/// An access point's clients: each one's MSDU is its own, whatever the
+/// other sends beside it, and ends with its link.
+#[test]
+fn a_clients_msdu_in_fragments_is_its_own() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        let from = |client: [u8; 6], tag: u8| {
+            let mut frame = data(7, IPV4, tag);
+            frame[1] = 0x01;
+            frame[4..10].copy_from_slice(&ACCESS_POINT_ADDRESS);
+            frame[10..16].copy_from_slice(&client);
+            frame[16..22].copy_from_slice(&DESTINATION);
+            cut(&frame, 2)
+        };
+        let whole = |client: [u8; 6], tag: u8| {
+            let mut frame = DESTINATION.to_vec();
+            frame.extend_from_slice(&client);
+            frame.extend_from_slice(&IPV4.to_be_bytes());
+            frame.extend_from_slice(&[tag; 8]);
+            Got::Copied(frame)
+        };
+        let (a, b) = (from(CLIENT_A, 1), from(CLIENT_B, 2));
+        for frame in [&a[0], &b[0], &b[1], &a[1], &a[0]] {
+            around.port.land(frame, meta());
+        }
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(
+            around.net.received,
+            [whole(CLIENT_B, 2), whole(CLIENT_A, 1)]
+        );
+        // CVE-2020-24586 at an access point: A's second MSDU was begun
+        // before its link's end.
+        {
+            let mut flowing = ap_flowing(&mut *engine);
+            let PeerPlace::Linked(peer) = flowing.peer(Peer::new(0).unwrap()) else {
+                panic!("client A is linked");
+            };
+            let _ = peer.unlink(&mut around.turn());
+            let PeerPlace::Free(free) = flowing.peer(Peer::new(0).unwrap()) else {
+                panic!("client A is free");
+            };
+            let _ = free.link(client_link(CLIENT_A), &mut around.turn());
+        }
+        around.port.land(&a[1], meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.net.received.len(), 2);
+        assert_eq!(refusals_ap(&mut *engine), fragment_refusals(1));
+        // Protected fragments wait for the clients' keys to be the engine's.
+        around.port.land(&ciphered(&b[0], 1), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(refusals_ap(&mut *engine).no_key, 1);
+    });
+}

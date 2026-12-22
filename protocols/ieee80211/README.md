@@ -13,8 +13,7 @@ and the runtime's `drive` carries its steps out on the port.
 | `core/upper-mac/src/block_ack/reorder.rs` | One receive agreement's bounded reorder window and slot release |
 | `core/upper-mac/src/block_ack/recipient.rs` | One receive agreement's ADDBA negotiation, inactivity and reorder gap |
 | `core/upper-mac/src/block_ack/banks.rs` | An association's receive agreements: ADDBA, BlockAckReq, DELBA, retained frames and owed replies |
-| `wire/src/fragmentation/parsing.rs` | Fragment header/body validation and its frame refusals |
-| `core/upper-mac/src/fragmentation/reassembly.rs` | Bounded reassembly, slots, admission tokens and reassembly refusals |
+| `core/upper-mac/src/fragmentation.rs` | MSDUs in fragments: which make one, their contexts and the refusals |
 | `wire/src/ap/profile.rs` | Explicit AP advertisement values |
 | `wire/src/station/association.rs` | Association capability types, validation and encoding |
 | `wire/src/station/management.rs` | Probe/authentication management codecs |
