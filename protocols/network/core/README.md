@@ -262,9 +262,16 @@ Three bounds of what it promises:
 ## Connections
 
 A core may carry TCP connections (RFC 9293): `Core::with_tcp` is lent their
-table, `Connections`, which is the composition's memory. They are a parameter of
-the core, `X`: `NoTcp`, the default, is empty, so a core without them holds
-nothing of TCP.
+table, `Connections`. They are a parameter of the core, `X`: `NoTcp`, the default, is
+empty, so a core without them holds nothing of TCP.
+
+The composition owns the memory, a `ConnectionStorage`, whose type has every number:
+places, blocks, cells and the rest. `ConnectionStorage::open` checks nothing at run
+time, as its numbers were checked when it was built, and lends the table over it. The
+table's type has none of them, so tables of any sizes share one copy of the code. An
+image whose networks differ in having TCP gives them one type too: the one without has
+the table of `NoConnections`, a storage of no place, which takes 128 octets on a 32-bit
+chip. With `NoTcp` there it would have the core and the service twice.
 
 An application opens one with `connect`, gives its stream blocks with `write`,
 takes the peer's with `read`, and ends its half with `finish`. `write` accepts

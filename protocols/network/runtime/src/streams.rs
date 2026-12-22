@@ -45,8 +45,10 @@ mod seats;
 pub use connection::{
     Acknowledged, Connection, NotSent, Over, Reader, Room, Said, Text, Unsendable, Writer,
 };
-pub use lanes::{StreamLanes, down_lane, up_lane};
-pub use plan::{Kept, Plan, Share, Waiting};
+pub use lanes::{down_lane, up_lane};
+pub use plan::{Fits, Kept, NoSeats, Plan, Share, Waiting};
 pub use seat::{Client, NotOpened, Seat, Server, ServiceGone};
 pub(crate) use seats::Words;
-pub use seats::{LateSeat, LateSeats, Listen, Listens, NoListener, NotListening, Seating, Seats};
+pub use seats::{
+    LateSeats, Listen, Listens, NoListener, NotListening, SeatStorage, Seating, Seats, SeatsLeft,
+};

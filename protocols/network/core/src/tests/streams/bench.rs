@@ -22,9 +22,9 @@ use oer_protocols_network_wire::transport::Ports;
 use super::super::dhcp::{answered, asked};
 use super::super::{Dropped, LOCAL, OUR_IP, PEER, PEER_IP, Passes, Port, arp_frame, at, interface};
 use crate::{
-    BlockPlace, ClosedWindow, Coalesce, ConnectionId, ConnectionOptions, Connections, End, Ending,
-    Interface, LocalNetwork, NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms,
-    Unsent, WindowBlocks, claim, with_local_network,
+    BlockPlace, ClosedWindow, Coalesce, ConnectionId, ConnectionOptions, ConnectionStorage,
+    Connections, End, Ending, Interface, LocalNetwork, NetworkOwner, NoServer, Progress, Read,
+    Remote, Secret, TcpTerms, Unsent, WindowBlocks, claim, with_local_network,
 };
 
 pub const SIZE: usize = 1536;
@@ -45,9 +45,11 @@ pub const DELAY: u32 = 40;
 pub const REST: u32 = 60_000;
 pub const PATIENCE: u32 = 100_000;
 
-pub type Table<B> = Connections<'static, B, SIZE, PLACES, GIVEN, CELLS, WAITS, ANSWERS, LISTENERS>;
+pub type Storage<'t, B> =
+    ConnectionStorage<'t, 'static, B, SIZE, PLACES, GIVEN, CELLS, WAITS, ANSWERS, LISTENERS>;
+pub type Table<'t, B> = &'t mut Connections<'t, 'static, B, SIZE>;
 pub type Net<'t, B> =
-    NetworkOwner<'static, B, SIZE, 1, 1, 1, 2, POOL, Port, u32, NoServer, &'t mut Table<B>>;
+    NetworkOwner<'static, B, SIZE, 1, 1, 1, 2, POOL, Port, u32, NoServer, Table<'t, B>>;
 pub type Brand<'n> = LocalNetwork<'n>;
 
 pub const OPTIONS: ConnectionOptions = ConnectionOptions {
@@ -65,6 +67,13 @@ pub const fn terms() -> TcpTerms {
         Ok(terms) => terms,
         Err(_) => panic!("terms of the test"),
     }
+}
+
+/// A table with nobody in it.
+pub fn table<'t, B: 't>() -> Table<'t, B> {
+    let storage: &'t mut Storage<'t, B> =
+        std::boxed::Box::leak(std::boxed::Box::new(ConnectionStorage::new()));
+    storage.open(terms(), Secret::new([3, 5]))
 }
 
 pub fn remote() -> Remote {
@@ -139,8 +148,8 @@ pub fn bench_on(interface: Interface, test: impl for<'t, 'n> FnOnce(&mut Bench<'
             [const { BlockPlace::<SIZE>::new() }; POOL],
         ));
         let (pool, brand) = claim(right, storage);
-        let mut table: Table<_> = Connections::new(terms(), Secret::new([3, 5]));
-        let net = NetworkOwner::with_tcp(brand, interface, pool, Port::default(), &mut table);
+        let table = table();
+        let net = NetworkOwner::with_tcp(brand, interface, pool, Port::default(), table);
         let mut bench = Bench::over(net);
         test(&mut bench);
     });

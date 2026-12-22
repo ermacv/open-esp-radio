@@ -193,10 +193,7 @@ impl Sending {
     }
 
     /// Past the last number there is to send: the FIN's is behind the text.
-    fn last<B, const SIZE: usize, const BLOCKS: usize>(
-        &self,
-        store: &SendStore<'_, B, SIZE, BLOCKS>,
-    ) -> SequenceNumber {
+    fn last<B, const SIZE: usize>(&self, store: &SendStore<'_, '_, B, SIZE>) -> SequenceNumber {
         match self.fin {
             Fin::NotAsked => store.end(),
             Fin::Asked(_) => store.end().plus(Span::ONE),
@@ -204,9 +201,9 @@ impl Sending {
     }
 
     /// What may go now, if anything.
-    pub(crate) fn piece<B, const SIZE: usize, const BLOCKS: usize>(
+    pub(crate) fn piece<B, const SIZE: usize>(
         &self,
-        store: &SendStore<'_, B, SIZE, BLOCKS>,
+        store: &SendStore<'_, '_, B, SIZE>,
         coalesce: Coalesce,
     ) -> Option<Piece> {
         let first = store.start();
@@ -301,11 +298,11 @@ impl Sending {
 
     /// The peer has everything before `to`, which lies between SND.UNA and
     /// SND.NXT: [`Self::high`] is the caller's proof of the second.
-    pub(crate) fn acknowledged<'m, B, const SIZE: usize, const BLOCKS: usize, const N: usize>(
+    pub(crate) fn acknowledged<'t, 'm, B, const SIZE: usize, const N: usize>(
         &mut self,
         now: Instant,
         to: SequenceNumber,
-        store: &mut SendStore<'m, B, SIZE, BLOCKS>,
+        store: &mut SendStore<'t, 'm, B, SIZE>,
         pool: &mut Pool<'m, B, SIZE, N>,
     ) -> Acknowledged {
         if let Awaits::Window { since, .. } = self.awaits {
@@ -360,11 +357,11 @@ impl Sending {
 
     /// A segment that acknowledges `said`'s number gives `window`, unless a
     /// later one spoke before it.
-    pub(crate) fn window<B, const SIZE: usize, const BLOCKS: usize>(
+    pub(crate) fn window<B, const SIZE: usize>(
         &mut self,
         said: Said,
         window: Window,
-        store: &SendStore<'_, B, SIZE, BLOCKS>,
+        store: &SendStore<'_, '_, B, SIZE>,
     ) {
         let current = store.start().to(said.acknowledgement) != Way::Behind;
         let newer = self.from.sequence.to(said.sequence) != Way::Behind
@@ -389,10 +386,10 @@ impl Sending {
 
     /// Bring the timer and the wait up to what the last change left. Every
     /// change of our half ends here.
-    pub(crate) fn settle<B, const SIZE: usize, const BLOCKS: usize>(
+    pub(crate) fn settle<B, const SIZE: usize>(
         &mut self,
         now: Instant,
-        store: &SendStore<'_, B, SIZE, BLOCKS>,
+        store: &SendStore<'_, '_, B, SIZE>,
         coalesce: Coalesce,
     ) {
         let last = self.last(store);
@@ -423,10 +420,10 @@ impl Sending {
     ///
     /// # Errors
     /// The peer kept us waiting for longer than `options` allow.
-    pub(crate) fn tick<B, const SIZE: usize, const BLOCKS: usize>(
+    pub(crate) fn tick<B, const SIZE: usize>(
         &mut self,
         now: Instant,
-        store: &SendStore<'_, B, SIZE, BLOCKS>,
+        store: &SendStore<'_, '_, B, SIZE>,
         options: &ConnectionOptions,
     ) -> Result<(), Ending> {
         if let Some((at, ending)) = self.patience(options)

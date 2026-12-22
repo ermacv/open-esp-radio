@@ -8,13 +8,14 @@
 //! Only gaps are written: a text that comes again is summed and compared
 //! with nothing, so one with a bad checksum changes no octet that is held.
 
-use heapless::{Deque, Vec};
+use heapless::Vec;
+use heapless::deque::DequeView;
 use oer_portable_bounded::Length;
 use oer_protocols_network_wire::checksum::Checksum;
 use oer_protocols_network_wire::tcp::{SequenceNumber, Span, Way};
 
 use crate::block::{Block, Group, Pool};
-use crate::tcp::{WindowBlocks, earlier, later, span, store_span};
+use crate::tcp::{earlier, later, span};
 
 /// How many islands a store keeps: as many as a header tells a peer of
 /// (RFC 2018, 3), so none is held that the peer cannot be told of.
@@ -27,9 +28,10 @@ pub struct Island {
     pub to: SequenceNumber,
 }
 
-/// The octets received and not handed out, in at most `CELLS` blocks.
+/// The octets received and not handed out, in as many blocks as there are
+/// places for.
 #[derive(Debug)]
-pub struct ReceiveStore<'m, B, const SIZE: usize, const CELLS: usize> {
+pub struct ReceiveStore<'t, 'm, B, const SIZE: usize> {
     /// The first octet of the first cell.
     base: SequenceNumber,
     /// The first octet not handed out, in the first cell.
@@ -41,7 +43,7 @@ pub struct ReceiveStore<'m, B, const SIZE: usize, const CELLS: usize> {
     /// The largest window: what the holder of the stream keeps for it.
     most: Span,
     /// The cells, up to the one of the last octet held.
-    cells: Deque<Block<'m, B, SIZE>, CELLS>,
+    cells: &'t mut DequeView<Block<'m, B, SIZE>>,
     /// In their order, with a gap before each.
     islands: Vec<Island, ISLANDS>,
 }
@@ -100,36 +102,20 @@ impl<'m, B, const SIZE: usize> ReceivedText<'m, B, SIZE> {
     }
 }
 
-impl<'m, B, const SIZE: usize, const CELLS: usize> ReceiveStore<'m, B, SIZE, CELLS> {
-    /// What all cells hold.
-    pub const CAPACITY: Span = match store_span(SIZE, CELLS) {
-        Some(span) => span,
-        None => panic!("a store holds some octets, and less than 2^30"),
-    };
-
-    /// An empty store in its place, before [`Self::begin`].
+impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
+    /// An empty store over places for its cells, before [`Self::begin`].
     #[must_use]
-    pub const fn new() -> Self {
-        const {
-            if Self::CAPACITY.get() == 0 {
-                panic!("a store holds some octets");
-            }
-        };
+    pub(crate) const fn new(cells: &'t mut DequeView<Block<'m, B, SIZE>>) -> Self {
         let first = SequenceNumber::new(0);
         Self {
             base: first,
             unread: first,
             next: first,
             edge: first,
-            most: Self::CAPACITY,
-            cells: Deque::new(),
+            most: Span::ZERO,
+            cells,
             islands: Vec::new(),
         }
-    }
-
-    /// The octets of a window of `blocks`, or of every cell if that is less.
-    pub fn most(blocks: WindowBlocks) -> Span {
-        Span::up_to(blocks.get().saturating_mul(SIZE)).min(Self::CAPACITY)
     }
 
     /// Begin a stream whose first octet is `first`, its window closed and
@@ -196,15 +182,15 @@ impl<'m, B, const SIZE: usize, const CELLS: usize> ReceiveStore<'m, B, SIZE, CEL
     /// The cells held.
     #[cfg(test)]
     #[must_use]
-    pub const fn blocks(&self) -> usize {
-        self.cells.len()
+    pub fn blocks(&self) -> usize {
+        self.cells.storage_len()
     }
 
     /// The largest window there is memory for: the cells held, and `free`
     /// blocks more.
     #[must_use]
     pub fn room(&self, free: usize) -> Span {
-        let cells = self.cells.len().saturating_add(free);
+        let cells = self.cells.storage_len().saturating_add(free);
         let octets = Span::up_to(cells.saturating_mul(SIZE)).min(self.most);
         span(self.next, self.base.plus(octets))
     }
@@ -237,7 +223,7 @@ impl<'m, B, const SIZE: usize, const CELLS: usize> ReceiveStore<'m, B, SIZE, CEL
             from: at.plus(span(at, self.next).min(whole)),
             to: at.plus(span(at, self.edge).min(whole)),
         };
-        let had = self.cells.len();
+        let had = self.cells.storage_len();
         let copied = self.make_way(new, pool).and_then(|()| {
             self.copy(at, text, new, sum)
                 .ok_or(Entered::Dropped(Dropped::Memory))
@@ -321,7 +307,7 @@ impl<'m, B, const SIZE: usize, const CELLS: usize> ReceiveStore<'m, B, SIZE, CEL
             return Err(Entered::Dropped(Dropped::Islands));
         }
         let end = self.place(new.to);
-        while self.cells.len().saturating_mul(SIZE) < end {
+        while self.cells.storage_len().saturating_mul(SIZE) < end {
             let cell = pool
                 .take_as(Group::streams())
                 .ok_or(Entered::Dropped(Dropped::Memory))?;
@@ -350,7 +336,7 @@ impl<'m, B, const SIZE: usize, const CELLS: usize> ReceiveStore<'m, B, SIZE, CEL
             // The gap before the island, then what the text says again of it.
             let gap = span(here, earlier(held.from, new.to));
             let (now, rest) = text.split_at_checked(gap.octets())?;
-            sum = write(&mut self.cells, span(base, here).octets(), now, sum)?;
+            sum = write(self.cells, span(base, here).octets(), now, sum)?;
             here = here.plus(gap);
             let again = span(here, earlier(held.to, new.to));
             let (now, rest) = rest.split_at_checked(again.octets())?;
@@ -359,7 +345,7 @@ impl<'m, B, const SIZE: usize, const CELLS: usize> ReceiveStore<'m, B, SIZE, CEL
             text = rest;
         }
         let (now, late) = text.split_at_checked(span(here, new.to).octets())?;
-        sum = write(&mut self.cells, span(base, here).octets(), now, sum)?;
+        sum = write(self.cells, span(base, here).octets(), now, sum)?;
         Some(sum.with(late))
     }
 
@@ -394,17 +380,11 @@ impl<'m, B, const SIZE: usize, const CELLS: usize> ReceiveStore<'m, B, SIZE, CEL
 
     /// Give the cells past the first `count` to `pool`.
     fn keep_cells<const N: usize>(&mut self, count: usize, pool: &mut Pool<'m, B, SIZE, N>) {
-        for _ in count..self.cells.len() {
+        for _ in count..self.cells.storage_len() {
             if let Some(cell) = self.cells.pop_back() {
                 pool.give(cell);
             }
         }
-    }
-}
-
-impl<B, const SIZE: usize, const CELLS: usize> Default for ReceiveStore<'_, B, SIZE, CELLS> {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -417,8 +397,8 @@ impl Island {
 
 /// Copy `text` into the cells from `place` on, and sum it. `None` if they end
 /// before it does.
-fn write<B, const SIZE: usize, const CELLS: usize>(
-    cells: &mut Deque<Block<'_, B, SIZE>, CELLS>,
+fn write<B, const SIZE: usize>(
+    cells: &mut DequeView<Block<'_, B, SIZE>>,
     place: usize,
     text: &[u8],
     mut sum: Checksum,

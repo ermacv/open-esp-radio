@@ -180,8 +180,13 @@ hold the executor.
 
 ## Streams
 
-`Service::with_streams` gives the service TCP: a seat for each of the lanes it is
-given, over the table its core was lent. Without it there are none, at no cost.
+`Service::with_streams` gives the service TCP: the seats of the `SeatStorage` it is
+lent, over the table its core was lent. Without it there are none, at no cost.
+
+The service's type does not say how many seats there are, nor how large the table is:
+those are the types of the storages alone. So the networks of one image are of one type,
+and its code is there once. One without connections has the plan `NoSeats`, no seat and
+no kept block, over the core's `NoConnections`.
 
 | Call | What it does |
 | --- | --- |
@@ -224,7 +229,8 @@ how many strangers may wait for a seat, and the window of each until then; and w
 for datagrams. The numbers of a seat are its own, up to the table's `BLOCKS`, `CELLS` and
 the lanes' `READ`.
 
-`Kept::of` makes the pool keep the sum, and a composition whose pool does not hold it, with
+`Fits::over` proves that the plan is within a table, while the storage still has its
+numbers. `Kept::of` makes the pool keep the sum, and a composition whose pool does not hold it, with
 the datagrams' number beside it, does not build. So a connection has its blocks from the
 start. An application that does not read, write or accept stops its own peer, and takes
 nothing of another's. `listen` refuses strangers past the plan's number, since that is said
