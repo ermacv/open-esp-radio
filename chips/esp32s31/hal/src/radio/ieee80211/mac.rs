@@ -15,6 +15,8 @@ pub use crate::types::{
     RxBlockAckEntrySnapshot,
 };
 
+pub use crate::radio::ieee80211::registers::channel::MacActivity;
+
 use crate::types::{
     MacExtraSoftApRxBlockAckEntryIndex, MacHeAssociation, MacHeBeamformingReportProfile,
     MacHeMpduLength, MacHeTbLinkReservation, MacHeTbProgramError, MacHeTbTidLimit, MacHeTid,
@@ -176,7 +178,8 @@ impl<'registers> WifiMacColdHal<'registers> {
     }
 }
 
-/// How long the MAC's stop request is held before the block's reset.
+/// How long the MAC's stop request is held before the block's reset, or
+/// before its activity is read.
 ///
 /// SOURCE: complete pinned `libpp.a[hal_mac.o]::hal_mac_deinit`, its wait
 /// after the stop request; run 230/3a (the vendor's order: the walker's
@@ -197,78 +200,21 @@ pub struct MacCoreOpen {
     pub(crate) _private: (),
 }
 
-/// The MAC's stop request made and held for [`MAC_STOP_HOLD`], after the
-/// walker's edge: what the radio domain's reset after a stop takes.
+/// How long the MAC's activity is read for the MAC to go idle, after the
+/// request's own hold: several times the longest seen.
+const MAC_IDLE_WAIT: SettleLimit = SettleLimit::constant::<20>();
+
+/// The wait after the MAC read idle.
 ///
-/// ```compile_fail,E0451
-/// use oer_chips_esp32s31_hal::radio::ieee80211::mac::StopRequested;
-/// let _made = StopRequested { _private: () };
-/// ```
-#[must_use = "the block's reset after a stop takes it"]
-pub struct StopRequested {
-    pub(crate) _private: (),
-}
+/// SOURCE: complete pinned `libpp.a[hal_mac.o]::hal_mac_deinit`, its last wait.
+const MAC_IDLE_HOLD: SettleLimit = SettleLimit::constant::<5>();
 
-/// The MAC's writes of the runtime start and stop; none of them reads.
-pub(crate) trait MacRuntimePort {
-    /// The stop request, without power save.
-    fn request_stop(&mut self);
-    /// Order MMIO.
-    fn fence(&mut self);
-    /// Clock the core with its runtime stop held.
-    fn open_core(&mut self);
-    /// Release the stop request.
-    fn resume(&mut self);
-    /// Select the no-power-save REGDMA link.
-    fn select_regdma_link(&mut self);
-}
-
-impl MacRuntimePort for WifiRadioRegisters {
-    fn request_stop(&mut self) {
-        self.request_mac_channel_stop_without_power_save();
-    }
-    fn fence(&mut self) {
-        oer_portable_riscv::fence();
-    }
-    fn open_core(&mut self) {
-        self.prepare_mac_runtime();
-    }
-    fn resume(&mut self) {
-        self.resume_mac_channel_without_power_save();
-    }
-    fn select_regdma_link(&mut self) {
-        self.select_wifi_no_power_save_regdma_link();
-    }
-}
-
-/// Register transaction of [`WifiMacHal::open_core`].
-pub(crate) fn open_core(
-    port: &mut impl MacRuntimePort,
-) -> (MacCoreOpen, crate::radio::ieee80211::tx_queue::TxQueues) {
-    port.open_core();
-    (
-        MacCoreOpen { _private: () },
-        crate::radio::ieee80211::tx_queue::TxQueues::opened(),
-    )
-}
-
-/// Register transaction of [`WifiMacHal::start_receive`]: the resume, then
-/// the REGDMA link (`restart_after_channel_switch`'s writes).
-pub(crate) fn start_receive(port: &mut impl MacRuntimePort) {
-    port.resume();
-    port.select_regdma_link();
-}
-
-/// Register transaction of [`WifiMacHal::request_stop`]: the request, the
-/// fence, then the hold.
-pub(crate) fn request_stop<K: oer_portable_settle::SettleCounter + ?Sized>(
-    port: &mut impl MacRuntimePort,
-    counter: &K,
-) -> StopRequested {
-    port.request_stop();
-    port.fence();
-    oer_portable_settle::hold(oer_portable_settle::Settle::new(MAC_STOP_HOLD, counter));
-    StopRequested { _private: () }
+/// The MAC did not go idle after its stop request: its request stands, and
+/// only a stop, whose end is the block's reset, leaves it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacBusy {
+    /// The activity read last.
+    pub activity: MacActivity,
 }
 
 /// Closed HAL authority for reviewed runtime Wi-Fi MAC transactions.
@@ -291,6 +237,106 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
     #[cfg(any(test, feature = "test-support"))]
     pub fn over(registers: &'registers mut WifiRadioRegisters<M>) -> Self {
         Self { registers }
+    }
+
+    /// Clock the MAC core with its runtime stop held, after a completed cold
+    /// preparation (`prepared`, one an opening) and before the receive ring's
+    /// cold publication writes BASE. The opening makes the four transmit
+    /// queues' idle rights, which the reset after its stop takes back.
+    pub fn open_core(
+        &mut self,
+        prepared: crate::radio::ieee80211::init::MacPrepared,
+    ) -> (MacCoreOpen, crate::radio::ieee80211::tx_queue::TxQueues) {
+        let crate::radio::ieee80211::init::MacPrepared { _private: () } = prepared;
+        self.registers.prepare_mac_runtime();
+        (
+            MacCoreOpen { _private: () },
+            crate::radio::ieee80211::tx_queue::TxQueues::opened(),
+        )
+    }
+
+    /// Release the MAC's receive with the walker started on a published
+    /// ring: [`Self::resume`]'s writes.
+    pub fn start_receive(
+        &mut self,
+        _walker: &crate::radio::ieee80211::dma::receive::WalkerEnabled,
+    ) {
+        self.resume();
+    }
+
+    /// Ask the MAC to stop and wait until it is idle: the request, the
+    /// vendor's 20 µs, the activity read until idle, the vendor's 5 µs. The
+    /// walker, the ring and the interrupt banks stay as they are, as the
+    /// vendor leaves them. The request stays until [`Self::resume`] or a stop.
+    ///
+    /// The request cuts a chain on the air (`HW_WIFIMAC_STOP_CUTS_TX_20261118`):
+    /// that there is none is the caller's proof.
+    ///
+    /// It spins for at most 45 µs (20, 20 and 5) and masks nothing. SOURCE:
+    /// the activity reads idle 0.5 to 3 µs after the request
+    /// (`HW_WIFIMAC_STOP_THEN_WALKER_EDGE_20261119`), or as the first 20 µs
+    /// end (`HW_WIFIMAC_STOP_WALKER_FIRST_20261119`); the vendor polls with
+    /// no bound.
+    ///
+    /// SOURCE: complete pinned `libpp[hal_mac.o]::hal_mac_deinit`
+    /// (`BLOB_LIBPP_MAC_CHANNEL_SWITCH`).
+    ///
+    /// # Errors
+    ///
+    /// [`MacBusy`]: the MAC did not go idle, which the hardware must not do.
+    pub fn quiet<K: oer_portable_settle::SettleCounter + ?Sized>(
+        &mut self,
+        counter: &K,
+    ) -> Result<(), MacBusy> {
+        use oer_portable_settle::{Settle, hold, settle};
+        self.registers.request_mac_channel_stop_without_power_save();
+        hold(Settle::new(MAC_STOP_HOLD, counter));
+        let mut last = self.registers.mac_activity();
+        if !last.is_idle() {
+            settle(Settle::new(MAC_IDLE_WAIT, counter), || {
+                last = self.registers.mac_activity();
+                last.is_idle().then_some(())
+            })
+            .map_err(|_| MacBusy { activity: last })?;
+        }
+        hold(Settle::new(MAC_IDLE_HOLD, counter));
+        Ok(())
+    }
+
+    /// Let the MAC run again: the stop request released, then the
+    /// no-power-save REGDMA link selected; nothing read.
+    ///
+    /// SOURCE: complete pinned `libpp[if_hwctrl.o]::ic_mac_init`:
+    /// `hal_mac_init`, then `pwr_hal_select_wifimac_regdma_link`
+    /// (`BLOB_LIBPP_MAC_CHANNEL_SWITCH`).
+    pub fn resume(&mut self) {
+        self.registers.resume_mac_channel_without_power_save();
+        self.registers.select_wifi_no_power_save_regdma_link();
+    }
+
+    /// The MAC's stop request after the walker's edge, held for
+    /// [`MAC_STOP_HOLD`] on `counter`. Nothing is read: no activity field
+    /// decides the stop, whose end is the block's reset.
+    pub(crate) fn request_stop<K: oer_portable_settle::SettleCounter + ?Sized>(
+        &mut self,
+        edge: crate::radio::ieee80211::dma::receive::WalkerEdge,
+        counter: &K,
+    ) {
+        let crate::radio::ieee80211::dma::receive::WalkerEdge { .. } = edge;
+        self.registers.request_mac_channel_stop_without_power_save();
+        oer_portable_settle::hold(oer_portable_settle::Settle::new(MAC_STOP_HOLD, counter));
+    }
+
+    /// Stop the station's TSF.
+    /// [`WifiRadioRegisters::stop_station_tsf`](crate::radio::ieee80211::registers::WifiRadioRegisters::stop_station_tsf).
+    pub fn stop_station_tsf(&mut self) {
+        self.registers.stop_station_tsf();
+    }
+
+    /// Stop the access point's TSF.
+    /// [`WifiRadioRegisters::stop_softap_tsf`](crate::radio::ieee80211::registers::WifiRadioRegisters::stop_softap_tsf).
+    pub fn stop_access_point_tsf(&mut self) {
+        self.registers.stop_softap_tsf();
     }
 
     /// Program `queue` for the chain whose first descriptor is `head` and
@@ -357,44 +403,6 @@ impl<'registers> WifiMacHal<'registers> {
         self.registers
     }
 
-    /// Clock the MAC core with its runtime stop held, after a completed cold
-    /// preparation (`prepared`, one an opening) and before the receive ring's
-    /// cold publication writes BASE. The opening makes the four transmit
-    /// queues' idle rights, which the reset after its stop takes back.
-    pub fn open_core(
-        &mut self,
-        prepared: crate::radio::ieee80211::init::MacPrepared,
-    ) -> (MacCoreOpen, crate::radio::ieee80211::tx_queue::TxQueues) {
-        let crate::radio::ieee80211::init::MacPrepared { _private: () } = prepared;
-        open_core(self.pac_mut())
-    }
-
-    /// Release the MAC's receive with the walker started on a published
-    /// ring: the two writes of the vendor's restart, nothing read.
-    pub fn start_receive(
-        &mut self,
-        _walker: &crate::radio::ieee80211::dma::receive::WalkerEnabled,
-    ) {
-        start_receive(self.pac_mut());
-    }
-
-    /// The MAC's stop request after the walker's edge, held for
-    /// [`MAC_STOP_HOLD`] on `counter`. Nothing is read: no activity field
-    /// decides the stop.
-    pub fn request_stop<K: oer_portable_settle::SettleCounter + ?Sized>(
-        &mut self,
-        edge: crate::radio::ieee80211::dma::receive::WalkerEdge,
-        counter: &K,
-    ) -> StopRequested {
-        let crate::radio::ieee80211::dma::receive::WalkerEdge { .. } = edge;
-        request_stop(self.pac_mut(), counter)
-    }
-
-    /// Read back the common gates held by cold MAC preparation.
-    pub fn mac_core_gates_closed(&self) -> bool {
-        self.pac().mac_core_gates_closed()
-    }
-
     pub fn configure_open_promiscuous_receive(&mut self) {
         self.pac_mut().configure_open_mac_promiscuous_receive();
     }
@@ -413,30 +421,6 @@ impl<'registers> WifiMacHal<'registers> {
     /// Apply the complete three-RMW ROM low-rate gate transaction.
     pub fn configure_phy_low_rate(&mut self, state: crate::types::PhyLowRate) {
         self.pac_mut().configure_phy_low_rate(state);
-    }
-
-    /// Begin the reviewed no-power-save MAC quiesce sequence before PHY
-    /// retuning. Sequencing belongs to the HAL; the PAC method is only the
-    /// register-local RMW transaction.
-    pub fn request_channel_stop(&mut self) {
-        self.pac_mut().request_mac_channel_stop_without_power_save();
-    }
-
-    /// Sample the hardware activity field used by the bounded HAL poll.
-    pub fn channel_active_state(&self) -> u8 {
-        self.pac().mac_channel_active_state()
-    }
-
-    /// Finish a channel switch and return the selected REGDMA link for
-    /// diagnostics. Delays and polling remain outside the PAC.
-    pub fn restart_after_channel_switch(&mut self) -> u8 {
-        // SOURCE: complete `libpp[if_hwctrl.o]::ic_mac_init -> hal_mac_init ->
-        // pwr_hal_select_wifimac_regdma_link` in
-        // `BLOB_LIBPP_MAC_CHANNEL_SWITCH`. This is intentionally a HAL
-        // sequence: the PAC exposes only the two register-local operations.
-        self.pac_mut().resume_mac_channel_without_power_save();
-        self.pac_mut().select_wifi_no_power_save_regdma_link();
-        self.pac_mut().wifi_mac_regdma_link()
     }
 
     /// Publish one interface receive address through the complete register
@@ -569,11 +553,6 @@ impl<'registers> WifiMacHal<'registers> {
     /// owner. The entry's index lies in the table by its type.
     pub fn ccmp_entry_is_valid(&self, index: MacKeyEntryIndex) -> bool {
         self.pac().mac_key_entry_is_valid(index)
-    }
-
-    /// Stop the access-point TSF using the complete reviewed vendor leaf.
-    pub fn stop_access_point_tsf(&mut self) {
-        self.pac_mut().stop_softap_tsf();
     }
 
     /// Start a new access-point TSF epoch through the reviewed selector-zero

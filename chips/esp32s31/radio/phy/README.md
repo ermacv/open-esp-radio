@@ -199,13 +199,12 @@ The operations (`target_port::owner`):
   are held again, `phy_wakeup_init` restores the retained registration
   without calibration and `PHY_CALIBRATION` is released, whatever its
   outcome;
-- `select_channel` and `switch_channel` take `RfOpen` and give the next
+- `select_channel` takes `RfOpen` and gives the next
   on the new channel; a failure leaves RF out, so no view is left on a
   channel the hardware does not hold (the chip-ui case
-  `no_view_after_a_channel_selection`). They are lent
-  Wi-Fi's clocked client, and build the channel's registers from the PHY's
-  module and the client's MAC; the switch stops and restarts the Wi-Fi MAC
-  around the retune;
+  `no_view_after_a_channel_selection`). It touches nothing of the MAC: who
+  runs a MAC quiets it first and lets it run again after
+  (the port's `run::RunUp::quiet`);
 - `track` takes `RfOpen` and gives the next with its outcome: one pass of `phy_param_track_tot`, Wi-Fi's
   only. As the vendor's periodic timer, it runs under the PHY lock alone
   (the guard's domain) and brackets its RF-sensitive regions with the
@@ -434,7 +433,7 @@ and none waits on the timer.
 
 The channel ([`target_port::channel`](src/target_port/channel.rs),
 `phy_chip_set_chan`) is one plain function, called whole by the registration's
-baseband, `select_channel`, `switch_channel` and the calibration
+baseband, `select_channel` and the calibration
 tracking's restore, each at the depth of forced TX/RX it holds. Three
 scopes hold its levels (`scope::within`): the AGC off (its
 take-down the DC memory's clear and the AGC's enable), inside it the

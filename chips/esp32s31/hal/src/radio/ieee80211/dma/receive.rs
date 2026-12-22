@@ -273,7 +273,7 @@ pub struct WalkerStart {
 /// ```
 #[must_use = "the walker's edge takes it"]
 pub struct WalkerEnabled {
-    _private: (),
+    pub(in crate::radio::ieee80211) _private: (),
 }
 
 /// The walker's edge made: its enable cleared and ordered. The MAC's stop
@@ -422,7 +422,7 @@ where
                 reason = "the receive ring's release proof: the block's reset"
             )]
             // SAFETY: `reset` is made only as the receive part of the radio
-            // domain's reset of the MAC block after a stop (`reset_stopped_wifi_mac_block`), which
+            // domain's reset of the MAC block after a stop (`reset_halted_wifi_mac`), which
             // takes the MAC's stop request, which takes the walker's edge,
             // which takes the walker's one start of a publication: the reset
             // followed this ring's edge and stop request. The ring holds the

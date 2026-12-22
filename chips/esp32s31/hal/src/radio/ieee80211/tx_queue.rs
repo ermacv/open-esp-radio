@@ -104,10 +104,10 @@ impl TxQueues {
 
 /// The transmit part of the MAC block's reset after a stop: every queue's
 /// chain ended (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`). Only
-/// [`RadioDomain::reset_stopped_wifi_mac_block`] makes one, beside the
+/// [`RadioDomain::reset_halted_wifi_mac`] makes one, beside the
 /// receive's part.
 ///
-/// [`RadioDomain::reset_stopped_wifi_mac_block`]: crate::radio::domain::RadioDomain::reset_stopped_wifi_mac_block
+/// [`RadioDomain::reset_halted_wifi_mac`]: crate::radio::domain::RadioDomain::reset_halted_wifi_mac
 ///
 /// ```compile_fail,E0451
 /// use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::TxStopReset;

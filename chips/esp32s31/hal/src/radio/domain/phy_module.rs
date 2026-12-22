@@ -191,18 +191,6 @@ impl<'m, 'a, P: RadioPlacement> Clocked<'m, 'a, P> {
     pub fn loan(&mut self) -> PhyLoan<'_, P> {
         self.module.radio.phy_loan(self.module.bus)
     }
-
-    /// The PHY's registers and route state for a channel operation.
-    pub(crate) fn parts_mut(
-        &mut self,
-    ) -> (
-        &mut crate::radio::phy::RadioPhyRegisters<P>,
-        &mut super::PhyRouteState,
-        &mut AnalogBus<P::I2c, P::I2cRam>,
-    ) {
-        let (registers, restore) = self.module.radio.phy_parts_mut();
-        (registers, restore, self.module.bus)
-    }
 }
 
 /// The PHY calibration module's clocks held for one registration's or

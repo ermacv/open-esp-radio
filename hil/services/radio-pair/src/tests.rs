@@ -384,6 +384,29 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             })),
         ),
         (
+            "moved",
+            encoded_length(&Moved::Moved {
+                quiet_cycles: u32::MAX,
+                deaf_micros: u32::MAX,
+            }),
+        ),
+        (
+            "reset words",
+            encoded_length(&{
+                let words = TakenBack {
+                    rx_active: u8::MAX,
+                    rx_ack: u8::MAX,
+                    wifi_default: u8::MAX,
+                    set: u32::MAX,
+                };
+                ResetWordsRead::Read {
+                    first: words,
+                    running: words,
+                    reset: words,
+                }
+            }),
+        ),
+        (
             "level restarted",
             encoded_length(&LevelRestarted::Restarted {
                 late_polls: u32::MAX,
@@ -624,12 +647,12 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     assert_eq!(shared.len(), 15);
     // Each side's own: the sender eight endpoints and eight answers (the
     // keyed run's, the stream's and the transmit queues' two among them),
-    // the receiver thirteen and twelve (the hand-over's, the take-down's,
+    // the receiver fifteen and fourteen (the hand-over's, the take-down's,
     // the warm reset's, the restore fields', the last pass's, the
-    // agreement's and the marks' among them; the power words answer with the
-    // page).
+    // agreement's, the marks', the move's and the reset words' among them;
+    // the power words answer with the page).
     assert_eq!(sender.len(), 15 + 16);
-    assert_eq!(receiver.len(), 15 + 25);
+    assert_eq!(receiver.len(), 15 + 29);
 }
 
 fn signal_of(values: &[i8]) -> Signal {

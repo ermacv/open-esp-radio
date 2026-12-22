@@ -1,7 +1,5 @@
 //! IEEE 802.11 MAC, baseband and channel hardware operations.
 
-pub mod channel;
-
 pub mod client;
 
 /// The Wi-Fi MAC DMA: descriptors, the RX walker, its ring and arena, the TX

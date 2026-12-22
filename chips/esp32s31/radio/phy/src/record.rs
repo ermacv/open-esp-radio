@@ -169,9 +169,6 @@ pub enum WaitSite {
     /// The retained wake's synthesizer readiness: its deadline and its
     /// polls.
     WakeFrequencyReady,
-    /// A channel switch's MAC stop: its settles and the polls of the MAC's
-    /// idle state.
-    ChannelMacIdle,
 }
 
 /// The transaction whose wait ran out.
@@ -207,9 +204,6 @@ pub enum Transaction {
     /// The TX DC comparators did not report their measurement ready within
     /// their poll.
     TxDcReady,
-    /// The MAC did not report its idle state within its polls after its
-    /// stop.
-    MacIdle,
     /// The wait's deadline is past the timer's range: the wait did not
     /// run its length.
     DeadlineRefused,
@@ -231,7 +225,6 @@ pub(crate) enum Cause {
     EstimatorReady,
     SarReady,
     TxDcReady,
-    MacIdle,
     DeadlineRefused,
 }
 
@@ -251,7 +244,6 @@ impl Transaction {
             Self::EstimatorReady => Cause::EstimatorReady,
             Self::SarReady => Cause::SarReady,
             Self::TxDcReady => Cause::TxDcReady,
-            Self::MacIdle => Cause::MacIdle,
             Self::DeadlineRefused => Cause::DeadlineRefused,
         }
     }

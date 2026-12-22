@@ -1,7 +1,6 @@
 //! The PHY's owner over a radio domain placed on a journal: each operation
 //! runs whole, over the devices' models, through the guard and the views the
-//! owner has on the chip. The channel's registers alone are lent otherwise:
-//! on the chip Wi-Fi's client lends them, and it is placed on the chip.
+//! owner has on the chip.
 
 use core::cell::Cell;
 
@@ -171,23 +170,13 @@ const FOURTEEN: ChannelRequest = ChannelRequest {
     width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
 };
 
-/// RF tuned to `request` by the channel's procedure.
+/// RF tuned to `request`.
 fn tuned<'g, 'a, 'l>(
     open: Open<'g, 'a, 'l>,
     sensor: &Sensor<'_, 'l>,
     request: ChannelRequest,
 ) -> Result<Open<'g, 'a, 'l>, PhyFault> {
-    open.tune_with(request, |place, request| {
-        let mut clocked = place.module.clocked();
-        crate::target_port::channel::channel::<_, _, _>(
-            place.timer,
-            &mut clocked.sensed(sensor),
-            &mut NoopPhyObserver,
-            &mut place.state,
-            crate::analog::pbus::ForceTxRxDepth::Outermost,
-            request,
-        )
-    })
+    open.select_channel(sensor, request, &mut NoopPhyObserver)
 }
 
 // The clock's words, an operation a case.
@@ -521,7 +510,7 @@ fn a_wake_let_go_leaves_the_phy_up_and_offers_nothing() {
 // What the views tell.
 
 #[test]
-fn the_last_pass_and_the_record_outlive_rf_closed_and_a_failure() {
+fn the_last_pass_and_the_record_outlive_rf_closed() {
     let at = Instant::from_micros(7);
     let command = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0);
     ready(|_log, place, sensor| {
@@ -542,9 +531,21 @@ fn the_last_pass_and_the_record_outlive_rf_closed_and_a_failure() {
             open.state().record().last().map(|last| last.site),
             Some(WaitSite::WakePbusClear)
         );
-        let failed = open.tune_with(FOURTEEN, |_place, _request| Err(PhyFault));
-        assert!(failed.is_err());
-        assert_eq!(phy.state().record().count(), 1, "the guard tells it still");
+    });
+}
+
+/// A failed operation takes no view of the state away: the guard tells the
+/// last pass and the record, the failure's wait added.
+#[test]
+fn the_last_pass_and_the_record_outlive_a_failure() {
+    let at = Instant::from_micros(7);
+    stuck(|_log, place, sensor| {
+        let mut phy = opened(place);
+        phy.0.state.mark_tracked(at);
+        assert!(tuned(open(&mut phy), sensor, FOURTEEN).is_err());
+        assert!(is_out(&mut phy));
+        assert_eq!(phy.state().tracked_at(), Some(at));
+        assert_eq!(phy.state().record().count(), 1);
     });
 }
 

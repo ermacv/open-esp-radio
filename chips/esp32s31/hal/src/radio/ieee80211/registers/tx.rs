@@ -1012,7 +1012,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             ],
             cca_force: cca.force().to_u8(),
             cca_aux_force: cca.phy_aux_force().to_u8(),
-            mac_active_state: self.mac_channel_active_state(),
+            mac_active_state: self.mac_activity().number(),
             hang: self.rx_hang_statistics_snapshot(),
             rx_mpdu_count: rx.read_mpdu_and_cfo().mpdu_count(),
             rx_signal_count: rx.read_signal_field().count(),

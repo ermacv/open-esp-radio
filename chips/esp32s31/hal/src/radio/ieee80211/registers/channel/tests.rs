@@ -1,4 +1,4 @@
-//! The MAC side of a channel switch over host memory.
+//! The MAC's stop request and its release over host memory.
 
 use crate::radio::ieee80211::registers::HostWords;
 
@@ -30,5 +30,14 @@ fn regdma_link_selects_the_no_power_save_link() {
     let mut memory = HostWords::filled(0);
     let mut owners = memory.owners();
     owners.registers.select_wifi_no_power_save_regdma_link();
-    assert_eq!(owners.registers.wifi_mac_regdma_link(), 4);
+    assert_eq!(
+        owners
+            .registers
+            .mac
+            .wifi_mac_regdma_control
+            .read_regdma_control()
+            .active_link()
+            .to_u8(),
+        4
+    );
 }

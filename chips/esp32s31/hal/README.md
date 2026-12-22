@@ -418,9 +418,10 @@ Bluetooth TX-power control's `Restore` writes the byte the registration's
 analog configuration wrote), and the RX-DCO control field is cleared and
 left at the value a stand run found it to hold (`rx_dco::clear_control`,
 `rx_dco::leave_control`).
-The right comes back for the reunion only through that take-down. A channel operation takes the client's
-`channel_hal`, a borrow of the PHY's module's `Clocked` view, the sensor and the MAC. Letting a loan go gives
-nothing back, because nothing left the domain.
+The right comes back for the reunion only through that take-down. A channel operation takes the
+domain's loan and the sensor alone: the MAC is quiet around it, which is its
+own owner's to see to (`WifiMacHal::quiet`). Letting a loan go gives nothing
+back, because nothing left the domain.
 
 ## Typical AES
 

@@ -374,6 +374,7 @@ enum Wrote {
 struct Enable(Vec<Wrote>);
 
 impl BankEnable for Enable {
+    type Mask = MacInterruptMask;
     fn publish(&mut self, _mask: MacInterruptMask) {
         self.0.push(Wrote::Published);
     }

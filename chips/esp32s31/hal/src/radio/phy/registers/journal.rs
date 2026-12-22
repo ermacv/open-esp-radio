@@ -203,6 +203,30 @@ pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
         mut bus,
         sensor,
     } = parts(log, memories)?;
+    let mut radio = domain(log, memories, registers)?;
+    let mut right = crate::radio::domain::PhyStateRight::issued();
+    let answer = run(radio.phy_module(&mut right, &mut bus), sensor);
+    right.returned();
+    Ok(answer)
+}
+
+/// The radio's domain over `memories` of `log`, its modem clocks free: what a
+/// test of its operations on another part of the same journal runs on.
+pub(crate) fn with_domain<'l, A: Answers, M: Copy, R>(
+    log: &'l JournalLog<A, M>,
+    memories: RadioMemories,
+    run: impl FnOnce(crate::radio::domain::RadioDomain<JournalPlacement<'l, A, M>>) -> R,
+) -> Result<R, HostTooSmall> {
+    let Parts { registers, .. } = parts(log, memories)?;
+    Ok(run(domain(log, memories, registers)?))
+}
+
+/// The radio's domain of `registers`.
+fn domain<'l, A: Answers, M: Copy>(
+    log: &'l JournalLog<A, M>,
+    memories: RadioMemories,
+    registers: RadioPhyRegisters<JournalPlacement<'l, A, M>>,
+) -> Result<crate::radio::domain::RadioDomain<JournalPlacement<'l, A, M>>, HostTooSmall> {
     let coexistence = crate::radio::modem::ownership::GrantTimerBlock {
         phy_grant_protect_timer: pac::coex::PhyGrantProtectTimer::new(Block::hooked(
             log,
@@ -219,7 +243,7 @@ pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
         pac::modem_lpcon::ModemLpconChipClocks::new(Block::hooked(log, memories.modem_lpcon)?),
         pac::hp_sys_clkrst::HpSysClkrstPll160::new(Block::hooked(log, memories.hp_sys_clkrst)?),
     );
-    let mut radio = crate::radio::domain::RadioDomain::new(
+    Ok(crate::radio::domain::RadioDomain::new(
         crate::radio::modem::SharedRadioRegisters {
             radio_phy: registers,
             coexistence,
@@ -227,11 +251,7 @@ pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
             platform,
         },
         PhyRouteState::new(crate::radio::phy::registration::PhyRegistration::new()),
-    );
-    let mut right = crate::radio::domain::PhyStateRight::issued();
-    let answer = run(radio.phy_module(&mut right, &mut bus), sensor);
-    right.returned();
-    Ok(answer)
+    ))
 }
 
 /// The modem's register bus clock's gate, as [`modem_bus_clock`] reads it.

@@ -72,6 +72,8 @@ The cases, their thresholds and the verdict are
 | `stop` | the stop; afterwards every step but the cold snapshot is refused until the next boot |
 | `level-wait` | before the bring-up: the radio level's task waits on its timer as asked, each wait read on both clocks, with hart 0's idle account (`cpu-load`, which the probe's manifest declares) over the request |
 | `restore-fields` | the boot's table of the written-back fields (above): each point in its order, its start and what it read; with the feature only, in every state but after the stop |
+| `move` | with the ring up: the MAC asked to stop and idle (`run::RunUp::quiet`, its queues' idle rights the proof that no chain is out), the PHY tuned to channel 1 and home, the MAC released; the cycles to idle and the time between | 
+| `reset-words` | the words of the MAC's block the vendor's `hal_deinit` writes and our stop leaves to the reset, read after the block's first reset, before the last turn's stop and after its reset |
 | `level-restart` | at rest (before a bring-up, or after a take-down): the radio level's task answers the end, reunites the radio and returns its start whole, the ring's parts with it (the composition claims them once; the descriptor table holds its descriptors exclusively, so the parts cross to the task by their type); the owner retires its line and starts it again, and answers the task's polls. With the radio up it is refused (`AlreadyUp`) |
 
 A step that fails answers its phase and index; the probe then refuses

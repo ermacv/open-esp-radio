@@ -176,21 +176,30 @@ impl<P: RadioPlacement> RadioDomain<P> {
         );
     }
 
+    /// Reset the block of a halted Wi-Fi MAC, after the walker's edge and the
+    /// MAC's stop request and its hold, which `halted` is. The same pulse
+    /// and write-back as [`RadioDomain::reset_wifi_mac_block`]; the part comes
+    /// back with the reset's proofs: the next preparation's, the receive
+    /// ring's and the transmit queues'. Every stop ends here: the reset, not
+    /// the MAC's activity, proves that the hardware no longer writes.
+    pub fn reset_halted_wifi_mac<M: crate::radio::ieee80211::registers::MacPlacement>(
+        &mut self,
+        halted: crate::radio::ieee80211::client::HaltedMac<M>,
+        width: crate::radio::phy::frequency::PhyChannelWidth,
+    ) -> crate::radio::ieee80211::client::ResetMac<M> {
+        let crate::radio::ieee80211::client::HaltedMac { access, clocks } = halted;
+        crate::radio::ieee80211::client::ResetMac {
+            access,
+            clocks,
+            reset: reset_wifi_mac_block(&mut self.state_mut().registers, width),
+            stopped: crate::radio::ieee80211::init::MacStopReset::after_stop(),
+        }
+    }
+
     /// Whether `module` is held, for a test of the accounting.
     #[cfg(test)]
     pub(crate) fn module_held(&self, module: ModemClockModule) -> bool {
         self.state().clocks.holds(module)
-    }
-    /// Borrow the shared PHY registers with the route restore state, for a
-    /// operation that also borrows a protocol's own registers.
-    pub(crate) fn phy_parts_mut(
-        &mut self,
-    ) -> (
-        &mut crate::radio::phy::RadioPhyRegisters<P>,
-        &mut PhyRouteState,
-    ) {
-        let state = self.state_mut();
-        (state.registers.radio_phy_mut(), &mut state.phy)
     }
 }
 
@@ -328,23 +337,6 @@ impl RadioDomain {
         reset_wifi_mac_block(self.registers_mut(), width)
     }
 
-    /// Reset the Wi-Fi MAC's block after its member's stop: the walker's
-    /// edge, then the MAC's stop request and its hold, which `stop` proves.
-    /// The same pulse and write-back as [`Self::reset_wifi_mac_block`]; the
-    /// answer adds the reset's two parts, the receive ring's and the
-    /// transmit queues'.
-    pub fn reset_stopped_wifi_mac_block(
-        &mut self,
-        _clocks: &crate::radio::ieee80211::client::WifiClocksOn,
-        stop: crate::radio::ieee80211::mac::StopRequested,
-        width: crate::radio::phy::frequency::PhyChannelWidth,
-    ) -> (
-        crate::radio::ieee80211::init::MacBlockReset,
-        crate::radio::ieee80211::init::MacStopReset,
-    ) {
-        reset_stopped_wifi_mac_block(self.registers_mut(), stop, width)
-    }
-
     /// Read the three words inside the `WIFI_MAC` block that this domain
     /// owns, without effect, for a probe's observation of the block's reset.
     pub fn foreign_wifi_mac_words(&self) -> crate::radio::modem::ForeignWifiMacWords {
@@ -373,7 +365,7 @@ pub(crate) trait MacBlockResetPort {
     );
 }
 
-impl MacBlockResetPort for SharedRadioRegisters {
+impl<P: RadioPlacement> MacBlockResetPort for SharedRadioRegisters<P> {
     fn set_wifi_mac_reset(&mut self, reset: oer_chips_esp32s31_pac::dictionaries::Reset) {
         self.radio_phy_mut().set_wifi_mac_reset(reset);
     }
@@ -395,24 +387,6 @@ pub(crate) fn reset_wifi_mac_block(
     port.set_wifi_mac_reset(oer_chips_esp32s31_pac::dictionaries::Reset::Released);
     port.write_back_wifi_mac_foreign_words(width);
     crate::radio::ieee80211::init::MacBlockReset::after_pulse()
-}
-
-/// Register transaction of [`RadioDomain::reset_stopped_wifi_mac_block`]:
-/// the stop's proof taken, the same pulse and write-back, the release's proof
-/// beside the block's.
-pub(crate) fn reset_stopped_wifi_mac_block(
-    port: &mut impl MacBlockResetPort,
-    stop: crate::radio::ieee80211::mac::StopRequested,
-    width: crate::radio::phy::frequency::PhyChannelWidth,
-) -> (
-    crate::radio::ieee80211::init::MacBlockReset,
-    crate::radio::ieee80211::init::MacStopReset,
-) {
-    let crate::radio::ieee80211::mac::StopRequested { _private: () } = stop;
-    (
-        reset_wifi_mac_block(port, width),
-        crate::radio::ieee80211::init::MacStopReset::after_stop(),
-    )
 }
 
 #[cfg(test)]

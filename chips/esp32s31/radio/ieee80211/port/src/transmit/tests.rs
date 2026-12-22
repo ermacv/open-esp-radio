@@ -797,6 +797,25 @@ fn a_detach_that_leaves_the_queue_enabled_raises_one_indication_and_holds_the_ch
     });
 }
 
+/// Nothing is out while no queue has a chain the hardware may hold; a queue
+/// that has one is named.
+#[test]
+fn nothing_is_out_only_when_no_queue_holds_a_chain() {
+    bench(|bench| {
+        assert!(bench.air.nothing_out().is_ok());
+        bench.send::<Station>(QUEUE, FIRST, &TxLink::OPEN, TxResponse::Ack, 7);
+        let out = bench.air.nothing_out().err().expect("the chain is out");
+        for (queue, is) in Index::<TX_QUEUES>::every().into_iter().zip(out.queues) {
+            assert_eq!(is == QueueOut::Chain, queue == QUEUE, "{queue:?}");
+        }
+        bench.queues.take_on_air(MODEL_QUEUE);
+        assert!(bench.air.nothing_out().is_err(), "on the air");
+        bench.queues.end(MODEL_QUEUE);
+        assert!(matches!(bench.end(), Ending::Settled(7, _)));
+        assert!(bench.air.nothing_out().is_ok());
+    });
+}
+
 #[test]
 fn the_reset_ends_every_chain_not_settled_aborted() {
     bench(|bench| {

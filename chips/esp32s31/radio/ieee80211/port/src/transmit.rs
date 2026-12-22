@@ -320,11 +320,48 @@ impl<Caps, C: Copy> TxAir<'_, Caps, C> {
         reset.retire(rights);
     }
 
+    /// The proof that nothing of the port is on the air: no queue has a chain
+    /// the hardware may still hold. A chain that ended and is not settled is
+    /// not on the air.
+    ///
+    /// # Errors
+    ///
+    /// [`StillOut`]: every queue whose chain is.
+    pub fn nothing_out(&self) -> Result<crate::run::NothingOut<'_>, StillOut> {
+        let out = StillOut {
+            queues: self.queues.each_ref().map(|air| match air {
+                Air::Free | Air::Ended { .. } => QueueOut::Nothing,
+                Air::Sending { .. } | Air::UntilReset { .. } => QueueOut::Chain,
+            }),
+        };
+        if out.queues.contains(&QueueOut::Chain) {
+            Err(out)
+        } else {
+            Ok(crate::run::NothingOut::proved())
+        }
+    }
+
     /// The last thing the hardware did in this opening that it must not:
     /// the diagnostic record, which the reset leaves.
     pub fn anomaly(&self) -> Option<TxAnomalyRecord> {
         self.anomaly
     }
+}
+
+/// Whether a queue has a chain the hardware may still hold.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QueueOut {
+    /// None.
+    Nothing,
+    /// One, on the air, waiting for it, or held until the reset.
+    Chain,
+}
+
+/// The queues that keep the port's air from being empty.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StillOut {
+    /// Each hardware queue, in order.
+    pub queues: [QueueOut; TX_QUEUES],
 }
 
 /// The device, lent for one call of the book: the MAC, the installation,

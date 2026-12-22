@@ -25,8 +25,11 @@
 //! - An **anomaly** of the walk (what the hardware must not do) raises one
 //!   indication with no payload ([`Indication`]) and ends the keeper's
 //!   service: its outcome keeps it ([`KeeperOutcome`]), given with its end.
-//! - The MAC bank's enable word is held as a guard ([`Masked`],
+//! - Each interrupt bank's enable word is held as a guard ([`Masked`],
 //!   [`Unmasked`]) whose drop masks every source.
+//! - The MAC's run ([`run`]) is a place whose view offers what its state
+//!   allows: the quiet around a move of the channel, the release after it,
+//!   and from every state the halt whose end is the block's reset.
 //! - The port ([`Receive`]) starts the keeper with the published ring (the
 //!   acceptance point) and then publishes the bank's mask; its stop masks
 //!   the bank, raises [`Order::Stop`], pends the keeper's line, awaits its
@@ -44,6 +47,7 @@
 extern crate std;
 
 use oer_chips_esp32s31_hal::radio::ieee80211::init::MacInterruptMask;
+use oer_chips_esp32s31_hal::radio::ieee80211::registers::MacPlacement;
 use oer_chips_esp32s31_hal::system::owner::MacInterruptEnable;
 use oer_chips_family_drivers_receive_list::{Anomaly, RebindBlocked};
 use oer_chips_family_platform_port::LevelRun;
@@ -55,6 +59,7 @@ use oer_portable_receive_keeper::{Down, Ends, Place, Served, Stop};
 mod mac;
 mod port;
 mod ring;
+pub mod run;
 pub mod transmit;
 pub use mac::{MacEvents, MacRaise, MacSeen, mac_hand_over, wifi_interrupt};
 pub use port::{AtRest, KeeperParts, Receive, Running, Stopped};
@@ -383,16 +388,20 @@ pub struct PortEnds<
     pub question: Asker<W>,
 }
 
-/// What the MAC bank's enable word is to its guard: a mask published, and
-/// every source masked.
+/// What a bank's enable word is to its guard: a mask published, and every
+/// source masked.
 pub trait BankEnable {
+    /// What a publication names.
+    type Mask;
     /// Publish `mask`.
-    fn publish(&mut self, mask: MacInterruptMask);
+    fn publish(&mut self, mask: Self::Mask);
     /// Mask every source; nothing is acknowledged.
     fn mask_all(&mut self);
 }
 
-impl BankEnable for MacInterruptEnable {
+impl<M: MacPlacement> BankEnable for MacInterruptEnable<M> {
+    type Mask = MacInterruptMask;
+
     fn publish(&mut self, mask: MacInterruptMask) {
         self.publish_mac_interrupt_mask(mask);
     }
@@ -401,7 +410,8 @@ impl BankEnable for MacInterruptEnable {
     }
 }
 
-/// The MAC bank's enable word as its port holds it: a borrow of the word,
+/// A bank's enable word as its port holds it (the MAC bank's, the power
+/// bank's): a borrow of the word,
 /// masked or unmasked, whose drop masks every source (a store and its
 /// fence, no wait). The two states are [`Masked`] and [`Unmasked`]; a
 /// transition moves the bank whole, so the borrow is taken once, when the
@@ -416,11 +426,11 @@ impl<E: BankEnable> Drop for Bank<'_, E> {
     }
 }
 
-/// The MAC bank masked.
+/// A bank masked.
 #[must_use = "the bank is the port's: masked until its mask is published"]
 pub struct Masked<'e, E: BankEnable>(Bank<'e, E>);
 
-/// The MAC bank unmasked: its events reach their handler until it is masked
+/// A bank unmasked: its events reach their handler until it is masked
 /// again or dropped.
 #[must_use = "the bank is masked again when its guard ends"]
 pub struct Unmasked<'e, E: BankEnable>(Bank<'e, E>);
@@ -434,7 +444,7 @@ impl<'e, E: BankEnable> Masked<'e, E> {
     }
 
     /// Publish `mask`: the bank unmasked.
-    pub fn publish(self, mask: MacInterruptMask) -> Unmasked<'e, E> {
+    pub fn publish(self, mask: E::Mask) -> Unmasked<'e, E> {
         let Self(bank) = self;
         bank.enable.publish(mask);
         Unmasked(bank)

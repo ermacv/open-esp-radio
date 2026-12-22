@@ -161,47 +161,6 @@ fn the_mac_block_reset_pulses_before_it_writes_back() {
     );
 }
 
-/// The reset after a stop is the same pulse and write-back, made once for
-/// the stop request it takes, with the release's proof beside the block's.
-#[test]
-fn the_reset_after_a_stop_is_the_same_pulse_and_gives_the_release_proof() {
-    #[derive(Debug, PartialEq)]
-    enum Write {
-        Reset(oer_chips_esp32s31_pac::dictionaries::Reset),
-        WriteBack(crate::radio::phy::frequency::PhyChannelWidth),
-    }
-    struct Port(std::vec::Vec<Write>);
-    impl super::MacBlockResetPort for Port {
-        fn set_wifi_mac_reset(&mut self, reset: oer_chips_esp32s31_pac::dictionaries::Reset) {
-            self.0.push(Write::Reset(reset));
-        }
-        fn write_back_wifi_mac_foreign_words(
-            &mut self,
-            width: crate::radio::phy::frequency::PhyChannelWidth,
-        ) {
-            self.0.push(Write::WriteBack(width));
-        }
-    }
-    let mut port = Port(std::vec::Vec::new());
-    let stop = crate::radio::ieee80211::mac::StopRequested { _private: () };
-    let (
-        crate::radio::ieee80211::init::MacBlockReset { .. },
-        crate::radio::ieee80211::init::MacStopReset { .. },
-    ) = super::reset_stopped_wifi_mac_block(
-        &mut port,
-        stop,
-        crate::radio::phy::frequency::PhyChannelWidth::Mhz40SecondaryAbove,
-    );
-    assert_eq!(
-        port.0,
-        [
-            Write::Reset(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted),
-            Write::Reset(oer_chips_esp32s31_pac::dictionaries::Reset::Released),
-            Write::WriteBack(crate::radio::phy::frequency::PhyChannelWidth::Mhz40SecondaryAbove)
-        ]
-    );
-}
-
 /// The take-down's record is kept as the last one; absent before the first.
 #[test]
 fn the_last_take_down_is_the_one_recorded_last() {

@@ -221,6 +221,7 @@ impl oer_chips_family_platform_port::LevelTaskLine for Line {
 struct Enable(Log);
 
 impl BankEnable for Enable {
+    type Mask = MacInterruptMask;
     fn publish(&mut self, _mask: MacInterruptMask) {
         self.0.borrow_mut().push(Event::Published);
     }

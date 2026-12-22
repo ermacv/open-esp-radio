@@ -51,17 +51,6 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             });
         oer_portable_riscv::fence();
     }
-
-    /// Whether every common MAC disable gate is still asserted.
-    pub fn mac_core_gates_closed(&self) -> bool {
-        matches!(
-            self.mac
-                .wifi_mac_core_enable
-                .read_core_enable_control()
-                .bits_4_7_opaque_variant(),
-            Some(Bits4_7Opaque::Disabled)
-        )
-    }
 }
 
 #[cfg(test)]
