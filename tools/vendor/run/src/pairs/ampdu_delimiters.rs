@@ -14,40 +14,35 @@ use core::mem::MaybeUninit;
 use oer_chips_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
 use oer_chips_esp32s31_hal::radio::ieee80211::dma::space::HostDma;
 use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::{
-    TxInstallation, TxMic, TxPlace, TxPsdu,
+    TX_ENTRY_BYTES, TxInstallation, TxPlace,
 };
 use oer_chips_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
 use oer_chips_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
 use oer_chips_esp32s31_hal::radio::ieee80211::registers::{
-    MAC_TX_POWER_RATE_COUNT, MacLegacyLength, MacLegacyRate, MacLegacyTxParameters,
-    MacLegacyTxProgram, MacLegacyTxResponse, MacMinimumMpduLength, MacTxControlFrame,
-    MacTxPowerCode, MacTxPowerPair, MacTxPowerTable, MacTxProgram, MacTxProtection,
-    MacTxQueueSettings,
+    MAC_TX_POWER_RATE_COUNT, MacTxPowerPair, MacTxPowerTable,
 };
 use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::TxQueues;
 use oer_chips_esp32s31_hal::system::memory::dma_static::Placed;
 use oer_chips_esp32s31_radio_ieee80211_port::transmit::{
-    Programmed, ProgrammedAggregate, QueueProgram, Solicits, TX_QUEUES, TxAir, TxAmpdu, TxDevice,
-    TxFrame, TxIndication, TxLink,
+    TX_QUEUES, TxAir, TxDevice, TxIndication, TxLink,
 };
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_chips_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
 use oer_chips_family_radio_ieee80211_transmit_book::{Device as _, Free as _};
 use oer_portable_address_space::{Address, Image as Space, Offset};
-use oer_portable_bounded::bits::U32;
 use oer_portable_bounded::{Index, Length};
 use oer_portable_memory::zeroed::ZeroedStatic;
-use oer_protocols_ieee80211_contracts_port::PhyRate;
 use oer_protocols_ieee80211_contracts_port::owner::Station;
+use oer_protocols_ieee80211_contracts_port::{AggregatePpdu, PhyRate, Protection, RadioPort as _};
+use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
-use oer_protocols_ieee80211_wire::phy::{
-    HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth,
-};
+use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtMcs, HtRate, PpduBandwidth};
 use oer_tools_analysis_journal_run::planes::Mark;
 use oer_tools_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_tools_test_journal::{AsWritten, JournalLog};
 
+use super::rates::{Minted, with_port};
 use super::{Devices, Made, Pair, Start, Step, Structures};
 
 /// One case: the rate the aggregate is sent at, the recipient's minimum
@@ -179,6 +174,8 @@ pub const PAIR: Pair<Case> = Pair {
     start: Start::RomInLibrary,
     arguments: |_| vec![(Reg::A0, FRAME.get())],
     structures: Some(Structures { given, left }),
+    pointers: &[],
+    answers: super::Answers::Left,
     cases: &CASES,
     models,
     run_ours,
@@ -278,64 +275,6 @@ fn models(_case: Case) -> Devices {
 const FRAMES: usize = 2;
 const ROOM: usize = 512;
 
-/// Our side's program: the minimum the plan carries, as the product's
-/// engine counts it once a publication. Neither chain starts, so neither
-/// program is asked.
-struct Program;
-
-impl QueueProgram<(), MacMinimumMpduLength> for Program {
-    fn single<const BYTES: usize>(
-        &self,
-        (): &(),
-        frame: TxFrame<BYTES>,
-        settings: MacTxQueueSettings,
-        _powers: &MacTxPowerTable,
-    ) -> Programmed {
-        Programmed {
-            program: program(MacLegacyLength::of_psdu(frame.psdu), settings),
-            rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
-            solicits: Solicits::Ack,
-        }
-    }
-
-    fn minimum(&self, plan: &MacMinimumMpduLength) -> MacMinimumMpduLength {
-        *plan
-    }
-
-    fn aggregate(
-        &self,
-        _plan: &MacMinimumMpduLength,
-        _ampdu: TxAmpdu,
-        settings: MacTxQueueSettings,
-        _powers: &MacTxPowerTable,
-    ) -> ProgrammedAggregate {
-        ProgrammedAggregate {
-            program: program(
-                MacLegacyLength::of_psdu(TxPsdu::<0>::of(Length::ZERO, TxMic::None)),
-                settings,
-            ),
-            rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
-        }
-    }
-}
-
-fn program(length: MacLegacyLength, queue: MacTxQueueSettings) -> MacTxProgram {
-    let power = MacTxPowerCode::new(0);
-    MacTxProgram::Legacy(MacLegacyTxProgram::new(MacLegacyTxParameters {
-        control: MacTxControlFrame {
-            protection: MacTxProtection::None,
-            rate: MacLegacyRate::Ofdm6M,
-            power_primary: power,
-            power_alternate: power,
-        },
-        rate: MacLegacyRate::Ofdm6M,
-        length,
-        data_power: power,
-        response: MacLegacyTxResponse::Ack,
-        queue,
-    }))
-}
-
 struct Unraised;
 
 impl TxIndication for Unraised {
@@ -343,62 +282,28 @@ impl TxIndication for Unraised {
 }
 
 /// Ours: the frame and one after it laid through the device and linked as
-/// one aggregate, then the frame's entry read.
+/// one aggregate at the case's rate, as the contract's port mints it, then
+/// the frame's entry read. The chain does not start.
 fn run_ours<'c>(
     case: Case,
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
     memories: oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
 ) -> Result<Made, String> {
-    let octets = case
-        .rate
-        .wire()
-        .ok_or("no such rate")?
-        .minimum_subframe(case.spacing.wire());
-    let minimum = MacMinimumMpduLength::octets(
-        U32::new(octets).map_err(|_| format!("{octets} octets do not fit the field"))?,
-    );
-    let place: &'static ZeroedStatic<TxPlace<FRAMES, ROOM>> =
-        Box::leak(Box::new(ZeroedStatic::new()));
-    let place = Placed::host(place.try_take().ok_or("the place is taken")?);
-    let into: &'static mut MaybeUninit<TxInstallation<FRAMES, ROOM>> =
-        Box::leak(Box::new(MaybeUninit::uninit()));
-    let Ok(mut installation) = TxInstallation::claim::<HostDma>(into, place) else {
-        return Err("the installation is not placed".to_owned());
-    };
-    let mut air = MaybeUninit::uninit();
-    let mut air =
-        TxAir::<u8, (), MacMinimumMpduLength>::build(&mut air, TxQueues::for_host_model());
-    let powers = MacTxPowerTable::new(
-        [MacTxPowerPair {
-            primary: 0,
-            alternate: 0,
-        }; MAC_TX_POWER_RATE_COUNT],
-    );
-    let mpdu = usize::from(case.psdu)
-        .checked_sub(4)
-        .and_then(|octets| Length::<ROOM>::new(octets).ok())
-        .ok_or("the case's PSDU is no frame of the buffer")?;
-    let entry = with_mac(log, memories, |registers| {
-        let mut mac = WifiMacHal::over(registers);
-        let mut device = TxDevice {
-            mac: &mut mac,
-            installation: &mut installation,
-            air: &mut air,
-            program: &Program,
-            powers: &powers,
-            counter,
-            indication: &mut Unraised,
+    let linked = with_port(|port| {
+        let rate = case.rate.wire().ok_or("no such rate")?;
+        let rate = port
+            .rate(PhyRate::Ht(rate))
+            .and_then(|rate| port.ampdu_rate(rate))
+            .ok_or("the port does not aggregate at the rate")?;
+        let ppdu = AggregatePpdu {
+            rate: rate.in_bss(BssColor::ZERO),
+            minimum: rate.minimum_subframe(case.spacing.wire()),
+            protection: Protection::None,
         };
-        let (first, second) = (Index::constant::<0>(), Index::constant::<1>());
-        let [first, second] =
-            [first, second].map(|at| (at, device.lay(at, &TxLink::<Station>::OPEN, |_| mpdu)));
-        let queue = Index::<TX_QUEUES>::constant::<0>();
-        let free = device.free(queue).ok_or("the queue is not free")?;
-        let _linked = free.link_aggregate(first, core::iter::once(second), &minimum);
-        Ok::<_, String>(*device.installation.bytes(first.0).entry)
-    })
-    .map_err(|error| format!("{error:?}"))??;
+        link(case.psdu, &ppdu, counter, log, memories)
+    });
+    let entry = linked.ok_or("no port answers the rate")??;
     // The model's names of the two octets and the vendor's offsets agree.
     let mut fields = entry;
     let fields = WifiTxMetadataEntryMut::new(&mut fields).delimiters();
@@ -411,6 +316,56 @@ fn run_ours<'c>(
         entries: log.entries().len(),
         left: counts(&entry),
     })
+}
+
+/// The entry of a frame of `psdu` octets linked as the first of the two of
+/// `ppdu`.
+fn link<'c, 'id>(
+    psdu: u16,
+    ppdu: &AggregatePpdu<'id, Minted>,
+    counter: &crate::ours::Counting<'c, Devices>,
+    log: &'c JournalLog<Devices, Mark>,
+    memories: oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
+) -> Result<[u8; TX_ENTRY_BYTES], String> {
+    let place: &'static ZeroedStatic<TxPlace<FRAMES, ROOM>> =
+        Box::leak(Box::new(ZeroedStatic::new()));
+    let place = Placed::host(place.try_take().ok_or("the place is taken")?);
+    let into: &'static mut MaybeUninit<TxInstallation<FRAMES, ROOM>> =
+        Box::leak(Box::new(MaybeUninit::uninit()));
+    let Ok(mut installation) = TxInstallation::claim::<HostDma>(into, place) else {
+        return Err("the installation is not placed".to_owned());
+    };
+    let mut air = MaybeUninit::uninit();
+    let mut air = TxAir::<'id, Minted, u8>::build(&mut air, TxQueues::for_host_model());
+    let powers = MacTxPowerTable::new(
+        [MacTxPowerPair {
+            primary: 0,
+            alternate: 0,
+        }; MAC_TX_POWER_RATE_COUNT],
+    );
+    let mpdu = usize::from(psdu)
+        .checked_sub(4)
+        .and_then(|octets| Length::<ROOM>::new(octets).ok())
+        .ok_or("the case's PSDU is no frame of the buffer")?;
+    with_mac(log, memories, |registers| {
+        let mut mac = WifiMacHal::over(registers);
+        let mut device = TxDevice {
+            mac: &mut mac,
+            installation: &mut installation,
+            air: &mut air,
+            powers: &powers,
+            counter,
+            indication: &mut Unraised,
+        };
+        let (first, second) = (Index::constant::<0>(), Index::constant::<1>());
+        let [first, second] =
+            [first, second].map(|at| (at, device.lay(at, &TxLink::<Station>::OPEN, |_| mpdu)));
+        let queue = Index::<TX_QUEUES>::constant::<0>();
+        let free = device.free(queue).ok_or("the queue is not free")?;
+        let _linked = free.link_aggregate(first, core::iter::once(second), ppdu);
+        Ok::<_, String>(*device.installation.bytes(first.0).entry)
+    })
+    .map_err(|error| format!("{error:?}"))?
 }
 
 /// The octets of `psdu` with its own delimiter, padded to four.

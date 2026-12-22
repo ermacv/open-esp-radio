@@ -76,6 +76,7 @@ use oer_protocols_ieee80211_core_upper_mac::{
     rate_selection::{FrameRates, LinkGeneration, RateSelection},
 };
 use oer_protocols_ieee80211_wire::ampdu::AmpduLength;
+use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::{
     ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpHeader, CcmpKeyId},
@@ -218,6 +219,9 @@ pub struct DataLink<K> {
     /// follow its HE TXOP Duration RTS Threshold
     /// ([`ProtectionPolicy::every_he_txop_protection`](oer_protocols_ieee80211_core_upper_mac::ProtectionPolicy::every_he_txop_protection)).
     pub protection: oer_protocols_ieee80211_core_upper_mac::protection::BssProtection,
+    /// The color the link's HE PPDUs carry: the access point's BSS's while
+    /// it uses one, else [`BssColor::ZERO`].
+    pub color: BssColor,
 }
 
 impl<K> Clone for DataLink<K> {
@@ -234,6 +238,7 @@ impl<K> PartialEq for DataLink<K> {
             && self.ht == other.ht
             && self.windows == other.windows
             && self.protection == other.protection
+            && self.color == other.color
     }
 }
 impl<K> Eq for DataLink<K> {}
@@ -246,6 +251,7 @@ impl<K> core::fmt::Debug for DataLink<K> {
             .field("ht", &self.ht)
             .field("windows", &self.windows)
             .field("protection", &self.protection)
+            .field("color", &self.color)
             .finish()
     }
 }
@@ -1271,7 +1277,7 @@ where
             if joining.with(next).is_some() {
                 self.head = Head::Joining(joining);
                 return Some(Ppdu::Aggregate(AggregatePpdu {
-                    rate,
+                    rate: rate.in_bss(link.color),
                     minimum,
                     protection,
                 }));
@@ -1299,7 +1305,7 @@ where
         };
         Some(Ppdu::Single(SinglePlan {
             protection: policy.every_he_txop_protection(stage.rate.get()),
-            ..stage
+            ..stage.in_bss(link.color)
         }))
     }
 

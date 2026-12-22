@@ -28,6 +28,7 @@ use oer_protocols_ieee80211_testing_model::{
     MODEL_SHORT_AMPDU_MCS, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelAggregate, ModelCaps, ModelLink,
     ModelPort, ModelSingle, Programmed, Served, StationAccessPointModel, StationModel,
 };
+use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth,
 };
@@ -65,7 +66,7 @@ fn single<'id, L: Served, R>(port: &ModelPort<'id, L, MODEL_PLACES, R>) -> Model
         .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
         .expect("the model sends 6 Mb/s");
     TxStage {
-        rate,
+        rate: rate.in_bss(BssColor::ZERO),
         protection: Protection::None,
         response: TxResponse::Ack,
     }
@@ -86,7 +87,7 @@ fn aggregate<'id, L: Served, R>(port: &ModelPort<'id, L, MODEL_PLACES, R>) -> Mo
         .ampdu_rate(rate)
         .expect("the model aggregates at the HT rate");
     AggregatePpdu {
-        rate,
+        rate: rate.in_bss(BssColor::ZERO),
         minimum: rate
             .minimum_subframe(oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::Us16),
         protection: Protection::None,
@@ -651,7 +652,7 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
         match ppdu {
             Ppdu::Single(stage) => (stage.rate.get(), stage.protection, None),
             Ppdu::Aggregate(aggregate) => (
-                aggregate.rate.rate().get(),
+                aggregate.rate.get(),
                 aggregate.protection,
                 Some(aggregate.minimum.octets()),
             ),

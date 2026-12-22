@@ -1,17 +1,21 @@
-//! The sender's streams through the data plane (tasks/712): singles and HT
-//! aggregates under a Block Ack agreement the receiver's MAC holds, each
-//! stream's ends counted by the sender, its frames by the receiver, and the
-//! starts of the BlockAcks' windows held against the receiver's scoreboard.
+//! The sender's streams through the data plane (tasks/712): singles and
+//! aggregates of HT and HE under a Block Ack agreement the receiver's MAC
+//! holds, each stream's ends counted by the sender, its frames by the
+//! receiver, the starts of the BlockAcks' windows held against the
+//! receiver's scoreboard, and HE's rate and colour read in the HE-SIG-A the
+//! receiver captured.
 
 use std::time::Duration;
 
 use oer_hil_services_radio_pair::{
-    Agreed, Agreement, AgreementEntry, BlockAckSeen, Category, Disturb, EntryIs, Guard, HtAir,
-    Rate, Record, Spacing, Stream, StreamCipher, StreamEnded, StreamPpdu, StreamUnits, Streamed,
-    Width, Window, Windowed,
+    Agreed, Agreement, AgreementEntry, AmpduAir, BlockAckSeen, Category, Disturb, EntryIs, Guard,
+    HeAir, HeGuard, HtAir, Rate, Record, RtsThreshold, SingleAir, Spacing, Stream, StreamBss,
+    StreamCipher, StreamEnded, StreamPpdu, StreamUnits, Streamed, UnitAir, UnitFormat, Width,
+    Window, Windowed,
 };
 use oer_tools_hil_harness::{Cx, Failure};
 
+use crate::figures::mac;
 use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver, target};
 use crate::{RECEIVER, SENDER, STEP, keep, within};
 
@@ -19,6 +23,8 @@ use crate::{RECEIVER, SENDER, STEP, keep, within};
 const WINDOW: u8 = 64;
 /// The most frames the sender's port aggregates: its buffers.
 const MOST: u8 = 8;
+/// The most frames a sender built with `buffers-64` aggregates.
+const MOST_OF_64: u8 = 64;
 /// The receiver's window, which outlasts its lead and every stream: the longest, 200
 /// frames of 1 500 octets at 65 Mb/s, is on the air about 40 ms, and one
 /// whose every answer is lost ends by its attempts.
@@ -51,6 +57,10 @@ const fn stream(frames: u16, length: u16, ppdu: StreamPpdu) -> Stream {
         category: Category::BestEffort,
         cipher: StreamCipher::Open,
         ppdu,
+        bss: StreamBss {
+            color: 0,
+            threshold: RtsThreshold::Off,
+        },
         disturb: Disturb::Nothing,
     }
 }
@@ -60,7 +70,25 @@ const fn aggregates(spacing: Spacing, mcs: u8, guard: Guard, width: Width) -> St
     StreamPpdu::Aggregates {
         window: WINDOW,
         spacing,
-        rate: HtAir { mcs, guard, width },
+        rate: AmpduAir::Ht(HtAir { mcs, guard, width }),
+    }
+}
+
+/// HE's rate of `mcs` with the 2x HE-LTF and 0.8 us, in BCC: the first of
+/// its forms.
+const fn he(mcs: u8) -> HeAir {
+    HeAir {
+        mcs,
+        guard: HeGuard::Ltf2xNs800,
+    }
+}
+
+/// HE aggregates for a recipient of `spacing` at `rate`.
+const fn he_aggregates(spacing: Spacing, rate: HeAir) -> StreamPpdu {
+    StreamPpdu::Aggregates {
+        window: WINDOW,
+        spacing,
+        rate: AmpduAir::He(rate),
     }
 }
 
@@ -78,7 +106,9 @@ pub(crate) fn loads(cx: &mut Cx<'_>) -> Result<(), Failure> {
         &[
             Row {
                 name: "singles",
-                stream: disturbed(StreamPpdu::Singles { rate: Rate::Ofdm6M }),
+                stream: disturbed(StreamPpdu::Singles {
+                    rate: SingleAir::Legacy(Rate::Ofdm6M),
+                }),
                 largest: 0,
             },
             Row {
@@ -134,8 +164,9 @@ pub(crate) fn short_ht40(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 /// Full frames at MCS 3 in video, whose TXOP of 3 008 us holds six of them
 /// with their answer (2 888 us of the PPDU of 9 262 octets, SIFS, the
-/// BlockAck's 68 us at 6 Mb/s; a seventh would last 3 364 us), and in best
-/// effort, which has no limit.
+/// BlockAck's 68 us at 6 Mb/s; a seventh would last 3 364 us), in voice,
+/// whose 1 504 us hold two (994 us; a third would last 1 470 us), and in
+/// best effort, which has no limit.
 pub(crate) fn txop(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let full = stream(
         64,
@@ -158,6 +189,14 @@ pub(crate) fn txop(cx: &mut Cx<'_>) -> Result<(), Failure> {
                     ..full
                 },
                 largest: 6,
+            },
+            Row {
+                name: "voice",
+                stream: Stream {
+                    category: Category::Voice,
+                    ..full
+                },
+                largest: 2,
             },
         ],
     )
@@ -212,10 +251,251 @@ pub(crate) fn copy(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )
 }
 
+/// Singles of 100 octets in HE SU PPDUs at MCS 0: whether a board receives
+/// one from the other at all, with no HE association between them.
+pub(crate) fn he_singles(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let row = |name, mcs| Row {
+        name,
+        stream: stream(
+            64,
+            OF_100,
+            StreamPpdu::Singles {
+                rate: SingleAir::He(he(mcs)),
+            },
+        ),
+        largest: 0,
+    };
+    rows(cx, "stream-he-singles", &[row("mcs0", 0), row("mcs9", 9)])
+}
+
+/// HE aggregates of MSDUs of one octet and of 1 500, at the slowest rate and
+/// at the fastest, for a recipient without a minimum spacing and for one of
+/// 16 us. Of the full ones three fill the PPDU's 5.484 ms at MCS 0 (4 377
+/// us; a fourth would last 5 819 us).
+pub(crate) fn he_aggregated(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let row = |name, frames, length, spacing, mcs, largest| Row {
+        name,
+        stream: stream(frames, length, he_aggregates(spacing, he(mcs))),
+        largest,
+    };
+    let (none, us16) = (Spacing::NoRestriction, Spacing::Us16);
+    rows(
+        cx,
+        "stream-he",
+        &[
+            row("mcs0-short-none", 160, 1, none, 0, MOST),
+            row("mcs0-short-16us", 160, 1, us16, 0, MOST),
+            row("mcs9-short-none", 160, 1, none, 9, MOST),
+            row("mcs9-short-16us", 160, 1, us16, 9, MOST),
+            row("mcs0-full-none", 48, 1_500, none, 0, 3),
+            row("mcs9-full-16us", 160, 1_500, us16, 9, MOST),
+        ],
+    )
+}
+
+/// The same protected: the MIC inside an HE aggregate and in an S-MPDU.
+pub(crate) fn he_protected(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let row = |name, length, ppdu, largest| Row {
+        name,
+        stream: Stream {
+            cipher: StreamCipher::Ccmp128,
+            ..stream(160, length, ppdu)
+        },
+        largest,
+    };
+    rows(
+        cx,
+        "stream-he-protected",
+        &[
+            row(
+                "singles",
+                OF_100,
+                StreamPpdu::Singles {
+                    rate: SingleAir::He(he(0)),
+                },
+                0,
+            ),
+            row(
+                "short",
+                1,
+                he_aggregates(Spacing::NoRestriction, he(0)),
+                MOST,
+            ),
+            row("full", 1_500, he_aggregates(Spacing::Us16, he(9)), MOST),
+        ],
+    )
+}
+
+/// The fields of HE-SIG-A: the guard intervals with their HE-LTF the
+/// receiver takes and a BSS colour, each read in what it captured.
+pub(crate) fn he_fields(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let row = |name, guard, color| Row {
+        name,
+        stream: Stream {
+            bss: StreamBss {
+                color,
+                threshold: RtsThreshold::Off,
+            },
+            ..stream(
+                160,
+                OF_100,
+                he_aggregates(Spacing::NoRestriction, HeAir { guard, ..he(4) }),
+            )
+        },
+        largest: MOST,
+    };
+    use HeGuard::{Ltf2xNs800, Ltf2xNs1600, Ltf4xNs3200};
+    rows(
+        cx,
+        "stream-he-fields",
+        &[
+            row("ltf2-800ns", Ltf2xNs800, 0),
+            row("ltf2-1600ns", Ltf2xNs1600, 0),
+            row("ltf4-3200ns", Ltf4xNs3200, 0),
+            row("color-37", Ltf2xNs800, 37),
+        ],
+    )
+}
+
+/// A BSS whose TXOP Duration RTS Threshold protects every HE PPDU: singles
+/// and aggregates, the receiver's MAC counting the RTS it answered.
+pub(crate) fn he_rts(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let row = |name, ppdu, largest| Row {
+        name,
+        stream: Stream {
+            bss: StreamBss {
+                color: 0,
+                threshold: RtsThreshold::Every,
+            },
+            ..stream(64, OF_100, ppdu)
+        },
+        largest,
+    };
+    rows(
+        cx,
+        "stream-he-rts",
+        &[
+            row(
+                "singles",
+                StreamPpdu::Singles {
+                    rate: SingleAir::He(he(3)),
+                },
+                0,
+            ),
+            row(
+                "aggregates",
+                he_aggregates(Spacing::NoRestriction, he(3)),
+                MOST,
+            ),
+        ],
+    )
+}
+
+/// HE's bounds of time: at MCS 0 eight MSDUs of 664 octets, a PSDU of 5 662
+/// and a PPDU of 5 342 us, past the 3.5 ms the vendor stops at and within
+/// the PHY's 5.484 ms; and full frames at MCS 3 in video, whose TXOP holds
+/// seven (2 582 us), and in voice, whose TXOP holds three (1 154 us).
+pub(crate) fn he_time(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let full = stream(64, 1_500, he_aggregates(Spacing::NoRestriction, he(3)));
+    rows(
+        cx,
+        "stream-he-time",
+        &[
+            Row {
+                name: "mcs0-5342us",
+                stream: stream(64, 664, he_aggregates(Spacing::NoRestriction, he(0))),
+                largest: MOST,
+            },
+            Row {
+                name: "video",
+                stream: Stream {
+                    category: Category::Video,
+                    ..full
+                },
+                largest: 7,
+            },
+            Row {
+                name: "voice",
+                stream: Stream {
+                    category: Category::Voice,
+                    ..full
+                },
+                largest: 3,
+            },
+        ],
+    )
+}
+
+/// Aggregates of 64 MSDUs of one octet, from a sender built with as many
+/// buffers: at MCS 0, 2 690 us each, so that the receiver has the time to
+/// take what fills its ring.
+pub(crate) fn he_count(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    rows(
+        cx,
+        "stream-he-count",
+        &[Row {
+            name: "short-64",
+            stream: stream(640, 1, he_aggregates(Spacing::NoRestriction, he(0))),
+            largest: MOST_OF_64,
+        }],
+    )
+}
+
+oer_portable_wire::bitfield! {
+    /// HE-SIG-A1 of an HE SU PPDU, its first 26 bits, as the MAC captures
+    /// it; what lies above them the capture leaves zero.
+    ///
+    /// SOURCE: `WIFI_MAC.HE_SU_SIGNAL_A1`, whose fields the transmitting MAC
+    /// is given; `BLOB_LIBPP_DBG_DUMP_RX_PPDU`, which reads the captured
+    /// word's bits 25:23 as the transmitted one's.
+    struct HeSuSigA1[4] (little) {
+        he_su, with_he_su: bool = 0..1;
+        beam_change, with_beam_change: bool = 1..2;
+        uplink, with_uplink: bool = 2..3;
+        mcs, with_mcs: u8 = 3..7;
+        dcm, with_dcm: bool = 7..8;
+        color, with_color: u8 = 8..14;
+        reserved, with_reserved: bool = 14..15;
+        spatial_reuse, with_spatial_reuse: u8 = 15..19;
+        bandwidth, with_bandwidth: u8 = 19..21;
+        gi_ltf, with_gi_ltf: u8 = 21..23;
+        nsts, with_nsts: u8 = 23..26;
+    }
+}
+
+/// The HE-SIG-A1 a stream's HE PPDUs carry: an uplink HE SU PPDU of one
+/// stream at 20 MHz without DCM or spatial reuse, at `rate`, in a BSS of
+/// `color`. `None` for a value its field does not hold.
+fn sig_a1(rate: HeAir, color: u8) -> Option<u32> {
+    let signal = HeSuSigA1::from_bytes([0; 4])
+        .with_he_su(true)
+        .with_beam_change(true)
+        .with_uplink(true)
+        .with_reserved(true)
+        .with_mcs(rate.mcs)
+        .and_then(|signal| signal.with_color(color))
+        .and_then(|signal| {
+            signal.with_gi_ltf(match rate.guard {
+                HeGuard::Ltf2xNs800 => 1,
+                HeGuard::Ltf2xNs1600 => 2,
+                HeGuard::Ltf4xNs3200 => 3,
+            })
+        });
+    signal
+        .ok()
+        .map(|signal| u32::from_le_bytes(signal.to_bytes()))
+}
+
 /// What the receiver told of a stream.
 #[derive(serde::Serialize)]
 struct Received {
     stream: StreamUnits,
+    /// The RTS its MAC counted over the stream.
+    rts: u16,
+    /// The addressed frames its MAC refused for want of a buffer
+    /// (`last_unmatched_error`): a record, which tells a receiver behind the
+    /// air from a sender whose frames did not go.
+    refused: u16,
     indications: u32,
     /// Its entry after the agreement's opening and before its removal;
     /// `None` for a stream of singles.
@@ -272,6 +552,7 @@ fn run(cx: &mut Cx<'_>, stream: &Stream) -> Result<(Streamed, Received), Failure
             },
         )?),
     };
+    let (before, _) = mac(cx)?;
     let opened_window = cx.device(RECEIVER)?.post(Window {
         millis: WINDOW_MS,
         record: Record::Counts,
@@ -288,10 +569,15 @@ fn run(cx: &mut Cx<'_>, stream: &Stream) -> Result<(Streamed, Received), Failure
         None => None,
         Some(opened) => Some((opened, agreement(cx, Agreement::Close)?)),
     };
+    let (after, _) = mac(cx)?;
     Ok((
         sent,
         Received {
             stream,
+            rts: after.rts_interrupt.wrapping_sub(before.rts_interrupt),
+            refused: after
+                .last_unmatched_error
+                .wrapping_sub(before.last_unmatched_error),
             indications: counts.indications,
             entries,
         },
@@ -310,7 +596,10 @@ fn agreement(cx: &mut Cx<'_>, request: Agreement) -> Result<AgreementEntry, Fail
 /// anomaly on either side and no end but an answer or its timeout; nine
 /// tenths acknowledged; the aggregates as long as the row says; every
 /// acknowledged open frame given by the receiver, octet by octet, and no
-/// protected one: the receiver holds no key; and each BlockAck's window where the receiver's scoreboard has it.
+/// protected one: the receiver holds no key; an HE stream's frames all in HE
+/// SU PPDUs of its rate and colour; an RTS ahead of every chain whose BSS
+/// asks one; a BlockAck that names as many frames as the longest aggregate
+/// has; and each BlockAck's window where the receiver's scoreboard has it.
 fn verdict(row: &Row, sent: &Streamed, received: &Received) -> Vec<String> {
     let mut failed = Vec::new();
     let Row {
@@ -365,6 +654,41 @@ fn verdict(row: &Row, sent: &Streamed, received: &Received) -> Vec<String> {
             tally.acknowledged
         ));
     }
+    let he = match stream.ppdu {
+        StreamPpdu::Singles {
+            rate: SingleAir::He(rate),
+        }
+        | StreamPpdu::Aggregates {
+            rate: AmpduAir::He(rate),
+            ..
+        } => Some(rate),
+        StreamPpdu::Singles { .. } | StreamPpdu::Aggregates { .. } => None,
+    };
+    if let (Some(rate), StreamCipher::Open) = (he, stream.cipher) {
+        let expected = sig_a1(rate, stream.bss.color);
+        let came = units.air.filter(|air| air.format == UnitFormat::HeSu);
+        if came.map(|air: UnitAir| air.sig_a1) != expected || units.otherwise != 0 {
+            failed.push(format!(
+                "receiver: frames came as {:x?}, {} otherwise, not with the HE-SIG-A1 {expected:x?}",
+                units.air, units.otherwise
+            ));
+        }
+    }
+    let chains = tally.singles.saturating_add(tally.aggregates);
+    if he.is_some() && stream.bss.threshold == RtsThreshold::Every && received.rts < chains {
+        failed.push(format!(
+            "receiver: {} RTS ahead of {chains} chains",
+            received.rts
+        ));
+    }
+    if *largest != 0
+        && !sent
+            .block_acks
+            .iter()
+            .any(|answer| answer.bitmap.count_ones() >= u32::from(*largest))
+    {
+        failed.push(format!("no BlockAck names {largest} frames"));
+    }
     match (&received.entries, stream.ppdu) {
         (None, StreamPpdu::Singles { .. }) => {}
         (Some((opened, closed)), StreamPpdu::Aggregates { window, .. }) => {
@@ -382,7 +706,7 @@ fn verdict(row: &Row, sent: &Streamed, received: &Received) -> Vec<String> {
             failed.extend(starts(stream.start, window, &sent.block_acks));
             if let Some(last) = sent.block_acks.last()
                 && usize::from(tally.aggregates) == sent.block_acks.len()
-                && closed.current != last.start
+                && from(last.start, closed.current) > lead(stream, tally.singles, last.start)
             {
                 failed.push(format!(
                     "receiver: its window at {}, the last BlockAck's at {}",
@@ -395,18 +719,36 @@ fn verdict(row: &Row, sent: &Streamed, received: &Received) -> Vec<String> {
     failed
 }
 
+/// How far `sequence` is past `start`, the numbers' wrap followed.
+fn from(start: u16, sequence: u16) -> u16 {
+    sequence
+        .wrapping_sub(start)
+        .checked_rem(SEQUENCES)
+        .unwrap_or(0)
+}
+
+/// How far the receiver's window may stand past the last BlockAck's `start`:
+/// a frame that went alone, one of `singles`, is acknowledged without a
+/// BlockAck and moves the window as any other, to the newest laid at most.
+/// Without one the window stands where the last BlockAck starts.
+fn lead(stream: &Stream, singles: u16, start: u16) -> u16 {
+    if singles == 0 {
+        return 0;
+    }
+    let StreamPpdu::Aggregates { window, .. } = stream.ppdu else {
+        return 0;
+    };
+    let most = stream.frames.saturating_sub(window.into());
+    most.saturating_sub(from(stream.start, start))
+}
+
 /// The first BlockAck whose window does not start where a full-state
 /// recipient's does (IEEE Std 802.11-2020, 10.25.6.3): at the agreement's
 /// `start` until a frame past the window's end came, then as far behind the
 /// newest received as the `window` is wide. What came is what the BlockAcks
 /// named so far, none of it newer than what was laid.
 fn starts(start: u16, window: u8, seen: &[BlockAckSeen]) -> Option<String> {
-    let from = |sequence: u16| {
-        sequence
-            .wrapping_sub(start)
-            .checked_rem(SEQUENCES)
-            .unwrap_or(0)
-    };
+    let from = |sequence| from(start, sequence);
     let mut newest = 0;
     for answer in seen {
         if let Some(bit) = answer.bitmap.checked_ilog2() {
@@ -498,6 +840,8 @@ mod tests {
                 frames: 160,
                 ..StreamUnits::default()
             },
+            rts: 0,
+            refused: 0,
             indications: 0,
             entries: Some((
                 opened,
@@ -531,6 +875,30 @@ mod tests {
             sent.block_acks[12].start = start;
             one(&verdict(&ROW, &sent, &received()), "a BlockAck");
         }
+    }
+
+    /// The last frame, lost in its aggregate, went again alone: the
+    /// receiver's window follows it past the last BlockAck's, and no further
+    /// than the newest frame laid.
+    #[test]
+    fn a_frame_that_went_alone_moves_the_window_past_the_last_block_ack() {
+        let mut sent = sent();
+        if let Some(last) = sent.block_acks.last_mut() {
+            last.start = 4_095;
+            last.bitmap = u64::MAX;
+        }
+        let failed = |sent: &service::Streamed| verdict(&ROW, sent, &received());
+        one(
+            &failed(&sent),
+            "its window at 0, the last BlockAck's at 4095",
+        );
+        sent.tally.singles = 1;
+        assert_eq!(failed(&sent), Vec::<String>::new());
+        let mut received = received();
+        if let Some((_, closed)) = &mut received.entries {
+            closed.current = 1;
+        }
+        one(&verdict(&ROW, &sent, &received), "its window at 1");
     }
 
     #[test]
@@ -622,6 +990,79 @@ mod tests {
         assert_eq!(verdict(&row, &sent, &received), Vec::<String>::new());
         received.stream.retried = 0;
         one(&verdict(&row, &sent, &received), "receiver: StreamUnits");
+    }
+
+    /// An HE stream's row of colour 5 whose BSS protects every PPDU, and
+    /// what its receiver tells: the HE-SIG-A1 written out.
+    fn he_row() -> (Row, Received) {
+        let row = Row {
+            stream: Stream {
+                bss: StreamBss {
+                    color: 5,
+                    threshold: RtsThreshold::Every,
+                },
+                ppdu: he_aggregates(
+                    Spacing::NoRestriction,
+                    HeAir {
+                        guard: HeGuard::Ltf4xNs3200,
+                        ..he(9)
+                    },
+                ),
+                ..ROW.stream
+            },
+            ..ROW
+        };
+        let mut received = received();
+        received.rts = 20;
+        // MCS 9 in bits 6:3, colour 5 in 13:8, the 4x HE-LTF in 22:21.
+        received.stream.air = Some(UnitAir {
+            format: UnitFormat::HeSu,
+            sig_a1: 0x0060_454f,
+            sig_a2: 0,
+        });
+        (row, received)
+    }
+
+    #[test]
+    fn an_he_stream_whose_frames_came_otherwise_fails() {
+        let (row, received) = he_row();
+        assert_eq!(verdict(&row, &sent(), &received), Vec::<String>::new());
+        let changed: [fn(&mut UnitAir); 3] = [
+            // Another colour, another MCS, another format.
+            |air| air.sig_a1 = 0x0060_464f,
+            |air| air.sig_a1 = 0x0060_4547,
+            |air| air.format = UnitFormat::Ht,
+        ];
+        for change in changed {
+            let (row, mut received) = he_row();
+            received.stream.air.iter_mut().for_each(change);
+            one(&verdict(&row, &sent(), &received), "frames came as");
+        }
+        let (row, mut received) = he_row();
+        received.stream.otherwise = 1;
+        one(&verdict(&row, &sent(), &received), "1 otherwise");
+        received.stream.otherwise = 0;
+        received.stream.air = None;
+        one(&verdict(&row, &sent(), &received), "frames came as None");
+    }
+
+    #[test]
+    fn a_protected_chain_without_its_rts_fails() {
+        let (row, mut received) = he_row();
+        received.rts = 19;
+        one(&verdict(&row, &sent(), &received), "19 RTS");
+    }
+
+    #[test]
+    fn an_aggregate_no_block_ack_names_whole_fails() {
+        let mut sent = sent();
+        for answer in &mut sent.block_acks {
+            answer.bitmap &= 0x7f << answer.bitmap.ilog2().saturating_sub(6);
+        }
+        one(
+            &verdict(&ROW, &sent, &received()),
+            "no BlockAck names 8 frames",
+        );
     }
 
     #[test]

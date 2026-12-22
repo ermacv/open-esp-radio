@@ -19,20 +19,63 @@ fn table_retains_both_bytes_and_vendor_rate_remap() {
         alternate: -(rate as i8),
     });
     let table = MacTxPowerTable::new(entries);
-    let code = |value: u32| oer_portable_bounded::bits::U32::<5>::new(value).expect("a code");
-    assert_eq!(
-        table.at(code(25)),
-        MacTxPowerPair {
-            primary: 25,
-            alternate: -25
-        }
-    );
-    assert_eq!(table.at(code(26)).primary, 16);
-    assert_eq!(table.at(code(31)).primary, 21);
-    assert_eq!(table.at(code(0)).primary, 0);
     assert_eq!(table.primary::<25>(), 25);
     assert_eq!(table.primary::<26>(), 16);
     assert_eq!(table.primary::<52>(), 42);
+}
+
+/// Each format's rate has its own entry, whatever its five-bit code is: HT
+/// MCS 7's is one with either guard interval, and no rate past the DSSS and
+/// CCK ones has an entry of theirs.
+#[test]
+fn a_rate_reads_its_own_entry_and_not_its_codes() {
+    use crate::radio::ieee80211::registers::{
+        FecCoding, GuardInterval, HtChannelWidth, MacDsssPreamble, MacHeDcm, MacHeMcs, MacHeRate,
+        MacHtMcs, MacHtRate, MacLegacyRate,
+    };
+    let table = MacTxPowerTable::new(core::array::from_fn(|at| MacTxPowerPair {
+        primary: at as i8,
+        alternate: -(at as i8),
+    }));
+    let ht = |mcs, guard_interval| {
+        let rate = MacHtRate {
+            mcs,
+            guard_interval,
+            channel_width: HtChannelWidth::Mhz20,
+        };
+        table.at(rate.power_entry()).primary
+    };
+    let he = |mcs| {
+        let rate = MacHeRate {
+            mcs,
+            guard_interval_and_ltf: crate::types::MacHeGiLtf::TwoLtf800ns,
+            fec_coding: FecCoding::Bcc,
+            dcm: MacHeDcm::Off,
+        };
+        table.at(rate.power_entry()).primary
+    };
+    let legacy = |rate: MacLegacyRate| table.at(rate.power_entry());
+    for guard_interval in [GuardInterval::Normal, GuardInterval::Short] {
+        assert_eq!(ht(MacHtMcs::Mcs0, guard_interval), 16);
+        assert_eq!(ht(MacHtMcs::Mcs5, guard_interval), 21);
+        assert_eq!(ht(MacHtMcs::Mcs6, guard_interval), 22);
+        assert_eq!(ht(MacHtMcs::Mcs7, guard_interval), 23);
+    }
+    assert_eq!(he(MacHeMcs::Mcs0), 16);
+    assert_eq!(he(MacHeMcs::Mcs6), 22);
+    assert_eq!(he(MacHeMcs::Mcs9), 25);
+    assert_eq!(legacy(MacLegacyRate::Dsss1M).primary, 0);
+    assert_eq!(
+        legacy(MacLegacyRate::Cck11M(MacDsssPreamble::Short)).primary,
+        7
+    );
+    assert_eq!(
+        legacy(MacLegacyRate::Ofdm9M),
+        MacTxPowerPair {
+            primary: 15,
+            alternate: -15
+        }
+    );
 }
 
 #[test]

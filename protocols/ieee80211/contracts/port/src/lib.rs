@@ -113,11 +113,11 @@ pub use extensions::{
 pub use oer_protocols_radio_port::ClockInfo;
 pub use operation::{ConnectionFrame, Operation, TxOperation};
 pub use owner::{
-    AccessPoint, AckHeader, AmpduPhy, AmpduRate, FrameHeader, HeaderSpec, Ieee80211Capabilities,
-    InterfaceRole, LegacyPortRate, MinimumSubframe, MpduLength, NoAckHeader, PortRate, QosBody,
-    QosControl, ReceiverAddress, ResponseHeader, ServicePeriod, SizedFrame, Station,
-    StationReceive, StorageTooShort, SupportedBlockAck, SupportedChannel, SupportedEdca,
-    SupportedFilter, SupportedNoAck, SupportedPower,
+    AccessPoint, AckHeader, AggregateRate, AmpduPhy, AmpduRate, FrameHeader, HeSu, HeaderSpec,
+    Ieee80211Capabilities, InterfaceRole, LegacyPortRate, MinimumSubframe, MpduLength, NoAckHeader,
+    PortRate, PpduRate, QosBody, QosControl, ReceiverAddress, ResponseHeader, ServicePeriod,
+    SinglePhy, SingleRate, SizedFrame, Station, StationReceive, StorageTooShort, SupportedBlockAck,
+    SupportedChannel, SupportedEdca, SupportedFilter, SupportedNoAck, SupportedPower,
 };
 pub use rx::{
     Aggregation, LinkMetric, RxCryptoStatus, RxEvidence, RxMeta, RxMetadata, SignalMetadata,
@@ -173,7 +173,7 @@ pub use data::{
     InterfaceRights, Interfaces, KeyIs, KeyNow, KeyPlace, Layout, LayoutRights, LinkCommands,
     LiveAgreement, LiveGroup, LiveKey, Member, OpenGate, PairwiseSlot, Port, PortSink, PortWake,
     RadioLayout, ReceiveOff, Receiving, RuleIs, RuleNow, RuleOff, RulePlace, RuleSet, ShutGate,
-    Signal, TransmitGate, TxFacts, ValueCommand,
+    Signal, SinglePpdu, TransmitGate, TxFacts, ValueCommand,
 };
 pub mod transmit;
 pub use contention::{

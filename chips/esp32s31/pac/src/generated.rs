@@ -405432,6 +405432,33 @@ pub mod layouts {
         pub const BB_FORMAT_WIDTH: u32 = 4;
         /// Greatest unsigned image of `BB_FORMAT`.
         pub const BB_FORMAT_MAX: u32 = 0xf;
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, ESP_WIFI_SYS_S31_RX_BB_FORMAT.
+        /// Named image of `BB_FORMAT`.
+        pub const BB_FORMAT_DSSS_CCK: u8 = 0;
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, ESP_WIFI_SYS_S31_RX_BB_FORMAT.
+        /// Named image of `BB_FORMAT`.
+        pub const BB_FORMAT_OFDM: u8 = 1;
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, ESP_WIFI_SYS_S31_RX_BB_FORMAT.
+        /// Named image of `BB_FORMAT`.
+        pub const BB_FORMAT_HT: u8 = 2;
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, ESP_WIFI_SYS_S31_RX_BB_FORMAT.
+        /// Named image of `BB_FORMAT`.
+        pub const BB_FORMAT_VHT: u8 = 3;
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, ESP_WIFI_SYS_S31_RX_BB_FORMAT.
+        /// Named image of `BB_FORMAT`.
+        pub const BB_FORMAT_HE_SU: u8 = 4;
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, ESP_WIFI_SYS_S31_RX_BB_FORMAT.
+        /// Named image of `BB_FORMAT`.
+        pub const BB_FORMAT_HE_MU: u8 = 5;
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, ESP_WIFI_SYS_S31_RX_BB_FORMAT.
+        /// Named image of `BB_FORMAT`.
+        pub const BB_FORMAT_HE_ER_SU: u8 = 6;
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, ESP_WIFI_SYS_S31_RX_BB_FORMAT.
+        /// Named image of `BB_FORMAT`.
+        pub const BB_FORMAT_HE_TB: u8 = 7;
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, ESP_WIFI_SYS_S31_RX_BB_FORMAT.
+        /// Named image of `BB_FORMAT`.
+        pub const BB_FORMAT_VHT_MU: u8 = 11;
         /// Project-assigned name. The PPDU format (11b, 11g, HT, VHT, HE SU, HE MU, HE ER SU, HE TB, VHT MU).
         ///
         /// `BB_FORMAT`, bits 7:4; written by the hardware.

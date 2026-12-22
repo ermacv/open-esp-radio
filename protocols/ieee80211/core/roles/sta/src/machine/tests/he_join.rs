@@ -755,6 +755,35 @@ fn the_association_carries_the_response_s_color_over_the_scan_s() {
     });
 }
 
+/// The data plane's link names the color the Association Response enabled:
+/// its number, and none of a disabled one.
+#[test]
+fn a_link_s_he_ppdus_take_the_response_s_color_while_it_is_enabled() {
+    use oer_protocols_ieee80211_wire::he::BssColor;
+    let link_color = |beacon, elements: &[&[u8]]| {
+        installed(|mint| {
+            let (mut world, _) = associating(mint, prefer(), &access_point_beacon(beacon));
+            world.receive(at(31), &response(elements));
+            world.run(at(31));
+            let link = world.link.as_mut().expect("the link is handed over");
+            link.data_mut().expect("its data plane's state").color
+        })
+    };
+    use oer_protocols_ieee80211_contracts_port::PhyFormat;
+    let mut operation = HE_OPERATION;
+    operation[6] = 5;
+    assert_eq!(
+        link_color(PhyFormat::He, &[&HE_CAPABILITY, &operation]),
+        BssColor::new(5).unwrap()
+    );
+    // The BSS Color Disabled subfield (IEEE 802.11ax-2021, 9.4.2.249).
+    operation[6] = 0x80 | 5;
+    assert_eq!(
+        link_color(PhyFormat::He, &[&HE_CAPABILITY, &operation]),
+        BssColor::ZERO
+    );
+}
+
 #[test]
 fn a_restarted_station_sets_no_he_off_for_an_association_of_its_last_run() {
     installed(|mint| {

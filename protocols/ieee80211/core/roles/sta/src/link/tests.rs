@@ -333,6 +333,7 @@ fn what_the_link_cannot_record_comes_back() {
             ht: None,
             windows: [None; 8],
             protection: Default::default(),
+            color: oer_protocols_ieee80211_wire::he::BssColor::ZERO,
         }),
     );
     let tid = WmmUserPriority::new(5).unwrap();

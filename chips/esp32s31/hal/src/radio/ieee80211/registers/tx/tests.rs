@@ -672,7 +672,7 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
             FecCoding::Ldpc,
             MacHeDcm::On,
             GiLtf::FourLtf3200ns,
-            MacHeTxFormat::Ampdu(MacHeDescriptorCount::of_head_and(
+            MacHeTxFormat::Ampdu(MacTxDescriptorCount::of_head_and(
                 Length::<31>::constant::<3>(),
             )),
             4,

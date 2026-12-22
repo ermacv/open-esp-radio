@@ -1,7 +1,7 @@
 //! The A-MPDU values of a station's data.
 //!
 //! - [`AmpduRate`]: a rate the backend aggregates at, with the longest A-MPDU
-//!   it sends there, which an A-MPDU publication takes ([`AggregatePpdu`](crate::AggregatePpdu)) and only
+//!   it sends there, which an A-MPDU publication takes ([`AmpduRate::in_bss`]) and only
 //!   [`RadioPort::ampdu_rate`](crate::RadioPort::ampdu_rate) checks.
 //! - [`MinimumSubframe`]: what the recipient's Minimum MPDU Start Spacing is
 //!   in octets at that rate.
@@ -25,13 +25,15 @@ pub struct AmpduRate<'p, K> {
     brand: PhantomData<PortRate<'p, K>>,
 }
 
-/// A rate of a format an A-MPDU goes in: a non-HT PPDU carries none.
+/// A rate of a format an A-MPDU goes in: a non-HT PPDU carries none. `He`
+/// is an HE SU PPDU's: its rate, or with the color it is published with
+/// ([`HeSu`](super::HeSu)).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AmpduPhy {
+pub enum AmpduPhy<He = HeRate> {
     /// An HT PPDU's.
     Ht(HtRate),
     /// An HE SU PPDU's.
-    He(HeRate),
+    He(He),
 }
 
 impl<K> Copy for AmpduRate<'_, K> {}

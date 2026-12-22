@@ -1,5 +1,8 @@
 //! Generated-PAC ownership for the complete cold MAC TX-power publication.
 
+use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U32;
+
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters, element};
 
 /// Number of two-byte rate entries produced by complete `hal_init_tx_pwr`.
@@ -100,6 +103,30 @@ impl MacTxPowerPair {
     };
 }
 
+/// A rate's entry in the power table: a non-HT rate's at its rate code, an
+/// HT and an HE rate's at 16 and its MCS. The rate's `PLCP1%s.RATE` code does
+/// not name it: the field keeps five bits of the vendor's code, so HT MCS 6
+/// and 7 with the short guard interval and HE MCS 6 to 9 have the codes of
+/// DSSS and CCK rates there.
+///
+/// SOURCE: complete `libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu`, which indexes
+/// `s_phy_get_max_pwr` by the whole rate byte of the frame's flags, a byte
+/// above 25 ten lower; `hal_get_tx_pwr` does the same.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacTxPowerEntry(Index<MAC_TX_POWER_RATE_COUNT>);
+
+impl MacTxPowerEntry {
+    /// The entry of the non-HT rate of `code`, one of 0 to 15.
+    pub(super) fn of_legacy(code: U32<5>) -> Self {
+        Self(Index::<32>::of_number(code).widen())
+    }
+
+    /// The entry of the HT or the HE rate of MCS `mcs`.
+    pub(super) fn of_mcs(mcs: Index<10>) -> Self {
+        Self(mcs.widen().advance(16))
+    }
+}
+
 /// Rust-owned replacement for vendor `s_phy_get_max_pwr[43][2]`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacTxPowerTable {
@@ -111,23 +138,9 @@ impl MacTxPowerTable {
         Self { entries }
     }
 
-    /// The pair of the rate whose `PLCP1%s.RATE` code is `rate`, by the
-    /// complete `hal_get_tx_pwr` remap: a code above 25 looks its entry up
-    /// ten lower. Every code of five bits has an entry: the remapped code
-    /// stays below 32, and the table holds 43.
-    pub fn at(&self, rate: oer_portable_bounded::bits::U32<5>) -> MacTxPowerPair {
-        let code = rate.get();
-        // A code above 25 is at most 31, so 21 at most after the remap.
-        let remapped = if code > 25 {
-            code.wrapping_sub(10)
-        } else {
-            code
-        };
-        oer_portable_bounded::Index::<32>::of_number(
-            oer_portable_bounded::bits::U32::<5>::field::<0>(remapped),
-        )
-        .widen::<MAC_TX_POWER_RATE_COUNT>()
-        .read(&self.entries)
+    /// The pair at `entry`.
+    pub fn at(&self, entry: MacTxPowerEntry) -> MacTxPowerPair {
+        entry.0.read(&self.entries)
     }
 
     /// The primary byte of the entry rate `RATE` looks up. The entry is

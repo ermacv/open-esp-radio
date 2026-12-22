@@ -1998,6 +1998,13 @@ fn handover_data<T: StaTypes, K: Ieee80211Capabilities>(
         ht,
         windows: [None; 8],
         protection: connected.peer.associated.protection,
+        color: connected
+            .peer
+            .associated
+            .he_association
+            .map_or(oer_protocols_ieee80211_wire::he::BssColor::ZERO, |he| {
+                he.color().transmit_color()
+            }),
     })
 }
 

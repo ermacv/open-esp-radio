@@ -342,6 +342,9 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
 /// was made from, with the index of the entry it begins at.
 pub struct Run {
     pub ended: Ended,
+    /// What `a0` held at the return; none where the run did not return or
+    /// left the register undefined.
+    pub answer: Option<u32>,
     pub labels: Vec<(EntryIndex, Address<Space>)>,
 }
 
@@ -448,6 +451,7 @@ fn run_on<A: Answers, F: FnMut(Mark, &A)>(
             return (
                 Run {
                     ended: Ended::Unmade,
+                    answer: None,
                     labels: bus.labels,
                 },
                 image.memory.clone(),
@@ -468,6 +472,10 @@ fn run_on<A: Answers, F: FnMut(Mark, &A)>(
     let end = machine.run(&mut bus, BUDGET);
     // The samples of a wait the run ended in.
     bus.flush();
+    let answer = match &end {
+        End::Returned { registers, .. } => registers.get(Reg::A0),
+        End::Stopped { .. } => None,
+    };
     let ended = match end {
         End::Returned { registers, steps } => {
             let clobbered: Vec<Clobbered> = saved()
@@ -499,6 +507,7 @@ fn run_on<A: Answers, F: FnMut(Mark, &A)>(
     (
         Run {
             ended,
+            answer,
             labels: bus.labels,
         },
         machine.memory().clone(),

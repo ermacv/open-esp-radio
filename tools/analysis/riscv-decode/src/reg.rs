@@ -96,6 +96,8 @@ impl Reg {
     pub const T0: Self = Self::constant::<5>();
     pub const A0: Self = Self::constant::<10>();
     pub const A1: Self = Self::constant::<11>();
+    pub const A2: Self = Self::constant::<12>();
+    pub const A3: Self = Self::constant::<13>();
 }
 
 #[cfg(test)]

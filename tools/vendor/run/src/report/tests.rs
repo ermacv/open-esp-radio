@@ -46,6 +46,7 @@ fn compared(ours: &[Entry<Mark>], vendor: &[Entry<Mark>], ended: run::Ended) -> 
         ours_view: view(ours),
         ours_state: Default::default(),
         vendor: run::Run {
+            answer: None,
             ended,
             labels: vec![(oer_tools_test_journal::EntryIndex::new(0), CODE)],
         },
@@ -216,6 +217,7 @@ fn registration_of(
         ours_view: view(ours),
         ours_state: Default::default(),
         vendor: run::Run {
+            answer: None,
             ended,
             labels: vec![(oer_tools_test_journal::EntryIndex::new(0), CODE)],
         },

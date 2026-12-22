@@ -40,6 +40,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             fifo_overflow: u16::MAX,
             last_unmatched_error: u16::MAX,
             ack_interrupt: u16::MAX,
+            rts_interrupt: u16::MAX,
         },
         decode: DecodeCounters {
             brx_agc: u16::MAX,
@@ -166,6 +167,12 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             retried: u32::MAX,
             mismatched: u32::MAX,
             protected: u32::MAX,
+            air: Some(UnitAir {
+                format: UnitFormat::Other(u8::MAX),
+                sig_a1: u32::MAX,
+                sig_a2: u16::MAX,
+            }),
+            otherwise: u32::MAX,
         },
         foreign: core::iter::repeat_n(foreign, FOREIGN).collect(),
     };

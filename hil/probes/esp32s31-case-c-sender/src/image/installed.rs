@@ -2,7 +2,7 @@
 //! plane's rates are checked, and its transmit gate, open for the run. The
 //! radio's life is the session's (`radio`): the port here answers a
 //! transition at once and touches no hardware.
-use super::program::Caps;
+use super::rates::Caps;
 use core::convert::Infallible;
 use core::task::{Context, Poll};
 use oer_portable_time::Instant;
@@ -42,14 +42,15 @@ impl<'id> Installed<'id> {
 pub(super) struct ProbeRadio<'id>(PortKey<'id>);
 
 /// The A-MPDUs the sender makes: HT, up to its longest PSDU (IEEE Std
-/// 802.11-2020, 9.4.2.55.3: 2^16 - 1 octets).
+/// 802.11-2020, 9.4.2.55.3: 2^16 - 1 octets), and HE, up to what the
+/// queue's length holds, as many; the rate's longest PPDU bounds both.
 pub(super) const AMPDU_LENGTHS: AmpduLengthTable = AmpduLengthTable::uniform(65_535);
 
 /// What the port aggregates, at most `max_subframes` frames each.
 pub(super) const fn ampdu(max_subframes: u16) -> AmpduCapabilities {
     AmpduCapabilities {
         max_subframes,
-        formats: PhyFormat::Ht.set(),
+        formats: PhyFormat::Ht.set().union(PhyFormat::He.set()),
         max_length: &AMPDU_LENGTHS,
     }
 }

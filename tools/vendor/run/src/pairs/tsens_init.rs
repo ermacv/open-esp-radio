@@ -40,6 +40,8 @@ pub const PAIR: Pair<Cold> = Pair {
     start: Start::InLibrary,
     arguments,
     structures: None,
+    pointers: &[],
+    answers: super::Answers::Left,
     cases: &CASES,
     models,
     run_ours,

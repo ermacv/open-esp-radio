@@ -66,6 +66,8 @@ ccmp = []
 # The channel of 40 MHz (9 and 13), for streams at HT40 rates; the receiver
 # is built with its own.
 ht40 = []
+# Sixty-four transmit buffers in place of eight: an aggregate of 64 frames.
+buffers-64 = []
 
 [lints]
 workspace = true

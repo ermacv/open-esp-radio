@@ -219,18 +219,32 @@ impl MacHeApepLength {
         Self(octets)
     }
 
-    /// The PSDU a lay of the installation made: every PSDU of a buffer of
-    /// `BYTES` octets fits HT-SIG's LENGTH.
-    pub const fn of_psdu<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> Self {
+    /// The S-MPDU of the PSDU a lay of the installation made: its delimiter's
+    /// four octets, and the PSDU filled to a multiple of four.
+    ///
+    /// SOURCE: complete `libpp[pp_he.o]::ppCalTxHESMPDULength` (`0x58`
+    /// bytes), which rounds the MPDU with its FCS up to four, and complete
+    /// `libpp[pp_he.o]::ppCalSubFrameLength` (`0x3e` bytes), which adds the
+    /// delimiter.
+    pub const fn of_smpdu<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> Self {
         const {
-            if TxPsdu::<BYTES>::MAX > u16::MAX as usize {
-                panic!("HT-SIG's LENGTH holds every PSDU of the buffer");
+            if TxPsdu::<BYTES>::MAX > u16::MAX as usize - 7 {
+                panic!("the APEP length holds the S-MPDU of every PSDU of the buffer");
             }
         };
-        let [low, high, ..] = psdu.octets().to_le_bytes();
-        // A PSDU holds its FCS: four octets at least, so one more than
-        // its octets less one is its octets.
-        Self(NonZeroU16::MIN.saturating_add(u16::from_le_bytes([low, high]).saturating_sub(1)))
+        // At most seven octets more than the PSDU, which fits by the check.
+        let filled = psdu.octets().saturating_add(3) & !3;
+        let [low, high, ..] = filled.to_le_bytes();
+        // The delimiter's four octets are one and three more.
+        Self(NonZeroU16::MIN.saturating_add(u16::from_le_bytes([low, high]).saturating_add(3)))
+    }
+
+    /// The octets of an A-MPDU, delimiters and padding included, its last
+    /// subframe unfilled. Its sender bounds it by the recipient's Maximum
+    /// A-MPDU Length and by the rate's longest; one past the field, which it
+    /// never makes, reads as the longest.
+    pub const fn of_ampdu(octets: u32) -> Self {
+        Self(MacHtLength::of_ampdu(octets).0)
     }
 
     /// The octets.
@@ -239,7 +253,7 @@ impl MacHeApepLength {
     }
 }
 
-/// The number of descriptors of an HT A-MPDU, one an MPDU: the queue's
+/// The number of descriptors of an A-MPDU, one an MPDU: the queue's
 /// `DESCRIPTOR_COUNT_A` field.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct MacTxDescriptorCount(U32<{ ht_descriptor_counts::DESCRIPTOR_COUNT_A_WIDTH }>);
@@ -266,43 +280,6 @@ impl MacTxDescriptorCount {
 
     pub(super) const fn field(self) -> U32<{ ht_descriptor_counts::DESCRIPTOR_COUNT_A_WIDTH }> {
         self.0
-    }
-}
-
-/// The number of descriptors of an HE SU A-MPDU, at most 32: the
-/// aggregate the HE queue program is qualified for.
-///
-/// SOURCE: `chips/esp32s31/registers/evidence/hil-open.toml`, the HE20
-/// runs of 2026-07-29 (32-MPDU aggregates, full BlockAck bitmap
-/// `0x00000000ffffffff`). A larger HE aggregate was not run.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct MacHeDescriptorCount(MacTxDescriptorCount);
-
-impl MacHeDescriptorCount {
-    /// The most MPDUs of a qualified HE aggregate.
-    pub const MAX: usize = 32;
-
-    /// One descriptor: a single MPDU.
-    pub const ONE: Self = Self(MacTxDescriptorCount::ONE);
-
-    /// The count of an aggregate of a head and `rest` MPDUs more, of at
-    /// most `MAX`, which leaves the aggregate within [`Self::MAX`].
-    pub const fn of_head_and<const MAX: usize>(rest: Length<MAX>) -> Self {
-        const {
-            if MAX >= Self::MAX {
-                panic!("an HE aggregate holds at most 32 MPDUs");
-            }
-        };
-        Self(MacTxDescriptorCount::of_head_and(rest))
-    }
-
-    /// The count.
-    pub const fn get(self) -> u32 {
-        self.0.get()
-    }
-
-    pub(super) const fn field(self) -> U32<{ ht_descriptor_counts::DESCRIPTOR_COUNT_A_WIDTH }> {
-        self.0.field()
     }
 }
 

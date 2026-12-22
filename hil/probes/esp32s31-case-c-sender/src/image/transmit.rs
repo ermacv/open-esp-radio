@@ -13,7 +13,7 @@
 //! byte is compared with what was laid there: the MAC only reads a transmit
 //! buffer, and a byte it changed is counted and the first named.
 use super::installed::ProbeRadio;
-use super::program::{Caps, Program, air};
+use super::rates::{Caps, air};
 use super::{Duration, Failure, Timer, service, wait_micros};
 use crate::radio::Sources;
 use core::mem::MaybeUninit;
@@ -49,6 +49,7 @@ use oer_protocols_ieee80211_contracts_port::{
 use oer_protocols_ieee80211_core_datapath::record;
 use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
 use oer_protocols_ieee80211_wire::frame::set_retry_bit;
+use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use service::Rate;
@@ -61,7 +62,7 @@ pub(super) const FRAME: usize = 1_500;
 pub(super) const BYTES: usize = (26 + 8 + 8 + FRAME).next_multiple_of(4);
 /// The buffers: a stream's longest aggregate. The other frames are laid one
 /// at a time.
-pub(super) const BUFFERS: usize = 8;
+pub(super) const BUFFERS: usize = if cfg!(feature = "buffers-64") { 64 } else { 8 };
 /// The most frames a stream's aggregate goes with: every buffer.
 pub(super) const MOST_SUBFRAMES: u16 = BUFFERS as u16;
 /// The time a frame has to leave, in TU: past it the hardware's timeout
@@ -184,21 +185,9 @@ impl<'id> Publish<Record, SinglePlan<'id>, AggregatePlan<'id>, Caps> for Publica
 
 type Installation = TxInstallation<BUFFERS, BYTES>;
 /// The device's place: the plans it holds are of the installation `'id`.
-pub(super) type Air<'id> = TxAir<Chain, SinglePlan<'id>, AggregatePlan<'id>>;
+pub(super) type Air<'id> = TxAir<'id, Caps, Chain>;
 type TxBook = Book<Record, TxLaid<BYTES>, BUFFERS, TX_QUEUES>;
-type Device<'a, 'm, 'id, K> = TxDevice<
-    'a,
-    'm,
-    Chip,
-    Program,
-    K,
-    Raised,
-    Chain,
-    SinglePlan<'id>,
-    AggregatePlan<'id>,
-    BUFFERS,
-    BYTES,
->;
+type Device<'a, 'm, 'id, K> = TxDevice<'a, 'm, 'id, Chip, Caps, K, Raised, Chain, BUFFERS, BYTES>;
 /// The book and the device, lent together for a call.
 pub(super) type ProbePort<'p, 'a, 'm, 'id, K> =
     Port<'p, Record, Device<'a, 'm, 'id, K>, BUFFERS, TX_QUEUES>;
@@ -409,7 +398,6 @@ impl<'id> Sender<'_, 'id> {
             mac: &mut mac,
             installation: &mut self.installation,
             air: &mut self.air,
-            program: &Program,
             powers: self.powers,
             counter,
             indication: &mut self.raised,
@@ -442,7 +430,9 @@ impl<'id> Sender<'_, 'id> {
             rate: self
                 .radio
                 .rate(PhyRate::Legacy(air(plan.rate)))
-                .ok_or((tx_phase::FRAME, 2))?,
+                .ok_or((tx_phase::FRAME, 2))?
+                // No frame of the probe's own is HE's.
+                .in_bss(BssColor::ZERO),
             protection: Protection::None,
             response: plan.response,
         };
@@ -583,7 +573,7 @@ struct Settling {
 }
 
 impl Settling {
-    fn new(sent: TxSent<SinglePlan<'_>, AggregatePlan<'_>>, keep: Keep) -> Self {
+    fn new(sent: TxSent<'_, Caps>, keep: Keep) -> Self {
         Self {
             end: match sent {
                 Sent::Single { outcome, .. } => Some(end(outcome)),
