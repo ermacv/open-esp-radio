@@ -193,6 +193,16 @@ impl<const N: usize> Neighbors<N> {
         }
     }
 
+    /// Whether `address` has an entry or would find one, as
+    /// [`Self::resolve`] looks for it.
+    pub(crate) fn admits(
+        &self,
+        address: Ipv4Address,
+        needed: impl Fn(Ipv4Address) -> bool,
+    ) -> bool {
+        self.holds(address) || self.room_for(address, needed).is_some()
+    }
+
     /// The entry to ask for `address` in, if there is one.
     fn room_for(
         &self,
@@ -266,8 +276,8 @@ impl<const N: usize> Neighbors<N> {
             .count()
     }
 
-    /// Forget requests no datagram needs any more. An entry is asked for only
-    /// while one does, so a refused port holds no entry for a closed socket.
+    /// Forget requests nothing needs any more. An entry is asked for only
+    /// while something does, so a refused port holds no entry for a closed socket.
     pub(crate) fn forget_unneeded(&mut self, needed: impl Fn(Ipv4Address) -> bool) {
         for entry in &mut self.entries {
             if let Entry::Asking { address, .. } = *entry

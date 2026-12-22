@@ -26,8 +26,9 @@ pub use receive::{BadChecksum, Dropped, Entered, NoBlock, ReceiveStore, Received
 pub use secret::Secret;
 pub use send::{GiveRefusal, SendStore};
 pub use table::{
-    ConnectRefused, ConnectionId, Connections, Connects, End, EndRefused, NoTcp, Progress, Read,
-    ReadRefusal, StaleConnection, Streams, WriteRefusal, WriteRefused,
+    Accepted, ConnectRefused, ConnectionId, Connections, Connects, End, EndRefused, ListenOptions,
+    ListenRefused, ListenerId, NoTcp, Progress, Read, ReadRefusal, StaleConnection, StaleListener,
+    Streams, WriteRefusal, WriteRefused,
 };
 
 /// The two ends of a connection: what names it.

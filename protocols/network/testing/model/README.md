@@ -22,8 +22,8 @@ ownership and the service's progress, not claims about real air.
 
 ## TCP against another reading
 
-`tests/tcp.rs` runs a connection of the core against smoltcp's over an air that
-loses, repeats and reorders, in memory and in the test's time: every octet
+`tests/tcp.rs` runs a connection of the core against smoltcp's, opened by either,
+over an air that loses, repeats and reorders, in memory and in the test's time: every octet
 arrives once and in its order, both ways, whoever closes first, and every block
 comes home. Two ends of our own could agree on a rule both misread. smoltcp is
 a dev-dependency of this package alone, which a layer test holds.

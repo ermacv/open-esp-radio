@@ -6,21 +6,24 @@
 
 use heapless::Vec;
 use oer_portable_bounded::Index;
-use oer_portable_time::Instant;
+use oer_portable_time::{Duration, Instant};
 use oer_portable_wire::Writer;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
 use oer_protocols_network_wire::ip::{Dscp, IpProtocol};
 use oer_protocols_network_wire::tcp::{
-    Control, Header, SackBlocks, Segment, SequenceNumber, Span, Then, WindowField, fill_checksum,
+    Control, Header, SackBlocks, Segment, SequenceNumber, Span, Then, Way, WindowField,
+    fill_checksum,
 };
 use oer_protocols_network_wire::transport::Ports;
 
 use crate::block::{Block, Pool, Tag};
 use crate::machine::Remote;
 use crate::serial::{Serial, Serials};
-use crate::tcp::connection::{Arrival, Cut, Delivery, Last, Reaction, Resting, State, Stores};
+use crate::tcp::connection::{
+    Arrival, Cut, Delivery, Last, Opening, PeerSyn, Reaction, Resting, State, Stores,
+};
 use crate::tcp::{
     BadChecksum, ConnectionOptions, Dropped, Ending, Pair, ReceivedText, Secret, SendStore,
     TcpTerms,
@@ -38,7 +41,7 @@ const PORTS: usize = (u16::MAX - FIRST_PORT) as usize + 1;
 /// not acknowledged and a window of `CELLS` blocks, `WAITS` pairs in
 /// TIME-WAIT, and `ANSWERS` answers owed at once to segments of no
 /// connection: one past them is not made, and its sender's next segment gets
-/// one.
+/// one. `LISTENERS` ports are listened on at once.
 #[derive(Debug)]
 pub struct Connections<
     'm,
@@ -49,6 +52,7 @@ pub struct Connections<
     const CELLS: usize,
     const WAITS: usize,
     const ANSWERS: usize,
+    const LISTENERS: usize,
 > {
     terms: TcpTerms,
     secret: Secret,
@@ -57,10 +61,16 @@ pub struct Connections<
     waits: Vec<Wait, WAITS>,
     /// Oldest first.
     answers: Vec<Answer, ANSWERS>,
+    listeners: Vec<Listening, LISTENERS>,
+    /// The handshakes with strangers, oldest first: never more than there are
+    /// free places, so each that ends finds one.
+    halves: Vec<Half, PLACES>,
     /// RFC 6056's `next_ephemeral`.
     ports: u32,
     /// Moves whenever a connection ends, and with it its need of a neighbor.
     ends: u32,
+    /// Moves whenever a stranger's connection opens, and with it such a need.
+    opens: u32,
 }
 
 #[derive(Debug)]
@@ -93,7 +103,40 @@ struct Running {
     /// The neighbor it goes through.
     through: Ipv4Address,
     options: ConnectionOptions,
+    holder: Holder,
     state: State,
+}
+
+/// Who has the right to a connection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Holder {
+    /// The application, by its [`ConnectionId`].
+    Application,
+    /// The listener of this serial, until it is asked for it. Its end is
+    /// nobody's to take.
+    Listener(Serial),
+}
+
+/// A port listened on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Listening {
+    serial: Serial,
+    port: u16,
+    options: ListenOptions,
+}
+
+/// A handshake a stranger began: SYN-RECEIVED of a passive open. It has no
+/// place and no block.
+#[derive(Debug, Eq, PartialEq)]
+struct Half {
+    serial: Serial,
+    /// Whose port it is.
+    listener: Serial,
+    pair: Pair,
+    /// The station the SYN came from, which its answer goes to: a flood of
+    /// SYNs from addresses that are nobody's asks for no neighbor.
+    station: Eui48,
+    opening: Opening,
 }
 
 /// A pair in TIME-WAIT.
@@ -136,6 +179,71 @@ pub struct ConnectionId<B> {
     serial: Serial,
     brand: Tag<B>,
 }
+
+/// A listener: the right to what connects to its port. It is not a copy.
+#[derive(Debug, Eq, PartialEq)]
+pub struct ListenerId<B> {
+    serial: Serial,
+    brand: Tag<B>,
+}
+
+/// What an application chooses for a port it listens on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ListenOptions {
+    /// How many may wait at once, in their handshake or for
+    /// [`Core::accept`](crate::Core::accept). A SYN past them takes the place
+    /// of the port's oldest handshake.
+    pub waiting: u8,
+    /// Each connection's.
+    pub connection: ConnectionOptions,
+}
+
+/// Why a port is not listened on. Nothing moved.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ListenRefused {
+    /// Port 0 is nobody's. A final refusal.
+    NotAPort,
+    /// Another listener has the port, until it ends.
+    PortInUse,
+    /// Every listener is in use, until one ends.
+    NoListener,
+}
+
+/// A connection a peer opened.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Accepted<B> {
+    pub connection: ConnectionId<B>,
+    pub remote: Remote,
+}
+
+/// The handle names no listener of this table: another table's core gave it,
+/// or its core retired. A final refusal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StaleListener;
+
+/// A SYN a listener hears.
+struct Knock {
+    listener: Listening,
+    syn: PeerSyn,
+    /// SND.NXT of the pair's last connection, if it is in TIME-WAIT: ours
+    /// must begin past it.
+    after: Option<SequenceNumber>,
+}
+
+/// Whether a segment has more to say.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum After {
+    GoesOn,
+    Done,
+}
+
+/// How long a stranger's handshake is waited for: the first SYN,ACK and five
+/// repeats, as Linux 6.12 has it (`TCP_SYNACK_RETRIES`).
+///
+/// A departure from RFC 9293, 3.8.3 (MUST-23), which has a SYN repeated for
+/// three minutes: the peer repeats its own, so a handshake given up here costs
+/// it nothing, and the record serves another.
+const HANDSHAKE: Duration = Duration::from_secs(63);
 
 /// Why a connection was not opened. Nothing moved.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -203,8 +311,9 @@ pub enum ReadRefusal {
 /// Why an end was not taken.
 #[derive(Debug, Eq, PartialEq)]
 pub enum EndRefused<B> {
-    /// The connection has not ended: it comes back.
-    Running(ConnectionId<B>),
+    /// The connection has not ended: it comes back, and
+    /// [`Core::progress`](crate::Core::progress) says when it did.
+    NotYet(ConnectionId<B>),
     /// As [`StaleConnection`].
     Stale,
 }
@@ -242,6 +351,23 @@ pub enum Told {
     Checksum,
     Lost(Dropped),
     AnswerDropped,
+    /// A stranger's handshake was given up for want of room: its SYN, or an
+    /// older one's record.
+    OpeningDropped,
+    /// Nothing was done: the segment opens a connection, and the core must
+    /// say first where its answers go ([`Reached::back`]).
+    AsksHop,
+}
+
+/// Where the packets to a segment's source go.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Hop {
+    /// Not looked for yet.
+    Unknown,
+    /// Through this neighbor, for which the table has an entry to keep.
+    Through(Ipv4Address),
+    /// No route, or no entry.
+    None,
 }
 
 /// A segment as it reached the interface, for one address of it.
@@ -251,6 +377,7 @@ pub struct Reached<'a> {
     pub(crate) source: Ipv4Address,
     pub(crate) destination: Ipv4Address,
     pub(crate) segment_size: u16,
+    pub(crate) back: Hop,
     pub(crate) octets: &'a [u8],
 }
 
@@ -266,7 +393,13 @@ pub struct Wanted {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Which {
     Answer(Serial),
-    Of { place: u8, serial: Serial, cut: Cut },
+    /// The answer to a stranger's SYN.
+    Half(Serial),
+    Of {
+        place: u8,
+        serial: Serial,
+        cut: Cut,
+    },
 }
 
 /// A connection's segment that may go now.
@@ -305,7 +438,8 @@ impl<
     const CELLS: usize,
     const WAITS: usize,
     const ANSWERS: usize,
-> Connections<'m, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS>
+    const LISTENERS: usize,
+> Connections<'m, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS, LISTENERS>
 {
     /// A table with nobody in it. `secret` hides its numbers and ports from
     /// everyone outside.
@@ -327,8 +461,11 @@ impl<
             }; PLACES],
             waits: Vec::new(),
             answers: Vec::new(),
+            listeners: Vec::new(),
+            halves: Vec::new(),
             ports: 0,
             ends: 0,
+            opens: 0,
         }
     }
 
@@ -342,20 +479,23 @@ impl<
             .ok_or(StaleConnection)
     }
 
-    /// Whether nobody has `pair`: neither a connection nor TIME-WAIT, whose
-    /// peer would take a new SYN for an old one's.
+    /// Whether nobody has `pair`, a connection, a handshake or TIME-WAIT, whose
+    /// peer would take a new SYN for an old one's, and no listener its port.
     fn is_free(&self, pair: &Pair) -> bool {
         let runs = |place: &Place<'m, B, SIZE, BLOCKS, CELLS>| matches!(&place.standing, Standing::Running(running) if running.pair == *pair);
-        !self.places.iter().any(runs) && !self.waits.iter().any(|wait| wait.pair == *pair)
+        !self.places.iter().any(runs)
+            && !self.halves.iter().any(|half| half.pair == *pair)
+            && !self.waits.iter().any(|wait| wait.pair == *pair)
+            && !self.listeners.iter().any(|heard| heard.port == pair.port)
     }
 
     /// RFC 6056, 3.3.3: a pair of a port nobody has with `remote`. Each pair
-    /// that is taken is one connection's or one wait's, and each try is
-    /// another port, so the try after as many as there are of both is free
-    /// without a look.
+    /// that is taken is one connection's, handshake's or wait's, or has a
+    /// listener's port, and each try is another port, so the try after as many
+    /// as there are of all is free without a look.
     fn pair(&mut self, local: Ipv4Address, remote: Remote) -> Pair {
         const {
-            if PLACES + WAITS >= PORTS {
+            if 2 * PLACES + WAITS + LISTENERS >= PORTS {
                 panic!("there are more ports than pairs");
             }
         }
@@ -365,7 +505,7 @@ impl<
             remote,
         });
         let mut pair = self.next_pair(offset, local, remote);
-        for _ in 0..PLACES.saturating_add(WAITS) {
+        for _ in 0..const { 2 * PLACES + WAITS + LISTENERS } {
             if self.is_free(&pair) {
                 break;
             }
@@ -511,6 +651,17 @@ impl<
                 port: source,
             },
         };
+        let arrival = Arrival {
+            now,
+            segment,
+            sum,
+            segment_size: reached.segment_size,
+            first_window: Stores::<'m, B, SIZE, BLOCKS, CELLS>::syn_window().span(),
+            delayed_ack: self.terms.delayed_ack(),
+        };
+        if self.completes(reached, pair, &arrival, pool, serials)? == After::Done {
+            return Ok(());
+        }
         let found = self
             .places
             .iter_mut()
@@ -524,18 +675,12 @@ impl<
             if !sum.with(segment.text).verifies() {
                 return Err(Told::Checksum);
             }
-            return match self.waits.iter().position(|wait| wait.pair == pair) {
-                Some(at) => self.waited(now, at, reached.from, &segment, serials),
-                None => self.strange(reached.from, pair, &segment, serials),
+            let knock = self.knock(pair, &segment);
+            return match (knock, self.waits.iter().position(|wait| wait.pair == pair)) {
+                (Some(knock), _) => self.knocks(reached, pair, knock, serials),
+                (None, Some(at)) => self.waited(now, at, reached.from, &segment, serials),
+                (None, None) => self.strange(reached.from, pair, &segment, serials),
             };
-        };
-        let arrival = Arrival {
-            now,
-            segment,
-            sum,
-            segment_size: reached.segment_size,
-            first_window: Stores::<'m, B, SIZE, BLOCKS, CELLS>::syn_window().span(),
-            delayed_ack: self.terms.delayed_ack(),
         };
         let serial = running.serial;
         let reaction = running
@@ -589,6 +734,216 @@ impl<
         }
     }
 
+    /// What `segment` of `pair` is to a listener: a SYN for its port that opens
+    /// a connection there. A pair in TIME-WAIT opens anew (RFC 9293, 3.6.1,
+    /// MAY-2) if the SYN's number is past every one the peer used, and our own
+    /// begins past ours. The rest stays until the handshake ends, as the SYN
+    /// may be an old one that nobody goes on with.
+    fn knock(&self, pair: Pair, segment: &Segment<'_>) -> Option<Knock> {
+        let Control::Synchronize(options) = segment.fields.control else {
+            return None;
+        };
+        let listener = self
+            .listeners
+            .iter()
+            .find(|listener| listener.port == pair.port)
+            .filter(|_| segment.fields.acknowledgement.is_none())?;
+        let rests = self.waits.iter().find(|wait| wait.pair == pair);
+        let after = match rests {
+            Some(wait) => {
+                let expects = wait.resting.expects;
+                if expects.to(segment.fields.sequence) == Way::Behind {
+                    return None;
+                }
+                Some(wait.resting.next)
+            }
+            None => None,
+        };
+        Some(Knock {
+            listener: *listener,
+            syn: PeerSyn::of(&segment.fields, options),
+            after,
+        })
+    }
+
+    /// A SYN reached a listener: its record is kept and its answer owed. The
+    /// records are at most the free places, and with the connections nobody
+    /// has accepted yet at most the listener's own bound; past either the
+    /// listener's oldest record goes (RFC 4987, 3.4). Without one the SYN is
+    /// dropped, and its sender repeats it.
+    fn knocks(
+        &mut self,
+        reached: &Reached<'_>,
+        pair: Pair,
+        knock: Knock,
+        serials: &mut Serials,
+    ) -> Result<(), Told> {
+        match reached.back {
+            Hop::Unknown => return Err(Told::AsksHop),
+            Hop::None => return Err(Told::OpeningDropped),
+            Hop::Through(_) => {}
+        }
+        let Listening {
+            serial: listener,
+            options,
+            ..
+        } = knock.listener;
+        let own = |half: &Half| half.listener == listener;
+        let waiting = self
+            .places
+            .iter()
+            .filter(|place| place.holder() == Some(Holder::Listener(listener)))
+            .count()
+            .saturating_add(self.halves.iter().filter(|half| own(half)).count());
+        let full =
+            self.halves.len() >= self.free_places() || waiting >= usize::from(options.waiting);
+        if full {
+            let oldest = self
+                .halves
+                .iter()
+                .position(own)
+                .ok_or(Told::OpeningDropped)?;
+            self.halves.remove(oldest);
+        }
+        let drawn = self.secret.first_number(reached.now, &pair);
+        let number = match knock.after {
+            Some(used) if matches!(drawn.to(used), Way::Ahead(_)) => used.plus(Span::ONE),
+            _ => drawn,
+        };
+        self.halves
+            .push(Half {
+                serial: serials.next(),
+                listener,
+                pair,
+                station: reached.from,
+                opening: Opening::answering(reached.now, number, knock.syn),
+            })
+            .map_err(|_| Told::OpeningDropped)?;
+        if full {
+            return Err(Told::OpeningDropped);
+        }
+        Ok(())
+    }
+
+    fn free_places(&self) -> usize {
+        self.places
+            .iter()
+            .filter(|place| place.standing == Standing::Free)
+            .count()
+    }
+
+    /// A segment of a pair in its handshake with a listener. If it ends the
+    /// handshake, the connection has its place from here on, and the segment
+    /// goes on to it.
+    fn completes<const N: usize>(
+        &mut self,
+        reached: &Reached<'_>,
+        pair: Pair,
+        arrival: &Arrival<'_>,
+        pool: &mut Pool<'m, B, SIZE, N>,
+        serials: &mut Serials,
+    ) -> Result<After, Told> {
+        let Some(at) = self.halves.iter().position(|half| half.pair == pair) else {
+            return Ok(After::GoesOn);
+        };
+        let fields = &arrival.segment.fields;
+        if !arrival.sum.with(arrival.segment.text).verifies() {
+            return Err(Told::Checksum);
+        }
+        let Some(half) = self.halves.get_mut(at) else {
+            return Ok(After::GoesOn);
+        };
+        let synchronizes = matches!(fields.control, Control::Synchronize(_));
+        if synchronizes
+            && fields.acknowledgement.is_none()
+            && !half.opening.answers(fields.sequence)
+        {
+            // The peer begins anew: its SYN is a new one's.
+            self.halves.remove(at);
+            return Ok(After::GoesOn);
+        }
+        let syn = match half.opening.arrives(arrival) {
+            Ok(syn) => syn,
+            Err(reaction) => {
+                let says = match reaction {
+                    Reaction::Refuses(sequence) => Says::Reset {
+                        sequence,
+                        acknowledgement: None,
+                    },
+                    Reaction::Tells {
+                        sequence,
+                        acknowledgement,
+                    } => Says::Acknowledges {
+                        sequence,
+                        acknowledgement,
+                    },
+                    Reaction::Ends(_) => {
+                        self.halves.remove(at);
+                        return Ok(After::Done);
+                    }
+                    Reaction::Stays | Reaction::Lost(_) | Reaction::Rests(_) => {
+                        return Ok(After::Done);
+                    }
+                };
+                self.reply(reached.from, pair, says, serials)?;
+                return Ok(After::Done);
+            }
+        };
+        let through = match reached.back {
+            Hop::Unknown => return Err(Told::AsksHop),
+            Hop::None => return Err(Told::OpeningDropped),
+            Hop::Through(hop) => hop,
+        };
+        let listener = half.listener;
+        let options = self
+            .listeners
+            .iter()
+            .find(|heard| heard.serial == listener)
+            .map(|heard| heard.options.connection)
+            .ok_or(Told::OpeningDropped)?;
+        let place = self
+            .places
+            .iter_mut()
+            .find(|place| place.standing == Standing::Free)
+            .ok_or(Told::OpeningDropped)?;
+        let half = self.halves.remove(at);
+        place.stores.send.begin(half.opening.first(), pool);
+        place.stores.acknowledged = 0;
+        let open = half.opening.settles(arrival, syn, &mut place.stores, pool);
+        place.standing = Standing::Running(Running {
+            serial: serials.next(),
+            pair,
+            through,
+            options,
+            holder: Holder::Listener(listener),
+            state: State::Open(open),
+        });
+        self.waits.retain(|wait| wait.pair != pair);
+        self.opens = self.opens.wrapping_add(1);
+        // A SYN's own text is not taken: its sender repeats it.
+        Ok(if synchronizes {
+            After::Done
+        } else {
+            After::GoesOn
+        })
+    }
+
+    /// Owe `says` to the station `to`.
+    fn reply(
+        &mut self,
+        to: Eui48,
+        pair: Pair,
+        says: Says,
+        serials: &mut Serials,
+    ) -> Result<(), Told> {
+        self.owe(Answer {
+            serial: serials.next(),
+            to,
+            pair,
+            says,
+        })
+    }
+
     /// The connection of `serial` ended as `ending`: its blocks go home, but
     /// what it received before the peer's close stays to be read.
     fn end<const N: usize>(
@@ -632,21 +987,45 @@ impl Standing {
     }
 }
 
+impl Half {
+    fn header<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
+        &self,
+        segment_size: u16,
+    ) -> Header {
+        self.opening
+            .header::<B, SIZE, BLOCKS, CELLS>(&self.pair, segment_size)
+    }
+}
+
 impl<'m, B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>
     Place<'m, B, SIZE, BLOCKS, CELLS>
 {
+    const fn holder(&self) -> Option<Holder> {
+        match &self.standing {
+            Standing::Running(running) => Some(running.holder),
+            Standing::Free | Standing::Ended { .. } => None,
+        }
+    }
+
     fn end<const N: usize>(&mut self, ending: Ending, pool: &mut Pool<'m, B, SIZE, N>) {
-        let Standing::Running(Running { serial, .. }) = &self.standing else {
+        let Standing::Running(Running { serial, holder, .. }) = &self.standing else {
             return;
         };
-        let serial = *serial;
+        let (serial, holder) = (*serial, *holder);
         self.stores.send.release(pool);
         if ending != Ending::Finished {
             // RFC 9293, 3.10.7.4 and 3.10.8: "all segment queues should be
             // flushed".
             self.stores.receive.release(pool);
         }
-        self.standing = Standing::Ended { serial, ending };
+        self.standing = match holder {
+            Holder::Application => Standing::Ended { serial, ending },
+            Holder::Listener(_) => {
+                // Nobody was given it, so nobody takes its end.
+                self.stores.receive.release(pool);
+                Standing::Free
+            }
+        };
     }
 
     /// The place is free, and its end told. A running connection is aborted.
@@ -760,7 +1139,9 @@ impl<
     const CELLS: usize,
     const WAITS: usize,
     const ANSWERS: usize,
-> Streams<'m, B, SIZE> for &mut Connections<'m, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS>
+    const LISTENERS: usize,
+> Streams<'m, B, SIZE>
+    for &mut Connections<'m, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS, LISTENERS>
 {
 }
 
@@ -773,7 +1154,9 @@ impl<
     const CELLS: usize,
     const WAITS: usize,
     const ANSWERS: usize,
-> Connects<'m, B, SIZE> for &mut Connections<'m, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS>
+    const LISTENERS: usize,
+> Connects<'m, B, SIZE>
+    for &mut Connections<'m, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS, LISTENERS>
 {
 }
 
@@ -786,14 +1169,16 @@ pub(crate) mod sealed {
     use oer_protocols_network_wire::tcp::Span;
 
     use super::{
-        Answer, Carries, ConnectRefused, ConnectionId, Connections, DueSegment, End, EndRefused,
+        Accepted, Answer, Carries, ConnectRefused, ConnectionId, Connections, DueSegment, End,
+        EndRefused, HANDSHAKE, Holder, ListenOptions, ListenRefused, ListenerId, Listening,
         NoSegment, NoTcp, Progress, Reached, Read, ReadRefusal, Running, Says, SegmentFrame,
-        SegmentText, StaleConnection, Standing, Told, Wanted, Which, WriteRefusal, WriteRefused,
+        SegmentText, StaleConnection, StaleListener, Standing, Told, Wanted, Which, WriteRefusal,
+        WriteRefused,
     };
     use crate::block::{Block, Pool};
     use crate::interface::Ipv4;
     use crate::serial::{Serial, Serials};
-    use crate::tcp::connection::{Cut, Hears, Speaks, State, Works};
+    use crate::tcp::connection::{Cut, Hears, Owes, Speaks, State, Works};
     use crate::tcp::{Ending, GiveRefusal, NoBlock, Pair};
 
     /// What the core asks of its connections. The names in it are public in
@@ -815,9 +1200,9 @@ pub(crate) mod sealed {
             pool: &mut Pool<'m, B, SIZE, N>,
             serials: &mut Serials,
         ) -> Result<(), Told>;
-        /// The oldest answer owed after `after`'s serial, the station it
-        /// goes to and its length; with `None`, the oldest.
-        fn answer_after(&self, after: Option<Serial>) -> Option<(Serial, Eui48, usize)>;
+        /// The `nth` answer owed to a stranger, the station it goes to and its
+        /// length: to segments of no connection first, then to SYNs.
+        fn answer(&self, nth: usize) -> Option<(Which, Eui48, usize)>;
         /// What the connection at `place` would send now.
         fn due(&self, place: u8) -> Option<DueSegment>;
         /// The segment `which` names, while it is still that one, and where
@@ -841,6 +1226,8 @@ pub(crate) mod sealed {
         fn deadline(&self) -> Option<Instant>;
         /// A wrapping count that moves whenever a connection ends by itself.
         fn ends(&self) -> u32;
+        /// One that moves whenever a stranger's connection opens.
+        fn opens(&self) -> u32;
         /// No neighbor answers at `hop`: what is being opened through it
         /// ends.
         fn unreachable<const N: usize>(
@@ -856,6 +1243,24 @@ pub(crate) mod sealed {
 
     /// What an application asks of a table, through the core.
     pub trait Connects<'m, B, const SIZE: usize> {
+        /// Listen on `port`.
+        fn listen(
+            &mut self,
+            port: u16,
+            options: ListenOptions,
+            serial: Serial,
+        ) -> Result<ListenerId<B>, ListenRefused>;
+        /// The oldest connection of the listener nobody was given yet.
+        fn accept(&mut self, id: &ListenerId<B>) -> Result<Option<Accepted<B>>, StaleListener>;
+        /// End the listener, its handshakes and the connections nobody was
+        /// given: `Ok(Err(_))` if a peer could not be told.
+        fn unlisten<const N: usize>(
+            &mut self,
+            id: ListenerId<B>,
+            station: impl Fn(Ipv4Address) -> Option<Eui48>,
+            serials: &mut Serials,
+            pool: &mut Pool<'m, B, SIZE, N>,
+        ) -> Result<Result<(), Told>, StaleListener>;
         /// Whether a place is free.
         ///
         /// # Errors
@@ -916,7 +1321,7 @@ pub(crate) mod sealed {
         ) -> Result<(), Told> {
             Ok(())
         }
-        fn answer_after(&self, _: Option<Serial>) -> Option<(Serial, Eui48, usize)> {
+        fn answer(&self, _: usize) -> Option<(Which, Eui48, usize)> {
             None
         }
         fn due(&self, _: u8) -> Option<DueSegment> {
@@ -937,6 +1342,9 @@ pub(crate) mod sealed {
         fn ends(&self) -> u32 {
             0
         }
+        fn opens(&self) -> u32 {
+            0
+        }
         fn unreachable<const N: usize>(&mut self, _: Ipv4Address, _: &mut Pool<'m, B, SIZE, N>) {}
         fn readdressed<const N: usize>(&mut self, _: &Ipv4, _: &mut Pool<'m, B, SIZE, N>) {}
         fn retire<const N: usize>(&mut self, _: &mut Pool<'m, B, SIZE, N>) {}
@@ -951,8 +1359,9 @@ pub(crate) mod sealed {
         const CELLS: usize,
         const WAITS: usize,
         const ANSWERS: usize,
+        const LISTENERS: usize,
     > Streams<'m, B, SIZE>
-        for &mut Connections<'m, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS>
+        for &mut Connections<'m, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS, LISTENERS>
     {
         type Segment<'a>
             = SegmentFrame<'a, 'm, B, SIZE, BLOCKS>
@@ -972,12 +1381,24 @@ pub(crate) mod sealed {
             self.arrives(reached, pool, serials)
         }
 
-        fn answer_after(&self, after: Option<Serial>) -> Option<(Serial, Eui48, usize)> {
-            let answer = self
-                .answers
+        fn answer(&self, nth: usize) -> Option<(Which, Eui48, usize)> {
+            let answers = self.answers.iter().map(|answer| {
+                (
+                    Which::Answer(answer.serial),
+                    answer.to,
+                    answer.header().length(),
+                )
+            });
+            // Its length says nothing of the segment's size.
+            let halves = self
+                .halves
                 .iter()
-                .find(|answer| after.is_none_or(|after| answer.serial > after))?;
-            Some((answer.serial, answer.to, answer.header().length()))
+                .filter(|half| half.opening.owes() == Owes::Syn)
+                .map(|half| {
+                    let length = half.header::<B, SIZE, BLOCKS, CELLS>(0).length();
+                    (Which::Half(half.serial), half.station, length)
+                });
+            answers.chain(halves).nth(nth)
         }
 
         fn due(&self, place: u8) -> Option<DueSegment> {
@@ -1021,6 +1442,21 @@ pub(crate) mod sealed {
                         },
                     ))
                 }
+                Which::Half(serial) => {
+                    let half = self
+                        .halves
+                        .iter()
+                        .find(|half| half.serial == serial)
+                        .filter(|half| half.opening.owes() == Owes::Syn)?;
+                    Some((
+                        half.pair,
+                        SegmentFrame {
+                            pair: half.pair,
+                            header: half.header::<B, SIZE, BLOCKS, CELLS>(segment_size),
+                            text: None,
+                        },
+                    ))
+                }
                 Which::Of { place, serial, cut } => {
                     let place = self.places.get(usize::from(place))?;
                     let Standing::Running(running) = &place.standing else {
@@ -1054,6 +1490,12 @@ pub(crate) mod sealed {
         fn went(&mut self, now: Instant, which: Which) {
             match which {
                 Which::Answer(serial) => self.answers.retain(|answer| answer.serial != serial),
+                Which::Half(serial) => {
+                    let half = self.halves.iter_mut().find(|half| half.serial == serial);
+                    if let Some(half) = half {
+                        half.opening.went(now);
+                    }
+                }
                 Which::Of { place, serial, cut } => {
                     if let Some(place) = self.places.get_mut(usize::from(place))
                         && let Standing::Running(running) = &mut place.standing
@@ -1089,6 +1531,8 @@ pub(crate) mod sealed {
             pool: &mut Pool<'m, B, SIZE, N>,
         ) {
             self.waits.retain(|wait| now < wait.until);
+            self.halves
+                .retain_mut(|half| half.opening.tick(now, HANDSHAKE).is_ok());
             for place in &mut self.places {
                 let free = pool.free();
                 if let Standing::Running(running) = &mut place.standing
@@ -1114,11 +1558,19 @@ pub(crate) mod sealed {
                 };
                 running.state.deadline(&running.options)
             });
-            waits.into_iter().chain(running).min()
+            let halves = self
+                .halves
+                .iter()
+                .map(|half| half.opening.deadline(HANDSHAKE));
+            waits.into_iter().chain(running).chain(halves).min()
         }
 
         fn ends(&self) -> u32 {
             self.ends
+        }
+
+        fn opens(&self) -> u32 {
+            self.opens
         }
 
         fn unreachable<const N: usize>(
@@ -1137,6 +1589,7 @@ pub(crate) mod sealed {
             self.end_all(pool, |running| {
                 (running.pair.local != ipv4.address()).then_some(Ending::AddressLost)
             });
+            self.halves.retain(|half| half.pair.local == ipv4.address());
             for place in &mut self.places {
                 if let Standing::Running(running) = &mut place.standing
                     && let Some(hop) = ipv4.next_hop(running.pair.remote.address)
@@ -1152,6 +1605,8 @@ pub(crate) mod sealed {
                 place.stores.receive.release(pool);
             }
             self.answers.clear();
+            self.halves.clear();
+            self.listeners.clear();
         }
     }
 
@@ -1164,9 +1619,85 @@ pub(crate) mod sealed {
         const CELLS: usize,
         const WAITS: usize,
         const ANSWERS: usize,
+        const LISTENERS: usize,
     > Connects<'m, B, SIZE>
-        for &mut Connections<'m, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS>
+        for &mut Connections<'m, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS, LISTENERS>
     {
+        fn listen(
+            &mut self,
+            port: u16,
+            options: ListenOptions,
+            serial: Serial,
+        ) -> Result<ListenerId<B>, ListenRefused> {
+            if port == 0 {
+                return Err(ListenRefused::NotAPort);
+            }
+            if self.listeners.iter().any(|heard| heard.port == port) {
+                return Err(ListenRefused::PortInUse);
+            }
+            self.listeners
+                .push(Listening {
+                    serial,
+                    port,
+                    options,
+                })
+                .map_err(|_| ListenRefused::NoListener)?;
+            Ok(ListenerId {
+                serial,
+                brand: PhantomData,
+            })
+        }
+
+        fn accept(&mut self, id: &ListenerId<B>) -> Result<Option<Accepted<B>>, StaleListener> {
+            if !self.listeners.iter().any(|heard| heard.serial == id.serial) {
+                return Err(StaleListener);
+            }
+            let oldest = (0_u8..)
+                .zip(&mut self.places)
+                .filter_map(|(at, place)| match &mut place.standing {
+                    Standing::Running(running) if running.holder == Holder::Listener(id.serial) => {
+                        Some((at, running))
+                    }
+                    _ => None,
+                })
+                .min_by_key(|(_, running)| running.serial);
+            Ok(oldest.map(|(place, running)| {
+                running.holder = Holder::Application;
+                Accepted {
+                    connection: ConnectionId {
+                        place,
+                        serial: running.serial,
+                        brand: PhantomData,
+                    },
+                    remote: running.pair.remote,
+                }
+            }))
+        }
+
+        fn unlisten<const N: usize>(
+            &mut self,
+            id: ListenerId<B>,
+            station: impl Fn(Ipv4Address) -> Option<Eui48>,
+            serials: &mut Serials,
+            pool: &mut Pool<'m, B, SIZE, N>,
+        ) -> Result<Result<(), Told>, StaleListener> {
+            let at = self
+                .listeners
+                .iter()
+                .position(|heard| heard.serial == id.serial)
+                .ok_or(StaleListener)?;
+            let mut told = Ok(());
+            while let Some(Accepted { connection, .. }) = self.accept(&id)? {
+                // It was just named, so it is not stale.
+                if let Ok((_, reset)) = self.abort(connection, &station, serials, pool) {
+                    told = told.and(reset);
+                }
+            }
+            self.halves.retain(|half| half.listener != id.serial);
+            self.listeners.remove(at);
+            Ok(told)
+        }
+
         fn vacant(&self) -> Result<u8, ConnectRefused> {
             (0_u8..)
                 .zip(&self.places)
@@ -1202,8 +1733,13 @@ pub(crate) mod sealed {
                 pair,
                 through: hop,
                 options,
+                holder: Holder::Application,
                 state: State::open(now, number),
             });
+            // The place was a handshake's to come: the oldest gives way.
+            if self.halves.len() > self.free_places() {
+                self.halves.remove(0);
+            }
             Ok(ConnectionId {
                 place,
                 serial,
@@ -1361,7 +1897,7 @@ pub(crate) mod sealed {
         ) -> Result<End, EndRefused<B>> {
             let place = self.of(&id).map_err(|StaleConnection| EndRefused::Stale)?;
             if matches!(place.standing, Standing::Running(_)) {
-                return Err(EndRefused::Running(id));
+                return Err(EndRefused::NotYet(id));
             }
             place.leave(pool).ok_or(EndRefused::Stale)
         }

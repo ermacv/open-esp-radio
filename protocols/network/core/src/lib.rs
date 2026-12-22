@@ -154,9 +154,10 @@ pub use machine::{
 pub use owner::{Broken, Intake, LentDatagram, NetworkOwner, Retired, Transmitted, Unsent};
 pub use payload::{Payload, PayloadFull};
 pub use tcp::{
-    ClosedWindow, Coalesce, ConnectRefused, ConnectionId, ConnectionOptions, Connections, Connects,
-    Delivery, Dropped, End, EndRefused, Ending, NoTcp, Progress, Read, ReadRefusal, ReceivedText,
-    Secret, StaleConnection, Streams, TcpTerms, TcpTermsRefused, WriteRefusal, WriteRefused,
+    Accepted, ClosedWindow, Coalesce, ConnectRefused, ConnectionId, ConnectionOptions, Connections,
+    Connects, Delivery, Dropped, End, EndRefused, Ending, ListenOptions, ListenRefused, ListenerId,
+    NoTcp, Progress, Read, ReadRefusal, ReceivedText, Secret, StaleConnection, StaleListener,
+    Streams, TcpTerms, TcpTermsRefused, WriteRefusal, WriteRefused,
 };
 
 #[cfg(test)]

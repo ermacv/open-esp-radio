@@ -1,6 +1,6 @@
 # oer-protocols-network-core
 
-A sans-IO network core with one owner: IPv4, ARP, UDP, TCP connections it opens,
+A sans-IO network core with one owner: IPv4, ARP, UDP, TCP,
 a DHCPv4 client or server and ICMP echo replies over one Ethernet interface. It takes frames, commands and the current time as values and gives
 work back as values. It awaits nothing, holds no waker and places no memory.
 
@@ -264,7 +264,7 @@ Three bounds of what it promises:
 A core may carry TCP connections (RFC 9293): `Core::with_tcp` is lent their
 table, `Connections`, which is the composition's memory. They are a parameter of
 the core, `X`: `NoTcp`, the default, is empty, so a core without them holds
-nothing of TCP. It opens connections; it does not listen.
+nothing of TCP.
 
 An application opens one with `connect`, gives its stream blocks with `write`,
 takes the peer's with `read`, and ends its half with `finish`. `write` accepts
@@ -291,9 +291,34 @@ without a place and without a block. A place is free once its holder took the
 end, so nothing late meets a later connection. What came in order before a
 peer's close stays to be read until then.
 
-An open here never takes a pair that a connection or TIME-WAIT has: it tries
-another port. Ports are drawn by RFC 6056's Algorithm 3 and first numbers by RFC
+An open here never takes a pair that a connection, a handshake or TIME-WAIT has,
+nor a port that is listened on: it tries another. Ports are drawn by RFC 6056's Algorithm 3 and first numbers by RFC
 6528, both under a `Secret` the image draws at each start.
+
+### Listening
+
+`listen` takes a port, and `accept` gives the connections peers opened to it, the
+oldest first. Until then a connection is the listener's: one that ends before is
+never told of, and `unlisten` resets the rest.
+
+**A stranger's handshake is a record, no connection** (SYN-RECEIVED of a passive
+open). It holds no place, no block and no neighbor: its answer goes to the station
+the SYN came from. The segment that ends it brings the connection its place, and
+may bring its first text.
+
+- **A place is free for every record.** There are never more records than free
+  places, so no peer that ends its handshake is refused, and an open of ours that
+  takes a place gives the oldest record away.
+- **A SYN past the bound takes the place of its port's oldest record** (RFC 4987,
+  3.4). The bound is the free places, and the listener's `waiting`, which counts the
+  connections nobody has accepted too. Without a record to take, the SYN is dropped
+  and its peer repeats it. Both are told as `NetEvent::OpeningDropped`.
+- **A flood reaches the records alone:** no connection, no block, no neighbor's
+  entry. One that turns the records over within a round trip keeps new peers out.
+- **A pair in TIME-WAIT opens anew** by a SYN past every number the peer used
+  (MAY-2), and our own numbers begin past ours. It rests on until the handshake
+  ends, as the SYN may be an old one.
+- A SYN with no route back, or whose neighbor could have no entry, is dropped.
 
 ### What goes, and when
 
@@ -319,7 +344,8 @@ is a fact that the next frame says.
 
 | Who | How long |
 | --- | --- |
-| a peer that opens nothing | three minutes (MUST-23): `TimedOut` |
+| a peer that does not answer our open | three minutes (MUST-23): `TimedOut` |
+| a peer that does not end its own | 63 seconds: the record is forgotten |
 | a peer that acknowledges nothing | `user_timeout`: `TimedOut`. At the third repeat of a segment `Delivery` says `Delayed` |
 | a peer that answers and keeps its window closed | `closed_window`: for ever (MUST-37), or `Stalled` |
 | a neighbor that never answers | an opening ends `Unreachable`. An open connection asks again until its own time is over |
@@ -340,7 +366,8 @@ says of it.
 | `ConnectionOptions::user_timeout` | 100 s at least (SHLD-11) |
 | `ConnectionOptions::closed_window` | for ever (MUST-37) |
 | `ConnectionOptions::coalesce` | on (SHLD-7), and off by choice (MUST-17) |
-| `PLACES`, `WAITS`, `ANSWERS` | connections, pairs at rest and answers to strangers at once |
+| `PLACES`, `WAITS`, `ANSWERS`, `LISTENERS` | connections, pairs at rest, answers to strangers and ports listened on at once |
+| `ListenOptions::waiting` | a listener's handshakes and connections nobody accepted yet: nobody says |
 | `BLOCKS`, `CELLS` | blocks given and not acknowledged, and blocks of the window. At 125 Mbit/s a round trip of 10 ms takes 156 KB of each |
 
 What an RFC gives with a clause is a constant at its site: 1 s and 60 s for the
@@ -348,7 +375,7 @@ retransmission timeout, three segments for the first window, 500 ms between two
 challenges.
 
 A connection's place takes about 400 octets, and a handle for each of its blocks;
-a pair at rest takes 32.
+a pair at rest takes 32, and a handshake about 150.
 
 ### What a stranger may do
 
@@ -367,6 +394,8 @@ Each is signed at its site with its reason.
   oldest away (MUST-13).
 - A RST does not end that rest (RFC 1337), and an acknowledgement alone is not
   answered there.
+- The answer to a SYN is repeated for 63 seconds, not for three minutes
+  (MUST-23): its peer repeats its own.
 - A segment with a bad option is dropped, and nothing is reset (MUST-7).
 - Neither ECN (SHLD-8) nor timestamps (SHLD-4) are offered.
 - One acknowledgement a turn, where SHLD-19 has one for each second segment.

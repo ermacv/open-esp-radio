@@ -28,7 +28,8 @@ use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_core::{
     BlockPlace, ClosedWindow, Coalesce, ConnectionOptions, Connections, End, Ending, Interface,
-    NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms, claim, with_local_network,
+    ListenOptions, NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms, claim,
+    with_local_network,
 };
 use oer_protocols_network_port::{FrameMeta, FramePort, Slot, Unpublished};
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -154,8 +155,16 @@ enum Closes {
     Answering,
 }
 
+/// Who opens the connection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Opens {
+    We,
+    They,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Case {
+    opens: Opens,
     air: Air,
     /// Octets of ours and of theirs.
     ours: usize,
@@ -184,7 +193,7 @@ fn run(case: Case, seed: u64) -> (End, u64) {
         let mut storage = [const { BlockPlace::<SIZE>::new() }; POOL];
         let (pool, brand) = claim(right, &mut storage);
         let terms = TcpTerms::new(Duration::from_millis(40), Duration::from_millis(60_000));
-        let mut table: Connections<'_, _, SIZE, 1, 8, 8, 1, 2> =
+        let mut table: Connections<'_, _, SIZE, 1, 8, 8, 1, 2, 1> =
             Connections::new(terms.unwrap(), Secret::new([seed, 9]));
         let interface: Interface<NoServer> =
             Interface::new(Eui48::new(OURS), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
@@ -210,24 +219,40 @@ fn run(case: Case, seed: u64) -> (End, u64) {
             tcp::SocketBuffer::new(&mut in_[..]),
             tcp::SocketBuffer::new(&mut out[..]),
         );
-        socket.listen(HTTP).unwrap();
+        if case.opens == Opens::We {
+            socket.listen(HTTP).unwrap();
+        }
         let handle = sockets.add(socket);
 
-        let id = net
-            .connect(
-                at(0),
-                Remote {
+        let options = ConnectionOptions {
+            dscp: Dscp::default(),
+            coalesce: case.coalesce,
+            user_timeout: Duration::from_millis(3_000_000),
+            closed_window: ClosedWindow::Forever,
+        };
+        let listener = net.listen(
+            HTTP,
+            ListenOptions {
+                waiting: 1,
+                connection: options,
+            },
+        );
+        let listener = listener.unwrap();
+        let mut id = None;
+        match case.opens {
+            Opens::We => {
+                let remote = Remote {
                     address: Ipv4Address::new(THEIR_IP),
                     port: HTTP,
-                },
-                ConnectionOptions {
-                    dscp: Dscp::default(),
-                    coalesce: case.coalesce,
-                    user_timeout: Duration::from_millis(3_000_000),
-                    closed_window: ClosedWindow::Forever,
-                },
-            )
-            .unwrap();
+                };
+                id = Some(net.connect(at(0), remote, options).unwrap());
+            }
+            Opens::They => {
+                let socket = sockets.get_mut::<tcp::Socket<'_>>(handle);
+                let ours = (std::net::Ipv4Addr::from(OUR_IP), HTTP);
+                socket.connect(peer.context(), ours, 50_000).unwrap();
+            }
+        }
         // By when and in which order: to us, or to them.
         let mut air: BTreeMap<(u64, usize), (bool, Vec<u8>)> = BTreeMap::new();
         let mut flown = 0;
@@ -250,21 +275,29 @@ fn run(case: Case, seed: u64) -> (End, u64) {
                 }
             }
             // Our application.
-            while let Ok(Read::Text(text)) = net.read(&id) {
+            if id.is_none()
+                && let Some(accepted) = net.accept(&listener).unwrap()
+            {
+                id = Some(accepted.connection);
+            }
+            while let Some(id) = &id
+                && let Ok(Read::Text(text)) = net.read(id)
+            {
                 for octet_read in text.octets() {
                     assert_eq!(*octet_read, octet(got, 1), "our reader, octet {got}");
                     got += 1;
                 }
                 net.pool().give(text.into_block());
             }
-            while given < case.ours
-                && matches!(net.progress(&id), Ok(Progress::Open { .. }))
+            while let Some(id) = &id
+                && given < case.ours
+                && matches!(net.progress(id), Ok(Progress::Open { .. }))
                 && let Some(mut block) = net.pool().take()
             {
                 let length = (1 + chance.below(SIZE)).min(case.ours - given);
                 let text: Vec<_> = (given..given + length).map(|at| octet(at, 0)).collect();
                 block.fill(&text).unwrap();
-                match net.write(at(now), &id, block) {
+                match net.write(at(now), id, block) {
                     Ok(()) => given += length,
                     Err(refused) => {
                         net.pool().give(refused.block);
@@ -272,14 +305,13 @@ fn run(case: Case, seed: u64) -> (End, u64) {
                     }
                 }
             }
-            let finished = matches!(net.read(&id), Ok(Read::Finished));
-            let open = matches!(net.progress(&id), Ok(Progress::Open { .. }));
-            if !we_closed
-                && open
+            if let Some(id) = &id
+                && !we_closed
                 && given == case.ours
-                && (finished || matches!(case.we, Closes::AtOnce))
+                && matches!(net.progress(id), Ok(Progress::Open { .. }))
+                && (matches!(case.we, Closes::AtOnce) || matches!(net.read(id), Ok(Read::Finished)))
             {
-                net.finish(at(now), &id).unwrap();
+                net.finish(at(now), id).unwrap();
                 we_closed = true;
             }
             // Theirs.
@@ -335,16 +367,17 @@ fn run(case: Case, seed: u64) -> (End, u64) {
                 }
             }
             let state = sockets.get::<tcp::Socket<'_>>(handle).state();
-            if let Ok(Progress::Ended(end)) = net.progress(&id)
+            if let Some(ended) = &id
+                && let Ok(Progress::Ended(end)) = net.progress(ended)
                 && matches!(state, tcp::State::Closed | tcp::State::TimeWait)
                 && !sockets.get::<tcp::Socket<'_>>(handle).can_recv()
             {
-                assert_eq!((got, they_got), (case.theirs, case.ours), "{case:?} {seed}");
-                assert_eq!(end.acknowledged, case.ours as u64);
-                while let Ok(Read::Text(text)) = net.read(&id) {
+                while let Ok(Read::Text(text)) = net.read(ended) {
                     net.pool().give(text.into_block());
                 }
-                let taken = net.take_end(id).unwrap();
+                assert_eq!((got, they_got), (case.theirs, case.ours), "{case:?} {seed}");
+                assert_eq!(end.acknowledged, case.ours as u64);
+                let taken = net.take_end(id.take().unwrap()).unwrap();
                 assert_eq!(taken, end);
                 assert_eq!(net.pool().free(), POOL, "every block is home");
                 return (end, now);
@@ -368,7 +401,7 @@ fn run(case: Case, seed: u64) -> (End, u64) {
         panic!(
             "{case:?} {seed}: no end by {now} ms: ours {:?}, given {given}, got {got}; theirs \
              {state:?}, gave {they_gave}, got {they_got}",
-            net.progress(&id)
+            id.map(|id| net.progress(&id))
         );
     })
 }
@@ -380,6 +413,7 @@ const CLEAR: Air = Air {
 };
 
 const CASE: Case = Case {
+    opens: Opens::We,
     air: CLEAR,
     ours: 60_000,
     theirs: 60_000,
@@ -396,10 +430,23 @@ const CLOSES: [(Closes, Closes); 3] = [
     (Closes::AtOnce, Closes::AtOnce),
 ];
 
+/// Each way to close, of a connection each side opened.
+const BOTH: [(Opens, (Closes, Closes)); 6] = {
+    let [one, two, three] = CLOSES;
+    [
+        (Opens::We, one),
+        (Opens::We, two),
+        (Opens::We, three),
+        (Opens::They, one),
+        (Opens::They, two),
+        (Opens::They, three),
+    ]
+};
+
 /// Whoever closes first, with much, little or nothing to say either way.
 #[test]
 fn every_octet_arrives_whoever_closes_first() {
-    for (we, they) in CLOSES {
+    for (opens, (we, they)) in BOTH {
         for (ours, theirs) in [
             (0, 0),
             (1, 0),
@@ -413,6 +460,7 @@ fn every_octet_arrives_whoever_closes_first() {
                     let case = Case {
                         ours,
                         theirs,
+                        opens,
                         we,
                         they,
                         coalesce,
@@ -435,12 +483,13 @@ fn every_octet_arrives_over_a_bad_air() {
         twice: 5,
         late: 40,
     };
-    for (we, they) in CLOSES {
+    for (opens, (we, they)) in BOTH {
         for seed in 0..12 {
             let case = Case {
                 air,
                 ours: 30_000,
                 theirs: 30_000,
+                opens,
                 we,
                 they,
                 ..CASE

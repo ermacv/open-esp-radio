@@ -168,7 +168,8 @@ fn two_opens_that_cross_are_one_connection() {
         b.next = b.next.wrapping_add(1);
         b.says(b"hello");
         assert_eq!(b.reads(&id), b"hello");
-        assert_eq!(b.one().acknowledges(), b.next);
+        // The peer has all our SYN,ACK told: only its text is acknowledged.
+        assert_eq!(b.pass(40)[0].1.acknowledges(), b.next);
     });
 }
 

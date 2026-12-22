@@ -258,7 +258,7 @@ fn what_was_received_outlives_the_connection() {
 fn an_end_is_taken_once_and_not_before() {
     bench(|b| {
         let id = b.open();
-        let Err(EndRefused::Running(id)) = b.net.take_end(id) else {
+        let Err(EndRefused::NotYet(id)) = b.net.take_end(id) else {
             panic!("it runs");
         };
         b.gives(&id, b"counted");

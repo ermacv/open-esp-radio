@@ -4,8 +4,8 @@ The boundary between the network and the radio. The radio owns peer and
 physical execution state; the network core owns its blocks, sockets and the
 choice of work before a frame is built. The application supplies credentials,
 an interface's addressing and socket workloads. The network core carries
-UDP, ARP, DHCP, ICMP echo and the TCP connections it opens; the runtime has no
-TCP socket yet, so no image opens one.
+UDP, ARP, DHCP, ICMP echo and TCP; the runtime has no TCP socket yet, so no
+image uses one.
 
 ## The network core
 

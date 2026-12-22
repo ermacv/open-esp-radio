@@ -20,8 +20,9 @@ use crate::machine::{
 use crate::payload::Payload;
 use crate::tcp::table::{NoTcp, Streams};
 use crate::tcp::{
-    ConnectRefused, ConnectionId, ConnectionOptions, Connects, End, EndRefused, Progress, Read,
-    ReadRefusal, StaleConnection, WriteRefused,
+    Accepted, ConnectRefused, ConnectionId, ConnectionOptions, Connects, End, EndRefused,
+    ListenOptions, ListenRefused, ListenerId, Progress, Read, ReadRefusal, StaleConnection,
+    StaleListener, WriteRefused,
 };
 
 /// What a retired core hands on, each to its own owner.
@@ -688,6 +689,39 @@ impl<
         options: ConnectionOptions,
     ) -> Result<ConnectionId<B>, ConnectRefused> {
         self.core.connect(now, remote, options, &mut self.pool)
+    }
+
+    /// See [`Core::listen`].
+    ///
+    /// # Errors
+    /// [`ListenRefused`].
+    pub fn listen(
+        &mut self,
+        port: u16,
+        options: ListenOptions,
+    ) -> Result<ListenerId<B>, ListenRefused> {
+        self.core.listen(port, options)
+    }
+
+    /// See [`Core::accept`].
+    ///
+    /// # Errors
+    /// [`StaleListener`].
+    pub fn accept(&mut self, id: &ListenerId<B>) -> Result<Option<Accepted<B>>, StaleListener> {
+        self.core.accept(id)
+    }
+
+    /// See [`Core::unlisten`].
+    ///
+    /// # Errors
+    /// [`StaleListener`].
+    pub fn unlisten(
+        &mut self,
+        now: Instant,
+        id: ListenerId<B>,
+        events: &mut impl EventSink<NetEvent>,
+    ) -> Result<(), StaleListener> {
+        self.core.unlisten(now, id, &mut self.pool, events)
     }
 
     /// See [`Core::write`].

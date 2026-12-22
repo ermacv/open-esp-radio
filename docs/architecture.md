@@ -284,7 +284,7 @@ reassociation is a new link epoch, which the core's DHCP client follows.
 Stop wakes independently of queue capacity. The HIL network vocabulary
 serializes the core's configuration without constructing a network. Neither
 the neutral device nor the configuration exposes a Wi-Fi core type. The core
-opens TCP connections; the runtime has no socket for them.
+carries TCP; the runtime has no socket for it.
 `oer-portable-cooperate` holds only hardware-atom admission and its bounds.
 Drivers own hardware and wait; adapters bind executors.
 
