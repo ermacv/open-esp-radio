@@ -6,16 +6,16 @@ use oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_chips_esp32s31_ip_lp_aon_clkrst_block::CpllDivider;
 use oer_chips_esp32s31_ip_pmu_block::BootPower;
 use oer_chips_esp32s31_pac::instances;
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 /// The clock tree's boot devices, which the bootstrap lends to the CPU
 /// clock's, the PSRAM's and the flash's drivers one by one.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct BootClockTree<
-    P: Placement = Fixed<{ instances::hp_sys_clkrst::BASE }>,
-    Q: Placement = Fixed<{ instances::lp_aon_clkrst::BASE }>,
-    R: Placement = Fixed<{ instances::hp_alive_sys::BASE }>,
-    S: Placement = Fixed<{ instances::pmu::BASE }>,
+    P: Placement = At<instances::HpSysClkrst>,
+    Q: Placement = At<instances::LpAonClkrst>,
+    R: Placement = At<instances::HpAliveSys>,
+    S: Placement = At<instances::Pmu>,
 > {
     /// The keeper's boot clock words, the flash controllers' reset among
     /// them.

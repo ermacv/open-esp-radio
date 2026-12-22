@@ -4,7 +4,7 @@
 use std::{vec, vec::Vec};
 
 use oer_portable_memory::ClaimCell;
-use oer_portable_mmio::Host;
+use oer_portable_mmio::{Host, SourceNumber};
 
 use crate::system::platform::core_control::{
     CoreControlRegisters, HOST_SIZES, UART0_HOST_SIZE, Uart0ClockRegisters,
@@ -525,7 +525,7 @@ mod launch {
         let mut released =
             start_with(&cell, permit.permit(), causes(0x17), entry()).expect("a held hart starts");
         assert_eq!(released.hart(), HART);
-        assert_eq!(released.disconnected(), (2, Some(3)));
+        assert_eq!(released.disconnected(), (2, Some(SourceNumber::new(3))));
         assert_eq!(boot_word(&cell), ENTRY, "the boot word names the entry");
         assert_ne!(
             hart_state(&cell),

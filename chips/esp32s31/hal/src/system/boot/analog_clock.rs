@@ -36,7 +36,7 @@ use oer_chips_esp32s31_pac::{
     dictionaries::ClockGate, instances, modem_lpcon::ModemLpconChipClocks,
     modem_syscon::ModemSysconClockReset, modem_syscon::clk_conf::ClkI2cMstSel160m,
 };
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 #[cfg(test)]
 mod tests;
@@ -44,8 +44,8 @@ mod tests;
 /// The analog bus master's clock, off: its gate's and its select's words.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct AnalogMasterClock<
-    P: Placement = Fixed<{ instances::modem_lpcon::BASE }>,
-    Q: Placement = Fixed<{ instances::modem_syscon::BASE }>,
+    P: Placement = At<instances::ModemLpcon>,
+    Q: Placement = At<instances::ModemSyscon>,
 > {
     gate: ModemLpconChipClocks<P>,
     select: ModemSysconClockReset<Q>,
@@ -108,10 +108,10 @@ impl<P: Placement, Q: Placement> Drop for AnalogMasterClockOn<'_, P, Q> {
 /// master's clock.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct AnalogBus<
-    P: Placement = Fixed<{ instances::i2c_ana_mst::BASE }>,
-    R: Placement = Fixed<{ instances::i2c_ana_mst_mem::BASE }>,
-    L: Placement = Fixed<{ instances::modem_lpcon::BASE }>,
-    S: Placement = Fixed<{ instances::modem_syscon::BASE }>,
+    P: Placement = At<instances::I2cAnaMst>,
+    R: Placement = At<instances::I2cAnaMstMem>,
+    L: Placement = At<instances::ModemLpcon>,
+    S: Placement = At<instances::ModemSyscon>,
 > {
     bus: analog_bus::AnalogBus<P, R>,
     clock: AnalogMasterClock<L, S>,
@@ -131,9 +131,9 @@ impl<P: Placement, R: Placement, L: Placement, S: Placement> AnalogBus<P, R, L, 
 /// switches the clock off, after the bus's last transaction.
 pub struct AnalogBusOn<
     'a,
-    P: Placement = Fixed<{ instances::i2c_ana_mst::BASE }>,
-    L: Placement = Fixed<{ instances::modem_lpcon::BASE }>,
-    S: Placement = Fixed<{ instances::modem_syscon::BASE }>,
+    P: Placement = At<instances::I2cAnaMst>,
+    L: Placement = At<instances::ModemLpcon>,
+    S: Placement = At<instances::ModemSyscon>,
 > {
     master: Master<'a, P>,
     _clock: AnalogMasterClockOn<'a, L, S>,

@@ -46,7 +46,7 @@ use oer_chips_esp32s31_pac::{
 };
 use oer_portable_bounded::{Index, bits::U32};
 use oer_portable_command_port::{ChipSelectTiming, Dummy, MappedAccess, MappedWrite, OctalDdr};
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 #[cfg(test)]
 mod tests;
@@ -94,7 +94,7 @@ impl ClockDivider {
 
 /// The PSRAM's cache-side controller.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct PsramController<P: Placement = Fixed<{ instances::memspi2::BASE }>> {
+pub struct PsramController<P: Placement = At<instances::Memspi2>> {
     words: Memspi2Psram<P>,
 }
 
@@ -261,7 +261,7 @@ pub enum Entry {
 /// `components/soc/esp32s31/include/soc/ext_mem_defs.h:59-76`; plaintext
 /// PSRAM: esp-hal 1f646c5 `esp-hal/src/psram/oct_hex.rs:24-33`.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct PsramMmu<P: Placement = Fixed<{ instances::memspi2::BASE }>> {
+pub struct PsramMmu<P: Placement = At<instances::Memspi2>> {
     words: Memspi2PsramMmu<P>,
 }
 

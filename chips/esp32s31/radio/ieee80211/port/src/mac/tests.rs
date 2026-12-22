@@ -34,7 +34,8 @@ static ACKS: Mutex<Vec<Ack>> = Mutex::new(Vec::new());
 pub struct Bank;
 
 impl oer_chips_family_platform_interrupt_table::InterruptSource for Bank {
-    const SOURCE: u16 = 3;
+    const SOURCE: oer_chips_family_platform_interrupt_table::SourceNumber =
+        oer_chips_family_platform_interrupt_table::SourceNumber::new(3);
 }
 
 impl MacEvents for Bank {

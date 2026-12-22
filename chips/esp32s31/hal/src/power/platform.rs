@@ -32,7 +32,7 @@ use oer_chips_esp32s31_pac::{
     hp_sys_clkrst::HpSysClkrstPll160, instances, modem_lpcon::ModemLpconChipClocks,
     modem_syscon::clk_conf::ClkI2cMstSel160m, ownership::ChipClockPeripherals,
 };
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 #[cfg(test)]
 mod tests;
@@ -101,8 +101,8 @@ impl Clocks {
 
 /// The words of the platform clocks and each clock's state.
 pub(crate) struct PlatformClocks<
-    P: Placement = Fixed<{ instances::modem_lpcon::BASE }>,
-    Q: Placement = Fixed<{ instances::hp_sys_clkrst::BASE }>,
+    P: Placement = At<instances::ModemLpcon>,
+    Q: Placement = At<instances::HpSysClkrst>,
 > {
     lpcon: ModemLpconChipClocks<P>,
     pll_f160m: HpSysClkrstPll160<Q>,

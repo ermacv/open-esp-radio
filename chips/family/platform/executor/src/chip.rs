@@ -6,6 +6,7 @@
 pub(crate) use crate::binding::Binding;
 use crate::{Failure, Fault, SoftwareInterrupt};
 use oer_chips_family_drivers_system_timer as system_timer;
+use oer_chips_family_platform_interrupt_table::SourceNumber;
 use oer_chips_family_platform_port::{ExecutorPlatform, Hart};
 
 use crate::software_line::{SoftwareLine, raise, serve};
@@ -107,11 +108,13 @@ pub(crate) fn now<B: Binding>() -> u64 {
 
 /// Whether `source` is pending at the current core's interrupt matrix.
 #[inline(always)]
-pub(crate) fn is_pending<B: Binding>(source: u16) -> bool {
+pub(crate) fn is_pending<B: Binding>(source: SourceNumber) -> bool {
     PortOf::<B>::is_pending(current_hart::<B>(), source)
 }
 
-pub(crate) const fn software_interrupt_source<P: ExecutorPlatform>(swi: SoftwareInterrupt) -> u16 {
+pub(crate) const fn software_interrupt_source<P: ExecutorPlatform>(
+    swi: SoftwareInterrupt,
+) -> SourceNumber {
     let [zero, one, two, three] = P::SOFTWARE_SOURCES;
     match swi {
         SoftwareInterrupt::Zero => zero,
@@ -123,7 +126,7 @@ pub(crate) const fn software_interrupt_source<P: ExecutorPlatform>(swi: Software
 
 pub(crate) const fn alarm_source<P: ExecutorPlatform>(
     comparator: oer_chips_family_platform_port::Comparator,
-) -> u16 {
+) -> SourceNumber {
     use oer_chips_family_platform_port::Comparator;
     let [zero, one, two] = P::ALARM_SOURCES;
     match comparator {

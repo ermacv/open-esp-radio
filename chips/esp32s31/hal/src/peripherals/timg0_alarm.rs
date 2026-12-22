@@ -10,14 +10,14 @@
 use oer_chips_esp32s31_pac::{instances, ownership::TimerGroup0Peripherals, timg};
 use oer_chips_family_platform_interrupt_table::EventAuthority;
 use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{Fixed, InterruptSource, Placement};
+use oer_portable_mmio::{At, InterruptSource, Placement};
 use oer_portable_time::Duration;
 
 #[cfg(test)]
 mod tests;
 
 /// Where timer group zero lies.
-pub type TimerPlacement = Fixed<{ instances::timg0::BASE }>;
+pub type TimerPlacement = At<instances::Timg0>;
 
 /// Largest relative delay at the configured one tick per microsecond.
 /// Geometry comes from the generated alarm fields.
@@ -98,7 +98,8 @@ pub struct Timg0AlarmInterrupt<P: Placement = TimerPlacement>(timg::Timg0Interru
 impl<P: Placement> InterruptSource for Timg0AlarmInterrupt<P> {
     // SOURCE: generated TIMERGRP0_T0/source25, ESP-IDF 4d80c1b2 interrupt
     // facts and HW7_S31_TIMG0_20261026 in the register model.
-    const SOURCE: u16 = <timg::Timg0InterruptBank<P> as InterruptSource>::SOURCE;
+    const SOURCE: oer_portable_mmio::SourceNumber =
+        <timg::Timg0InterruptBank<P> as InterruptSource>::SOURCE;
 }
 
 impl<P: Placement> Timg0AlarmProgram<P> {

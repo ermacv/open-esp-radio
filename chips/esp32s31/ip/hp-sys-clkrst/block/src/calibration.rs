@@ -12,7 +12,7 @@ use oer_chips_esp32s31_pac::{
     hp_sys_clkrst::{HpSysClkrstTimg0Calibration, timergrp0_tgrt_ctrl0::RegTimergrp0TgrtClkSrcSel},
     instances,
 };
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 /// The divider's field for RC_SLOW, counted undivided
 /// (`CLK_CAL_DIV_VAL` 1, written as one less).
@@ -22,7 +22,7 @@ const UNDIVIDED: u16 = 0;
 
 /// The frequency counter's target word.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct CalibrationClock<P: Placement = Fixed<{ instances::hp_sys_clkrst::BASE }>> {
+pub struct CalibrationClock<P: Placement = At<instances::HpSysClkrst>> {
     word: HpSysClkrstTimg0Calibration<P>,
 }
 

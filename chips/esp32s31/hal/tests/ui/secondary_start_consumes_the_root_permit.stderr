@@ -31,7 +31,7 @@ help: provide the arguments
 19 |     LaunchPermit::new(peripherals, clic, observer, /* &'static ClicPending<1> */, /* &'static ClicEnables<1> */) // ui-error: E0624
    |                                                  ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
-error[E0599]: no method named `release` found for mutable reference `&mut CoreControlRegisters<oer_portable_mmio::Fixed<544227328>, oer_portable_mmio::Fixed<542662656>, oer_portable_mmio::Fixed<542666752>, oer_portable_mmio::Fixed<544215040>, oer_portable_mmio::Fixed<544210944>>` in the current scope
+error[E0599]: no method named `release` found for mutable reference `&mut CoreControlRegisters` in the current scope
   --> tests/ui/secondary_start_consumes_the_root_permit.rs:24:15
    |
 24 |     registers.release(hart); // ui-error: E0599
@@ -46,7 +46,7 @@ error[E0382]: use of moved value: `permit`
   --> tests/ui/secondary_start_consumes_the_root_permit.rs:10:35
    |
  7 | pub fn start(cores: &mut Cores, permit: LaunchPermit, causes: ResetCauses, entry: SecondaryEntry) {
-   |                                 ------ move occurs because `permit` has type `LaunchPermit<oer_portable_mmio::Fixed<542660608>, oer_portable_mmio::Fixed<544210944>, oer_portable_mmio::Fixed<738197504>, oer_portable_mmio::Fixed<276824064>>`, which does not implement the `Copy` trait
+   |                                 ------ move occurs because `permit` has type `LaunchPermit`, which does not implement the `Copy` trait
  8 |     let _ = cores.start_secondary(permit, causes, entry);
    |                                   ------ value moved here
  9 |     #[cfg(all())]

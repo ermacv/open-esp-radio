@@ -63,7 +63,7 @@ use oer_portable_bounded::{Index, bits::U32};
 use oer_portable_command_port::{
     AddressPhase, ChipSelectLine, Data, Dummy, INPUT_WORDS, SpiMode, Transaction,
 };
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 #[cfg(test)]
 mod tests;
@@ -72,7 +72,7 @@ mod tests;
 const FIRST_WORD: Index<INPUT_WORDS> = Index::constant::<0>();
 
 /// The port's place in the chip: its instance's base.
-pub type Placed = Fixed<{ instances::spi1::BASE }>;
+pub type Placed = At<instances::Spi1>;
 
 /// The flash's command port.
 #[must_use = "dropping a register owner permanently loses its register authority"]

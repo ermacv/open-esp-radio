@@ -43,7 +43,7 @@ use oer_chips_esp32s31_pac::{
     instances,
     rtc_wdt::{LpWdt, LpWdtSwd, swd_wprotect::SwdWkey, wprotect::WdtWkey},
 };
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 #[cfg(test)]
 mod tests;
@@ -86,7 +86,7 @@ impl Stage0Hold {
 /// The RTC watchdog as found: armed or not, as the earlier stage or its
 /// own [`ArmedRtcWatchdog::disarm`] left it.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct RtcWatchdog<P: Placement = Fixed<{ instances::lp_wdt::BASE }>> {
+pub struct RtcWatchdog<P: Placement = At<instances::LpWdt>> {
     words: LpWdt<P>,
 }
 
@@ -98,7 +98,7 @@ pub struct RtcWatchdog<P: Placement = Fixed<{ instances::lp_wdt::BASE }>> {
 /// [`disarm`](Self::disarm), which its owner calls where the watchdog's
 /// work ends.
 #[must_use = "the armed RTC watchdog resets the chip unless it is fed"]
-pub struct ArmedRtcWatchdog<P: Placement = Fixed<{ instances::lp_wdt::BASE }>> {
+pub struct ArmedRtcWatchdog<P: Placement = At<instances::LpWdt>> {
     words: LpWdt<P>,
 }
 
@@ -179,7 +179,7 @@ impl<P: Placement> ArmedRtcWatchdog<P> {
 
 /// The super watchdog.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct SuperWatchdog<P: Placement = Fixed<{ instances::lp_wdt::BASE }>> {
+pub struct SuperWatchdog<P: Placement = At<instances::LpWdt>> {
     words: LpWdtSwd<P>,
 }
 

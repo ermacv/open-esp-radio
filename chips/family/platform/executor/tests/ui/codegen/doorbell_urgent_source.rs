@@ -1,14 +1,14 @@
-use oer_chips_family_platform_interrupt_table::{Bound, InterruptSource, signal::host::Deferred};
+use oer_chips_family_platform_interrupt_table::{Bound, InterruptSource, SourceNumber, signal::host::Deferred};
 oer_chips_family_platform_interrupt_table::__fake_parts!();
 include!("support/doorbell.rs");
 
 pub struct FromCpu1Irq;
 impl InterruptSource for FromCpu1Irq {
-    const SOURCE: u16 = 1;
+    const SOURCE: SourceNumber = SourceNumber::new(1);
 }
 pub struct FromCpu3Irq;
 impl InterruptSource for FromCpu3Irq {
-    const SOURCE: u16 = 3;
+    const SOURCE: SourceNumber = SourceNumber::new(3);
 }
 pub fn on_doorbell(_: &mut FromCpu3Irq) {}
 

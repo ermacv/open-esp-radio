@@ -15,7 +15,7 @@ use oer_chips_esp32s31_pac::{
     pmu::PmuCpuStall,
 };
 use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 #[cfg(test)]
 mod tests;
@@ -42,11 +42,11 @@ const UART0_UNDIVIDED: u8 = 0;
 /// The core-control words.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct CoreControlRegisters<
-    P: Placement = Fixed<{ instances::pmu::BASE }>,
-    Q: Placement = Fixed<{ instances::hp_sys::BASE }>,
-    R: Placement = Fixed<{ instances::hp_sys_clkrst::BASE }>,
-    S: Placement = Fixed<{ instances::lp_aon_clkrst::BASE }>,
-    T: Placement = Fixed<{ instances::lp_sys::BASE }>,
+    P: Placement = At<instances::Pmu>,
+    Q: Placement = At<instances::HpSys>,
+    R: Placement = At<instances::HpSysClkrst>,
+    S: Placement = At<instances::LpAonClkrst>,
+    T: Placement = At<instances::LpSys>,
 > {
     stall: PmuCpuStall<P>,
     status: HpSysCoreStallStatus<Q>,
@@ -57,9 +57,7 @@ pub struct CoreControlRegisters<
 
 /// UART0's function clock word.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct Uart0ClockRegisters<P: Placement = Fixed<{ instances::hp_sys_clkrst::BASE }>>(
-    HpSysClkrstUart0<P>,
-);
+pub struct Uart0ClockRegisters<P: Placement = At<instances::HpSysClkrst>>(HpSysClkrstUart0<P>);
 
 impl CoreControlRegisters {
     /// Own the root's core-control partition.

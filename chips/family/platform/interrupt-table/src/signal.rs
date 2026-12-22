@@ -50,6 +50,7 @@ use oer_portable_memory::{
     Entered, ExecutionContext,
     signal::{SignalCore, SignalList},
 };
+use oer_portable_mmio::SourceNumber;
 
 /// The interrupt-mode executor a signal belongs to.
 ///
@@ -62,7 +63,7 @@ pub trait SignalExecutor: Sized + 'static {
     type Task: Copy + Eq + Send + 'static;
     type Context: ExecutionContext;
     /// Software interrupt source of this executor.
-    const SOURCE: u16;
+    const SOURCE: SourceNumber;
     /// Whether tasks poll in that interrupt, rather than thread mode.
     const INTERRUPT_MODE: bool;
     fn pend(signal: &'static IrqSignal<Self>);
@@ -378,7 +379,7 @@ pub fn service<E: SignalExecutor>() {
 #[cfg(any(test, feature = "test-support"))]
 pub mod host {
     extern crate std;
-    use super::{ContextToken, ForeignTask, IrqSignal, SignalExecutor};
+    use super::{ContextToken, ForeignTask, IrqSignal, SignalExecutor, SourceNumber};
     use core::{cell::Cell, task::Context};
     use oer_portable_memory::signal::{Raiser, SignalList};
     use std::{boxed::Box, task::Waker, vec::Vec};
@@ -443,7 +444,7 @@ pub mod host {
     impl SignalExecutor for Host {
         type Context = oer_portable_memory::HostContext;
         type Task = HostTask;
-        const SOURCE: u16 = 5;
+        const SOURCE: SourceNumber = SourceNumber::new(5);
         const INTERRUPT_MODE: bool = true;
         fn pend(signal: &'static IrqSignal<Self>) {
             signal.service();
@@ -465,7 +466,7 @@ pub mod host {
     impl SignalExecutor for Deferred {
         type Context = oer_portable_memory::HostContext;
         type Task = HostTask;
-        const SOURCE: u16 = 5;
+        const SOURCE: SourceNumber = SourceNumber::new(5);
         const INTERRUPT_MODE: bool = true;
         fn pend(_: &'static IrqSignal<Self>) {}
         fn list() -> &'static SignalList<HostTask, Self::Context> {
@@ -485,7 +486,7 @@ pub mod host {
     impl SignalExecutor for Foreign {
         type Context = oer_portable_memory::Never;
         type Task = HostTask;
-        const SOURCE: u16 = 6;
+        const SOURCE: SourceNumber = SourceNumber::new(6);
         const INTERRUPT_MODE: bool = false;
         fn pend(_: &'static IrqSignal<Self>) {}
         fn list() -> &'static SignalList<HostTask, Self::Context> {

@@ -3,10 +3,10 @@
 #![forbid(unsafe_code)]
 use crate::radio::modem::values::{CoexTimerClientValue, CoexTimerPtiValue};
 use oer_chips_esp32s31_pac::{coex::PhyGrantProtectTimer, instances};
-use oer_portable_mmio::{Fixed, Placement};
+use oer_portable_mmio::{At, Placement};
 
 /// The grant-protect timer's words.
-pub struct CoexGrantTimerRegisters<'a, P: Placement = Fixed<{ instances::coex::BASE }>> {
+pub struct CoexGrantTimerRegisters<'a, P: Placement = At<instances::Coex>> {
     grant: &'a mut PhyGrantProtectTimer<P>,
 }
 impl<'a, P: Placement> CoexGrantTimerRegisters<'a, P> {

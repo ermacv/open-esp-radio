@@ -1,7 +1,7 @@
 //! Cooperative admission observes exactly the sources its image composes.
 
 use core::marker::PhantomData;
-use oer_chips_family_platform_interrupt_table::InterruptSource;
+use oer_chips_family_platform_interrupt_table::{InterruptSource, SourceNumber};
 
 mod sealed {
     pub trait Sources {}
@@ -12,12 +12,12 @@ mod sealed {
 /// doorbell's member, software line and interrupt binding.
 pub trait UrgentSources: sealed::Sources {
     /// The immutable source list stored by the receiving executor.
-    const SOURCES: &'static [u16];
+    const SOURCES: &'static [SourceNumber];
 }
 
 impl sealed::Sources for () {}
 impl UrgentSources for () {
-    const SOURCES: &'static [u16] = &[];
+    const SOURCES: &'static [SourceNumber] = &[];
 }
 
 /// A doorbell's admitted urgent source, named by its exact member type.
@@ -43,24 +43,27 @@ impl<Member: InterruptSource> UrgentSource<Member> {
 
 impl<Member: InterruptSource> sealed::Sources for UrgentSource<Member> {}
 impl<Member: InterruptSource> UrgentSources for UrgentSource<Member> {
-    const SOURCES: &'static [u16] = &[Member::SOURCE];
+    const SOURCES: &'static [SourceNumber] = &[Member::SOURCE];
 }
 
-pub(crate) fn pending(sources: &[u16], is_pending: impl FnMut(u16) -> bool) -> bool {
+pub(crate) fn pending(
+    sources: &[SourceNumber],
+    is_pending: impl FnMut(SourceNumber) -> bool,
+) -> bool {
     sources.iter().copied().any(is_pending)
 }
 
 #[cfg(test)]
 mod tests {
     extern crate std;
-    use super::{InterruptSource, UrgentSource, UrgentSources};
+    use super::{InterruptSource, SourceNumber, UrgentSource, UrgentSources};
 
     struct FromCpu3Irq;
     impl oer_chips_family_platform_interrupt_table::InterruptSource for FromCpu3Irq {
-        const SOURCE: u16 = 68;
+        const SOURCE: SourceNumber = SourceNumber::new(68);
     }
 
-    fn sources<U: UrgentSources>(_: U) -> &'static [u16] {
+    fn sources<U: UrgentSources>(_: U) -> &'static [SourceNumber] {
         U::SOURCES
     }
 
@@ -81,12 +84,13 @@ mod tests {
 
     #[test]
     fn only_composed_sources_stop_admission() {
+        let [quiet, raised] = [71, 105].map(SourceNumber::new);
         let mut reads = std::vec::Vec::new();
-        assert!(super::pending(&[71, 105], |source| {
+        assert!(super::pending(&[quiet, raised], |source| {
             reads.push(source);
-            source == 105
+            source == raised
         }));
-        assert_eq!(reads, [71, 105]);
-        assert!(!super::pending(&[71], |source| source == 105));
+        assert_eq!(reads, [quiet, raised]);
+        assert!(!super::pending(&[quiet], |source| source == raised));
     }
 }

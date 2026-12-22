@@ -45,7 +45,7 @@ use oer_chips_esp32s31_pac::{
     instances,
 };
 use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{CommandBusy, Fixed, Placement};
+use oer_portable_mmio::{At, CommandBusy, Placement};
 
 mod calibration;
 #[cfg(test)]
@@ -191,7 +191,7 @@ pub struct ResetLine {
 
 /// The boot clock words of `HP_SYS_CLKRST`.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct BootClocks<P: Placement = Fixed<{ instances::hp_sys_clkrst::BASE }>> {
+pub struct BootClocks<P: Placement = At<instances::HpSysClkrst>> {
     part: HpSysClkrstBootClock<P>,
 }
 
