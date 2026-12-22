@@ -1,0 +1,14 @@
+error[E0521]: borrowed data escapes outside of closure
+ --> tests/ui/authority_of_a_foreign_installation.rs:9:13
+  |
+5 | pub fn retain(place: &mut Option<ArbiterAuthority<'static>>) {
+  |               ----- `place` declared here, outside of the closure body
+6 |     let mut fresh_installation = |authority: ArbiterAuthority<'_>| {
+  |                                   --------- `authority` is a reference that is only valid in the closure body
+...
+9 |             *place = Some(authority); // ui-error: E0521
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^ `authority` escapes the closure body here
+  |
+  = note: requirement occurs because of the type `ArbiterAuthority<'_, oer_protocols_radio_port::pool::path::Root<oer_protocols_radio_port::identity::LocalId<'_>>>`, which makes the generic argument `'_` invariant
+  = note: the struct `ArbiterAuthority<'id, Path>` is invariant over the parameter `'id`
+  = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance

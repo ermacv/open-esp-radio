@@ -1,0 +1,19 @@
+error: lifetime may not live long enough
+  --> tests/ui/authority_of_an_erased_brand.rs:11:12
+   |
+ 9 | pub fn erase<'p>(authority: ArbiterAuthority<'p, Root<LocalId<'static>>>) -> impl Erased + 'static {
+   |              -- lifetime `'p` defined here
+10 |     #[cfg(all())]
+11 |     return authority; // ui-error: lifetime may not live long enough
+   |            ^^^^^^^^^ returning this value requires that `'p` must outlive `'static`
+   |
+help: consider changing `impl Erased + 'static`'s explicit `'static` bound to the lifetime of argument `authority`
+   |
+ 9 - pub fn erase<'p>(authority: ArbiterAuthority<'p, Root<LocalId<'static>>>) -> impl Erased + 'static {
+ 9 + pub fn erase<'p>(authority: ArbiterAuthority<'p, Root<LocalId<'static>>>) -> impl Erased + 'p {
+   |
+help: alternatively, add an explicit `'static` bound to this reference
+   |
+ 9 - pub fn erase<'p>(authority: ArbiterAuthority<'p, Root<LocalId<'static>>>) -> impl Erased + 'static {
+ 9 + pub fn erase<'p>(authority: ArbiterAuthority<'static>) -> impl Erased + 'static {
+   |

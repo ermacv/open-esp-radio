@@ -10587,12 +10587,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_PUMP,
     ),
     (
-        "protocols/radio/port/src/pool.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "a pool holds at most 256 tokens",
-    ),
-    (
         "protocols/radio/regulatory/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,

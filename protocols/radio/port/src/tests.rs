@@ -35,28 +35,39 @@ fn a_clocks_resolution_and_its_relation_are_both_compared() {
     );
 }
 
-#[test]
-fn a_declared_layout_issues_each_pools_capacity_without_stored_mint_state() {
-    enum Keys {}
-    enum Gates {}
-    type Layout = (Slots<Keys, 256>, Slots<Gates, 2>);
-    assert_eq!(core::mem::size_of::<Mint<'_, Layout>>(), 0);
-    assert_eq!(core::mem::size_of::<PoolBuilder<'_>>(), 0);
-    assert_eq!(core::mem::size_of::<Pools<'_, Layout>>(), 258);
-    let (keys, gates) = Mint::<Layout>::new().into_pools();
-    assert_eq!(keys.len(), 256);
-    assert_eq!(keys[0].index(), 0);
-    assert_eq!(keys[255].index(), 255);
-    assert_eq!(gates.map(|gate| gate.index()), [0, 1]);
+/// A component that keeps the path it is issued at.
+struct Named;
+
+/// What [`Named`] issues at `Path`.
+struct Part<Path>(core::marker::PhantomData<fn() -> Path>);
+
+impl PoolSet for Named {
+    type Pools<'id, Path: PoolPath> = Part<Path>;
+
+    fn build<'id, Path: PoolPath>(_builder: PoolBuilder<'id, Path>) -> Self::Pools<'id, Path> {
+        Part(core::marker::PhantomData)
+    }
+}
+
+/// The path a part was issued at.
+fn path_of<Path>(_part: &Part<Path>) -> &'static str {
+    core::any::type_name::<Path>()
 }
 
 #[test]
-fn nested_same_kind_paths_add_no_runtime_storage() {
-    type Layout = (Slots<(), 1>, (Slots<(), 1>,));
-    let ([first], ([second],)) = Mint::<Layout>::new().into_pools();
-    assert_eq!(first.index(), 0);
-    assert_eq!(second.index(), 0);
-    assert_eq!(core::mem::size_of::<Pools<'_, Layout>>(), 2);
-    assert_eq!(core::mem::size_of::<Pools<'_, ()>>(), 0);
+fn each_component_of_a_layout_is_issued_at_its_own_path() {
+    let (first, (nested, second), ()) = Mint::<(Named, (Named, Named), ())>::new().into_pools();
+    let paths = [path_of(&first), path_of(&nested), path_of(&second)];
+    assert_ne!(paths[0], paths[1]);
+    assert_ne!(paths[1], paths[2]);
+    assert_ne!(paths[0], paths[2]);
+}
+
+#[test]
+fn a_layouts_issuance_occupies_no_storage() {
+    type Layout = (Named, (Named,));
+    assert_eq!(core::mem::size_of::<Mint<'_, Layout>>(), 0);
+    assert_eq!(core::mem::size_of::<PoolBuilder<'_>>(), 0);
+    assert_eq!(core::mem::size_of::<Pools<'_, Layout>>(), 0);
     let () = Mint::<()>::new().into_pools();
 }

@@ -163,15 +163,22 @@ fn failed_notices<'id>(failed: &mut FailedArbiter<'id, Caps>) -> Vec<Seen<'id, (
         .collect()
 }
 
+/// The first cycle of `arbiter`'s run: its one action opens the gate, which
+/// the radio's start left shut.
+fn first_cycle<R: ReservationMode>(arbiter: &mut TestArbiter<'_, R>) {
+    assert_eq!(run(arbiter, at(0)), [Seen::OpenGate]);
+}
+
 fn alone<'id, R: ReservationMode>(
     mint: Mint<'id, ArbiterPool>,
 ) -> (TestArbiter<'id, R>, LeasePlace<'id>) {
     let authority = mint.into_pools();
-    let (arbiter, place, _) = Arbiter::new(
+    let (mut arbiter, place, _) = Arbiter::new(
         ArbiterPolicy::DEFAULT.checked(Duration::ZERO).unwrap(),
         channel(1),
         authority,
     );
+    first_cycle(&mut arbiter);
     (arbiter, place)
 }
 
@@ -299,6 +306,7 @@ fn an_explicitly_nonreserving_arbiter_can_use_a_longer_absence() {
             channel(1),
             authority,
         );
+        first_cycle(&mut arbiter);
         running(&mut arbiter);
         let lease = lease(arbiter.request(at(0), scan(6, 100), place));
         assert_eq!(lease.until(), Some(at(92)));
@@ -787,6 +795,7 @@ fn an_unrepresentable_follow_holdoff_refuses_without_a_move_or_lost_place() {
             channel(1),
             authority,
         );
+        first_cycle(&mut arbiter);
         running(&mut arbiter);
         let mut place = failed_follow(&mut arbiter, place, 6, at(1), at(550));
         let last_follow = arbiter.coordinator.last_follow_for_test();
@@ -970,6 +979,7 @@ fn connected_with_policy<'id>(
         channel(1),
         authority,
     );
+    first_cycle(&mut arbiter);
     running(&mut arbiter);
     let home = lease(arbiter.request(
         at(0),
@@ -1051,6 +1061,7 @@ fn an_absence_needs_the_running_primary_lease() {
             channel(1),
             authority,
         );
+        first_cycle(&mut arbiter);
         let waiting = lease(arbiter.request(
             at(0),
             ChannelRequest {
@@ -1189,6 +1200,7 @@ fn an_absence_reserves_one_publication_for_each_gate_and_the_return_starts_early
             channel(1),
             authority,
         );
+        first_cycle(&mut arbiter);
         running(&mut arbiter);
         let home = lease(arbiter.request(
             at(0),

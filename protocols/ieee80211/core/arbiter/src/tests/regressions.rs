@@ -366,6 +366,7 @@ fn stopped_bank_reuses_places_and_opens_its_gate_without_reusing_lease_identity(
                 channel(1),
                 authority,
             );
+            first_cycle(&mut arbiter);
             let first = lease(arbiter.request(at(0), scan(6, 10), place));
             arbiter.ready(first.id());
             if closed {
@@ -404,6 +405,58 @@ fn stopped_bank_reuses_places_and_opens_its_gate_without_reusing_lease_identity(
     }
 }
 
+/// The first actions of a run whose places are `places`: before the station
+/// asks anything, and of its first scan, by what they ask of the port.
+fn first_actions<'id>(
+    arbiter: &mut TestArbiter<'id>,
+    place: LeasePlace<'id>,
+) -> (Vec<Seen<'id, ()>>, Vec<Seen<'id, ()>>) {
+    let first = run(arbiter, at(0));
+    let scan = lease(arbiter.request(at(0), scan(6, 10), place));
+    arbiter.ready(scan.id());
+    let port = run(arbiter, at(0))
+        .into_iter()
+        .filter(|seen| matches!(seen, Seen::OpenGate | Seen::CloseGate(()) | Seen::Retune(_)))
+        .collect();
+    (first, port)
+}
+
+/// An arbiter's first run is as its second: the radio's start leaves the
+/// gate shut in both, so both begin by opening it, and act alike on the
+/// same request.
+#[test]
+fn a_first_run_begins_as_a_restarted_one() {
+    installed(|mint| {
+        let (mut arbiter, place, absence) = Arbiter::<Caps>::new(
+            ArbiterPolicy::DEFAULT.checked(Duration::ZERO).unwrap(),
+            channel(1),
+            mint.into_pools(),
+        );
+        let first = first_actions(&mut arbiter, place);
+        assert_eq!(first.0, [Seen::OpenGate]);
+        assert_eq!(
+            first.1,
+            [Seen::CloseGate(()), Seen::Retune(6), Seen::OpenGate]
+        );
+        let mut retired = arbiter.finish(ArbiterEnd::Stopped);
+        let mut places = StationPlaceReturns::new(None, Some(absence));
+        while let Some(notice) = retired.poll_notice() {
+            if let ArbiterNotice::Station(notice) = notice {
+                places.returned(notice);
+            }
+        }
+        let RetiredArbiter::Stopped(bank) = retired else {
+            panic!("Stop is reusable")
+        };
+        let Ok(restart) = bank.restart(channel(1), places) else {
+            panic!("the station's places were returned")
+        };
+        let (mut arbiter, places) = restart.into_parts();
+        let (place, _absence) = places.into_parts();
+        assert_eq!(first_actions(&mut arbiter, place), first);
+    });
+}
+
 #[test]
 fn a_stop_while_the_gate_closes_restarts_with_the_places_alone_and_opens_it() {
     installed(|mint| {
@@ -413,6 +466,7 @@ fn a_stop_while_the_gate_closes_restarts_with_the_places_alone_and_opens_it() {
             channel(1),
             authority,
         );
+        first_cycle(&mut arbiter);
         let first = lease(arbiter.request(at(0), scan(6, 10), place));
         arbiter.ready(first.id());
         let Some(ArbiterAction::CloseGate { .. }) = arbiter.poll_action(at(0)) else {
