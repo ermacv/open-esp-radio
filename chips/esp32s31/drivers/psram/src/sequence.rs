@@ -297,7 +297,7 @@ pub(crate) struct Mapped<P: Placement> {
 /// owner given back.
 pub(crate) type Started<F, P> = Result<Mapped<P>, NotMapped<F, PsramMmu<P>>>;
 
-/// Steps 1 to 7: the PSRAM up and mapped, the MMU's owner in the witness.
+/// Steps 1 to 7: the PSRAM up and mapped, the MMU's owner with the range.
 pub(crate) fn start<A, B, C, D, E, F, G, N, S, K, P>(
     devices: PsramDevices<'_, A, B, C, D, E, F, G, N>,
     mmu: PsramMmu<P>,

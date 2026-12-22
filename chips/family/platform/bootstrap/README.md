@@ -56,8 +56,8 @@ The PSRAM is the chip's driver (on the S31, `drivers/psram` on the PSRAM's
 IP blocks), called by the binding's `BootProfile::psram`, which returns the
 PSRAM's bytes, lent once. The MMU's window is a constant of the driver's
 table, a failure gives the MMU's owner back, and the driver retires that
-owner before it lends the slice. Copyable range observations grant no loan. Staging retains
-the payload loan through publication and handoff.
+owner before it lends the slice. Copyable range observations grant no loan.
+Staging retains the payload loan through publication and handoff.
 
 The S31 slow clock is measured by the chip's driver (`drivers/slow-clock`
 on timer group zero's frequency counter, `ip/timg`, and its target word,
