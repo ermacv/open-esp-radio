@@ -497,6 +497,15 @@ fn a_client_is_its_identifier_else_its_hardware() {
             ..Ask::discover(CLIENT)
         };
         assert_eq!(reply(access, at(0), &foreign).address(), leased(4));
+        // An identifier of the very octets a hardware address is kept in:
+        // another client.
+        let mut hardware = vec![1, 6];
+        hardware.extend(CLIENT);
+        hardware.resize(18, 0);
+        assert_eq!(
+            reply(access, at(0), &named(CLIENT, &hardware)).address(),
+            leased(5)
+        );
         // A NAK returns the identifier too, with a place and without.
         let mut verify = Ask::verify(CLIENT, [198, 51, 100, 1]);
         for identifier in [&long[..], &[0, 9]] {
