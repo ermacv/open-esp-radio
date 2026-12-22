@@ -27,3 +27,29 @@ for these queues (lmacInit initializes indices 0..4). These are vendor
 address constants, not executed or observed accesses; no reset, field
 meaning, read safety or write side effect is inferred.
 """
+
+# SOURCE(esp32s31): libpp[hal_mac_tx.o]::hal_mac_get_txq_complete,
+# libpp[hal_mac_tx.o]::hal_mac_tx_config_edca, libpp[hal_mac_tx.o]::mac_tx_set_plcp0,
+# libpp[hal_debug.o]::dbg_read_txq_conf1, libpp[hal_mac_tx.o]::hal_attenna_init,
+# libpp[lmac.o]::lmacProcessTxComplete.
+[[sources]]
+id = "BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222"
+description = """
+SOURCE: Blobray function-records and register-accesses (riscv-integer ABI),
+espressif/esp32-wifi-lib commit f856b5db55cb18e2d1826044430f3f4089e47cf9,
+esp32s31/libpp.a sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391.
+An inference, not an observation. The vendor reaches a queue's words by its
+index q: the control words at a base minus 16 * q (hal_mac_tx_config_edca
+0x20104d6c, mac_tx_set_plcp0 0x20104d70), the vector and completion words at
+a base minus 124 * q (hal_mac_get_txq_complete, hal_attenna_init). Two
+bodies run such a formula over q = 0..7: dbg_read_txq_conf1 reads
+0x20104d68 - 16 * q, and hal_attenna_init updates bits 5:0 of
+0x20105510 - 124 * q. So the other words of queues 4 to 7 are taken to lie
+where the same formulas put them, and their fields to be queue 0's.
+lmacProcessTxComplete reads the completion word through the mask 0x7ff,
+serves its bits 0 to 4 and clears and logs bits 5 to 10; bits 4 to 7 are
+taken for queues 4 to 7. No vendor access that publishes a frame through
+queues 4 to 7 was found. Whether a transmit engine stands behind any of
+these banks, whether a word keeps what is written, and what a field does
+there are not known.
+"""
