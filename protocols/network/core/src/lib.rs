@@ -149,7 +149,7 @@ pub use interface::{Interface, InterfaceError, Ipv4};
 pub use loans::{Loan, Loans, LoansRefused, NotLent};
 pub use machine::{
     AddressState, CommandId, CommandState, Configuration, Core, Datagram, Declined, Demand, Ends,
-    Eviction, FillFailed, Grant, LendTo, NetEvent, OpenRefused, Outcome, Queued, Remote,
+    Evicted, Eviction, FillFailed, Grant, LendTo, NetEvent, OpenRefused, Outcome, Queued, Remote,
     RetiredResults, SendRefusal, SendRefused, SocketId, StaleSocket, WorkId,
 };
 pub use owner::{Broken, Intake, LentDatagram, NetworkOwner, Retired, Transmitted, Unsent};

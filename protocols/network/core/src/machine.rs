@@ -669,6 +669,16 @@ pub enum Eviction {
     MemoryPressure,
 }
 
+/// What [`Core::evict`] did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[must_use = "a datagram that was gone gave no block back"]
+pub enum Evicted {
+    /// Its block is in the pool again.
+    TakenBack,
+    /// It ended or went before: nothing changed.
+    NotQueued,
+}
+
 /// What became of a command.
 #[derive(Debug, Eq, PartialEq)]
 pub enum CommandState<B> {
@@ -1782,13 +1792,13 @@ impl<
     }
 
     /// Take `queued` back: its block returns to `pool`, and its command ends
-    /// [`Outcome::Evicted`]. Whether it was still queued.
+    /// [`Outcome::Evicted`].
     pub fn evict<const BLOCKS: usize>(
         &mut self,
         queued: Queued<B>,
         eviction: Eviction,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) -> bool {
+    ) -> Evicted {
         let Some(places) = self
             .sockets
             .get_mut(usize::from(queued.flow))
@@ -1799,13 +1809,13 @@ impl<
                     .is_some_and(|place| matches!(place.run(), Some(Run::Sending(_))))
             })
         else {
-            return false;
+            return Evicted::NotQueued;
         };
         if places.end(queued.place, Outcome::Evicted(eviction), pool) {
             self.neighbors_moved();
         }
         self.forget_unneeded();
-        true
+        Evicted::TakenBack
     }
 
     /// Nobody will read this command's result. A finished command's place

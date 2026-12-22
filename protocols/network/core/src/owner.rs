@@ -13,9 +13,9 @@ use crate::diagnostics::{Count, counted};
 use crate::interface::Interface;
 use crate::loans::{Loan, NotLent};
 use crate::machine::{
-    CommandId, CommandState, Configuration, Core, Datagram, Declined, Demand, Ends, Eviction,
-    FillFailed, Grant, NetEvent, OpenRefused, Outcome, Queued, Remote, RetiredResults, SendRefusal,
-    SendRefused, SocketId, StaleSocket, WorkId,
+    CommandId, CommandState, Configuration, Core, Datagram, Declined, Demand, Ends, Evicted,
+    Eviction, FillFailed, Grant, NetEvent, OpenRefused, Outcome, Queued, Remote, RetiredResults,
+    SendRefusal, SendRefused, SocketId, StaleSocket, WorkId,
 };
 use crate::payload::Payload;
 use crate::tcp::table::{NoTcp, Streams};
@@ -621,7 +621,7 @@ impl<
     }
 
     /// See [`Core::evict`].
-    pub fn evict(&mut self, queued: Queued<B>, eviction: Eviction) -> bool {
+    pub fn evict(&mut self, queued: Queued<B>, eviction: Eviction) -> Evicted {
         self.core.evict(queued, eviction, &mut self.pool)
     }
 
