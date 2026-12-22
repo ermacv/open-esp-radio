@@ -159,6 +159,24 @@ removal ends after as many units or rounds, however busy the air. Then an
 empty place is the proof that no frame of an earlier key is left, and a key
 installed in it counts from its beginning.
 
+**What an access point is told of its clients** (`Told::client`,
+`ClientEvent`), read from the ring before a frame's own way:
+
+- a client's power state, by the Power Management bit of its data frames,
+  Nulls and management frames that end an exchange (no more fragments follow;
+  IEEE Std 802.11-2020, 11.2.3): the first after its link is made, then each
+  change, never each frame;
+- a PS-Poll, with the identifier it names;
+- a data frame or a PS-Poll of an address that has no link.
+
+When a client was last heard is asked, not told (`LinkedPeer::last_heard`):
+any of these frames, or the link's making. None of this is authenticated:
+CCMP does not cover the Power Management bit, and a Null and a PS-Poll are not
+protected, so whoever sends in a client's name can put it to sleep, as at
+every access point. The interface's own address is given as its data begins
+to flow (`RestedData::flows`): with no client linked a stranger's frame would
+otherwise be nobody's.
+
 **An MSDU in fragments is delivered whole or not at all.** The hardware gives
 each fragment as an MPDU of its own, decrypted by itself. It passes the checks
 above, takes its packet number and is copied into its MSDU's context, so its

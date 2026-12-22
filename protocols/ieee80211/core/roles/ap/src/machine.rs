@@ -85,6 +85,7 @@ use oer_protocols_ieee80211_wire::security::{
 use oer_protocols_ieee80211_wire::sequence::{SequenceControl, SequenceNumber};
 use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
+use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 use oer_protocols_ieee80211_wire::status::{ReasonCode, StatusCode};
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TsfInstant};
 
@@ -94,9 +95,7 @@ use crate::client::{
     Air, Answer, Authenticated, Authorized, Client, EapolRefused, LastHeard, Owes, Peer, Place,
     Proof, Sending,
 };
-pub use crate::client::{
-    ApFrameEnd, ApLeaveCause, Carriage, ClientFacts, ClientFormat, PowerState,
-};
+pub use crate::client::{ApFrameEnd, ApLeaveCause, Carriage, ClientFacts, ClientFormat};
 use crate::policy::{ApPolicy, ApPolicyValues};
 use crate::profile::{ApClientLimit, ApProfile, ApProfileError, ApSecurity};
 use crate::security_policy::ApSecurityPolicy;
@@ -458,6 +457,18 @@ pub enum ApReceived {
     Dropped(ApDrop),
 }
 
+/// Who answers a client's PS-Poll.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ApPolled {
+    /// A frame of the machine's waited for it and goes at the next poll of
+    /// the machine, before an MSDU.
+    Machine,
+    /// The holder of the client's data.
+    Holder,
+    /// Nobody: it named another identifier than its own.
+    NotIts,
+}
+
 /// Why a received frame changed nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApDrop {
@@ -777,7 +788,7 @@ impl Members {
             self.places = Places::Taken;
         }
         if let Client::Authorized(client) = &place.client
-            && client.power == PowerState::Asleep
+            && client.power == StaPowerManagement::PowerSave
         {
             self.group = Carriage::Held;
         }
@@ -1164,15 +1175,22 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
         self.exchanges.counts()
     }
 
-    /// `client` asked for one frame by a PS-Poll. `Buffered`: a frame of the
-    /// machine's waited for it and goes at the next poll, before an MSDU.
-    /// `Clear`: the answer is the data holder's.
-    pub fn polled(&mut self, client: Index<CLIENTS>) -> BufferedTraffic {
-        client.slot(&mut self.places).polled()
+    /// `client` asked for one frame by a PS-Poll, as the station of
+    /// `association`.
+    pub fn polled(&mut self, client: Index<CLIENTS>, association: AssociationId) -> ApPolled {
+        // SOURCE: pinned `libnet80211.a[ieee80211_hostap.o]::hostap_recv_ctl`
+        // +0x70..+0xcc: a poll by another identifier is ignored.
+        if association != AssociationId::of_place(client.to_u8()) {
+            return ApPolled::NotIts;
+        }
+        match client.slot(&mut self.places).polled() {
+            BufferedTraffic::Buffered => ApPolled::Machine,
+            BufferedTraffic::Clear => ApPolled::Holder,
+        }
     }
 
     /// `client`'s last frame said `power` by its Power Management bit.
-    pub fn power(&mut self, client: Index<CLIENTS>, power: PowerState) {
+    pub fn power(&mut self, client: Index<CLIENTS>, power: StaPowerManagement) {
         client.slot(&mut self.places).power(power);
     }
 
@@ -2045,7 +2063,7 @@ impl<'a, const CLIENTS: usize> AskWaiting<'a, CLIENTS> {
         let mut waiting = ApWaiting::NONE;
         for client in Index::every() {
             if let Client::Authorized(authorized) = &client.entry(places).client
-                && authorized.power == PowerState::Asleep
+                && authorized.power == StaPowerManagement::PowerSave
                 && (clients(client) == BufferedTraffic::Buffered
                     || authorized.waiting() == BufferedTraffic::Buffered)
             {

@@ -825,95 +825,56 @@ fn management_header(
     frame
 }
 
+/// A PS-Poll: a client that sleeps asks for one frame (IEEE Std 802.11-2020,
+/// 9.3.1.5).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ApPowerSaveObservation {
-    Sleeping {
-        peer: Eui48,
-    },
-    Active {
-        peer: Eui48,
-    },
-    PsPoll {
-        peer: Eui48,
-        association_id: AidField,
-    },
+pub struct PsPoll {
+    /// Who the client says it is: the AID field stands where other frames
+    /// have a duration.
+    pub association: AssociationId,
+    /// The BSSID it asks.
+    pub receiver: Eui48,
+    pub transmitter: Eui48,
 }
 
-/// A power-save edge and the Receiver Address of the frame that carried it.
-fn observe_power_save(frame: &[u8]) -> Option<(ApPowerSaveObservation, Eui48)> {
-    let mut reader = oer_portable_wire::Reader::new(frame);
-    let &[fc0, fc1] = reader.array().ok()?;
-    let frame_control = FrameControlFields::from_bytes([fc0, fc1]);
-    let frame_type = frame_control.kind();
-    let subtype = frame_control.control_subtype();
-
-    // PS-Poll: Frame Control, AID, Receiver and Transmitter Address.
-    if frame_type == FrameType::Control
-        && subtype == ControlSubtype::PsPoll
-        && let Ok(ps_poll) = oer_portable_wire::Reader::new(frame).array::<16>()
-    {
-        let [_, _, a0, a1, r0, r1, r2, r3, r4, r5, t0, t1, t2, t3, t4, t5] = *ps_poll;
+impl PsPoll {
+    /// The PS-Poll of `frame`; `None` for any other frame, and for one whose
+    /// AID field has not both its marker bits or no identifier.
+    pub fn parse(frame: &[u8]) -> Option<Self> {
+        let (header, _) = frame.split_first_chunk::<16>()?;
+        let [
+            f0,
+            f1,
+            a0,
+            a1,
+            r0,
+            r1,
+            r2,
+            r3,
+            r4,
+            r5,
+            t0,
+            t1,
+            t2,
+            t3,
+            t4,
+            t5,
+        ] = *header;
+        let control = FrameControlFields::from_bytes([f0, f1]);
         let field = AidField::from_bytes([a0, a1]);
-        if field.marker().get() != 3 || field.aid().get() == 0 {
+        if control.version() != 0
+            || control.kind() != FrameType::Control
+            || control.control_subtype() != ControlSubtype::PsPoll
+            || field.marker().get() != 3
+        {
             return None;
         }
-        return Some((
-            ApPowerSaveObservation::PsPoll {
-                peer: Eui48::new([t0, t1, t2, t3, t4, t5]),
-                association_id: field,
-            },
-            Eui48::new([r0, r1, r2, r3, r4, r5]),
-        ));
+        Some(Self {
+            association: AssociationId::from_field(field)?,
+            receiver: Eui48::new([r0, r1, r2, r3, r4, r5]),
+            transmitter: Eui48::new([t0, t1, t2, t3, t4, t5]),
+        })
     }
-
-    let mut reader = oer_portable_wire::Reader::new(frame);
-    let header = reader.array::<24>().ok()?;
-    let [
-        _,
-        _,
-        _,
-        _,
-        r0,
-        r1,
-        r2,
-        r3,
-        r4,
-        r5,
-        t0,
-        t1,
-        t2,
-        t3,
-        t4,
-        t5,
-        ..,
-    ] = *header;
-    let to_ds = frame_control.to_ds();
-    let from_ds = frame_control.from_ds();
-    if frame_type != FrameType::Data || !to_ds || from_ds {
-        return None;
-    }
-    let peer = Eui48::new([t0, t1, t2, t3, t4, t5]);
-    let receiver = Eui48::new([r0, r1, r2, r3, r4, r5]);
-    if frame_control.power_management() {
-        Some((ApPowerSaveObservation::Sleeping { peer }, receiver))
-    } else {
-        Some((ApPowerSaveObservation::Active { peer }, receiver))
-    }
-}
-
-/// Parse an AP power-save edge while binding PS-Poll Receiver Address to the
-/// active BSSID. Protected data admission validates its address mapping in the
-/// data owner; the unprotected control frame needs this explicit check before
-/// its TA/AID tuple can reserve buffered traffic.
-pub fn observe_ap_power_save_for_access_point(
-    frame: &[u8],
-    access_point: Eui48,
-) -> Option<ApPowerSaveObservation> {
-    let (observation, receiver) = observe_power_save(frame)?;
-    if matches!(observation, ApPowerSaveObservation::PsPoll { .. }) && receiver != access_point {
-        return None;
-    }
-    Some(observation)
 }
 
 #[cfg(test)]
