@@ -149,7 +149,7 @@ const SMALL_RING: [Case; 3] = [
 
 /// The cases of the decided geometry, the receiver built with
 /// `buffers-1664`: the figures and the streams.
-const DECIDED: [Case; 15] = [
+const DECIDED: [Case; 17] = [
     Case {
         name: "top-rate",
         run: figures::top_rate_figures,
@@ -188,6 +188,14 @@ const DECIDED: [Case; 15] = [
         run: stream::copy,
     },
     // HE's: the first asks whether a board receives the other's HE SU PPDUs.
+    Case {
+        name: "stream-behind",
+        run: stream::behind,
+    },
+    Case {
+        name: "stream-carried",
+        run: stream::carried,
+    },
     Case {
         name: "stream-he-singles",
         run: stream::he_singles,

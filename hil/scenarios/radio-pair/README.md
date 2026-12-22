@@ -68,6 +68,8 @@ sender's port aggregates at most eight, 64 where it is built with
 | `stream-wrap` | 160 frames of 100 octets from sequence number 4 000 | 8 |
 | `stream-copy` | 200 full frames at MCS 7, open and under CCMP-128; the cycles of the plane's intake and publication are records | 8 |
 | `stream-short-ht40` | `stream-short` at 40 MHz, MCS 7: short guard without a minimum, long and short guard for 16 µs. Both boards are built for it: `--features receiver=buffers-1664 --features receiver=ht40 --features sender=ht40` | 8 |
+| `stream-behind` | 16 frames of 100 octets, HT and HE at MCS 0, under an agreement opened 1 000 numbers ahead of them, then under one opened at their first: behind the window no BlockAck names a frame and nothing acknowledges one | 8 |
+| `stream-carried` | 64 frames of 100 octets: singles at 6 Mb/s and at HE MCS 0, aggregates at HT and HE MCS 0; what the receive header says of each frame's aggregate (the HT-SIG's Aggregation bit, the sole MPDU of an HE one) | none; 8 |
 | `stream-he-singles` | HE SU at MCS 0 and at MCS 9, 64 S-MPDUs of 100 octets each: whether a board receives the other's HE PPDUs, with no association between them | none |
 | `stream-he` | HE aggregates at MCS 0 and 9 of MSDUs of one octet, without a minimum spacing and for 16 µs; of 1 500 octets, at MCS 0 (three fill the PPDU's 5.484 ms) and at MCS 9 for 16 µs | 8; 3 at MCS 0 of the full ones |
 | `stream-he-protected` | HE under CCMP-128: singles, aggregates of one octet and of 1 500 | none; 8; 8 |

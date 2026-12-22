@@ -1482,6 +1482,10 @@ pub struct StreamUnits {
     /// Those that came otherwise: in another format, or in an HE SU PPDU
     /// with another HE-SIG-A1.
     pub otherwise: u32,
+    /// Those of an HT PPDU whose HT-SIG says an aggregate.
+    pub aggregated: u32,
+    /// Those the receive header says are their A-MPDU's sole MPDU.
+    pub sole: u32,
 }
 
 /// How a frame came, by its receive header (`WIFI_RX_CONTROL_PREFIX`).

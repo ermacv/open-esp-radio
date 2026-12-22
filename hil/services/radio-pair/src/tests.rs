@@ -180,6 +180,8 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
                 sig_a2: u16::MAX,
             }),
             otherwise: u32::MAX,
+            aggregated: u32::MAX,
+            sole: u32::MAX,
         },
         foreign: core::iter::repeat_n(foreign, FOREIGN).collect(),
     };
