@@ -121,7 +121,7 @@ fn parse_duration(text: &str) -> std::result::Result<Duration, String> {
 struct Target {
     /// Its stand-file entry.
     board: oer_tools_lab_model::Board,
-    mac: oer_tools_lab_model::DeviceId,
+    mac: oer_board_identity::DeviceId,
 }
 
 fn target(board: &str) -> Result<Target> {

@@ -10,6 +10,7 @@ README or its crate documentation covers its API.
 | --- | --- |
 | `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). A product crate's build recipe (`build.rs`, `[build-dependencies]`) depends on tools alone and compiles no crate of `soc/`, `protocols/`, `oer/`, `hil/` or `examples/` for the host; its code (`[dependencies]`) depends on no other tool. Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)). |
 | `analysis/` | What does this binary do: a general-purpose analyzer, ELF, RV32 decoding, lifting, value analysis and Blobray's command line over them. It names no vendor, no chip and nothing of this repository but `portable/`; what is specific to a vendor or to this repository lives in `tools/vendor/`, `cargo blobray` (`tools/vendor/blobray`) among it |
+| `board/` | How does one speak with a board that is plugged into this computer: its identity (`identity`), and its port, console, resets and flash (`device`); see [board](../board/README.md). It knows of no stand file, lease or hub: those are `tools/lab/`'s, which stands on it |
 | `portable/` | Libraries bound to no chip, no vendor, no radio and no image: values and time, formats and records, the architecture's instructions and volatile access, memory and the hand-over |
 | `protocols/` | Radio and network formats, ports, cores, runtimes, host models and the HIL protocol and agent |
 | `devices/` | The parts a package, a module or a board carries beside the SoC. Each `devices/<device>` is a unit that holds its parts: `facts/`, its facts (its type of the register model and the sources it cites, hand-written; the part's facts name the unit by its directory); `device/`, its sans-IO operations over a transport's interface of `portable/`, whose recipe renders the facts; and `model/`, its host model, which answers transactions as the facts say and names no chip. The driver that joins a device to a chip's blocks is the chip's |
@@ -30,6 +31,7 @@ analysis/{blobray, blobray-analysis, blobray-application, blobray-artifacts,
     blobray-domain, cli, elf, function-identity,
     riscv-analysis, riscv-decode, riscv-execute, riscv-lift, riscv-model,
     riscv-program}/
+board/{device, identity}/
 tools/chip/{facts, profile, render}/
 tools/hil/{cli, harness, link}/
 tools/image/{build, bundle, checks, cli, compiler-facts, esp-idf, linker,

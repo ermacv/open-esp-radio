@@ -1,9 +1,8 @@
 //! What a board's flash holds, as the devices layer knows it, and the one
 //! operation that changes it.
 //!
-//! [`write()`] is the only writer of a board's flash on the host: `cargo fw`
-//! (through `oer-tools-lab-board`) and the stand's boards (through
-//! `oer-tools-lab-board`, which HIL flashes with) both call it. Under the
+//! [`write()`] is the only writer of a board's flash on the host: the LAB
+//! service calls it for its boards (`oer-tools-lab-board`). Under the
 //! board's [`DeviceAccess`] it
 //!
 //! 1. reads the bundle's flash contents **once** into owned bytes (its
@@ -55,9 +54,9 @@ use std::{
 use crate::Result;
 
 use crate::flash::After;
+use oer_board_identity::DeviceId;
 pub use oer_tools_chip_facts::Start;
 use oer_tools_image_bundle::{ImageBundle, Snapshot};
-pub use oer_tools_lab_model::device_id::DeviceId;
 use serde::{Deserialize, Serialize};
 
 /// Format of a receipt file.

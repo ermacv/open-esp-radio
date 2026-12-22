@@ -51,7 +51,6 @@
 )]
 
 pub mod convert;
-pub mod device_id;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -60,7 +59,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-pub use crate::device_id::DeviceId;
+use oer_board_identity::DeviceId;
 
 pub mod equipment;
 pub mod hubs;

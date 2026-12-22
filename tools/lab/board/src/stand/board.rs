@@ -18,16 +18,16 @@ use std::{
 
 use oer_tools_os_durable::FileSystem;
 
-use crate::image::{Receipt, Store, Transport};
+use oer_board_device::image::{Receipt, Store, Transport};
+use oer_board_identity::DeviceId;
 use oer_tools_chip_facts::Start;
-use oer_tools_lab_model::device_id::DeviceId;
 use oer_tools_lab_model::{BoardRef, ResetStep, Stand};
 use oer_tools_vendor_boot_chain::second_stage::{self, SecondStage};
 
-use crate::console;
-use crate::openocd::Openocd;
-use crate::port::{Port, retrying};
-use crate::reset;
+use oer_board_device::console;
+use oer_board_device::openocd::Openocd;
+use oer_board_device::port::{Port, retrying};
+use oer_board_device::reset;
 use oer_tools_lab_model::rom::{RecoveryStep, ResetPath, Rung};
 
 use crate::power::{BoardPower, HubPower, PowerCycle, PowerLoss, ResetCauseField};
@@ -54,7 +54,7 @@ pub struct Board {
     /// Where the board's last port and its hub's sysfs are looked for. A
     /// port that returns is waited for on the host's serial ports, and
     /// OpenOCD is located in the host's ESP-IDF tools.
-    fs: crate::host::Files,
+    fs: oer_board_device::host::Files,
     pub reference: BoardRef,
     /// Where the board was last seen; a reset or power cycle can move it.
     port: PathBuf,
@@ -66,7 +66,7 @@ pub struct Board {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BoardExamination {
     /// Each hart, read or with why it was not.
-    pub harts: Vec<crate::openocd::HartView>,
+    pub harts: Vec<oer_board_device::openocd::HartView>,
     /// The code of the reset cause, when the profile names its field and
     /// the word was read.
     pub reset_cause: Option<u32>,
@@ -129,7 +129,7 @@ impl Board {
     ) -> crate::stand::Result<Self> {
         Ok(Self {
             parent,
-            fs: crate::host::Files(fs),
+            fs: oer_board_device::host::Files(fs),
             reference: board.reference()?,
             port,
             reset: board.reset.clone(),
@@ -146,7 +146,7 @@ impl Board {
     ) -> crate::stand::Result<Self> {
         let board = stand.resolve(query)?;
         let mac = board.device_id()?;
-        let port = crate::discovery::port_of(&mac)?
+        let port = oer_board_device::discovery::port_of(&mac)?
             .ok_or_else(|| format!("the board {mac} is not attached"))?;
         Self::new(
             parent,
@@ -304,10 +304,10 @@ impl Board {
     /// enumerated on the host; absent when it did not return. A port or an
     /// enumeration that could not be read is the error.
     pub fn current_port(&self, within: Duration) -> crate::stand::Result<Option<PathBuf>> {
-        if crate::host::required(&self.port, self.fs.0.kind(&self.port))?.is_some() {
+        if oer_board_device::host::required(&self.port, self.fs.0.kind(&self.port))?.is_some() {
             return Ok(Some(self.port.clone()));
         }
-        crate::discovery::wait_for(self.mac(), within)
+        oer_board_device::discovery::wait_for(self.mac(), within)
     }
 
     /// The receipt of `bundle` when the board runs it, by the devices
@@ -318,7 +318,7 @@ impl Board {
         store: &Store,
         bundle: &oer_tools_image_bundle::ImageBundle,
     ) -> crate::stand::Result<Option<Receipt>> {
-        crate::image::carries(store, self.mac(), bundle)
+        oer_board_device::image::carries(store, self.mac(), bundle)
     }
 
     /// The board's console read for `watch` without resetting it, once its
@@ -338,7 +338,7 @@ impl Board {
     /// is read again once the port is back, and a console that could not
     /// be read then is a fault that names the reset as done.
     fn line_after(&self, banner: Option<&str>) -> crate::stand::Result<Option<String>> {
-        if let Some(line) = banner.and_then(oer_tools_lab_model::rom::reset_line) {
+        if let Some(line) = banner.and_then(oer_board_identity::rom::reset_line) {
             return Ok(Some(line));
         }
         let console = self.console(BANNER).map_err(|error| {
@@ -346,7 +346,7 @@ impl Board {
                 "the board was reset, but its console could not be read for the ROM's line: {error}"
             )
         })?;
-        Ok(oer_tools_lab_model::rom::reset_line(&console))
+        Ok(oer_board_identity::rom::reset_line(&console))
     }
 
     /// Open the board's console without a reset, retrying while the port is
@@ -405,7 +405,7 @@ impl Board {
 
 impl ProfiledBoard {
     /// Write `bundle`, known as `image`, into the board's flash over USB by
-    /// the one write operation (`crate::image`, which publishes the receipt
+    /// the one write operation (`oer_board_device::image`, which publishes the receipt
     /// into `store`), start it as the bundle's start policy says and confirm
     /// the start; `by` is the run or command that writes. A board
     /// that is not on USB, because its image switched its USB Serial/JTAG
@@ -427,7 +427,7 @@ impl ProfiledBoard {
             .into());
         }
         let port = self.flashable_port()?;
-        let written = crate::image::write(
+        let written = oer_board_device::image::write(
             store,
             self.mac(),
             bundle,
@@ -446,14 +446,14 @@ impl ProfiledBoard {
     /// Write `bundle`, known as `image`, over USB like [`Self::flash`], but
     /// leave the chip in its ROM loader: the caller starts it, by the
     /// console's own reset ([`Self::open_console_from_reset`]), and confirms
-    /// the start ([`crate::image::Written::started`]).
+    /// the start ([`oer_board_device::image::Written::started`]).
     pub fn write_held<'a>(
         &'a self,
         store: &'a Store,
         bundle: &oer_tools_image_bundle::ImageBundle,
         image: &str,
         by: &str,
-    ) -> crate::stand::Result<crate::image::Written<'a>> {
+    ) -> crate::stand::Result<oer_board_device::image::Written<'a>> {
         let reference = &self.reference;
         if bundle.chip != reference.chip {
             return Err(format!(
@@ -463,7 +463,7 @@ impl ProfiledBoard {
             .into());
         }
         let port = self.flashable_port()?;
-        let written = crate::image::write(
+        let written = oer_board_device::image::write(
             store,
             self.mac(),
             bundle,
@@ -523,7 +523,7 @@ impl ProfiledBoard {
         eprintln!(
             "hil: board `{}` was not on USB; its ROM now waits for the flash: {}",
             self.reference.id,
-            oer_tools_lab_model::rom::reset_line(&banner)
+            oer_board_identity::rom::reset_line(&banner)
                 .as_deref()
                 .unwrap_or("no reset line")
         );
@@ -591,7 +591,7 @@ impl ProfiledBoard {
     }
 
     /// Examine the board by its JTAG without a reset and without a power
-    /// cycle: each hart's registers ([`crate::openocd::EXAMINED`]) or why it
+    /// cycle: each hart's registers ([`oer_board_device::openocd::EXAMINED`]) or why it
     /// could not be read, and the word of its reset cause, decoded, when
     /// its profile names one. The chip runs on after it. For a board that
     /// stopped answering, before anything resets it.

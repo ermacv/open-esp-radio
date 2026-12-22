@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use crate::discovery as ports;
 
-use oer_tools_lab_model::device_id::DeviceId;
+use oer_board_identity::DeviceId;
 
 /// An attached board.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

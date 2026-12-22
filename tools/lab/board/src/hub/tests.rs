@@ -165,7 +165,7 @@ fn refused(result: Result<PowerPort, Refusal>) -> String {
 /// The unreadable path `result` refuses on, which must be one.
 fn unreadable(result: Result<PowerPort, Refusal>) -> PathBuf {
     match result {
-        Err(Refusal::Unreadable(crate::host::Unreadable::Path { path, .. })) => path,
+        Err(Refusal::Unreadable(oer_board_device::host::Unreadable::Path { path, .. })) => path,
         other => panic!("not an unreadable refusal: {other:?}"),
     }
 }
@@ -305,8 +305,8 @@ fn attached_tree() -> Tree {
     let tree = stand_tree();
     let board = tree.root().join("3-8.3.4.4");
     for (file, value) in [
-        ("idVendor", crate::boards::VENDOR),
-        ("idProduct", crate::boards::PRODUCT),
+        ("idVendor", oer_board_device::boards::VENDOR),
+        ("idProduct", oer_board_device::boards::PRODUCT),
         ("serial", "02:00:00:00:01:D0"),
     ] {
         tree.file(&board.join(file), format!("{value}\n").as_bytes());
@@ -454,7 +454,7 @@ fn a_sysfs_that_cannot_be_read_below_the_port_refuses_its_switch() {
     let absent = tree.root().join("absent");
     assert!(matches!(
         names(&tree.fs(), &absent),
-        Err(crate::host::Unreadable::Path { path, .. }) if path == absent
+        Err(oer_board_device::host::Unreadable::Path { path, .. }) if path == absent
     ));
 }
 
@@ -515,7 +515,7 @@ fn a_board_whose_sysfs_cannot_be_read_has_no_port_and_its_report_is_not_read() {
         });
         assert!(
             matches!(&power, BoardPower::Unknown(PortUnknown::Unreadable(
-                crate::host::Unreadable::Path { path, .. })) if *path == unread),
+                oer_board_device::host::Unreadable::Path { path, .. })) if *path == unread),
             "{path}: {power:?}"
         );
         assert!(!read.get(), "{path}: the report was read");

@@ -1,4 +1,4 @@
-//! A board's console: the one serial line reader of the stand's commands,
+//! A board's console: the one reader of its serial lines,
 //! bounded reads, and the ROM's reset line.
 //!
 //! A console is a [`Port`] opened through `crate::reset`'s openers only,
@@ -95,7 +95,7 @@ pub fn rom_line(lines: &mpsc::Receiver<Vec<u8>>, within: Duration) -> Option<Str
         match lines.recv_timeout(remaining) {
             Ok(line) => {
                 let text = String::from_utf8_lossy(&line).trim().to_owned();
-                if oer_tools_lab_model::rom::is_reset_line(&text) {
+                if oer_board_identity::rom::is_reset_line(&text) {
                     return Some(text);
                 }
             }

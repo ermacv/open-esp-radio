@@ -1,6 +1,5 @@
-//! What the stand knows of a board's ROM and of its ways back, apart from
-//! the hardware that takes them: the reset paths, the recovery steps a
-//! board's rungs take, and the ROM's reset lines.
+//! What the stand knows of a board's ways back, apart from the hardware that
+//! takes them: the reset paths and the recovery steps a board's rungs take.
 #![forbid(unsafe_code)]
 
 use serde::{Deserialize, Serialize};
@@ -49,21 +48,3 @@ pub trait Rung {
     /// Reset the board; the console its reset read, when the reset read it.
     fn reset(&self) -> Result<Option<String>>;
 }
-
-/// The ROM's last `rst:… boot:…` line in `console`.
-pub fn reset_line(console: &str) -> Option<String> {
-    console
-        .lines()
-        .map(str::trim)
-        .rfind(|line| is_reset_line(line))
-        .map(str::to_owned)
-}
-
-/// Whether `line` is a ROM reset line: a ROM that answers, booting from
-/// flash or waiting for a download.
-pub fn is_reset_line(line: &str) -> bool {
-    line.starts_with("rst:") && line.contains("boot:")
-}
-
-#[cfg(test)]
-mod tests;

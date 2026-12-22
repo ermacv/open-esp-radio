@@ -16,6 +16,7 @@ path = "src/main.rs"
 oer-portable-diagnostics = { path = "../../../portable/diagnostics", features = ["render"] }
 oer-portable-trace = { path = "../../../portable/trace" }
 jiff = { workspace = true, features = ["std"] }
+oer-board-identity = { path = "../../../board/identity" }
 oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-tools-image-build = { path = "../build" }
 oer-tools-image-bundle = { path = "../bundle" }

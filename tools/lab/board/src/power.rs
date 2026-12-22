@@ -40,7 +40,7 @@ pub enum PortUnknown {
     Refused(String),
     /// Whether the board is attached, or what hangs on its port, could not
     /// be read.
-    Unreadable(crate::host::Unreadable),
+    Unreadable(oer_board_device::host::Unreadable),
 }
 
 impl PortUnknown {
@@ -80,7 +80,7 @@ pub fn hub_port(
 ) -> BoardPower {
     hub_port_in(
         fs,
-        std::path::Path::new(crate::hub::SYSFS_USB_DEVICES),
+        std::path::Path::new(oer_board_device::boards::SYSFS_USB_DEVICES),
         || report_text(parent),
         stand,
         board,
@@ -101,7 +101,7 @@ pub(crate) fn hub_port_in(
     if !board.reset.contains(&oer_tools_lab_model::ResetStep::Power) {
         return BoardPower::NotInLadder;
     }
-    let attached = match crate::boards::find_in(fs, devices, &board.mac) {
+    let attached = match oer_board_device::boards::find_in(fs, devices, &board.mac) {
         Ok(Some(attached)) => attached,
         Ok(None) => return BoardPower::Unknown(PortUnknown::NotAttached),
         Err(unreadable) => return BoardPower::Unknown(PortUnknown::Unreadable(unreadable)),
@@ -167,11 +167,11 @@ impl HubPower {
     pub fn cycle_observed(
         &self,
         parent: oer_tools_os_process::Parent,
-        mac: &oer_tools_lab_model::device_id::DeviceId,
+        mac: &oer_board_identity::DeviceId,
     ) -> crate::power::Result<PowerCycle> {
         observed_cycle(
             |action| self.action(parent, action, 2),
-            || crate::discovery::is_attached(mac),
+            || oer_board_device::discovery::is_attached(mac),
         )
     }
 
@@ -184,7 +184,7 @@ impl HubPower {
     pub fn prove_power_loss(
         &self,
         parent: oer_tools_os_process::Parent,
-        mac: &oer_tools_lab_model::device_id::DeviceId,
+        mac: &oer_board_identity::DeviceId,
         reset_cause: impl FnOnce() -> crate::power::Result<ResetCause>,
     ) -> crate::power::Result<PowerLoss> {
         let cycle = self.cycle_observed(parent, mac)?;
@@ -231,9 +231,9 @@ impl HubPower {
 /// is on, and it names the cycle as done.
 fn observed_cycle(
     mut switch: impl FnMut(&str) -> crate::power::Result<()>,
-    attached: impl Fn() -> std::result::Result<bool, crate::host::Unreadable>,
+    attached: impl Fn() -> std::result::Result<bool, oer_board_device::host::Unreadable>,
 ) -> crate::power::Result<PowerCycle> {
-    let unwatched = |unreadable: crate::host::Unreadable| {
+    let unwatched = |unreadable: oer_board_device::host::Unreadable| {
         format!(
             "the port was switched off and on again, but whether the board left USB and \
              returned could not be read: {unreadable}"

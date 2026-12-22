@@ -7,6 +7,9 @@ use oer_tools_os_durable::FileSystem;
 
 use crate::host::{self, Unreadable};
 
+/// The sysfs USB device directory of this host.
+pub const SYSFS_USB_DEVICES: &str = "/sys/bus/usb/devices";
+
 /// Espressif's USB vendor id and the USB Serial/JTAG's product id.
 pub const VENDOR: &str = "303a";
 pub const PRODUCT: &str = "1001";
@@ -14,8 +17,8 @@ pub const PRODUCT: &str = "1001";
 /// One attached board.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Attached {
-    /// Its USB location, such as `3-8.3.4.4` ([`crate::hub::parent`]
-    /// names its hub and port).
+    /// Its USB location, such as `3-8.3.4.4` (the hub it hangs on and that hub's
+    /// port are read from it).
     pub location: String,
     pub mac: String,
     /// `/dev/ttyACM…`, once the kernel bound its CDC interface.
@@ -41,7 +44,7 @@ pub fn attached_in(fs: &dyn FileSystem, devices: &Path) -> Result<Vec<Attached>,
             continue;
         }
         // A board is named by its MAC: a port without a serial number is no
-        // board of the stand.
+        // board.
         let Some(mac) = host::text_if_present(fs, &device.join("serial"))? else {
             continue;
         };
@@ -57,10 +60,7 @@ pub fn attached_in(fs: &dyn FileSystem, devices: &Path) -> Result<Vec<Attached>,
 
 /// The boards attached to this host.
 pub fn attached() -> Result<Vec<Attached>, Unreadable> {
-    attached_in(
-        &oer_tools_os_durable::Host,
-        Path::new(crate::hub::SYSFS_USB_DEVICES),
-    )
+    attached_in(&oer_tools_os_durable::Host, Path::new(SYSFS_USB_DEVICES))
 }
 
 /// The board whose MAC is `mac` below the sysfs USB device directory

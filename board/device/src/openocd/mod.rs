@@ -1,4 +1,4 @@
-//! The one OpenOCD of the stand: located in the ESP-IDF tools of the shared
+//! The one OpenOCD: located in the ESP-IDF tools of the shared
 //! cache, it resets a chip through its builtin USB-JTAG and reads a halted
 //! hart's registers and words.
 //!

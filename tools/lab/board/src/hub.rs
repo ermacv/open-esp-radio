@@ -17,10 +17,7 @@ use std::path::{Path, PathBuf};
 use oer_tools_lab_model::{Hub, Stand, hubs::HubStatus};
 use oer_tools_os_durable::FileSystem;
 
-use crate::host::{self, Unreadable};
-
-/// The sysfs USB device directory of this host.
-pub const SYSFS_USB_DEVICES: &str = "/sys/bus/usb/devices";
+use oer_board_device::host::{self, Unreadable};
 
 /// The USB device class of a hub.
 const HUB_CLASS: &str = "09";

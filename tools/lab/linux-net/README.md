@@ -63,7 +63,7 @@ sudo loginctl enable-linger "$USER"
 - The udev rules give the group `uucp` (the stand user's group of the hub
   rule) write on `/dev/rfkill`, which `rfkill` opens read-write, and on the
   boards' USB devices (303a:1001), which OpenOCD opens for the chip's
-  builtin USB-JTAG (`oer_tools_lab_board::openocd`).
+  builtin USB-JTAG (`oer_board_device::openocd`).
 - `systemd-journal` reads the kernel's log (`kernel-log`); a member of
   `adm` or `wheel` reads it already. A new group takes effect at the next
   login.

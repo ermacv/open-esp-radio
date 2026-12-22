@@ -20,7 +20,7 @@ fn an_espressif_port_reports_its_mac_and_another_device_none() {
         board.device,
         Some((
             String::from("303a:1001"),
-            Some(crate::device_id::DeviceId::parse("02:00:00:00:F6:D0").unwrap())
+            Some(oer_board_identity::DeviceId::parse("02:00:00:00:F6:D0").unwrap())
         ))
     );
     let other = hub.ports.iter().find(|port| port.port == 4).unwrap();
@@ -94,7 +94,7 @@ fn the_status_names_each_hub_its_power_switching_and_ports() {
             connected: true,
             device: Some((
                 String::from("303a:1001"),
-                Some(crate::device_id::DeviceId::parse("02:00:00:00:01:D0").unwrap())
+                Some(oer_board_identity::DeviceId::parse("02:00:00:00:01:D0").unwrap())
             )),
         }
     );

@@ -5,7 +5,7 @@
 //! by their MAC.
 //!
 //! The journal is history: it never decides what a board carries. That is
-//! the devices layer's receipt (`oer_tools_lab_board::image`), which every write of a
+//! the devices layer's receipt (`oer_board_device::image`), which every write of a
 //! board's flash publishes, `cargo fw` included. [`Journal::record_flash`]
 //! is the only writer of a flash event: the LAB service's flash operations
 //! (`Flash`, `FlashConsole`) call it after the write they receipted,
@@ -165,7 +165,7 @@ impl Journal {
     pub fn record_flash(
         &self,
         owner: String,
-        mac: &oer_tools_lab_model::device_id::DeviceId,
+        mac: &oer_board_identity::DeviceId,
         image: &ImageIdentity,
     ) -> Result<Appended> {
         let kind = flash(image)?;

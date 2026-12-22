@@ -27,23 +27,23 @@ pub enum Unreadable {
 
 impl Unreadable {
     /// The failure of reading `path`.
-    pub(crate) fn path(path: &Path, error: &io::Error) -> Self {
+    pub fn path(path: &Path, error: &io::Error) -> Self {
         Self::Path {
             path: path.to_owned(),
             error: error.to_string(),
         }
     }
 
-    /// What the stand's owner changes so the read succeeds.
+    /// What a person changes so the read succeeds.
     pub fn fix(&self) -> &'static str {
         match self {
             Self::Path { .. } => {
-                "make it readable to the stand's user (sysfs and /dev mounted, the user in the \
-                 stand's group), then ask again"
+                "make it readable to this user (sysfs and /dev mounted, the user in the group \
+                 that owns it), then ask again"
             }
             Self::Ports(_) => {
                 "mend the host's serial port enumeration (udev and /sys/class/tty readable to \
-                 the stand's user), then ask again"
+                 this user), then ask again"
             }
         }
     }
@@ -84,7 +84,7 @@ impl std::error::Error for Unreadable {}
 
 /// `read` of `path`, absent (`None`) where the file does not exist: for a
 /// read whose absence is the fact asked.
-pub(crate) fn present<T>(path: &Path, read: io::Result<T>) -> Result<Option<T>, Unreadable> {
+pub fn present<T>(path: &Path, read: io::Result<T>) -> Result<Option<T>, Unreadable> {
     match read {
         Ok(value) => Ok(Some(value)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -93,19 +93,19 @@ pub(crate) fn present<T>(path: &Path, read: io::Result<T>) -> Result<Option<T>, 
 }
 
 /// `read` of `path`, which must exist.
-pub(crate) fn required<T>(path: &Path, read: io::Result<T>) -> Result<T, Unreadable> {
+pub fn required<T>(path: &Path, read: io::Result<T>) -> Result<T, Unreadable> {
     read.map_err(|error| Unreadable::path(path, &error))
 }
 
 /// The names in the directory at `path` of `fs`, in `fs`'s order.
-pub(crate) fn entries(fs: &dyn FileSystem, path: &Path) -> Result<Vec<OsString>, Unreadable> {
+pub fn entries(fs: &dyn FileSystem, path: &Path) -> Result<Vec<OsString>, Unreadable> {
     fs.read_dir(path)
         .map_err(|error| Unreadable::path(path, &error))
 }
 
 /// The names in the directory at `path` of `fs`, absent where it does not
 /// exist.
-pub(crate) fn entries_if_present(
+pub fn entries_if_present(
     fs: &dyn FileSystem,
     path: &Path,
 ) -> Result<Option<Vec<OsString>>, Unreadable> {
@@ -115,7 +115,7 @@ pub(crate) fn entries_if_present(
 /// A file system held by a value that is shown (`Debug`) or copied
 /// (`Clone`): it shows as its name.
 #[derive(Clone)]
-pub(crate) struct Files(pub(crate) std::sync::Arc<dyn FileSystem>);
+pub struct Files(pub std::sync::Arc<dyn FileSystem>);
 
 impl std::fmt::Debug for Files {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -125,15 +125,12 @@ impl std::fmt::Debug for Files {
 
 /// The trimmed text of the file at `path` of `fs`, absent where it does
 /// not exist.
-pub(crate) fn text_if_present(
-    fs: &dyn FileSystem,
-    path: &Path,
-) -> Result<Option<String>, Unreadable> {
+pub fn text_if_present(fs: &dyn FileSystem, path: &Path) -> Result<Option<String>, Unreadable> {
     Ok(present(path, fs.read(path).and_then(utf8))?.map(|text| text.trim().to_owned()))
 }
 
 /// The trimmed text of the file at `path` of `fs`, which must exist.
-pub(crate) fn text(fs: &dyn FileSystem, path: &Path) -> Result<String, Unreadable> {
+pub fn text(fs: &dyn FileSystem, path: &Path) -> Result<String, Unreadable> {
     required(path, fs.read(path).and_then(utf8)).map(|text| text.trim().to_owned())
 }
 

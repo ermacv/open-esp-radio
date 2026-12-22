@@ -7,7 +7,7 @@ probe of the equipment reached over SSH. Only the LAB service
 router's SSH, and its clients reach the router through the service's
 operations (`oer_tools_lab_records::router::RouterOperation`). The boards
 attached to the host and the hub ports that power them are
-`oer-tools-lab-board`'s (its `boards` and `hub`).
+`oer-board-device`'s (its `boards`) and `oer-tools-lab-board`'s (its `hub`).
 
 ## The stand
 

@@ -866,7 +866,7 @@ impl Service {
                 outbox.push(&Reply::Done { changed });
             }
             Request::RecordFlash { owner, mac, image } => {
-                let recorded = oer_tools_lab_model::device_id::DeviceId::parse(&mac)
+                let recorded = oer_board_identity::DeviceId::parse(&mac)
                     .map_err(|error| error.to_string())
                     .and_then(|mac| {
                         let journal = self.shared.arbiter.journal();
@@ -878,7 +878,7 @@ impl Service {
                         );
                         // The flash went past the board's crate: no receipt
                         // of an earlier write tells what the board runs.
-                        oer_tools_lab_board::image::Store::open(self.shared.arbiter.shared_fs())
+                        oer_board_device::image::Store::open(self.shared.arbiter.shared_fs())
                             .and_then(|store| store.void(&mac))
                             .map_err(|error| error.to_string())
                     });

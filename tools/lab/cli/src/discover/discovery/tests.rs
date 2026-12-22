@@ -90,7 +90,7 @@ fn the_report_gives_each_port_its_power_and_device() {
             connected: true,
             device: Some((
                 "303a:1001".into(),
-                Some(oer_tools_lab_model::DeviceId::parse("02:00:00:00:25:64").unwrap())
+                Some(oer_board_identity::DeviceId::parse("02:00:00:00:25:64").unwrap())
             )),
         }
     );

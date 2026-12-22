@@ -507,7 +507,8 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
 - **Where code goes** ([docs/repository-layout.md](docs/repository-layout.md)):
   `tools/<domain>/` the developer's machine, `analysis/` the analyzer of
   binaries, which names no vendor, no chip and nothing of this repository
-  but `portable/`, `portable/` libraries bound to
+  but `portable/`, `board/` what the host does with one board plugged into
+  it, which knows of no laboratory, `portable/` libraries bound to
   no chip, no vendor, no radio and no image: values and time, formats and
   records, the architecture's instructions and volatile access, memory and
   the hand-over, `protocols/` sans-IO protocols,
