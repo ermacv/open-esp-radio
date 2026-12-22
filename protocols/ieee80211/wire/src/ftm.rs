@@ -88,7 +88,7 @@ crate::closed_code::closed_code! {
 
 crate::closed_code::closed_code! {
     /// The Format And Bandwidth field (IEEE Std 802.11-2020, 9.4.2.167,
-    /// Table 9-258).
+    /// Table 9-280).
     pub enum FtmFormatAndBandwidth: 6, FtmParameterError::InvalidFormatAndBandwidth => FtmParameterError {
         NoPreference = 0,
         NonHt5Mhz = 4,

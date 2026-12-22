@@ -30,7 +30,7 @@ pub struct WmmAcParameters {
 /// A TXOP limit in units of 32 µs; zero allows one frame per access.
 ///
 /// SOURCE: IEEE Std 802.11-2020, 9.4.2.28 (EDCA Parameter Set element,
-/// TXOP Limit subfield, Figure 9-286), which the WMM AC Parameter Record
+/// TXOP Limit subfield, Figure 9-295), which the WMM AC Parameter Record
 /// repeats (Wi-Fi Alliance WMM Specification 1.2, 2.2.2).
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct TxopLimit(u16);

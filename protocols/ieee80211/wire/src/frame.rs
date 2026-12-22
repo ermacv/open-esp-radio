@@ -152,7 +152,7 @@ impl FrameControl {
 /// Extension, a reserved control subtype or an extension frame) is refused
 /// as such, never read as Address 1 alone.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.2.3 (General frame format, Figure 9-1),
+/// SOURCE: IEEE Std 802.11-2020, 9.2.3 (General frame format, Figure 9-2),
 /// 9.3.2.1 (Data frame format: Address 4 with To DS and From DS set), 9.3.3.1
 /// (Management frame format) and 9.3.1 (Control frames).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -369,7 +369,7 @@ pub const fn control_layout(subtype: ControlSubtype) -> ControlLayout {
 /// are set.
 ///
 /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1.4 (To DS and From DS subfields,
-/// Table 9-4) and 9.3.2.1 (Data frame format: Address 4).
+/// Table 9-3) and 9.3.2.1 (Data frame format: Address 4).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DataDirection {
     /// Neither bit: a frame within an IBSS or a direct link.
