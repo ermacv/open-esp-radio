@@ -12,7 +12,19 @@ const TRAP: TrapIdentity = TrapIdentity {
     sp: 0x5019_f080,
 };
 
-fn interrupt(stopped: bool) -> Observed {
+/// An interrupt that stopped the hart, and one that did not.
+fn interrupts() -> [Observed; 2] {
+    let stopped = interrupt();
+    [
+        stopped,
+        Observed {
+            stopped: false,
+            ..stopped
+        },
+    ]
+}
+
+fn interrupt() -> Observed {
     Observed {
         hart: 0,
         terminal: Terminal::from_word(5),
@@ -20,7 +32,7 @@ fn interrupt(stopped: bool) -> Observed {
             mcause: 0x8000_0017,
             ..TRAP
         },
-        stopped,
+        stopped: true,
         mtvec: 0x4000_0003,
         mtvt: 0x4000_0400,
         pending: [1, 0, 0, 0, 0, 1 << 31],
@@ -64,7 +76,7 @@ fn reported(record: &mut Record) -> Result<Vec<&'static str>, ()> {
 
 #[test]
 fn the_observations_survive_their_record_unchanged() {
-    for observed in [interrupt(true), interrupt(false), exception()] {
+    for observed in interrupts().into_iter().chain([exception()]) {
         let record = observed.record().unwrap();
         assert_eq!(
             Observed::from_record(&record.peek().unwrap()),
@@ -75,7 +87,7 @@ fn the_observations_survive_their_record_unchanged() {
 
 #[test]
 fn an_interrupt_under_the_stop_reports_its_line_pending_and_routes_then_clears() {
-    let mut record = interrupt(true).record().unwrap();
+    let mut record = interrupt().record().unwrap();
     assert_eq!(
         reported(&mut record),
         Ok(vec!["vectors", "vector", "pending", "routed"])
@@ -85,7 +97,7 @@ fn an_interrupt_under_the_stop_reports_its_line_pending_and_routes_then_clears()
 
 #[test]
 fn routes_read_without_the_stop_are_not_reported() {
-    let mut record = interrupt(false).record().unwrap();
+    let mut record = interrupts()[1].record().unwrap();
     assert_eq!(
         reported(&mut record),
         Ok(vec!["vectors", "vector", "pending"])
@@ -177,7 +189,7 @@ fn an_earlier_trap_s_observations_follow_no_later_trap_with_the_same_registers()
 #[test]
 fn a_refused_note_keeps_the_record_until_a_whole_report() {
     for refused in 0..3 {
-        let mut record = interrupt(true).record().unwrap();
+        let mut record = interrupt().record().unwrap();
         let mut count = 0;
         assert!(
             report(&mut record, |_| {
@@ -189,7 +201,7 @@ fn a_refused_note_keeps_the_record_until_a_whole_report() {
         );
         assert_eq!(
             Observed::from_record(&record.peek().unwrap()),
-            Some(interrupt(true))
+            Some(interrupt())
         );
         assert_eq!(
             reported(&mut record),
@@ -212,7 +224,7 @@ fn an_empty_foreign_or_unknown_record_is_neither_reported_nor_cleared() {
         &0x1234_u32.to_le_bytes(),
     )
     .unwrap();
-    let mut flags = interrupt(true).payload();
+    let mut flags = interrupt().payload();
     flags.flags |= 1 << 7;
     let unknown = Record::encode(
         Class::CpuException,
