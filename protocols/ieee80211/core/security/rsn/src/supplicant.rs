@@ -306,7 +306,6 @@ pub enum RsnConnectedSupplicantError<S> {
     MissingEncryptedKeyData,
     InvalidMic,
     StaleReplayCounter,
-    StaleCompletion,
     Frame(RsnFrameError),
     InvalidFrame(oer_protocols_ieee80211_wire::eapol::EapolParseError),
     /// A previously validated local security-IE owner lost its invariant.
@@ -356,10 +355,11 @@ impl<S> From<RsnFrameError> for RsnConnectedProcessError<S> {
     }
 }
 
-/// Exact connected-state GTK publication ticket.
+/// The group keys of an authenticated message, to install, and the response
+/// that follows ([`Self::installed`]).
+#[must_use = "install its keys and send the response"]
 pub struct RsnGroupKeyInstallRequest<const N: usize> {
     replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
-    commitment: RsnCompletedKeyMessage,
     group: RsnKeyInstall,
     igtk: Option<RsnIgtk>,
     response: RsnTxFrame<N>,
@@ -377,6 +377,14 @@ impl<const N: usize> RsnGroupKeyInstallRequest<N> {
     /// The IGTK of an association that protects its management frames.
     pub const fn igtk(&self) -> Option<&RsnIgtk> {
         self.igtk.as_ref()
+    }
+
+    /// The keys are installed: the response to send. The replay frontier
+    /// took the message as the request was made, so nothing can have
+    /// overtaken it. An installation that did not take effect never comes
+    /// here: its owner ends the association.
+    pub fn installed(self) -> RsnTxFrame<N> {
+        self.response
     }
 }
 
@@ -510,14 +518,15 @@ pub struct RsnConnectedSupplicant {
     key_confirmation: RsnKeyConfirmationKey,
     key_encryption: Kek,
     authenticator_security_ies: OwnedAssociationSecurityIes,
-    /// The Message 3 whose keys are installed, which a repeat must match.
+    /// The Message 3 whose keys are taken, which a repeat must match.
     completed_message3: RsnCompletedMessage3,
-    /// The last key message whose keys were installed: the replay frontier.
+    /// The last key message whose keys were taken: the replay frontier.
     frontier: Frontier,
     group_management: Option<GroupManagementCipher>,
 }
 
-/// The last key message whose keys were installed.
+/// The last key message whose keys were taken
+/// ([`RsnConnectedSupplicant::prepare_group_key_install`]).
 enum Frontier {
     /// The completed Message 3; no Group Message 1 since.
     Message3,
@@ -535,7 +544,7 @@ impl RsnConnectedSupplicant {
     }
 
     /// The replay frontier: the counter of the last key message whose keys
-    /// were installed.
+    /// were taken.
     pub const fn replay_counter(&self) -> oer_protocols_ieee80211_wire::eapol::ReplayCounter {
         match &self.frontier {
             Frontier::Message3 => self.completed_message3.replay_counter,
@@ -664,8 +673,9 @@ impl RsnConnectedSupplicant {
     }
 
     /// Unwrap the key data of a frame accepted by [`Self::on_message3`] or
-    /// [`Self::on_group_message1`] over `engine` and prepare the exact GTK
-    /// publication.
+    /// [`Self::on_group_message1`] over `engine` and take its keys, to be
+    /// installed. The replay frontier is this message from here on: an older
+    /// one that still waits is stale, and a repeat of this one is a repeat.
     ///
     /// Key data that does not unwrap or parse returns the error and leaves the
     /// supplicant ready for the next Group Message 1, with nothing retained.
@@ -680,7 +690,7 @@ impl RsnConnectedSupplicant {
         } = frame;
         if verified <= self.replay_counter() {
             return Err(RsnConnectedProcessError::Supplicant(
-                RsnConnectedSupplicantError::StaleCompletion,
+                RsnConnectedSupplicantError::StaleReplayCounter,
             ));
         }
         let key = frame.key_frame()?;
@@ -732,38 +742,24 @@ impl RsnConnectedSupplicant {
             .map_err(|error| {
                 RsnConnectedProcessError::Supplicant(RsnConnectedSupplicantError::Engine(error))
             })?;
-        Ok(RsnGroupKeyInstallRequest {
-            replay_counter,
-            commitment,
-            group,
-            igtk,
-            response,
-        })
-    }
-
-    /// The platform installed the group keys of `request`: the response
-    /// follows. An installation that did not take effect never comes here:
-    /// its owner ends the attempt.
-    pub fn complete_group_key_install<const N: usize>(
-        &mut self,
-        request: RsnGroupKeyInstallRequest<N>,
-    ) -> Result<RsnTxFrame<N>, RsnConnectedSupplicantError<core::convert::Infallible>> {
-        if request.replay_counter <= self.replay_counter() {
-            return Err(RsnConnectedSupplicantError::StaleCompletion);
-        }
-        match request.commitment {
+        match commitment {
             RsnCompletedKeyMessage::Pairwise(completed) => {
                 self.completed_message3 = completed;
                 self.frontier = Frontier::Message3;
             }
             RsnCompletedKeyMessage::Group(completed) => {
                 self.frontier = Frontier::Group {
-                    replay_counter: request.replay_counter,
+                    replay_counter,
                     completed,
                 };
             }
         }
-        Ok(request.response)
+        Ok(RsnGroupKeyInstallRequest {
+            replay_counter,
+            group,
+            igtk,
+            response,
+        })
     }
 }
 

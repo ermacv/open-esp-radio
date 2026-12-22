@@ -40,7 +40,8 @@ impl Curve {
             Operation::Multiply { asked, .. } => asked.stopped(EngineStopped),
             Operation::Check { asked, .. } => asked.stopped(EngineStopped),
             Operation::Add { asked, .. } => asked.stopped(EngineStopped),
-            Operation::Power { asked, .. } => asked.stopped(EngineStopped),
+            Operation::Map { asked, .. } => asked.stopped(EngineStopped),
+            Operation::Decompress { asked, .. } => asked.stopped(EngineStopped),
         }
     }
 }
@@ -85,7 +86,7 @@ impl Eager {
         body: &[u8],
     ) -> Self {
         let (local, station) = (Eui48::new(local), Eui48::new(station));
-        let mut committing = SaeCommitting::new(credential, pwe, local, station).unwrap();
+        let mut committing = SaeCommitting::new(credential, pwe, local, station);
         let committed = loop {
             let completion =
                 oer_portable_curve_software::run(committing.operation(credential).unwrap());

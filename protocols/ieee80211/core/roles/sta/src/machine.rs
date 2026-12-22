@@ -1848,16 +1848,14 @@ impl ConnectedRsn {
         &mut self,
         request: RsnGroupKeyInstallRequest<DEFAULT_EAPOL_FRAME_CAPACITY>,
         protection: EapolProtection,
-    ) -> Result<(), StaDisconnectReason> {
+    ) {
         if let (Some(management), Some(igtk)) = (&mut self.management, request.igtk()) {
             management.install_igtk(igtk);
         }
-        let frame = self
-            .supplicant
-            .complete_group_key_install(request)
-            .map_err(|_| StaDisconnectReason::HandshakeFailed)?;
-        self.rekey = Rekey::Send(EapolResponse { frame, protection });
-        Ok(())
+        self.rekey = Rekey::Send(EapolResponse {
+            frame: request.installed(),
+            protection,
+        });
     }
 
     #[inline(never)]
@@ -1905,13 +1903,17 @@ impl ConnectedRsn {
             Ok(RsnConnectedAction::Retransmit(frame))
                 if message == EapolKeyMessage::PairwiseMessage3 =>
             {
-                if self.deferred.has_newer_message3(
-                    frame
-                        .key_frame()
-                        .map_err(RsnConnectedSupplicantError::from)?
-                        .replay_counter()
-                        .get(),
-                ) {
+                let repeated = frame
+                    .key_frame()
+                    .map_err(RsnConnectedSupplicantError::from)?
+                    .replay_counter();
+                // While its keys are being installed, its Message 4 is still
+                // to go.
+                let installing = matches!(
+                    &self.rekey,
+                    Rekey::Install(current, _) if current.replay_counter() == repeated
+                );
+                if installing || self.deferred.has_newer_message3(repeated.get()) {
                     Err(RsnConnectedSupplicantError::StaleReplayCounter)
                 } else {
                     if matches!(self.message4, DuplicateMessage4::None) {
@@ -1940,7 +1942,6 @@ impl ConnectedRsn {
             }
             Ok(RsnConnectedAction::GroupKeyData(request)) => {
                 let current = match &self.rekey {
-                    Rekey::Install(current, _) => current.replay_counter(),
                     Rekey::Unwrap(current, _) => current.replay_counter(),
                     _ => self.supplicant.replay_counter(),
                 };
@@ -2568,10 +2569,9 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         match (self.link, connected) {
             (LinkCustody::Station, Some(connected)) => {
                 let epoch = self.epoch?;
-                // A protected link goes once its key is installed; the key
-                // itself is the engine's.
+                // A protected network's station is connected once its pairwise
+                // key is installed, and the key itself is the engine's.
                 let header_protection = match connected.rsn {
-                    Some(_) if !self.keys.keyed() => return None,
                     Some(_) => oer_protocols_ieee80211_wire::security::LinkProtection::Ccmp,
                     None => oer_protocols_ieee80211_wire::security::LinkProtection::Open,
                 };
@@ -4163,14 +4163,12 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                             .ok_or(StaDisconnectReason::AuthenticationFailed)?;
                         AssociationKey::Protected(cached.pmk().duplicate())
                     } else {
-                        return StaSaeAuthentication::new(
+                        return Ok(JoinStep::Sae(StaSaeAuthentication::new(
                             self.config.address,
                             bssid,
                             credential,
                             pwe,
-                        )
-                        .map(JoinStep::Sae)
-                        .map_err(StaDisconnectReason::Sae);
+                        )));
                     }
                 } else {
                     AssociationKey::Protected(pmk.duplicate())
@@ -5440,9 +5438,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 }
                 Rekey::Install(request, protection) => match self.group_change(request.group()) {
                     Ok(None) => {
-                        if let Err(reason) = rsn.complete_install(request, protection) {
-                            return Some(Err(reason));
-                        }
+                        rsn.complete_install(request, protection);
                         continue;
                     }
                     Ok(Some(owed)) => (Rekey::Install(request, protection), Some(owed)),

@@ -51,7 +51,7 @@ fn own_step(
 
 fn committed(method: SaePwe, curve: &mut Curve) -> Result<SaeCommitted, SaeFailure> {
     let credential = credential();
-    let mut committing = SaeCommitting::new(&credential, method, STATION, AP).unwrap();
+    let mut committing = SaeCommitting::new(&credential, method, STATION, AP);
     loop {
         let completion = own_step(&mut committing, &credential, curve);
         match committing.completed(completion, &credential, &mut Random(Some(0x20)))? {
@@ -100,8 +100,7 @@ fn sequence(method: SaePwe) -> (Vec<&'static str>, [&'static str; 4]) {
     match method {
         SaePwe::HashToElement => own.push("multiply"),
         SaePwe::HuntingAndPecking => {
-            own.extend([const { "root" }; 40]);
-            own.push("check");
+            own.extend([const { "decompress" }; 40]);
         }
     }
     own.push("multiply");
@@ -203,8 +202,7 @@ fn a_commit_out_of_range_is_refused_and_ones_own_is_known() {
 #[test]
 fn a_source_without_numbers_makes_no_commit() {
     let credential = credential();
-    let mut committing =
-        SaeCommitting::new(&credential, SaePwe::HashToElement, STATION, AP).unwrap();
+    let mut committing = SaeCommitting::new(&credential, SaePwe::HashToElement, STATION, AP);
     let completion = Curve::new(None).run(committing.operation(&credential).unwrap());
     assert_eq!(
         committing

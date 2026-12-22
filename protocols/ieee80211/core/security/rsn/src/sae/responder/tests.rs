@@ -61,8 +61,7 @@ fn sequence(method: SaePwe) -> Vec<&'static str> {
     match method {
         SaePwe::HashToElement => sequence.push("multiply"),
         SaePwe::HuntingAndPecking => {
-            sequence.extend([const { "root" }; 40]);
-            sequence.push("check");
+            sequence.extend([const { "decompress" }; 40]);
         }
     }
     sequence.extend(["multiply", "multiply", "add", "multiply"]);
@@ -341,7 +340,7 @@ fn the_annex_s_exchange_gives_its_commit_and_its_keys() {
     let mut curve = Curve::new(None);
     let asker = ResponderAsker(());
     let method = SaePwe::HuntingAndPecking;
-    let mut part = OwnPart::Element(ElementPart::new(method, &credential, local, peer).unwrap());
+    let mut part = OwnPart::Element(ElementPart::new(method, &credential, local, peer));
     let own = loop {
         let completion = curve.run(part.operation(&asker, &credential));
         match part
@@ -685,8 +684,7 @@ fn an_element_that_makes_the_secret_infinity_is_a_bad_point() {
     // The element -(scalar * PWE), by the engine itself.
     let asker = ResponderAsker(());
     let multiplier =
-        super::super::arithmetic::token_multiplier(Eui48::new(AP), Eui48::new(station.address))
-            .unwrap();
+        super::super::numbers::token_multiplier(Eui48::new(AP), Eui48::new(station.address));
     let product = |scalar: &Scalar, point: &Point| {
         let times = Times(scalar, point);
         oer_portable_curve_software::run(times.ask((), &asker).into_operation())

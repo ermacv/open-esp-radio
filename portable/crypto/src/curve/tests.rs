@@ -79,21 +79,88 @@ fn a_negated_point_has_the_same_x_and_negates_back() {
     assert_eq!(&sum, Point::GENERATOR.y().octets());
 }
 
-/// The exponents against p itself: 4 e = p + 1, and e = p - 2.
+/// The remainder of a sum by both ways it can pass the modulus: over it, and
+/// over 2^256.
 #[test]
-fn the_exponents_are_of_the_prime() {
-    let mut four_times = [0_u8; LEN];
-    let mut carry = 0_u16;
-    for (to, octet) in four_times.iter_mut().zip(Exponent::Root.octets()).rev() {
-        let value = u16::from(octet) * 4 + carry;
-        *to = value as u8;
-        carry = value >> 8;
+fn a_sum_modulo_n_and_a_hash_modulo_n_less_one_take_the_modulus_off_once() {
+    let of = |octets: &[u8; LEN]| Scalar::new(octets).unwrap();
+    let small = |value| last([0; LEN], |_| value);
+    let less = |by: u8| last(ORDER, |octet| octet - by);
+    for (first, second, expected) in [
+        (small(1), small(2), small(3)),
+        (less(1), small(1), small(0)),
+        (less(2), small(1), less(1)),
+        (less(1), small(3), small(2)),
+        // Above 2^256.
+        (less(1), less(1), less(2)),
+    ] {
+        assert_eq!(of(&first).sum(&of(&second)), expected);
     }
-    assert_eq!(carry, 0);
-    let one = last([0; LEN], |_| 1);
-    assert_eq!(subtract(&four_times, &one), (PRIME, 0));
-    let two = last([0; LEN], |_| 2);
-    assert_eq!(subtract(&PRIME, &two), (Exponent::Inverse.octets(), 0));
+    for (hash, expected) in [
+        (small(0), small(1)),
+        (small(7), small(8)),
+        (less(2), less(1)),
+        (less(1), small(1)),
+        (ORDER, small(2)),
+        (
+            [0xff; LEN],
+            sum(&subtract(&[0xff; LEN], &less(1)).0, &small(1)).0,
+        ),
+    ] {
+        let scalar = Scalar::of_hash(&hash);
+        assert_eq!(scalar.octets(), &expected);
+        assert!(Scalar::new(scalar.octets()).is_some());
+    }
+}
+
+#[test]
+fn a_sum_and_a_difference_modulo_p_are_below_p() {
+    let of = |octets: [u8; LEN]| FieldElement::new(&octets).unwrap();
+    let small = |value| of(last([0; LEN], |_| value));
+    let less = |by: u8| of(last(PRIME, |octet| octet - by));
+    for (first, second, sum, difference) in [
+        (small(2), small(1), small(3), small(1)),
+        (small(1), small(2), small(3), less(1)),
+        (less(1), small(1), small(0), less(2)),
+        (less(1), less(1), less(2), small(0)),
+        (small(0), less(1), less(1), small(1)),
+    ] {
+        assert_eq!(first.plus(&second).octets(), sum.octets());
+        assert_eq!(first.minus(&second).octets(), difference.octets());
+    }
+}
+
+/// Of several, one after another, the first point is kept, and none becomes
+/// none again.
+#[test]
+fn a_candidate_keeps_the_first_point_of_several() {
+    let of = |octet, is_point| Candidate {
+        x: element(octet),
+        y: element(octet + 1),
+        is_point,
+    };
+    let mut found = Candidate::NONE;
+    assert!(found.point().is_none());
+    found.or(&of(1, Mask::NO));
+    assert!(found.point().is_none());
+    found.or(&of(3, Mask::YES));
+    found.or(&of(5, Mask::YES));
+    found.or(&of(7, Mask::NO));
+    let point = found.point().unwrap();
+    assert_eq!(coordinates(&point), ([3; LEN], [4; LEN]));
+}
+
+#[test]
+fn two_numbers_are_equal_in_every_octet() {
+    let zero = [0; LEN];
+    assert!(Mask::equal(&zero, &zero).is_yes());
+    for at in 0..LEN {
+        for bit in 0..8 {
+            let mut other = zero;
+            other[at] = 1 << bit;
+            assert!(!Mask::equal(&zero, &other).is_yes());
+        }
+    }
 }
 
 fn element(octet: u8) -> FieldElement {
@@ -104,7 +171,8 @@ fn element(octet: u8) -> FieldElement {
 struct Times(Scalar, Point);
 struct IsPoint(FieldElement, FieldElement);
 struct Twice(Point);
-struct Root(FieldElement);
+struct Mapped([u8; MAP_LEN]);
+struct Of([u8; LEN], Parity);
 
 impl Step for Times {
     type Kind = Multiply;
@@ -130,11 +198,19 @@ impl Step for Twice {
     }
 }
 
-impl Step for Root {
-    type Kind = Power;
+impl Step for Mapped {
+    type Kind = Map;
     type Lent<'a> = ();
-    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Power> {
-        Request::power(by, &self.0, Exponent::Root)
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Map> {
+        Request::map(by, &self.0)
+    }
+}
+
+impl Step for Of {
+    type Kind = Decompress;
+    type Lent<'a> = ();
+    fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, Decompress> {
+        Request::decompress(by, &self.0, &self.1)
     }
 }
 
@@ -148,7 +224,15 @@ fn engine(operation: Operation<'_, Asker>, verdict: Verdict) -> Completion<Asker
             Verdict::OnCurve => Some((x, y)),
             Verdict::Off => None,
         }),
-        Operation::Power { asked, .. } => asked.power(x),
+        Operation::Map { asked, .. } => asked.mapped(&Point { x, y }),
+        Operation::Decompress { asked, .. } => asked.decompressed(match verdict {
+            Verdict::OnCurve => Candidate {
+                x,
+                y,
+                is_point: Mask::YES,
+            },
+            Verdict::Off => Candidate::NONE,
+        }),
     }
 }
 
@@ -177,8 +261,12 @@ fn a_step_is_answered_by_its_own_kind() {
     let sum = answered(&twice, Verdict::OnCurve).unwrap();
     assert_eq!(coordinates(&sum), of_engine);
     assert!(answered(&twice, Verdict::Off).is_none());
-    let root = Root(element(3));
-    assert_eq!(answered(&root, Verdict::OnCurve).octets(), &[1; LEN]);
+    let mapped = Mapped([3; MAP_LEN]);
+    assert_eq!(coordinates(&answered(&mapped, Verdict::OnCurve)), of_engine);
+    let of = Of([3; LEN], Parity::of(&[1; LEN]));
+    let found = answered(&of, Verdict::OnCurve).point().unwrap();
+    assert_eq!(coordinates(&found), of_engine);
+    assert!(answered(&of, Verdict::Off).point().is_none());
     // The checked point has the coordinates that were asked about.
     let is_point = IsPoint(element(3), element(4));
     let point = answered(&is_point, Verdict::OnCurve).unwrap();
@@ -197,7 +285,8 @@ fn a_stop_is_no_answer_of_any_kind() {
             Operation::Multiply { asked, .. } => asked.stopped(EngineStopped),
             Operation::Check { asked, .. } => asked.stopped(EngineStopped),
             Operation::Add { asked, .. } => asked.stopped(EngineStopped),
-            Operation::Power { asked, .. } => asked.stopped(EngineStopped),
+            Operation::Map { asked, .. } => asked.stopped(EngineStopped),
+            Operation::Decompress { asked, .. } => asked.stopped(EngineStopped),
         };
         matches!(completion.answer(step), Err(EngineStopped))
     }
@@ -207,7 +296,8 @@ fn a_stop_is_no_answer_of_any_kind() {
     )));
     assert!(stopped(&IsPoint(element(3), element(4))));
     assert!(stopped(&Twice(Point::GENERATOR)));
-    assert!(stopped(&Root(element(3))));
+    assert!(stopped(&Mapped([3; MAP_LEN])));
+    assert!(stopped(&Of([3; LEN], Parity::of(&[1; LEN]))));
 }
 
 #[test]
@@ -216,7 +306,8 @@ fn operands_and_answers_erase_themselves() {
     wipes_on_drop::<Scalar>();
     wipes_on_drop::<FieldElement>();
     wipes_on_drop::<Point>();
-    wipes_on_drop::<Held>();
+    wipes_on_drop::<Candidate>();
+    wipes_on_drop::<Parity>();
     let mut point = Point::GENERATOR;
     point.zeroize();
     assert_eq!(point.x().octets(), &[0; LEN]);

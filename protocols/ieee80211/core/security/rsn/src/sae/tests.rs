@@ -4,7 +4,13 @@ use super::whole::{
 };
 use super::*;
 use oer_protocols_ieee80211_wire::sae::SAE_COMMIT_LEN;
-use p256::{ProjectivePoint, elliptic_curve::group::Group};
+use p256::{
+    FieldElement, ProjectivePoint,
+    elliptic_curve::{
+        group::Group,
+        subtle::{Choice, CtOption},
+    },
+};
 
 // IEEE Std 802.11-2020 Annex J.10, as hostap's `sae_tests` carries it.
 pub(super) const ADDR1: [u8; 6] = [0x4d, 0x3f, 0x2f, 0xff, 0xe3, 0x87];
