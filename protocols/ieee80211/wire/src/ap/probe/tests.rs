@@ -3,7 +3,7 @@ use super::*;
 use crate::ap::{
     ApManagementRequest, parse_ap_management_request, profile::tests::TEST_ADVERTISEMENT,
 };
-use crate::sequence::seq;
+use oer_protocols_ieee802_wire::Eui48;
 
 const AP: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const PEER: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -67,105 +67,26 @@ fn rejects_foreign_addresses_and_malformed_or_ambiguous_requests() {
 }
 
 #[test]
-fn response_preserves_advertisement_without_tim_or_beacon_mutation() {
-    use crate::{
-        beacon::write_ht_beacon,
-        channel::Ghz2_4Channel,
-        security::{BssSecurityElements, test_elements},
-        ssid::Ssid,
-    };
-    for security in [
-        BssSecurityElements::OPEN,
-        test_elements::WPA2_PERSONAL,
-        test_elements::WPA3_PERSONAL,
+fn a_probe_asks_for_the_network_by_its_name_or_the_wildcard() {
+    let ssid = Ssid::new(b"ap").unwrap();
+    for (requested, asks) in [
+        (&b""[..], true),
+        (b"ap", true),
+        (b"a", false),
+        (b"ap2", false),
+        (b"foreign", false),
     ] {
-        let mut beacon = [0; 256];
-        let len = write_ht_beacon(
-            &TEST_ADVERTISEMENT,
-            &mut beacon,
-            Eui48::new(AP),
-            &Ssid::new(b"ap").unwrap(),
-            crate::channel::Channel::from_ghz2_4_channel(Ghz2_4Channel::mhz20(13).unwrap()),
-            crate::tsf::TimeUnits::new(100),
-            2,
-            seq(0),
-            security,
-            crate::protection::ApBssProtection::default(),
-        )
-        .unwrap();
-        let before = beacon;
-        assert!(matches_ssid(&beacon[..len], b""));
-        assert!(matches_ssid(&beacon[..len], b"ap"));
-        assert!(!matches_ssid(&beacon[..len], b"foreign"));
-        let mut output = [0; 256];
-        let n = write_response(
-            &beacon[..len],
-            Eui48::new(PEER),
-            seq(7),
-            crate::tsf::TsfInstant::from_micros(12345),
-            &mut output,
-        )
-        .unwrap();
-        assert_eq!(beacon, before);
-        assert_eq!(output[0], 0x50);
-        assert_eq!(&output[4..10], &PEER);
-        assert_eq!(&output[10..22], &beacon[10..22]);
-        assert_eq!(&output[24..32], &12345_u64.to_le_bytes());
-        assert_eq!(&output[32..36], &beacon[32..36]);
-        let mut src = &beacon[36..len];
-        let mut dst = &output[36..n];
-        while !src.is_empty() {
-            let length = 2 + usize::from(src[1]);
-            if src[0] != 5 {
-                assert_eq!(&src[..length], &dst[..length]);
-                dst = &dst[length..];
-            }
-            src = &src[length..];
-        }
-        assert!(dst.is_empty());
-        let mut short = std::vec![0xaa; n - 1];
-        assert_eq!(
-            write_response(
-                &beacon[..len],
-                Eui48::new(PEER),
-                seq(0),
-                crate::tsf::TsfInstant::from_micros(0),
-                &mut short
-            ),
-            Err(ResponseError::OutputTooSmall { required: n })
-        );
-        assert!(short.iter().all(|byte| *byte == 0xaa));
+        assert_eq!(matches_ssid(&ssid, requested), asks, "{requested:?}");
     }
 }
 
 fn probe_parsers_never_panic(count: usize) {
-    use crate::{
-        beacon::write_ht_beacon, channel::Ghz2_4Channel, security::test_elements, ssid::Ssid,
-    };
-    let mut beacon = [0; 256];
-    let len = write_ht_beacon(
-        &TEST_ADVERTISEMENT,
-        &mut beacon,
-        Eui48::new(AP),
-        &Ssid::new(b"ap").unwrap(),
-        crate::channel::Channel::from_ghz2_4_channel(Ghz2_4Channel::mhz20(13).unwrap()),
-        crate::tsf::TimeUnits::new(100),
-        2,
-        seq(0),
-        test_elements::WPA2_PERSONAL,
-        crate::protection::ApBssProtection::default(),
-    )
-    .unwrap();
-    let beacon = &beacon[..len];
     let broadcast = request(b"", BROADCAST);
     let directed = request(b"ap", AP);
-    let seeds: [&[u8]; 4] = [&broadcast[24..], &directed[24..], &beacon[36..], beacon];
+    let seeds: [&[u8]; 2] = [&broadcast[24..], &directed[24..]];
     crate::fuzz::inputs(&seeds, count, 160, |bytes| {
         let _ = ssid(bytes);
-        // The received SSID against the AP's own advertisement, and received
-        // bytes in the advertisement's place.
-        let _ = matches_ssid(beacon, bytes);
-        let _ = matches_ssid(bytes, b"ap");
+        let _ = matches_ssid(&Ssid::new(b"ap").unwrap(), bytes);
     });
 }
 
@@ -197,29 +118,4 @@ fn an_ssid_needs_complete_elements_and_one_bounded_ssid() {
     let mut long = std::vec![0, 33];
     long.extend_from_slice(&[b'a'; 33]);
     assert_eq!(ssid(&long), None);
-    assert!(!matches_ssid(&[0; 36], b""));
-}
-
-#[test]
-fn response_refuses_truncated_headers_and_hostile_element_lengths_without_writing() {
-    let mut advertisement = [0; 41];
-    advertisement[..2].copy_from_slice(&[0x80, 0]);
-    advertisement[36..].copy_from_slice(&[0, 1, b'a', 1, 255]);
-    for length in 0..=advertisement.len() {
-        if length == 39 {
-            continue;
-        } // The complete one-byte SSID is valid.
-        let mut output = [0xa5; 64];
-        assert_eq!(
-            write_response(
-                &advertisement[..length],
-                Eui48::new(PEER),
-                seq(0),
-                crate::tsf::TsfInstant::from_micros(0),
-                &mut output
-            ),
-            Err(ResponseError::InvalidAdvertisement)
-        );
-        assert_eq!(output, [0xa5; 64]);
-    }
 }

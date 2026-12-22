@@ -2,6 +2,8 @@
 //! the clock domain of a BSS's TSF, the Timestamp field beacons and probe
 //! responses carry, and the time unit beacon intervals and timeouts count in.
 
+use core::num::{NonZeroU16, NonZeroU64};
+
 use oer_portable_time::{DomainDuration, DomainInstant};
 
 /// The clock domain of IEEE 802.11 Timing Synchronization Functions:
@@ -49,6 +51,43 @@ impl TimeUnits {
         DomainDuration::from_micros((self.0 as u64).wrapping_mul(MICROS_PER_TIME_UNIT))
     }
 }
+
+/// The interval between an access point's target beacon transmission times:
+/// at least one time unit (IEEE Std 802.11-2020, 9.4.1.3 and 11.1.3.2).
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct BeaconInterval(NonZeroU16);
+
+impl BeaconInterval {
+    /// The interval of `units`; `None` when they are zero.
+    pub const fn new(units: TimeUnits) -> Option<Self> {
+        match NonZeroU16::new(units.get()) {
+            Some(units) => Some(Self(units)),
+            None => None,
+        }
+    }
+
+    /// The interval in time units.
+    pub const fn units(self) -> TimeUnits {
+        TimeUnits::new(self.0.get())
+    }
+
+    /// The interval in microseconds.
+    pub fn micros(self) -> NonZeroU64 {
+        // The product is below 2^26: it does not saturate.
+        NonZeroU64::from(self.0).saturating_mul(MICROS)
+    }
+
+    /// The interval as a span of the TSF.
+    pub fn span(self) -> TsfDuration {
+        TsfDuration::from_micros(self.micros().get())
+    }
+}
+
+/// [`MICROS_PER_TIME_UNIT`] as a factor.
+const MICROS: NonZeroU64 = match NonZeroU64::new(MICROS_PER_TIME_UNIT) {
+    Some(micros) => micros,
+    None => panic!("a time unit is not zero"),
+};
 
 /// A count of time units in the 32-bit Timeout Interval Value of an
 /// association comeback time (IEEE Std 802.11-2020 9.4.2.48, Timeout

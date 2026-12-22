@@ -35,14 +35,11 @@ pub const AP_WPA2_PERSONAL_RSN_ELEMENT: [u8; RSN_SINGLE_SUITE_ELEMENT_LEN] =
         RsnCapabilities::NONE,
     );
 
-/// What an admitted association request negotiates.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum AdmittedSecurity {
-    Open,
-    /// PSK over CCMP; the request's exact RSN elements, which Message 2
-    /// repeats.
-    Psk(OwnedAssociationSecurityIes),
-}
+const WPA2_PERSONAL_ELEMENTS: BssSecurityElements =
+    match BssSecurityElements::new(&AP_WPA2_PERSONAL_RSN_ELEMENT, &[]) {
+        Some(elements) => elements,
+        None => panic!("the RSN element is within a beacon's room for it"),
+    };
 
 /// The request asks for a security this access point does not offer, or
 /// says it in elements that are none.
@@ -63,42 +60,38 @@ impl ApSecurityPolicy {
     pub const fn advertisement(self) -> BssSecurityElements {
         match self {
             Self::Open => BssSecurityElements::OPEN,
-            Self::Wpa2Personal => BssSecurityElements {
-                rsne: &AP_WPA2_PERSONAL_RSN_ELEMENT,
-                rsnxe: &[],
-            },
-        }
-    }
-
-    /// The security `request` negotiates with this BSS.
-    ///
-    /// An Open BSS admits only a request without Privacy, RSN element or
-    /// RSNXE: a request that is able to protect is not silently downgraded.
-    /// WPA2-Personal admits PSK without required management frame protection
-    /// and without a PMKID, as it caches none.
-    pub(crate) fn admit(
-        self,
-        request: ApAssociationSecurityObservation<'_>,
-    ) -> Result<AdmittedSecurity, NotOffered> {
-        if request.information_elements == ElementList::Truncated
-            || request.legacy_wpa == ElementPresence::Present
-        {
-            return Err(NotOffered);
-        }
-        match self {
-            Self::Open => (!request.privacy()
-                && request.rsn_ie == ElementOccurrence::Absent
-                && request.rsnxe == ElementOccurrence::Absent)
-                .then_some(AdmittedSecurity::Open)
-                .ok_or(NotOffered),
-            Self::Wpa2Personal => admit_psk(request).map(AdmittedSecurity::Psk),
+            Self::Wpa2Personal => WPA2_PERSONAL_ELEMENTS,
         }
     }
 }
 
-fn admit_psk(
-    request: ApAssociationSecurityObservation<'_>,
+/// Whether `request` lists its elements whole and names no legacy WPA, as
+/// each security here asks first.
+fn legible(request: &ApAssociationSecurityObservation<'_>) -> bool {
+    request.information_elements == ElementList::Complete
+        && request.legacy_wpa == ElementPresence::Absent
+}
+
+/// Admit `request` to an Open BSS: only one without Privacy, RSN element or
+/// RSNXE. A request that is able to protect is not silently downgraded.
+pub(crate) fn admit_open(request: &ApAssociationSecurityObservation<'_>) -> Result<(), NotOffered> {
+    (legible(request)
+        && !request.privacy()
+        && request.rsn_ie == ElementOccurrence::Absent
+        && request.rsnxe == ElementOccurrence::Absent)
+        .then_some(())
+        .ok_or(NotOffered)
+}
+
+/// Admit `request` to a WPA2-Personal BSS: PSK over CCMP without required
+/// management frame protection and without a PMKID, as it caches none. The
+/// request's exact RSN elements, which Message 2 repeats.
+pub(crate) fn admit_psk(
+    request: &ApAssociationSecurityObservation<'_>,
 ) -> Result<OwnedAssociationSecurityIes, NotOffered> {
+    if !legible(request) {
+        return Err(NotOffered);
+    }
     let (true, ElementOccurrence::Once(rsn_ie)) = (request.privacy(), request.rsn_ie) else {
         return Err(NotOffered);
     };

@@ -12,6 +12,8 @@
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
+use oer_portable_bounded::Length;
+
 use crate::action::{ActionCategory, PublicAction, SpectrumManagementAction};
 use crate::channel::{Band, Channel, ChannelError, ChannelWidth};
 use crate::element::ElementId;
@@ -83,6 +85,9 @@ oer_portable_wire::octet_code! { "oer_protocols_ieee80211_wire::channel_switch";
         GHZ5_149_MHZ40_BELOW = 127,
     }
 }
+
+/// The longest elements of one announcement ([`ChannelSwitch::elements`]).
+pub const CHANNEL_SWITCH_ELEMENTS_CAPACITY: usize = 8;
 
 /// One channel switch announcement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -156,54 +161,54 @@ impl ChannelSwitch {
         }
     }
 
-    /// The announcement's elements, written into `out`: their length, or
-    /// `None` when `out` is too short. An extended announcement is the
-    /// Extended Channel Switch Announcement, whose operating class names
-    /// the width; a plain one is the Channel Switch Announcement and, for a
-    /// 40 MHz channel, the Secondary Channel Offset after it.
-    pub fn encode_elements(self, out: &mut [u8]) -> Option<usize> {
+    /// The announcement's elements and how many octets they are. An extended
+    /// announcement is the Extended Channel Switch Announcement, whose
+    /// operating class names the width; a plain one is the Channel Switch
+    /// Announcement and, for a 40 MHz channel, the Secondary Channel Offset
+    /// after it.
+    pub fn elements(
+        self,
+    ) -> (
+        [u8; CHANNEL_SWITCH_ELEMENTS_CAPACITY],
+        Length<CHANNEL_SWITCH_ELEMENTS_CAPACITY>,
+    ) {
+        let mode = self.mode.wire().get();
         if let Some(class) = self.operating_class {
-            let element = [
-                ElementId::EXTENDED_CHANNEL_SWITCH_ANNOUNCEMENT.value(),
-                4,
-                self.mode.wire().get(),
-                class.value(),
-                self.channel_number,
-                self.count,
-            ];
-            oer_portable_wire::Writer::new(out).write(&element).ok()?;
-            return Some(element.len());
+            return (
+                [
+                    ElementId::EXTENDED_CHANNEL_SWITCH_ANNOUNCEMENT.value(),
+                    4,
+                    mode,
+                    class.value(),
+                    self.channel_number,
+                    self.count,
+                    0,
+                    0,
+                ],
+                Length::constant::<6>(),
+            );
         }
-        let announcement = [
-            ElementId::CHANNEL_SWITCH_ANNOUNCEMENT.value(),
-            3,
-            self.mode.wire().get(),
-            self.channel_number,
-            self.count,
-        ];
-        let [a0, a1, a2, a3, a4] = announcement;
-        let with_offset;
-        let elements: &[u8] = match self.secondary {
-            SecondaryChannelOffset::None => &announcement,
-            offset => {
-                with_offset = [
-                    a0,
-                    a1,
-                    a2,
-                    a3,
-                    a4,
+        let id = ElementId::CHANNEL_SWITCH_ANNOUNCEMENT.value();
+        let (channel, count) = (self.channel_number, self.count);
+        match self.secondary {
+            SecondaryChannelOffset::None => (
+                [id, 3, mode, channel, count, 0, 0, 0],
+                Length::constant::<5>(),
+            ),
+            offset => (
+                [
+                    id,
+                    3,
+                    mode,
+                    channel,
+                    count,
                     ElementId::SECONDARY_CHANNEL_OFFSET.value(),
                     1,
                     offset.wire().get(),
-                ];
-                &with_offset
-            }
-        };
-        let (written, _) = out.split_at_mut_checked(elements.len())?;
-        oer_portable_wire::Writer::new(written)
-            .write(elements)
-            .ok()?;
-        Some(elements.len())
+                ],
+                Length::constant::<8>(),
+            ),
+        }
     }
 
     /// The Channel Switch Announcement action frame body: category, action
@@ -214,7 +219,11 @@ impl ChannelSwitch {
             ActionCategory::SPECTRUM_MANAGEMENT.value(),
             SpectrumManagementAction::CHANNEL_SWITCH_ANNOUNCEMENT.value(),
         ];
-        head.len().checked_add(self.encode_elements(rest)?)
+        let (elements, length) = self.elements();
+        oer_portable_wire::Writer::new(rest)
+            .write(length.prefix(&elements))
+            .ok()?;
+        head.len().checked_add(length.get())
     }
 }
 

@@ -1,14 +1,16 @@
 //! The beacons: when they go, what they say and what follows them.
 
 use super::*;
-use oer_protocols_ieee80211_wire::beacon::dtim;
 
 const INTERVAL: u64 = 102_400;
 
 /// The beacon handed out last: the TIM's bitmap control and first octet.
 fn tim(bench: &Bench<'_>) -> (u8, u8) {
-    let (at, _, _) = dtim(&bench.frame).unwrap();
-    (bench.frame[at + 4], bench.frame[at + 5])
+    let mut element = 36;
+    while bench.frame[element] != 5 {
+        element += 2 + usize::from(bench.frame[element + 1]);
+    }
+    (bench.frame[element + 4], bench.frame[element + 5])
 }
 
 fn beacon_ended(bench: &mut Bench<'_>, end: ApFrameEnd) -> String {

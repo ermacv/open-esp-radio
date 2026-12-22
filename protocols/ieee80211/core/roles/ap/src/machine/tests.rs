@@ -8,21 +8,58 @@ use std::{format, vec};
 
 use oer_portable_aes_software::SoftwareAes128;
 use oer_portable_crypto::block::EngineStopped;
+use oer_portable_time::Duration;
 use oer_protocols_ieee80211_core_security_rsn::{
     OwnedEapolFrame, Ptk, PtkContext,
     frames::{OwnedAssociationSecurityIes, OwnedRsnIe},
 };
-use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 
 use super::*;
-use crate::beacon::tests::ADVERTISEMENT;
-use crate::policy::ApPolicyValues;
+use crate::client::Exchanging;
 use crate::profile::ApClientLimit;
+use oer_protocols_ieee80211_wire::{
+    ap::profile::{LegacyRates, WmmParameters},
+    extensions::wmm::WmmAcParameters,
+    ht::HtLocalCapabilities,
+};
 
 mod beacons;
+mod golden;
 mod life;
 mod table;
+
+/// An advertisement of one-stream HT with the ordinary legacy rates.
+const ADVERTISEMENT: Advertisement = match Advertisement::new(
+    LegacyRates::new(
+        [0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60],
+        [0x6c, 0x12, 0x24, 0x48],
+    ),
+    HtLocalCapabilities::new(
+        oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+        0x03,
+        0xff,
+        0x01,
+    ),
+    match WmmParameters::new(
+        4,
+        oer_protocols_ieee80211_wire::extensions::wmm::Uapsd::NotSupported,
+        [WmmAcParameters {
+            admission_control_mandatory: false,
+            aifsn: oer_portable_bounded::bits::U8::constant::<3>(),
+            ecw_min: oer_portable_bounded::bits::U8::constant::<4>(),
+            ecw_max: oer_portable_bounded::bits::U8::constant::<10>(),
+            txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(0),
+        }; 4],
+    ) {
+        Some(value) => value,
+        None => panic!("the WMM parameters fit their fields"),
+    },
+    oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes([0x21, 0x04]),
+) {
+    Some(value) => value,
+    None => panic!("the advertisement leaves Privacy to the security mode"),
+};
 
 const AP: [u8; 6] = [0x02, 0, 0, 0, 0, 0xa0];
 const SSID: &[u8] = b"test-ap";
@@ -37,7 +74,7 @@ const POLICY: ApPolicyValues = ApPolicyValues {
     association: Duration::from_secs(15),
     handshake_first: Duration::from_millis(100),
     handshake_later: Duration::from_secs(1),
-    handshake_repeats: 3,
+    handshake_repeats: Index::constant::<3>(),
     inactivity: Duration::from_secs(300),
 };
 
@@ -122,8 +159,8 @@ fn profile(security: ApSecurity, limit: usize) -> ApProfile<CLIENTS> {
         security,
         channel: oer_protocols_ieee80211_wire::channel::Channel::ghz2_4(6, ChannelWidth::Mhz20)
             .unwrap(),
-        beacon_interval: TimeUnits::new(100),
-        dtim_period: 2,
+        beacon_interval: BeaconInterval::new(TimeUnits::new(100)).unwrap(),
+        dtim_period: DtimPeriod::new(2).unwrap(),
         limit: ApClientLimit::new(limit).unwrap(),
     }
 }
@@ -185,7 +222,7 @@ impl<'p> Bench<'p> {
                 Some(ApStep::Ask(ApAsk::GroupNumber(ask))) => {
                     ask.answer(CcmpPacketNumber::new(self.group_number).unwrap(), aes)
                 }
-                Some(ApStep::Ask(ApAsk::Waiting(ask))) => ask.answer(
+                Some(ApStep::Ask(ApAsk::Waiting(ask))) => Some(ask.answer(
                     |client| {
                         if self.waiting.contains(&client.get()) {
                             BufferedTraffic::Buffered
@@ -194,7 +231,7 @@ impl<'p> Bench<'p> {
                         }
                     },
                     self.group,
-                ),
+                )),
                 Some(ApStep::Ask(ApAsk::LastHeard(ask))) => {
                     ask.answer(at(self.heard));
                     None
@@ -300,15 +337,13 @@ impl<'p> Bench<'p> {
             super::Client::Free => "free",
             super::Client::Authenticated(_) => "authenticated",
             super::Client::Associating(_) => "associating",
-            super::Client::Handshaking(Handshaking {
-                handshake, step, ..
-            }) => match (handshake.ptk(), step) {
+            super::Client::Handshaking(client) => match (client.handshake.ptk(), client.step) {
                 (None, _) => "m1",
-                (Some(_), Exchanging::WriteKey | Exchanging::KeyOut) => "keying",
+                (Some(_), Exchanging::Begin | Exchanging::KeyOut) => "keying",
                 (Some(_), _) => "m3",
             },
             super::Client::Authorized(_) => "authorized",
-            super::Client::Leaving(_) => "leaving",
+            super::Client::Leaving(_) | super::Client::Left(..) => "leaving",
         }
     }
 }

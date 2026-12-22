@@ -54,7 +54,7 @@ fn authentication(count: usize) {
         crate::status::StatusCode::DENIED_NO_MORE_STAS,
         seq(3),
     )
-    .unwrap();
+    .get();
     let mut seeds = sae_seeds();
     seeds.push(open[..length].to_vec());
     seeds.push(from_access_point(
@@ -106,7 +106,7 @@ fn disconnect(count: usize) {
         crate::status::ReasonCode::INVALID_CLASS3_FRAME,
         seq(4),
     )
-    .unwrap();
+    .get();
     let disassociation = from_access_point(DISASSOCIATION_FRAME_CONTROL, &[8, 0]);
     let mut broadcast = from_access_point(DEAUTHENTICATION_FRAME_CONTROL, &[3, 0]);
     broadcast[4..10].fill(0xff);
