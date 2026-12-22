@@ -67,7 +67,7 @@ use oer_protocols_ieee80211_wire::ccmp::{
 use oer_protocols_ieee80211_wire::data::{DataInterfaceRole, decapsulate_data_frames};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 
-use super::{Agreements, Carrying, Network, Peer, Told};
+use super::{Agreements, Carrying, ClientEvent, Network, Peer, Told};
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_port::Station as StationRole;
 
@@ -298,6 +298,10 @@ pub(super) trait Senders<const PEERS: usize> {
     /// Who sent a frame of `header` to this interface; `None` for a frame
     /// of no link of ours.
     fn of(&self, header: &RxHeader) -> Option<RxPeer<PEERS>>;
+
+    /// What a frame says of a client, beside its own way: a station hears
+    /// none.
+    fn heard<M>(&mut self, view: &Received<'_, M>, now: Instant) -> Option<ClientEvent<PEERS>>;
 
     /// Whether the link of the peer at `transmitter` carries; `None` for one
     /// of no link of ours.
@@ -555,6 +559,9 @@ impl<'id> Receive<'id> {
                     self.refusals.count(RxRefusal::Place);
                     continue;
                 };
+                if let Some(event) = senders.heard(&view, now) {
+                    told.client(event);
+                }
                 match route(&view, &mut senders) {
                     Route::Back => {}
                     Route::Controller(peer) => told.frame(peer, &view),

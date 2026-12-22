@@ -8,7 +8,6 @@ use crate::sequence::seq;
 use crate::station::{
     OpenAuthenticationRequest, SaeAuthenticationFrame, StaManagementFrame, StaManagementSubtype,
 };
-use crate::station_power_save::{STA_NULL_DATA_FRAME_LEN, StaNullDataFrame, StaPowerManagement};
 use oer_protocols_ieee802_wire::IndividualAddress;
 use std::vec::Vec;
 
@@ -183,33 +182,19 @@ fn power_save(count: usize) {
     ps_poll[2..4].copy_from_slice(&0xc123_u16.to_le_bytes());
     ps_poll[4..10].copy_from_slice(&ACCESS_POINT);
     ps_poll[10..16].copy_from_slice(&PEER);
-    let mut data = to_access_point(0x1108, &[0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x00]);
-    data[16..22].copy_from_slice(&[2, 0, 0, 0, 0, 3]);
-    let mut null_data = [0_u8; STA_NULL_DATA_FRAME_LEN];
-    StaNullDataFrame {
-        station_address: source(),
-        bssid: bssid(),
-        sequence_number: seq(5),
-        power_management: StaPowerManagement::PowerSave,
-    }
-    .encode(&mut null_data)
-    .unwrap();
-    let observe = |bytes: &[u8]| {
-        observe_ap_power_save_for_access_point(bytes, Eui48::new(ACCESS_POINT)).is_some()
-    };
-    assert!(observe(&ps_poll) && observe(&data) && observe(&null_data));
-    inputs(&[&ps_poll, &data, &null_data], count, 48, |bytes| {
-        let _ = observe(bytes);
+    assert!(PsPoll::parse(&ps_poll).is_some());
+    inputs(&[&ps_poll], count, 24, |bytes| {
+        let _ = PsPoll::parse(bytes);
     });
 }
 
 #[test]
-fn power_save_observers_never_panic() {
+fn a_ps_poll_parser_never_panics() {
     power_save(QUICK);
 }
 
 #[test]
 #[ignore = "the full run"]
-fn power_save_observers_never_panic_full() {
+fn a_ps_poll_parser_never_panics_full() {
     power_save(FULL);
 }

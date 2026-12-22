@@ -415,8 +415,25 @@ pub(super) struct Controller {
     pub named_peers: Vec<u8>,
     /// The frames read in place: the peer and the bytes.
     pub frames: Vec<(Option<u8>, Vec<u8>)>,
+    /// What was heard of an access point's clients.
+    pub clients: Vec<Heard>,
+    /// The frames read as each was told.
+    pub frames_at_client: Vec<usize>,
     /// The times a reply of the receive agreements was told owed.
     pub replies: u32,
+}
+
+/// A [`ClientEvent`], its peer by its index.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Heard {
+    Power(u8, StaPowerManagement),
+    Polled(u8, AssociationId),
+    Stranger([u8; 6]),
+}
+
+/// The tests' access point.
+pub(super) fn access_point_address() -> IndividualAddress {
+    IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap()
 }
 
 impl<'id> Told<'id> for Controller {
@@ -441,6 +458,15 @@ impl<'id> Told<'id> for Controller {
     ) {
         self.named_peers.push(peer.to_u8());
         self.named.push((tid, number));
+    }
+
+    fn client<const PEERS: usize>(&mut self, event: ClientEvent<PEERS>) {
+        self.frames_at_client.push(self.frames.len());
+        self.clients.push(match event {
+            ClientEvent::Power(peer, said) => Heard::Power(peer.to_u8(), said),
+            ClientEvent::Polled(peer, association) => Heard::Polled(peer.to_u8(), association),
+            ClientEvent::Stranger(address) => Heard::Stranger(address.get().octets()),
+        });
     }
 
     fn reply_owed(&mut self) {
@@ -541,7 +567,6 @@ fn fresh_numbers() -> TxNumbers {
 pub(super) fn client_link(client: [u8; 6]) -> ClientLink<ModelLink> {
     ClientLink {
         client,
-        access_point: ACCESS_POINT_ADDRESS,
         qos: PeerQos::Qos,
         port: ModelLink { protected: false },
         numbers: fresh_numbers(),
@@ -589,6 +614,8 @@ impl<'id, L: Records, const P: usize> Around<'id, L, P> {
                 named: Vec::new(),
                 named_peers: Vec::new(),
                 frames: Vec::new(),
+                clients: Vec::new(),
+                frames_at_client: Vec::new(),
                 replies: 0,
             },
             micros: 1,
@@ -798,7 +825,7 @@ fn remove_key<'id, const POOL: usize>(
 /// no write waits.
 fn transmit_key<const POOL: usize>(engine: &StationEngine<'_, POOL>) -> bool {
     match &engine.data {
-        Data::Flowing => {
+        Data::Flowing(()) => {
             engine.places.keys.place.is() == KeyIs::Installed
                 && engine.places.keys.write_is() == KeyWriteIs::Quiet
         }
@@ -2016,7 +2043,7 @@ fn access_point_with_radio<'e, 'id, const PEERS: usize, const POOL: usize>(
     let DataPlace::Rested(data) = engine.data() else {
         panic!("a new engine's data is stopped");
     };
-    let mut flowing = data.flows();
+    let mut flowing = data.flows(access_point_address());
     let _ = open_gate!(flowing, around);
     for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
         let PeerPlace::Free(free) = flowing.peer(Peer::new(peer).unwrap()) else {
@@ -2434,7 +2461,7 @@ fn an_access_points_halt_reports_its_single_unknown_once_at_the_radio_s_stop() {
         let DataPlace::Rested(data) = engine.data() else {
             panic!("the data is stopped");
         };
-        let _ = data.flows();
+        let _ = data.flows(access_point_address());
         assert!(matches!(engine.data(), DataPlace::Flowing(_)));
     });
 }

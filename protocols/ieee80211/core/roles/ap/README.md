@@ -11,6 +11,10 @@ runs there. It carries no data, holds no port token and touches no clock. What
 came is handed in (`receive`, `frame_ended`, `pairwise_key_ended`,
 `group_key_ended`, `computed`, `power`, `polled`, `stranger`, the commands);
 then `poll_action` is carried out until it answers `None`.
+`power`, `polled` and `stranger` are what the data engine hears of a client
+(`oer-protocols-ieee80211-core-datapath`'s `ClientEvent`), in the same types;
+`polled` answers who has the frame, the machine or the holder of the data,
+or that the client named an identifier that is not its own.
 What needs an answer at once is an `ApAsk`, resumed by its `answer`: for whom
 an MSDU waits, the group key's last packet number, when a client was last
 heard.

@@ -34,6 +34,7 @@ use oer_protocols_ieee80211_wire::phy::{DsssPreamble, LegacyRate};
 use oer_protocols_ieee80211_wire::security::{LinkProtection, rsn::Akm};
 use oer_protocols_ieee80211_wire::sequence::SequenceControl;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
+use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
 
 use crate::policy::ApPolicyValues;
@@ -57,14 +58,6 @@ pub struct ClientFacts {
     pub preamble: DsssPreamble,
     pub format: ClientFormat,
     pub qos: PeerQos,
-}
-
-/// Whether a client listens now, by the Power Management bit of its last
-/// frame.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PowerState {
-    Awake,
-    Asleep,
 }
 
 /// Whether a link, or the group, carries data or holds it.
@@ -184,7 +177,7 @@ pub(crate) struct Associating {
     pub peer: Peer,
     pub kind: ApAssociationKind,
     pub facts: ClientFacts,
-    pub power: PowerState,
+    pub power: StaPowerManagement,
     pub start: Start,
     pub step: Accepting,
     pub until: Instant,
@@ -223,7 +216,7 @@ pub(crate) enum Shield {
 pub(crate) struct Handshaking {
     pub peer: Peer,
     pub facts: ClientFacts,
-    pub power: PowerState,
+    pub power: StaPowerManagement,
     pub handshake: RsnApHandshake,
     pub step: Exchanging,
     pub shield: Shield,
@@ -264,7 +257,7 @@ pub(crate) enum Watch {
 pub(crate) struct Authorized {
     pub peer: Peer,
     pub facts: ClientFacts,
-    pub power: PowerState,
+    pub power: StaPowerManagement,
     pub key: PortKey,
     /// What the link's holder was last told.
     pub carriage: Carriage,
@@ -775,7 +768,9 @@ impl Place {
     ) {
         let (peer, power, step) = match &self.client {
             Client::Free | Client::Leaving(_) | Client::Left(..) => return,
-            Client::Authenticated(client) => (client.peer, PowerState::Awake, Accepting::Link),
+            Client::Authenticated(client) => {
+                (client.peer, StaPowerManagement::Active, Accepting::Link)
+            }
             Client::Associating(client) => (
                 client.peer,
                 client.power,
@@ -952,8 +947,8 @@ impl Place {
                 ..
             }) => {
                 let carriage = match power {
-                    PowerState::Awake => Carriage::Carrying,
-                    PowerState::Asleep => Carriage::Held,
+                    StaPowerManagement::Active => Carriage::Carrying,
+                    StaPowerManagement::PowerSave => Carriage::Held,
                 };
                 if *told != carriage {
                     Some(Owes::Carry(told, carriage))
@@ -1159,7 +1154,7 @@ impl Place {
     }
 
     /// The client's last frame said `power`.
-    pub const fn power(&mut self, said: PowerState) {
+    pub const fn power(&mut self, said: StaPowerManagement) {
         match &mut self.client {
             Client::Associating(Associating { power, .. })
             | Client::Handshaking(Handshaking { power, .. })
@@ -1276,7 +1271,7 @@ impl Authorized {
     const fn new(
         peer: Peer,
         facts: ClientFacts,
-        power: PowerState,
+        power: StaPowerManagement,
         key: PortKey,
         management: Management,
         until: Instant,

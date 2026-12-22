@@ -457,7 +457,7 @@ fn a_sleeping_client_s_link_and_the_group_are_held() {
         "asleep",
         ["=", "=", "=", "=", "=", "=", held, "="],
         |bench, _| {
-            bench.ap.power(place(0), PowerState::Asleep);
+            bench.ap.power(place(0), StaPowerManagement::PowerSave);
             bench.steps()
         },
     );
@@ -467,7 +467,7 @@ fn a_sleeping_client_s_link_and_the_group_are_held() {
         ["=", "=", "=", "=", "=", "=", carried, "="],
         |bench, _| {
             let mut did = Vec::new();
-            for power in [PowerState::Asleep, PowerState::Awake] {
+            for power in [StaPowerManagement::PowerSave, StaPowerManagement::Active] {
                 bench.ap.power(place(0), power);
                 did.push(bench.steps());
             }

@@ -33,6 +33,15 @@ use crate::packet_number::advance;
 /// The most contexts an owner's memory has.
 pub const CONTEXTS: usize = 8;
 
+/// The fewest contexts the standard asks of a station. A composition may
+/// give fewer, none too: that is its departure.
+///
+/// SOURCE: IEEE Std 802.11, MSDU and MMPDU defragmentation (10.5 in the 2020
+/// edition), "A STA shall support the concurrent reception of fragments of
+/// at least three MSDUs or MMPDUs", as the working group quotes it (TGm
+/// reflector, CID 3392, 2015-01-14).
+pub const LEAST_CONTEXTS: usize = 3;
+
 /// Octets of an Ethernet frame's two addresses.
 const ADDRESSES: usize = 12;
 /// Where an MSDU's first octet lies in a context: its LLC/SNAP header then

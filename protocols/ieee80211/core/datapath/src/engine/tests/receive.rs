@@ -2594,3 +2594,245 @@ fn a_clients_msdu_in_fragments_is_its_own() {
         assert_eq!(refusals_ap(&mut *engine).no_key, 1);
     });
 }
+
+// What an access point is told of its clients (tasks/725, point 3).
+
+const ASLEEP: StaPowerManagement = StaPowerManagement::PowerSave;
+const AWAKE: StaPowerManagement = StaPowerManagement::Active;
+
+/// A frame of `control` from `transmitter` to the access point: a header of
+/// three addresses, and an MSDU behind that of a data frame.
+fn uplink(control: u16, transmitter: [u8; 6]) -> Vec<u8> {
+    let mut frame = data(1, IPV4, 5);
+    frame[..2].copy_from_slice(&control.to_le_bytes());
+    frame[4..10].copy_from_slice(&ACCESS_POINT_ADDRESS);
+    frame[10..16].copy_from_slice(&transmitter);
+    frame
+}
+
+/// A PS-Poll of `transmitter` by the identifier `association`.
+fn ps_poll(association: u16, receiver: [u8; 6], transmitter: [u8; 6]) -> Vec<u8> {
+    let mut frame = std::vec![0xa4, 0x10];
+    frame.extend_from_slice(&(association | 0xc000).to_le_bytes());
+    frame.extend_from_slice(&receiver);
+    frame.extend_from_slice(&transmitter);
+    frame
+}
+
+/// The access point's engine with clients A and B linked, and what it told
+/// of its clients once `frames` were read, each in its own round.
+fn told_of(frames: &[Vec<u8>]) -> Vec<Heard> {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        for frame in frames {
+            around.port.land(frame, meta());
+            let _ = engine.received(&mut around.turn());
+        }
+        around.told.clients
+    })
+}
+
+const DATA: u16 = 0x0108;
+const NULL: u16 = 0x0148;
+/// An Action of a client: To DS is a data frame's alone.
+const ACTION: u16 = 0x00d0;
+const PM: u16 = 0x1000;
+const MORE_FRAGMENTS: u16 = 0x0400;
+
+/// A client's power state is told with its first frame and as it changes,
+/// each client's by itself, from data, a Null and a management frame alike.
+#[test]
+fn a_clients_power_state_is_told_as_it_changes() {
+    for kind in [DATA, NULL, ACTION] {
+        let told = told_of(&[
+            uplink(kind, CLIENT_A),
+            uplink(kind, CLIENT_A),
+            uplink(kind | PM, CLIENT_A),
+            uplink(kind | PM, CLIENT_B),
+            uplink(kind | PM, CLIENT_A),
+            uplink(kind, CLIENT_A),
+        ]);
+        assert_eq!(
+            told,
+            [
+                Heard::Power(0, AWAKE),
+                Heard::Power(0, ASLEEP),
+                Heard::Power(1, ASLEEP),
+                Heard::Power(0, AWAKE),
+            ],
+            "{kind:04x}"
+        );
+    }
+}
+
+/// What a frame says of its client is told before the frame is handed on:
+/// the controller has the state as it reads it.
+#[test]
+fn a_clients_state_is_told_before_its_frame() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        around.port.land(&uplink(ACTION | PM, CLIENT_A), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.told.clients, [Heard::Power(0, ASLEEP)]);
+        assert_eq!(around.told.frames.len(), 1);
+        assert_eq!(around.told.frames_at_client, [0]);
+    });
+}
+
+/// The bit counts from the end of an exchange: a fragment that others follow
+/// says nothing. Nor does a frame that is not to the access point.
+#[test]
+fn a_frame_inside_an_exchange_or_for_another_says_nothing_of_power() {
+    let mut group = uplink(ACTION | PM, CLIENT_A);
+    group[4..10].fill(0xff);
+    let mut other = uplink(DATA | PM, CLIENT_A);
+    other[4..10].copy_from_slice(&DESTINATION);
+    let from_ds = uplink(0x0208 | PM, CLIENT_A);
+    let told = told_of(&[
+        uplink(DATA | PM | MORE_FRAGMENTS, CLIENT_A),
+        group,
+        other,
+        from_ds,
+        uplink(DATA, CLIENT_A),
+    ]);
+    assert_eq!(told, [Heard::Power(0, AWAKE)]);
+}
+
+/// A new link hears the client's state anew, whatever the last one said: the
+/// controller may keep another.
+#[test]
+fn a_new_link_hears_the_power_state_again() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        for anew in [false, true] {
+            if anew {
+                let mut flowing = ap_flowing(&mut *engine);
+                let PeerPlace::Linked(peer) = flowing.peer(Peer::new(0).unwrap()) else {
+                    panic!("client A is linked");
+                };
+                let _ = peer.unlink(&mut around.turn());
+                let PeerPlace::Free(free) = flowing.peer(Peer::new(0).unwrap()) else {
+                    panic!("client A is free");
+                };
+                let _ = free.link(client_link(CLIENT_A), &mut around.turn());
+            }
+            around.port.land(&uplink(NULL | PM, CLIENT_A), meta());
+            let _ = engine.received(&mut around.turn());
+        }
+        assert_eq!(
+            around.told.clients,
+            [Heard::Power(0, ASLEEP), Heard::Power(0, ASLEEP)]
+        );
+    });
+}
+
+/// Every PS-Poll of a client is told, with the identifier it names; one to
+/// another BSS is not.
+#[test]
+fn a_ps_poll_is_told_with_its_identifier() {
+    let id = |value| AssociationId::new(value).unwrap();
+    let told = told_of(&[
+        ps_poll(2, ACCESS_POINT_ADDRESS, CLIENT_B),
+        ps_poll(2, ACCESS_POINT_ADDRESS, CLIENT_B),
+        ps_poll(7, ACCESS_POINT_ADDRESS, CLIENT_A),
+        ps_poll(2, DESTINATION, CLIENT_B),
+    ]);
+    assert_eq!(
+        told,
+        [
+            Heard::Polled(1, id(2)),
+            Heard::Polled(1, id(2)),
+            Heard::Polled(0, id(7)),
+        ]
+    );
+}
+
+/// Data, a Null and a PS-Poll of an address without a link are a stranger's;
+/// a management frame is the controller's to judge, and one of a group
+/// address is nobody's. Without any client linked it is the same.
+#[test]
+fn data_without_a_link_is_a_strangers() {
+    const STRANGER: [u8; 6] = [2, 0, 0, 0, 0, 0x77];
+    let frames = [
+        uplink(DATA, STRANGER),
+        uplink(NULL | PM, STRANGER),
+        ps_poll(1, ACCESS_POINT_ADDRESS, STRANGER),
+        uplink(ACTION, STRANGER),
+        uplink(DATA, [3, 0, 0, 0, 0, 0x77]),
+    ];
+    let expected = [Heard::Stranger(STRANGER); 3];
+    assert_eq!(told_of(&frames), expected);
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        for peer in 0..2 {
+            let mut flowing = ap_flowing(&mut *engine);
+            let PeerPlace::Linked(peer) = flowing.peer(Peer::new(peer).unwrap()) else {
+                panic!("the client is linked");
+            };
+            let _ = peer.unlink(&mut around.turn());
+        }
+        for frame in &frames {
+            around.port.land(frame, meta());
+        }
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.told.clients, expected);
+        assert!(around.net.received.is_empty());
+    });
+}
+
+/// A client was last heard with its last frame to the access point, of any
+/// kind, taken or refused; before the first, as its link was made.
+#[test]
+fn a_client_was_last_heard_with_its_last_frame() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        let heard = |engine: &mut ApEngine<'_, 2, 8>, peer: u8| {
+            let mut flowing = ap_flowing(engine);
+            let PeerPlace::Linked(linked) = flowing.peer(Peer::new(peer).unwrap()) else {
+                panic!("the client is linked");
+            };
+            linked.last_heard().unwrap()
+        };
+        let made = [heard(engine, 0), heard(engine, 1)];
+        let frames = [
+            uplink(DATA, CLIENT_A),
+            // The same number, a retry: a duplicate.
+            retry(uplink(DATA, CLIENT_A)),
+            uplink(NULL, CLIENT_A),
+            uplink(ACTION, CLIENT_A),
+            ps_poll(1, ACCESS_POINT_ADDRESS, CLIENT_A),
+            // No key: refused.
+            ciphered(&uplink(DATA, CLIENT_A), 1),
+        ];
+        for frame in frames {
+            around.pass(1_000);
+            around.port.land(&frame, verified());
+            let _ = engine.received(&mut around.turn());
+            assert_eq!(heard(engine, 0), Instant::from_micros(around.micros));
+        }
+        assert!(heard(engine, 0) > made[0]);
+        assert_eq!(heard(engine, 1), made[1], "client B said nothing");
+    });
+}
+
+/// A station has no clients: nothing is told of any.
+#[test]
+fn a_station_is_told_of_no_client() {
+    on_open(|engine, mut around| {
+        for frame in [
+            data(1, IPV4, 1),
+            uplink(DATA | PM, CLIENT_A),
+            ps_poll(1, STATION, CLIENT_A),
+        ] {
+            around.port.land(&frame, meta());
+        }
+        let _ = engine.received(&mut around.turn());
+        assert!(around.told.clients.is_empty());
+        assert_eq!(tags(&around), [1]);
+    });
+}
