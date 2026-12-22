@@ -47,7 +47,7 @@ tools/regulatory/generate/
 tools/test/{journal, layers, ui-cases}/
 tools/vendor/{blobray, cli, journal-run, lineage, provenance, run}/
 portable/{address-space, aes-software, bounded, byte-registers, clock,
-    command-port, cooperate, crypto, curve-software, diagnostics, events, hand-over, hot, memory,
+    command-port, crypto, curve-software, diagnostics, events, hand-over, hot, memory,
     mmio, receive-keeper, riscv, riscv-isa, settle, sync, time, time-virtual, trace,
     waker, wire}/
 portable/embassy/time/

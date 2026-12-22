@@ -5,6 +5,7 @@ use oer_portable_clock::{Clock, Timer};
 use oer_portable_time::Instant;
 
 use crate::binding::Binding;
+use crate::cooperate::{Admission, CooperativeTimer};
 
 /// A timer with the ready-work and continuous-poll admission of the
 /// executors of chip binding `B`. The wrapper retains only `T`; a
@@ -48,8 +49,12 @@ impl<B, T: Timer> Timer for Cooperative<B, T> {
         self.timer.wait_until(at)
     }
 }
-impl<B: Binding, T: Timer> oer_portable_cooperate::CooperativeTimer for Cooperative<B, T> {
-    fn should_yield(&self) -> bool {
-        crate::executor::should_yield::<B>()
+impl<B: Binding, T: Timer> CooperativeTimer for Cooperative<B, T> {
+    fn admission(&self) -> Admission {
+        if crate::executor::should_yield::<B>() {
+            Admission::Yield
+        } else {
+            Admission::Atom
+        }
     }
 }

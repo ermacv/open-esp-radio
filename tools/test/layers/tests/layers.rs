@@ -3551,7 +3551,6 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("protocols/ieee80211/runtime", true),
         ("protocols/ieee80211/contracts/port", true),
         ("protocols/network/testing/model", true),
-        ("portable/cooperate", true),
         ("portable/embassy/net", true),
         ("hil/probes/esp32s31-peer-overdue", true),
         ("tools/lab/fixture-helpers", true),

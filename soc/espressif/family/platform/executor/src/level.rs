@@ -501,11 +501,11 @@ impl<C: Clock> Timer for LevelTimer<C> {
     }
 }
 
-impl<C: Clock> oer_portable_cooperate::CooperativeTimer for LevelTimer<C> {
+impl<C: Clock> crate::cooperate::CooperativeTimer for LevelTimer<C> {
     /// A level's task has no peer on its level: it gives the CPU up only by
     /// waiting.
-    fn should_yield(&self) -> bool {
-        false
+    fn admission(&self) -> crate::cooperate::Admission {
+        crate::cooperate::Admission::Atom
     }
 }
 

@@ -23,7 +23,6 @@ oer-portable-clock = { path = "../../../../../portable/clock" }
 oer-portable-trace = { path = "../../../../../portable/trace" }
 oer-soc-espressif-family-drivers-system-timer = { path = "../../drivers/system-timer" }
 static_cell = "2.1.1"
-oer-portable-cooperate = { path = "../../../../../portable/cooperate" }
 oer-portable-time = { path = "../../../../../portable/time" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "zeroable_atomics"] }
 oer-portable-memory = { path = "../../../../../portable/memory" }

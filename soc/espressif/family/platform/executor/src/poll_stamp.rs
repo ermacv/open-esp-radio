@@ -45,5 +45,9 @@ impl<const HARTS: usize> Stamp<HARTS> {
     }
 }
 
+/// Maximum response delay for a ready peer: one complete hardware atom.
+const MAX_ATOM_MICROS: u32 = 50;
+/// Safety guard even when the executor observes no ready peers.
+const MAX_POLL_MICROS: u32 = 1_000;
 /// Reserve 100 us for admission, one <=50-us atom and the return path.
-pub(crate) const POLL_ADMISSION_MICROS: u32 = oer_portable_cooperate::POLL_ADMISSION_MICROS;
+pub(crate) const POLL_ADMISSION_MICROS: u32 = MAX_POLL_MICROS - 2 * MAX_ATOM_MICROS;
