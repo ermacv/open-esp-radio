@@ -657,6 +657,11 @@ impl<'m> TypePlan<'m> {
     /// Plan the type `block`; `regions` are the RAM regions its pointers name,
     /// which give a pointer's high field its prefix, and `ranges` the layouts'
     /// ranges its fields carry, by the name a field gives them.
+    ///
+    /// # Errors
+    ///
+    /// A region or a range a field names and `regions` or `ranges` lacks, or
+    /// a name the render cannot give.
     pub fn new(
         block: &'m BlockType,
         regions: &[Region<'_>],
@@ -787,8 +792,15 @@ impl<'m> TypePlan<'m> {
                 plan.carries = field
                     .carries
                     .iter()
-                    .filter_map(|range| ranges.get(range).cloned())
-                    .collect();
+                    .map(|range| {
+                        ranges.get(range).cloned().ok_or_else(|| {
+                            Error::new(
+                                &format!("{entity}.{}", field.name),
+                                format!("it carries {range}, a range no layout given holds"),
+                            )
+                        })
+                    })
+                    .collect::<Result<_, _>>()?;
                 plan.doorbell = block
                     .file
                     .doorbells
