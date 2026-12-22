@@ -320,6 +320,8 @@ impl Ecc {
             if write.word & conf::START_MASK != 0 {
                 self.start(write.now);
             }
+        } else {
+            // It reads as written.
         }
     }
 

@@ -3,7 +3,7 @@
 use core::ops::{Add, Mul, Neg};
 
 use aes::cipher::{BlockEncrypt as _, KeyInit as _};
-use oer_hil_services_ecc_facts::Number;
+use oer_hil_services_ecc_facts::{Number, Parity};
 use p256::{
     AffinePoint, FieldBytes, FieldElement, ProjectivePoint, Scalar,
     elliptic_curve::{
@@ -150,9 +150,10 @@ impl Point {
         Self(FieldElement::from_okm(&octets).map_to_curve())
     }
 
-    /// The point of `x` whose y is odd or even, if there is one.
-    pub fn decompressed(x: &Number, odd: bool) -> Option<Self> {
-        AffinePoint::decompress(&octets(x), Choice::from(u8::from(odd)))
+    /// The point of `x` whose y has the parity, if there is one.
+    pub fn decompressed(x: &Number, parity: Parity) -> Option<Self> {
+        let odd = Choice::from(u8::from(parity == Parity::Odd));
+        AffinePoint::decompress(&octets(x), odd)
             .into_option()
             .map(|point: AffinePoint| Self(point.into()))
     }

@@ -11,8 +11,8 @@ use oer_soc_espressif_esp32s31_hal::peripherals::aes::{
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, Reference240};
 use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{
-    Accelerator, Calculation, Done, EccMemories, EccParts, EccPlacement, EccStatus, Memory,
-    ModBase, SecurityMode, VerificationResult, WorkMode, split,
+    Accelerator, Calculation, Done, EccMemories, EccParts, EccPlacement, Memory, ModBase,
+    SecurityMode, Status, VerificationResult, WorkMode, split,
 };
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
@@ -65,7 +65,7 @@ pub(crate) struct Crypto {
 }
 
 /// The status of a calculation, which the handler and the task reach.
-static STATUS: static_cell::StaticCell<EccStatus<EccPlacement>> = static_cell::StaticCell::new();
+static STATUS: static_cell::StaticCell<Status<EccPlacement>> = static_cell::StaticCell::new();
 
 impl Bench {
     /// Read the words before anything of the image wrote them, then set the
@@ -163,7 +163,7 @@ impl Bench {
                 return Some(now);
             }
             if now >= self.per_micro.saturating_mul(MOST_MICROS) {
-                self.group.views().ecc.reset();
+                self.group.views().ecc.run_from_reset();
                 return None;
             }
         }

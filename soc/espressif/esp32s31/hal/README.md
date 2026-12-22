@@ -443,7 +443,7 @@ unit's `Accelerator` (`ip/espressif/aes`) and its interrupt's part. Its gate
 and its reset are operations of the crypto clocks (`Hardware::crypto_clocks`,
 a device of `ip/hp-sys-clkrst`), set up once from their source, whose owner
 lends AES a view of its own (`AesClock`). `into_polled` takes the router's
-`Silent<AesInterrupt>` proof, and `AesPolled::on` the clock: the interrupt tells the end of a transfer by DMA
-alone, and nothing transfers by DMA.
+`Silent<AesInterrupt>` proof, as the interrupt tells the end of a transfer by
+DMA alone and nothing transfers by DMA; `AesPolled::on` takes the clock.
 `oer-soc-espressif-esp32s31-drivers-aes` owns the sequence and waits.
 The atoms' sources are in `ip/espressif/aes/facts/sources.toml`.

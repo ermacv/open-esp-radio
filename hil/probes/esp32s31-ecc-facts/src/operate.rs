@@ -11,7 +11,7 @@ use oer_portable_settle::SettleCounter as _;
 use oer_portable_time::Duration;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
-use oer_soc_espressif_esp32s31_platform_runtime::crypto::{EccEngine, EccRawStatus, EccStop};
+use oer_soc_espressif_esp32s31_platform_runtime::crypto::{EccEngine, EccStop, RawStatus};
 use oer_soc_espressif_family_platform_executor::Executor;
 
 type Engine<'h, 's> = EccEngine<'h, 's, Executor<Esp32s31, 0>>;
@@ -43,7 +43,12 @@ steps! {
 }
 
 /// The octets of `words`, the most significant first; the words have it last.
-fn octets<const OCTETS: usize>(words: &[u32]) -> [u8; OCTETS] {
+fn octets<const WORDS: usize, const OCTETS: usize>(words: &[u32; WORDS]) -> [u8; OCTETS] {
+    const {
+        if WORDS * 4 != OCTETS {
+            panic!("a word is four octets");
+        }
+    };
     let mut octets = [0; OCTETS];
     for (octet, given) in octets
         .iter_mut()
@@ -56,9 +61,12 @@ fn octets<const OCTETS: usize>(words: &[u32]) -> [u8; OCTETS] {
 
 fn number(octets: &[u8; LEN]) -> Number {
     let mut number = Number::default();
-    let (words, _) = octets.as_chunks::<4>();
-    for (word, octets) in number.iter_mut().zip(words.iter().rev()) {
-        *word = u32::from_be_bytes(*octets);
+    let mut octets = octets.iter().rev();
+    for word in &mut number {
+        *word = octets
+            .by_ref()
+            .take(4)
+            .fold(0, |word, octet| word >> 8 | u32::from(*octet) << 24);
     }
     number
 }
@@ -102,11 +110,11 @@ async fn ask<'s, S: Step<Lent<'s> = ()>>(
         Err(_) => Err(Operated::Stopped(engine.last_stop().map(
             |stop| match stop {
                 EccStop::Overdue {
-                    status: EccRawStatus::Clear,
+                    status: RawStatus::Clear,
                     ..
                 } => service::Stop::Overdue,
                 EccStop::Overdue {
-                    status: EccRawStatus::Raised,
+                    status: RawStatus::Raised,
                     ..
                 } => service::Stop::Untold,
                 EccStop::Unsettled => service::Stop::Unsettled,
@@ -173,11 +181,14 @@ async fn answered(
             (cycles, Some(point))
         }
         Operation::Decompress { x, parity } => {
-            let parity = octets(&[match parity {
+            // A number of the parity: its least word is the first.
+            let mut of_parity = Number::default();
+            let [least, ..] = &mut of_parity;
+            *least = match parity {
                 Parity::Even => 0,
                 Parity::Odd => 1,
-            }]);
-            let step = Of(octets(x), curve::Parity::of(&parity));
+            };
+            let step = Of(octets(x), curve::Parity::of(&octets(&of_parity)));
             let (cycles, candidate) = ask(engine, cycles, &step, let_go).await?;
             (cycles, candidate.point())
         }

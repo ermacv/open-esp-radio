@@ -1,15 +1,16 @@
 # S31 crypto
 
-`AesBlocks` owns the HAL's CPU Typical AES port by value for one owner and
+`AesBlocks` holds the HAL's CPU Typical AES port on the clock lent to it and
 is a synchronous AES-128 engine (`oer_portable_crypto::block::Aes128Engine`): loading
 a key sets the accelerator up, and each block is written, started and waited
 for in place on the `STATE` flag, its output read back before the call
 returns. `oer_portable_crypto::rfc3394::unwrap` runs `oer-portable-crypto`'s one RFC 3394
 unwrap over it, in place in the caller's buffer. The engine runs on
 the hart its composition places the AES owner on and never yields.
-`runtime::crypto::aes_engine` builds it for its owner: the Wi-Fi station,
+`runtime::crypto::aes_engine` builds it in the task that owns the crypto
+clocks: the Wi-Fi station,
 which unwraps its EAPOL-Key data in its own step; the image that takes it
-from the library (`oer`, `AesPeripheral::engine`), such as the HIL
+from the library (`oer`, `AesAccelerator::engine`), such as the HIL
 SDK RPC image, which serves its unwraps to the host; or
 boot-smoke's hart-1 task, which unwraps RFC 3394 §4.1 for the boot hart.
 

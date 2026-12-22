@@ -7,12 +7,14 @@
 use oer_portable_clock::{Clock, Timer};
 use oer_portable_embassy_time::EmbassyClock;
 use oer_portable_time::Instant;
-use oer_soc_espressif_esp32s31_drivers_ecc::{OnChip, Waits};
+use oer_soc_espressif_esp32s31_drivers_ecc::{Places, Waits};
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesPolled, AesRegisters};
-use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::AesClock;
-use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{Done, EccPlacement};
+use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{AesClock, CryptoClocksPlacement};
+use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{Done, EccMemoriesPlacement, EccPlacement};
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
-use oer_soc_espressif_family_platform_interrupt_table::signal::{IrqSignal, SignalExecutor};
+use oer_soc_espressif_family_platform_interrupt_table::signal::{
+    ForeignContext, IrqSignal, SignalExecutor,
+};
 
 /// The accelerator as a synchronous AES-128 engine, its block settles
 /// counted on the adopted CPU rate's counter.
@@ -40,7 +42,16 @@ pub type EccEngine<'h, 's, E> =
 
 /// What stopped the engine last, its driver's record ([`EccEngine`]'s
 /// `last_stop`).
-pub use oer_soc_espressif_esp32s31_drivers_ecc::{EccStop, Status as EccRawStatus};
+pub use oer_soc_espressif_esp32s31_drivers_ecc::{EccStop, RawStatus};
+
+/// The chip's own words.
+pub struct OnChip;
+
+impl Places for OnChip {
+    type Ecc = EccPlacement;
+    type Clocks = CryptoClocksPlacement;
+    type Power = EccMemoriesPlacement;
+}
 
 /// What the curve's engine waits with on the executor `E`: the image's time,
 /// the signal its handler raises ([`ecc_interrupt`]) and the executor's other
@@ -85,7 +96,11 @@ impl<E: SignalExecutor> Timer for EccWaits<E> {
 /// ends its wait.
 impl<E: SignalExecutor> Waits for EccWaits<E> {
     fn forget(&self) {
-        let _told = self.signal.take();
+        // An end that was told is let go; a caller outside the executor has
+        // none to forget.
+        match self.signal.take() {
+            Ok(_) | Err(ForeignContext) => {}
+        }
     }
 
     async fn told(&self) {

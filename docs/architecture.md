@@ -244,6 +244,12 @@ arithmetic modulo the prime, and takes the crate for a test's second opinion
 alone. The map and the point of an x are procedures over an engine's one
 multiplication (`oer_portable_crypto::curve::procedure`), the same for a block
 and for software.
+The S31's block has its driver in `soc/espressif/esp32s31/drivers/ecc`, over the
+unit's atoms (`ip/espressif/ecc`): an operation is started, and awaited to its
+end by the task that owns the engine. The end of a product, a sum and a check
+is the block's interrupt; between the turns of a procedure the driver lets
+its executor's other tasks run. The engine is a guard on the crypto clocks
+that its task's owner of them lends, beside AES's view of its own.
 
 Protocol cores are **sans-IO**: frames, completed operations and the current
 time enter as values; actions and the next deadline leave as values. They

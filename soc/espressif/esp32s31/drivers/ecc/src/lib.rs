@@ -50,10 +50,8 @@ use oer_portable_crypto::curve::{
 use oer_portable_mmio::Placement;
 use oer_portable_settle::{Settle, SettleCounter, SettleLimit, settle};
 use oer_portable_time::Duration;
-use oer_soc_espressif_esp32s31_hal::peripherals::{
-    crypto_clocks::{CryptoClocksPlacement, CryptoSource, EccClock},
-    ecc::{EccMemories, EccMemoriesPlacement, EccPlacement},
-};
+use oer_soc_espressif_esp32s31_ip_hp_sys_block::EccMemories;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{CryptoSource, EccClock};
 use zeroize::{Zeroize, Zeroizing};
 
 /// The settle of one multiplication modulo p.
@@ -100,21 +98,12 @@ pub trait Places {
     type Power: Placement;
 }
 
-/// The chip's own words.
-pub struct OnChip;
-
-impl Places for OnChip {
-    type Ecc = EccPlacement;
-    type Clocks = CryptoClocksPlacement;
-    type Power = EccMemoriesPlacement;
-}
-
 /// What stopped the engine: the driver's record. Its asker sees that it
 /// stopped and no more.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EccStop {
     /// The end of a calculation was not told within its limit.
-    Overdue { work: WorkMode, status: Status },
+    Overdue { work: WorkMode, status: RawStatus },
     /// A multiplication modulo p did not end within its settle.
     Unsettled,
     /// The memories held no number of the field after an end.
@@ -123,7 +112,7 @@ pub enum EccStop {
 
 /// The raw status of a calculation that is overdue.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Status {
+pub enum RawStatus {
     /// It does not stand: the calculation did not end.
     Clear,
     /// It stands: the calculation ended, and its interrupt did not run.
@@ -343,8 +332,8 @@ impl<A, H: Places, W: Waits, K: SettleCounter> Running<'_, '_, A, H, W, K> {
     /// which holds them once: an `async fn` would move its argument into a
     /// second place of the future, and a binding by value into a third.
     pub fn ended(mut self) -> impl Future<Output = Completion<A>> {
+        let (waits, counter, limit) = (self.waits, self.counter, self.limit);
         async move {
-            let (waits, counter, limit) = (self.waits, self.counter, self.limit);
             match self.work {
                 Work::Product(ref product, asked) => match product.end(waits, limit).await {
                     Ok(()) => match product.point() {
@@ -413,9 +402,9 @@ impl<P: Placement, C: Placement> Told<'_, '_, P, C> {
             Either::Second(_) => Err(EccStop::Overdue {
                 work: self.work,
                 status: if self.block.is_untold() {
-                    Status::Raised
+                    RawStatus::Raised
                 } else {
-                    Status::Clear
+                    RawStatus::Clear
                 },
             }),
         }
@@ -517,9 +506,13 @@ const ONE: [u8; LEN] = {
 /// its least significant word first.
 fn words(octets: &[u8; LEN]) -> Zeroizing<Number> {
     let mut number = Zeroizing::new(ZERO);
-    let (words, _) = octets.as_chunks::<4>();
-    for (word, octets) in number.iter_mut().zip(words.iter().rev()) {
-        *word = u32::from_be_bytes(*octets);
+    let mut octets = octets.iter().rev();
+    for word in number.iter_mut() {
+        // The least significant octet first: each next one pushes it down.
+        *word = octets
+            .by_ref()
+            .take(4)
+            .fold(0, |word, octet| word >> 8 | u32::from(*octet) << 24);
     }
     number
 }
@@ -527,9 +520,9 @@ fn words(octets: &[u8; LEN]) -> Zeroizing<Number> {
 /// The field's element that a memory holds as `number`; `None` from p on.
 fn element(number: &Number) -> Option<FieldElement> {
     let mut octets = [0; LEN];
-    let (words, _) = octets.as_chunks_mut::<4>();
-    for (octets, word) in words.iter_mut().rev().zip(number) {
-        *octets = word.to_be_bytes();
+    let given = number.iter().flat_map(|word| word.to_le_bytes());
+    for (octet, given) in octets.iter_mut().rev().zip(given) {
+        *octet = given;
     }
     let element = FieldElement::new(&octets);
     octets.zeroize();

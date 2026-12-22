@@ -573,7 +573,7 @@ fn asked(draw: &mut Draw, kind: Kind) -> (Operation, Option<Point>) {
             };
             (
                 Operation::Decompress { x, parity },
-                reference::Point::decompressed(&x, parity == Parity::Odd).map(given),
+                reference::Point::decompressed(&x, parity).map(given),
             )
         }
     }

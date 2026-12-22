@@ -139,7 +139,7 @@ fn a_map_is_the_standard_s_example() {
     // SOURCE: RFC 9380, J.1.1 (P256_XMD:SHA-256_SSWU_RO_, msg = ""): u[0], Q0.
     let words = |digits: &str| -> Number {
         core::array::from_fn(|word| {
-            u32::from_str_radix(&digits[8 * (7 - word)..][..8], 16).unwrap()
+            u32::from_str_radix(digits.get(8 * (7 - word)..8 * (8 - word)).unwrap(), 16).unwrap()
         })
     };
     let mut value = [0; 12];
@@ -156,10 +156,10 @@ fn a_map_is_the_standard_s_example() {
 #[test]
 fn an_x_has_two_points_or_none() {
     let point = given(Draw::new().point());
-    let odd = point.y[0] & 1 == 1;
-    let of = |x, odd| reference::Point::decompressed(x, odd).map(given);
-    assert_eq!(of(&point.x, odd), Some(point));
-    let other = of(&point.x, !odd).expect("the opposite");
-    assert!(other.x == point.x && other.y != point.y);
-    assert_eq!(of(&PRIME, false), None);
+    let of = |x, parity| reference::Point::decompressed(x, parity).map(given);
+    let [odd, even] = [Parity::Odd, Parity::Even].map(|parity| of(&point.x, parity));
+    let (odd, even) = (odd.expect("one point"), even.expect("the other"));
+    assert!(odd.y[0] & 1 == 1 && even.y[0] & 1 == 0);
+    assert!(point == odd || point == even);
+    assert_eq!(of(&PRIME, Parity::Even), None);
 }

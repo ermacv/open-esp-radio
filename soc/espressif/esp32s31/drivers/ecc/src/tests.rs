@@ -20,7 +20,7 @@ use oer_portable_crypto::curve::{Kind, MAP_LEN, Parity, Point, Request, Scalar, 
 use oer_portable_mmio::{Block, hook::Hooked};
 use oer_portable_time::Instant;
 use oer_portable_time_virtual::VirtualCounter;
-use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     CryptoClocks, CryptoClocksOn, Reference240,
 };
 use oer_soc_espressif_esp32s31_pac::{
@@ -292,14 +292,15 @@ fn is_erased(executor: &Executor<'_>) -> bool {
 
 struct Asker;
 
-/// What the engine answers to `step`, and that it leaves nothing.
+/// What the engine answers to `step`, none when it stopped, and that it
+/// leaves nothing.
 fn ask<'s, S: Step<Lent<'s> = ()>>(
     executor: &Executor<'_>,
     curve: &mut Curve<'_, '_, '_>,
     step: &'s S,
-) -> Result<<S::Kind as Kind>::Answer, EngineStopped> {
+) -> Option<<S::Kind as Kind>::Answer> {
     let running = curve.start(step.ask((), &Asker).into_operation());
-    let answer = executor.run(running.ended()).answer(step);
+    let answer = executor.run(running.ended()).answer(step).ok();
     assert!(is_erased(executor));
     answer
 }
@@ -344,8 +345,10 @@ fn small(value: u8) -> [u8; LEN] {
 const LONG: [u8; LEN] = {
     let mut octets = [0; LEN];
     let mut at = 0;
+    let mut octet = 1_u8;
     while at < LEN {
-        octets[at] = 7 * at as u8 + 1;
+        octets[at] = octet;
+        octet += 7;
         at += 1;
     }
     octets
@@ -511,16 +514,16 @@ fn a_block_that_does_not_end_stops_the_operation_alone() {
         };
         ecc.ends(Ending::Never);
         let start = executor.log.time().now();
-        assert!(ask(executor, curve, &times(LONG, Point::GENERATOR)).is_err());
+        assert!(ask(executor, curve, &times(LONG, Point::GENERATOR)).is_none());
         assert!((15_000..15_100).contains(&(executor.log.time().now() - start)));
         assert_eq!(
             curve.last_stop(),
             Some(EccStop::Overdue {
                 work: WorkMode::PointMultiply,
-                status: Status::Clear,
+                status: RawStatus::Clear,
             })
         );
-        assert!(ask(executor, curve, &map).is_err());
+        assert!(ask(executor, curve, &map).is_none());
         assert_eq!(curve.last_stop(), Some(EccStop::Unsettled));
         ecc.ends(Ending::InTime);
         answers(executor, curve);
@@ -531,12 +534,12 @@ fn a_block_that_does_not_end_stops_the_operation_alone() {
 fn an_interrupt_that_does_not_run_is_told_apart_and_its_late_word_is_no_later_end() {
     on(From::Reference, Pace::REFERENCE_240, |executor, curve| {
         executor.handler.set(Handler::Never);
-        assert!(ask(executor, curve, &times(LONG, Point::GENERATOR)).is_err());
+        assert!(ask(executor, curve, &times(LONG, Point::GENERATOR)).is_none());
         assert_eq!(
             curve.last_stop(),
             Some(EccStop::Overdue {
                 work: WorkMode::PointMultiply,
-                status: Status::Raised,
+                status: RawStatus::Raised,
             })
         );
         executor.handler.set(Handler::Runs);
@@ -549,7 +552,7 @@ fn an_interrupt_that_does_not_run_is_told_apart_and_its_late_word_is_no_later_en
 #[test]
 fn a_product_from_the_crystal_is_overdue_by_the_reference_s_limit() {
     on(From::Reference, Pace::CRYSTAL, |executor, curve| {
-        assert!(ask(executor, curve, &times(LONG, Point::GENERATOR)).is_err());
+        assert!(ask(executor, curve, &times(LONG, Point::GENERATOR)).is_none());
     });
 }
 

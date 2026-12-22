@@ -2625,7 +2625,8 @@ dependencies = [
  "oer-portable-settle",
  "oer-portable-time",
  "oer-portable-time-virtual",
- "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-block",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-tools-test-journal",
@@ -2843,6 +2844,7 @@ dependencies = [
  "oer-protocols-radio-regulatory",
  "oer-soc-espressif-esp32s31-ip-cache-block",
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block",
@@ -2906,6 +2908,14 @@ name = "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block"
 version = "0.1.0"
 dependencies = [
  "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-soc-espressif-esp32s31-pac",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-hp-sys-block"
+version = "0.1.0"
+dependencies = [
  "oer-portable-mmio",
  "oer-soc-espressif-esp32s31-pac",
 ]

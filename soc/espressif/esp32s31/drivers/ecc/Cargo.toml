@@ -16,7 +16,8 @@ oer-portable-crypto = { path = "../../../../../portable/crypto" }
 oer-portable-mmio = { path = "../../../../../portable/mmio" }
 oer-portable-settle = { path = "../../../../../portable/settle" }
 oer-portable-time = { path = "../../../../../portable/time" }
-oer-soc-espressif-esp32s31-hal = { path = "../../hal" }
+oer-soc-espressif-esp32s31-ip-hp-sys-block = { path = "../../ip/hp-sys/block" }
+oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
 zeroize = { version = "1.9.0", default-features = false }
 
 [dev-dependencies]
