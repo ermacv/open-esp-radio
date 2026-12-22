@@ -20,7 +20,7 @@ use crate::peripherals::{
     },
 };
 use crate::system::cores;
-use crate::system::platform::{Hart, interrupt_controller};
+use crate::system::platform::Hart;
 
 /// The chip's implementation of the family platform contracts.
 pub struct Port;
@@ -173,13 +173,6 @@ impl port::ExecutorPlatform for Port {
     type Counter = SystimerCounter;
     type Comparators = SystimerComparators;
 
-    /// Whether `source` is pending at the checked hart's bank, without
-    /// changing its route. The caller supplies its current hart's identity.
-    #[inline(always)]
-    fn is_pending(hart: port::Hart, source: SourceNumber) -> bool {
-        interrupt_controller::is_pending(self::hart(hart), source)
-    }
-
     /// Whether a debugger is attached to the checked hart: its debug module is
     /// active, so a wait for an interrupt would stall the debugger's
     /// access. The stage-two root publishes the status before any executor
@@ -272,11 +265,11 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_pending_before_the_bank_is_published() {
+    fn nothing_is_observed_before_the_banks_are_published() {
         // The host test binary never splits the root's interrupt matrix.
         for hart in oer_soc_espressif_family_platform_port::Hart::ALL {
-            assert!(!Port::is_pending(
-                hart,
+            assert!(!crate::system::platform::interrupt_controller::is_pending(
+                super::hart(hart),
                 oer_portable_mmio::SourceNumber::new(68)
             ));
             assert!(!Port::debugger_connected(hart));

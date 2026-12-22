@@ -277,9 +277,6 @@ pub trait ExecutorPlatform {
     type Counter: Sync + 'static;
     /// The comparators' owner, which the time driver's writer holds.
     type Comparators: Comparators;
-    /// Whether `source` is pending at `hart`'s interrupt matrix, without
-    /// changing its route.
-    fn is_pending(hart: Hart, source: SourceNumber) -> bool;
     /// Whether a debugger is attached to `hart`: a wait for an interrupt
     /// would stall its access.
     fn debugger_connected(hart: Hart) -> bool;

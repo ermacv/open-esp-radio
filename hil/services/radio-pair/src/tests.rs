@@ -252,7 +252,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         keeper,
         rf: TurnedRf::PowerTurned {
             close_micros: u32::MAX,
-            wake_micros: u32::MAX,
+            begin_micros: u32::MAX,
         },
         start_micros: u32::MAX,
         channel_micros: u32::MAX,

@@ -291,7 +291,6 @@ Stop wakes independently of queue capacity. The HIL network vocabulary
 serializes the core's configuration without constructing a network. Neither
 the neutral device nor the configuration exposes a Wi-Fi core type. The core
 carries TCP, and the runtime gives an application a seat for each connection.
-The executor holds hardware-atom admission and its bounds (`CooperativeTimer`).
 Drivers own hardware and wait; adapters bind executors.
 
 Direct normal dependencies on external async crates follow their role,
@@ -598,17 +597,11 @@ to their end at each entry.
   the repository has not established: the core honors FENCE's I/O bits with
   both harts' writes of one `HP_CPU_INT_FROM_CPU_n` word serialized, and a
   level last written 1 eventually pends on the receiving hart. Current
-  execution state has one slot per facts-defined `HARTS`; its packed poll
-  stamp reserves enough low bits for every hart and an unassigned sentinel.
-  The remaining timestamp bits must hold the cooperative admission budget.
-  `Doorbell::new::<Member>` returns its ringing owner and a zero-sized
-  `UrgentSource<Member>` observation together, after checking that member
-  against the software line and bound handler. Executor startup takes that
-  typed observation, or `()` for no urgent source; callers cannot substitute
-  an independently selected source number. Admission reads
-  those sources and its own wake source from the current hart's pending bank;
-  an idle wait checks that hart's debug status. These read-only selections use
-  the PAC's checked hart identity; invalid raw IDs take the retained fatal path.
+  execution state has one slot per facts-defined `HARTS`.
+  `Doorbell::new::<Member>` makes its ringing owner after checking that member
+  against the software line and bound handler. An idle wait checks its hart's
+  debug status, a read-only selection by the PAC's checked hart identity;
+  invalid raw IDs take the retained fatal path.
 - Each executor has its own timer queue and SYSTIMER comparator; one
   writer executor, named at the time driver's `init`, writes every SYSTIMER
   configuration word. Another executor publishes its next deadline to the

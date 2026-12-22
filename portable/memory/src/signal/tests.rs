@@ -69,7 +69,6 @@ fn borrowed_list_refuses_registration_without_publishing_a_partial_link() {
                 signal.poll_pending(1, list, &token),
                 Poll::Ready(Err(AccessRefused))
             );
-            assert_eq!(list.has_pending(&token), None);
             list.service(&token, |_| panic!("borrowed list must not wake"));
             assert_eq!(signal.pending.load(Ordering::Acquire), 0b10);
             assert_eq!(signal.owned(&token, |owned| owned.linked), Some(false));

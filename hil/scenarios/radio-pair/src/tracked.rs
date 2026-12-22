@@ -11,7 +11,6 @@ use oer_hil_services_radio_pair::{
     SetPasses, To, Window, Windowed,
 };
 use oer_tools_hil_harness::{Cx, Failure};
-use std::time::Duration;
 
 use crate::first_frame::{fresh_sender, target};
 use crate::ring_full::{burst_bound, went_on};
@@ -24,8 +23,6 @@ const FRAMES: u16 = 2_000;
 const LENGTH: u16 = 100;
 /// The window that empties the ring before each.
 const DRAIN_MS: u32 = 20;
-/// The window's request ahead of the burst's.
-const AHEAD: Duration = Duration::from_millis(150);
 /// The passes' period: about twenty in a window.
 const PERIOD_MS: u32 = 100;
 /// The fewest passes that make a window say something.
@@ -141,13 +138,11 @@ pub(crate) fn tracked(cx: &mut Cx<'_>) -> Result<(), Failure> {
         cx.device(RECEIVER)?.call(drain, within(DRAIN_MS))?;
         set(cx, kind.passes())?;
         // The window first: nobody gives buffers back before it, and a burst
-        // ahead of it by thirty frames finds none left. A request reaches a
-        // board up to some 50 ms late, each board by itself.
+        // ahead of it by thirty frames finds none left.
         let opened = cx.device(RECEIVER)?.post(Window {
             millis: WINDOW_MS,
             record: Record::Counts,
         })?;
-        std::thread::sleep(AHEAD);
         let sent: Bursted = cx.device(SENDER)?.call(
             Burst {
                 to: To::Receiver { length: LENGTH },

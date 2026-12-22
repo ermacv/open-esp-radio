@@ -24,7 +24,7 @@ pub fn start<B, Polled, Other, W, C, IT>(
     IT: Table,
 {
     #[cfg(not(ui_reject))]
-    let _ = executor.start::<Polled, W, C, 0, IT, ()>(hart, router, wake, part, ());
+    let _ = executor.start::<Polled, W, C, 0, IT>(hart, router, wake, part);
     #[cfg(ui_reject)]
-    let _ = executor.start::<Other, W, C, 0, IT, ()>(hart, router, wake, part, ()); // ui-error: E0271
+    let _ = executor.start::<Other, W, C, 0, IT>(hart, router, wake, part); // ui-error: E0271
 }

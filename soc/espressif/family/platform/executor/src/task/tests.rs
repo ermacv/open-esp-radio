@@ -61,12 +61,7 @@ fn round<T: Tasks>(current: &Current) -> bool {
 }
 
 fn round_with<T: Tasks, R: Roots>(current: &Current, roots: &mut R) -> bool {
-    poll_round::<T, R>(
-        ready(T::EXECUTOR).expect("a test executor"),
-        current,
-        roots,
-        || {},
-    )
+    poll_round::<T, R>(ready(T::EXECUTOR).expect("a test executor"), current, roots)
 }
 
 /// What a probe task saw: its polls, the argument it started with, and

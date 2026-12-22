@@ -13,7 +13,7 @@
 // Inline const checks in a runtime constructor are evaluated when it is
 // monomorphized. A metadata-only UI check cannot observe their rejection.
 #[test]
-fn doorbell_constructor_checks_direction_and_urgent_source_identity() {
+fn doorbell_constructor_checks_its_line_and_direction() {
     use oer_tools_test_ui_cases::BuildIn;
     use std::{fs, path::Path, process::Command};
 
@@ -41,11 +41,6 @@ fn doorbell_constructor_checks_direction_and_urgent_source_identity() {
             "doorbell_thread_requester",
             "error[E0080]",
             "a thread executor needs its wake entry",
-        ),
-        (
-            "doorbell_urgent_source",
-            "error[E0308]",
-            "UrgentSource<FromCpu1Irq>",
         ),
     ] {
         let source = fs::read_to_string(manifest.join(format!("tests/ui/codegen/{case}.rs")))

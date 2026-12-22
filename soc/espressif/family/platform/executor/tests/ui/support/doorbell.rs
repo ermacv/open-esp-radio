@@ -69,5 +69,3 @@ mod chip {
 }
 #[path = "../../../src/doorbell.rs"]
 mod doorbell;
-#[path = "../../../src/urgent_sources.rs"]
-mod urgent_sources;

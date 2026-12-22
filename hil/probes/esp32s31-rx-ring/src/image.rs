@@ -606,7 +606,6 @@ fn main(
             interrupts.wake,
             software.irq0,
             (),
-            (),
             move |spawner| {
                 if AppTasks::watchdog(spawner, runtime_watchdogs.rtc).is_err()
                     || AppTasks::host(spawner, host).is_err()

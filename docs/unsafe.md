@@ -419,11 +419,8 @@ treat an invalid ID as no executor's context and refuse with `ForeignContext`;
 every executor round enters its context through the reset path first. These
 selections use no unsafe code.
 
-`Doorbell::new::<Member>` returns a typed `UrgentSource<Member>` beside its
-ringing owner only after its const member/line/binding checks. The observation
-contains no register owner or waker; copying it permits both local executors
-to observe the same urgent source. A sealed `UrgentSources` contract accepts
-that observation or `()`; executor startup cannot take a raw numeric list.
+`Doorbell::new::<Member>` makes its ringing owner only after its const
+member/line/binding checks.
 
 Executor and time-driver setup return route or counter-latch refusals through
 `Result`. Each `Failure<P, T>` holds its inputs in `ManuallyDrop`; dropping a

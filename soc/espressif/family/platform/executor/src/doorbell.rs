@@ -30,7 +30,6 @@ use oer_soc_espressif_family_platform_interrupt_table::{
 
 use crate::chip::{Binding, Line, Line0, Line1, Line2, Line3, PortOf, software_interrupt_source};
 use crate::software_line::SoftwareLine;
-use crate::urgent_sources::UrgentSource;
 
 /// The radio doorbell of chip binding `B` on software interrupt `SWI`
 /// (`FROM_CPU_INTR<SWI>`): the ringing half. `E` is the handler's entry;
@@ -112,9 +111,7 @@ where
     /// requesting executor `X`'s entry, as a signal's raiser names it
     /// ([`executor_context`]); `E` must be above that executor's tasks on the
     /// same hart.
-    /// The accompanying urgent source retains that same `Member` type for
-    /// executor admission; it cannot name another software line.
-    pub fn new<Member>(line: DoorbellLine<B, SWI>, bound: &Bound<E>) -> (Self, UrgentSource<Member>)
+    pub fn new<Member>(line: DoorbellLine<B, SWI>, bound: &Bound<E>) -> Self
     where
         Member: InterruptSource,
     {
@@ -132,13 +129,10 @@ where
             }
         };
         let _bound = bound;
-        (
-            Self {
-                line: line.line,
-                entries: PhantomData,
-            },
-            UrgentSource::new(),
-        )
+        Self {
+            line: line.line,
+            entries: PhantomData,
+        }
     }
 
     /// Raise the doorbell. Its `fence w, o` orders the caller's request

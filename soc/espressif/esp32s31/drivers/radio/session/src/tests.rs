@@ -634,6 +634,39 @@ fn a_run_with_a_move_then_a_second_one_after_rf_closed() {
     );
 }
 
+/// The sensor is off for as long as RF is closed, not only turned before the
+/// next run: when the port asks again nothing but its power's return is left.
+#[test]
+fn the_sensor_is_off_while_rf_is_closed() {
+    let asked_after = Cell::new(0);
+    let off_after = Cell::new(0);
+    makes(
+        POLICY,
+        async |port| {
+            port.run().await;
+            port.pass_time(PAST_IDLE).await;
+            asked_after.set(port.rig.log.entries().len());
+            port.run().await;
+            assert_eq!(asked_after.get(), off_after.get());
+        },
+        |_, hand| {
+            hand.registered(|wifi, phy, sensor| {
+                first_run(wifi, phy, &sensor);
+                assert_eq!(close(phy, &sensor), Op::Done);
+                let off = sensor.switch_off();
+                off_after.set(wifi.rig.log.entries().len());
+                let sensor = off.power_on(|| short_settle(&wifi.rig.time, SAR_I2C_RESET_SETTLE));
+                wifi.run(
+                    phy,
+                    |rig, phy| assert_eq!(wake(rig, phy), Op::Done),
+                    |_, phy| assert_eq!(tune(phy, &sensor, HOME), Op::Done),
+                );
+                sensor
+            });
+        },
+    );
+}
+
 /// A run asked again at once: Wi-Fi's power goes off and on with RF open, and
 /// nothing wakes.
 #[test]

@@ -573,7 +573,7 @@ async fn run<'t, N: QueueNotify>(
         Ok(run) => run,
         Err(mac) => return (mac, Err(PhyFault)),
     };
-    let wake_micros = micros_between(began, timer.now());
+    let begin_micros = micros_between(began, timer.now());
     if closed {
         power_words_into(
             &mut kept.words.woken,
@@ -586,7 +586,7 @@ async fn run<'t, N: QueueNotify>(
         None => service::TurnedRf::Kept { power_micros },
         Some(close_micros) => service::TurnedRf::PowerTurned {
             close_micros,
-            wake_micros,
+            begin_micros,
         },
     });
     // The first pass after a registration's first channel is a point of the

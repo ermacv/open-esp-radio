@@ -7,22 +7,11 @@ use oer_soc_espressif_family_platform_runtime::panic::FaultReason;
 /// Source observations of an executor or time-driver invariant failure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Fault {
-    OutsideExecutor {
-        running: u8,
-        level: u8,
-    },
-    SignalContext {
-        executor: u8,
-        running: u8,
-    },
     ExecutorClaimed {
         executor: u8,
-        stamp: usize,
+        core: usize,
     },
     LinePublished {
-        executor: u8,
-    },
-    UrgentPublished {
         executor: u8,
     },
     CounterPublished,
@@ -79,23 +68,12 @@ impl Fault {
     /// A bounded diagnostic, without formatting or loss of source words.
     pub fn diagnostic(self) -> (FaultReason, [u32; 4]) {
         match self {
-            Self::OutsideExecutor { running, level } => (
-                FaultReason::OutsideExecutor,
-                [running.into(), level.into(), 0, 0],
-            ),
-            Self::SignalContext { executor, running } => (
-                FaultReason::SignalContext,
-                [executor.into(), running.into(), 0, 0],
-            ),
-            Self::ExecutorClaimed { executor, stamp } => (
+            Self::ExecutorClaimed { executor, core } => (
                 FaultReason::ExecutorClaimed,
-                [executor.into(), stamp as u32, 0, 0],
+                [executor.into(), core as u32, 0, 0],
             ),
             Self::LinePublished { executor } => {
                 (FaultReason::LinePublished, [executor.into(), 0, 0, 0])
-            }
-            Self::UrgentPublished { executor } => {
-                (FaultReason::UrgentPublished, [executor.into(), 0, 0, 0])
             }
             Self::CounterPublished => (FaultReason::CounterPublished, [0; 4]),
             Self::CounterLatchStuck => (FaultReason::CounterLatchStuck, [0; 4]),
@@ -295,11 +273,11 @@ mod tests {
         assert_eq!(fault.diagnostic().1, [3, 168, 20, 0]);
         let fault = Fault::ExecutorClaimed {
             executor: 2,
-            stamp: 0xfedc_ba98,
+            core: 1,
         };
         assert_eq!(
             fault.diagnostic(),
-            (FaultReason::ExecutorClaimed, [2, 0xfedc_ba98, 0, 0])
+            (FaultReason::ExecutorClaimed, [2, 1, 0, 0])
         );
     }
 

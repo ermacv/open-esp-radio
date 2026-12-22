@@ -99,19 +99,12 @@ pub(crate) fn install_counter<B: Binding>(systimer: SystemTimer<B>) -> CounterSe
 /// smaller than any earlier reading and no larger than any later one.
 /// Before the time driver's [`init`](crate::init) publishes the counter
 /// the clock reads 0, which every later read exceeds. The read never panics.
-// Share the same clock read with cooperative admission and poll stamping.
 #[inline(never)]
 pub(crate) fn now<B: Binding>() -> u64 {
     B::storage().counter.get().map_or(0, |counter| {
         system_timer::read(counter).unwrap_or_else(|unverified| unverified.floor)
             / PortOf::<B>::TICKS_PER_MICROSECOND
     })
-}
-
-/// Whether `source` is pending at the current core's interrupt matrix.
-#[inline(always)]
-pub(crate) fn is_pending<B: Binding>(source: SourceNumber) -> bool {
-    PortOf::<B>::is_pending(current_hart::<B>(), source)
 }
 
 pub(crate) const fn software_interrupt_source<P: ExecutorPlatform>(
