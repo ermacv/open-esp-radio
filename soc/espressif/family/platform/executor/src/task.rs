@@ -18,7 +18,7 @@
 //! A start may run in a lower context than the executor that polls the task
 //! (the radio executor's tasks start from the application). The starter
 //! claims the slot, writes the task's start (its arguments and how to make
-//! its future, [`MakeFuture`]) and only then publishes it and sets the
+//! its future, [`TaskHost`]) and only then publishes it and sets the
 //! task's bit, so a poll that preempts the start finds no task to poll. The
 //! executor makes the future in place at the task's first poll, in its own
 //! context: only the start crosses contexts, so an interrupt-mode
@@ -36,7 +36,7 @@
               executor's one waker vtable"
 )]
 
-use crate::SoftwareInterrupt;
+use crate::{Given, SoftwareInterrupt};
 use core::{
     cell::UnsafeCell,
     future::Future,
@@ -75,27 +75,16 @@ pub trait Admits<M> {}
 impl<M> Admits<M> for Thread {}
 impl<M: Send> Admits<M> for Interrupt {}
 
-/// A task's start: its arguments, and how its executor makes the task's
-/// future from them, in place, at the task's first poll. Every
-/// `FnOnce() -> F` is one.
-pub trait MakeFuture {
-    /// The task's future.
-    type Future: Future<Output = ()>;
+/// A task as its slot knows it: its start, and its future, which its
+/// executor makes around the start's handle at the task's first poll.
+/// [`tasks!`](crate::tasks) declares one for each task.
+pub trait TaskHost: 'static {
+    /// The task's arguments.
+    type Start: 'static;
+    /// The task's future, around the handle of its start.
+    type Future<'a>: Future<Output = ()>;
     /// Make the task's future, in its executor's context.
-    fn make(self) -> Self::Future;
-}
-
-impl<M: FnOnce() -> F, F: Future<Output = ()>> MakeFuture for M {
-    type Future = F;
-    fn make(self) -> F {
-        self()
-    }
-}
-
-/// `start` as a task's start: a closure checked as `FnOnce`, so it may move
-/// what it captures (a `&'static mut` argument) into the future it makes.
-pub const fn once<M: FnOnce() -> F, F: Future<Output = ()>>(start: M) -> M {
-    start
+    fn make<'a>(start: Given<'a, Self::Start>) -> Self::Future<'a>;
 }
 
 /// How the wakers of a chip binding reach its executors: the binding's one
@@ -232,10 +221,10 @@ impl<T: Tasks> Spawner<T> {
     ///
     /// # Errors
     /// The task has started already.
-    pub fn start<M>(&self, task: &'static Task<M, T>, start: M) -> Result<(), AlreadyStarted>
+    pub fn start<H>(&self, task: &'static Task<H, T>, start: H::Start) -> Result<(), AlreadyStarted>
     where
-        M: MakeFuture,
-        T::Mode: Admits<M>,
+        H: TaskHost,
+        T::Mode: Admits<H::Start>,
     {
         task.claim()?.publish(start);
         wake::<T::Binding>(TaskId {
@@ -263,24 +252,14 @@ const LIVE: u8 = 3;
 const POLLING: u8 = 4;
 const DONE: u8 = 5;
 
-/// What a task's slot holds: its start until its first poll, its future
-/// from then on, in the same place.
-#[expect(
-    clippy::disallowed_types,
-    reason = "a union's field with drop glue is `ManuallyDrop` by the language's rule: the stage forgets no guard, its start is taken out before its future is written"
-)]
-union Stage<M: MakeFuture> {
-    start: core::mem::ManuallyDrop<M>,
-    future: core::mem::ManuallyDrop<M::Future>,
-}
-
 /// One task's static slot: its start, written once by the starter, then its
 /// future, made in place at the first poll and polled in place by its
 /// executor.
-pub struct Task<M: MakeFuture, T> {
+pub struct Task<H: TaskHost, T> {
     state: AtomicU8,
     index: u8,
-    stage: UnsafeCell<MaybeUninit<Stage<M>>>,
+    start: UnsafeCell<MaybeUninit<H::Start>>,
+    future: UnsafeCell<MaybeUninit<H::Future<'static>>>,
     _tasks: PhantomData<fn() -> T>,
 }
 
@@ -294,9 +273,9 @@ pub struct Task<M: MakeFuture, T> {
 // and polls it there. A start comes from another context than that only
 // through a `Send` spawner, of an interrupt-mode executor, which takes only a
 // `Send` start (`Admits`); the future never leaves the executor's context.
-unsafe impl<M: MakeFuture, T> Sync for Task<M, T> {}
+unsafe impl<H: TaskHost, T> Sync for Task<H, T> {}
 
-impl<M: MakeFuture, T: Tasks> Task<M, T> {
+impl<H: TaskHost, T: Tasks> Task<H, T> {
     /// The empty slot of the task at `INDEX` of `T`, checked at
     /// monomorphization.
     pub const fn new<const INDEX: u8>() -> Self {
@@ -308,13 +287,14 @@ impl<M: MakeFuture, T: Tasks> Task<M, T> {
         Self {
             state: AtomicU8::new(EMPTY),
             index: INDEX,
-            stage: UnsafeCell::new(MaybeUninit::uninit()),
+            start: UnsafeCell::new(MaybeUninit::uninit()),
+            future: UnsafeCell::new(MaybeUninit::uninit()),
             _tasks: PhantomData,
         }
     }
 
     /// Take the empty slot for one start.
-    fn claim(&'static self) -> Result<Claim<M, T>, AlreadyStarted> {
+    fn claim(&'static self) -> Result<Claim<H, T>, AlreadyStarted> {
         // ORDERING: Acquire on success, stronger than it needs: nothing is
         // published before a start, and the poll waits for `STARTED`, stored
         // with `Release`. Relaxed on failure: a refused start reads nothing.
@@ -327,7 +307,7 @@ impl<M: MakeFuture, T: Tasks> Task<M, T> {
     /// Poll the task once, when it has started and is not polled already:
     /// make its future in place at its first poll, and drop it in place
     /// when it finishes.
-    pub fn poll(&self, _: &PollToken<T>, cx: &mut Context<'_>) {
+    pub fn poll(&'static self, _: &PollToken<T>, cx: &mut Context<'_>) {
         // ORDERING: Acquire on success: pairs with the last poll's `Release`
         // store of `LIVE`, so the future it left is seen. Relaxed on failure:
         // the state found decides only the next exchange or the return.
@@ -356,7 +336,8 @@ impl<M: MakeFuture, T: Tasks> Task<M, T> {
         // which holds the start the starter published (`STARTED`) on the
         // first poll and the future made from it (`LIVE`) after; the slot is
         // static, so the future never moves.
-        let finished = unsafe { poll_task::<M>(PollBoundary, self.stage.get().cast(), first, cx) };
+        let finished =
+            unsafe { poll_task::<H>(PollBoundary, &self.start, &self.future, first, cx) };
         // ORDERING: Release: the poll's writes to the slot are seen by the next
         // poll, whose exchange takes `LIVE` with `Acquire`.
         self.state
@@ -365,27 +346,17 @@ impl<M: MakeFuture, T: Tasks> Task<M, T> {
 }
 
 /// A claimed slot, before its start is published.
-struct Claim<M: MakeFuture + 'static, T: 'static> {
-    task: &'static Task<M, T>,
+struct Claim<H: TaskHost, T: 'static> {
+    task: &'static Task<H, T>,
 }
 
-impl<M: MakeFuture, T> Claim<M, T> {
+impl<H: TaskHost, T> Claim<H, T> {
     /// Write the start in place and publish it.
-    #[expect(
-        clippy::disallowed_types,
-        reason = "a union's field with drop glue is `ManuallyDrop` by the language's rule: the stage forgets no guard, its start is taken out before its future is written"
-    )]
-    fn publish(self, start: M) {
+    fn publish(self, start: H::Start) {
         // SAFETY: the claim is the only access to the slot, so this
-        // reference to its `MaybeUninit` is the only one.
-        let slot = unsafe { &mut *self.task.stage.get() };
-        // SAFETY: the slot is uninitialized and owned: writing it drops and
-        // reads nothing.
-        unsafe {
-            slot.as_mut_ptr().write(Stage {
-                start: core::mem::ManuallyDrop::new(start),
-            });
-        }
+        // reference to the start's part is the only one; it holds nothing the
+        // write would drop.
+        unsafe { &mut *self.task.start.get() }.write(start);
         // ORDERING: Release: the start written above is seen by the first
         // poll, whose exchange takes `STARTED` with `Acquire`.
         self.task.state.store(STARTED, Ordering::Release);
@@ -414,63 +385,47 @@ pub(crate) struct PollBoundary;
 /// [`PollBoundary`] parameter marks.
 ///
 /// # Safety
-/// `stage` is a `Stage<M>` at a fixed address that holds the start when
-/// `first` and the future made from it otherwise, and the caller has the
-/// only access to it until this returns. After `true` the future is
-/// dropped.
+/// `start` holds the task's start when `first`, and `future` the future made
+/// around it otherwise; both are the slot's, and the caller has the only
+/// access to them until this returns. After `true` the future is dropped.
 #[inline(never)]
-unsafe fn poll_task<M: MakeFuture>(
+unsafe fn poll_task<H: TaskHost>(
     _: PollBoundary,
-    stage: *mut (),
+    start: &'static UnsafeCell<MaybeUninit<H::Start>>,
+    future: &'static UnsafeCell<MaybeUninit<H::Future<'static>>>,
     first: bool,
     cx: &mut Context<'_>,
 ) -> bool {
-    let stage = stage.cast::<Stage<M>>();
+    // SAFETY: the caller's contract: the only access to the storage.
+    let storage = unsafe { &mut *future.get() };
     if first {
-        // SAFETY: the caller's contract: the stage holds the start.
-        unsafe { make_in_place(stage) };
+        // SAFETY: the caller's contract: the slot holds the start, and nothing
+        // else reaches it; it is written once, so no later start is.
+        make_in_place::<H>(unsafe { Given::of(start) }, storage);
     }
-    let future = stage.cast::<M::Future>();
-    // SAFETY: the caller's contract: the stage holds the future, accessed by
-    // this call alone (`ManuallyDrop` is transparent).
-    let future_mut = unsafe { &mut *future };
-    // SAFETY: the future lives in the task's static stage and never moves
+    // SAFETY: the storage holds the future, made above or at an earlier poll.
+    let live = unsafe { storage.assume_init_mut() };
+    // SAFETY: the future lives in the task's static slot and never moves
     // until it is dropped in place below.
-    let pinned = unsafe { Pin::new_unchecked(future_mut) };
+    let pinned = unsafe { Pin::new_unchecked(live) };
     match pinned.poll(cx) {
         Poll::Ready(()) => {
             // SAFETY: the future finished; nothing polls or reads it again.
-            unsafe { future.drop_in_place() };
+            unsafe { storage.assume_init_drop() };
             true
         }
         Poll::Pending => false,
     }
 }
 
-/// Replace the start `stage` holds by the future it makes, in place. Its
-/// own frame holds any copy the making needs, apart from the poll that
-/// follows.
-///
-/// # Safety
-/// `stage` holds the start, and the caller has the only access to it.
+/// Make the task's future in its storage, around its start's handle. Its own
+/// frame holds any copy the making needs, apart from the poll that follows.
 #[inline(never)]
-#[expect(
-    clippy::disallowed_types,
-    reason = "a union's field with drop glue is `ManuallyDrop` by the language's rule: the stage forgets no guard, its start is taken out before its future is written"
-)]
-unsafe fn make_in_place<M: MakeFuture>(stage: *mut Stage<M>) {
-    // SAFETY: the caller's contract: the stage is valid and the caller has
-    // the only access to it.
-    let held = unsafe { &mut *stage };
-    // SAFETY: the stage holds the start (the caller's contract): the union
-    // field is the initialized one.
-    let start = unsafe { &mut held.start };
-    // SAFETY: the start is read once here and never read again: the stage
-    // is overwritten by the future below.
-    let start = unsafe { core::mem::ManuallyDrop::take(start) };
-    // SAFETY: the field's place is valid for a write, and writing it drops
-    // nothing: the start was taken out.
-    unsafe { (&raw mut held.future).write(core::mem::ManuallyDrop::new(start.make())) };
+fn make_in_place<H: TaskHost>(
+    start: Given<'static, H::Start>,
+    storage: &mut MaybeUninit<H::Future<'static>>,
+) {
+    storage.write(H::make(start));
 }
 
 /// The bits of a task's index in its waker's word.
@@ -874,7 +829,7 @@ macro_rules! tasks {
             $(@observer: $observer:expr;)?
             $(
                 $(#[$attr:meta])*
-                $name:ident ( $($argument:ident : $type:ty),* $(,)? ) = $body:path;
+                $name:ident : $start:ty = $body:path;
             )*
         }
     ) => {
@@ -923,20 +878,27 @@ macro_rules! tasks {
                 $(#[$attr])*
                 $vis fn $name(
                     spawner: &$crate::task::Spawner<Self>,
-                    $($argument: $type),*
+                    start: $start,
                 ) -> ::core::result::Result<(), $crate::task::AlreadyStarted> {
-                    // The start's one defining use: it holds the arguments
-                    // and calls the body in the executor's context. The
-                    // start below is no defining use, so it sees whether
-                    // the start is `Send`.
-                    #[define_opaque($name::Start)]
-                    fn start($($argument: $type),*) -> $name::Start {
-                        $crate::task::once(move || $body($($argument),*))
-                    }
-                    spawner.start(&$name::TASK, start($($argument),*))
+                    spawner.start(&$name::TASK, start)
                 }
             )*
         }
+
+        $(
+            $(#[$attr])*
+            impl $crate::task::TaskHost for $name::Host {
+                type Start = $start;
+                type Future<'a> = $name::Run<'a>;
+                fn make<'a>(start: $crate::Given<'a, Self::Start>) -> $name::Run<'a> {
+                    #[define_opaque($name::Run)]
+                    fn run<'a>(start: $crate::Given<'a, $start>) -> $name::Run<'a> {
+                        $body(start)
+                    }
+                    run(start)
+                }
+            }
+        )*
 
         impl $set {
             /// The index of the set's first own task: after its base's.
@@ -950,9 +912,10 @@ macro_rules! tasks {
     (@slots $set:ident [$index:expr] $(#[$attr:meta])* $name:ident; $($rest:tt)*) => {
         $(#[$attr])*
         mod $name {
-            pub(super) type Start = impl $crate::task::MakeFuture;
+            pub(super) struct Host;
+            pub(super) type Run<'a> = impl ::core::future::Future<Output = ()>;
             pub(super) const TASK_INDEX: u8 = $index;
-            pub(super) static TASK: $crate::task::Task<Start, super::$set> =
+            pub(super) static TASK: $crate::task::Task<Host, super::$set> =
                 $crate::task::Task::new::<TASK_INDEX>();
         }
         $crate::tasks!(@slots $set [$index + 1] $($rest)*);

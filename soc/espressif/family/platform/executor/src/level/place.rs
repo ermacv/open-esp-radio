@@ -28,40 +28,34 @@
 //! - [`level_pend_at`] (`unsafe`): `data` is a bound place's
 //!   [`wake_data`](LevelPlace::wake_data), the word of a level waker.
 
-use core::cell::UnsafeCell;
+use core::cell::{Cell, UnsafeCell};
 use core::future::Future;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::pin::Pin;
 use core::task::Poll;
 
+use crate::Given;
 use oer_portable_hand_over::{WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
 
-/// What a level task's place holds now. A start lies in the stage; the
-/// future of a running task lies beside it, in the place's own storage,
-/// written there from the start and dropped there, so that a future of tens
-/// of kilobytes crosses no frame: `Running` is exactly when the storage holds
-/// it. An ended task's output is in the end's hand-over.
-enum Stage<S> {
+/// What a level task's place holds now. `Started`: the start's slot holds a
+/// start. `Running`: the storage holds the future, made around the handle of
+/// that start and dropped there. An ended task's output is in the end's
+/// hand-over.
+#[derive(Clone, Copy)]
+enum Stage {
     Empty,
-    Start(S),
+    Started,
     Running,
     Ended,
 }
 
-/// The kind of a stage, read before the entry branches on it.
-#[derive(Clone, Copy)]
-enum Kind {
-    Start,
-    Running,
-    Idle,
-}
-
-/// A level task's static place: its stage, its future's storage, the pend of
+/// A level task's static place: its stage, its start's slot, its future's storage, the pend of
 /// its line (a level waker's data is the slot's address) and the one-slot
 /// hand-over of its end, which carries the output.
 pub struct LevelPlace<S, F, O: 'static, P> {
-    stage: UnsafeCell<Stage<S>>,
+    stage: Cell<Stage>,
+    start: UnsafeCell<MaybeUninit<S>>,
     future: UnsafeCell<MaybeUninit<F>>,
     pend: UnsafeCell<MaybeUninit<P>>,
     end: UnsafeCell<WakingSpscQueue<O, 1>>,
@@ -69,7 +63,7 @@ pub struct LevelPlace<S, F, O: 'static, P> {
 }
 
 // SAFETY: the parts are entered only through the operations of this module,
-// each under its contract (module docs): the stage and the future by the
+// each under its contract (module docs): the stage, the start and the future by the
 // entry while the line is enabled and by the owner's handle while it is
 // disabled, never both; the pend's slot written by the bind once, before any
 // other use, and only read after it, from any context (`P: Sync`); the end
@@ -122,7 +116,8 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
             }
         };
         Self {
-            stage: UnsafeCell::new(Stage::Empty),
+            stage: Cell::new(Stage::Empty),
+            start: UnsafeCell::new(MaybeUninit::uninit()),
             future: UnsafeCell::new(MaybeUninit::uninit()),
             pend: UnsafeCell::new(MaybeUninit::uninit()),
             end: UnsafeCell::new(WakingSpscQueue::new()),
@@ -168,27 +163,28 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
     ///
     /// # Safety
     ///
-    /// Called only by the task's line's entry, after the place's bind.
+    /// Called only by the task's line's entry, after the place's bind. The
+    /// start's handle does not outlive the future `make` gives: `make` is
+    /// [`LevelHost::make`](super::LevelHost::make), generic over its lifetime.
     pub unsafe fn enter(
         &'static self,
-        make: impl FnOnce(S) -> F,
+        make: impl FnOnce(Given<'static, S>) -> F,
         poll: impl FnOnce(Pin<&mut F>) -> Poll<O>,
     ) where
         F: Future<Output = O>,
     {
-        // SAFETY: the caller's contract: the entry runs only while the line
-        // is enabled, when the owner's handle is running and touches no part
-        // the entry touches. Each reference to the stage in this call ends
-        // in its own statement, before the next is made.
-        let kind = match unsafe { &*self.stage.get() } {
-            Stage::Start(_) => Kind::Start,
-            Stage::Running => Kind::Running,
-            Stage::Empty | Stage::Ended => Kind::Idle,
-        };
-        match kind {
-            Kind::Start => self.make_in_place(make),
-            Kind::Running => {}
-            Kind::Idle => return,
+        match self.stage.get() {
+            Stage::Started => {
+                self.stage.set(Stage::Running);
+                // SAFETY: the stage was `Started`, so the slot holds a start
+                // no handle took. The owner writes the slot next at a start,
+                // which needs the proof of rest, after this future's drop; and
+                // the handle does not outlive the future (the caller's
+                // contract).
+                self.make_in_place(unsafe { Given::of(&self.start) }, make);
+            }
+            Stage::Running => {}
+            Stage::Empty | Stage::Ended => return,
         }
         // SAFETY: the entry's call alone reaches the storage while the stage
         // is `Running`, so this reference to it is the only one.
@@ -200,8 +196,7 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
         let future = unsafe { Pin::new_unchecked(future) };
         if let Poll::Ready(output) = poll(future) {
             self.drop_in_place();
-            // SAFETY: as above; the future's reference ended with the poll.
-            unsafe { *self.stage.get() = Stage::Ended };
+            self.stage.set(Stage::Ended);
             // SAFETY: only the entry uses the sender's slot, so this
             // reference to it is the only one.
             let slot = unsafe { &mut *self.sender.get() };
@@ -216,22 +211,15 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
         }
     }
 
-    /// The future made in its storage from the start the stage holds: the
-    /// stage `Running`. Never inlined, so that a future assembled in this
-    /// frame before it is written stays out of the entry's; the start is read
-    /// from the stage here, not passed by value.
+    /// The future made in its storage around the start's handle. Never
+    /// inlined: a future the compiler assembles in this frame before it is
+    /// written stays out of the entry's.
     #[inline(never)]
-    fn make_in_place(&self, make: impl FnOnce(S) -> F) {
+    fn make_in_place(&self, start: Given<'static, S>, make: impl FnOnce(Given<'static, S>) -> F) {
         // SAFETY: the entry's call (`enter`), which holds no reference to the
-        // stage now, so this reference to it is the only one.
-        let stage = unsafe { &mut *self.stage.get() };
-        if let Stage::Start(start) = core::mem::replace(stage, Stage::Running) {
-            // SAFETY: the same call; no reference to the storage exists.
-            let storage = unsafe { &mut *self.future.get() };
-            // SAFETY: the stage was `Start`, so the storage holds no future:
-            // the write drops nothing.
-            unsafe { storage.as_mut_ptr().write(make(start)) };
-        }
+        // storage now; the write drops nothing, the last future being dropped
+        // at its end.
+        unsafe { &mut *self.future.get() }.write(make(start));
     }
 
     /// The future dropped in its storage, after its end. Never inlined: a
@@ -253,8 +241,10 @@ impl<S: 'static, F: 'static, O: 'static, P: 'static> LevelOwner<S, F, O, P> {
     pub fn start(&mut self, _idle: LevelIdle<S, F, O, P>, start: S) {
         // SAFETY: the proof of rest exists only while the line is disabled
         // (the bind leaves it so, `rest`'s contract leaves it so), so no
-        // entry runs while the owner writes the stage.
-        unsafe { *self.place.stage.get() = Stage::Start(start) };
+        // entry runs while the owner writes the slot; the last future is
+        // dropped, and its start's handle with it.
+        unsafe { &mut *self.place.start.get() }.write(start);
+        self.place.stage.set(Stage::Started);
     }
 
     /// The task's end: once its future returned, its output and the proof.
@@ -283,9 +273,9 @@ impl<S: 'static, F: 'static, O: 'static, P: 'static> LevelOwner<S, F, O, P> {
     /// The task's line is disabled now, by its holder's store before the
     /// call.
     pub unsafe fn rest(&mut self, _ended: LevelEnded<S, F, O, P>) -> LevelIdle<S, F, O, P> {
-        // SAFETY: the caller's contract: the line is disabled, so no entry
-        // runs; the proof says the entry left the stage `Ended`.
-        unsafe { *self.place.stage.get() = Stage::Empty };
+        // No entry runs (the caller's contract); the proof says the entry left
+        // the stage `Ended`.
+        self.place.stage.set(Stage::Empty);
         LevelIdle {
             _place: PhantomData,
         }

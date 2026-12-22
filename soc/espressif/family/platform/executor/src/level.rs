@@ -63,6 +63,7 @@ use oer_portable_riscv::OnHart;
 use oer_portable_time::{Duration, Instant};
 use place::{LevelEnded, LevelIdle, LevelOwner};
 
+use crate::Given;
 use crate::task::{PollBoundary, Wakes};
 
 mod next_entry;
@@ -73,13 +74,13 @@ pub use place::LevelPlace;
 /// The place of level task `H`.
 pub type PlaceOf<H> = LevelPlace<
     <H as LevelHost>::Start,
-    <H as LevelHost>::Future,
+    <H as LevelHost>::Future<'static>,
     <H as LevelHost>::Output,
     <<H as LevelHost>::Binding as Wakes>::LevelPend,
 >;
 type OwnerOf<H> = LevelOwner<
     <H as LevelHost>::Start,
-    <H as LevelHost>::Future,
+    <H as LevelHost>::Future<'static>,
     <H as LevelHost>::Output,
     <<H as LevelHost>::Binding as Wakes>::LevelPend,
 >;
@@ -89,7 +90,7 @@ type OwnerOf<H> = LevelOwner<
 /// a start. Zero-sized; neither `Copy` nor `Clone`.
 pub type Resting<H> = LevelIdle<
     <H as LevelHost>::Start,
-    <H as LevelHost>::Future,
+    <H as LevelHost>::Future<'static>,
     <H as LevelHost>::Output,
     <<H as LevelHost>::Binding as Wakes>::LevelPend,
 >;
@@ -99,7 +100,7 @@ pub type Resting<H> = LevelIdle<
 /// `Clone`.
 pub type Ended<H> = LevelEnded<
     <H as LevelHost>::Start,
-    <H as LevelHost>::Future,
+    <H as LevelHost>::Future<'static>,
     <H as LevelHost>::Output,
     <<H as LevelHost>::Binding as Wakes>::LevelPend,
 >;
@@ -113,16 +114,16 @@ pub trait LevelHost: Sized + 'static {
     type Binding: Wakes;
     /// What a start hands the task: it crosses from the owner to the entry.
     type Start: Send + 'static;
-    /// The task's future.
-    type Future: Future<Output = Self::Output> + 'static;
+    /// The task's future, around the handle of its start.
+    type Future<'a>: Future<Output = Self::Output>;
     /// What the task returns: it crosses from the entry to the owner.
     type Output: Send + 'static;
     /// The task's place.
     fn place() -> &'static PlaceOf<Self>;
-    /// The task's future from its start and its own level, which the entry
+    /// The task's future around its start's handle, and from its own level, which the entry
     /// makes from its proof of the hart when it makes the future: the future
     /// keeps it.
-    fn make(start: Self::Start, own: OwnLevel) -> Self::Future;
+    fn make<'a>(start: Given<'a, Self::Start>, own: OwnLevel) -> Self::Future<'a>;
 }
 
 /// The line of level task `H`: the place's owner side, the line's control
@@ -543,7 +544,7 @@ pub async fn drive<C: Clock, A: LevelAlarm, F: Future>(
 /// ```ignore
 /// oer_soc_espressif_family_platform_executor::level_task! {
 ///     pub RadioLevel: RadioTask, Esp32s31 {
-///         start: RadioStart, future: RadioRun, output: RadioEnd,
+///         start: RadioStart, future<'a>: RadioRun<'a>, output: RadioEnd,
 ///     } = radio_run;
 /// }
 /// ```
@@ -551,7 +552,7 @@ pub async fn drive<C: Clock, A: LevelAlarm, F: Future>(
 macro_rules! level_task {
     (
         $vis:vis $host:ident: $entry:ty, $binding:ty {
-            start: $start:ty, future: $future:ty, output: $output:ty $(,)?
+            start: $start:ty, future<$life:lifetime>: $future:ty, output: $output:ty $(,)?
         } = $make:path;
     ) => {
         /// A level task's host.
@@ -561,18 +562,21 @@ macro_rules! level_task {
             type Entry = $entry;
             type Binding = $binding;
             type Start = $start;
-            type Future = $future;
+            type Future<$life> = $future;
             type Output = $output;
             fn place() -> &'static $crate::level::PlaceOf<Self> {
                 static PLACE: $crate::level::LevelPlace<
                     $start,
-                    $future,
+                    <$host as $crate::level::LevelHost>::Future<'static>,
                     $output,
                     <$binding as $crate::task::Wakes>::LevelPend,
                 > = $crate::level::LevelPlace::new();
                 &PLACE
             }
-            fn make(start: $start, own: $crate::level::OwnLevel) -> $future {
+            fn make<$life>(
+                start: $crate::Given<$life, $start>,
+                own: $crate::level::OwnLevel,
+            ) -> $future {
                 $make(start, own)
             }
         }

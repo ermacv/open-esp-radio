@@ -108,6 +108,10 @@ mod executor;
 #[cfg(any(feature = "chip", test))]
 mod fault;
 #[cfg(any(feature = "chip", test))]
+mod given;
+#[cfg(any(feature = "chip", test))]
+pub use given::Given;
+#[cfg(any(feature = "chip", test))]
 mod static_ref;
 #[cfg(any(feature = "chip", test))]
 pub use fault::{Failure, Fault};

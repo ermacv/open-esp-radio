@@ -53,18 +53,18 @@ type Hart1Executor = InterruptExecutor<Esp32s31, 1>;
 oer_soc_espressif_family_platform_executor::tasks! {
     /// The boot hart's tasks.
     Tasks: Executor<Esp32s31, 0> {
-        rtc_watchdog(watchdog: ArmedRtcWatchdog) = feed_rtc_watchdog;
-        supervise(supervisor: LivenessSupervisor) = supervise_hart1;
-        check(peers: Peers) = check_hart1;
+        rtc_watchdog: ArmedRtcWatchdog = feed_rtc_watchdog;
+        supervise: LivenessSupervisor = supervise_hart1;
+        check: Peers = check_hart1;
     }
 }
 
 oer_soc_espressif_family_platform_executor::tasks! {
     /// Hart 1's tasks.
     pub Hart1Tasks: InterruptExecutor<Esp32s31, 1> {
-        respond(server: Server, hart: u16) = respond;
-        unwrap(server: AesServer, aes: Hart1Aes, hart: u16) = serve_aes;
-        beat(responder: LivenessResponder) = answer_beats;
+        respond: (Server, u16) = respond;
+        unwrap: (AesServer, Hart1Aes, u16) = serve_aes;
+        beat: LivenessResponder = answer_beats;
     }
 }
 
@@ -403,8 +403,8 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         .start::<Hart1Tasks, _, _, 1, _>(hart, router, token, irq)
         .unwrap_or_else(|failure| failure.reset());
     let id = u16::from(hart.id());
-    if Hart1Tasks::respond(&spawner, exchange, id).is_err()
-        || Hart1Tasks::unwrap(&spawner, unwrap, aes, id).is_err()
+    if Hart1Tasks::respond(&spawner, (exchange, id)).is_err()
+        || Hart1Tasks::unwrap(&spawner, (unwrap, aes, id)).is_err()
         || Hart1Tasks::beat(&spawner, liveness).is_err()
     {
         fail(oer_portable_diagnostics::name!("hart1-task-start"; 32));
@@ -417,7 +417,8 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
 
 /// Hart 1's task: answer each request with the square of its value and the
 /// hart it ran on.
-async fn respond(mut server: Server, hart: u16) {
+async fn respond(start: oer_soc_espressif_family_platform_executor::Given<'_, (Server, u16)>) {
+    let (mut server, hart) = start.take();
     // `serve` returns only when polled outside hart 1's executor.
     let _foreign = server
         .serve(|exchange| {
@@ -435,7 +436,8 @@ async fn respond(mut server: Server, hart: u16) {
 /// Hart 1's AES task: take each unwrap request, wait [`HART1_TIMER`] on
 /// hart 1's timer, run the request on hart 1's AES engine (whose block waits
 /// are hart 1's timers too) and hand the response back in the next exchange.
-async fn serve_aes(mut server: AesServer, mut aes: Hart1Aes, hart: u16) {
+async fn serve_aes(start: oer_soc_espressif_family_platform_executor::Given<'_, (AesServer, Hart1Aes, u16)>) {
+    let (mut server, mut aes, hart) = start.take();
     let mut engine: AesEngine<'_> = oer_soc_espressif_esp32s31_platform_runtime::crypto::aes_engine(
         &mut aes.accelerator,
         aes.clocks.lend().aes,
@@ -483,7 +485,8 @@ async fn serve_aes(mut server: AesServer, mut aes: Hart1Aes, hart: u16) {
 }
 
 /// Hart 1's liveness task: echo every beat.
-async fn answer_beats(mut responder: LivenessResponder) {
+async fn answer_beats(start: oer_soc_espressif_family_platform_executor::Given<'_, LivenessResponder>) {
+    let mut responder = start.take();
     let _foreign = responder.serve().await;
     panic::reset_fault::<Port>(panic::FaultReason::SignalContext, [1, 2, 0, 0])
 }
@@ -491,7 +494,8 @@ async fn answer_beats(mut responder: LivenessResponder) {
 /// The boot hart's liveness supervisor of hart 1, for good: a beat every
 /// period. An overdue beat records `LivenessOverdue` and resets; any other
 /// end of supervision records its own reason and resets.
-async fn supervise_hart1(supervisor: LivenessSupervisor) {
+async fn supervise_hart1(start: oer_soc_espressif_family_platform_executor::Given<'_, LivenessSupervisor>) {
+    let supervisor = start.take();
     let error = supervisor
         .supervise(&EmbassyClock, |round| {
             LIVENESS_ROUNDS.store(round.sequence, Ordering::Release);
@@ -542,11 +546,11 @@ async fn ask<Req, const B: usize>(
 /// The boot hart's check of hart 1: one request, one key unwrap on hart 1's
 /// AES and the liveness supervisor's first round, each reported, then the
 /// verdict.
-async fn check_hart1(peers: Peers) {
+async fn check_hart1(start: oer_soc_espressif_family_platform_executor::Given<'_, Peers>) {
     let Peers {
         mut exchange,
         aes: mut unwrap,
-    } = peers;
+    } = start.take();
     let reply = ask(
         &mut exchange,
         Exchange {
@@ -631,7 +635,8 @@ const AES_KIND: u32 = 0x0ae5;
 
 /// Feed the RTC watchdog for good: the image resets when this executor
 /// stops polling.
-async fn feed_rtc_watchdog(watchdog: ArmedRtcWatchdog) {
+async fn feed_rtc_watchdog(start: oer_soc_espressif_family_platform_executor::Given<'_, ArmedRtcWatchdog>) {
+    let watchdog = start.take();
     match feed_every(watchdog, &EmbassyClock, RTC_WATCHDOG_FEED_PERIOD).await {}
 }
 
