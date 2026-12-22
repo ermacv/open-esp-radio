@@ -137,9 +137,8 @@ const fn code(step: ShutStep) -> u32 {
         ShutStep::Suspended => 4,
         ShutStep::Loaded => 5,
         ShutStep::Compared => 6,
-        ShutStep::Opened => 7,
-        ShutStep::Returned => 8,
-        ShutStep::Ended => 9,
+        ShutStep::Returned => 7,
+        ShutStep::Ended => 8,
     }
 }
 
@@ -178,7 +177,6 @@ fn carried(record: &Record) -> Option<ShutRecord> {
         ShutStep::Suspended,
         ShutStep::Loaded,
         ShutStep::Compared,
-        ShutStep::Opened,
         ShutStep::Returned,
         ShutStep::Ended,
     ]
@@ -304,7 +302,8 @@ fn load(address: u32, words: &mut FlashPage) -> u32 {
 /// suspended, by the bootstrap's own suspension and waits, then compared
 /// with the command port's and recorded, all with the bus still shut; then
 /// the fetch resumed by the bootstrap's own resumption and what `opening`
-/// adds. `None` if a wait failed.
+/// adds, and nothing else before the return, so that a return that works
+/// shows what is enough. The bus as read back; `None` if a wait failed.
 ///
 /// The runtime's code lies in PSRAM and is fetched over the bus this
 /// shuts, so this function lies in SRAM and reaches nothing outside it
@@ -318,9 +317,9 @@ fn load_shut(
     record: &mut Record,
     opening: Opening,
     deadline: &BootDeadline<'_, Cycles>,
-) -> Option<()> {
+) -> Option<IbusAccess> {
     record.reached(ShutStep::Suspending);
-    let loaded = match suspend_fetch(cache, SUSPEND_WAITS, deadline) {
+    let resumed = match suspend_fetch(cache, SUSPEND_WAITS, deadline) {
         Ok(suspended) => {
             write_volatile(&mut record.while_loading, bus_code(cache.instruction_bus()));
             record.reached(ShutStep::Suspended);
@@ -332,21 +331,20 @@ fn load_shut(
             resume_fetch(cache, suspended);
             Some(())
         }
-        Err(_) => None,
+        Err(_) => {
+            record.reached(ShutStep::Refused);
+            None
+        }
     };
-    write_volatile(&mut record.after_opening, bus_code(cache.instruction_bus()));
+    let opened = cache.instruction_bus();
     match opening {
         Opening::ReadBack => {}
         Opening::ReadBackAndSettle => {
-            let opened = oer_portable_riscv::cycle32();
-            while oer_portable_riscv::cycle32().wrapping_sub(opened) < SETTLE_CYCLES {}
+            let from = oer_portable_riscv::cycle32();
+            while oer_portable_riscv::cycle32().wrapping_sub(from) < SETTLE_CYCLES {}
         }
     }
-    record.reached(match loaded {
-        Some(()) => ShutStep::Opened,
-        None => ShutStep::Refused,
-    });
-    loaded
+    resumed.map(|()| opened)
 }
 
 /// The words loaded under the suspension against the command port's: a bit a
@@ -458,8 +456,9 @@ fn reads(
         map(controller, place.entry, place.second).ok_or(ShutFailure::Entry)?;
         record.kept_cycles = load(place.address, &mut record.kept);
         drop_lines(cache, place.address, &deadline).ok_or(ShutFailure::Lines)?;
-        load_shut(cache, place.address, record, opening, &deadline)
+        let opened = load_shut(cache, place.address, record, opening, &deadline)
             .ok_or(ShutFailure::Suspension)?;
+        record.after_opening = bus_code(opened);
         record.reached(ShutStep::Returned);
         drop_lines(cache, place.address, &deadline).ok_or(ShutFailure::Lines)?;
         record.reopened_cycles = load(place.address, &mut record.reopened);

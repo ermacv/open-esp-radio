@@ -202,13 +202,10 @@ fn loads_are_judged_by_the_record_whatever_the_opening_did() {
     // The return faulted: the loads after it never ran.
     assert_eq!(
         loads_of(|record, pages| {
-            record.step = ShutStep::Opened;
+            record.step = ShutStep::Compared;
+            record.after_opening = None;
             pages.reopened.fill(0);
         }),
-        Ok("equal")
-    );
-    assert_eq!(
-        loads_of(|record, _| record.step = ShutStep::Compared),
         Ok("equal")
     );
     // The words are there, and the comparison did not end.
@@ -331,11 +328,15 @@ fn a_request_that_did_not_come_back_names_where_the_record_ends() {
         ),
         (
             Ending::Stalled,
-            ShutStep::Compared,
+            ShutStep::Loaded,
             "ended-before-the-opening",
         ),
-        (Ending::Restarted, ShutStep::Opened, "faulted-at-the-return"),
-        (Ending::Stalled, ShutStep::Opened, "stalled-at-the-return"),
+        (
+            Ending::Restarted,
+            ShutStep::Compared,
+            "faulted-at-the-return",
+        ),
+        (Ending::Stalled, ShutStep::Compared, "stalled-at-the-return"),
         (
             Ending::Restarted,
             ShutStep::Returned,

@@ -624,11 +624,11 @@ fn opening_verdict(
             }
         }
         Ending::Answered(_) => Err("not-asked"),
-        Ending::Restarted | Ending::Stalled if record.step < ShutStep::Opened => {
+        Ending::Restarted | Ending::Stalled if record.step < ShutStep::Compared => {
             Err("ended-before-the-opening")
         }
-        Ending::Restarted if record.step == ShutStep::Opened => Err("faulted-at-the-return"),
-        Ending::Stalled if record.step == ShutStep::Opened => Err("stalled-at-the-return"),
+        Ending::Restarted if record.step == ShutStep::Compared => Err("faulted-at-the-return"),
+        Ending::Stalled if record.step == ShutStep::Compared => Err("stalled-at-the-return"),
         Ending::Restarted | Ending::Stalled => Err("ended-after-the-return"),
     }
 }

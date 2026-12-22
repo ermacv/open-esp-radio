@@ -353,7 +353,7 @@ pub struct ShutRecord {
     /// The instruction bus as read back after the suspension, before the
     /// loads: from [`ShutStep::Suspended`] on.
     pub while_loading: Option<Bus>,
-    /// And after the store that opens it: from [`ShutStep::Opened`] on.
+    /// And after the store that opens it: from [`ShutStep::Returned`] on.
     pub after_opening: Option<Bus>,
     /// A bit a word of the page, the first the lowest of the first: the
     /// loaded word is the command port's.
@@ -381,7 +381,7 @@ pub enum Bus {
 }
 
 /// The steps of [`ReadShut`], in their order. From [`Self::Suspending`] to
-/// [`Self::Opened`] each is written from SRAM.
+/// [`Self::Compared`] each is written from SRAM.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize, Schema)]
 pub enum ShutStep {
     /// The request came; the record is cleared.
@@ -394,10 +394,10 @@ pub enum ShutStep {
     Suspended,
     /// The loads ended, the bus still shut.
     Loaded,
-    /// The words were compared, the bus still shut.
+    /// The words were compared, the bus still shut. The bus's opening, as
+    /// [`Opening`] says, and the return follow with no word written between
+    /// them, which would be a wait of its own.
     Compared,
-    /// The bus was opened, as [`Opening`] says; the function is to return.
-    Opened,
     /// The code fetched over the bus runs again.
     Returned,
     /// The loads after it ended.
