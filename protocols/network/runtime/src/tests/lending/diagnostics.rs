@@ -4,7 +4,7 @@
 
 use super::super::probe::Probe;
 use super::*;
-use crate::Stage;
+use crate::{Stage, Ticks};
 
 /// A lent datagram held, a second refused for credit, the first dropped in
 /// a wait, a third lent on the returned credit and dropped: the counts, and
@@ -84,7 +84,7 @@ fn return_servicing_counts_its_batches_and_the_credits_it_restored() {
         assert_eq!(total.credits_restored, 2, "both lent buffers' loans");
         assert_eq!(total.blocks_returned, 0, "no block came by a return");
         // A pass reads the clock around its return servicing.
-        assert_eq!(total.ticks(Stage::Waiting), 2);
+        assert_eq!(total.ticks(Stage::Waiting), Ticks::new(2));
         assert_eq!(
             probe.0.borrow().clock,
             7 * u64::from(total.turns) + 2 * 2,

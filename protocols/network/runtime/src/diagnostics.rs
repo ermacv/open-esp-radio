@@ -16,6 +16,47 @@ use core::marker::PhantomData;
 
 use oer_protocols_network_core::Count;
 
+/// A reading of the diagnostics' own clock. Its unit is the clock's, which
+/// its image chooses (a hart's cycles, for one): it is no instant of the
+/// service's clock and none of a second.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Reading(u64);
+
+impl Reading {
+    /// The clock's `count`, which may wrap.
+    pub const fn new(count: u64) -> Self {
+        Self(count)
+    }
+
+    /// The span from `earlier` to this.
+    #[must_use]
+    pub const fn since(self, earlier: Self) -> Ticks {
+        Ticks(self.0.wrapping_sub(earlier.0))
+    }
+}
+
+/// A span of the diagnostics' own clock, in its unit. Sums of it wrap.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Ticks(u64);
+
+impl Ticks {
+    /// `count` of the clock's units.
+    pub const fn new(count: u64) -> Self {
+        Self(count)
+    }
+
+    /// The units, for a record that carries them.
+    pub const fn count(self) -> u64 {
+        self.0
+    }
+
+    /// This span and `more`.
+    #[must_use]
+    pub const fn plus(self, more: Self) -> Self {
+        Self(self.0.wrapping_add(more.0))
+    }
+}
+
 /// An image's diagnostics of its network service.
 pub trait Diagnostics {
     /// Whether these can ever be on; a service asks nothing of ones that
@@ -26,10 +67,9 @@ pub trait Diagnostics {
     /// the one check an off diagnostics costs a turn.
     fn on(&mut self) -> bool;
 
-    /// The diagnostics' own clock, in its own units, which only differences
-    /// of are used. Read only while on: at a turn's start and at each of its
-    /// stages' ends, and around a pass's return servicing.
-    fn clock(&mut self) -> u64;
+    /// The diagnostics' own clock. Read only while on: at a turn's start and
+    /// at each of its stages' ends, and around a pass's return servicing.
+    fn clock(&mut self) -> Reading;
 
     /// What one turn, or one pass of the wait, counted while on.
     fn add(&mut self, counted: &Diagnosis);
@@ -45,8 +85,8 @@ impl Diagnostics for () {
     }
 
     #[inline(always)]
-    fn clock(&mut self) -> u64 {
-        0
+    fn clock(&mut self) -> Reading {
+        Reading::new(0)
     }
 
     #[inline(always)]
@@ -102,7 +142,7 @@ pub struct Diagnosis {
     /// Frames the core built whole in the port's slot.
     pub materialised: u32,
     /// The diagnostics' clock spent in each [`Stage`].
-    pub stage_ticks: [u64; STAGES],
+    pub stage_ticks: [Ticks; STAGES],
 }
 
 impl Diagnosis {
@@ -136,17 +176,17 @@ impl Diagnosis {
             *count = count.wrapping_add(more);
         }
         for (ticks, more) in stage_ticks.iter_mut().zip(other.stage_ticks) {
-            *ticks = ticks.wrapping_add(more);
+            *ticks = ticks.plus(more);
         }
     }
 
     /// The clock spent in `stage`.
     #[must_use]
-    pub fn ticks(&self, stage: Stage) -> u64 {
+    pub fn ticks(&self, stage: Stage) -> Ticks {
         self.stage_ticks
             .get(usize::from(stage as u8))
             .copied()
-            .unwrap_or(0)
+            .unwrap_or(Ticks::new(0))
     }
 }
 
@@ -206,11 +246,11 @@ pub(crate) struct Tally<D> {
     steps: Steps<D>,
     counts: Diagnosis,
     /// The clock at the last stage's end.
-    last: u64,
+    last: Reading,
 }
 
 impl<D: Diagnostics> Tally<D> {
-    const fn new(counting: Counting, last: u64) -> Self {
+    const fn new(counting: Counting, last: Reading) -> Self {
         Self {
             steps: Steps {
                 on: matches!(counting, Counting::On),
@@ -233,7 +273,7 @@ impl<D: Diagnostics> Tally<D> {
                 no_credit_loans: 0,
                 no_credit_unreturned: 0,
                 materialised: 0,
-                stage_ticks: [0; STAGES],
+                stage_ticks: [Ticks::new(0); STAGES],
             },
             last,
         }
@@ -241,7 +281,7 @@ impl<D: Diagnostics> Tally<D> {
 
     /// A tally that counts nothing, where no turn or pass counts.
     pub(crate) const fn off() -> Self {
-        Self::new(Counting::Off, 0)
+        Self::new(Counting::Off, Reading::new(0))
     }
 
     /// The tally of a pass that may count, as `diagnostics` say now: a
@@ -304,7 +344,7 @@ impl<D: Diagnostics> Tally<D> {
         if self.on() {
             let now = diagnostics.clock();
             if let Some(ticks) = self.counts.stage_ticks.get_mut(usize::from(stage as u8)) {
-                *ticks = ticks.wrapping_add(now.wrapping_sub(self.last));
+                *ticks = ticks.plus(now.since(self.last));
             }
             self.last = now;
         }

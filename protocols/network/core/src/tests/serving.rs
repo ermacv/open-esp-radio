@@ -2,11 +2,12 @@
 //! frame, and what goes out for it.
 
 mod air;
+mod probe;
 
 use super::*;
 use crate::{
-    Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Server, ServerEvent, Servers, Serving, Terms,
-    TermsRefused,
+    Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Probe, Server, ServerEvent, Servers, Serving,
+    Terms, TermsRefused,
 };
 use oer_portable_wire::Writer;
 use oer_protocols_network_wire::dhcp::{
@@ -49,6 +50,7 @@ fn terms() -> Serving {
         offer: Duration::from_secs(OFFER),
         kept: Duration::from_secs(KEPT),
         declined: Duration::from_secs(DECLINED),
+        probe: Probe::Never,
         link: Link::OthersMayServe,
     }
 }
@@ -1329,5 +1331,5 @@ fn a_core_without_a_server_is_as_large_as_it_was() {
     assert!(size_of::<With>() <= size_of::<Without>() + 2 * size_of::<usize>());
     // The table is its composition's: the README's numbers.
     assert!(size_of::<LeasePlace>() <= 300);
-    assert!(size_of::<LeaseTable<[LeasePlace; 16]>>() <= 16 * 300 + 800);
+    assert!(size_of::<LeaseTable<[LeasePlace; 16]>>() <= 16 * 300 + 1300);
 }

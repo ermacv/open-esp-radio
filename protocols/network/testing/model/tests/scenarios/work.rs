@@ -13,10 +13,10 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use oer_protocols_network_core::{BlockPlace, Declined, Payload, SendRefusal};
-use oer_protocols_network_runtime::TurnEnd;
 use oer_protocols_network_runtime::{
     Diagnosis, Diagnostics, Interest, LocalEnd, Next, Offer, Produce, Work,
 };
+use oer_protocols_network_runtime::{Reading, TurnEnd};
 
 /// The network geometry of a load image: one sender's sockets and buffers.
 const LOAD_SIZE: usize = 1472;
@@ -136,8 +136,8 @@ impl Diagnostics for Counted {
         true
     }
 
-    fn clock(&mut self) -> u64 {
-        0
+    fn clock(&mut self) -> Reading {
+        Reading::new(0)
     }
 
     fn add(&mut self, counted: &Diagnosis) {

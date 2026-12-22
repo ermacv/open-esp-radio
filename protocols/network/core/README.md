@@ -192,23 +192,32 @@ an access point has two cores, of one type if `S` is the same, so their code is
 in the image once.
 
 The server's memory is its composition's, `LeaseTable`: about 300 octets an
-address, as a client's identifier is kept whole (up to 255 octets), and 800
+address, as a client's identifier is kept whole (up to 255 octets), and 1 300
 beside them. A place's index is its address, so no address has two clients.
 What holds it is one of four:
 
 | State | Holds until | Then |
 | --- | --- | --- |
 | `Free` | | |
-| `Offered` | its offer's time | free |
+| `Offered` | its offer's time, which begins when the OFFER is owed | free |
 | `Bound` | the lease's end, and `kept` after it | still its client's previous address (4.3.1); another client gets it last, the one that ended first before the others |
-| `Declined` | its rest's time | free |
+| `Declined` | its rest's time: a client or a probe found the address in use | free |
 
-There is no timer: each message reads the table at its own time. The range, the
+Each message reads the table at its own time; only a probe's wait has a timer. The range, the
 router, the domain name servers and the four times are given values; `Terms`
 checks them once, at compile time where they are constants. Nothing the radio knows reaches the server: a
 client that leaves loses no lease. A retired core gives the server back
 (`Retired::server`), and the next core goes on with its leases.
 
+- **An address new to its client is asked for on the link first** (2.2 and
+  3.1 (2), a SHOULD): one ARP request, and the OFFER follows when nobody
+  answered within the time the composition gives (`Probe::Wait`), counted from
+  the port's taking the request. An address somebody answers for rests, is told
+  (`ServerEvent::InUse`), and the client is offered another, probed too. The
+  client's own answer keeps nothing from it. A client with a record never waits:
+  its offer, its lease and its previous address are offered at once, and a
+  REQUEST has nothing checked (3.1 (4), 3.2 (2)). Eight are probed at a time.
+  `Probe::Never` offers at once, which the clause lets an administrator choose.
 - A DISCOVER takes an offer and never a lease. A bound client is offered what
   it has, for the time left (4.3.1).
 - A REQUEST that names this server, by its identifier or by unicast, is granted
@@ -237,11 +246,12 @@ link: a relayed message is dropped, and so is one with options overloaded into
 
 Three bounds of what it promises:
 
-- **It does not probe an address before it offers it** (2.2 and 3.1 (2), a
-  SHOULD). After a reboot the table is empty, and an address may still be used
-  by a client that has not asked since. Until it asks, another may be leased
-  the same address; under `OthersMayServe` that lasts until the client's lease
-  ends or it renews by unicast.
+- After a reboot the table is empty, and an address may still be used by a
+  client that has not asked since. A probe finds it only if it hears the one
+  request and answers within the wait: a station asleep for longer, or one the
+  broadcast did not reach, is not found. With `Probe::Never` nothing is. Then
+  another may be leased the same address; under `OthersMayServe` that lasts
+  until the first client's lease ends or it renews by unicast.
 - A client's RELEASE that arrives after its own later REQUEST ends the lease
   that REQUEST won: the protocol gives a server nothing to tell them apart. One
   link delivers them in their order.
