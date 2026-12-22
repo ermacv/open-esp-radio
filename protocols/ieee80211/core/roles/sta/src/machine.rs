@@ -67,6 +67,7 @@
 //! awaits its end: there is no queue of actions to overflow.
 
 use core::marker::PhantomData;
+use core::mem::MaybeUninit;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, GroupAddress, IndividualAddress};
 use oer_protocols_ieee80211_contracts_port::ReceiveRule;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
@@ -79,6 +80,7 @@ use oer_protocols_ieee80211_wire::status::ReasonCode;
 
 use crate::events::{ConnectStep, RsnDrop, ScanOutcome, StaEvent};
 use oer_portable_events::{EventSink, report};
+use oer_portable_memory::Occupied;
 use oer_protocols_ieee80211_contracts_port::{
     AckHeader, ConnectionFrame, HeaderSpec, Ieee80211Capabilities, MpduLength, RxMetadata,
     SingleEnd, SingleOutcome, SizedFrame, Station as StationRole, StationReceive, SupportedChannel,
@@ -2671,34 +2673,21 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         (finished.deferred, notice.give())
     }
 
-    /// Construct the station directly in caller-provided storage. It has no
-    /// profile until [`Self::set_profile`]; `capacity` proves the group-key
-    /// slots every protected profile needs.
-    #[cfg(feature = "placement")]
-    pub fn init<'a, const GROUPS: usize>(
-        storage: &'a mut core::mem::MaybeUninit<Self>,
-        config: StaConfig<K, C>,
-        resources: StationResources<'id, T>,
-        _capacity: GroupCapacity<GROUPS>,
-    ) -> (&'a mut Self, StaCommandCredits<'id, T::ConfigurationPath>) {
-        Self::from_config_in_place::<GROUPS>(storage, config, resources)
-    }
-
-    /// Build the station. It has no profile until [`Self::set_profile`];
-    /// `capacity` proves the group-key slots every protected profile needs.
+    /// Build the station in `place`, where it stays. It has no profile until
+    /// [`Self::set_profile`]; `capacity` proves the group-key slots every
+    /// protected profile needs. A handle let go drops nothing: the station's
+    /// keys are erased when it is taken out by [`Occupied::vacate`] and
+    /// dropped.
     #[doc = include_str!("machine/resources_contracts.md")]
-    pub fn new<const GROUPS: usize>(
+    pub fn build<'p, const GROUPS: usize>(
+        place: &'p mut MaybeUninit<Self>,
         config: StaConfig<K, C>,
         resources: StationResources<'id, T>,
         _capacity: GroupCapacity<GROUPS>,
-    ) -> (Self, StaCommandCredits<'id, T::ConfigurationPath>) {
-        Self::from_config::<GROUPS>(config, resources)
-    }
-
-    fn from_config<const GROUPS: usize>(
-        config: StaConfig<K, C>,
-        resources: StationResources<'id, T>,
-    ) -> (Self, StaCommandCredits<'id, T::ConfigurationPath>) {
+    ) -> (
+        Occupied<'p, Self>,
+        StaCommandCredits<'id, T::ConfigurationPath>,
+    ) {
         const {
             let _: (
                 SupportedFilter<K, StationRole>,
@@ -2706,76 +2695,35 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             ) = (Rules::<K>::MEMBER, Rules::<K>::WIDENED);
         }
         let StationResources {
-            place,
+            place: lease_place,
             absence_place,
         } = resources;
         let (commands, credits) = Commands::new();
         (
-            Self {
-                config,
-                profile: None,
-                state: State::Idle,
-                keys: Keys::new(GROUPS),
-                configuration: Configuration::Idle,
-                frame: FrameBuffer::new(),
-                out: FramesOut::default(),
-                place: Some(place),
-                lease: Held::None,
-                absence_place: Some(absence_place),
-                absence: None,
-                commands,
-                sequence: SequenceCounter::new(SequenceNumber::ZERO),
-                scan: ScanTable::new(),
-                pmksa: StaPmksaCache::new(),
-                epoch: None,
-                epochs: LinkEpochs::new(),
-                link: LinkCustody::Station,
-                he: false,
-            },
-            credits,
-        )
-    }
-
-    #[cfg(feature = "placement")]
-    #[inline(never)]
-    fn from_config_in_place<'a, const GROUPS: usize>(
-        storage: &'a mut core::mem::MaybeUninit<Self>,
-        config: StaConfig<K, C>,
-        resources: StationResources<'id, T>,
-    ) -> (&'a mut Self, StaCommandCredits<'id, T::ConfigurationPath>) {
-        const {
-            let _: (
-                SupportedFilter<K, StationRole>,
-                SupportedFilter<K, StationRole>,
-            ) = (Rules::<K>::MEMBER, Rules::<K>::WIDENED);
-        }
-        let StationResources {
-            place,
-            absence_place,
-        } = resources;
-        let (commands, credits) = Commands::new();
-        (
-            oer_portable_memory::init_in_place!(storage, Self {
-                config: config,
-                profile: None,
-                state: State::Idle,
-                keys: Keys::new(GROUPS),
-                configuration: Configuration::Idle,
-                frame: FrameBuffer::new(),
-                out: FramesOut::default(),
-                place: Some(place),
-                lease: Held::None,
-                absence_place: Some(absence_place),
-                absence: None,
-                commands: commands,
-                sequence: SequenceCounter::new(SequenceNumber::ZERO),
-                scan => ScanTable::init_in_place,
-                pmksa: StaPmksaCache::new(),
-                epoch: None,
-                epochs: LinkEpochs::new(),
-                link: LinkCustody::Station,
-                he: false,
-            }),
+            Occupied::fill(
+                place,
+                Self {
+                    config,
+                    profile: None,
+                    state: State::Idle,
+                    keys: Keys::new(GROUPS),
+                    configuration: Configuration::Idle,
+                    frame: FrameBuffer::new(),
+                    out: FramesOut::default(),
+                    place: Some(lease_place),
+                    lease: Held::None,
+                    absence_place: Some(absence_place),
+                    absence: None,
+                    commands,
+                    sequence: SequenceCounter::new(SequenceNumber::ZERO),
+                    scan: ScanTable::new(),
+                    pmksa: StaPmksaCache::new(),
+                    epoch: None,
+                    epochs: LinkEpochs::new(),
+                    link: LinkCustody::Station,
+                    he: false,
+                },
+            ),
             credits,
         )
     }

@@ -613,26 +613,6 @@ Timer registration wakes the task to register after the enclosing access
 ends; timer service leaves its alarm state untouched when refused. No
 interrupt masking, waiting or lock is used.
 
-Its `init_in_place!` macro writes a complete struct into exclusively borrowed
-`MaybeUninit` storage, one field at a time. An unused constructor checks field
-completeness, uniqueness and visibility. Cleanup guards retain initialized fields until
-the complete value is published; unaligned access also supports packed
-structs. The returned loan retains the storage lifetime. Caller expressions
-run outside the macro's unsafe context, and callers keep `forbid(unsafe_code)`.
-The macro resolves storage and pointer operations through its defining crate,
-so a caller cannot replace them by shadowing `core`.
-Nested `field => initializer` placement lends that field as `MaybeUninit` only
-after checking its alignment. The returned valid reference must have exactly
-the destination address before a cleanup guard or the whole struct is exposed.
-Thus a callback cannot substitute another allocation for an unwritten field.
-Cached SPSC placement initializes its cursor words directly and composes with
-this nested form in the Wi-Fi RX arena; compact P1/P2 queues retain their layout.
-
-`Placed::replace_into` swaps two distinct, exclusively owned initialized
-values directly between their places, then drops the previous destination in
-the consumed loan's storage. If that destructor unwinds, the new destination
-remains initialized and exclusively owned.
-
 `oer-portable-hand-over`'s `AffineSpscQueue` is its one `unsafe` home: its
 slots are entered by the side its cursors name. The latch, the question and
 the circulation's own module forbid `unsafe`. A cell is written at one site,

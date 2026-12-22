@@ -59,7 +59,7 @@ fails it, and so does a stale entry.
 | Set up, take down | `hil/scenarios/radio-pair`'s level restarts (`level_restart.rs`): ten restarts of each board's task, each judged | stand |
 | | That a stop leaves the state its start begins from, and every split has its reunion | review |
 | A level is a guard | Lints: `mem_forget`, which holds the spelling, not the property (a guard can be leaked another way); `let_underscore_drop`, a guard dropped at once | build |
-| | `clippy.toml` bans `core::mem::ManuallyDrop` (`disallowed_types`): the executor's task stage (a union's fields) and `portable/memory`'s placement loan expect it at their unsafe home with their reason; each quarantine kept until its step expects it at its site, naming the step | build |
+| | `clippy.toml` bans `core::mem::ManuallyDrop` (`disallowed_types`): the executor's task stage (a union's fields) expects it at its unsafe home with its reason; each quarantine kept until its step expects it at its site, naming the step | build |
 | | That a level's set-up has its guard | review |
 | | A stop without a wait answers through its scope: the PHY's `scope::within` tests (the four outcomes in their order, a set-up failed in its middle taken down once, nested scopes taken down in reverse, a take-down's writes after its failed wait) and the receive leaves' journal tests of each level on either arm | build |
 | | That such a level is run by its scope and held by no procedure | review |
