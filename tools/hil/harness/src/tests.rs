@@ -1027,6 +1027,8 @@ fn serve_sampled(mut device: Device, started: sampler::Started) {
             device.send(request.request_id, taken);
         } else if let Some(Ask(value)) = request.decode() {
             device.send(request.request_id, Told(value + 1));
+        } else {
+            device.unanswered();
         }
     }
 }

@@ -58,6 +58,14 @@ A case talks to the device through `Cx`:
 | `call`, `request` | A request's typed response; `call` turns errors into the case's failure, `request` returns them as they came |
 | `reset` | A new boot of the same image through the first rung of the board's ladder and a reopened console; a first rung that fails is the failure by its name, with the rung's own error saying whether the board was touched, and no other is tried; the boot seen last, also before a failed reset, is no reset |
 
+**`--profile[=MICROS]`** prints, for each case and device, which functions its
+hart was in, by a tick every 250 us or as given. The image serves
+`profile/sampler` ([the service](../../../hil/services/profile/README.md)). The ticks
+are taken while the case waits for its responses, every 10 ms, and at its end;
+the functions are those of the image's two ELF files and of the pinned ROM. A
+profile decides no case, and one that did not come is said. A scenario whose
+cases judge it has it always (`Scenario::profiled`, `Cx::profile`).
+
 A refusal, a payload of another type or a reboot fails the
 case; a request that was not sent, a request without a response, a broken
 link or a cancellation leaves it incomplete, and an unconfirmed request

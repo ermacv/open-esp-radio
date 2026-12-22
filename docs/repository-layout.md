@@ -91,10 +91,12 @@ oer/
 hil/agent/
 hil/images/aes/
 hil/probes/{esp32s31-boot-smoke, esp32s31-case-c-sender, esp32s31-hart-extensions,
-    esp32s31-ecc-facts, esp32s31-peer-overdue, esp32s31-rx-ring,
+    esp32s31-ecc-facts, esp32s31-peer-overdue, esp32s31-profile-shares,
+    esp32s31-rx-ring,
     esp32s31-timer-facts}/
-hil/scenarios/{aes, ecc-facts, hart-extensions, radio-pair, timer-facts}/
-hil/services/{aes, ecc-facts, hart-extensions, radio-pair, timer-facts}/
+hil/scenarios/{aes, ecc-facts, hart-extensions, profile-shares, radio-pair, timer-facts}/
+hil/services/{aes, ecc-facts, hart-extensions, profile, profile-shares, radio-pair,
+    timer-facts}/
 ```
 
 Of Bluetooth LE and IEEE 802.15.4 the tree holds the register model's facts

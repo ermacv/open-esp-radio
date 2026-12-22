@@ -1384,12 +1384,15 @@ const ROLES: &[(&str, Role)] = &[
     ("hil/services/aes", Role::HilBinding),
     ("hil/services/radio-pair", Role::HilBinding),
     ("hil/services/ecc-facts", Role::HilBinding),
+    ("hil/services/profile", Role::HilBinding),
+    ("hil/services/profile-shares", Role::HilBinding),
     ("hil/services/timer-facts", Role::HilBinding),
     ("hil/services/hart-extensions", Role::HilBinding),
     ("hil/services/flash-reset", Role::HilBinding),
     ("hil/scenarios/aes", Role::Tool),
     ("hil/scenarios/radio-pair", Role::Tool),
     ("hil/scenarios/ecc-facts", Role::Tool),
+    ("hil/scenarios/profile-shares", Role::Tool),
     ("hil/scenarios/timer-facts", Role::Tool),
     ("hil/scenarios/hart-extensions", Role::Tool),
     ("hil/scenarios/flash-reset", Role::Tool),
@@ -1630,16 +1633,20 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         // the composition writes notes before the console opens and names
         // the records' types, the platform places the console and names the
         // image, and `oer-portable-riscv` raises the fault a test requests.
+        // It serves one service, the profile, over the platform's sampler, whose type names
+        // the image's entry of the interrupt table.
         Role::HilSdkAgent => {
             matches!(
                 to,
                 Role::Sdk
+                    | Role::PlatformContract
                     | Role::HilAgent
                     | Role::HilProtocol
                     | Role::Platform
                     | Role::Composition
                     | Role::Portable
             ) || (to == Role::HardwareAccess && to_path == "portable/riscv")
+                || to_path == "hil/services/profile"
         }
         // A bridge stands only on the codecs it joins.
         Role::Bridge => matches!(

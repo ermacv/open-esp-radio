@@ -419,14 +419,15 @@ impl<'a> DeviceCx<'a> {
         self.linked()?.wait(&self.boot, posted, left)
     }
 
-    /// End the profile of the case so far and count it, for a case that judges
-    /// it; nothing of the case after it is profiled. Without one the case is
+    /// End the profile of the case so far, print it and give it, for a case
+    /// that judges it; nothing of the case after it is profiled. Without one the case is
     /// incomplete: the run's `--profile` or the scenario's own period
     /// ([`Scenario::profiled`]) asks for it.
     pub fn profile(&mut self) -> Result<Table, Failure> {
         self.dut
             .profile(&self.boot)
             .unwrap_or_else(|| Err("the case has no profile".to_owned()))
+            .inspect(|table| println!("{table}"))
             .map_err(Failure::Incomplete)
     }
 

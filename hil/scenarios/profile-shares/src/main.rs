@@ -86,7 +86,10 @@ fn share(table: &Table, name: &str) -> Result<(u8, Permille), Failure> {
 
 /// The share of `micros` a turn.
 const fn known(micros: u32) -> u32 {
-    micros * 1000 / TURN_MICROS
+    match micros.checked_div(TURN_MICROS / 1000) {
+        Some(thousandths) => thousandths,
+        None => 0,
+    }
 }
 
 /// Each function has the share it was given, at its own level, and the rest is
@@ -94,7 +97,6 @@ const fn known(micros: u32) -> u32 {
 fn known_shares(cx: &mut Cx<'_>) -> Result<(), Failure> {
     cx.call(Spin { turns: TURNS }, ANSWER)?;
     let table = cx.profile()?;
-    println!("{table}");
     let (thread, thread_share) = share(&table, "::thread_spins")?;
     let (handler, handler_share) = share(&table, "::handler_spins")?;
     cx.measure(
@@ -135,7 +137,9 @@ fn cost(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// The nanoseconds a tick takes; `None` where the loop was no slower with it.
 fn nanos_a_tick(with: &Spun, without: &Spun) -> Option<u64> {
     let missing = without.rounds.checked_sub(with.rounds)?;
-    (u64::from(missing) * u64::from(PERIOD_MICROS) * 1000).checked_div(u64::from(without.rounds))
+    u64::from(missing)
+        .saturating_mul(u64::from(PERIOD_MICROS).saturating_mul(1000))
+        .checked_div(u64::from(without.rounds))
 }
 
 #[cfg(test)]
