@@ -161,12 +161,24 @@ pub struct End {
     pub memories: Operands,
 }
 
-/// A calculation started and cut after `micros` by `by`.
+/// A calculation started, cut after `micros` by `by`, and followed by
+/// `then`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Cut {
     pub calculate: Calculate,
     pub micros: u16,
     pub by: By,
+    pub then: Then,
+}
+
+/// What the image does right after a cut.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Then {
+    /// Poll `CONF.START` until it is clear.
+    Wait,
+    /// The same work with another scalar and point, set up and started at
+    /// once.
+    Multiply { k: Number, px: Number, py: Number },
 }
 
 /// `CONF.START` as read.
@@ -178,6 +190,8 @@ pub enum Start {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum By {
+    /// Nothing: how the block looks when it is left alone.
+    Nothing,
     /// `CONF.RESET`.
     OwnReset,
     /// `CRYPTO_CTRL0.REG_CRYPTO_ECC_RST_EN`.
@@ -194,6 +208,18 @@ pub struct WasCut {
     pub runs: u32,
     /// The memories after the cut.
     pub memories: Operands,
+    pub next: Next,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Next {
+    /// The cycles from the cut calculation's start to the read that saw
+    /// `CONF.START` clear.
+    Cleared(u32),
+    /// The product that followed.
+    Product { cycles: u32, x: Number, y: Number },
+    /// `CONF.START` was not clear after [`MOST_MICROS`].
+    Late,
 }
 
 /// A calculation whose end is the interrupt, waited for with the hart's

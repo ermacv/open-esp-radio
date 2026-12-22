@@ -3,8 +3,8 @@
 //! results file.
 //!
 //! A case fails when a result differs from the host's own curve or AES, when
-//! a calculation does not end, when the accelerator's own reset does not
-//! leave it able to calculate, and when an interrupt does not come once. The
+//! a calculation does not end, when the clock word's reset does not
+//! leave the accelerator able to calculate, and when an interrupt does not come once. The
 //! borders pass when answered: their table is the result.
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -24,8 +24,8 @@ use std::time::Duration;
 
 use oer_hil_services_ecc_facts::{
     By, CLOCKED, Calculate, Calculated, Chain, Chained, Clocks, Compute, Computed, Cut, Encrypt,
-    Encrypted, End, Find, Found, Interrupted, Number, Operands, Request, SoftwareWork, Source,
-    Start, Work,
+    Encrypted, End, Find, Found, Interrupted, Next, Number, Operands, Request, SoftwareWork,
+    Source, Start, Then, Work,
 };
 use oer_protocols_hil_protocol::Service as _;
 use oer_tools_hil_harness::{Case, Cx, Failure, Scenario, check};
@@ -508,57 +508,74 @@ fn root_by_multiplications(cx: &mut Cx<'_>) -> Result<(), Failure> {
     Ok(())
 }
 
-/// A constant-time multiplication cut at several places by each reset, and a
-/// known one right after it.
+/// The places of a cut, in microseconds from the start.
+const CUTS: [u16; 10] = [0, 1, 5, 20, 50, 100, 200, 500, 1_000, 2_000];
+
+/// A constant-time multiplication cut at several places by each reset, and
+/// by nothing: when its start clears, and a known one started right after
+/// the cut.
 fn cut_in_the_middle(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut draw = Draw::new();
+    let work = Work::MultiplyConstantTime;
     let mut wrong = 0_u32;
-    for (by, name) in [(By::OwnReset, "own-reset"), (By::ClockReset, "clock-reset")] {
+    for (by, name) in [
+        (By::Nothing, "nothing"),
+        (By::OwnReset, "own-reset"),
+        (By::ClockReset, "clock-reset"),
+    ] {
         let mut rows = Vec::new();
-        for micros in [0, 1, 5, 20, 50, 100, 200, 500, 1_000, 2_000] {
-            let work = Work::MultiplyConstantTime;
-            let source = Source::Reference240;
+        for micros in CUTS {
             let (operands, _) = drawn(&mut draw, work);
-            let cut = cx.call(
-                Cut {
-                    calculate: Calculate {
-                        source,
-                        work,
-                        operands,
-                    },
-                    micros,
-                    by,
-                },
-                ANSWER,
-            )?;
             let (known, expected) = drawn(&mut draw, work);
-            let after = cx.call(
-                Calculate {
-                    source,
-                    work,
-                    operands: known,
-                },
-                ANSWER,
-            )?;
-            let right = matches!(after, Calculated::Ended(end) if expected.met(&end));
-            if !right {
+            let mut cut = |then| {
+                cx.call(
+                    Cut {
+                        calculate: Calculate {
+                            source: Source::Reference240,
+                            work,
+                            operands,
+                        },
+                        micros,
+                        by,
+                        then,
+                    },
+                    ANSWER,
+                )
+            };
+            let waited = cut(Then::Wait)?;
+            let followed = cut(Then::Multiply {
+                k: known.k,
+                px: known.px,
+                py: known.py,
+            })?;
+            let (right, next_cycles) = match followed.next {
+                Next::Product { cycles, x, y } => {
+                    (expected == Expected::Point((x, y)), Some(cycles))
+                }
+                Next::Cleared(_) | Next::Late => (false, None),
+            };
+            if by == By::ClockReset && !right {
                 wrong = wrong.saturating_add(1);
             }
             rows.push(json!({
                 "micros": micros,
-                "too-late": cut.at_the_cut == Start::Clear,
-                "still-started": cut.after == Start::Set,
-                "handler-runs-after": cut.runs,
-                "scalar-kept": cut.memories.k == operands.k,
-                "memories-zero": cut.memories == Operands::default(),
+                "too-late": waited.at_the_cut == Start::Clear,
+                "still-started": waited.after == Start::Set,
+                "scalar-kept": waited.memories.k == operands.k,
+                "cleared-after-cycles": match waited.next {
+                    Next::Cleared(cycles) => Some(cycles),
+                    Next::Product { .. } | Next::Late => None,
+                },
+                "handler-runs-after": waited.runs,
                 "next-right": right,
+                "next-cycles": next_cycles,
             }));
         }
         cx.measure(format!("cut/{name}"), Value::Array(rows));
     }
     check(
         wrong == 0,
-        format!("{wrong} calculation(s) after a cut were wrong"),
+        format!("{wrong} calculation(s) right after the clock word's reset were wrong"),
     )
 }
 

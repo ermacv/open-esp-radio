@@ -31,6 +31,11 @@ fn the_largest_messages_fit_one_frame() {
         },
         micros: u16::MAX,
         by: By::ClockReset,
+        then: Then::Multiply {
+            k: full,
+            px: full,
+            py: full,
+        },
     };
     let end = Calculated::Ended(End {
         cycles: u32::MAX,
@@ -42,6 +47,11 @@ fn the_largest_messages_fit_one_frame() {
         after: Start::Clear,
         runs: u32::MAX,
         memories: operands,
+        next: Next::Product {
+            cycles: u32::MAX,
+            x: full,
+            y: full,
+        },
     };
     for (name, length) in [
         ("cut", encoded_length(&cut)),

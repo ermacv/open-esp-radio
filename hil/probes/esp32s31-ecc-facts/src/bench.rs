@@ -9,7 +9,7 @@ use oer_chips_esp32s31_hal::peripherals::ecc::{
 use oer_chips_esp32s31_hal::system::cycles::CycleCounter;
 use oer_hil_services_ecc_facts::{
     self as service, By, Calculate, Calculated, Chain, Chained, Clocks, Cut, Delivered, Encrypt,
-    Encrypted, End, Found, MOST_MICROS, Number, Operands, Start, WasCut, Work,
+    Encrypted, End, Found, MOST_MICROS, Next, Number, Operands, Start, Then, WasCut, Work,
 };
 use oer_ip_espressif_ecc_block::{
     Accelerator, Calculation, Memory, ModBase, SecurityMode, VerificationResult, WorkMode,
@@ -188,16 +188,41 @@ impl Bench {
     pub(crate) fn cut(&mut self, request: &Cut) -> WasCut {
         self.set_up(&request.calculate);
         self.listen();
-        let (at_the_cut, after, memories) = interrupt_free(|| {
+        let (at_the_cut, after, memories, next) = interrupt_free(|| {
             let start = self.cycles.sample();
             self.ecc.start();
             while !self.gone(start, u32::from(request.micros)) {}
             let at_the_cut = self.started();
             match request.by {
+                By::Nothing => {}
                 By::OwnReset => self.ecc.reset(),
                 By::ClockReset => clocks::reset(self.aes.crypto_clock()),
             }
-            (at_the_cut, self.started(), self.memories())
+            let after = self.started();
+            match request.then {
+                Then::Wait => (at_the_cut, after, self.memories(), self.cleared(start)),
+                Then::Multiply { k, px, py } => {
+                    let memories = self.memories();
+                    self.set_up(&Calculate {
+                        operands: Operands {
+                            k,
+                            px,
+                            py,
+                            ..Operands::default()
+                        },
+                        ..request.calculate
+                    });
+                    let next = match self.run() {
+                        Some(cycles) => Next::Product {
+                            cycles,
+                            x: self.ecc.number(Memory::Px),
+                            y: self.ecc.number(Memory::Py),
+                        },
+                        None => Next::Late,
+                    };
+                    (at_the_cut, after, memories, next)
+                }
+            }
         });
         self.wait(DRAIN_MICROS);
         let runs = RUNS.load(Ordering::SeqCst);
@@ -208,6 +233,22 @@ impl Bench {
             after,
             runs,
             memories,
+            next,
+        }
+    }
+
+    /// Poll the start of the calculation begun at `start` to its clearing.
+    fn cleared(&mut self, start: u32) -> Next {
+        loop {
+            let started = self.ecc.is_started();
+            let now = self.cycles.sample().wrapping_sub(start);
+            if !started {
+                return Next::Cleared(now);
+            }
+            if self.gone(start, MOST_MICROS) {
+                clocks::reset(self.aes.crypto_clock());
+                return Next::Late;
+            }
         }
     }
 
