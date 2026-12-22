@@ -17,7 +17,9 @@ oer-portable-mmio = { path = "../../../../portable/mmio" }
 oer-tools-registers-shape = { path = "../../../../tools/registers/shape" }
 
 [dev-dependencies]
+oer-portable-address-space = { path = "../../../../portable/address-space" }
 oer-portable-mmio = { path = "../../../../portable/mmio", features = ["test-support"] }
+oer-tools-test-journal = { path = "../../../../tools/test/journal" }
 
 [lints]
 workspace = true

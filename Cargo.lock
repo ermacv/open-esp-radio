@@ -1937,9 +1937,23 @@ dependencies = [
 name = "oer-ip-espressif-ecc-block"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-mmio",
  "oer-tools-registers-shape",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-ip-espressif-ecc-model"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-ecc-block",
+ "oer-portable-address-space",
+ "oer-portable-mmio",
+ "oer-portable-time",
+ "oer-tools-test-journal",
+ "p256",
 ]
 
 [[package]]

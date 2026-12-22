@@ -15,11 +15,11 @@ registers = ["CONF", "FREE", "INT_ENA", "K%s", "PX%s", "PY%s", "QX%s", "QY%s", "
 sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL"]
 
 [[divisions]]
-name = "Interrupt"
-description = "The raw and the masked status and the clear: the owner is the interrupt's handler, and enables nothing."
-registers = ["INT_RAW", "INT_ST"]
-triggers = [{ register = "INT_CLR", fields = ["CALC_DONE_INT_CLR"] }]
+name = "Status"
+description = "The raw and the masked status and the clear. Two wait for the end of a calculation: the interrupt's handler for a long one, and the driver for one too short for an interrupt. The enable, which is the driver's alone, says whose the end is."
+registers = ["INT_RAW", "INT_ST", "INT_CLR"]
 interrupt = "DONE"
+shared = true
 sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"]
 
 [undivided]

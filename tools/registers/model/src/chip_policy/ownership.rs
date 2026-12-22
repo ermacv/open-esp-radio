@@ -548,31 +548,7 @@ fn check_parts(
                 ));
             }
             if part.shared {
-                let written = word
-                    .fields()
-                    .iter()
-                    .filter(|field| field.class.written())
-                    .collect::<Vec<_>>();
-                // A strobe writes from zero: it leaves zero, no
-                // acknowledgement, in the word's write-one-to-clear fields.
-                let strobes = written
-                    .iter()
-                    .any(|field| field.class == FieldClass::WriteTrigger)
-                    && written.iter().all(|field| {
-                        matches!(
-                            field.class,
-                            FieldClass::WriteTrigger | FieldClass::WriteOneToClear
-                        )
-                    });
-                let stored = matches!(word.fields(), [field]
-                    if matches!(field.class, FieldClass::Plain | FieldClass::WriteOnly));
-                let side_effects = word.template.fifo.is_some()
-                    || word.template.read_side_effect.is_some()
-                    || word.template.data_port.is_some()
-                    || word.command
-                    || word.has(FieldClass::ReadClears)
-                    || (word.has(FieldClass::WriteOneToClear) && !strobes);
-                if side_effects || !(written.is_empty() || strobes || stored) {
+                if word.command || !word.template.shares() {
                     return Err(context.error(
                         &entity,
                         ErrorKind::Shared(format!(
