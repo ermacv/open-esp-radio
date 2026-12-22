@@ -17,6 +17,9 @@ use oer_soc_espressif_esp32s31_pac::{
 /// Where the accelerator lies.
 pub type EccPlacement = At<instances::Ecc>;
 
+/// Where its memories' power lies.
+pub type EccMemoriesPlacement = At<instances::HpSys>;
+
 /// The accelerator, split once from Root.
 pub struct EccParts {
     /// The driver's words.
@@ -43,7 +46,7 @@ impl EccParts {
         Self {
             engine: parts.ecc_engine,
             status: parts.ecc_status,
-            memories: EccMemories(parts.ecc_memory_power),
+            memories: EccMemories::new(parts.ecc_memory_power),
             surroundings: EccSurroundings {
                 divider: parts.ecc_clock_divider,
                 fuses: parts.ecc_fuses,
@@ -53,9 +56,14 @@ impl EccParts {
 }
 
 /// The power of the accelerator's memories.
-pub struct EccMemories<P: Placement = At<instances::HpSys>>(hp_system::EccMemoryPower<P>);
+pub struct EccMemories<P: Placement = EccMemoriesPlacement>(hp_system::EccMemoryPower<P>);
 
 impl<P: Placement> EccMemories<P> {
+    /// The power over its part.
+    pub const fn new(part: hp_system::EccMemoryPower<P>) -> Self {
+        Self(part)
+    }
+
     /// Take the memories' power from the hardware's control and switch it on.
     ///
     /// SOURCE: ESP_IDF_4D80C1B2_S31_ECC_CLOCKS, `ecc_ll_power_up`, in its
@@ -93,7 +101,7 @@ mod tests {
     fn the_memories_are_switched_on_out_of_the_hardware_s_control_and_off_again() {
         let mut words: Vec<u32> = vec![0; instances::hp_sys::SIZE.div_ceil(4)];
         let part = hp_system::EccMemoryPower::host(&mut words).expect("memory holds the part");
-        let mut memories = EccMemories(part);
+        let mut memories = EccMemories::new(part);
         memories.power_down();
         assert!(memories.0.read_ecc_mem_lp_ctrl().ecc_mem_lp_en());
         memories.power_up();

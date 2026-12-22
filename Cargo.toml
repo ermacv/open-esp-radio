@@ -4,6 +4,7 @@ members = [
     "soc/espressif/family/entry",
     "soc/espressif/esp32s31/entry",
     "soc/espressif/esp32s31/drivers/aes",
+    "soc/espressif/esp32s31/drivers/ecc",
     "soc/espressif/esp32s31/ip/hp-sys-clkrst/block",
     "soc/espressif/esp32s31/ip/lp-aon-clkrst/block",
     "soc/espressif/esp32s31/ip/hp-alive-sys/block",

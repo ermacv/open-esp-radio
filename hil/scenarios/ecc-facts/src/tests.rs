@@ -1,5 +1,4 @@
 use super::*;
-use reference::Point;
 
 /// 2 G. SOURCE: NIST's P-256 point multiplication examples (k = 2).
 const TWICE: (Number, Number) = (
@@ -25,7 +24,7 @@ const TWICE: (Number, Number) = (
     ],
 );
 
-fn generator() -> Point {
+fn generator() -> reference::Point {
     let x = [
         0xd898_c296,
         0xf4a1_3945,
@@ -46,7 +45,7 @@ fn generator() -> Point {
         0xfe1a_7f9b,
         0x4fe3_42e2,
     ];
-    Point::of(&x, &y).expect("the generator")
+    reference::Point::of(&x, &y).expect("the generator")
 }
 
 #[test]
@@ -133,4 +132,34 @@ fn a_spread_keeps_its_least_its_most_and_its_mean() {
         spread.value(),
         json!({ "count": 3, "least": 3, "most": 10, "mean": 6 })
     );
+}
+
+#[test]
+fn a_map_is_the_standard_s_example() {
+    // SOURCE: RFC 9380, J.1.1 (P256_XMD:SHA-256_SSWU_RO_, msg = ""): u[0], Q0.
+    let words = |digits: &str| -> Number {
+        core::array::from_fn(|word| {
+            u32::from_str_radix(&digits[8 * (7 - word)..][..8], 16).unwrap()
+        })
+    };
+    let mut value = [0; 12];
+    value[..8].copy_from_slice(&words(
+        "ad5342c66a6dd0ff080df1da0ea1c04b96e0330dd89406465eeba11582515009",
+    ));
+    let point = Point {
+        x: words("ab640a12220d3ff283510ff3f4b1953d09fad35795140b1c5d64f313967934d5"),
+        y: words("dccb558863804a881d4fff3455716c836cef230e5209594ddd33d85c565b19b1"),
+    };
+    assert_eq!(given(reference::Point::mapped(&value)), point);
+}
+
+#[test]
+fn an_x_has_two_points_or_none() {
+    let point = given(Draw::new().point());
+    let odd = point.y[0] & 1 == 1;
+    let of = |x, odd| reference::Point::decompressed(x, odd).map(given);
+    assert_eq!(of(&point.x, odd), Some(point));
+    let other = of(&point.x, !odd).expect("the opposite");
+    assert!(other.x == point.x && other.y != point.y);
+    assert_eq!(of(&PRIME, false), None);
 }

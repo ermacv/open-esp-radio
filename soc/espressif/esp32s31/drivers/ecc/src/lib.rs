@@ -1,0 +1,540 @@
+#![no_std]
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+
+//! The ECC accelerator as an engine of `oer_portable_crypto::curve`.
+//!
+//! [`EccCurve`] is the accelerator set up: its memories' power, its gate and
+//! its reset, and it is a guard, whose destructor takes them down.
+//! [`EccCurve::start`] accepts an operation and starts it, and
+//! [`Running::ended`] is awaited to its end by the task that owns the engine.
+//! What the driver waits with is its executor's: [`Waits`].
+//!
+//! - **A product, a sum and a check** are the block's own calculations. Their
+//!   end is the interrupt's, whose handler clears the status and tells it
+//!   ([`Waits::told`]). `START` says nothing: it reads what was stored.
+//! - **A map and a decompression** are the contract's procedures over the
+//!   block's multiplication modulo p, whose end is polled in a settle. After
+//!   each turn, eight of them, the driver gives its executor's other tasks
+//!   their turn ([`Waits::give_way`]).
+//! - **Every way out** of an operation, its end, a stop or a future let go,
+//!   resets the block by its clock's word and erases the memories: the reset
+//!   alone leaves a scalar where it was
+//!   (`ip/espressif/ecc/facts/sources.toml`, `HW718_S31_ECC_20261222`).
+
+#[cfg(test)]
+extern crate std;
+
+use embassy_futures::select::{Either, select};
+use oer_ip_espressif_ecc_block::{
+    Accelerator, Calculation, Memory, ModBase, Number, Raising, SecurityMode, VerificationResult,
+    WORDS, WorkMode,
+};
+use oer_portable_clock::Timer;
+use oer_portable_crypto::block::EngineStopped;
+use oer_portable_crypto::curve::{
+    Add, Asked, Check, Completion, Decompress, FieldElement, LEN, Map, Multiply, Operation,
+    Verdict,
+    procedure::{Decompression, Mapping, Modular, Turn},
+};
+use oer_portable_mmio::Placement;
+use oer_portable_settle::{Settle, SettleCounter, SettleLimit, settle};
+use oer_portable_time::Duration;
+use oer_soc_espressif_esp32s31_hal::peripherals::{
+    crypto_clocks::{CryptoClocksPlacement, CryptoSource, EccClock},
+    ecc::{EccMemories, EccMemoriesPlacement, EccPlacement},
+};
+use zeroize::{Zeroize, Zeroizing};
+
+/// The settle of one multiplication modulo p.
+///
+/// SOURCE: `HW718_S31_ECC_20261222` (`ip/espressif/ecc/facts/sources.toml`): it
+/// takes 3.1 us from the reference and 17 us from the crystal, of constant
+/// cycles.
+pub const MODULAR_SETTLE: SettleLimit = SettleLimit::constant::<20>();
+
+/// The longest a calculation that raises the interrupt may take, about twice
+/// its longest, a product's.
+///
+/// SOURCE: `HW718_S31_ECC_20261222`: a product takes 7.44 ms from the
+/// reference and 44.66 ms from the crystal.
+const fn limit<P: Placement>(source: &CryptoSource<P>) -> Duration {
+    match source {
+        CryptoSource::Reference240(_) => Duration::from_millis(15),
+        CryptoSource::Crystal => Duration::from_millis(90),
+    }
+}
+
+/// What the driver waits with: the time of its executor, the interrupt's word
+/// of an end, and its executor's other tasks.
+pub trait Waits: Timer {
+    /// Forget the ends told until now. The driver asks it before each
+    /// calculation that raises the interrupt, while the interrupt is off.
+    fn forget(&self);
+
+    /// Until the interrupt's handler tells an end that was not forgotten. The
+    /// handler clears the block's status first.
+    fn told(&self) -> impl Future<Output = ()>;
+
+    /// Let the executor's other tasks have their turn.
+    fn give_way(&self) -> impl Future<Output = ()>;
+}
+
+/// Where the words lie that the driver writes.
+pub trait Places {
+    /// The accelerator's.
+    type Ecc: Placement;
+    /// The crypto clocks'.
+    type Clocks: Placement;
+    /// The memories' power.
+    type Power: Placement;
+}
+
+/// The chip's own words.
+pub struct OnChip;
+
+impl Places for OnChip {
+    type Ecc = EccPlacement;
+    type Clocks = CryptoClocksPlacement;
+    type Power = EccMemoriesPlacement;
+}
+
+/// What stopped the engine: the driver's record. Its asker sees that it
+/// stopped and no more.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EccStop {
+    /// The end of a calculation was not told within its limit.
+    Overdue { work: WorkMode, status: Status },
+    /// A multiplication modulo p did not end within its settle.
+    Unsettled,
+    /// The memories held no number of the field after an end.
+    NoNumber { work: WorkMode },
+}
+
+/// The raw status of a calculation that is overdue.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Status {
+    /// It does not stand: the calculation did not end.
+    Clear,
+    /// It stands: the calculation ended, and its interrupt did not run.
+    Raised,
+}
+
+/// The accelerator, on.
+pub struct EccCurve<'h, 's, H: Places, W: Waits, K: SettleCounter> {
+    accelerator: &'h mut Accelerator<'s, H::Ecc>,
+    clock: EccClock<'h, H::Clocks>,
+    memories: &'h mut EccMemories<H::Power>,
+    waits: W,
+    counter: K,
+    /// What stopped it last; absent until it first stops.
+    last_stop: Option<EccStop>,
+}
+
+impl<'h, 's, H: Places, W: Waits, K: SettleCounter> EccCurve<'h, 's, H, W, K> {
+    /// Switch the accelerator on: its memories' power, its gate and its
+    /// reset, which leaves the interrupt off; and erase what its memories
+    /// hold. Its destructor switches it off.
+    pub fn new(
+        accelerator: &'h mut Accelerator<'s, H::Ecc>,
+        clock: EccClock<'h, H::Clocks>,
+        memories: &'h mut EccMemories<H::Power>,
+        waits: W,
+        counter: K,
+    ) -> Self {
+        let curve = Self {
+            accelerator,
+            clock,
+            memories,
+            waits,
+            counter,
+            last_stop: None,
+        };
+        curve.memories.power_up();
+        curve.clock.run_from_reset();
+        curve.accelerator.erase();
+        curve
+    }
+
+    /// What stopped the engine last, if it ever stopped.
+    pub const fn last_stop(&self) -> Option<EccStop> {
+        self.last_stop
+    }
+
+    /// Accept `operation` and start it: its operands are in the block's
+    /// memories, or in the procedure's, when this returns. It refuses
+    /// nothing; a block that does not run shows itself at the end.
+    pub fn start<A>(&mut self, operation: Operation<'_, A>) -> Running<'_, 's, A, H, W, K> {
+        let limit = limit(self.clock.source());
+        // The ECDSA block takes the accelerator from no operation. The reset
+        // that ended the last one may have let it go.
+        self.accelerator.hold();
+        let mut memories = Loading {
+            accelerator: self.accelerator,
+            clock: &self.clock,
+        };
+        let work = match operation {
+            Operation::Multiply {
+                scalar,
+                point,
+                asked,
+            } => {
+                memories.load(Memory::K, scalar.octets());
+                memories.load_p(point.x(), point.y());
+                Work::Product(memories.raise(&self.waits, WorkMode::PointMultiply), asked)
+            }
+            Operation::Check { x, y, asked } => {
+                memories.load_p(x, y);
+                Work::Check(memories.raise(&self.waits, WorkMode::PointVerify), asked)
+            }
+            Operation::Add {
+                first,
+                second,
+                asked,
+            } => {
+                memories.load_p(first.x(), first.y());
+                memories.load(Memory::Qx, second.x().octets());
+                memories.load(Memory::Qy, second.y().octets());
+                memories.load(Memory::Qz, &ONE);
+                Work::Sum(memories.raise(&self.waits, WorkMode::PointAdd), asked)
+            }
+            Operation::Map { value, asked } => {
+                Work::Map(memories.poll(), Mapping::new(value), asked)
+            }
+            Operation::Decompress { x, y, asked } => {
+                Work::Decompress(memories.poll(), Decompression::new(x, y), asked)
+            }
+        };
+        Running {
+            work,
+            waits: &self.waits,
+            counter: &self.counter,
+            limit,
+            last_stop: &mut self.last_stop,
+        }
+    }
+}
+
+/// The accelerator while an operation's operands go into it.
+struct Loading<'e, 's, P: Placement, C: Placement> {
+    accelerator: &'e mut Accelerator<'s, P>,
+    clock: &'e EccClock<'e, C>,
+}
+
+impl<'e, 's, P: Placement, C: Placement> Loading<'e, 's, P, C> {
+    fn load(&mut self, memory: Memory, octets: &[u8; LEN]) {
+        self.accelerator.load(memory, &words(octets));
+    }
+
+    /// The operand P.
+    fn load_p(&mut self, x: &FieldElement, y: &FieldElement) {
+        self.load(Memory::Px, x.octets());
+        self.load(Memory::Py, y.octets());
+    }
+
+    /// Start `work` over the memories, whose end the interrupt tells.
+    fn raise(self, waits: &impl Waits, work: WorkMode) -> Calculating<'e, Raising<'e, 's, P>, C> {
+        // The interrupt is off until `raise` turns it on.
+        waits.forget();
+        Calculating {
+            block: self.accelerator.raise(calculation(work)),
+            clock: self.clock,
+            work,
+        }
+    }
+
+    /// Calculate with the end polled each time.
+    const fn poll(self) -> Calculating<'e, &'e mut Accelerator<'s, P>, C> {
+        Calculating {
+            block: self.accelerator,
+            clock: self.clock,
+            work: WorkMode::ModMultiply,
+        }
+    }
+}
+
+/// `work` on P-256, modulo p.
+///
+/// SOURCE: `TRM_S31_V02_ECC`, 14.4.3: the constant-time mode is a
+/// multiplication's of a point.
+const fn calculation(work: WorkMode) -> Calculation {
+    Calculation {
+        work,
+        base: ModBase::Prime,
+        security: match work {
+            WorkMode::PointMultiply => SecurityMode::ConstantTime,
+            _ => SecurityMode::Plain,
+        },
+    }
+}
+
+/// The accelerator, or a calculation that holds it, for a stop.
+trait Memories {
+    fn erase(&mut self);
+}
+
+impl<P: Placement> Memories for Raising<'_, '_, P> {
+    fn erase(&mut self) {
+        Raising::erase(self);
+    }
+}
+
+impl<P: Placement> Memories for &mut Accelerator<'_, P> {
+    fn erase(&mut self) {
+        Accelerator::erase(self);
+    }
+}
+
+/// An operation's calculations of the kind `work`. Its destructor ends them,
+/// whatever the block does, and erases what they leave: the block's reset by
+/// its clock's word, then zero into every memory.
+struct Calculating<'e, B: Memories, C: Placement> {
+    block: B,
+    clock: &'e EccClock<'e, C>,
+    work: WorkMode,
+}
+
+impl<B: Memories, C: Placement> Drop for Calculating<'_, B, C> {
+    fn drop(&mut self) {
+        self.clock.reset();
+        self.block.erase();
+    }
+}
+
+/// The calculations of one operation, and the maker of its completion.
+enum Work<'e, 's, A, P: Placement, C: Placement> {
+    Product(Told<'e, 's, P, C>, Asked<A, Multiply>),
+    Check(Told<'e, 's, P, C>, Asked<A, Check>),
+    Sum(Told<'e, 's, P, C>, Asked<A, Add>),
+    Map(Settled<'e, 's, P, C>, Mapping, Asked<A, Map>),
+    Decompress(Settled<'e, 's, P, C>, Decompression, Asked<A, Decompress>),
+}
+
+/// A calculation whose end the interrupt tells.
+type Told<'e, 's, P, C> = Calculating<'e, Raising<'e, 's, P>, C>;
+/// Calculations whose ends are polled.
+type Settled<'e, 's, P, C> = Calculating<'e, &'e mut Accelerator<'s, P>, C>;
+
+/// An operation that was started. Let go, it is stopped, and nobody is
+/// answered: its owner awaits [`Self::ended`].
+#[must_use = "await its end"]
+pub struct Running<'e, 's, A, H: Places, W: Waits, K: SettleCounter> {
+    work: Work<'e, 's, A, H::Ecc, H::Clocks>,
+    waits: &'e W,
+    counter: &'e K,
+    limit: Duration,
+    last_stop: &'e mut Option<EccStop>,
+}
+
+impl<A, H: Places, W: Waits, K: SettleCounter> Running<'_, '_, A, H, W, K> {
+    /// The operation's end. The task that owns the engine awaits it.
+    pub async fn ended(self) -> Completion<A> {
+        let Self {
+            work,
+            waits,
+            counter,
+            limit,
+            last_stop,
+        } = self;
+        match work {
+            Work::Product(product, asked) => {
+                match product
+                    .end(waits, limit)
+                    .await
+                    .and_then(|()| product.point())
+                {
+                    Ok((x, y)) => asked.product(x, y),
+                    Err(stop) => asked.stopped(recorded(last_stop, stop)),
+                }
+            }
+            Work::Check(check, asked) => match check.end(waits, limit).await {
+                Ok(()) => asked.verdict(match check.block.verdict() {
+                    VerificationResult::OnCurve => Verdict::OnCurve,
+                    VerificationResult::OffCurve => Verdict::Off,
+                }),
+                Err(stop) => asked.stopped(recorded(last_stop, stop)),
+            },
+            Work::Sum(sum, asked) => match sum.end(waits, limit).await.and_then(|()| sum.point()) {
+                Ok((x, y)) => asked.sum(finite(x, y)),
+                Err(stop) => asked.stopped(recorded(last_stop, stop)),
+            },
+            Work::Map(mut settled, mut mapping, asked) => loop {
+                match mapping.turn(&mut settled.products(counter, last_stop)) {
+                    Ok(Turn::Going) => waits.give_way().await,
+                    Ok(Turn::Ended(point)) => break asked.mapped(&point),
+                    Err(stopped) => break asked.stopped(stopped),
+                }
+            },
+            Work::Decompress(mut settled, mut search, asked) => loop {
+                match search.turn(&mut settled.products(counter, last_stop)) {
+                    Ok(Turn::Going) => waits.give_way().await,
+                    Ok(Turn::Ended(candidate)) => break asked.decompressed(candidate),
+                    Err(stopped) => break asked.stopped(stopped),
+                }
+            },
+        }
+    }
+}
+
+/// Record `stop`, and answer that the engine stopped.
+const fn recorded(last_stop: &mut Option<EccStop>, stop: EccStop) -> EngineStopped {
+    *last_stop = Some(stop);
+    EngineStopped
+}
+
+/// The coordinates of a sum, or none: it is infinity, whose coordinates the
+/// block gives as zeros. No point of the curve has them.
+///
+/// SOURCE: `HW718_S31_ECC_20261222`.
+fn finite(x: FieldElement, y: FieldElement) -> Option<(FieldElement, FieldElement)> {
+    let any = x
+        .octets()
+        .iter()
+        .chain(y.octets())
+        .fold(0, |any, octet| any | octet);
+    (any != 0).then_some((x, y))
+}
+
+impl<P: Placement, C: Placement> Told<'_, '_, P, C> {
+    /// Wait for the end that the interrupt's handler tells.
+    async fn end(&self, waits: &impl Waits, limit: Duration) -> Result<(), EccStop> {
+        match select(waits.told(), waits.wait_for(limit)).await {
+            Either::First(()) => Ok(()),
+            Either::Second(_) => Err(EccStop::Overdue {
+                work: self.work,
+                status: if self.block.is_untold() {
+                    Status::Raised
+                } else {
+                    Status::Clear
+                },
+            }),
+        }
+    }
+
+    /// The point the calculation left in the memories of P.
+    fn point(&self) -> Result<(FieldElement, FieldElement), EccStop> {
+        let coordinate = |memory| {
+            let mut number = Zeroizing::new(ZERO);
+            self.block.read(memory, &mut number);
+            element(&number).ok_or(EccStop::NoNumber { work: self.work })
+        };
+        Ok((coordinate(Memory::Px)?, coordinate(Memory::Py)?))
+    }
+}
+
+impl<'s, P: Placement, C: Placement> Settled<'_, 's, P, C> {
+    /// The block's multiplication for one turn of a procedure.
+    const fn products<'t, K: SettleCounter>(
+        &'t mut self,
+        counter: &'t K,
+        last_stop: &'t mut Option<EccStop>,
+    ) -> Products<'t, 's, P, K> {
+        Products {
+            accelerator: self.block,
+            counter,
+            last_stop,
+        }
+    }
+}
+
+/// The block's multiplication modulo p.
+struct Products<'t, 's, P: Placement, K: SettleCounter> {
+    accelerator: &'t mut Accelerator<'s, P>,
+    counter: &'t K,
+    last_stop: &'t mut Option<EccStop>,
+}
+
+impl<P: Placement, K: SettleCounter> Products<'_, '_, P, K> {
+    fn product(
+        &mut self,
+        value: &FieldElement,
+        by: &FieldElement,
+    ) -> Result<FieldElement, EccStop> {
+        self.accelerator.load(Memory::Px, &words(value.octets()));
+        self.accelerator.load(Memory::Py, &words(by.octets()));
+        let polled = self.accelerator.poll(calculation(WorkMode::ModMultiply));
+        settle(Settle::new(MODULAR_SETTLE, self.counter), || {
+            polled.is_ended().then_some(())
+        })
+        .map_err(|_| EccStop::Unsettled)?;
+        let mut number = Zeroizing::new(ZERO);
+        self.accelerator.read(Memory::Py, &mut number);
+        element(&number).ok_or(EccStop::NoNumber {
+            work: WorkMode::ModMultiply,
+        })
+    }
+}
+
+impl<P: Placement, K: SettleCounter> Modular for Products<'_, '_, P, K> {
+    fn multiply(
+        &mut self,
+        value: &mut FieldElement,
+        by: &FieldElement,
+    ) -> Result<(), EngineStopped> {
+        match self.product(value, by) {
+            Ok(product) => {
+                *value = product;
+                Ok(())
+            }
+            Err(stop) => Err(recorded(self.last_stop, stop)),
+        }
+    }
+}
+
+/// The accelerator goes off: reset, its memories erased, its gate closed and
+/// its memories without power.
+impl<H: Places, W: Waits, K: SettleCounter> Drop for EccCurve<'_, '_, H, W, K> {
+    fn drop(&mut self) {
+        self.clock.reset();
+        self.accelerator.erase();
+        self.clock.close();
+        self.memories.power_down();
+    }
+}
+
+/// Zero, as the memories hold a number.
+const ZERO: Number = [0; WORDS];
+
+/// One, most significant octet first: the third coordinate of a point that is
+/// given by its two.
+const ONE: [u8; LEN] = {
+    let mut one = [0; LEN];
+    one[LEN - 1] = 1;
+    one
+};
+
+/// The number of `octets`, most significant first, as the memories hold it:
+/// its least significant word first.
+fn words(octets: &[u8; LEN]) -> Zeroizing<Number> {
+    let mut number = Zeroizing::new(ZERO);
+    let (words, _) = octets.as_chunks::<4>();
+    for (word, octets) in number.iter_mut().zip(words.iter().rev()) {
+        *word = u32::from_be_bytes(*octets);
+    }
+    number
+}
+
+/// The field's element that a memory holds as `number`; `None` from p on.
+fn element(number: &Number) -> Option<FieldElement> {
+    let mut octets = [0; LEN];
+    let (words, _) = octets.as_chunks_mut::<4>();
+    for (octets, word) in words.iter_mut().rev().zip(number) {
+        *octets = word.to_be_bytes();
+    }
+    let element = FieldElement::new(&octets);
+    octets.zeroize();
+    element
+}
+
+#[cfg(test)]
+mod tests;

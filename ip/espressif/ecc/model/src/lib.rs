@@ -156,6 +156,13 @@ impl Ecc {
         }
     }
 
+    /// Every word of every memory is `word`: what an earlier user left.
+    pub fn fill(&self, word: u32) {
+        for memory in &self.memories {
+            memory.set([word; k::COUNT]);
+        }
+    }
+
     /// From now on a calculation ends as `ending` says.
     pub fn ends(&self, ending: Ending) {
         self.ending.set(ending);

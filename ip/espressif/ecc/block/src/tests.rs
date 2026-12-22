@@ -33,7 +33,7 @@ fn engine(words: &mut [u32]) -> Engine<Host<'_>> {
 type Log = JournalLog<AsWritten>;
 
 /// `body` with the block's two parts over one memory filled with `fill`; the
-/// stores it makes after the split's own, in their order.
+/// stores it makes, in their order. The split makes none.
 fn stores(
     fill: u32,
     body: impl for<'a, 's> FnOnce(Accelerator<'s, Hooked<'a, Log>>, Done<'s, Hooked<'a, Log>>),
@@ -45,18 +45,11 @@ fn stores(
     let engine = Engine::new(Block::hooked(&log, memory).expect("the engine"));
     let (accelerator, done) = split(engine, &status);
     body(accelerator, done);
-    let mut stores: Vec<_> = log
-        .accesses()
+    log.accesses()
         .into_iter()
         .filter(|access| access.direction == Direction::Write)
         .map(|access| (access.offset, access.value))
-        .collect();
-    // The split turns the interrupt off.
-    assert_eq!(
-        stores.remove(0),
-        (at(int_ena::OFFSET), fill & !int_ena::CALC_DONE_INT_ENA_MASK)
-    );
-    stores
+        .collect()
 }
 
 fn at(offset: usize) -> Offset {

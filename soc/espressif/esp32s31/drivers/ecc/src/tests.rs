@@ -1,0 +1,561 @@
+//! The engine over a journal of register accesses, the block answered by its
+//! model (`oer-ip-espressif-ecc-model`) behind its clock's word and its
+//! memories' power: what each operation answers, beside the software engine,
+//! what it leaves, and what stops it.
+
+use core::{
+    cell::{Cell, RefCell},
+    pin::pin,
+    task::{Context, Poll, Waker},
+};
+
+use oer_ip_espressif_ecc_block::{
+    Done,
+    registers::{Engine, Status as StatusWords, conf, free},
+    split,
+};
+use oer_ip_espressif_ecc_model::{Ecc, Ending, Pace};
+use oer_portable_clock::Clock;
+use oer_portable_crypto::curve::{Kind, MAP_LEN, Parity, Point, Request, Scalar, Step};
+use oer_portable_mmio::{Block, hook::Hooked};
+use oer_portable_time::Instant;
+use oer_portable_time_virtual::VirtualCounter;
+use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{
+    CryptoClocks, CryptoClocksOn, Reference240,
+};
+use oer_soc_espressif_esp32s31_pac::{
+    hp_sys_clkrst::{CryptoClock, Reference240 as Reference240Word, crypto_ctrl0},
+    hp_system::{EccMemoryPower, ecc_mem_lp_ctrl},
+};
+use oer_soc_espressif_esp32s31_testing_models::regions;
+use oer_tools_test_journal::{Answers, JournalLog, Read, Region, RunInstant, Write, offset};
+
+use super::*;
+
+/// The accelerator in its chip: its clock's word and its memories' power
+/// decide whether it is there.
+struct Chip {
+    ecc: Ecc,
+    clocks: Cell<u32>,
+    power: Cell<u32>,
+    /// The accelerator was reached while it had no clock, stood in reset or
+    /// had no memories.
+    dark: Cell<bool>,
+    /// Whether the ECDSA block may take the accelerator, as its reset leaves
+    /// it.
+    free: Cell<bool>,
+    /// A calculation started while the block was free, or a multiplication of
+    /// a point without the constant-time mode.
+    loose: Cell<bool>,
+}
+
+impl Chip {
+    fn is_on(&self) -> bool {
+        let clocks = self.clocks.get();
+        let open = crypto_ctrl0::REG_CRYPTO_SYS_CLK_EN_MASK
+            | crypto_ctrl0::REG_CRYPTO_SEC_CLK_EN_MASK
+            | crypto_ctrl0::REG_CRYPTO_ECC_CLK_EN_MASK;
+        let held = crypto_ctrl0::REG_CRYPTO_RST_EN_MASK
+            | crypto_ctrl0::REG_CRYPTO_ECC_RST_EN_MASK
+            | crypto_ctrl0::REG_CRYPTO_ECDSA_RST_EN_MASK;
+        clocks & open == open
+            && clocks & held == 0
+            && self.power.get() & ecc_mem_lp_ctrl::ECC_MEM_LP_EN_MASK == 0
+    }
+
+    fn reached(&self, region: Region) {
+        if region == regions::ecc::REGION && !self.is_on() {
+            self.dark.set(true);
+        }
+    }
+}
+
+impl Answers for Chip {
+    fn written(&self, write: &Write) {
+        self.reached(write.region);
+        if write.region == regions::hp_sys_clkrst::REGION
+            && write.offset == offset!(crypto_ctrl0::OFFSET)
+        {
+            self.clocks.set(write.word);
+            if write.word & crypto_ctrl0::REG_CRYPTO_ECC_RST_EN_MASK != 0 {
+                self.ecc.reset(write.now);
+                self.free.set(true);
+            }
+        }
+        if write.region == regions::ecc::REGION {
+            if write.offset == offset!(free::OFFSET) {
+                self.free.set(write.word & free::FREE_MASK != 0);
+            }
+            if write.offset == offset!(conf::OFFSET) && write.word & conf::START_MASK != 0 {
+                let multiplies = (write.word & conf::WORK_MODE_MASK)
+                    >> conf::WORK_MODE_MASK.trailing_zeros()
+                    == WorkMode::PointMultiply.bits().get();
+                let constant = write.word & conf::SECURITY_MODE_MASK != 0;
+                if self.free.get() || (multiplies && !constant) {
+                    self.loose.set(true);
+                }
+            }
+        }
+        if write.region == regions::hp_sys::REGION
+            && write.offset == offset!(ecc_mem_lp_ctrl::OFFSET)
+        {
+            self.power.set(write.word);
+        }
+        self.ecc.written(write);
+    }
+
+    fn answer(&self, read: &Read) -> u32 {
+        self.reached(read.region);
+        self.ecc.answer(read).unwrap_or_else(|| read.written())
+    }
+}
+
+type Log = JournalLog<Chip>;
+
+struct Hooks<'a>(core::marker::PhantomData<&'a Log>);
+
+impl<'a> Places for Hooks<'a> {
+    type Ecc = Hooked<'a, Log>;
+    type Clocks = Hooked<'a, Log>;
+    type Power = Hooked<'a, Log>;
+}
+
+/// Whether the interrupt's handler runs when its line is raised.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Handler {
+    Runs,
+    Never,
+}
+
+/// The executor of the engine's task, its time the journal's, and the
+/// interrupt's handler.
+struct Executor<'a> {
+    log: &'a Log,
+    done: RefCell<Done<'a, Hooked<'a, Log>>>,
+    handler: Cell<Handler>,
+    told: Cell<bool>,
+    /// How often the engine gave way.
+    ways: Cell<usize>,
+}
+
+fn now(log: &Log) -> RunInstant {
+    RunInstant::from_micros(u64::from(log.time().now()))
+}
+
+impl Executor<'_> {
+    /// A microsecond passes; the handler runs if its line is raised.
+    fn tick(&self) {
+        self.log.time().advance(1);
+        if self.handler.get() == Handler::Runs && self.log.answers().ecc.raises(now(self.log)) {
+            self.done.borrow_mut().acknowledge();
+            self.told.set(true);
+        }
+    }
+
+    /// `future` to its end, a microsecond a poll.
+    fn run<T>(&self, future: impl Future<Output = T>) -> T {
+        let mut future = pin!(future);
+        let mut cx = Context::from_waker(Waker::noop());
+        for _ in 0..200_000 {
+            if let Poll::Ready(value) = future.as_mut().poll(&mut cx) {
+                return value;
+            }
+            self.tick();
+        }
+        panic!("the engine ends within 200 ms");
+    }
+}
+
+/// The executor as the engine waits with it.
+#[derive(Clone, Copy)]
+struct Lent<'e, 'a>(&'e Executor<'a>);
+
+fn until(ready: impl Fn() -> bool) -> impl Future<Output = ()> {
+    core::future::poll_fn(move |_| {
+        if ready() {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+}
+
+impl Clock for Lent<'_, '_> {
+    fn now(&self) -> Instant {
+        Instant::from_micros(u64::from(self.0.log.time().now()))
+    }
+}
+
+impl Timer for Lent<'_, '_> {
+    fn wait_until(&self, deadline: Instant) -> impl Future<Output = ()> {
+        until(move || self.now() >= deadline)
+    }
+}
+
+impl Waits for Lent<'_, '_> {
+    fn forget(&self) {
+        self.0.told.set(false);
+    }
+
+    fn told(&self) -> impl Future<Output = ()> {
+        until(|| self.0.told.take())
+    }
+
+    fn give_way(&self) -> impl Future<Output = ()> {
+        self.0.ways.set(self.0.ways.get() + 1);
+        let polls = Cell::new(0);
+        until(move || polls.replace(1) == 1)
+    }
+}
+
+type Curve<'h, 's, 'a> = EccCurve<'h, 's, Hooks<'a>, Lent<'h, 'a>, &'h VirtualCounter>;
+
+/// The crypto clocks' source of a test.
+#[derive(Clone, Copy, Debug)]
+enum From {
+    Reference,
+    Crystal,
+}
+
+/// `body` with the crypto clocks on and what the engine is made of. The words
+/// of the chip are ones where nothing was written.
+fn with(
+    source: From,
+    pace: Pace,
+    body: impl for<'a> FnOnce(&Executor<'a>, &mut dyn FnMut(&mut dyn FnMut(&mut Curve<'_, '_, 'a>))),
+) {
+    let mut log = JournalLog::new(Chip {
+        ecc: Ecc::new(regions::ecc::REGION, pace),
+        clocks: Cell::new(u32::MAX),
+        power: Cell::new(u32::MAX),
+        dark: Cell::new(false),
+        free: Cell::new(true),
+        loose: Cell::new(false),
+    });
+    let ecc = log.block(regions::ecc::REGION, u32::MAX);
+    let clocks = log.block(regions::hp_sys_clkrst::REGION, u32::MAX);
+    let system = log.block(regions::hp_sys::REGION, u32::MAX);
+    let log = &log;
+    let status = StatusWords::new(Block::hooked(log, ecc).expect("the status"));
+    let word = CryptoClock::new(Block::hooked(log, clocks).expect("the clocks"));
+    let reference = Reference240Word::new(Block::hooked(log, clocks).expect("the reference"));
+    let mut memories = EccMemories::new(EccMemoryPower::new(
+        Block::hooked(log, system).expect("the power"),
+    ));
+    let mut clocks: CryptoClocksOn<_> = CryptoClocks::new(word).set_up(match source {
+        From::Reference => CryptoSource::Reference240(Reference240::new(reference)),
+        From::Crystal => CryptoSource::Crystal,
+    });
+    let engine = Engine::new(Block::hooked(log, ecc).expect("the engine"));
+    let (mut accelerator, done) = split(engine, &status);
+    let executor = Executor {
+        log,
+        done: RefCell::new(done),
+        handler: Cell::new(Handler::Runs),
+        told: Cell::new(false),
+        ways: Cell::new(0),
+    };
+    body(&executor, &mut |run| {
+        let mut curve: Curve<'_, '_, '_> = EccCurve::new(
+            &mut accelerator,
+            clocks.lend().ecc,
+            &mut memories,
+            Lent(&executor),
+            log.time(),
+        );
+        run(&mut curve);
+    });
+    let chip = log.answers();
+    assert!(!chip.dark.get(), "the block was reached while it was off");
+    assert!(
+        !chip.loose.get(),
+        "a start without the hold or the constant time"
+    );
+}
+
+/// `body` with the engine once.
+fn on(source: From, pace: Pace, body: impl for<'a> Fn(&Executor<'a>, &mut Curve<'_, '_, 'a>)) {
+    with(source, pace, |executor, engine| {
+        engine(&mut |curve| body(executor, curve));
+    });
+}
+
+/// Nothing runs, nothing is in the memories, and the interrupt is off.
+fn is_erased(executor: &Executor<'_>) -> bool {
+    let (chip, now) = (executor.log.answers(), now(executor.log));
+    !chip.ecc.runs(now)
+        && !chip.ecc.raises(now)
+        && Memory::ALL
+            .iter()
+            .all(|memory| chip.ecc.number(*memory, now) == ZERO)
+}
+
+struct Asker;
+
+/// What the engine answers to `step`, and that it leaves nothing.
+fn ask<'s, S: Step<Lent<'s> = ()>>(
+    executor: &Executor<'_>,
+    curve: &mut Curve<'_, '_, '_>,
+    step: &'s S,
+) -> Result<<S::Kind as Kind>::Answer, EngineStopped> {
+    let running = curve.start(step.ask((), &Asker).into_operation());
+    let answer = executor.run(running.ended()).answer(step);
+    assert!(is_erased(executor));
+    answer
+}
+
+/// What the software engine answers to `step`.
+fn software<'s, S: Step<Lent<'s> = ()>>(step: &'s S) -> <S::Kind as Kind>::Answer {
+    oer_portable_curve_software::run(step.ask((), &Asker).into_operation())
+        .answer(step)
+        .unwrap_or_else(|_| panic!("software does not stop"))
+}
+
+macro_rules! steps {
+    ($($name:ident($($field:ident: $type:ty),*) = $kind:ident, $request:ident;)*) => {$(
+        struct $name { $($field: $type),* }
+
+        impl Step for $name {
+            type Kind = $kind;
+            type Lent<'a> = ();
+
+            fn ask<'a, A>(&'a self, (): (), by: &A) -> Request<'a, A, $kind> {
+                Request::$request(by, $(&self.$field),*)
+            }
+        }
+    )*};
+}
+
+steps! {
+    Times(scalar: Scalar, point: Point) = Multiply, multiply;
+    IsPoint(x: FieldElement, y: FieldElement) = Check, check;
+    Plus(first: Point, second: Point) = Add, add;
+    Mapped(value: [u8; MAP_LEN]) = Map, map;
+    Of(x: [u8; LEN], y: Parity) = Decompress, decompress;
+}
+
+fn small(value: u8) -> [u8; LEN] {
+    let mut octets = [0; LEN];
+    octets[LEN - 1] = value;
+    octets
+}
+
+/// A scalar with a bit in every word.
+const LONG: [u8; LEN] = {
+    let mut octets = [0; LEN];
+    let mut at = 0;
+    while at < LEN {
+        octets[at] = 7 * at as u8 + 1;
+        at += 1;
+    }
+    octets
+};
+
+fn times(scalar: [u8; LEN], point: Point) -> Times {
+    Times {
+        scalar: Scalar::new(&scalar).expect("a scalar"),
+        point,
+    }
+}
+
+fn octets(point: &Point) -> ([u8; LEN], [u8; LEN]) {
+    (*point.x().octets(), *point.y().octets())
+}
+
+fn element(octets: &[u8; LEN]) -> FieldElement {
+    FieldElement::new(octets).expect("below p")
+}
+
+/// The engine after `body` still answers.
+fn answers(executor: &Executor<'_>, curve: &mut Curve<'_, '_, '_>) {
+    let step = times(LONG, Point::GENERATOR);
+    let answer = ask(executor, curve, &step).expect("it runs");
+    assert_eq!(octets(&answer), octets(&software(&step)));
+}
+
+const BOTH: [(From, Pace); 2] = [
+    (From::Reference, Pace::REFERENCE_240),
+    (From::Crystal, Pace::CRYSTAL),
+];
+
+#[test]
+fn every_operation_answers_as_the_software_does_from_either_source() {
+    for (source, pace) in BOTH {
+        on(source, pace, |executor, curve| {
+            let g = || Point::GENERATOR;
+            answers(executor, curve);
+            let other = software(&times(LONG, g()));
+            for (first, second) in [
+                (g(), other.duplicate()),
+                (other.duplicate(), other.duplicate()),
+                (g(), g().negated()),
+            ] {
+                let step = Plus { first, second };
+                let answer = ask(executor, curve, &step).expect("it runs");
+                assert_eq!(
+                    answer.as_ref().map(octets),
+                    software(&step).as_ref().map(octets)
+                );
+            }
+            for (x, y) in [(g(), g()), (g(), other.duplicate())] {
+                let step = IsPoint {
+                    x: element(x.x().octets()),
+                    y: element(y.y().octets()),
+                };
+                let answer = ask(executor, curve, &step).expect("it runs");
+                assert_eq!(
+                    answer.as_ref().map(octets),
+                    software(&step).as_ref().map(octets)
+                );
+            }
+            for fill in [0, 1, 0x5a, 0xff] {
+                let step = Mapped {
+                    value: [fill; MAP_LEN],
+                };
+                let answer = ask(executor, curve, &step).expect("it runs");
+                assert_eq!(octets(&answer), octets(&software(&step)));
+            }
+            // An x of either kind is among these, and one that is no number
+            // of the field.
+            let mut points = [0, 0];
+            for x in (1..8).map(small).chain([[0xff; LEN]]) {
+                let step = Of {
+                    x,
+                    y: Parity::of(&small(1)),
+                };
+                let answer = ask(executor, curve, &step).expect("it runs").point();
+                assert_eq!(
+                    answer.as_ref().map(octets),
+                    software(&step).point().as_ref().map(octets)
+                );
+                points[usize::from(answer.is_some())] += 1;
+            }
+            assert!(points[0] > 1 && points[1] > 0);
+            assert_eq!(curve.last_stop(), None);
+        });
+    }
+}
+
+#[test]
+fn a_procedure_gives_way_after_each_turn_and_a_calculation_never() {
+    on(From::Reference, Pace::REFERENCE_240, |executor, curve| {
+        answers(executor, curve);
+        assert_eq!(executor.ways.replace(0), 0);
+        let map = Mapped {
+            value: [3; MAP_LEN],
+        };
+        ask(executor, curve, &map).expect("it runs");
+        assert_eq!(executor.ways.replace(0), Mapping::TURNS - 1);
+        let search = Of {
+            x: small(5),
+            y: Parity::of(&small(0)),
+        };
+        ask(executor, curve, &search).expect("it runs");
+        assert_eq!(executor.ways.replace(0), Decompression::TURNS - 1);
+    });
+}
+
+#[test]
+fn an_operation_let_go_is_stopped_and_erased_and_the_next_is_right() {
+    on(From::Reference, Pace::REFERENCE_240, |executor, curve| {
+        let product = times(LONG, Point::GENERATOR);
+        let map = Mapped {
+            value: [3; MAP_LEN],
+        };
+        for polls in [0, 1, 40, 7_000] {
+            let mut cx = Context::from_waker(Waker::noop());
+            let running = curve.start(product.ask((), &Asker).into_operation());
+            assert!(!is_erased(executor));
+            {
+                let mut ended = pin!(running.ended());
+                for _ in 0..polls {
+                    assert!(ended.as_mut().poll(&mut cx).is_pending());
+                    executor.tick();
+                }
+            }
+            assert!(is_erased(executor));
+            answers(executor, curve);
+            {
+                let running = curve.start(map.ask((), &Asker).into_operation());
+                let mut ended = pin!(running.ended());
+                for _ in 0..polls.min(20) {
+                    assert!(ended.as_mut().poll(&mut cx).is_pending());
+                }
+            }
+            assert!(is_erased(executor));
+            answers(executor, curve);
+        }
+    });
+}
+
+#[test]
+fn a_block_that_does_not_end_stops_the_operation_alone() {
+    on(From::Reference, Pace::REFERENCE_240, |executor, curve| {
+        let ecc = &executor.log.answers().ecc;
+        let map = Mapped {
+            value: [3; MAP_LEN],
+        };
+        ecc.ends(Ending::Never);
+        let start = executor.log.time().now();
+        assert!(ask(executor, curve, &times(LONG, Point::GENERATOR)).is_err());
+        assert!((15_000..15_100).contains(&(executor.log.time().now() - start)));
+        assert_eq!(
+            curve.last_stop(),
+            Some(EccStop::Overdue {
+                work: WorkMode::PointMultiply,
+                status: Status::Clear,
+            })
+        );
+        assert!(ask(executor, curve, &map).is_err());
+        assert_eq!(curve.last_stop(), Some(EccStop::Unsettled));
+        ecc.ends(Ending::InTime);
+        answers(executor, curve);
+    });
+}
+
+#[test]
+fn an_interrupt_that_does_not_run_is_told_apart_and_its_late_word_is_no_later_end() {
+    on(From::Reference, Pace::REFERENCE_240, |executor, curve| {
+        executor.handler.set(Handler::Never);
+        assert!(ask(executor, curve, &times(LONG, Point::GENERATOR)).is_err());
+        assert_eq!(
+            curve.last_stop(),
+            Some(EccStop::Overdue {
+                work: WorkMode::PointMultiply,
+                status: Status::Raised,
+            })
+        );
+        executor.handler.set(Handler::Runs);
+        // The word of an end nobody waited for.
+        executor.told.set(true);
+        answers(executor, curve);
+    });
+}
+
+#[test]
+fn a_product_from_the_crystal_is_overdue_by_the_reference_s_limit() {
+    on(From::Reference, Pace::CRYSTAL, |executor, curve| {
+        assert!(ask(executor, curve, &times(LONG, Point::GENERATOR)).is_err());
+    });
+}
+
+#[test]
+fn the_engine_goes_off_with_its_value_and_comes_on_again_as_the_first_time() {
+    with(From::Reference, Pace::REFERENCE_240, |executor, engine| {
+        let chip = executor.log.answers();
+        for _ in 0..2 {
+            assert!(!chip.is_on());
+            chip.ecc.fill(0x5a5a_5a5a);
+            engine(&mut |curve| {
+                assert!(chip.is_on() && is_erased(executor));
+                answers(executor, curve);
+            });
+            assert!(!chip.is_on() && is_erased(executor));
+            assert_eq!(
+                chip.clocks.get() & crypto_ctrl0::REG_CRYPTO_ECC_CLK_EN_MASK,
+                0
+            );
+            assert_ne!(chip.power.get() & ecc_mem_lp_ctrl::ECC_MEM_LP_EN_MASK, 0);
+        }
+    });
+}

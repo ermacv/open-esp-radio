@@ -1,0 +1,33 @@
+[package]
+name = "oer-soc-espressif-esp32s31-drivers-ecc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+description = "The S31 ECC accelerator as an engine of the curve P-256: one operation at a time, awaited to its end"
+readme = "README.md"
+
+[dependencies]
+embassy-futures = "0.1.2"
+oer-ip-espressif-ecc-block = { path = "../../../../../ip/espressif/ecc/block" }
+oer-portable-clock = { path = "../../../../../portable/clock" }
+oer-portable-crypto = { path = "../../../../../portable/crypto" }
+oer-portable-mmio = { path = "../../../../../portable/mmio" }
+oer-portable-settle = { path = "../../../../../portable/settle" }
+oer-portable-time = { path = "../../../../../portable/time" }
+oer-soc-espressif-esp32s31-hal = { path = "../../hal" }
+zeroize = { version = "1.9.0", default-features = false }
+
+[dev-dependencies]
+oer-ip-espressif-ecc-model = { path = "../../../../../ip/espressif/ecc/model" }
+oer-portable-address-space = { path = "../../../../../portable/address-space" }
+oer-portable-crypto = { path = "../../../../../portable/crypto", features = ["test-support"] }
+oer-portable-curve-software = { path = "../../../../../portable/curve-software" }
+oer-portable-time-virtual = { path = "../../../../../portable/time-virtual" }
+oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
+oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
+oer-tools-test-journal = { path = "../../../../../tools/test/journal" }
+
+[lints]
+workspace = true

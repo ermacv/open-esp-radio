@@ -183,7 +183,10 @@ impl<P: Placement> CryptoClocksOn<P> {
         let views = self.word.lend();
         CryptoViews {
             aes: AesClock(views.aes),
-            ecc: EccClock(views.ecc),
+            ecc: EccClock {
+                view: views.ecc,
+                source: &self.source,
+            },
         }
     }
 }
@@ -225,9 +228,17 @@ impl<P: Placement> AesClock<'_, P> {
 }
 
 /// ECC's gate and reset, on the crypto clocks that are on.
-pub struct EccClock<'a, P: Placement = At<instances::HpSysClkrst>>(CryptoClockEcc<'a, P>);
+pub struct EccClock<'a, P: Placement = At<instances::HpSysClkrst>> {
+    view: CryptoClockEcc<'a, P>,
+    source: &'a CryptoSource<P>,
+}
 
 impl<P: Placement> EccClock<'_, P> {
+    /// What the block runs on: its calculations' times stand on it.
+    pub const fn source(&self) -> &CryptoSource<P> {
+        self.source
+    }
+
     /// Open ECC's gate and run it from its reset, set and released. Its
     /// memories' power is not in this word.
     ///
@@ -235,7 +246,7 @@ impl<P: Placement> EccClock<'_, P> {
     /// (`_ecc_ll_enable_bus_clock`, `ecc_ll_reset_register`), but the parents'
     /// resets, which [`CryptoClocks::set_up`] releases.
     pub fn run_from_reset(&self) {
-        self.0.set_block_clock(ClockGate::Enabled);
+        self.view.set_block_clock(ClockGate::Enabled);
         self.reset();
     }
 
@@ -243,12 +254,12 @@ impl<P: Placement> EccClock<'_, P> {
     /// calculation that runs (`ip/espressif/ecc/facts/sources.toml`,
     /// `HW718_S31_ECC_20261222`). It leaves the memories as they are.
     pub fn reset(&self) {
-        self.0.set_block_reset(Reset::Asserted);
-        self.0.set_block_reset(Reset::Released);
+        self.view.set_block_reset(Reset::Asserted);
+        self.view.set_block_reset(Reset::Released);
     }
 
     /// Close ECC's gate.
     pub fn close(&self) {
-        self.0.set_block_clock(ClockGate::Disabled);
+        self.view.set_block_clock(ClockGate::Disabled);
     }
 }

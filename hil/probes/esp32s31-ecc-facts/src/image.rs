@@ -3,7 +3,6 @@
 //! command on the boot hart's thread context.
 
 use oer_hil_services_ecc_facts::{self as service, Request};
-use oer_ip_espressif_ecc_block::registers::Interrupt;
 use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
 use oer_portable_settle::{SettleCounter as _, SettleLimit};
@@ -12,7 +11,7 @@ use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::AesInterrupt;
-use oer_soc_espressif_esp32s31_hal::peripherals::ecc::EccPlacement;
+use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{Done, EccPlacement};
 use oer_soc_espressif_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
@@ -32,7 +31,7 @@ oer_soc_espressif_family_platform_interrupt_table::interrupt_table! {
     wake: WakeToken = FromCpu0Irq => oer_soc_espressif_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = SystimerAlarm0 => oer_soc_espressif_family_platform_executor::alarm_interrupt::<AppTasks, 0, SystimerAlarm0>, line 42, context app, hart 0, Hardware;
-    ecc: EccDone = Interrupt<EccPlacement> => crate::bench::interrupt, line 43, context app, hart 0, Hardware;
+    ecc: EccDone = Done<'static, EccPlacement> => crate::bench::interrupt, line 43, context app, hart 0, Hardware;
 }
 
 oer_soc_espressif_family_platform_executor::tasks! {
@@ -109,17 +108,18 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
     let Ok(silent) = adopted.router().silent::<AesInterrupt>() else {
         fail(name!("aes-silent"; 32));
     };
-    let (bench, done) = Bench::new(
+    let Some((bench, done)) = Bench::new(
         Crypto {
             ecc,
-            aes,
-            silent,
+            aes: aes.into_polled(silent),
             clocks: crypto_clocks,
             reference: reference_240,
         },
         cycles,
         cycles.cycles(micro),
-    );
+    ) else {
+        fail(name!("status"; 32));
+    };
     let _bound = adopted
         .router()
         .bind(interrupts.ecc, done)
@@ -216,12 +216,8 @@ impl service::Commander for Owner {
         self.0.calculate(&request)
     }
 
-    async fn cut(&mut self, request: service::Cut) -> service::WasCut {
-        self.0.cut(&request)
-    }
-
-    async fn interrupted(&mut self, request: service::Interrupted) -> service::Delivered {
-        self.0.interrupted(&request)
+    async fn operate(&mut self, request: service::Operate) -> service::Operated {
+        self.0.operate(&request).await
     }
 
     async fn chain(&mut self, request: service::Chain) -> service::Chained {

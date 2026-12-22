@@ -11,6 +11,9 @@ build = "build.rs"
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 static_cell = { workspace = true }
+embassy-futures = "0.1.2"
+oer-portable-clock = { path = "../../../portable/clock" }
+oer-portable-crypto = { path = "../../../portable/crypto" }
 oer-hil-agent = { path = "../../agent" }
 oer-hil-services-ecc-facts = { path = "../../services/ecc-facts" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
@@ -21,7 +24,6 @@ oer-portable-diagnostics = { path = "../../../portable/diagnostics" }
 oer-portable-embassy-time = { path = "../../../portable/embassy/time" }
 oer-portable-settle = { path = "../../../portable/settle" }
 oer-portable-time = { path = "../../../portable/time" }
-oer-ip-espressif-ecc-block = { path = "../../../ip/espressif/ecc/block" }
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../soc/espressif/esp32s31/drivers/watchdog" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-esp32s31-platform-board = { path = "../../../soc/espressif/esp32s31/platform/board" }

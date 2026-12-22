@@ -159,14 +159,13 @@ impl<P: Placement> Done<'_, P> {
     }
 }
 
-/// The accelerator's two parts over its words, the interrupt off.
-pub fn split<P: Placement>(
+/// The accelerator's two parts over its words. It writes nothing: the block
+/// may have no clock yet, and its reset leaves the interrupt off.
+pub const fn split<P: Placement>(
     words: Engine<P>,
     status: &Status<P>,
 ) -> (Accelerator<'_, P>, Done<'_, P>) {
-    let mut accelerator = Accelerator { words, status };
-    accelerator.set_enable(CalcDoneIntEna::Disabled);
-    (accelerator, Done { status })
+    (Accelerator { words, status }, Done { status })
 }
 
 /// A calculation whose end is the interrupt. Its destructor turns the
@@ -183,6 +182,30 @@ impl<P: Placement> Drop for Raising<'_, '_, P> {
     }
 }
 
+/// What its holder does to the memories and asks once the end was told. It
+/// begins no other calculation.
+impl<P: Placement> Raising<'_, '_, P> {
+    /// Whether the raw status stands: an end the handler did not clear.
+    pub fn is_untold(&self) -> bool {
+        self.accelerator.is_raised()
+    }
+
+    /// [`Accelerator::verdict`].
+    pub fn verdict(&self) -> VerificationResult {
+        self.accelerator.verdict()
+    }
+
+    /// [`Accelerator::read`].
+    pub fn read(&self, memory: Memory, number: &mut Number) {
+        self.accelerator.read(memory, number);
+    }
+
+    /// [`Accelerator::erase`].
+    pub fn erase(&mut self) {
+        self.accelerator.erase();
+    }
+}
+
 /// A calculation whose end is polled, the interrupt off.
 #[must_use = "poll it to its end"]
 pub struct Polled<'a, 's, P: Placement> {
@@ -192,7 +215,7 @@ pub struct Polled<'a, 's, P: Placement> {
 impl<P: Placement> Polled<'_, '_, P> {
     /// Whether it ended.
     pub fn is_ended(&self) -> bool {
-        self.accelerator.status.read_int_raw().calc_done_int_raw()
+        self.accelerator.is_raised()
     }
 }
 
@@ -202,6 +225,10 @@ impl<'s, P: Placement> Accelerator<'s, P> {
         self.words.modify_free(|word| {
             word.set_free(Free::Held);
         });
+    }
+
+    fn is_raised(&self) -> bool {
+        self.status.read_int_raw().calc_done_int_raw()
     }
 
     fn set_enable(&mut self, enable: CalcDoneIntEna) {
