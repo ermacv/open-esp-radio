@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 15] = [
+const CASES: [Case; 17] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -111,6 +111,15 @@ const CASES: [Case; 15] = [
     Case {
         name: "warm-reset",
         run: take_down::warm_reset,
+    },
+    // The MAC's transmit queues one by one: last, a queue may hang the MAC.
+    Case {
+        name: "queue-words",
+        run: queues::queue_words,
+    },
+    Case {
+        name: "queues",
+        run: queues::queues,
     },
 ];
 
@@ -344,6 +353,7 @@ mod first_frame;
 mod keyed;
 mod level_restart;
 mod level_wait;
+mod queues;
 mod restore_fields;
 mod ring_full;
 mod silent;

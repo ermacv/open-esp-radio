@@ -8235,6 +8235,9 @@ const RECORD_WORD_CALLERS: &[&str] = &[
     // (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`).
     "hil/probes/esp32s31-case-c-sender/src/pair.rs",
     "hil/probes/esp32s31-rx-ring/src/../../esp32s31-case-c-sender/src/pair.rs",
+    // The transmit queues' probe keeps each queue's words as they lie
+    // (tasks/714).
+    "hil/probes/esp32s31-case-c-sender/src/image/queues.rs",
     // The flash reset probe keeps the flash controllers' words before and
     // after the reset (tasks/711, Q-C3).
     "hil/probes/esp32s31-flash-reset/src/words.rs",
@@ -9920,6 +9923,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::disallowed_methods",
         2,
         "a layout image's word is read by probes alone, at the site: the record carries the control word",
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/image/queues.rs",
+        "clippy::disallowed_methods",
+        1,
+        "the HAL reaches no word of queues 4 to 7 (tasks/714); the shared words beside them are read and acknowledged here for the same frames",
+    ),
+    (
+        "hil/probes/esp32s31-case-c-sender/src/image/queues.rs",
+        "unsafe_code",
+        1,
+        "the HAL reaches no word of queues 4 to 7 (tasks/714); the shared words beside them are read and acknowledged here for the same frames",
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/image/transmit.rs",
@@ -12173,6 +12188,10 @@ mod pac_authority {
     /// opened behind the HAL to read the modem's words at rest, names the PAC's
     /// part type.
     const RX_RING: &str = "hil/probes/esp32s31-rx-ring";
+    /// The pair's sender: its one claim of the MAC's transmit words, for the
+    /// frames it sends on queues 4 to 7, which the HAL has no operation for
+    /// (`tasks/714`), names the PAC's part types.
+    const SENDER: &str = "hil/probes/esp32s31-case-c-sender";
     /// The CPU clock driver: its tests place its blocks' partitions over the
     /// register journal (a dev-dependency; its code names no PAC item).
     const CPU_CLOCK: &str = "chips/esp32s31/drivers/cpu-clock";
@@ -12226,17 +12245,20 @@ mod pac_authority {
                         .get("package")
                         .and_then(toml::Value::as_str)
                         .unwrap_or(alias);
-                    let admitted = matches!(owner, "chips/esp32s31/hal" | TIMER_FACTS | RX_RING)
-                        || matches!(
-                            super::role(owner),
-                            Some(
-                                super::Role::Ip | super::Role::ChipModels | super::Role::BlockModel
+                    let admitted =
+                        matches!(owner, "chips/esp32s31/hal" | TIMER_FACTS | RX_RING | SENDER)
+                            || matches!(
+                                super::role(owner),
+                                Some(
+                                    super::Role::Ip
+                                        | super::Role::ChipModels
+                                        | super::Role::BlockModel
+                                )
                             )
-                        )
-                        || (matches!(
-                            owner,
-                            CPU_CLOCK | BROWNOUT | LP_CLOCKS | CACHE | WATCHDOG | PSRAM | FLASH
-                        ) && key == "dev-dependencies");
+                            || (matches!(
+                                owner,
+                                CPU_CLOCK | BROWNOUT | LP_CLOCKS | CACHE | WATCHDOG | PSRAM | FLASH
+                            ) && key == "dev-dependencies");
                     if name == PAC && !admitted {
                         found.push(format!("{owner}: direct PAC dependency"));
                     }
@@ -12248,7 +12270,7 @@ mod pac_authority {
     }
 
     #[test]
-    fn only_the_hal_the_ip_blocks_the_chip_models_the_timer_facts_and_the_rx_ring_probes_may_depend_on_the_pac()
+    fn only_the_hal_the_ip_blocks_the_chip_models_the_timer_facts_and_the_radio_pair_probes_may_depend_on_the_pac()
      {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let workspace: toml::Value =
@@ -12276,6 +12298,7 @@ mod pac_authority {
         for owner in [
             TIMER_FACTS,
             RX_RING,
+            SENDER,
             "chips/esp32s31/hal",
             "chips/esp32s31/ip/pmu/block",
         ] {
@@ -12284,7 +12307,7 @@ mod pac_authority {
             assert!(found.is_empty());
         }
         for owner in [
-            "hil/probes/esp32s31-case-c-sender",
+            "hil/probes/esp32s31-case-c-sender-2",
             "hil/probes/other-facts",
             "hil/probes/esp32s31-rx-ring-2",
             "examples/x",

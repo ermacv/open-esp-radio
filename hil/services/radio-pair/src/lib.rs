@@ -71,6 +71,12 @@ oer_protocols_hil_protocol::messages! {
     topic KeyedSent = "radio-pair/keyed-sent";
     endpoint Stream = "radio-pair/stream" => Streamed;
     topic Streamed = "radio-pair/streamed";
+    endpoint QueueWords = "radio-pair/queue-words" => QueueBank;
+    topic QueueBank = "radio-pair/queue-bank";
+    endpoint QueueRun = "radio-pair/queue-run" => QueueRan;
+    topic QueueRan = "radio-pair/queue-ran";
+    endpoint Marks = "radio-pair/marks" => Marked;
+    topic Marked = "radio-pair/marked";
     endpoint Agreement = "radio-pair/agreement" => Agreed;
     topic Agreed = "radio-pair/agreed";
     endpoint HandOver = "radio-pair/hand-over" => HandedOver;
@@ -231,6 +237,10 @@ pub enum Refusal {
     /// A rate the sender's port does not send: an HT MCS past 7, 40 MHz on
     /// a channel of 20, or an HE MCS past 9.
     NoSuchRate,
+    /// A transmit queue past 7, one lane against itself, no repeat or more
+    /// than [`QUEUE_REPEATS`], an AIFSN outside 1 to 15 or a backoff past
+    /// 1 023.
+    NoSuchQueue,
     /// A BSS colour past 63.
     NoSuchColor,
     /// A Block Ack window outside 1 to 64 frames, or a sequence number past
@@ -1539,6 +1549,173 @@ pub enum HandedOver {
     Refused(Refusal),
 }
 
+/// The words of the MAC's transmit queue `queue`, 0 to 7, as they lie
+/// (`tasks/714`): the sender's answer reads and writes nothing else.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct QueueWords {
+    pub queue: u8,
+}
+
+/// The answer to [`QueueWords`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum QueueBank {
+    Read {
+        bank: BankWords,
+        shared: SharedWords,
+    },
+    Refused(Refusal),
+}
+
+/// One transmit queue's words, by the names of queue 0's.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct BankWords {
+    pub protection: u32,
+    pub queue_control: u32,
+    pub config: u32,
+    pub control: u32,
+    pub plcp1: u32,
+    pub pti: u32,
+    pub power: u32,
+    pub length_control: u32,
+    pub end: EndWords,
+}
+
+/// The words a queue's transmission ends in.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct EndWords {
+    pub information: u32,
+    pub primary: u32,
+    pub alternate: u32,
+}
+
+/// The words every transmit queue shares.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct SharedWords {
+    pub queue_state: u32,
+    pub complete_state: u32,
+    /// The MAC's raw interrupt word.
+    pub interrupt: u32,
+}
+
+/// One frame a repeat on `lane`'s queue, or, against another lane, one on
+/// each at once (`tasks/714`). The frames are the sender's Probe Requests
+/// ([`To::ProbeRequest`]), which nobody acknowledges, each with its
+/// [`mark`].
+///
+/// Against another lane both queues are published while the MAC is told the
+/// channel is busy, then the channel is released: they contend from one
+/// moment, whichever was published first, and the two change places every
+/// repeat.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct QueueRun {
+    pub lane: Lane,
+    pub against: Option<Lane>,
+    pub repeats: u8,
+}
+
+/// The most repeats of a [`QueueRun`].
+pub const QUEUE_REPEATS: u8 = 100;
+
+/// A transmit queue and its contention: the AIFSN, 1 to 15, and the backoff
+/// in slots, up to 1 023.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Lane {
+    pub queue: u8,
+    pub aifsn: u8,
+    pub backoff: u16,
+}
+
+/// The mark of the frame queue `queue` sends at repeat `repeat`.
+pub const fn mark(queue: u8, repeat: u8) -> u16 {
+    u16::from_le_bytes([repeat, queue])
+}
+
+/// Where a marked Probe Request holds its [`mark`], low octet first: past
+/// the MAC header, the SSID element and the Supported Rates element of one
+/// rate, in the first Vendor Specific element's body.
+pub const MARK_AT: usize = PROBE_LENGTH + 2;
+
+/// The octets of the shortest Probe Request of the sender's: its header and
+/// its two elements.
+pub const PROBE_LENGTH: usize = 24 + 2 + PROBE_SSID.len() + 3;
+
+/// The answer to [`QueueRun`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum QueueRan {
+    Ran {
+        lane: LaneEnds,
+        against: Option<LaneEnds>,
+        /// Which frame ended first, in the repeats that published `lane`
+        /// first, then in the others.
+        published_first: Order,
+        published_second: Order,
+        /// The repeat after whose stop queue 0 sent no more: the run ended
+        /// there.
+        hung: Option<u8>,
+    },
+    Failed(Failure),
+    Refused(Refusal),
+}
+
+/// How one lane's frames ended.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct LaneEnds {
+    /// The queue's completion bit rose.
+    pub completed: u16,
+    /// The queue's collision bit rose, and no completion.
+    pub collided: u16,
+    /// The queue's timeout bit rose, and neither of the two.
+    pub timed_out: u16,
+    /// Nothing rose within the bound: the queue was stopped.
+    pub silent: u16,
+    /// Of them, those whose VALID was still set at the stop.
+    pub valid_at_stop: u16,
+    /// The completions with which the MAC's one completion interrupt rose.
+    pub interrupted: u16,
+    /// From the publication, or the channel's release, to the completion
+    /// seen, in microseconds: polled every 20.
+    pub shortest_micros: u32,
+    pub longest_micros: u32,
+    /// The end's words at the first completion, and the completions whose
+    /// status or detail differed from it.
+    pub end: Option<EndWords>,
+    pub otherwise: u16,
+}
+
+/// Which of two frames ended first.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Order {
+    pub lane: u16,
+    pub against: u16,
+    /// Both ends in one poll.
+    pub together: u16,
+    /// Not both completed.
+    pub neither: u16,
+}
+
+/// The marks of the last window's Probe Requests, in the order the ring
+/// gave them, which is the air's: page `page` of them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Marks {
+    pub page: u8,
+}
+
+/// The marks of one page.
+pub const PAGE_MARKS: usize = 50;
+/// The marks a window keeps: both lanes' of the longest [`QueueRun`].
+pub const WINDOW_MARKS: usize = 2 * QUEUE_REPEATS as usize;
+
+/// The answer to [`Marks`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Marked {
+    Page {
+        /// The marks of the whole window, those not kept too.
+        seen: u16,
+        marks: heapless::Vec<u16, PAGE_MARKS>,
+    },
+    Refused(Refusal),
+}
+
 /// Count the frames from `sender`: the sender's station address the host
 /// names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -2133,6 +2310,8 @@ oer_protocols_hil_agent::service! {
         Burst(Burst) => command burst,
         Keyed(Keyed) => command keyed,
         Stream(Stream) => command stream,
+        QueueWords(QueueWords) => command queue_words,
+        QueueRun(QueueRun) => command queue_run,
         LevelRestart(LevelRestart) => command level_restart,
     }
 }
@@ -2160,6 +2339,7 @@ oer_protocols_hil_agent::service! {
         RestoreFields(RestoreFields) => command restore_fields,
         LastPass(LastPass) => command last_pass,
         Agreement(Agreement) => command agreement,
+        Marks(Marks) => command marks,
     }
 }
 

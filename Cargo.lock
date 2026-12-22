@@ -2179,6 +2179,7 @@ dependencies = [
  "oer-chips-esp32s31-drivers-watchdog",
  "oer-chips-esp32s31-hal",
  "oer-chips-esp32s31-ip-i2c-ana-mst-block",
+ "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-platform-board",
  "oer-chips-esp32s31-platform-runtime",
  "oer-chips-esp32s31-radio-ieee80211-port",

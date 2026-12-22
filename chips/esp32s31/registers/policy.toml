@@ -3072,8 +3072,148 @@ reason = "The facts probe's front-end records keep the frequency control word."
 sources = ["BX10_S31_FE_FREQ_ADDRESS_20261027"]
 
 [[record-words]]
-register = "WIFI_MAC.CONTROL0"
-reason = "The facts probe's TX control records keep queue zero's control word."
+register = "WIFI_MAC.PROTECTION%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.CONFIG%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.CONTROL%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.PLCP1%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.PTI%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.POWER%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.LENGTH_CONTROL%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.PRIMARY%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.ALTERNATE%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.BANK_CONTROL%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222"]
+
+[[record-words]]
+register = "WIFI_MAC.QUEUE_CONTROL%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.TX_QUEUE_INFORMATION_Q0"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.TX_QUEUE_INFORMATION_Q1"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.TX_QUEUE_INFORMATION_Q2"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.TX_QUEUE_INFORMATION_Q3"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.TX_QUEUE_INFORMATION_Q4"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.TX_QUEUE_INFORMATION_Q5"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.TX_QUEUE_INFORMATION_Q6"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.TX_QUEUE_INFORMATION_Q7"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.TX_QUEUES_7_4_PROTECTION%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222"]
+
+[[record-words]]
+register = "WIFI_MAC.TX_QUEUES_7_4_CONFIG%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222"]
+
+[[record-words]]
+register = "WIFI_MAC.TX_QUEUES_7_4_CONTROL%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222"]
+
+[[record-words]]
+register = "WIFI_MAC.TX_QUEUES_7_4_PLCP1%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222"]
+
+[[record-words]]
+register = "WIFI_MAC.TX_QUEUES_7_4_PTI%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222"]
+
+[[record-words]]
+register = "WIFI_MAC.TX_QUEUES_7_4_POWER%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222"]
+
+[[record-words]]
+register = "WIFI_MAC.TX_QUEUES_7_4_PRIMARY%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222"]
+
+[[record-words]]
+register = "WIFI_MAC.TX_QUEUES_7_4_ALTERNATE%s"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222"]
+
+[[record-words]]
+register = "WIFI_MAC.QUEUE_STATE"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
+sources = ["BLOB_LIBPP_HAL_MAC_TX"]
+
+[[record-words]]
+register = "WIFI_MAC.COMPLETE_STATE"
+reason = "The transmit queues' probe keeps every queue's words as they lie: what stands behind queues 4 to 7 is the question, undeclared bits among it."
 sources = ["BLOB_LIBPP_HAL_MAC_TX"]
 
 [[record-words]]

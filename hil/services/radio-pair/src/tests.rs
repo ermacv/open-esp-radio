@@ -464,6 +464,44 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             }),
         ),
         (
+            "queue bank",
+            encoded_length(&QueueBank::Read {
+                bank: BankWords {
+                    protection: u32::MAX,
+                    queue_control: u32::MAX,
+                    config: u32::MAX,
+                    control: u32::MAX,
+                    plcp1: u32::MAX,
+                    pti: u32::MAX,
+                    power: u32::MAX,
+                    length_control: u32::MAX,
+                    end: END,
+                },
+                shared: SharedWords {
+                    queue_state: u32::MAX,
+                    complete_state: u32::MAX,
+                    interrupt: u32::MAX,
+                },
+            }),
+        ),
+        (
+            "queue ran",
+            encoded_length(&QueueRan::Ran {
+                lane: LANE_ENDS,
+                against: Some(LANE_ENDS),
+                published_first: ORDER,
+                published_second: ORDER,
+                hung: Some(u8::MAX),
+            }),
+        ),
+        (
+            "marked",
+            encoded_length(&Marked::Page {
+                seen: u16::MAX,
+                marks: core::iter::repeat_n(u16::MAX, PAGE_MARKS).collect(),
+            }),
+        ),
+        (
             "bursted",
             encoded_length(&Bursted::Sent {
                 ended: u16::MAX,
@@ -479,9 +517,58 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
     }
 }
 
+const END: EndWords = EndWords {
+    information: u32::MAX,
+    primary: u32::MAX,
+    alternate: u32::MAX,
+};
+const LANE_ENDS: LaneEnds = LaneEnds {
+    completed: u16::MAX,
+    collided: u16::MAX,
+    timed_out: u16::MAX,
+    silent: u16::MAX,
+    valid_at_stop: u16::MAX,
+    interrupted: u16::MAX,
+    shortest_micros: u32::MAX,
+    longest_micros: u32::MAX,
+    end: Some(END),
+    otherwise: u16::MAX,
+};
+const ORDER: Order = Order {
+    lane: u16::MAX,
+    against: u16::MAX,
+    together: u16::MAX,
+    neither: u16::MAX,
+};
+
+#[test]
+fn a_mark_names_its_queue_and_its_repeat() {
+    // A repeat of one queue and a queue of one repeat never share a mark.
+    let mut marks: heapless::Vec<u16, { 8 * QUEUE_REPEATS as usize }> = heapless::Vec::new();
+    for queue in 0..8 {
+        for repeat in 0..QUEUE_REPEATS {
+            let mark = mark(queue, repeat);
+            assert!(!marks.contains(&mark));
+            marks.push(mark).expect("one a frame");
+        }
+    }
+}
+
 #[test]
 fn every_request_fits_one_frame() {
+    const LANE: Lane = Lane {
+        queue: u8::MAX,
+        aifsn: u8::MAX,
+        backoff: u16::MAX,
+    };
     for length in [
+        encoded_length(&QueueWords { queue: u8::MAX }),
+        encoded_length(&QueueRun {
+            lane: LANE,
+            against: Some(LANE),
+            repeats: u8::MAX,
+        }),
+        encoded_length(&Marks { page: u8::MAX }),
         encoded_length(&SnapshotCold { page: u8::MAX }),
         encoded_length(&SnapshotUp { page: u8::MAX }),
         encoded_length(&Round { rounds: u32::MAX }),
@@ -535,13 +622,14 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     // waits, the PHY record's searches, the counters, the stop, the level's
     // restart) and their seven answers: the two snapshots share their page.
     assert_eq!(shared.len(), 15);
-    // Each side's own: the sender six endpoints and six answers (the keyed
-    // run's and the stream's among them), the receiver eleven and ten (the
-    // hand-over's, the take-down's, the warm reset's, the restore fields',
-    // the last pass's and the agreement's among them; the power words answer
-    // with the page).
-    assert_eq!(sender.len(), 15 + 12);
-    assert_eq!(receiver.len(), 15 + 23);
+    // Each side's own: the sender eight endpoints and eight answers (the
+    // keyed run's, the stream's and the transmit queues' two among them),
+    // the receiver thirteen and twelve (the hand-over's, the take-down's,
+    // the warm reset's, the restore fields', the last pass's, the
+    // agreement's and the marks' among them; the power words answer with the
+    // page).
+    assert_eq!(sender.len(), 15 + 16);
+    assert_eq!(receiver.len(), 15 + 25);
 }
 
 fn signal_of(values: &[i8]) -> Signal {
