@@ -185,11 +185,6 @@ impl StaTxBlockAck {
         self.changed = false;
     }
 
-    /// A new holder of the link has heard no agreement yet.
-    pub(crate) fn mark_changed(&mut self) {
-        self.changed = true;
-    }
-
     /// Take the timing and the queued negotiations again after a change of
     /// the agreements.
     fn retime(&mut self) {
