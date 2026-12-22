@@ -2,10 +2,11 @@
 //! (`record-words` in the register model's policy, tasks/711 Q-C3), the
 //! reset's pulse and the flash driver's take.
 
-use oer_chips_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache};
+use oer_chips_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache, Suspended};
 use oer_chips_esp32s31_drivers_flash::{Flash, Found as Compared, IDLE_WAIT};
 use oer_chips_esp32s31_hal::system::boot::CPLL_HZ;
 use oer_chips_esp32s31_hal::system::root::FlashParts;
+use oer_chips_esp32s31_ip_cache_block::Placed;
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Reset};
 use oer_chips_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController};
 use oer_chips_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
@@ -214,6 +215,25 @@ fn start(start: FlashStart) -> Start {
     }
 }
 
+/// Core 0's instruction fetch suspended by the bootstrap's own suspension
+/// and waits; `None` if one of them failed. This image's code runs from
+/// PSRAM, through the bus the suspension shuts, so all of it lies in SRAM:
+/// this function's own body, and the suspension's, which has no other
+/// caller here and is inlined into it. The image's hot-reach report shows
+/// it (`runtime-hot-reach.txt`: no hot function reaches code outside SRAM).
+#[oer_portable_hot::hot(1)]
+pub fn suspend<'a>(
+    caches: &'a mut L1Cache,
+    deadline: &BootDeadline<'_, Cycles>,
+) -> Option<Suspended<'a, CORE_0, Placed>> {
+    cache::suspend(
+        caches.instruction_cache::<CORE_0>(),
+        &cache::SUSPEND,
+        deadline,
+    )
+    .ok()
+}
+
 /// One take of the flash driver, as the bootstrap runs it before the
 /// tuning: the compare, and where it found a difference the set-up with
 /// core 0's fetch suspended. `None` if a wait of it failed. A function of
@@ -229,12 +249,7 @@ fn once(
     let found = match driver.compare(clocks) {
         Compared::AsWanted(found) => found,
         Compared::Differs(difference) => {
-            let suspended = cache::suspend(
-                caches.instruction_cache::<CORE_0>(),
-                &cache::SUSPEND,
-                deadline,
-            )
-            .ok()?;
+            let suspended = suspend(caches, deadline)?;
             difference.set_up(&suspended, IDLE_WAIT, deadline).ok()?
         }
     };

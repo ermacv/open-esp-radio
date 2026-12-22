@@ -29,7 +29,7 @@ use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{read_volatile, write_volatile};
 use oer_portable_time::Duration;
 
-use crate::words::{CYCLES_A_MICROSECOND, Cycles};
+use crate::words::{CYCLES_A_MICROSECOND, Cycles, suspend};
 
 /// A flash page's bytes.
 const PAGE_BYTES: u32 = 256;
@@ -295,12 +295,8 @@ fn load_shut(
     deadline: &BootDeadline<'_, Cycles>,
 ) -> Option<IbusAccess> {
     record.reached(ShutStep::Suspending);
-    let resumed = match cache::suspend(
-        caches.instruction_cache::<CORE_0>(),
-        &cache::SUSPEND,
-        deadline,
-    ) {
-        Ok(suspended) => {
+    let resumed = match suspend(caches, deadline) {
+        Some(suspended) => {
             write_volatile(
                 &mut record.while_loading,
                 bus_code(suspended.instruction_bus()),
@@ -314,7 +310,7 @@ fn load_shut(
             drop(suspended);
             Some(())
         }
-        Err(_) => {
+        None => {
             record.reached(ShutStep::Refused);
             None
         }
