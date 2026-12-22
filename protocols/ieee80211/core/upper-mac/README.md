@@ -89,7 +89,8 @@ frames; key material, headers and PN values are wire vocabulary.
 receive duplicate history, asked before a frame's checks and told once they
 passed, `fragmentation` the MSDUs that come in fragments, a context each of its owner's
 memory (which fragments make one MSDU, and what a new one does when every
-context is taken), and `receive` the replay commit boundary. `ccmp`'s
+context is taken; the standard asks for `LEAST_CONTEXTS`, three, and fewer is
+the composition's departure), and `receive` the replay commit boundary. `ccmp`'s
 `CcmpPacketNumberStep` is how far a key's transmit PN advances per MPDU.
 `qos` classifies outgoing Ethernet frames into user priorities and access
 categories and downgrades an access category under admission control.

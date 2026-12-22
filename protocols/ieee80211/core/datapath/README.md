@@ -164,7 +164,8 @@ each fragment as an MPDU of its own, decrypted by itself. It passes the checks
 above, takes its packet number and is copied into its MSDU's context, so its
 unit goes back at the round's close. The contexts are the composition's memory
 (`FragmentContext`, given to each form's `place`; none, and no MSDU in
-fragments is taken) and their rules `upper-mac`'s `fragmentation`: one
+fragments is taken; the standard asks for three, `LEAST_CONTEXTS`, and fewer
+is a departure of the composition) and their rules `upper-mac`'s `fragmentation`: one
 transmitter and TID, one Sequence Number, parts in order, all protected or
 none, each packet number the last one's next. The engine adds that they are of
 one key and one link: what a peer began goes on with nothing after its link's
