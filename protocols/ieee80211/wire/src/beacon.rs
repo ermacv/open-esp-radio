@@ -292,6 +292,14 @@ impl ApBss<'_> {
 
     /// `fixed`, then every element, `tim` in its place. The caller checked
     /// that the longest of it fits `output`.
+    ///
+    /// The elements go in the order of their frame's table, the vendor's own,
+    /// WMM's, last. The Secondary Channel Offset is in neither table: it goes
+    /// with the Channel Switch Announcement it belongs to.
+    ///
+    /// SOURCE: IEEE Std 802.11-2020, 9.3.3.1 (elements go in the order
+    /// specified), 9.3.3.2, Table 9-32 (Beacon) and 9.3.3.10, Table 9-39
+    /// (Probe Response), which order these elements alike.
     fn write<const N: usize>(
         &self,
         fixed: [u8; FIXED_LEN],
@@ -304,7 +312,14 @@ impl ApBss<'_> {
         let ghz2_4 = channel.band() == Band::Ghz2_4;
         let dsss = [ElementId::DSSS_PARAMETER_SET.value(), 1, channel.number()];
         let erp = [ElementId::ERP.value(), 1, self.protection.erp_information()];
-        let switch = self.switch.map(ChannelSwitch::elements);
+        let switch = self
+            .switch
+            .map(|switch| (switch.operating_class, switch.elements()));
+        let (announcement, extended): (&[u8], &[u8]) = match &switch {
+            Some((None, (elements, length))) => (length.prefix(elements), &[]),
+            Some((Some(_), (elements, length))) => (&[], length.prefix(elements)),
+            None => (&[], &[]),
+        };
         FrameParts([
             fixed.as_slice(),
             &[ElementId::SSID.value(), self.ssid.length().to_u8()],
@@ -317,22 +332,19 @@ impl ApBss<'_> {
             if ghz2_4 { &dsss } else { &[] },
             tim,
             bitmap,
-            // It follows the TIM (IEEE Std 802.11-2020, 9.3.3.2, Table 9-32).
-            match &switch {
-                Some((elements, length)) => length.prefix(elements),
-                None => &[],
-            },
+            announcement,
             if ghz2_4 { &erp } else { &[] },
-            self.security.rsne(),
             &[
                 ElementId::EXTENDED_SUPPORTED_RATES.value(),
                 LegacyRates::EXTENDED_LEN,
             ],
             self.advertisement.legacy_rates.extended(),
-            &self.advertisement.wmm.element(),
+            self.security.rsne(),
+            extended,
             &ht_capability_ie(self.advertisement.ht, channel),
             &ht_operation_ie(channel, self.protection.ht),
             self.security.rsnxe(),
+            &self.advertisement.wmm.element(),
         ])
         .fit(output)
     }
