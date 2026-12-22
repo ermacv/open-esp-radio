@@ -899,19 +899,26 @@ impl LeaseTable {
         Err(ServerEvent::InUse(address))
     }
 
-    /// Offer what a probe asked for and nobody answered by `now`: one, the
-    /// oldest, or none.
+    /// Offer each address a probe asked for and nobody answered by `now`;
+    /// `tell` hears what is told of it. Longest run: a pass for each probe.
     fn unanswered(
         &mut self,
         now: Instant,
         serials: &mut Serials,
-    ) -> Option<Result<(), ServerEvent>> {
-        let quiet = self
-            .probes
-            .iter()
-            .find(|probe| matches!(probe.step, ProbeStep::Hearing(until) if now >= until));
-        let Probing { place, asked, .. } = *quiet?;
-        Some(self.offer(now, serials, place, asked))
+        mut tell: impl FnMut(ServerEvent),
+    ) {
+        for _ in 0..PROBES {
+            let quiet = self
+                .probes
+                .iter()
+                .find(|probe| matches!(probe.step, ProbeStep::Hearing(until) if now >= until));
+            let Some(&Probing { place, asked, .. }) = quiet else {
+                return;
+            };
+            if let Err(event) = self.offer(now, serials, place, asked) {
+                tell(event);
+            }
+        }
     }
 
     /// Owe `answer` to a client without a place.
@@ -939,9 +946,12 @@ impl LeaseTable {
     }
 
     /// Give up the probes `which` names: their places are free, and nobody
-    /// was offered them.
+    /// was offered them. Longest run: a pass for each probe.
     fn abandon(&mut self, which: impl Fn(&Probing) -> bool) {
-        while let Some(&Probing { place, .. }) = self.probes.iter().find(|probe| which(probe)) {
+        for _ in 0..PROBES {
+            let Some(&Probing { place, .. }) = self.probes.iter().find(|probe| which(probe)) else {
+                return;
+            };
             self.withdraw(place);
             self.set(place, Lease::Free);
         }
@@ -1366,8 +1376,8 @@ pub(crate) mod sealed {
             from: Eui48,
             serials: &mut Serials,
         ) -> Result<(), ServerEvent>;
-        /// What time brings at `now`, one at a time: none when nothing more.
-        fn tick(&mut self, now: Instant, serials: &mut Serials) -> Option<Result<(), ServerEvent>>;
+        /// Take what time brings at `now`; `tell` hears what is told of it.
+        fn tick(&mut self, now: Instant, serials: &mut Serials, tell: impl FnMut(ServerEvent));
         /// When [`Self::tick`] has something.
         fn deadline(&self) -> Option<Instant>;
         /// Drop what is owed and give up what is probed: a core begins.
@@ -1465,8 +1475,8 @@ pub(crate) mod sealed {
             self.0.heard(now, address, from, serials)
         }
 
-        fn tick(&mut self, now: Instant, serials: &mut Serials) -> Option<Result<(), ServerEvent>> {
-            self.0.unanswered(now, serials)
+        fn tick(&mut self, now: Instant, serials: &mut Serials, tell: impl FnMut(ServerEvent)) {
+            self.0.unanswered(now, serials, tell);
         }
 
         fn deadline(&self) -> Option<Instant> {
@@ -1534,7 +1544,7 @@ pub(crate) mod sealed {
             match *self {}
         }
 
-        fn tick(&mut self, _: Instant, _: &mut Serials) -> Option<Result<(), ServerEvent>> {
+        fn tick(&mut self, _: Instant, _: &mut Serials, _: impl FnMut(ServerEvent)) {
             match *self {}
         }
 

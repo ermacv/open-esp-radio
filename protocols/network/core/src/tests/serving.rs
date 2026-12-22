@@ -290,9 +290,12 @@ fn sent<B>(access: &mut Access<B>, now: Instant) -> Vec<Vec<u8>> {
     let mut passes = Passes::default();
     while let Some(demand) = access.poll_demand(now) {
         passes.one();
+        let length = demand.ready().length;
         access
             .transmit(now, demand.grant(), unproduced, &())
             .unwrap();
+        let frame = access.port().sent.last().unwrap();
+        assert_eq!(frame.len(), length, "the length it was listed with");
     }
     core::mem::take(&mut access.port_mut().sent)
 }

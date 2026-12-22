@@ -2181,13 +2181,9 @@ impl<
             self.tick_dhcp(now, pool, events);
         }
         if let Some(server) = self.address.server_mut() {
-            // Longest run: a pass for each probe the server has, as each ends
-            // one.
-            while let Some(ended) = server.tick(now, &mut self.serial) {
-                if let Err(event) = ended {
-                    report(events, || NetEvent::Leasing(event));
-                }
-            }
+            server.tick(now, &mut self.serial, |event| {
+                report(events, || NetEvent::Leasing(event));
+            });
         }
         let mut changes = self.neighbor_changes;
         let dhcp = self.address.dhcp_hop();
