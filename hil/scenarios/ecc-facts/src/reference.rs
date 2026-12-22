@@ -1,0 +1,209 @@
+//! The host's own curve and AES: random operands and what they give.
+
+use core::ops::{Add, Mul, Neg};
+
+use aes::cipher::{BlockEncrypt as _, KeyInit as _};
+use oer_hil_services_ecc_facts::Number;
+use p256::{
+    FieldBytes, FieldElement, ProjectivePoint, Scalar,
+    elliptic_curve::{PrimeField as _, ops::Reduce as _, sec1::ToEncodedPoint as _},
+};
+
+pub const ZERO: Number = [0; 8];
+pub const ONE: Number = [1, 0, 0, 0, 0, 0, 0, 0];
+
+/// p. SOURCE: NIST SP 800-186, 3.2.1.3.
+pub const PRIME: Number = [
+    0xffff_ffff,
+    0xffff_ffff,
+    0xffff_ffff,
+    0,
+    0,
+    0,
+    1,
+    0xffff_ffff,
+];
+/// n. SOURCE: NIST SP 800-186, 3.2.1.3.
+pub const ORDER: Number = [
+    0xfc63_2551,
+    0xf3b9_cac2,
+    0xa717_9e84,
+    0xbce6_faad,
+    0xffff_ffff,
+    0xffff_ffff,
+    0,
+    0xffff_ffff,
+];
+
+fn octets(number: &Number) -> FieldBytes {
+    let mut octets = FieldBytes::default();
+    for (octet, given) in octets
+        .iter_mut()
+        .zip(number.iter().rev().flat_map(|word| word.to_be_bytes()))
+    {
+        *octet = given;
+    }
+    octets
+}
+
+fn number(octets: &FieldBytes) -> Number {
+    let mut octets = octets.iter();
+    let mut number = ZERO;
+    for word in number.iter_mut().rev() {
+        *word = octets
+            .by_ref()
+            .take(4)
+            .fold(0, |word, octet| (word << 8) | u32::from(*octet));
+    }
+    number
+}
+
+/// `number` + 1; its operand is below 2^256 - 1.
+pub fn plus_one(number: &Number) -> Number {
+    let mut carry = true;
+    number.map(|word| {
+        let (word, over) = word.overflowing_add(u32::from(carry));
+        carry = over;
+        word
+    })
+}
+
+/// `number` - 1; its operand is not zero.
+pub fn minus_one(number: &Number) -> Number {
+    let mut borrow = true;
+    number.map(|word| {
+        let (word, over) = word.overflowing_sub(u32::from(borrow));
+        borrow = over;
+        word
+    })
+}
+
+/// The field element of a number below p; zero for another one, which no
+/// caller has.
+fn element(number: &Number) -> FieldElement {
+    Option::from(FieldElement::from_bytes(&octets(number))).unwrap_or(FieldElement::ZERO)
+}
+
+/// a b modulo p.
+pub fn product(a: &Number, b: &Number) -> Number {
+    number(&element(a).multiply(&element(b)).to_bytes())
+}
+
+/// a / b modulo p; zero for a b of zero.
+pub fn quotient(a: &Number, b: &Number) -> Number {
+    let inverse: Option<FieldElement> = element(b).invert().into();
+    number(
+        &element(a)
+            .multiply(&inverse.unwrap_or(FieldElement::ZERO))
+            .to_bytes(),
+    )
+}
+
+/// a^((p + 1) / 4) modulo p, a root or not.
+pub fn root(a: &Number) -> Number {
+    // (p + 1) / 4, the least significant limb first.
+    const EXPONENT: [u64; 4] = [0, 0x4000_0000, 0x4000_0000_0000_0000, 0x3fff_ffff_c000_0000];
+    number(&element(a).pow_vartime(&EXPONENT).to_bytes())
+}
+
+/// A point that is not infinity.
+#[derive(Clone, Copy)]
+pub struct Point(ProjectivePoint);
+
+impl Point {
+    pub fn words(&self) -> (Number, Number) {
+        let encoded = self.0.to_affine().to_encoded_point(false);
+        let coordinate = |octets: Option<&FieldBytes>| octets.map_or(ZERO, number);
+        (coordinate(encoded.x()), coordinate(encoded.y()))
+    }
+
+    pub fn times(&self, scalar: &Number) -> Self {
+        Self(Mul::mul(self.0, reduced(scalar)))
+    }
+
+    pub fn plus(&self, other: &Self) -> Self {
+        Self(Add::add(self.0, other.0))
+    }
+
+    pub fn negated(&self) -> Self {
+        Self(Neg::neg(self.0))
+    }
+
+    /// The point of two coordinates on the curve.
+    #[cfg(test)]
+    pub fn of(x: &Number, y: &Number) -> Option<Self> {
+        use p256::{AffinePoint, EncodedPoint, elliptic_curve::sec1::FromEncodedPoint as _};
+        let encoded = EncodedPoint::from_affine_coordinates(&octets(x), &octets(y), false);
+        Option::from(AffinePoint::from_encoded_point(&encoded))
+            .map(|point: AffinePoint| Self(point.into()))
+    }
+}
+
+fn reduced(scalar: &Number) -> Scalar {
+    Scalar::reduce_bytes(&octets(scalar))
+}
+
+/// The run's operands, the same each run: SplitMix64 over a counter.
+pub struct Draw(u64);
+
+impl Draw {
+    pub const fn new() -> Self {
+        Self(0x6f65_7231_3871_3131)
+    }
+
+    fn word(&mut self) -> u32 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut mixed = self.0;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        let [.., a, b, c, d] = (mixed ^ (mixed >> 31)).to_le_bytes();
+        u32::from_le_bytes([a, b, c, d])
+    }
+
+    /// A scalar from 1 to n - 1.
+    pub fn scalar(&mut self) -> Number {
+        loop {
+            let scalar = number(&reduced(&core::array::from_fn(|_| self.word())).to_repr());
+            if scalar != ZERO {
+                return scalar;
+            }
+        }
+    }
+
+    pub fn point(&mut self) -> Point {
+        Point(ProjectivePoint::GENERATOR).times(&self.scalar())
+    }
+
+    pub fn block(&mut self) -> [u32; 4] {
+        core::array::from_fn(|_| self.word())
+    }
+}
+
+/// `block` under `key`, `times` over; both as the accelerator's words, the
+/// first octet the least significant of the first word.
+pub fn encrypted(key: [u32; 4], block: [u32; 4], times: u16) -> [u32; 4] {
+    let bytes = |words: [u32; 4]| {
+        let mut bytes = [0; 16];
+        for (byte, given) in bytes
+            .iter_mut()
+            .zip(words.into_iter().flat_map(u32::to_le_bytes))
+        {
+            *byte = given;
+        }
+        bytes
+    };
+    let cipher = aes::Aes128::new(&bytes(key).into());
+    let mut block = aes::Block::from(bytes(block));
+    for _ in 0..times {
+        cipher.encrypt_block(&mut block);
+    }
+    let mut bytes = block.iter().rev();
+    let mut words = [0; 4];
+    for word in words.iter_mut().rev() {
+        *word = bytes
+            .by_ref()
+            .take(4)
+            .fold(0, |word, byte| (word << 8) | u32::from(*byte));
+    }
+    words
+}

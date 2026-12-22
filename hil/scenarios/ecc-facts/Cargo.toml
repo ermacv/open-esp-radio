@@ -1,0 +1,24 @@
+[package]
+name = "oer-hil-scenarios-ecc-facts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+description = "The ECC accelerator's facts on the stand: its times and answers against the host's own curve, its borders, a calculation cut in the middle, and AES beside it"
+
+[dependencies]
+oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
+oer-tools-hil-harness = { path = "../../../tools/hil/harness" }
+oer-hil-services-ecc-facts = { path = "../../services/ecc-facts" }
+aes = { version = "0.8.4", default-features = false }
+p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "expose-field"] }
+serde_json = "1.0"
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+# `cargo hil` lists and runs it.
+hil-scenario = true

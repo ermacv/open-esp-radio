@@ -3,7 +3,9 @@
 //! and its reset lie in the crypto word, which is not here. Adopting the parts
 //! performs no hardware writes.
 
-use oer_chips_esp32s31_pac::{hp_system, instances, ownership::EccPeripherals};
+use oer_chips_esp32s31_pac::{
+    efuse, hp_sys_clkrst, hp_system, instances, ownership::EccPeripherals,
+};
 use oer_ip_espressif_ecc_block::{Accelerator, registers::Interrupt};
 use oer_portable_mmio::{At, Placement};
 
@@ -16,6 +18,19 @@ pub struct EccParts {
     /// Source 57, the end of a calculation: its handler's part.
     pub interrupt: Interrupt<EccPlacement>,
     pub memories: EccMemories,
+    pub surroundings: EccSurroundings,
+}
+
+/// What else the accelerator's clock and its constant-time mode hang on, as
+/// the words themselves: no operation is over them yet.
+pub struct EccSurroundings {
+    /// The divider after the crypto blocks' selector, HMAC's, ECC's and
+    /// ECDSA's.
+    pub divider: hp_sys_clkrst::EccClockDivider,
+    /// The gate of the 240 MHz reference, which comes from the BBPLL.
+    pub reference: hp_sys_clkrst::Reference240,
+    /// The eFuse's forced constant-time mode and DPA level.
+    pub fuses: efuse::EccFuses,
 }
 
 impl EccParts {
@@ -24,6 +39,11 @@ impl EccParts {
             accelerator: Accelerator::new(parts.ecc_engine),
             interrupt: parts.ecc_interrupt,
             memories: EccMemories(parts.ecc_memory_power),
+            surroundings: EccSurroundings {
+                divider: parts.ecc_clock_divider,
+                reference: parts.reference240,
+                fuses: parts.ecc_fuses,
+            },
         }
     }
 }
@@ -43,6 +63,11 @@ impl<P: Placement> EccMemories<P> {
         self.0.modify_ecc_mem_lp_ctrl(|word| {
             word.set_ecc_mem_lp_force_ctrl();
         });
+    }
+
+    /// Their word, as it lies.
+    pub fn read(&self) -> hp_system::ecc_mem_lp_ctrl::R {
+        self.0.read_ecc_mem_lp_ctrl()
     }
 
     /// Switch the memories off.
