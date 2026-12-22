@@ -1,7 +1,7 @@
 error[E0080]: evaluation panicked: two entries share a line and hart
   --> tests/ui/table_shared_line.rs:8:9
    |
- 8 | /         oer_soc_espressif_family_platform_interrupt_table::interrupt_table! { // ui-error: E0080: evaluation panicked: two entries share a...
+ 8 | /         oer_soc_espressif_family_platform_interrupt_table::interrupt_table! { // ui-error: E0080: evaluation panicked: two entries...
  9 | |             lines: FAKE_LINES,
 10 | |             handler_attributes: [];
 11 | |             contexts { low: 1; radio: 3; }

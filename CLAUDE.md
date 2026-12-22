@@ -521,9 +521,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   host model; the block stands on `portable/` alone, and the chip makes
   the unit's instances, binds what they ask for and gives its divisions
   their owners),
-  `soc/` the hardware layers
-  (`soc/espressif/family` what every chip of the family shares, `soc/<vendor>/<soc>` one
-  chip, `soc/<vendor>/<soc>/ip` the chip's own blocks, whose fields name other
+  `soc/` the hardware layers of a chip (`soc/<vendor>/<soc>` one chip,
+  `soc/<vendor>/family` what every chip of the vendor's family shares,
+  `soc/<vendor>/<soc>/ip` the chip's own blocks, whose fields name other
   blocks of it, `soc/<vendor>/<soc>/app` its application entry), `oer/` the
   application entry an image uses, `examples/` examples on it, `hil/` checks
   on hardware (`agent`, `services`, `images` on the entry, `probes` below

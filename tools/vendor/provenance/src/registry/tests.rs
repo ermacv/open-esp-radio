@@ -163,7 +163,7 @@ fn an_untagged_neutral_block_fails_only_the_chips_it_cites() {
 
 #[test]
 fn notes_are_scanned_but_the_generated_facts_are_not() {
-    assert!(PRODUCTION.contains(&"chips"));
+    assert!(PRODUCTION.contains(&"soc"));
     assert!(generated(
         "soc/espressif/esp32s31/vendor/facts/provenance.toml"
     ));

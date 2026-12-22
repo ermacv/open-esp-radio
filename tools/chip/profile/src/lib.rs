@@ -50,7 +50,7 @@ use serde::{Deserialize, Serialize};
 
 /// The root of the chip packages, whose `<id>/facts` directories hold
 /// each chip's platform data.
-const CHIPS: &str = "chips";
+const CHIPS: &str = "soc/espressif";
 
 /// The platform data directory of chip `id` (`soc/<vendor>/<id>/facts`),
 /// relative to the root: its layers and stack policy.
@@ -438,7 +438,7 @@ mod tests {
             );
             assert_eq!(
                 chip.directory(root, "registers"),
-                root.join("chips").join(&facts.id).join("registers")
+                root.join(CHIPS).join(&facts.id).join("registers")
             );
         }
     }

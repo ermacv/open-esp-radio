@@ -473,7 +473,7 @@ fn a_function_takes_the_layer_of_the_crate_its_name_starts_with() {
         ),
         (
             "oer_soc_espressif_family_platform_executor::poll",
-            Layer::Chips,
+            Layer::Soc,
         ),
         (
             "<&oer_portable_time::Instant as core::fmt::Debug>::fmt",

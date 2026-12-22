@@ -37,7 +37,7 @@ pub(crate) fn is_file(fs: &dyn FileSystem, path: &Path) -> bool {
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// Directory of every chip, relative to the root.
-const CHIPS: &str = "chips";
+const CHIPS: &str = "soc/espressif";
 
 /// Cache of fetched artifacts, relative to the repository root; a link to
 /// the host-wide store.
