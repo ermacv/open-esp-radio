@@ -1,0 +1,20 @@
+[package]
+name = "oer-analysis-profile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Which functions a hart was in: the samples of a program counter and the images they fell into, as a table of shares"
+readme = "README.md"
+
+[dependencies]
+oer-analysis-elf = { path = "../elf" }
+oer-portable-address-space = { path = "../../portable/address-space" }
+
+[dev-dependencies]
+object = { workspace = true, features = ["elf", "read_core", "std", "write"] }
+
+[lints]
+workspace = true

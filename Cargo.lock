@@ -1391,6 +1391,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-analysis-profile"
+version = "0.1.0"
+dependencies = [
+ "object",
+ "oer-analysis-elf",
+ "oer-portable-address-space",
+]
+
+[[package]]
 name = "oer-analysis-riscv-analysis"
 version = "0.1.0"
 dependencies = [
