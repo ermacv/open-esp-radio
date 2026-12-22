@@ -22,8 +22,8 @@ clock tree's keeper (`Hardware::clocks`) and the cache's owner
 | `flash-reset/pulse` | the pair asserted, then released, and the words read, all with the hart's interrupts masked; the masked stretch's cycles. Not pulsed if a reset is held out |
 | `flash-reset/read-mmu` | 64 of the flash MMU's 1024 entries (`MMU_ITEM_CONTENT`) |
 | `flash-reset/read-flash` | one word through the flash's window, at an offset of the page an entry maps |
-| `flash-reset/take` | the flash driver's take (`oer_chips_family_boot::flash::take` over `oer-chips-esp32s31-drivers-flash`), then the same take once more, with the hart's interrupts masked: what each found of the controllers' words and of the keeper's flash clock; the masked stretch's cycles |
-| `flash-reset/read-shut` | one flash page's 64 words read by the command port and by loads through a free entry, once with core 0's instruction fetch suspended; how it ended. The words go to the record |
+| `flash-reset/take` | the flash driver's take (`Flash::take` of `oer-chips-esp32s31-drivers-flash`), then the same take once more, with the hart's interrupts masked: what each found of the controllers' words and of the keeper's flash clock; the masked stretch's cycles |
+| `flash-reset/read-shut` | one flash page's 64 words read by the command port and by loads through the MMU's first free entry, once with core 0's instruction fetch suspended; how it ended. The words go to the record |
 | `flash-reset/read-shut-record` | the record of the last such request, of this boot or an earlier one: the step reached, the instruction bus read back while shut and after its opening, the words that equal the command port's, the first that does not, the cycles |
 | `flash-reset/read-page` | the recorded words of one of its reads |
 
@@ -52,7 +52,7 @@ a take whose wait ran out answers `Failed`.
 The shut reads (Q3) ask whether a load reads the flash while core 0's
 instruction bus to the cache is shut, by the bootstrap's own
 `suspend_fetch` and `resume_fetch`. The entry maps one flash page and then
-another, and the lines are dropped before the loads, so that a line the
+another and stays mapped, so that the next request takes another entry, and the lines are dropped before the loads, so that a line the
 cache kept answers with other words. The function that suspends is
 `#[hot(1)]`: the runtime's code is fetched over the bus it shuts. Before it
 opens the bus it writes what it read to a record in the retained memory

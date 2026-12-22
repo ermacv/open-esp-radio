@@ -24,7 +24,7 @@ partition-table = 0x8000
 # The application image's header it reads: QIO at 80 MHz, with the
 # module's flash size. The header's mode configures nothing: the bootstrap
 # reads flash in the read mode it finds the controller in and tunes 120 MHz
-# itself (`chips/family/boot/src/flash.rs`), and this loader does not put
+# itself (`chips/esp32s31/drivers/flash`), and this loader does not put
 # the flash in quad mode.
 #
 # SOURCE: ESP-IDF 9a97f6c5

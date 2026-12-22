@@ -28,8 +28,8 @@ The root only splits owners. The runner installs the console and starts the
 initial bounded timer latch check before creating the common boot deadline.
 It then selects LP-fast, contains secondary harts and initializes APM/TRNG,
 takes over watchdogs with RTC still armed, applies brownout policy, takes
-the flash controllers (`flash::take`: the chip's flash driver compares the
-controllers' words with its set-up and the flash clock with the start's;
+the flash controllers (`BootProfile::take_flash`: the chip's flash driver
+compares the controllers' words with its set-up and the flash clock with the start's;
 under one suspended fetch, controllers that differ are reset and set up and
 a clock that differs is written, so the flash leaves any PLL before one is
 set up; `OER_BOOT flash-start=<kept|set-up> flash-clock=<kept|set-up>`
@@ -44,13 +44,12 @@ which leave the data cache and its PSRAM lines as they are,
 and disables RTC immediately before the jump. Staging precedes flash tuning.
 All waits keep their existing bounds under the same boot budget.
 
-The boot reads the flash through the chip's driver (on the S31,
-`drivers/flash` on the flash's command port, `ip/spi1-mem-c`), the
-binding's `BootProfile::FlashReader`: the flash driver
-(`BootProfile::Flash`) lends it its command port's block for each read,
-and it runs the flash's read in the mode the
-ROM reads the first image in, a fact of the chip, as an
-`oer-portable-command-port` transaction.
+The flash is the chip's driver (on the S31, `drivers/flash` on the flash's
+two controllers), a device the runner owns (`BootProfile::Flash`) and hands
+to the binding's `take_flash`, `map_image` and `tune_flash`. The sweep
+compares the image's tuning reference, read through the cache, with the same
+pages read through the command port into the image's scratch: both have the
+binding's one shape, `BootProfile::TuningPages`.
 
 The PSRAM is the chip's driver (on the S31, `drivers/psram` on the PSRAM's
 IP blocks), called by the binding's `BootProfile::psram`, which returns the

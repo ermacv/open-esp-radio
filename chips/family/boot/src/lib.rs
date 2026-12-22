@@ -37,14 +37,13 @@
 //!   flash access;
 //! - [`mmu`]: a range mapped into free entries of an MMU table's window, each
 //!   entry read back;
-//! - [`flash`]: the flash read through the SPI1 user command port and the
-//!   flash clock's timing sweep;
+//! - [`flash`]: the flash's failure and what its take and its tuning found,
+//!   a chip driver's to report;
 //! - [`psram`]: the PSRAM's failure, a chip driver's to report.
 //!
-//! A command the hardware clears when it completes (a cache sync, an SPI
-//! user command) starts only while none runs: its start
-//! returns [`Busy`] otherwise, writing nothing, and a sequence retries it
-//! under the command's boot wait.
+//! A command the hardware clears when it completes (a cache sync) starts
+//! only while none runs: its start returns [`Busy`] otherwise, writing
+//! nothing, and a sequence retries it under the command's boot wait.
 #![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(

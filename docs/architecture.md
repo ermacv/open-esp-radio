@@ -1179,8 +1179,9 @@ defines the scan's scope and limits.
   before it lends the region once as a static mutable byte slice. Staging
   validates, copies and checks the image through that slice and retains its
   payload loan until the cache publication and stage-two jump.
-  Flash tuning claims its SRAM scratch fallibly and checks each XIP word;
-  a refused read carries its index and region length through `BootFailure`.
+  The chip's flash driver takes the flash's controllers, maps the image's
+  pages and tunes the timing. The tuning region is an array of pages whose
+  number is checked at compile time; its SRAM scratch is claimed fallibly.
   All polling stays under the common boot deadline; failures use the
   bootstrap's existing terminal report. It writes bounded decimal observations
   directly, without formatter dispatch or another retained allocation.

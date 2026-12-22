@@ -661,17 +661,6 @@ fn run_number(boot_id: u64, index: u32) -> u32 {
     u32::from_le_bytes([a, b, c, d]).wrapping_add(index)
 }
 
-/// The first entry that maps nothing.
-fn free_entry(cx: &mut Cx<'_>, name: &str) -> Result<u16, Failure> {
-    let entries = read_mmu(cx, Step::MmuBefore)?;
-    cx.measure(format!("{name}.before.mmu"), mmu(&entries));
-    (0..)
-        .zip(&entries)
-        .find(|(_, content)| *content & VALID == 0)
-        .map(|(entry, _)| entry)
-        .ok_or_else(|| Failure::Fail("no free flash MMU entry".into()))
-}
-
 /// Ask one shut read and continue on the boot that runs after it.
 fn ask_shut(cx: &mut Cx<'_>, request: ReadShut) -> Result<Ending, Failure> {
     match cx.device("dut")?.request(request, ANSWER) {
@@ -700,27 +689,18 @@ fn read_shut_record(cx: &mut Cx<'_>, run: u32) -> Result<ShutRecord, Failure> {
 
 fn load_with_the_bus_shut(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut refused = Vec::new();
-    // A new boot maps its entries anew; within one, a read that ended left
-    // its entry free, and the MMU is not asked again: the reads hold it.
-    let mut entry = None;
     for (index, (name, opening, offset)) in (0..).zip(SHUT_READS) {
-        let free = match entry {
-            Some(entry) => entry,
-            None => free_entry(cx, name)?,
-        };
         let run = run_number(cx.boot()?.boot_id, index);
         let ending = ask_shut(
             cx,
             ReadShut {
                 run,
                 opening,
-                entry: free,
                 first: FIRST_PAGE,
                 second: SECOND_PAGE,
                 offset,
             },
         )?;
-        entry = matches!(ending, Ending::Answered(_)).then_some(free);
         cx.measure(
             format!("{name}.ending"),
             serde_json::json!(format!("{ending:?}")),

@@ -2,22 +2,21 @@
 //! memory never clears a command the port starts, so a read that starts
 //! one ends with its end's named timeout, after every word it set up.
 //!
-//! The take and the sweep's way back run over the journal ([`journal`]).
+//! The take, the map and the sweep run over the journal ([`journal`]).
 
 use std::{vec, vec::Vec};
 
 use oer_chips_esp32s31_pac::{instances, spi1_mem_c::Spi1Flash as Spi1};
 use oer_chips_family_boot::{
-    Access, BootFailure, WaitFailure,
-    flash::{FlashGeometry, FlashPort, read},
+    BootFailure, WaitFailure,
     wait::{BootBudget, BootDeadline, BootWait},
 };
 use oer_portable_clock::Clock;
-use oer_portable_mmio::Host;
 use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualClock;
 
 use super::*;
+use crate::tuning::{select_window, untouched_pages};
 
 mod journal;
 
@@ -37,22 +36,38 @@ impl Clock for Ticking<'_> {
 }
 
 fn budget() -> BootBudget {
-    BootBudget::below(Duration::from_millis(10), Duration::from_secs(9)).expect("below")
+    BootBudget::below(Duration::from_millis(500), Duration::from_secs(9)).expect("below")
+}
+
+const fn wait(name: &'static str) -> BootWait {
+    match BootWait::new(name, Duration::from_micros(50)) {
+        Ok(wait) => wait,
+        Err(_) => panic!("a boot wait has a nonzero bound"),
+    }
 }
 
 const FLASH: FlashGeometry = FlashGeometry {
     capacity: 16 * 1024 * 1024,
 };
 
-/// The flash owner as far as the read takes it: its command port, lent.
-struct Owner<'a>(FlashCommandPort<Host<'a>>);
+/// The command port over `words`.
+fn port(words: &mut [u32]) -> FlashCommandPort<oer_portable_mmio::Host<'_>> {
+    FlashCommandPort::new(Spi1::host(words).expect("host memory holds it"))
+}
 
-impl<'a> FlashPort for Owner<'a> {
-    type Block = FlashCommandPort<Host<'a>>;
-
-    fn command_port(&mut self, _: Access<'_>) -> &mut FlashCommandPort<Host<'a>> {
-        &mut self.0
-    }
+/// Read `destination` from `address` through the port over `words`.
+fn read_over(words: &mut [u32], address: u32, destination: &mut [u32]) -> Result<(), BootFailure> {
+    let virtual_clock = VirtualClock::new();
+    let ticking = Ticking(&virtual_clock);
+    let deadline = BootDeadline::start(&ticking, budget());
+    read(
+        &mut port(words),
+        FLASH,
+        address,
+        destination,
+        wait("flash-command"),
+        &deadline,
+    )
 }
 
 #[test]
@@ -67,30 +82,10 @@ fn a_flash_read_sends_the_boot_s_read_on_the_module_s_select_then_starts_it() {
                 .set_fread_dual()
                 .set_fastrd_mode();
         });
-    let virtual_clock = VirtualClock::new();
-    let ticking = Ticking(&virtual_clock);
-    let deadline = BootDeadline::start(&ticking, budget());
-    let mut owner = Owner(FlashCommandPort::new(
-        Spi1::host(&mut spi1).expect("host memory holds it"),
-    ));
-    let wait = const {
-        match BootWait::new("flash-command", Duration::from_micros(50)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    };
-    let mut destination = [0_u32; 4];
     // Host memory never clears the command: the read starts it, then its
     // end's wait runs out.
     assert_eq!(
-        read::<BootReader<Host<'_>>, _, _>(
-            &mut owner,
-            FLASH,
-            0x2000,
-            &mut destination,
-            wait,
-            &deadline
-        ),
+        read_over(&mut spi1, 0x2000, &mut [0; 4]),
         Err(BootFailure::Wait(WaitFailure::TimedOut("flash-command")))
     );
     let view = Spi1::host(&mut spi1).expect("host memory holds it");
@@ -117,4 +112,52 @@ fn a_flash_read_sends_the_boot_s_read_on_the_module_s_select_then_starts_it() {
     let misc = view.read_misc();
     assert!(!misc.cs0_dis() && misc.cs1_dis(), "chip select 0 alone");
     assert!(view.read_cmd().usr(), "the user command started");
+}
+
+#[test]
+fn a_read_behind_a_command_that_never_ends_writes_no_word() {
+    let mut spi1 = memory(instances::spi1::SIZE, 0);
+    let started = read_over(&mut spi1, 0x2000, &mut [0; 4]);
+    assert_eq!(
+        started,
+        Err(BootFailure::Wait(WaitFailure::TimedOut("flash-command")))
+    );
+    let before = spi1.clone();
+    assert_eq!(read_over(&mut spi1, 0x4000, &mut [0; 8]), started);
+    assert_eq!(spi1, before);
+}
+
+#[test]
+fn a_sweep_s_region_is_a_page_a_candidate_and_three_more() {
+    for (pages, candidates, untouched) in [
+        (16, 12, Some(4)),
+        (15, 12, Some(3)),
+        (14, 12, None),
+        (4, 1, Some(3)),
+        (3, 0, None),
+        (3, 4, None),
+        // A mask's bits.
+        (19, 16, Some(3)),
+        (20, 17, None),
+    ] {
+        assert_eq!(
+            untouched_pages(pages, candidates),
+            untouched,
+            "{pages} pages, {candidates} candidates"
+        );
+    }
+}
+
+#[test]
+fn the_window_is_the_middle_of_the_first_longest_run_of_three() {
+    let window = |mask| select_window::<12>(mask).map(Index::get);
+    assert_eq!(window(0), None);
+    assert_eq!(window(0b110_1101_1011), None);
+    assert_eq!(window(0xf000), None, "beyond the candidates");
+    assert_eq!(window(0b111), Some(1));
+    assert_eq!(window(0b1111 << 8), Some(10));
+    assert_eq!(window(0b1111_0111), Some(6));
+    assert_eq!(window(0b111_0111), Some(1));
+    assert_eq!(window(0xfff), Some(6));
+    assert_eq!(select_window::<16>(0xe000).map(Index::get), Some(14));
 }

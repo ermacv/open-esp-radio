@@ -11,7 +11,6 @@ description = "Espressif bootstrap sequences over a chip's typed register traits
 [dependencies]
 oer-portable-clock = { path = "../../../portable/clock" }
 oer-portable-bounded = { path = "../../../portable/bounded" }
-oer-portable-command-port = { path = "../../../portable/command-port" }
 oer-portable-time = { path = "../../../portable/time" }
 oer-portable-settle = { path = "../../../portable/settle" }
 oer-chips-family-platform-layout.workspace = true

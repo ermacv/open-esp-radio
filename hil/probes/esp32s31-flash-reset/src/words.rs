@@ -2,15 +2,15 @@
 //! (`record-words` in the register model's policy, tasks/711 Q-C3), the
 //! reset's pulse and the flash driver's take.
 
-use oer_chips_esp32s31_drivers_flash::Flash;
+use oer_chips_esp32s31_drivers_flash::{Flash, IDLE_WAIT, Lent, TakeWaits};
 use oer_chips_esp32s31_hal::system::boot::CPLL_HZ;
 use oer_chips_esp32s31_hal::system::root::FlashParts;
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Reset};
-use oer_chips_esp32s31_ip_spi_mem_c_block::FlashController;
+use oer_chips_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController};
 use oer_chips_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
 use oer_chips_family_boot::Access;
 use oer_chips_family_boot::cache::{FetchSuspendRegisters, SuspendWaits};
-use oer_chips_family_boot::flash::{self, FlashStart, StartOwners, TakeWaits};
+use oer_chips_family_boot::flash::{self, FlashStart};
 use oer_chips_family_boot::wait::{BootBudget, BootDeadline, BootWait};
 use oer_hil_services_flash_reset::{
     Controller, Ctrl1, Ctrl2, Found, MMU_CHUNK, RECORD_CHUNK, ResetLine, ResetState, Resets, Start,
@@ -287,7 +287,7 @@ const WAITS: TakeWaits = TakeWaits {
         freeze: wait!("freeze"),
         thaw: wait!("thaw"),
     },
-    idle: oer_chips_esp32s31_drivers_flash::IDLE_WAIT,
+    idle: IDLE_WAIT,
 };
 
 /// The two takes' budget: above their waits' bounds, below a watchdog
@@ -312,8 +312,8 @@ fn start(start: FlashStart) -> Start {
     }
 }
 
-/// One take of the flash driver (`oer_chips_family_boot::flash::take`, the
-/// one the bootstrap runs before the tuning): `None` if a wait of it
+/// One take of the flash driver (`Flash::take`, the one the bootstrap runs
+/// before the tuning): `None` if a wait of it
 /// failed. A function of its own in SRAM, so that the driver's reset and
 /// set-ups, inlined into it, run from there as the pulse does.
 #[oer_portable_hot::hot(1)]
@@ -323,17 +323,11 @@ fn once(
     fetch: &mut NoFlashFetch,
     deadline: &BootDeadline<'_, Cycles>,
 ) -> Option<Start> {
-    flash::take(
-        StartOwners {
-            flash: driver,
-            keeper: clocks,
-            cache: fetch,
-        },
-        WAITS,
-        deadline,
-    )
-    .ok()
-    .map(start)
+    let lent = Lent {
+        keeper: clocks,
+        cache: fetch,
+    };
+    driver.take(lent, WAITS, deadline).ok().map(start)
 }
 
 /// The flash driver's take and then the same take once more, with this
@@ -369,16 +363,14 @@ pub fn take(parts: FlashParts, clocks: &mut BootClocks) -> Option<(Start, Start,
 
 /// [`MMU_CHUNK`] entries of the flash MMU from `first`, each read through
 /// `MMU_ITEM_INDEX` and `MMU_ITEM_CONTENT`; `None` past the window.
-pub fn mmu(flash: &mut FlashParts, first: u16, entries: u16) -> Option<[u32; MMU_CHUNK]> {
-    let chunk = u16::try_from(MMU_CHUNK).ok()?;
-    let end = first.checked_add(chunk)?;
-    if end > entries {
-        return None;
-    }
+pub fn mmu(flash: &mut FlashParts, first: u16) -> Option<[u32; MMU_CHUNK]> {
     let mut read = [0; MMU_CHUNK];
-    for (slot, index) in read.iter_mut().zip(first..end) {
+    let mut next = EntryIndex::new(usize::from(first)).ok();
+    for slot in &mut read {
+        let index = next?;
+        next = index.next();
         flash.cache_side.modify_spi_mem_mmu_item_index(|w| {
-            w.set_spi_mmu_item_index(u32::from(index));
+            w.set_spi_mmu_item_index(index.to_u32());
         });
         *slot = flash.cache_side.read_mmu_item_content().record_word();
     }

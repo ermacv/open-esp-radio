@@ -1,5 +1,6 @@
 //! The S31 binding: owned parts, unchanged profiles and narrow HAL adapters.
 use oer_chips_esp32s31_drivers_cpu_clock as cpu_clock;
+use oer_chips_esp32s31_drivers_flash as flash;
 use oer_chips_esp32s31_drivers_psram as psram;
 use oer_chips_esp32s31_drivers_watchdog as watchdog;
 use oer_chips_esp32s31_hal::{
@@ -8,7 +9,7 @@ use oer_chips_esp32s31_hal::{
     system::root::{Bootstrap, Root},
 };
 use oer_chips_family_drivers_system_timer::{LatchStuck, Monotonic};
-use oer_chips_family_platform_bootstrap::startup::{BootProfile, Owners};
+use oer_chips_family_platform_bootstrap::startup::{BootProfile, Owners, Tuning};
 
 type WatchdogParts = (
     watchdog::MainWatchdog0,
@@ -41,13 +42,12 @@ impl BootProfile for S31 {
     type AnalogBus = boot::AnalogBus;
     type LpFast = boot::LpFastClock;
     type Clock = boot::BootClockTree;
-    type FlashKeeper = oer_chips_esp32s31_drivers_flash::Keeper;
     type Active =
         oer_chips_esp32s31_ip_pmu_block::ActivePower<oer_chips_esp32s31_ip_pmu_block::Plls>;
     type Psram = boot::PsramParts;
     type Cache = boot::CacheRegisters;
-    type Flash = oer_chips_esp32s31_drivers_flash::Flash;
-    type FlashReader = oer_chips_esp32s31_drivers_flash::BootReader;
+    type Flash = flash::Flash;
+    type TuningPages = super::TuningPages;
     type WatchdogParts = WatchdogParts;
     type Watchdogs = Watchdogs;
     type ArmedWatchdogs = ArmedWatchdogs;
@@ -62,15 +62,8 @@ impl BootProfile for S31 {
     > = super::ENTROPY;
     const CACHE: boot::CacheGeometry<boot::CacheMap> = boot::CACHE_GEOMETRY;
     const CACHE_SYNC: boot::BootWait = boot::CACHE_SYNC;
-    const TUNING_WAITS: oer_chips_family_boot::flash::TuningWaits = super::TUNING_WAITS;
     const SECONDARY_FETCH_WAITS: boot::SuspendWaits = boot::SUSPEND_WAITS;
 
-    fn timings() -> &'static [oer_chips_esp32s31_drivers_flash::InputTiming] {
-        &boot::FLASH_TIMING_CANDIDATES
-    }
-    fn flash_geometry(capacity: u32) -> boot::FlashGeometry {
-        boot::flash_geometry(capacity)
-    }
     fn claim() -> Option<Root> {
         Root::take()
     }
@@ -104,13 +97,10 @@ impl BootProfile for S31 {
             active: active_power,
             psram,
             cache,
-            flash: oer_chips_esp32s31_drivers_flash::Flash::new(flash.controller, flash.port),
+            flash: flash::Flash::new(flash.controller, flash.port),
             watchdogs: (main_watchdog0, rtc_watchdog, super_watchdog),
             slow_clock: (frequency_counter, calibration_clock),
         }
-    }
-    fn flash_keeper(clock: &mut Self::Clock) -> &mut Self::FlashKeeper {
-        &mut clock.clocks
     }
     fn install_console(console: Self::Console) -> Result<(), &'static str> {
         usb_serial_jtag::install(console).map_err(|_| "console-installed")
@@ -131,6 +121,51 @@ impl BootProfile for S31 {
         let hold = watchdog::stage0_hold(rate.rate(), super::RTC_WATCHDOG_TIMEOUT)
             .ok_or(oer_chips_family_boot::BootFailure::RtcWatchdogHold)?;
         Ok(watchdogs.arm(hold))
+    }
+    fn take_flash(
+        flash: &mut Self::Flash,
+        clock: &mut Self::Clock,
+        cache: &mut Self::Cache,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<oer_chips_family_boot::flash::FlashStart, oer_chips_family_boot::BootFailure> {
+        let lent = flash::Lent {
+            keeper: &mut clock.clocks,
+            cache,
+        };
+        flash.take(lent, super::TUNING_WAITS.take, deadline)
+    }
+    fn map_image(
+        flash: &mut Self::Flash,
+        image: oer_chips_family_boot::mmu::FlashImage,
+        start: u32,
+        end: u32,
+    ) -> Result<oer_chips_family_boot::mmu::MappedImage, oer_chips_family_boot::BootFailure> {
+        flash.map_image(image, start, end)
+    }
+    fn tune_flash(
+        flash: &mut Self::Flash,
+        clock: &mut Self::Clock,
+        cache: &mut Self::Cache,
+        tuning: Tuning<Self::TuningPages>,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<oer_chips_family_boot::flash::FlashTiming, oer_chips_family_boot::BootFailure> {
+        flash.tune(
+            flash::Lent {
+                keeper: &mut clock.clocks,
+                cache,
+            },
+            flash::FlashGeometry {
+                capacity: tuning.capacity,
+            },
+            flash::TuningRegion {
+                flash_address: tuning.flash_address,
+                mapped: tuning.mapped,
+                reference: tuning.scratch,
+            },
+            &boot::FLASH_TIMING_CANDIDATES,
+            super::TUNING_WAITS,
+            deadline,
+        )
     }
     fn cpu_clock(
         clock: &mut Self::Clock,

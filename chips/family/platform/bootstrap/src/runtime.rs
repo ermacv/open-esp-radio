@@ -494,7 +494,7 @@ struct BootFailureRecord(oer_chips_family_boot::BootFailure);
 #[cfg(any(test, target_arch = "riscv32"))]
 impl BootFailureRecord {
     fn write(self, mut output: impl FnMut(&[u8])) {
-        use oer_chips_family_boot::{BootFailure, FlashFailure, psram::PsramFailure};
+        use oer_chips_family_boot::{BootFailure, psram::PsramFailure};
 
         output(b"OER_BOOT bootstrap=FAIL reason=");
         output(self.0.reason().as_bytes());
@@ -506,12 +506,6 @@ impl BootFailureRecord {
             BootFailure::Psram(PsramFailure::UnsupportedDensity(code)) => {
                 output(b" code=");
                 decimal(code as usize, &mut output);
-            }
-            BootFailure::Flash(FlashFailure::XipOutside { index, words }) => {
-                output(b" index=");
-                decimal(index, &mut output);
-                output(b" words=");
-                decimal(words, &mut output);
             }
             BootFailure::Pma(failure) => {
                 for (name, value) in [

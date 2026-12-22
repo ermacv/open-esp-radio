@@ -98,8 +98,8 @@ pub enum Controller {
 pub struct Pulse;
 
 /// Run the flash driver's take, the one the bootstrap runs before the
-/// tuning (`oer_chips_family_boot::flash::take`), and then once more, with
-/// the hart's interrupts masked.
+/// tuning (`Flash::take` of `oer-chips-esp32s31-drivers-flash`), and then
+/// once more, with the hart's interrupts masked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Take;
 
@@ -119,10 +119,11 @@ pub struct ReadFlash {
     pub offset: u32,
 }
 
-/// Read one flash page's words through the free MMU entry `entry` by loads,
-/// in the order of [`Read`], with the hart's interrupts masked. The entry
-/// maps `first` and then `second`, so a line the cache kept of `first`
-/// answers with other words than `second` holds.
+/// Read one flash page's words through the flash MMU's first free entry by
+/// loads, in the order of [`Read`], with the hart's interrupts masked. The
+/// entry maps `first` and then `second`, so a line the cache kept of
+/// `first` answers with other words than `second` holds; it stays mapped,
+/// and the next request takes another.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct ReadShut {
     /// The host's number of this request, which the record repeats: a
@@ -130,8 +131,6 @@ pub struct ReadShut {
     pub run: u32,
     /// How the instruction bus is opened after the loads.
     pub opening: Opening,
-    /// An entry of the flash MMU that maps nothing.
-    pub entry: u16,
     /// Two pages of the flash, in the MMU's pages.
     pub first: u16,
     pub second: u16,
@@ -312,10 +311,10 @@ pub enum Taken {
 pub enum ShutRead {
     /// Every read ended: the record holds what each answered.
     Done,
-    /// The entry, a page or the offset is outside the MMU's window.
+    /// A page or the offset is outside what an entry maps.
     OutOfWindow,
-    /// The entry maps a page already: nothing was written.
-    Occupied,
+    /// Every entry maps a page: nothing was written.
+    NoFreeEntry,
     /// A command, a wait or an entry's write failed; the entry may be
     /// left mapped.
     Failed(ShutFailure),

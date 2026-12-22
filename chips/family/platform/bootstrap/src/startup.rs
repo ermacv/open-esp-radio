@@ -5,7 +5,8 @@ use oer_chips_family_boot::{
     analog::AnalogBus,
     cache,
     drivers::{self, access_control, cores, entropy},
-    flash, mmu,
+    flash::{FlashStart, FlashTiming},
+    mmu,
     wait::{BootBudget, BootDeadline, BootWait},
 };
 use oer_chips_family_drivers_system_timer::LatchStuck;
@@ -29,13 +30,11 @@ pub trait BootProfile: Sized {
     type LpFast: drivers::clock::LpFastRegisters;
     /// The clock tree's boot devices: lent to the chip's CPU clock and
     /// PSRAM drivers by [`cpu_clock`](Self::cpu_clock) and
-    /// [`psram`](Self::psram), and its keeper to the flash driver by
-    /// [`flash_keeper`](Self::flash_keeper).
+    /// [`psram`](Self::psram), and to its flash driver, which writes the
+    /// flash clock and the flash controllers' reset, by
+    /// [`take_flash`](Self::take_flash) and
+    /// [`tune_flash`](Self::tune_flash).
     type Clock;
-    /// The keeper of the flash clock and of the flash controllers' reset,
-    /// among the clock tree's devices: lent to the flash driver by
-    /// [`flash_keeper`](Self::flash_keeper).
-    type FlashKeeper;
     /// The PLLs' power in the PMU's active state, lent to the chip's CPU
     /// clock and PSRAM drivers.
     type Active;
@@ -47,10 +46,10 @@ pub trait BootProfile: Sized {
         + cache::SecondaryFetchRegisters;
     /// The chip's flash driver, the owner of the flash's controllers
     /// and MMU.
-    type Flash: flash::FlashPort + flash::FlashDriver<Self::FlashKeeper> + mmu::MmuRegisters;
-    /// The flash driver's boot read, through the command port the driver
-    /// lends it.
-    type FlashReader: flash::FlashReader<Block = <Self::Flash as flash::FlashPort>::Block>;
+    type Flash;
+    /// The flash pages the timing sweep compares, and the SRAM it reads
+    /// them to: one shape.
+    type TuningPages: 'static;
     type WatchdogParts;
     /// The watchdogs as the bootstrap takes them over.
     type Watchdogs;
@@ -69,17 +68,12 @@ pub trait BootProfile: Sized {
     >;
     const CACHE: cache::CacheGeometry<<Self::Cache as cache::CacheSyncRegisters>::Map>;
     const CACHE_SYNC: BootWait;
-    const TUNING_WAITS: flash::TuningWaits;
     /// The waits of the suspension and resumption that open a secondary
     /// hart's instruction bus.
     const SECONDARY_FETCH_WAITS: cache::SuspendWaits;
-    fn timings() -> &'static [<Self::Flash as flash::FlashDriver<Self::FlashKeeper>>::Timing];
-    fn flash_geometry(capacity: u32) -> flash::FlashGeometry;
 
     fn claim() -> Option<Self::Root>;
     fn split(root: Self::Root) -> Owners<Self>;
-    /// The flash driver's keeper, among the clock tree's devices.
-    fn flash_keeper(clock: &mut Self::Clock) -> &mut Self::FlashKeeper;
     fn install_console(console: Self::Console) -> Result<(), &'static str>;
     /// Open the owned timer clock, then call the family's named
     /// `Monotonic::start_initial_latch_check`, before a deadline exists.
@@ -98,6 +92,42 @@ pub trait BootProfile: Sized {
         watchdogs: Self::Watchdogs,
         rate: oer_chips_family_boot::slow_clock::SlowClockRate,
     ) -> Result<Self::ArmedWatchdogs, oer_chips_family_boot::BootFailure>;
+    /// Take the flash's controllers with the chip's flash driver, over the
+    /// devices of `clock`, the fetch suspended through `cache`: what it
+    /// found and so did.
+    ///
+    /// # Errors
+    /// The driver's failure, as the bootstrap reports it.
+    fn take_flash(
+        flash: &mut Self::Flash,
+        clock: &mut Self::Clock,
+        cache: &mut Self::Cache,
+        deadline: &BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<FlashStart, BootFailure>;
+    /// Map the pages that hold `start..end` of the flash's window to
+    /// `image`'s flash with the chip's flash driver.
+    ///
+    /// # Errors
+    /// The driver's failure, as the bootstrap reports it.
+    fn map_image(
+        flash: &mut Self::Flash,
+        image: mmu::FlashImage,
+        start: u32,
+        end: u32,
+    ) -> Result<mmu::MappedImage, BootFailure>;
+    /// Move the flash to its tuned clock and timing with the chip's flash
+    /// driver, over the devices of `clock`, the fetch suspended through
+    /// `cache`.
+    ///
+    /// # Errors
+    /// The driver's failure, as the bootstrap reports it.
+    fn tune_flash(
+        flash: &mut Self::Flash,
+        clock: &mut Self::Clock,
+        cache: &mut Self::Cache,
+        tuning: Tuning<Self::TuningPages>,
+        deadline: &BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<FlashTiming, BootFailure>;
     /// Bring the CPU clock to the image's profile with the chip's CPU clock
     /// driver, over the devices of `clock` and `active`: the driver's word
     /// for how it started.
@@ -185,15 +215,27 @@ pub const fn pma_outcome(
     }
 }
 
+/// What the flash's timing sweep compares.
+pub struct Tuning<Pages: 'static> {
+    /// The flash's bytes.
+    pub capacity: u32,
+    /// The flash address of the pages.
+    pub flash_address: u32,
+    /// The pages in the flash's window, mapped.
+    pub mapped: &'static Pages,
+    /// Where the sweep reads the pages to.
+    pub scratch: &'static mut Pages,
+}
+
 /// Image-owned flash payload, cold reference and fallibly claimed SRAM scratch.
 ///
 /// The payload and the tuning reference lie in one span of the flash XIP
 /// window, the reference after the payload (the bootstrap's link), which the
 /// bootstrap maps itself at `flash_image` before it reads either.
-pub struct Resources<'a, S> {
+pub struct Resources<'a, Pages: 'static, S> {
     pub layout: &'a Layout,
     pub payload: &'a [u8],
-    pub tuning_reference: &'a [u32],
+    pub tuning_reference: &'static Pages,
     /// The flash offset the XIP window's virtual base shows: the image's
     /// place in flash, which the image pipeline places linearly.
     pub flash_image: u32,
@@ -210,11 +252,8 @@ pub struct Resources<'a, S> {
 /// bootstrap opens each used secondary hart's instruction bus.
 #[cfg(target_arch = "riscv32")]
 pub fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
-    resources: Resources<'_, impl FnOnce() -> Option<&'static mut [u32]>>,
-) -> !
-where
-    <B::Flash as flash::FlashDriver<B::FlashKeeper>>::Timing: 'static,
-{
+    resources: Resources<'_, B::TuningPages, impl FnOnce() -> Option<&'static mut B::TuningPages>>,
+) -> ! {
     use crate::{fail, print};
     use oer_chips_family_platform_layout::boot_stage::BootStage;
     let root = B::claim();
@@ -264,15 +303,7 @@ where
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));
     crate::reached::<B::Port>(BootStage::Brownout);
     // The flash leaves any PLL before the CPU clock's set-up calibrates one.
-    let flash_start = checked::<B, _>(flash::take(
-        flash::StartOwners {
-            flash: &mut flash,
-            keeper: B::flash_keeper(&mut clock),
-            cache: &mut cache,
-        },
-        B::TUNING_WAITS.take,
-        &deadline,
-    ));
+    let flash_start = checked::<B, _>(B::take_flash(&mut flash, &mut clock, &mut cache, &deadline));
     crate::flash_started::<B::Port>(flash_start);
     let start = checked::<B, _>(B::cpu_clock(&mut clock, &mut active, &deadline));
     crate::cpu_clock_started::<B::Port>(start);
@@ -288,11 +319,14 @@ where
     let flash_image = mmu::FlashImage {
         offset: resources.flash_image,
     };
-    let span_end = resources.tuning_reference.as_ptr_range().end.addr() as u32;
+    let span_end = core::ptr::from_ref(resources.tuning_reference)
+        .wrapping_add(1)
+        .addr() as u32;
     // The span stays mapped through the hand-off, as the vendor's loader
     // leaves its own entries for the same pages.
-    let mapped_image = checked::<B, _>(flash_image.map(
+    let mapped_image = checked::<B, _>(B::map_image(
         &mut flash,
+        flash_image,
         resources.payload.as_ptr().addr() as u32,
         span_end,
     ));
@@ -325,29 +359,24 @@ where
     let tuning = checked::<B, _>(
         mapped_image
             .region(
-                resources.tuning_reference.as_ptr().addr() as u32,
+                core::ptr::from_ref(resources.tuning_reference).addr() as u32,
                 core::mem::size_of_val(resources.tuning_reference) as u32,
             )
             .map_err(Into::into),
     );
-    let scratch =
-        checked::<B, _>((resources.scratch)().ok_or(flash::FlashFailure::ScratchClaimed.into()));
-    let timing = checked::<B, _>(flash::tune::<B::FlashReader, _, _, _, _, _>(
-        flash::TuningOwners {
-            flash: &mut flash,
-            keeper: B::flash_keeper(&mut clock),
-            cache: &mut cache,
-            xip: &Reference(resources.tuning_reference),
+    let scratch = checked::<B, _>(
+        (resources.scratch)().ok_or(oer_chips_family_boot::FlashFailure::ScratchClaimed.into()),
+    );
+    let timing = checked::<B, _>(B::tune_flash(
+        &mut flash,
+        &mut clock,
+        &mut cache,
+        Tuning {
+            capacity: resources.flash_capacity,
+            flash_address: tuning.physical_start,
+            mapped: resources.tuning_reference,
+            scratch,
         },
-        B::flash_geometry(resources.flash_capacity),
-        flash::TuningRegion {
-            physical_start: tuning.physical_start,
-            virtual_start: tuning.virtual_start,
-            bytes: tuning.bytes,
-        },
-        B::timings(),
-        scratch,
-        B::TUNING_WAITS,
         &deadline,
     ));
     crate::flash_tuned::<B::Port>(timing);
@@ -374,21 +403,6 @@ fn checked<B: BootProfile, T>(result: Result<T, oer_chips_family_boot::BootFailu
     result.unwrap_or_else(|error| crate::fail_boot::<B::Port>(error))
 }
 
-#[cfg(any(test, target_arch = "riscv32"))]
-struct Reference<'a>(&'a [u32]);
-#[cfg(any(test, target_arch = "riscv32"))]
-impl flash::XipWindow for Reference<'_> {
-    fn word(&self, index: usize) -> Result<u32, flash::FlashFailure> {
-        self.0
-            .get(index)
-            .map(oer_portable_mmio::read_volatile)
-            .ok_or(flash::FlashFailure::XipOutside {
-                index,
-                words: self.0.len(),
-            })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,28 +417,6 @@ mod tests {
                 written: 0x0b80_0000,
                 read: 0,
             })
-        );
-    }
-    #[test]
-    fn xip_reads_return_the_exact_rejected_index_and_region_length() {
-        use oer_chips_family_boot::flash::XipWindow;
-
-        let words = [0x1234_5678, 0x89ab_cdef];
-        let region = Reference(&words);
-        assert_eq!(region.word(0), Ok(words[0]));
-        assert_eq!(region.word(1), Ok(words[1]));
-        for index in [words.len(), usize::MAX] {
-            assert_eq!(
-                region.word(index),
-                Err(flash::FlashFailure::XipOutside {
-                    index,
-                    words: words.len(),
-                })
-            );
-        }
-        assert_eq!(
-            Reference(&[]).word(0),
-            Err(flash::FlashFailure::XipOutside { index: 0, words: 0 })
         );
     }
 }

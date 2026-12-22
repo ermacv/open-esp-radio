@@ -170,8 +170,8 @@ PROVIDE(interruptN = DefaultHandler) symbol interface.
 
 From the pinned fork https://github.com/ermacv/esp-hal at
 1f646c5af4f4ca2774f493783581237fea2379dc, ported and modified by Vladislav
-Ermachenkov: chips/family/boot/src/flash.rs (`page_count`,
-`select_window`), esp-hal/src/flash/tuning.rs.
+Ermachenkov: chips/esp32s31/drivers/flash/src/tuning.rs
+(`untouched_pages`, `select_window`), esp-hal/src/flash/tuning.rs.
 
 
 8. wireless-regdb

@@ -229,21 +229,16 @@ pub const WINDOW_BYTES: u32 = const {
 pub const PAGE_BYTES: u32 = memory::MMU_PAGE_BYTES;
 
 /// The PSRAM MMU's entries.
-pub const ENTRIES: u32 = MMU_ENTRIES;
-
-/// The physical pages an entry's page field names.
-pub const PHYSICAL_PAGES: u32 = const {
-    match mmu_item_content::PADDR_MAX.checked_add(1) {
-        Some(pages) => pages,
-        None => panic!("the page field is narrower than 32 bits"),
-    }
-};
+pub const ENTRIES: usize = MMU_ENTRIES as usize;
 
 /// One entry of the PSRAM MMU, by its index.
-pub type EntryIndex = Index<{ MMU_ENTRIES as usize }>;
+pub type EntryIndex = Index<ENTRIES>;
+
+/// The width of an entry's page field.
+pub const PAGE_BITS: u32 = mmu_item_content::PADDR_WIDTH;
 
 /// A physical page of the PSRAM, as an entry's page field holds it.
-pub type Page = U32<{ mmu_item_content::PADDR_WIDTH }>;
+pub type Page = U32<PAGE_BITS>;
 
 /// What an entry of the PSRAM MMU holds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -290,14 +285,13 @@ impl<P: Placement> PsramMmu<P> {
         }
     }
 
-    /// Map `page` at entry `index`, or write the entry invalid (its page
-    /// zero) for `None`.
-    pub fn write_entry(&mut self, index: EntryIndex, page: Option<Page>) {
+    /// Map `page` at entry `index`.
+    pub fn write_entry(&mut self, index: EntryIndex, page: Page) {
         self.select(index);
         self.words.modify_mmu_item_content(|w| {
-            w.set_paddr(page.unwrap_or(U32::constant::<0>()))
+            w.set_paddr(page)
                 .set_access_psram()
-                .assign_valid(page.is_some())
+                .set_valid()
                 .clear_sensitive();
         });
     }

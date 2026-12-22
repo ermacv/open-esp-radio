@@ -313,7 +313,7 @@ fn an_opening_passes_only_if_the_request_came_back_and_loads_read_on() {
         Err("returned-and-read-another-word")
     );
     assert_eq!(
-        opening_of(Ending::Answered(ShutRead::Occupied), |_, _| {}),
+        opening_of(Ending::Answered(ShutRead::NoFreeEntry), |_, _| {}),
         Err("not-asked")
     );
 }

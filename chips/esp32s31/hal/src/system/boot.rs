@@ -27,7 +27,6 @@ pub use clock_tree::BootClockTree;
 pub use oer_chips_family_boot::{
     BootFailure,
     cache::{CacheGeometry, SuspendWaits},
-    flash::FlashGeometry,
     wait::{BootBudget, BootDeadline, BootWait},
 };
 pub use soc::Soc;
@@ -309,18 +308,13 @@ pub const SUSPEND_WAITS: SuspendWaits = SuspendWaits {
 /// One user command of the flash's command port: 64 bytes at the
 /// bootloader's 80 MHz take microseconds. The
 /// ROM's `Wait_SPI_Idle` and `SPI_read_data` poll `CMD.USR` without a
-/// time limit (`oer_chips_family_boot::flash`); this bound is this crate's.
+/// time limit; this bound is this crate's.
 pub const COMMAND_WAIT: BootWait = const {
     match BootWait::new("spi-command", Duration::from_millis(1)) {
         Ok(wait) => wait,
         Err(_) => panic!("a boot wait has a nonzero bound"),
     }
 };
-
-/// The flash of `capacity` bytes, the module's.
-pub const fn flash_geometry(capacity: u32) -> FlashGeometry {
-    FlashGeometry { capacity }
-}
 
 /// The candidate of the constants, each checked at build to fit its field.
 const fn candidate<const DIN_MODE: u32, const DIN_NUM: u32, const EXTRA_DUMMY: u32>() -> InputTiming

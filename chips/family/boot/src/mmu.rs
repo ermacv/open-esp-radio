@@ -12,7 +12,12 @@
 //! already maps something else, and reads every entry it wrote back.
 //!
 //! A table's window is its type's ([`MmuRegisters::WINDOW`]), a constant
-//! whose shape [`MmuWindow::new`] checks: no caller names another.
+//! whose shape [`MmuWindow::new`] checks: no caller names another. An
+//! entry's index and page are of the table's own types, its entries and
+//! its page field's width: an address is narrowed to an index once
+//! ([`MmuWindow::locate`], [`MmuFailure::OutsideWindow`]) and a flash or
+//! PSRAM address to a page once ([`MmuFailure::PhysicalRange`]), before
+//! any register access.
 //!
 //! SOURCE: ESP-IDF 4d80c1b2
 //! `components/esp_hal_cache/esp32s31/include/hal/mmu_ll.h:309-366`
@@ -22,54 +27,51 @@
 
 use core::num::NonZeroU32;
 
+use oer_portable_bounded::{Index, bits::U32};
+
 use crate::{Access, BootFailure};
 
-/// What an entry of a table holds.
+/// What an entry of a table holds, its page field `PAGE_BITS` wide.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Entry {
+pub enum Entry<const PAGE_BITS: u32> {
     /// The entry is not valid: it maps nothing.
     Free,
     /// The entry maps this physical page, in pages of the window's size.
-    Page(u32),
+    Page(U32<PAGE_BITS>),
     /// The entry is valid and maps no page of the table's memory.
     Foreign,
 }
 
-/// One MMU table: its index selector, its content word and its window.
-pub trait MmuRegisters {
+/// One MMU table of `ENTRIES` entries, each with a page field `PAGE_BITS`
+/// wide: its index selector, its content word and its window.
+pub trait MmuRegisters<const ENTRIES: usize, const PAGE_BITS: u32> {
     /// The window the table serves, from its entry 0.
-    const WINDOW: MmuWindow;
+    const WINDOW: MmuWindow<ENTRIES, PAGE_BITS>;
     /// Select `index` and read its entry.
-    fn read_entry(&mut self, access: Access<'_>, index: u16) -> Entry;
+    fn read_entry(&mut self, access: Access<'_>, index: Index<ENTRIES>) -> Entry<PAGE_BITS>;
     /// Select `index` and map `page` there.
-    fn write_entry(&mut self, access: Access<'_>, index: u16, page: u32);
+    fn write_entry(&mut self, access: Access<'_>, index: Index<ENTRIES>, page: U32<PAGE_BITS>);
 }
 
-/// The virtual window an MMU table serves.
+/// The virtual window an MMU table of `ENTRIES` entries serves, each entry
+/// naming a physical page of `PAGE_BITS` bits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MmuWindow {
+pub struct MmuWindow<const ENTRIES: usize, const PAGE_BITS: u32> {
     virtual_base: u32,
     page_bytes: NonZeroU32,
-    entries: u16,
-    physical_pages: u32,
 }
 
-impl MmuWindow {
-    /// The window from `virtual_base` of `entries` pages of `page_bytes`
-    /// bytes, whose entries name a page below `physical_pages`; or `None`
-    /// for a page that is no power of two, a base inside a page, no entry,
-    /// or a window that ends past 32 bits.
-    pub const fn new(
-        virtual_base: u32,
-        page_bytes: u32,
-        entries: u16,
-        physical_pages: u32,
-    ) -> Option<Self> {
-        if !page_bytes.is_power_of_two() || !virtual_base.is_multiple_of(page_bytes) || entries == 0
+impl<const ENTRIES: usize, const PAGE_BITS: u32> MmuWindow<ENTRIES, PAGE_BITS> {
+    /// The window from `virtual_base` of the table's pages of `page_bytes`
+    /// bytes; or `None` for a page that is no power of two, a base inside
+    /// a page, a table without an entry, or a window that ends past 32
+    /// bits.
+    pub const fn new(virtual_base: u32, page_bytes: u32) -> Option<Self> {
+        if !page_bytes.is_power_of_two() || !virtual_base.is_multiple_of(page_bytes) || ENTRIES == 0
         {
             return None;
         }
-        let Some(bytes) = (page_bytes as u64).checked_mul(entries as u64) else {
+        let Some(bytes) = (page_bytes as u64).checked_mul(ENTRIES as u64) else {
             return None;
         };
         match (virtual_base as u64).checked_add(bytes) {
@@ -80,8 +82,6 @@ impl MmuWindow {
             Some(page_bytes) => Some(Self {
                 virtual_base,
                 page_bytes,
-                entries,
-                physical_pages,
             }),
             None => None,
         }
@@ -97,19 +97,18 @@ impl MmuWindow {
         self.page_bytes.get()
     }
 
-    /// The window's entries.
-    pub const fn entries(self) -> u16 {
-        self.entries
-    }
-
     /// The entry of `address` and its offset in the page, or `None` outside
     /// the window.
-    pub fn locate(self, address: u32) -> Option<(u16, u32)> {
+    pub fn locate(self, address: u32) -> Option<(Index<ENTRIES>, u32)> {
         let offset = address.checked_sub(self.virtual_base)?;
-        let index = u16::try_from(offset / self.page_bytes)
-            .ok()
-            .filter(|&index| index < self.entries)?;
+        let index = Index::new((offset / self.page_bytes) as usize).ok()?;
         Some((index, offset % self.page_bytes))
+    }
+
+    /// The physical page that holds `address`, or `None` past the pages an
+    /// entry names.
+    fn page(self, address: u32) -> Option<U32<PAGE_BITS>> {
+        U32::new(address / self.page_bytes).ok()
     }
 }
 
@@ -155,12 +154,15 @@ pub struct MappedRange {
 /// Map `len` bytes from `physical` at `virtual_start` of the table's
 /// window, every entry free or already mapping the same page, and read
 /// each back.
-pub fn map<R: MmuRegisters>(
+pub fn map<R, const ENTRIES: usize, const PAGE_BITS: u32>(
     registers: &mut R,
     virtual_start: u32,
     physical: u32,
     len: u32,
-) -> Result<MappedRange, BootFailure> {
+) -> Result<MappedRange, BootFailure>
+where
+    R: MmuRegisters<ENTRIES, PAGE_BITS>,
+{
     let window = R::WINDOW;
     let page_bytes = window.page_bytes;
     let last_offset = len.checked_sub(1).ok_or(MmuFailure::Misaligned)?;
@@ -173,20 +175,22 @@ pub fn map<R: MmuRegisters>(
     if offset != 0 {
         return Err(MmuFailure::Misaligned.into());
     }
-    let last = virtual_start
+    let (last, _) = virtual_start
         .checked_add(last_offset)
+        .and_then(|last| window.locate(last))
         .ok_or(MmuFailure::OutsideWindow)?;
-    let (last, _) = window.locate(last).ok_or(MmuFailure::OutsideWindow)?;
-    let first_page = physical / page_bytes;
-    let physical_end = first_page
-        .checked_add(len / page_bytes)
+    let first_page = window.page(physical).ok_or(MmuFailure::PhysicalRange)?;
+    let last_page = physical
+        .checked_add(last_offset)
+        .and_then(|last| window.page(last))
         .ok_or(MmuFailure::PhysicalRange)?;
-    if physical_end > window.physical_pages {
-        return Err(MmuFailure::PhysicalRange.into());
-    }
-    // Both ends are admitted before any register access. The paired
-    // ranges have one index and physical page per virtual page.
-    let entries = (first..=last).zip(first_page..physical_end);
+    // Both ends of both ranges are admitted before any register access. A
+    // number from one end to the other is of the ends' type: no index is
+    // clamped and no page loses a bit.
+    let indices = (first.get()..=last.get()).map(Index::<ENTRIES>::clamped);
+    let pages = (first_page.get()..=last_page.get()).map(U32::<PAGE_BITS>::field::<0>);
+    // The two ranges have as many entries as pages.
+    let entries = indices.zip(pages);
     for (index, page) in entries.clone() {
         match registers.read_entry(Access::new(), index) {
             Entry::Free => {}
@@ -216,7 +220,11 @@ pub struct FlashImage {
 
 impl FlashImage {
     /// The flash address `address` of `window` shows.
-    pub(crate) fn physical(self, window: MmuWindow, address: u32) -> Result<u32, MmuFailure> {
+    pub(crate) fn physical<const ENTRIES: usize, const PAGE_BITS: u32>(
+        self,
+        window: MmuWindow<ENTRIES, PAGE_BITS>,
+        address: u32,
+    ) -> Result<u32, MmuFailure> {
         window.locate(address).ok_or(MmuFailure::OutsideWindow)?;
         address
             .checked_sub(window.virtual_base)
@@ -228,12 +236,15 @@ impl FlashImage {
     /// image's flash: [`map`] from the page `start` lies in to the page
     /// boundary at or above `end`. The mapped image is the proof its
     /// readers take.
-    pub fn map<R: MmuRegisters>(
+    pub fn map<R, const ENTRIES: usize, const PAGE_BITS: u32>(
         self,
         registers: &mut R,
         start: u32,
         end: u32,
-    ) -> Result<MappedImage, BootFailure> {
+    ) -> Result<MappedImage, BootFailure>
+    where
+        R: MmuRegisters<ENTRIES, PAGE_BITS>,
+    {
         // A power of two's mask.
         let mask = R::WINDOW.page_bytes().wrapping_sub(1);
         let first = start & !mask;

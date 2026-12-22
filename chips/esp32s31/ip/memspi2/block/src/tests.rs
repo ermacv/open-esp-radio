@@ -238,22 +238,17 @@ fn a_psram_entry_needs_both_its_valid_and_its_access_flag() {
 }
 
 #[test]
-fn a_page_is_written_valid_plaintext_psram_at_its_index_and_none_invalid_at_page_zero() {
+fn a_page_is_written_valid_plaintext_psram_at_its_index() {
     for fill in [0, u32::MAX] {
         let (log, memory) = journal(fill);
         let mut mmu = PsramMmu::new(mmu_words(&log, memory));
         let index = EntryIndex::constant::<3>();
-        mmu.write_entry(index, Some(U32::constant::<5>()));
+        mmu.write_entry(index, U32::constant::<5>());
         let view = mmu_words(&log, memory);
         assert_eq!(view.read_mmu_item_index().mmu_item_index(), 3);
         let content = view.read_mmu_item_content();
         assert!(content.valid() && content.access_psram() && !content.sensitive());
         assert_eq!(content.paddr().get(), 5);
         assert_eq!(mmu.read_entry(index), Entry::Page(U32::constant::<5>()));
-        mmu.write_entry(index, None);
-        let content = mmu_words(&log, memory).read_mmu_item_content();
-        assert!(!content.valid() && content.access_psram() && !content.sensitive());
-        assert_eq!(content.paddr().get(), 0);
-        assert_eq!(mmu.read_entry(index), Entry::Free);
     }
 }
