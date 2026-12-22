@@ -5,7 +5,8 @@
 //! loses nothing. The register code takes
 //! its array indices from here, and the sans-IO layers their bounded
 //! values (a priority of sixteen, the last word of a chunk), so a bound
-//! proven once crosses every layer as a type.
+//! proven once crosses every layer as a type. Beside them [`copy`], the
+//! block copy of the shorter of two lengths.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -21,9 +22,11 @@
 use core::num::NonZeroUsize;
 
 pub mod bits;
+mod copy;
 mod length;
 pub mod set;
 
+pub use copy::copy;
 pub use length::{Length, LengthError};
 pub use set::{Member, Set};
 

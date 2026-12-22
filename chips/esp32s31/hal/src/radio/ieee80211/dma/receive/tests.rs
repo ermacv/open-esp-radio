@@ -14,7 +14,7 @@ use std::vec;
 use std::vec::Vec;
 
 use oer_portable_memory::Occupied;
-use oer_portable_memory::arena::{Arena, ArenaPlace, Brand, Handle, PlacedStatic};
+use oer_portable_memory::arena::{Arena, ArenaPlace, Brand, Handle, PlacedStatic, Span};
 use oer_portable_memory::zeroed::ZeroedStatic;
 use oer_portable_settle::SettleCounter;
 use oer_portable_time_virtual::VirtualCounter;
@@ -22,7 +22,8 @@ use oer_portable_time_virtual::VirtualCounter;
 use oer_chips_family_drivers_receive_list::{Anomaly, Offered, SingleUnit, Walk};
 
 use super::{
-    Atoms, Reload, RxDescriptors, RxRing, RxRingParts, RxTable, Walker, WalkerEnabled, WalkerStart,
+    Atoms, Frame, LastBytes, Reload, RxDescriptors, RxRing, RxRingParts, RxTable, Walker,
+    WalkerEnabled, WalkerStart,
 };
 
 /// The walker's anomaly as the ring's order reports it.
@@ -728,6 +729,58 @@ fn a_chain_is_copied_from_its_continuations_first_bytes_and_re_armed_after() {
     );
     // The append's doorbell, then the end's for the chain linked behind.
     assert_eq!(bench.ring.walker.rings, 2);
+}
+
+brand!(frames);
+/// A frame of one, of two and of three buffers, its last ending below the
+/// floor, past it or at the buffer's end, into places of every length up to
+/// one past its own: the first octets of it, as many as fit, and the count;
+/// the place's rest untouched.
+#[test]
+fn a_frame_is_copied_as_far_as_the_place_reaches_and_counted() {
+    let bench = bench::<frames::Rx>();
+    let floor = frames::Rx::FLOOR;
+    // No two octets of the frame's reach are at the same value 251 apart.
+    let written = |buffer: usize| (0..SIZE).map(move |at| ((buffer * SIZE + at) % 251) as u8);
+    for buffer in 0..3 {
+        bench.write_buffer(buffer, &written(buffer).collect::<Vec<_>>());
+    }
+    let span = |len| Span::new(floor, len).unwrap();
+    let single = (1, span(40), None, 40);
+    let chains = [2, 3].into_iter().flat_map(|count| {
+        let before = (SIZE - floor) + (count - 2) * SIZE;
+        [
+            (count, LastBytes::Floor(24, span(0)), before + 24),
+            (count, LastBytes::Floor(floor, span(0)), before + floor),
+            (count, LastBytes::Beyond(span(10)), before + floor + 10),
+            (count, LastBytes::Beyond(Span::FULL), before + SIZE),
+        ]
+        .map(|(count, last, length)| (count, Span::FULL, Some(last), length))
+    });
+    for (count, first, last, length) in core::iter::once(single).chain(chains) {
+        // The run over the ring's end: its second part holds one buffer.
+        let (run, rest) = bench.ring.slots[..count].split_at(count - 1);
+        let frame = Frame {
+            arena: &bench.ring.arena,
+            lents: [run, rest],
+            first,
+            last,
+            count,
+        };
+        assert_eq!(frame.len(), length);
+        let expected: Vec<u8> = (0..count)
+            .flat_map(written)
+            .skip(floor)
+            .take(length)
+            .collect();
+        for room in 0..=length + 1 {
+            let fits = room.min(length);
+            let mut out = vec![0xff; room];
+            assert_eq!(frame.copy_to(&mut out), fits, "{count} buffers, {room}");
+            assert_eq!(out[..fits], expected[..fits], "{count} buffers, {room}");
+            assert!(out[fits..].iter().all(|octet| *octet == 0xff));
+        }
+    }
 }
 
 /// What a served view handed the keeper, or the anomaly with it.

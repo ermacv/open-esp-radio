@@ -9581,6 +9581,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "only a trace build reports samples",
     ),
     (
+        "portable/bounded/src/copy.rs",
+        "clippy::disallowed_methods",
+        1,
+        "the one home of the block copy: both slices are cut to one length",
+    ),
+    (
         "portable/bounded/src/lib.rs",
         "clippy::indexing_slicing",
         2,

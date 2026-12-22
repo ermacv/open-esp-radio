@@ -4,17 +4,15 @@
 /// its `payload`. What lies past the MPDU stays as it was; octets past the
 /// room are left out, and the caller's length says that there are none.
 ///
-/// The payload goes as one slice into one slice, one loop with no choice of
-/// a source in it; the front is a few octets made as they are written.
+/// The payload goes as one block; the front is a few octets made as they
+/// are written.
 pub(crate) fn lay(room: &mut [u8], front: impl Iterator<Item = u8>, payload: &[u8]) {
     let mut places = room.iter_mut();
     // The front is asked before the place, so that its end takes none.
     for (octet, place) in front.zip(places.by_ref()) {
         *place = octet;
     }
-    for (place, octet) in places.into_slice().iter_mut().zip(payload) {
-        *place = *octet;
-    }
+    oer_portable_bounded::copy(places.into_slice(), payload);
 }
 
 #[cfg(test)]
