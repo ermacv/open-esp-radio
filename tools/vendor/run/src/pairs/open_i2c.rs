@@ -47,6 +47,7 @@ pub const PAIR: Pair<OpenI2c> = Pair {
     pointers: &[],
     answers: super::Answers::Left,
     cases: &CASES,
+    fill: 0,
     models,
     run_ours,
     answered: &[],

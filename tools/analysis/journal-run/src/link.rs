@@ -61,8 +61,8 @@ fn provided<'s>(symbols: impl Iterator<Item = Symbol<'s>>) -> impl Iterator<Item
 /// `base`, kept alive by `entry`: each name provided at its address, each
 /// of `outside` provided after them, the library's code, constants and
 /// data placed from `base` in that order (with `families` beside the
-/// toolchain's), and its comments, unwind tables and GNU property notes
-/// discarded.
+/// toolchain's), and its comments, unwind tables, GNU property notes and
+/// RISC-V attributes discarded.
 ///
 /// # Errors
 ///
@@ -110,7 +110,7 @@ pub fn script<'n>(
   .symtab 0 : {{ *(.symtab) }}
   .strtab 0 : {{ *(.strtab) }}
   .shstrtab 0 : {{ *(.shstrtab) }}
-  /DISCARD/ : {{ *(.comment) *(.eh_frame) *(.note.gnu.property) }}
+  /DISCARD/ : {{ *(.comment) *(.eh_frame) *(.note.gnu.property) *(.riscv.attributes) }}
 }}\n"
     ));
     Ok(out)
@@ -185,10 +185,27 @@ fn lld() -> Result<PathBuf, LinkError> {
         .join("bin/rust-lld"))
 }
 
-/// Link `library` by `script` into `directory` and return the linked
-/// file's bytes. The script and the image stay in `directory`, which lies
+/// What a link does with a name neither the archive, nor the base image, nor
+/// the caller gives.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Missing {
+    /// The link is refused at it.
+    Refused,
+    /// It stands at address zero, which no segment holds: an access or a call
+    /// there stops the run. For a function that reaches no such name, of an
+    /// archive whose other functions do.
+    AtZero,
+}
+
+/// Link `library` by `script` into `directory`, its `missing` names taken so,
+/// and return the linked file's bytes. The script and the image stay in `directory`, which lies
 /// under the checkout's `target/`.
-pub fn link(library: &Path, script: &str, directory: &Path) -> Result<Vec<u8>, LinkError> {
+pub fn link(
+    library: &Path,
+    script: &str,
+    directory: &Path,
+    missing: Missing,
+) -> Result<Vec<u8>, LinkError> {
     std::fs::create_dir_all(directory)
         .map_err(|error| LinkError::File(directory.to_owned(), error))?;
     let script_path = directory.join("link.ld");
@@ -198,6 +215,10 @@ pub fn link(library: &Path, script: &str, directory: &Path) -> Result<Vec<u8>, L
     let output = Command::new(lld()?)
         .args(["-flavor", "gnu", "-m", "elf32lriscv", "--no-relax"])
         .arg("--orphan-handling=error")
+        .args(match missing {
+            Missing::Refused => None,
+            Missing::AtZero => Some("--unresolved-symbols=ignore-all"),
+        })
         .arg("-T")
         .arg(&script_path)
         .arg(library)
@@ -289,7 +310,7 @@ mod tests {
         // note among it: `--orphan-handling=error` refuses a section the
         // script does not name.
         assert!(
-            script.contains("  /DISCARD/ : { *(.comment) *(.eh_frame) *(.note.gnu.property) }\n")
+            script.contains("  /DISCARD/ : { *(.comment) *(.eh_frame) *(.note.gnu.property) *(.riscv.attributes) }\n")
         );
         assert!(script.contains("  . = 0x2f000000;\n  .text : "));
     }

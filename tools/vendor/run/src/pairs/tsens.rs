@@ -75,6 +75,7 @@ pub const PAIR: Pair<Case> = Pair {
     pointers: &[],
     answers: super::Answers::Left,
     cases: &CASES,
+    fill: 0,
     models,
     run_ours,
     answered: &[],
