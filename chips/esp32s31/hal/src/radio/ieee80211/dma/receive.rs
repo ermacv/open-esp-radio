@@ -815,15 +815,15 @@ where
             // walker completed them and does not write their buffers
             // meanwhile (`HW_RX_CHAIN_LAPS_20261117`).
             let quiet = unsafe { Quiet::assume(lent, span) };
-            copied = self.arena.inspect(&quiet, |handle| {
+            self.arena.inspect(&quiet, |handle| {
                 let floor: [u8; 64] = self.arena.floor(handle).copy();
-                let bytes = floor.iter().take(below).chain(self.arena.bytes(handle));
-                let mut copied = copied;
-                for (to, from) in out.iter_mut().skip(copied).zip(bytes) {
-                    *to = *from;
-                    copied += 1;
+                let floor = floor.get(..below).unwrap_or(&floor);
+                for bytes in [floor, self.arena.bytes(handle)] {
+                    // What was copied lies in `out`, so its rest is there.
+                    if let Some(room) = out.get_mut(copied..) {
+                        copied += oer_portable_bounded::copy(room, bytes);
+                    }
                 }
-                copied
             });
         }
         copied

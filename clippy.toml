@@ -34,6 +34,8 @@ disallowed-methods = [
     # sans-IO crate never calls, and every product crate with it. The
     "slice::split_at",
     "slice::split_at_mut",
+    # A block is copied by `oer_portable_bounded::copy`, the one site of
+    # `copy_from_slice`: the shorter of two lengths, and how many octets.
     "slice::copy_from_slice",
     "slice::clone_from_slice",
     "slice::swap_with_slice",

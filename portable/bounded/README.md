@@ -20,3 +20,9 @@ loses nothing.
   compile time that each place is its position and has one of 32 bits.
   A set's operations are `const fn`; its word leaves this crate only for
   the hand-over's latch, inside `portable/`.
+
+Beside the values, one operation bounded in the same way: `copy` copies the
+shorter of two slices' lengths as one block and answers how many octets. It
+is the one site that calls `slice::copy_from_slice`, which panics on unequal
+lengths and is banned everywhere else. A copy of a frame's length is written
+with it; a key, an address or a header's field may stay a loop.

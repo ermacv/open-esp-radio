@@ -696,9 +696,7 @@ fn append_fragment<const CAPACITY: usize>(
         .fragments
         .get_mut(usize::from(fragment.fragment_number()))
         .ok_or(OpenDataReassemblyError::TooManyFragments)?;
-    for (to, from) in destination.iter_mut().zip(payload) {
-        *to = *from;
-    }
+    oer_portable_bounded::copy(destination, payload);
     *retained = RetainedFragment {
         start,
         end,
