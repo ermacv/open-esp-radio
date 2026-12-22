@@ -2133,6 +2133,34 @@ fn connected_world<'id>(mint: Mint<'id, TestPools>) -> World<'id> {
     connect_open_world(world)
 }
 
+/// An open network has no keys to exchange: an EAPOL frame of its access
+/// point is refused, and the station stays as it is.
+#[test]
+fn a_station_of_an_open_network_refuses_eapol() {
+    installed(|mint| {
+        let mut world = connected_world(mint);
+        world.run(at(40));
+        world.take();
+        let message1 = RsnTxFrame::<512>::message1(
+            oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
+            Eui48::new(LOCAL),
+            oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(1),
+            ANONCE,
+        )
+        .unwrap();
+        let refused = world.deliver(at(40), &eapol_frame(message1.as_bytes()), meta());
+        assert!(matches!(
+            refused,
+            Err(StaRxError::Frame(
+                oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason::Protection
+            ))
+        ));
+        world.run(at(40));
+        assert!(matches!(world.station.state, State::Connected(_)));
+        assert!(world.take().is_empty());
+    });
+}
+
 #[test]
 fn refused_lease_exchange_releases_the_original_lease_and_resources() {
     installed(|mint| {
