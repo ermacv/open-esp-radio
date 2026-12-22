@@ -163,3 +163,30 @@ fn an_answer_given_in_a_later_body_gives_the_end_for_the_next_request() {
     reply.answer(40);
     assert_eq!(asking.take(), Some(Answered::Given(40)));
 }
+
+/// A reply exists only while the answer's place is free: a request handed
+/// before the last answer was taken waits for that, and its own answer is
+/// given, never refused.
+#[test]
+fn a_reply_waits_until_the_last_answer_was_taken() {
+    let mut exchange = Exchange::<u8, u16>::new();
+    let (asking, mut answering) = exchange.split();
+    assert_eq!(asking.hand(1), Ok(()));
+    let Poll::Ready((_, reply)) = poll(pin!(answering.next())) else {
+        panic!("the request is handed");
+    };
+    let answering = reply.answer(10);
+    assert_eq!(asking.hand(2), Ok(()));
+    let mut next = pin!(answering.next());
+    assert!(
+        poll(next.as_mut()).is_pending(),
+        "the place holds an answer"
+    );
+    assert_eq!(asking.take(), Some(Answered::Given(10)));
+    let Poll::Ready((request, reply)) = poll(next.as_mut()) else {
+        panic!("the place is free");
+    };
+    assert_eq!(request, 2);
+    reply.answer(20);
+    assert_eq!(asking.take(), Some(Answered::Given(20)));
+}
