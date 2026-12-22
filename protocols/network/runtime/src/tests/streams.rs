@@ -9,15 +9,15 @@ mod walk;
 
 use super::*;
 use crate::{
-    Client, Connection, Kept, Listen, NoListener, NotListening, NotOpened, Over, Plan, Said, Seat,
-    Seats, Server, ServiceGone, Share, StreamLanes, Unsendable, Waiting, down_lane, up_lane,
+    Client, Connection, Fits, Kept, Listen, NoListener, NotListening, NotOpened, Over, Plan, Said,
+    Seat, SeatStorage, Seats, Server, ServiceGone, Share, Unsendable, Waiting, down_lane, up_lane,
 };
 use embassy_futures::join::join;
 use oer_portable_clock::{Clock, Timer};
 use oer_portable_time::Duration;
 use oer_protocols_network_core::{
-    BlocksOut, ClosedWindow, Coalesce, ConnectRefused, ConnectionOptions, Connections, Delivery,
-    End, Ending, ListenRefused, NoServer, Secret, TcpTerms,
+    BlocksOut, ClosedWindow, Coalesce, ConnectRefused, ConnectionOptions, ConnectionStorage,
+    Connections, Delivery, End, Ending, ListenRefused, NoServer, Secret, TcpTerms,
 };
 use oer_protocols_network_wire::tcp::Then;
 use peer::Peer;
@@ -53,8 +53,8 @@ impl Plan<SEATS> for Shares {
     const DATAGRAMS: usize = DATAGRAMS;
 }
 
-pub type Table<'n, B> = Connections<'n, B, SIZE, PLACES, GIVEN, CELLS, 4, 4, 2>;
-pub type Lanes<'n, B> = StreamLanes<'n, 'n, B, SIZE, UP, DOWN, READ>;
+pub type Table<'n, B> = Connections<'n, 'n, B, SIZE>;
+pub type Storage<'n, B, const SEATS: usize> = SeatStorage<'n, 'n, B, SIZE, SEATS, UP, DOWN, READ>;
 pub type OneSeat<'n, B> = Seat<'n, 'n, B, SIZE, UP, DOWN, READ>;
 pub type OneClient<'n, B> = Client<'n, 'n, B, SIZE, UP, DOWN, READ>;
 pub type OneServer<'n, B> = Server<'n, 'n, B, SIZE, UP, DOWN, READ>;
@@ -75,7 +75,7 @@ pub type Net<'n, B> = Service<
     (),
     NoServer,
     &'n mut Table<'n, B>,
-    Seats<'n, 'n, B, SIZE, SEATS, UP, DOWN, READ>,
+    Seats<'n, 'n, B, SIZE, UP, DOWN, READ>,
 >;
 pub type NetEnded<'n, B> = Ended<
     'n,
@@ -92,7 +92,7 @@ pub type NetEnded<'n, B> = Ended<
     (),
     NoServer,
     &'n mut Table<'n, B>,
-    [Option<crate::LateSeat<'n, 'n, B, SIZE, UP, DOWN, READ>>; SEATS],
+    crate::SeatsLeft<'n, 'n, B, SIZE, UP, DOWN, READ>,
 >;
 
 pub const OPTIONS: ConnectionOptions = ConnectionOptions {
@@ -108,6 +108,21 @@ pub const LISTEN: Listen = Listen {
     options: OPTIONS,
 };
 
+pub type OneOwner<'n, B> = NetworkOwner<
+    'n,
+    B,
+    SIZE,
+    2,
+    CREDITS,
+    RECEIVED,
+    3,
+    POOL,
+    WirePort,
+    (),
+    NoServer,
+    &'n mut Table<'n, B>,
+>;
+
 /// A service with seats, and the peer it talks to.
 pub struct Bench<'n, B> {
     pub service: Net<'n, B>,
@@ -115,29 +130,14 @@ pub struct Bench<'n, B> {
     pub peer: Peer,
     pub stop: WakingSpscSender<'n, (), 1>,
     pub clock: &'static VirtualClock,
+    pub fits: Fits<B, Shares, SEATS>,
 }
 
 pub fn owner_at<'n, B: Brand + 'n>(
     right: NetworkClaim<B>,
     station: [u8; 6],
     address: [u8; 4],
-) -> (
-    NetworkOwner<
-        'n,
-        B,
-        SIZE,
-        2,
-        CREDITS,
-        RECEIVED,
-        3,
-        POOL,
-        WirePort,
-        (),
-        NoServer,
-        &'n mut Table<'n, B>,
-    >,
-    WirePort,
-) {
+) -> (OneOwner<'n, B>, WirePort, Fits<B, Shares, SEATS>) {
     let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; POOL]));
     let (pool, brand) = claim(right, memory);
     let wire = WirePort::default();
@@ -150,29 +150,32 @@ pub fn owner_at<'n, B: Brand + 'n>(
     )
     .unwrap();
     let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
-    let table: &'n mut Table<'n, B> =
-        Box::leak(Box::new(Connections::new(terms, Secret::new([3, 5]))));
+    let storage: &'n mut ConnectionStorage<'n, 'n, B, SIZE, PLACES, GIVEN, CELLS, 4, 4, 2> =
+        Box::leak(Box::new(ConnectionStorage::new()));
+    let fits = Fits::over(storage);
+    let table = storage.open(terms, Secret::new([3, 5]));
     let owner = NetworkOwner::with_tcp(brand, interface, pool, wire.clone(), table);
-    (owner, wire)
+    (owner, wire, fits)
 }
 
-pub fn lanes<'n, B: 'n>() -> [&'n mut Lanes<'n, B>; SEATS] {
-    core::array::from_fn(|_| &mut *Box::leak(Box::new(StreamLanes::new())))
+pub fn seats<'n, B: 'n, const SEATS: usize>() -> &'n mut Storage<'n, B, SEATS> {
+    Box::leak(Box::new(SeatStorage::new()))
 }
 
 pub fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
-    let (mut owner, wire) = owner_at(right, LOCAL, OUR_IP);
-    let kept = Kept::<B, Shares, SEATS>::of(owner.pool()).unwrap();
+    let (mut owner, wire, fits) = owner_at(right, LOCAL, OUR_IP);
+    let kept = Kept::of(owner.pool(), fits).unwrap();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
     let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
     let (service, seats) =
-        Service::with_streams(owner, MemoryPolicy::KEEP, stopping, kept, lanes());
+        Service::with_streams(owner, MemoryPolicy::KEEP, stopping, kept, seats());
     Bench {
         service,
         seats,
         peer: Peer::on(wire),
         stop,
         clock: Box::leak(Box::new(VirtualClock::new())),
+        fits,
     }
 }
 
@@ -219,7 +222,7 @@ pub fn with_seats(
             drop((opener, server, third));
         });
         assert_eq!(ended.retired.pool.free(), POOL, "every block is home");
-        assert!(ended.seats.iter().all(Option::is_none));
+        assert!(ended.seats.is_empty());
     });
 }
 

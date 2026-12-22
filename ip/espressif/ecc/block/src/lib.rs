@@ -21,7 +21,7 @@
 //!   register's fields and each division's type with its accessors.
 //! - [`Accelerator`] has the atoms of a calculation: the hold against the
 //!   ECDSA block, the configuration, a memory's number, the start, what the
-//!   hardware shows, the erasure and the block's own reset. Their order, the
+//!   hardware shows and the erasure. Their order, the
 //!   wait and what to do when a calculation does not end are a driver's.
 //! - The interrupt's part, [`registers::Interrupt`], is its handler's.
 //!
@@ -32,7 +32,7 @@
 //! # use oer_ip_espressif_ecc_block::registers::Interrupt;
 //! # use oer_portable_mmio::Host;
 //! fn start(mut interrupt: Interrupt<Host<'_>>) {
-//!     interrupt.trigger_conf_start();
+//!     interrupt.store_conf(todo!());
 //! }
 //! ```
 //!
@@ -51,13 +51,14 @@ use oer_portable_bounded::Index;
 use oer_portable_mmio::Placement;
 
 pub use registers::conf::{ModBase, SecurityMode, VerificationResult, WorkMode};
-use registers::{Engine, conf::KeyLength, free::Free, int_ena::CalcDoneIntEna};
+use registers::{
+    Engine,
+    conf::{ClkEn, KeyLength, MemClockGateForceOn, Reset, Start, Whole},
+    free::Free,
+    int_ena::CalcDoneIntEna,
+};
 
 /// The registers and the divisions, rendered from the unit's facts.
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument"
-)]
 pub mod registers {
     include!(concat!(env!("OUT_DIR"), "/registers.rs"));
 }
@@ -99,6 +100,24 @@ pub struct Calculation {
     pub security: SecurityMode,
 }
 
+impl Calculation {
+    /// The configuration word of this calculation, with `start`. The block's
+    /// own reset is never asked: it ends no calculation
+    /// (`HW718_S31_ECC_20261222`).
+    const fn word(self, start: Start) -> Whole {
+        Whole {
+            start,
+            reset: Reset::None,
+            key_length: KeyLength::P256,
+            mod_base: self.base,
+            work_mode: self.work,
+            security_mode: self.security,
+            clk_en: ClkEn::Gated,
+            mem_clock_gate_force_on: MemClockGateForceOn::Gated,
+        }
+    }
+}
+
 /// The driver's part of the accelerator.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct Accelerator<P: Placement> {
@@ -131,37 +150,30 @@ impl<P: Placement> Accelerator<P> {
         });
     }
 
-    /// Select `calculation`, on P-256; nothing starts.
+    /// Select `calculation`, on P-256, with no start. Nothing runs
+    /// meanwhile: the store would hide a running calculation, not end it.
     pub fn configure(&mut self, calculation: Calculation) {
-        self.words.modify_conf(|word| {
-            word.set_key_length(KeyLength::P256)
-                .set_mod_base(calculation.base)
-                .set_work_mode(calculation.work)
-                .set_security_mode(calculation.security);
-        });
+        self.words.store_conf(calculation.word(Start::Idle));
     }
 
-    /// Start the configured calculation.
+    /// Start `calculation`, which is configured.
     ///
-    /// SOURCE: `ESP_IDF_4D80C1B2_S31_ECC_LL`, `ecc_ll_start_calc`: the start
-    /// alone, over the configured word.
-    pub fn start(&mut self) {
-        self.words.trigger_conf_start();
+    /// SOURCE: `ESP_IDF_4D80C1B2_S31_ECC_LL`, `ecc_ll_start_calc`: the
+    /// configured word with its start, in a store of its own.
+    pub fn start(&mut self, calculation: Calculation) {
+        self.words.store_conf(calculation.word(Start::Start));
     }
 
-    /// Whether the start is still set: the hardware clears it at the end.
+    /// Whether the start is still set: the hardware clears it at the end of
+    /// what [`Self::start`] started. It is no end after another store of the
+    /// word.
     pub fn is_started(&self) -> bool {
-        self.words.conf_start_pending()
+        matches!(self.words.read_conf().start(), Start::Start)
     }
 
     /// What a check found, once its calculation ended.
     pub fn verdict(&self) -> VerificationResult {
         self.words.read_conf().verification_result()
-    }
-
-    /// Put the accelerator back by its own reset.
-    pub fn reset(&mut self) {
-        self.words.trigger_conf_reset();
     }
 
     /// Write `number` into `memory`'s first words.

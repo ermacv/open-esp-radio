@@ -6,7 +6,7 @@
 
 use core::marker::PhantomData;
 
-use heapless::Vec;
+use heapless::{Deque, Vec, VecView};
 use oer_portable_bounded::Index;
 use oer_portable_time::{Duration, Instant};
 use oer_portable_wire::Writer;
@@ -15,8 +15,8 @@ use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
 use oer_protocols_network_wire::ip::{Dscp, IpProtocol};
 use oer_protocols_network_wire::tcp::{
-    Control, Header, SackBlocks, Segment, SequenceNumber, Span, Then, Way, WindowField,
-    fill_checksum,
+    Control, Header, SackBlocks, Segment, SequenceNumber, Span, Then, Way, Window, WindowField,
+    WindowScale, fill_checksum,
 };
 use oer_protocols_network_wire::transport::Ports;
 
@@ -24,11 +24,12 @@ use crate::block::{Block, Pool, Tag};
 use crate::machine::Remote;
 use crate::serial::{Serial, Serials};
 use crate::tcp::connection::{
-    Arrival, Cut, Delivery, Last, Opening, PeerSyn, Reaction, Resting, State, Stores,
+    Arrival, Cut, Delivery, Last, Opening, PeerSyn, Reaction, Resting, Room, State, Stores,
 };
+use crate::tcp::send::Given;
 use crate::tcp::{
-    BadChecksum, ConnectionOptions, Dropped, Ending, Pair, ReceiveStore, ReceivedText, Secret,
-    SendStore, TcpTerms, WindowBlocks,
+    BadChecksum, ConnectionOptions, Dropped, Ending, Pair, ReceivedText, Secret, SendStore,
+    TcpTerms, WindowBlocks, store_span,
 };
 
 /// SOURCE: RFC 6056, 3.2: the first port that is nobody's by right.
@@ -36,16 +37,21 @@ const FIRST_PORT: u16 = 1024;
 /// How many there are from it on.
 const PORTS: usize = (u16::MAX - FIRST_PORT) as usize + 1;
 
-/// The connections of one interface, in their place: the composition's
-/// memory, lent to a core.
+/// The memory of one interface's connections, which its composition owns:
+/// [`Self::open`] makes the table over it.
 ///
 /// `PLACES` connections at once, each with at most `BLOCKS` blocks given and
 /// not acknowledged and a window of `CELLS` blocks, `WAITS` pairs in
 /// TIME-WAIT, and `ANSWERS` answers owed at once to segments of no
 /// connection: one past them is not made, and its sender's next segment gets
 /// one. `LISTENERS` ports are listened on at once.
+///
+/// The numbers end here: a table is of one type whatever they are, so its code
+/// is in an image once. One of none ([`NoConnections`]) is a network without
+/// connections, of the same type as its neighbors'.
 #[derive(Debug)]
-pub struct Connections<
+pub struct ConnectionStorage<
+    't,
     'm,
     B,
     const SIZE: usize,
@@ -56,17 +62,138 @@ pub struct Connections<
     const ANSWERS: usize,
     const LISTENERS: usize,
 > {
-    terms: TcpTerms,
-    secret: Secret,
-    places: [Place<'m, B, SIZE, BLOCKS, CELLS>; PLACES],
-    /// Oldest first.
+    given: [Deque<Given<'m, B, SIZE>, BLOCKS>; PLACES],
+    cells: [Deque<Block<'m, B, SIZE>, CELLS>; PLACES],
+    places: Vec<Place<'t, 'm, B, SIZE>, PLACES>,
     waits: Vec<Wait, WAITS>,
-    /// Oldest first.
     answers: Vec<Answer, ANSWERS>,
     listeners: Vec<Listening, LISTENERS>,
+    halves: Vec<Half, PLACES>,
+    /// Made in its place by [`Self::open`].
+    table: Option<Connections<'t, 'm, B, SIZE>>,
+}
+
+/// The storage of a network without connections.
+pub type NoConnections<'t, 'm, B, const SIZE: usize> =
+    ConnectionStorage<'t, 'm, B, SIZE, 0, 1, 1, 0, 0, 0>;
+
+impl<
+    't,
+    'm,
+    B,
+    const SIZE: usize,
+    const PLACES: usize,
+    const BLOCKS: usize,
+    const CELLS: usize,
+    const WAITS: usize,
+    const ANSWERS: usize,
+    const LISTENERS: usize,
+> ConnectionStorage<'t, 'm, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS, LISTENERS>
+{
+    #[must_use]
+    pub const fn new() -> Self {
+        const {
+            if PLACES > 255 {
+                panic!("a place is numbered in one octet");
+            }
+            if PLACES != 0 && (WAITS == 0 || ANSWERS == 0) {
+                panic!("a table with places has a wait and an answer");
+            }
+            if store_span(SIZE, BLOCKS).is_none() || store_span(SIZE, CELLS).is_none() {
+                panic!("a store holds some octets, and less than 2^30");
+            }
+            if 2 * PLACES + WAITS + LISTENERS >= PORTS {
+                panic!("there are more ports than pairs");
+            }
+        }
+        Self {
+            given: [const { Deque::new() }; PLACES],
+            cells: [const { Deque::new() }; PLACES],
+            places: Vec::new(),
+            waits: Vec::new(),
+            answers: Vec::new(),
+            listeners: Vec::new(),
+            halves: Vec::new(),
+            table: None,
+        }
+    }
+
+    /// The table, with nobody in it. `secret` hides its numbers and ports from
+    /// everyone outside.
+    pub fn open(
+        &'t mut self,
+        terms: TcpTerms,
+        secret: Secret,
+    ) -> &'t mut Connections<'t, 'm, B, SIZE> {
+        let Self {
+            given,
+            cells,
+            places,
+            waits,
+            answers,
+            listeners,
+            halves,
+            table,
+        } = self;
+        for (given, cells) in given.iter_mut().zip(cells) {
+            let place = Place {
+                standing: Standing::Free,
+                stores: Stores::new(given, cells),
+            };
+            // As many as there are of each.
+            if places.push(place).is_err() {
+                break;
+            }
+        }
+        table.insert(Connections {
+            terms,
+            secret,
+            places,
+            waits,
+            answers,
+            listeners,
+            halves,
+            largest: store_span(SIZE, CELLS).unwrap_or(Span::ZERO),
+            ports: 0,
+            ends: 0,
+            opens: 0,
+        })
+    }
+}
+
+impl<
+    B,
+    const SIZE: usize,
+    const PLACES: usize,
+    const BLOCKS: usize,
+    const CELLS: usize,
+    const WAITS: usize,
+    const ANSWERS: usize,
+    const LISTENERS: usize,
+> Default for ConnectionStorage<'_, '_, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS, LISTENERS>
+{
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The connections of one interface, lent to its core: a [`ConnectionStorage`]
+/// that was opened.
+#[derive(Debug)]
+pub struct Connections<'t, 'm, B, const SIZE: usize> {
+    terms: TcpTerms,
+    secret: Secret,
+    places: &'t mut [Place<'t, 'm, B, SIZE>],
+    /// Oldest first.
+    waits: &'t mut VecView<Wait>,
+    /// Oldest first.
+    answers: &'t mut VecView<Answer>,
+    listeners: &'t mut VecView<Listening>,
     /// The handshakes with strangers, oldest first: never more than there are
     /// free places, so each that ends finds one.
-    halves: Vec<Half, PLACES>,
+    halves: &'t mut VecView<Half>,
+    /// The octets of the largest window a place holds.
+    largest: Span,
     /// RFC 6056's `next_ephemeral`.
     ports: u32,
     /// Moves whenever a connection ends, and with it its need of a neighbor.
@@ -76,9 +203,9 @@ pub struct Connections<
 }
 
 #[derive(Debug)]
-struct Place<'m, B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize> {
+struct Place<'t, 'm, B, const SIZE: usize> {
     standing: Standing,
-    stores: Stores<'m, B, SIZE, BLOCKS, CELLS>,
+    stores: Stores<'t, 'm, B, SIZE>,
 }
 
 /// Who has a place.
@@ -438,66 +565,30 @@ pub enum Carries {
 
 /// A segment to write.
 #[derive(Debug)]
-pub struct SegmentFrame<'a, 'm, B, const SIZE: usize, const BLOCKS: usize> {
+pub struct SegmentFrame<'a, 't, 'm, B, const SIZE: usize> {
     pair: Pair,
     header: Header,
-    text: Option<(SequenceNumber, u16, &'a SendStore<'m, B, SIZE, BLOCKS>)>,
+    text: Option<(SequenceNumber, u16, &'a SendStore<'t, 'm, B, SIZE>)>,
 }
 
-impl<
-    'm,
-    B,
-    const SIZE: usize,
-    const PLACES: usize,
-    const BLOCKS: usize,
-    const CELLS: usize,
-    const WAITS: usize,
-    const ANSWERS: usize,
-    const LISTENERS: usize,
-> Connections<'m, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS, LISTENERS>
-{
-    /// A table with nobody in it. `secret` hides its numbers and ports from
-    /// everyone outside.
-    #[must_use]
-    pub const fn new(terms: TcpTerms, secret: Secret) -> Self {
-        const {
-            if PLACES == 0 || PLACES > 255 || WAITS == 0 || ANSWERS == 0 {
-                panic!("a table has 1 to 255 places, numbered in one octet, a wait and an answer");
-            }
-        }
-        Self {
-            terms,
-            secret,
-            places: [const {
-                Place {
-                    standing: Standing::Free,
-                    stores: Stores::new(),
-                }
-            }; PLACES],
-            waits: Vec::new(),
-            answers: Vec::new(),
-            listeners: Vec::new(),
-            halves: Vec::new(),
-            ports: 0,
-            ends: 0,
-            opens: 0,
+impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
+    /// A window of `blocks`, or of all that a place holds if that is less.
+    fn room(&self, blocks: WindowBlocks) -> Room {
+        let octets = Span::up_to(blocks.get().saturating_mul(SIZE));
+        Room {
+            most: octets.min(self.largest),
+            scale: WindowScale::covering(Window::at_most(self.largest.octets())),
         }
     }
 
-    fn at(
-        &self,
-        id: &ConnectionId<B>,
-    ) -> Result<&Place<'m, B, SIZE, BLOCKS, CELLS>, StaleConnection> {
+    fn at(&self, id: &ConnectionId<B>) -> Result<&Place<'t, 'm, B, SIZE>, StaleConnection> {
         self.places
             .get(usize::from(id.place))
             .filter(|place| place.standing.serial() == Some(id.serial))
             .ok_or(StaleConnection)
     }
 
-    fn of(
-        &mut self,
-        id: &ConnectionId<B>,
-    ) -> Result<&mut Place<'m, B, SIZE, BLOCKS, CELLS>, StaleConnection> {
+    fn of(&mut self, id: &ConnectionId<B>) -> Result<&mut Place<'t, 'm, B, SIZE>, StaleConnection> {
         self.places
             .get_mut(usize::from(id.place))
             .filter(|place| place.standing.serial() == Some(id.serial))
@@ -507,7 +598,7 @@ impl<
     /// Whether nobody has `pair`, a connection, a handshake or TIME-WAIT, whose
     /// peer would take a new SYN for an old one's, and no listener its port.
     fn is_free(&self, pair: &Pair) -> bool {
-        let runs = |place: &Place<'m, B, SIZE, BLOCKS, CELLS>| matches!(&place.standing, Standing::Running(running) if running.pair == *pair);
+        let runs = |place: &Place<'t, 'm, B, SIZE>| matches!(&place.standing, Standing::Running(running) if running.pair == *pair);
         !self.places.iter().any(runs)
             && !self.halves.iter().any(|half| half.pair == *pair)
             && !self.waits.iter().any(|wait| wait.pair == *pair)
@@ -519,18 +610,19 @@ impl<
     /// listener's port, and each try is another port, so the try after as many
     /// as there are of all is free without a look.
     fn pair(&mut self, local: Ipv4Address, remote: Remote) -> Pair {
-        const {
-            if 2 * PLACES + WAITS + LISTENERS >= PORTS {
-                panic!("there are more ports than pairs");
-            }
-        }
         let offset = self.secret.port_offset(&Pair {
             local,
             port: 0,
             remote,
         });
         let mut pair = self.next_pair(offset, local, remote);
-        for _ in 0..const { 2 * PLACES + WAITS + LISTENERS } {
+        let taken = [
+            self.places.len(),
+            self.halves.capacity(),
+            self.waits.capacity(),
+            self.listeners.capacity(),
+        ];
+        for _ in 0..taken.into_iter().fold(0, usize::saturating_add) {
             if self.is_free(&pair) {
                 break;
             }
@@ -560,7 +652,7 @@ impl<
     /// says four minutes and lets experience choose. The memory is bounded,
     /// and an active open here never takes a pair a connection had lately.
     fn rest(&mut self, now: Instant, pair: Pair, resting: Resting) -> Result<(), Told> {
-        if self.waits.is_full() {
+        if self.waits.is_full() && !self.waits.is_empty() {
             self.waits.remove(0);
         }
         self.waits
@@ -843,7 +935,7 @@ impl<
                 opening: Opening::answering(
                     reached.now,
                     number,
-                    ReceiveStore::<B, SIZE, CELLS>::most(options.window),
+                    self.room(options.window),
                     knock.syn,
                 ),
             })
@@ -861,7 +953,7 @@ impl<
             return Err(StaleListener);
         }
         let oldest = (0_u8..)
-            .zip(&mut self.places)
+            .zip(self.places.iter_mut())
             .filter_map(|(at, place)| match &mut place.standing {
                 Standing::Running(running) if running.holder == Holder::Listener(id.serial) => {
                     Some((at, running))
@@ -1030,7 +1122,7 @@ impl<
         pool: &mut Pool<'m, B, SIZE, N>,
         ends: impl Fn(&Running) -> Option<Ending>,
     ) {
-        for place in &mut self.places {
+        for place in self.places.iter_mut() {
             if let Standing::Running(running) = &place.standing
                 && let Some(ending) = ends(running)
             {
@@ -1051,18 +1143,12 @@ impl Standing {
 }
 
 impl Half {
-    fn header<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
-        &self,
-        segment_size: u16,
-    ) -> Header {
-        self.opening
-            .header::<B, SIZE, BLOCKS, CELLS>(&self.pair, segment_size)
+    fn header(&self, segment_size: u16) -> Header {
+        self.opening.header(&self.pair, segment_size)
     }
 }
 
-impl<'m, B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>
-    Place<'m, B, SIZE, BLOCKS, CELLS>
-{
+impl<'t, 'm, B, const SIZE: usize> Place<'t, 'm, B, SIZE> {
     const fn holder(&self) -> Option<Holder> {
         match &self.standing {
             Standing::Running(running) => Some(running.holder),
@@ -1107,9 +1193,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>
     }
 }
 
-impl<B, const SIZE: usize, const BLOCKS: usize> SegmentText
-    for SegmentFrame<'_, '_, B, SIZE, BLOCKS>
-{
+impl<B, const SIZE: usize> SegmentText for SegmentFrame<'_, '_, '_, B, SIZE> {
     fn length(&self) -> usize {
         let text = self.text.map_or(0, |(_, length, _)| usize::from(length));
         self.header.length().saturating_add(text)
@@ -1140,13 +1224,13 @@ impl<B, const SIZE: usize, const BLOCKS: usize> SegmentText
 }
 
 // A frame holds a reference to the store, whatever the brand is.
-impl<B, const SIZE: usize, const BLOCKS: usize> Clone for SegmentFrame<'_, '_, B, SIZE, BLOCKS> {
+impl<B, const SIZE: usize> Clone for SegmentFrame<'_, '_, '_, B, SIZE> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<B, const SIZE: usize, const BLOCKS: usize> Copy for SegmentFrame<'_, '_, B, SIZE, BLOCKS> {}
+impl<B, const SIZE: usize> Copy for SegmentFrame<'_, '_, '_, B, SIZE> {}
 
 /// A segment as the core writes it.
 pub trait SegmentText {
@@ -1189,48 +1273,13 @@ pub trait Streams<'m, B, const SIZE: usize>: sealed::Streams<'m, B, SIZE> {}
 pub trait Connects<'m, B, const SIZE: usize>:
     Streams<'m, B, SIZE> + sealed::Connects<'m, B, SIZE>
 {
-    /// Connections at once.
-    const PLACES: usize;
-    /// Blocks a connection may have given and not acknowledged.
-    const BLOCKS: usize;
-    /// Blocks of a connection's window.
-    const CELLS: usize;
 }
 
 impl<'m, B, const SIZE: usize> Streams<'m, B, SIZE> for NoTcp {}
 
-impl<
-    'm,
-    B,
-    const SIZE: usize,
-    const PLACES: usize,
-    const BLOCKS: usize,
-    const CELLS: usize,
-    const WAITS: usize,
-    const ANSWERS: usize,
-    const LISTENERS: usize,
-> Streams<'m, B, SIZE>
-    for &mut Connections<'m, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS, LISTENERS>
-{
-}
+impl<'t, 'm, B, const SIZE: usize> Streams<'m, B, SIZE> for &mut Connections<'t, 'm, B, SIZE> {}
 
-impl<
-    'm,
-    B,
-    const SIZE: usize,
-    const PLACES: usize,
-    const BLOCKS: usize,
-    const CELLS: usize,
-    const WAITS: usize,
-    const ANSWERS: usize,
-    const LISTENERS: usize,
-> Connects<'m, B, SIZE>
-    for &mut Connections<'m, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS, LISTENERS>
-{
-    const PLACES: usize = PLACES;
-    const BLOCKS: usize = BLOCKS;
-    const CELLS: usize = CELLS;
-}
+impl<'t, 'm, B, const SIZE: usize> Connects<'m, B, SIZE> for &mut Connections<'t, 'm, B, SIZE> {}
 
 pub(crate) mod sealed {
     use core::marker::PhantomData;
@@ -1250,8 +1299,8 @@ pub(crate) mod sealed {
     use crate::block::{Block, Group, Pool};
     use crate::interface::Ipv4;
     use crate::serial::{Serial, Serials};
-    use crate::tcp::connection::{Cut, Hears, Owes, Speaks, State, Works};
-    use crate::tcp::{Ending, GiveRefusal, NoBlock, Pair, ReceiveStore, WindowBlocks};
+    use crate::tcp::connection::{Cut, Hears, Owes, Room, Speaks, State, Works};
+    use crate::tcp::{Ending, GiveRefusal, NoBlock, Pair, WindowBlocks};
 
     /// What the core asks of its connections. The names in it are public in
     /// private modules, so nobody outside this crate can call it.
@@ -1430,26 +1479,15 @@ pub(crate) mod sealed {
         fn retire<const N: usize>(&mut self, _: &mut Pool<'m, B, SIZE, N>) {}
     }
 
-    impl<
-        'm,
-        B,
-        const SIZE: usize,
-        const PLACES: usize,
-        const BLOCKS: usize,
-        const CELLS: usize,
-        const WAITS: usize,
-        const ANSWERS: usize,
-        const LISTENERS: usize,
-    > Streams<'m, B, SIZE>
-        for &mut Connections<'m, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS, LISTENERS>
-    {
+    impl<'t, 'm, B, const SIZE: usize> Streams<'m, B, SIZE> for &mut Connections<'t, 'm, B, SIZE> {
         type Segment<'a>
-            = SegmentFrame<'a, 'm, B, SIZE, BLOCKS>
+            = SegmentFrame<'a, 't, 'm, B, SIZE>
         where
             Self: 'a;
 
         fn places(&self) -> u8 {
-            const { oer_portable_bounded::Length::<255>::constant::<PLACES>().to_u8() }
+            // 255 at most, or its storage does not build.
+            u8::try_from(self.places.len()).unwrap_or(u8::MAX)
         }
 
         fn input<const N: usize>(
@@ -1475,7 +1513,7 @@ pub(crate) mod sealed {
                 .iter()
                 .filter(|half| half.opening.owes() == Owes::Syn)
                 .map(|half| {
-                    let length = half.header::<B, SIZE, BLOCKS, CELLS>(0).length();
+                    let length = half.header(0).length();
                     (Which::Half(half.serial), half.station, length)
                 });
             answers.chain(halves).nth(nth)
@@ -1532,7 +1570,7 @@ pub(crate) mod sealed {
                         half.pair,
                         SegmentFrame {
                             pair: half.pair,
-                            header: half.header::<B, SIZE, BLOCKS, CELLS>(segment_size),
+                            header: half.header(segment_size),
                             text: None,
                         },
                     ))
@@ -1613,7 +1651,7 @@ pub(crate) mod sealed {
             self.waits.retain(|wait| now < wait.until);
             self.halves
                 .retain_mut(|half| half.opening.tick(now, HANDSHAKE).is_ok());
-            for place in &mut self.places {
+            for place in self.places.iter_mut() {
                 let free = pool.free_for(Group::streams());
                 if let Standing::Running(running) = &mut place.standing
                     && let Err(ending) = running.state.tick(
@@ -1670,7 +1708,7 @@ pub(crate) mod sealed {
                 (running.pair.local != ipv4.address()).then_some(Ending::AddressLost)
             });
             self.halves.retain(|half| half.pair.local == ipv4.address());
-            for place in &mut self.places {
+            for place in self.places.iter_mut() {
                 if let Standing::Running(running) = &mut place.standing
                     && let Some(hop) = ipv4.next_hop(running.pair.remote.address)
                 {
@@ -1681,7 +1719,7 @@ pub(crate) mod sealed {
 
         fn retire<const N: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, N>) {
             self.end_all(pool, |_| Some(Ending::Retired));
-            for place in &mut self.places {
+            for place in self.places.iter_mut() {
                 // Its holder read not all of it, and now never will: it does
                 // not hear that it has everything.
                 if let Standing::Ended { ending, .. } = &mut place.standing
@@ -1697,19 +1735,7 @@ pub(crate) mod sealed {
         }
     }
 
-    impl<
-        'm,
-        B,
-        const SIZE: usize,
-        const PLACES: usize,
-        const BLOCKS: usize,
-        const CELLS: usize,
-        const WAITS: usize,
-        const ANSWERS: usize,
-        const LISTENERS: usize,
-    > Connects<'m, B, SIZE>
-        for &mut Connections<'m, B, SIZE, PLACES, BLOCKS, CELLS, WAITS, ANSWERS, LISTENERS>
-    {
+    impl<'t, 'm, B, const SIZE: usize> Connects<'m, B, SIZE> for &mut Connections<'t, 'm, B, SIZE> {
         fn listen(
             &mut self,
             port: u16,
@@ -1742,6 +1768,7 @@ pub(crate) mod sealed {
             segment_size: u16,
             pool: &Pool<'m, B, SIZE, N>,
         ) -> Result<Option<Accepted<B>>, StaleListener> {
+            let Room { most, .. } = self.room(window);
             let accepted = self.oldest(id)?;
             if let Some(accepted) = &accepted
                 && let Ok(place) = self.of(&accepted.connection)
@@ -1750,10 +1777,7 @@ pub(crate) mod sealed {
                     ..
                 }) = &mut place.standing
             {
-                place
-                    .stores
-                    .receive
-                    .grow(ReceiveStore::<B, SIZE, CELLS>::most(window));
+                place.stores.receive.grow(most);
                 open.widen(
                     &mut place.stores,
                     segment_size,
@@ -1789,7 +1813,7 @@ pub(crate) mod sealed {
 
         fn vacant(&self) -> Result<u8, ConnectRefused> {
             (0_u8..)
-                .zip(&self.places)
+                .zip(self.places.iter())
                 .find(|(_, place)| place.standing == Standing::Free)
                 .map(|(at, _)| at)
                 .ok_or(ConnectRefused::NoPlace)
@@ -1811,6 +1835,7 @@ pub(crate) mod sealed {
                 window,
             } = wanted;
             let pair = self.pair(local, remote);
+            let room = self.room(window);
             let number = self.secret.first_number(now, &pair);
             let at = self
                 .places
@@ -1824,7 +1849,7 @@ pub(crate) mod sealed {
                 through: hop,
                 options,
                 holder: Holder::Application,
-                state: State::open(now, number, ReceiveStore::<B, SIZE, CELLS>::most(window)),
+                state: State::open(now, number, room),
             });
             // The place was a handshake's to come: the oldest gives way.
             if self.halves.len() > self.free_places() {

@@ -23,8 +23,8 @@ gives an instance is what its types ask for:
 - the blocks (`BlockPlace`) and the right to their brand, which lives as long
   as its scope (`with_local_network`);
 - the lanes of each socket (`SocketLanes`, `LendingLanes`) and of each TCP
-  seat (`StreamLanes`), the table of connections (`Connections`) and the
-  numbers of blocks of each (`Plan`), the lane that
+  seat (`SeatStorage`), the table of connections (`ConnectionStorage`) and
+  the numbers of blocks of each (`Plan`), the lane that
   stops the service (`StopLane`) and the watch of its address
   (`ConfigurationWatch`);
 - the interface: its address given (`Interface::new`), given and served with

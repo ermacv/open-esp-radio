@@ -801,9 +801,10 @@ each unsafe attribute in them carries its `// SAFETY:` comment as well.
 ## PAC dependency authority
 
 Direct dependencies on the PAC are restricted independently of unsafe
-syntax. The allowed consumers are the chip's `hal` under `esp32s31/` and the timer
+syntax. The allowed consumers are the chip's `hal` under `esp32s31/`, the timer
 facts probe `hil/probes/esp32s31-timer-facts` for the part types of its one
-second claim (above). Any other package requires a separate layer-test
+second claim (above), and the ECC facts probe `hil/probes/esp32s31-ecc-facts`
+for the words around the accelerator, whose owners the root gives it. Any other package requires a separate layer-test
 admission. All other drivers and adapters reach registers through HAL owners. Check the executable
 list when changing this boundary.
 
