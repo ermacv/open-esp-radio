@@ -400,6 +400,10 @@ pub(super) struct Controller {
     /// The times the gate's closing was told ended.
     pub gates: u32,
     pub keys: Vec<KeyEnd>,
+    /// The units the port's places held as each key's end was told.
+    pub held_at_key: Vec<usize>,
+    /// The port's places, watched.
+    pub places: std::rc::Rc<core::cell::Cell<usize>>,
     pub named: Vec<(WmmUserPriority, SequenceNumber)>,
     /// The peer of each number told.
     pub named_peers: Vec<u8>,
@@ -420,6 +424,7 @@ impl<'id> Told<'id> for Controller {
 
     fn key_ended(&mut self, end: KeyEnd) {
         self.keys.push(end);
+        self.held_at_key.push(self.places.get());
     }
 
     fn tid_named<const PEERS: usize>(
@@ -557,6 +562,7 @@ impl<'id, L: Records, const P: usize> Around<'id, L, P> {
         net: Net,
     ) -> Self {
         let rates = fixed(&port);
+        let places = port.watch_places();
         // A chain stays on the air until the test answers it.
         for category in WmmAccessCategory::ALL {
             port.set_air(category, Air::Hold);
@@ -572,6 +578,8 @@ impl<'id, L: Records, const P: usize> Around<'id, L, P> {
                 tbtts: Vec::new(),
                 gates: 0,
                 keys: Vec::new(),
+                held_at_key: Vec::new(),
+                places,
                 named: Vec::new(),
                 named_peers: Vec::new(),
                 frames: Vec::new(),

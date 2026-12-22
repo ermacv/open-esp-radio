@@ -1696,6 +1696,11 @@ fn a_keys_removal_gives_back_what_the_reorder_retains() {
         assert_eq!(engine.rx_held(), (0, 1));
         let _ = remove_key(&mut *engine, &mut around);
         assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        assert_eq!(
+            around.told.held_at_key,
+            [0, 0],
+            "the port had its units back as the removal was told"
+        );
         assert_eq!(engine.rx_held(), (0, 0));
         assert_eq!(around.port.places_held(), 0);
         assert_eq!(agreement_writes(&around), [(0, true), (0, false)]);
@@ -1709,6 +1714,39 @@ fn a_keys_removal_gives_back_what_the_reorder_retains() {
         let _ = engine.received(&mut around.turn());
         assert_eq!(tags(&around), [1, 3]);
     });
+}
+
+/// The round of a key's removal leaves what waits for the network, and with
+/// it the bound of its head: the section that wrote the removal answers it.
+/// Two can: the removal itself, the air being quiet, and the settlement of
+/// the last chain a removal waited for.
+#[test]
+fn what_a_removed_keys_round_leaves_is_answered() {
+    for on_air in [false, true] {
+        on_protected(|engine, mut around| {
+            around.net.lend_limit = 0;
+            around.net.copy_room = 0;
+            if on_air {
+                around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
+                let _ = engine.offered(&mut around.turn());
+                assert_eq!(around.port.published().len(), 1);
+            }
+            around
+                .port
+                .land(&ciphered(&data(1, IPV4, 1), 1), verified());
+            let since = around.micros + 1;
+            let waits = Rest::Wake(Some(Instant::from_micros(since + LATE.as_micros())));
+            assert_eq!(engine.received(&mut around.turn()), waits);
+            let mut rest = remove_key(&mut *engine, &mut around);
+            if on_air {
+                assert!(key_waits(&mut *engine), "the chain is on the air");
+                around.port.set_air(BEST_EFFORT, Air::Ack);
+                rest = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+            }
+            assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+            assert_eq!(rest, waits);
+        });
+    }
 }
 
 /// Every client of a BSS holds its group key: a frame addressed to one

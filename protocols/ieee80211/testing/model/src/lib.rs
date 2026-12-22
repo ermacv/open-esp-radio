@@ -674,6 +674,8 @@ pub struct ModelPort<'id, L: Layout, const PLACES: usize = MODEL_PLACES, R = ()>
     airs: ByCategory<Air>,
     ring: VecDeque<(Vec<u8>, RxMeta)>,
     places: Vec<Option<Unit>>,
+    /// The staging places that hold a unit, for who watches without the port.
+    held: Rc<Cell<usize>>,
     /// The most units one service of the ring stages.
     frontier: usize,
     returns: Rc<Cell<u64>>,
@@ -723,6 +725,7 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
             airs: ByCategory::from_fn(|_| Air::Ack),
             ring: VecDeque::new(),
             places: (0..PLACES).map(|_| None).collect(),
+            held: Rc::new(Cell::new(0)),
             frontier: PLACES,
             returns: Rc::new(Cell::new(0)),
             acknowledge: None,
@@ -771,6 +774,12 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
     /// The staging places that hold a unit: staged, taken or lent.
     pub fn places_held(&self) -> usize {
         self.places.iter().filter(|place| place.is_some()).count()
+    }
+
+    /// [`Self::places_held`] as the port's last call left it, for a
+    /// controller of a test: what it is told comes while the port is lent.
+    pub fn watch_places(&self) -> Rc<Cell<usize>> {
+        Rc::clone(&self.held)
     }
 
     /// The bytes of the unit at `place`, as the port holds them.
@@ -1830,6 +1839,7 @@ impl<'id, L: Served, const PLACES: usize, R> ReceivePort<'id> for ModelPort<'id,
                 *slot = None;
             }
         }
+        self.held.set(self.places_held());
         returned.len()
     }
 
@@ -1870,6 +1880,7 @@ impl<'id, L: Served, const PLACES: usize, R> ReceivePort<'id> for ModelPort<'id,
                 break;
             }
         }
+        self.held.set(self.places_held());
         staged
     }
 
@@ -1921,6 +1932,7 @@ impl<'id, L: Served, const PLACES: usize, R> ReceivePort<'id> for ModelPort<'id,
                 *slot = None;
             }
         }
+        self.held.set(self.places_held());
         if !self.ring.is_empty() && self.free_places() > 0 {
             Rest::Round
         } else {
