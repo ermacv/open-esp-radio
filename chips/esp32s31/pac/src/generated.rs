@@ -345558,8 +345558,8 @@ pub mod wifi_bb_brx {
 /// Words 0xc64-0xe1c: Complete dbg_read_rx_count decodes two eight-bit hang counters and two full-width combined hang/panic counters. All four remained zero during the connected open HE matrix baseline.
 /// Word 0xca4: WDEVTXRX_TAB three custom frame-type match and ACK-index profiles decoded by complete dbg_read_rx_misc.
 /// Word 0xcac: Shared MAC run/stop control. The cold open-RX frontier publishes zero; the complete vendor channel-switch chain requests quiescence here and later restarts the no-power-save profile.
-/// Words 0xd00-0xd20: The CONTROL words the vendor addresses for hardware transmit queues 7, 6 and 5, each 0x10 above its CONFIG word; their meaning is not established.
-/// Words 0xd2c-0xd30: The CONFIG and CONTROL words the vendor addresses for TX context 4, one bank below the four EDCA banks; their meaning is not established.
+/// Words 0xcf4-0xd30: The control banks of transmit queues 7, 6, 5 and 4, below the four EDCA banks. The vendor addresses their CONFIG and CONTROL words; what stands behind the banks is not established, and their fields are queue 0's carried over.
+/// Words 0x1174-0x1350: The vector and completion banks of transmit queues 7, 6, 5 and 4, below the four EDCA banks, on the same terms.
 /// Words 0xd34-0xd40: Four ascending physical banks represent logical EDCA queues 3,2,1,0.
 /// Words 0xd74-0xdb8: Eight interleaved hardware/software Buffer Status Report values and their shared control. Complete dbg_read_bsr_info names every exposed field. Complete hal_he_get_hw_txq_bsr independently proves the eight-byte stride and low twenty-bit hardware value. The independent blob and ROM libpp[hal_mac_tx.o]::mac_tx_set_tb and rom[]::mac_tx_set_tb bodies prove the write-side scheduler interpretation: for logical queues zero through three they replace the corresponding software BSR low twenty bits with the sum of every linked frame-state halfword at offset 0x22, then OR the queue bit into CONTROL[7:0]. Complete dbg_read_tx_ppdu independently names that exact halfword msdu_len, proving that this is an original-MSDU byte sum rather than MPDU, PSDU or encoded A-MPDU length. Complete HE BlockAck response/deletion paths separately select and clear TID_BITMAP bits through hal_he_set_tid_bitmap and hal_he_clr_tid_bitmap. Open HE HIL observed TID_BITMAP=1 immediately after the successful TID0 AddBA transition while sustained DCM A-MPDU remained clean. A later rev0 HIL reproduced the complete ROM write order with a 47104-byte TID0 queue: CONTROL validity read back one while SOFTWARE_BSR already read zero. This qualifies the write-side address and validity edge but leaves the zero as a live-update/read-latch ambiguity until a real AP Trigger is observed.
 /// Word 0xdbc: Four MU-EDCA timer words decoded by complete dbg_read_muedca_timer. Durations are reported by the blob in eight-TU units. Complete blob and ROM libpp[hal_mac_tx.o]::mac_tx_set_tb and rom[]::mac_tx_set_tb set ENABLE in the timer selected by the logical TX queue before publishing the Trigger queue configuration. After open HE association and TID0 AddBA, all four ordinary-SU baseline words had ENABLE=0, TIMER/CURRENT/AIFS=0 and REACHED=1; that pre-port baseline AP emitted no Trigger frame.
@@ -372056,14 +372056,50 @@ pub mod wifi_mac {
         /// Positioned bits of `QUEUE_3`.
         pub const QUEUE_3_MASK: u32 = 0x8;
 
-        /// Width of `BITS_4_31_OPAQUE` in bits.
-        pub const BITS_4_31_OPAQUE_WIDTH: u32 = 28;
-        /// Lowest bit of `BITS_4_31_OPAQUE` in the register's word.
-        pub const BITS_4_31_OPAQUE_START: u32 = 4;
-        /// Greatest unsigned image of `BITS_4_31_OPAQUE`.
-        pub const BITS_4_31_OPAQUE_MAX: u32 = 0xfffffff;
-        /// Positioned bits of `BITS_4_31_OPAQUE`.
-        pub const BITS_4_31_OPAQUE_MASK: u32 = 0xfffffff0;
+        /// Width of `QUEUE_4` in bits.
+        pub const QUEUE_4_WIDTH: u32 = 1;
+        /// Lowest bit of `QUEUE_4` in the register's word.
+        pub const QUEUE_4_START: u32 = 4;
+        /// Greatest unsigned image of `QUEUE_4`.
+        pub const QUEUE_4_MAX: u32 = 0x1;
+        /// Positioned bits of `QUEUE_4`.
+        pub const QUEUE_4_MASK: u32 = 0x10;
+
+        /// Width of `QUEUE_5` in bits.
+        pub const QUEUE_5_WIDTH: u32 = 1;
+        /// Lowest bit of `QUEUE_5` in the register's word.
+        pub const QUEUE_5_START: u32 = 5;
+        /// Greatest unsigned image of `QUEUE_5`.
+        pub const QUEUE_5_MAX: u32 = 0x1;
+        /// Positioned bits of `QUEUE_5`.
+        pub const QUEUE_5_MASK: u32 = 0x20;
+
+        /// Width of `QUEUE_6` in bits.
+        pub const QUEUE_6_WIDTH: u32 = 1;
+        /// Lowest bit of `QUEUE_6` in the register's word.
+        pub const QUEUE_6_START: u32 = 6;
+        /// Greatest unsigned image of `QUEUE_6`.
+        pub const QUEUE_6_MAX: u32 = 0x1;
+        /// Positioned bits of `QUEUE_6`.
+        pub const QUEUE_6_MASK: u32 = 0x40;
+
+        /// Width of `QUEUE_7` in bits.
+        pub const QUEUE_7_WIDTH: u32 = 1;
+        /// Lowest bit of `QUEUE_7` in the register's word.
+        pub const QUEUE_7_START: u32 = 7;
+        /// Greatest unsigned image of `QUEUE_7`.
+        pub const QUEUE_7_MAX: u32 = 0x1;
+        /// Positioned bits of `QUEUE_7`.
+        pub const QUEUE_7_MASK: u32 = 0x80;
+
+        /// Width of `BITS_8_31_OPAQUE` in bits.
+        pub const BITS_8_31_OPAQUE_WIDTH: u32 = 24;
+        /// Lowest bit of `BITS_8_31_OPAQUE` in the register's word.
+        pub const BITS_8_31_OPAQUE_START: u32 = 8;
+        /// Greatest unsigned image of `BITS_8_31_OPAQUE`.
+        pub const BITS_8_31_OPAQUE_MAX: u32 = 0xffffff;
+        /// Positioned bits of `BITS_8_31_OPAQUE`.
+        pub const BITS_8_31_OPAQUE_MASK: u32 = 0xffffff00;
 
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -372094,10 +372130,34 @@ pub mod wifi_mac {
                 oer_portable_bounded::bits::U32::<1>::field::<3>(self.0).get() != 0
             }
 
-            /// The `BITS_4_31_OPAQUE` field.
+            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
             #[inline]
-            pub const fn bits_4_31_opaque(self) -> oer_portable_bounded::bits::U32<28> {
-                oer_portable_bounded::bits::U32::<28>::field::<4>(self.0)
+            pub const fn queue_4(self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<4>(self.0).get() != 0
+            }
+
+            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            #[inline]
+            pub const fn queue_5(self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<5>(self.0).get() != 0
+            }
+
+            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            #[inline]
+            pub const fn queue_6(self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<6>(self.0).get() != 0
+            }
+
+            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            #[inline]
+            pub const fn queue_7(self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<7>(self.0).get() != 0
+            }
+
+            /// The `BITS_8_31_OPAQUE` field.
+            #[inline]
+            pub const fn bits_8_31_opaque(self) -> oer_portable_bounded::bits::U32<24> {
+                oer_portable_bounded::bits::U32::<24>::field::<8>(self.0)
             }
         }
 
@@ -372192,23 +372252,103 @@ pub mod wifi_mac {
                 }
             }
 
-            /// The `BITS_4_31_OPAQUE` field.
+            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
             #[inline]
-            pub const fn bits_4_31_opaque(&self) -> oer_portable_bounded::bits::U32<28> {
-                oer_portable_bounded::bits::U32::<28>::field::<4>(self.0)
+            pub const fn queue_4(&self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<4>(self.0).get() != 0
             }
 
-            /// The snapshot without `BITS_4_31_OPAQUE`: it is then not acknowledged.
-            pub const fn drop_bits_4_31_opaque(self) -> Self {
-                Self(oer_portable_bounded::bits::U32::<28>::ZERO.place::<4>(self.0))
+            /// The snapshot without `QUEUE_4`: it is then not acknowledged.
+            pub const fn drop_queue_4(self) -> Self {
+                Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<4>(self.0))
             }
 
-            /// The snapshot without `BITS_4_31_OPAQUE` unless `keep`: it is then not acknowledged.
-            pub const fn retain_bits_4_31_opaque_if(self, keep: bool) -> Self {
+            /// The snapshot without `QUEUE_4` unless `keep`: it is then not acknowledged.
+            pub const fn retain_queue_4_if(self, keep: bool) -> Self {
                 if keep {
                     self
                 } else {
-                    Self(oer_portable_bounded::bits::U32::<28>::ZERO.place::<4>(self.0))
+                    Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<4>(self.0))
+                }
+            }
+
+            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            #[inline]
+            pub const fn queue_5(&self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<5>(self.0).get() != 0
+            }
+
+            /// The snapshot without `QUEUE_5`: it is then not acknowledged.
+            pub const fn drop_queue_5(self) -> Self {
+                Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<5>(self.0))
+            }
+
+            /// The snapshot without `QUEUE_5` unless `keep`: it is then not acknowledged.
+            pub const fn retain_queue_5_if(self, keep: bool) -> Self {
+                if keep {
+                    self
+                } else {
+                    Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<5>(self.0))
+                }
+            }
+
+            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            #[inline]
+            pub const fn queue_6(&self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<6>(self.0).get() != 0
+            }
+
+            /// The snapshot without `QUEUE_6`: it is then not acknowledged.
+            pub const fn drop_queue_6(self) -> Self {
+                Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<6>(self.0))
+            }
+
+            /// The snapshot without `QUEUE_6` unless `keep`: it is then not acknowledged.
+            pub const fn retain_queue_6_if(self, keep: bool) -> Self {
+                if keep {
+                    self
+                } else {
+                    Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<6>(self.0))
+                }
+            }
+
+            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            #[inline]
+            pub const fn queue_7(&self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<7>(self.0).get() != 0
+            }
+
+            /// The snapshot without `QUEUE_7`: it is then not acknowledged.
+            pub const fn drop_queue_7(self) -> Self {
+                Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<7>(self.0))
+            }
+
+            /// The snapshot without `QUEUE_7` unless `keep`: it is then not acknowledged.
+            pub const fn retain_queue_7_if(self, keep: bool) -> Self {
+                if keep {
+                    self
+                } else {
+                    Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<7>(self.0))
+                }
+            }
+
+            /// The `BITS_8_31_OPAQUE` field.
+            #[inline]
+            pub const fn bits_8_31_opaque(&self) -> oer_portable_bounded::bits::U32<24> {
+                oer_portable_bounded::bits::U32::<24>::field::<8>(self.0)
+            }
+
+            /// The snapshot without `BITS_8_31_OPAQUE`: it is then not acknowledged.
+            pub const fn drop_bits_8_31_opaque(self) -> Self {
+                Self(oer_portable_bounded::bits::U32::<24>::ZERO.place::<8>(self.0))
+            }
+
+            /// The snapshot without `BITS_8_31_OPAQUE` unless `keep`: it is then not acknowledged.
+            pub const fn retain_bits_8_31_opaque_if(self, keep: bool) -> Self {
+                if keep {
+                    self
+                } else {
+                    Self(oer_portable_bounded::bits::U32::<24>::ZERO.place::<8>(self.0))
                 }
             }
         }
@@ -372216,7 +372356,7 @@ pub mod wifi_mac {
 
     /// The `COMPLETE_STATE` register.
     ///
-    /// Low four bits report completed ordinary queues 0..3.
+    /// Low four bits report completed ordinary queues 0..3; bits 7:4 are taken for queues 4 to 7.
     pub mod complete_state {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0x000000ff;
@@ -372262,14 +372402,41 @@ pub mod wifi_mac {
         /// Positioned bits of `QUEUE_3`.
         pub const QUEUE_3_MASK: u32 = 0x8;
 
-        /// Width of `BITS_4_7_OPAQUE` in bits.
-        pub const BITS_4_7_OPAQUE_WIDTH: u32 = 4;
-        /// Lowest bit of `BITS_4_7_OPAQUE` in the register's word.
-        pub const BITS_4_7_OPAQUE_START: u32 = 4;
-        /// Greatest unsigned image of `BITS_4_7_OPAQUE`.
-        pub const BITS_4_7_OPAQUE_MAX: u32 = 0xf;
-        /// Positioned bits of `BITS_4_7_OPAQUE`.
-        pub const BITS_4_7_OPAQUE_MASK: u32 = 0xf0;
+        /// Width of `QUEUE_4` in bits.
+        pub const QUEUE_4_WIDTH: u32 = 1;
+        /// Lowest bit of `QUEUE_4` in the register's word.
+        pub const QUEUE_4_START: u32 = 4;
+        /// Greatest unsigned image of `QUEUE_4`.
+        pub const QUEUE_4_MAX: u32 = 0x1;
+        /// Positioned bits of `QUEUE_4`.
+        pub const QUEUE_4_MASK: u32 = 0x10;
+
+        /// Width of `QUEUE_5` in bits.
+        pub const QUEUE_5_WIDTH: u32 = 1;
+        /// Lowest bit of `QUEUE_5` in the register's word.
+        pub const QUEUE_5_START: u32 = 5;
+        /// Greatest unsigned image of `QUEUE_5`.
+        pub const QUEUE_5_MAX: u32 = 0x1;
+        /// Positioned bits of `QUEUE_5`.
+        pub const QUEUE_5_MASK: u32 = 0x20;
+
+        /// Width of `QUEUE_6` in bits.
+        pub const QUEUE_6_WIDTH: u32 = 1;
+        /// Lowest bit of `QUEUE_6` in the register's word.
+        pub const QUEUE_6_START: u32 = 6;
+        /// Greatest unsigned image of `QUEUE_6`.
+        pub const QUEUE_6_MAX: u32 = 0x1;
+        /// Positioned bits of `QUEUE_6`.
+        pub const QUEUE_6_MASK: u32 = 0x40;
+
+        /// Width of `QUEUE_7` in bits.
+        pub const QUEUE_7_WIDTH: u32 = 1;
+        /// Lowest bit of `QUEUE_7` in the register's word.
+        pub const QUEUE_7_START: u32 = 7;
+        /// Greatest unsigned image of `QUEUE_7`.
+        pub const QUEUE_7_MAX: u32 = 0x1;
+        /// Positioned bits of `QUEUE_7`.
+        pub const QUEUE_7_MASK: u32 = 0x80;
 
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -372300,10 +372467,28 @@ pub mod wifi_mac {
                 oer_portable_bounded::bits::U32::<1>::field::<3>(self.0).get() != 0
             }
 
-            /// Observed source use; the individual hardware meaning is unknown.
+            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
             #[inline]
-            pub const fn bits_4_7_opaque(self) -> oer_portable_bounded::bits::U32<4> {
-                oer_portable_bounded::bits::U32::<4>::field::<4>(self.0)
+            pub const fn queue_4(self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<4>(self.0).get() != 0
+            }
+
+            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            #[inline]
+            pub const fn queue_5(self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<5>(self.0).get() != 0
+            }
+
+            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            #[inline]
+            pub const fn queue_6(self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<6>(self.0).get() != 0
+            }
+
+            /// Inferred, not observed: queues 0 to 3 carried on. The vendor reads the completion word through an 11-bit mask, serves bit 4 for its context 4 and clears and logs bits 5 to 10. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+            #[inline]
+            pub const fn queue_7(self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<7>(self.0).get() != 0
             }
         }
     }
@@ -372527,6 +372712,221 @@ pub mod wifi_mac {
                 value: oer_portable_bounded::bits::U32<7>,
             ) -> &mut Self {
                 self.0 = value.place::<6>(self.0);
+                self
+            }
+        }
+    }
+
+    /// The `TX_QUEUES_7_4_PROTECTION%s` register.
+    ///
+    /// The PROTECTION words of transmit queues 4 to 7, apart from PROTECTION%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (PROTECTION%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+    pub mod tx_queues_7_4_protection {
+        /// The bits of the register's declared fields.
+        pub const FIELDS: u32 = 0xffffffff;
+        /// The register's width in bits.
+        pub const WIDTH: u32 = 32;
+
+        /// The first element's byte offset in its block.
+        pub const OFFSET: usize = 0xcf4;
+        /// The byte distance between two elements.
+        pub const STRIDE: usize = 0x10;
+        /// The element count.
+        pub const COUNT: usize = 4;
+
+        /// Width of `MINIMUM_MPDU_LENGTH_CBW20` in bits.
+        pub const MINIMUM_MPDU_LENGTH_CBW20_WIDTH: u32 = 10;
+        /// Lowest bit of `MINIMUM_MPDU_LENGTH_CBW20` in the register's word.
+        pub const MINIMUM_MPDU_LENGTH_CBW20_START: u32 = 0;
+        /// Greatest unsigned image of `MINIMUM_MPDU_LENGTH_CBW20`.
+        pub const MINIMUM_MPDU_LENGTH_CBW20_MAX: u32 = 0x3ff;
+        /// Positioned bits of `MINIMUM_MPDU_LENGTH_CBW20`.
+        pub const MINIMUM_MPDU_LENGTH_CBW20_MASK: u32 = 0x3ff;
+
+        /// Width of `MINIMUM_MPDU_LENGTH_CBW40` in bits.
+        pub const MINIMUM_MPDU_LENGTH_CBW40_WIDTH: u32 = 10;
+        /// Lowest bit of `MINIMUM_MPDU_LENGTH_CBW40` in the register's word.
+        pub const MINIMUM_MPDU_LENGTH_CBW40_START: u32 = 10;
+        /// Greatest unsigned image of `MINIMUM_MPDU_LENGTH_CBW40`.
+        pub const MINIMUM_MPDU_LENGTH_CBW40_MAX: u32 = 0x3ff;
+        /// Positioned bits of `MINIMUM_MPDU_LENGTH_CBW40`.
+        pub const MINIMUM_MPDU_LENGTH_CBW40_MASK: u32 = 0xffc00;
+
+        /// Width of `MINIMUM_MPDU_LENGTH_CBW80` in bits.
+        pub const MINIMUM_MPDU_LENGTH_CBW80_WIDTH: u32 = 10;
+        /// Lowest bit of `MINIMUM_MPDU_LENGTH_CBW80` in the register's word.
+        pub const MINIMUM_MPDU_LENGTH_CBW80_START: u32 = 20;
+        /// Greatest unsigned image of `MINIMUM_MPDU_LENGTH_CBW80`.
+        pub const MINIMUM_MPDU_LENGTH_CBW80_MAX: u32 = 0x3ff;
+        /// Positioned bits of `MINIMUM_MPDU_LENGTH_CBW80`.
+        pub const MINIMUM_MPDU_LENGTH_CBW80_MASK: u32 = 0x3ff00000;
+
+        /// Width of `SOFTWARE_RTS` in bits.
+        pub const SOFTWARE_RTS_WIDTH: u32 = 1;
+        /// Lowest bit of `SOFTWARE_RTS` in the register's word.
+        pub const SOFTWARE_RTS_START: u32 = 31;
+        /// Greatest unsigned image of `SOFTWARE_RTS`.
+        pub const SOFTWARE_RTS_MAX: u32 = 0x1;
+        /// Positioned bits of `SOFTWARE_RTS`.
+        pub const SOFTWARE_RTS_MASK: u32 = 0x80000000;
+
+        /// Width of `SOFTWARE_CTS` in bits.
+        pub const SOFTWARE_CTS_WIDTH: u32 = 1;
+        /// Lowest bit of `SOFTWARE_CTS` in the register's word.
+        pub const SOFTWARE_CTS_START: u32 = 30;
+        /// Greatest unsigned image of `SOFTWARE_CTS`.
+        pub const SOFTWARE_CTS_MAX: u32 = 0x1;
+        /// Positioned bits of `SOFTWARE_CTS`.
+        pub const SOFTWARE_CTS_MASK: u32 = 0x40000000;
+
+        /// One observation of the register.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct R(pub(super) u32);
+
+        impl R {
+            /// The `MINIMUM_MPDU_LENGTH_CBW20` field.
+            #[inline]
+            pub const fn minimum_mpdu_length_cbw20(self) -> oer_portable_bounded::bits::U32<10> {
+                oer_portable_bounded::bits::U32::<10>::field::<0>(self.0)
+            }
+
+            /// The `MINIMUM_MPDU_LENGTH_CBW40` field.
+            #[inline]
+            pub const fn minimum_mpdu_length_cbw40(self) -> oer_portable_bounded::bits::U32<10> {
+                oer_portable_bounded::bits::U32::<10>::field::<10>(self.0)
+            }
+
+            /// The `MINIMUM_MPDU_LENGTH_CBW80` field.
+            #[inline]
+            pub const fn minimum_mpdu_length_cbw80(self) -> oer_portable_bounded::bits::U32<10> {
+                oer_portable_bounded::bits::U32::<10>::field::<20>(self.0)
+            }
+
+            /// The `SOFTWARE_RTS` field.
+            #[inline]
+            pub const fn software_rts(self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            }
+
+            /// The `SOFTWARE_CTS` field.
+            #[inline]
+            pub const fn software_cts(self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            }
+        }
+
+        /// The register's value while it is changed.
+        pub struct W(pub(super) u32);
+
+        impl W {
+            /// The `MINIMUM_MPDU_LENGTH_CBW20` field.
+            #[inline]
+            pub const fn minimum_mpdu_length_cbw20(&self) -> oer_portable_bounded::bits::U32<10> {
+                oer_portable_bounded::bits::U32::<10>::field::<0>(self.0)
+            }
+
+            /// The `MINIMUM_MPDU_LENGTH_CBW40` field.
+            #[inline]
+            pub const fn minimum_mpdu_length_cbw40(&self) -> oer_portable_bounded::bits::U32<10> {
+                oer_portable_bounded::bits::U32::<10>::field::<10>(self.0)
+            }
+
+            /// The `MINIMUM_MPDU_LENGTH_CBW80` field.
+            #[inline]
+            pub const fn minimum_mpdu_length_cbw80(&self) -> oer_portable_bounded::bits::U32<10> {
+                oer_portable_bounded::bits::U32::<10>::field::<20>(self.0)
+            }
+
+            /// The `SOFTWARE_RTS` field.
+            #[inline]
+            pub const fn software_rts(&self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            }
+
+            /// The `SOFTWARE_CTS` field.
+            #[inline]
+            pub const fn software_cts(&self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            }
+
+            /// Set `MINIMUM_MPDU_LENGTH_CBW20`.
+            #[inline]
+            pub fn set_minimum_mpdu_length_cbw20(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<10>,
+            ) -> &mut Self {
+                self.0 = value.place::<0>(self.0);
+                self
+            }
+
+            /// Set `MINIMUM_MPDU_LENGTH_CBW40`.
+            #[inline]
+            pub fn set_minimum_mpdu_length_cbw40(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<10>,
+            ) -> &mut Self {
+                self.0 = value.place::<10>(self.0);
+                self
+            }
+
+            /// Set `MINIMUM_MPDU_LENGTH_CBW80`.
+            #[inline]
+            pub fn set_minimum_mpdu_length_cbw80(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<10>,
+            ) -> &mut Self {
+                self.0 = value.place::<20>(self.0);
+                self
+            }
+
+            /// Set `SOFTWARE_RTS` to one.
+            #[inline]
+            pub fn set_software_rts(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<31>(self.0);
+                self
+            }
+
+            /// Clear `SOFTWARE_RTS` to zero.
+            #[inline]
+            pub fn clear_software_rts(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<31>(self.0);
+                self
+            }
+
+            /// Write `SOFTWARE_RTS` with a value the caller holds: one if `value`, zero otherwise.
+            #[inline]
+            pub fn assign_software_rts(&mut self, value: bool) -> &mut Self {
+                let bit = if value {
+                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
+                } else {
+                    oer_portable_bounded::bits::U32::<1>::ZERO
+                };
+                self.0 = bit.place::<31>(self.0);
+                self
+            }
+
+            /// Set `SOFTWARE_CTS` to one.
+            #[inline]
+            pub fn set_software_cts(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<30>(self.0);
+                self
+            }
+
+            /// Clear `SOFTWARE_CTS` to zero.
+            #[inline]
+            pub fn clear_software_cts(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<30>(self.0);
+                self
+            }
+
+            /// Write `SOFTWARE_CTS` with a value the caller holds: one if `value`, zero otherwise.
+            #[inline]
+            pub fn assign_software_cts(&mut self, value: bool) -> &mut Self {
+                let bit = if value {
+                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
+                } else {
+                    oer_portable_bounded::bits::U32::<1>::ZERO
+                };
+                self.0 = bit.place::<30>(self.0);
                 self
             }
         }
@@ -372837,289 +373237,527 @@ pub mod wifi_mac {
         }
     }
 
-    /// The `WORD_0CFC_OPAQUE` register.
+    /// The `TX_QUEUES_7_4_CONFIG%s` register.
     ///
-    /// Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established.
-    pub mod word_0cfc_opaque {
+    /// The CONFIG words of transmit queues 4 to 7, apart from CONFIG%s so that it keeps queues 0 to 3 and its reverse mapping. librftest BackOffCountGet loads each of the four addresses as a direct constant and ConfAddrGet returns them from its table; the vendor's software context 4 (lmacInit, lmacInitAc) reaches the last by its formula, contexts 5 to 7 do not exist. Bits 11:0 are what BackOffCountGet uses. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (CONFIG%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+    pub mod tx_queues_7_4_config {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0xffffffff;
         /// The register's width in bits.
         pub const WIDTH: u32 = 32;
 
-        /// The register's byte offset in its block.
+        /// The first element's byte offset in its block.
         pub const OFFSET: usize = 0xcfc;
+        /// The byte distance between two elements.
+        pub const STRIDE: usize = 0x10;
+        /// The element count.
+        pub const COUNT: usize = 4;
 
-        /// Width of `BITS_0_31_OPAQUE` in bits.
-        pub const BITS_0_31_OPAQUE_WIDTH: u32 = 32;
-        /// Lowest bit of `BITS_0_31_OPAQUE` in the register's word.
-        pub const BITS_0_31_OPAQUE_START: u32 = 0;
-        /// Greatest unsigned image of `BITS_0_31_OPAQUE`.
-        pub const BITS_0_31_OPAQUE_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `BITS_0_31_OPAQUE`.
-        pub const BITS_0_31_OPAQUE_MASK: u32 = 0xffffffff;
+        /// Width of `TIMEOUT` in bits.
+        pub const TIMEOUT_WIDTH: u32 = 12;
+        /// Lowest bit of `TIMEOUT` in the register's word.
+        pub const TIMEOUT_START: u32 = 0;
+        /// Greatest unsigned image of `TIMEOUT`.
+        pub const TIMEOUT_MAX: u32 = 0xfff;
+        /// Positioned bits of `TIMEOUT`.
+        pub const TIMEOUT_MASK: u32 = 0xfff;
+
+        /// Width of `CONTENTION_WINDOW` in bits.
+        pub const CONTENTION_WINDOW_WIDTH: u32 = 10;
+        /// Lowest bit of `CONTENTION_WINDOW` in the register's word.
+        pub const CONTENTION_WINDOW_START: u32 = 12;
+        /// Greatest unsigned image of `CONTENTION_WINDOW`.
+        pub const CONTENTION_WINDOW_MAX: u32 = 0x3ff;
+        /// Positioned bits of `CONTENTION_WINDOW`.
+        pub const CONTENTION_WINDOW_MASK: u32 = 0x3ff000;
+
+        /// Width of `INTERFACE` in bits.
+        pub const INTERFACE_WIDTH: u32 = 2;
+        /// Lowest bit of `INTERFACE` in the register's word.
+        pub const INTERFACE_START: u32 = 22;
+        /// Greatest unsigned image of `INTERFACE`.
+        pub const INTERFACE_MAX: u32 = 0x3;
+        /// Positioned bits of `INTERFACE`.
+        pub const INTERFACE_MASK: u32 = 0xc00000;
+
+        /// Width of `AIFSN` in bits.
+        pub const AIFSN_WIDTH: u32 = 4;
+        /// Lowest bit of `AIFSN` in the register's word.
+        pub const AIFSN_START: u32 = 24;
+        /// Greatest unsigned image of `AIFSN`.
+        pub const AIFSN_MAX: u32 = 0xf;
+        /// Positioned bits of `AIFSN`.
+        pub const AIFSN_MASK: u32 = 0xf000000;
+
+        /// Width of `SCHEDULER_PRIORITY` in bits.
+        pub const SCHEDULER_PRIORITY_WIDTH: u32 = 4;
+        /// Lowest bit of `SCHEDULER_PRIORITY` in the register's word.
+        pub const SCHEDULER_PRIORITY_START: u32 = 28;
+        /// Greatest unsigned image of `SCHEDULER_PRIORITY`.
+        pub const SCHEDULER_PRIORITY_MAX: u32 = 0xf;
+        /// Positioned bits of `SCHEDULER_PRIORITY`.
+        pub const SCHEDULER_PRIORITY_MASK: u32 = 0xf0000000;
 
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub struct R(pub(super) u32);
 
         impl R {
-            /// Observed source use; the individual hardware meaning is unknown.
+            /// The `TIMEOUT` field.
             #[inline]
-            pub const fn bits_0_31_opaque(self) -> u32 {
-                self.0
+            pub const fn timeout(self) -> oer_portable_bounded::bits::U32<12> {
+                oer_portable_bounded::bits::U32::<12>::field::<0>(self.0)
+            }
+
+            /// The `CONTENTION_WINDOW` field.
+            #[inline]
+            pub const fn contention_window(self) -> oer_portable_bounded::bits::U32<10> {
+                oer_portable_bounded::bits::U32::<10>::field::<12>(self.0)
+            }
+
+            /// The `INTERFACE` field.
+            #[inline]
+            pub const fn interface(self) -> oer_portable_bounded::bits::U32<2> {
+                oer_portable_bounded::bits::U32::<2>::field::<22>(self.0)
+            }
+
+            /// The `AIFSN` field.
+            #[inline]
+            pub const fn aifsn(self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<24>(self.0)
+            }
+
+            /// The `SCHEDULER_PRIORITY` field.
+            #[inline]
+            pub const fn scheduler_priority(self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<28>(self.0)
+            }
+        }
+
+        /// The register's value while it is changed.
+        pub struct W(pub(super) u32);
+
+        impl W {
+            /// The `TIMEOUT` field.
+            #[inline]
+            pub const fn timeout(&self) -> oer_portable_bounded::bits::U32<12> {
+                oer_portable_bounded::bits::U32::<12>::field::<0>(self.0)
+            }
+
+            /// The `CONTENTION_WINDOW` field.
+            #[inline]
+            pub const fn contention_window(&self) -> oer_portable_bounded::bits::U32<10> {
+                oer_portable_bounded::bits::U32::<10>::field::<12>(self.0)
+            }
+
+            /// The `INTERFACE` field.
+            #[inline]
+            pub const fn interface(&self) -> oer_portable_bounded::bits::U32<2> {
+                oer_portable_bounded::bits::U32::<2>::field::<22>(self.0)
+            }
+
+            /// The `AIFSN` field.
+            #[inline]
+            pub const fn aifsn(&self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<24>(self.0)
+            }
+
+            /// The `SCHEDULER_PRIORITY` field.
+            #[inline]
+            pub const fn scheduler_priority(&self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<28>(self.0)
+            }
+
+            /// Set `TIMEOUT`.
+            #[inline]
+            pub fn set_timeout(&mut self, value: oer_portable_bounded::bits::U32<12>) -> &mut Self {
+                self.0 = value.place::<0>(self.0);
+                self
+            }
+
+            /// Set `CONTENTION_WINDOW`.
+            #[inline]
+            pub fn set_contention_window(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<10>,
+            ) -> &mut Self {
+                self.0 = value.place::<12>(self.0);
+                self
+            }
+
+            /// Set `INTERFACE`.
+            #[inline]
+            pub fn set_interface(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<2>,
+            ) -> &mut Self {
+                self.0 = value.place::<22>(self.0);
+                self
+            }
+
+            /// Set `AIFSN`.
+            #[inline]
+            pub fn set_aifsn(&mut self, value: oer_portable_bounded::bits::U32<4>) -> &mut Self {
+                self.0 = value.place::<24>(self.0);
+                self
+            }
+
+            /// Set `SCHEDULER_PRIORITY`.
+            #[inline]
+            pub fn set_scheduler_priority(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<4>,
+            ) -> &mut Self {
+                self.0 = value.place::<28>(self.0);
+                self
             }
         }
     }
 
-    /// The `TX_QUEUE_7_CONTROL` register.
+    /// The `TX_QUEUES_7_4_CONTROL%s` register.
     ///
-    /// The word the vendor addresses as the CONTROL word of hardware transmit queue 7, by its general formula 0xd70 - 16q, the 7th bank below CONTROL%s element 3 (queue 0). It is a separate register so that CONTROL%s keeps elements 0..3 and its reverse mapping. librftest Plcp0AddrGet returns this address from its constant table for selectors 17 and 27, and ConfAddrGet and BackOffCountGet pair those selectors with the CONFIG word 0x10 below it. No lmac software context exists for this queue. No reset, field meaning, read safety or hardware write effect is established. SOURCE: BLOB_LIBRFTEST_TX_QUEUES_5_7_ADDRESSES_20261221.
-    pub mod tx_queue_7_control {
+    /// The CONTROL words of transmit queues 4 to 7, apart from CONTROL%s so that it keeps queues 0 to 3 and its reverse mapping. librftest Plcp0AddrGet returns each of the four addresses from its table. For queue 4 libpp lmac_stop_hw_txq passes the constant index 4 through lmacStopTransmit: hal_mac_is_txq_valid returns bit 30, hal_mac_set_txq_invalid clears it and hal_mac_txq_disable clears it with bit 31; no producer that makes that context active was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (CONTROL%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+    pub mod tx_queues_7_4_control {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0xffffffff;
         /// The register's width in bits.
         pub const WIDTH: u32 = 32;
 
-        /// The register's byte offset in its block.
+        /// The first element's byte offset in its block.
         pub const OFFSET: usize = 0xd00;
+        /// The byte distance between two elements.
+        pub const STRIDE: usize = 0x10;
+        /// The element count.
+        pub const COUNT: usize = 4;
 
-        /// Width of `BITS_0_31_OPAQUE` in bits.
-        pub const BITS_0_31_OPAQUE_WIDTH: u32 = 32;
-        /// Lowest bit of `BITS_0_31_OPAQUE` in the register's word.
-        pub const BITS_0_31_OPAQUE_START: u32 = 0;
-        /// Greatest unsigned image of `BITS_0_31_OPAQUE`.
-        pub const BITS_0_31_OPAQUE_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `BITS_0_31_OPAQUE`.
-        pub const BITS_0_31_OPAQUE_MASK: u32 = 0xffffffff;
+        /// Width of `DESCRIPTOR_ADDRESS_LOW` in bits.
+        pub const DESCRIPTOR_ADDRESS_LOW_WIDTH: u32 = 20;
+        /// Lowest bit of `DESCRIPTOR_ADDRESS_LOW` in the register's word.
+        pub const DESCRIPTOR_ADDRESS_LOW_START: u32 = 0;
+        /// Greatest unsigned image of `DESCRIPTOR_ADDRESS_LOW`.
+        pub const DESCRIPTOR_ADDRESS_LOW_MAX: u32 = 0xfffff;
+        /// Positioned bits of `DESCRIPTOR_ADDRESS_LOW`.
+        pub const DESCRIPTOR_ADDRESS_LOW_MASK: u32 = 0xfffff;
+
+        /// Width of `BITS_20_21_OPAQUE` in bits.
+        pub const BITS_20_21_OPAQUE_WIDTH: u32 = 2;
+        /// Lowest bit of `BITS_20_21_OPAQUE` in the register's word.
+        pub const BITS_20_21_OPAQUE_START: u32 = 20;
+        /// Greatest unsigned image of `BITS_20_21_OPAQUE`.
+        pub const BITS_20_21_OPAQUE_MAX: u32 = 0x3;
+        /// Positioned bits of `BITS_20_21_OPAQUE`.
+        pub const BITS_20_21_OPAQUE_MASK: u32 = 0x300000;
+
+        /// Width of `BIT_22_OPAQUE` in bits.
+        pub const BIT_22_OPAQUE_WIDTH: u32 = 1;
+        /// Lowest bit of `BIT_22_OPAQUE` in the register's word.
+        pub const BIT_22_OPAQUE_START: u32 = 22;
+        /// Greatest unsigned image of `BIT_22_OPAQUE`.
+        pub const BIT_22_OPAQUE_MAX: u32 = 0x1;
+        /// Positioned bits of `BIT_22_OPAQUE`.
+        pub const BIT_22_OPAQUE_MASK: u32 = 0x400000;
+
+        /// Width of `BIT_23_OPAQUE` in bits.
+        pub const BIT_23_OPAQUE_WIDTH: u32 = 1;
+        /// Lowest bit of `BIT_23_OPAQUE` in the register's word.
+        pub const BIT_23_OPAQUE_START: u32 = 23;
+        /// Greatest unsigned image of `BIT_23_OPAQUE`.
+        pub const BIT_23_OPAQUE_MAX: u32 = 0x1;
+        /// Positioned bits of `BIT_23_OPAQUE`.
+        pub const BIT_23_OPAQUE_MASK: u32 = 0x800000;
+
+        /// Width of `PLCP_FORMAT` in bits.
+        pub const PLCP_FORMAT_WIDTH: u32 = 3;
+        /// Lowest bit of `PLCP_FORMAT` in the register's word.
+        pub const PLCP_FORMAT_START: u32 = 24;
+        /// Greatest unsigned image of `PLCP_FORMAT`.
+        pub const PLCP_FORMAT_MAX: u32 = 0x7;
+        /// Positioned bits of `PLCP_FORMAT`.
+        pub const PLCP_FORMAT_MASK: u32 = 0x7000000;
+
+        /// Width of `BITS_27_29_OPAQUE` in bits.
+        pub const BITS_27_29_OPAQUE_WIDTH: u32 = 3;
+        /// Lowest bit of `BITS_27_29_OPAQUE` in the register's word.
+        pub const BITS_27_29_OPAQUE_START: u32 = 27;
+        /// Greatest unsigned image of `BITS_27_29_OPAQUE`.
+        pub const BITS_27_29_OPAQUE_MAX: u32 = 0x7;
+        /// Positioned bits of `BITS_27_29_OPAQUE`.
+        pub const BITS_27_29_OPAQUE_MASK: u32 = 0x38000000;
+
+        /// Width of `VALID` in bits.
+        pub const VALID_WIDTH: u32 = 1;
+        /// Lowest bit of `VALID` in the register's word.
+        pub const VALID_START: u32 = 30;
+        /// Greatest unsigned image of `VALID`.
+        pub const VALID_MAX: u32 = 0x1;
+        /// Positioned bits of `VALID`.
+        pub const VALID_MASK: u32 = 0x40000000;
+
+        /// Width of `ENABLE` in bits.
+        pub const ENABLE_WIDTH: u32 = 1;
+        /// Lowest bit of `ENABLE` in the register's word.
+        pub const ENABLE_START: u32 = 31;
+        /// Greatest unsigned image of `ENABLE`.
+        pub const ENABLE_MAX: u32 = 0x1;
+        /// Positioned bits of `ENABLE`.
+        pub const ENABLE_MASK: u32 = 0x80000000;
 
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub struct R(pub(super) u32);
 
         impl R {
-            /// Observed source use; the individual hardware meaning is unknown. The vendor's constant names the word only; no access to it was found.
+            /// The `DESCRIPTOR_ADDRESS_LOW` field.
             #[inline]
-            pub const fn bits_0_31_opaque(self) -> u32 {
-                self.0
+            pub const fn descriptor_address_low(self) -> oer_portable_bounded::bits::U32<20> {
+                oer_portable_bounded::bits::U32::<20>::field::<0>(self.0)
             }
-        }
-    }
 
-    /// The `WORD_0D0C_OPAQUE` register.
-    ///
-    /// Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established.
-    pub mod word_0d0c_opaque {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0xd0c;
-
-        /// Width of `BITS_0_31_OPAQUE` in bits.
-        pub const BITS_0_31_OPAQUE_WIDTH: u32 = 32;
-        /// Lowest bit of `BITS_0_31_OPAQUE` in the register's word.
-        pub const BITS_0_31_OPAQUE_START: u32 = 0;
-        /// Greatest unsigned image of `BITS_0_31_OPAQUE`.
-        pub const BITS_0_31_OPAQUE_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `BITS_0_31_OPAQUE`.
-        pub const BITS_0_31_OPAQUE_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Observed source use; the individual hardware meaning is unknown.
+            /// The `BITS_20_21_OPAQUE` field.
             #[inline]
-            pub const fn bits_0_31_opaque(self) -> u32 {
-                self.0
+            pub const fn bits_20_21_opaque(self) -> oer_portable_bounded::bits::U32<2> {
+                oer_portable_bounded::bits::U32::<2>::field::<20>(self.0)
             }
-        }
-    }
 
-    /// The `TX_QUEUE_6_CONTROL` register.
-    ///
-    /// The word the vendor addresses as the CONTROL word of hardware transmit queue 6, by its general formula 0xd70 - 16q, the 6th bank below CONTROL%s element 3 (queue 0). It is a separate register so that CONTROL%s keeps elements 0..3 and its reverse mapping. librftest Plcp0AddrGet returns this address from its constant table for selectors 16 and 26, and ConfAddrGet and BackOffCountGet pair those selectors with the CONFIG word 0x10 below it. No lmac software context exists for this queue. No reset, field meaning, read safety or hardware write effect is established. SOURCE: BLOB_LIBRFTEST_TX_QUEUES_5_7_ADDRESSES_20261221.
-    pub mod tx_queue_6_control {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0xd10;
-
-        /// Width of `BITS_0_31_OPAQUE` in bits.
-        pub const BITS_0_31_OPAQUE_WIDTH: u32 = 32;
-        /// Lowest bit of `BITS_0_31_OPAQUE` in the register's word.
-        pub const BITS_0_31_OPAQUE_START: u32 = 0;
-        /// Greatest unsigned image of `BITS_0_31_OPAQUE`.
-        pub const BITS_0_31_OPAQUE_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `BITS_0_31_OPAQUE`.
-        pub const BITS_0_31_OPAQUE_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Observed source use; the individual hardware meaning is unknown. The vendor's constant names the word only; no access to it was found.
+            /// The `BIT_22_OPAQUE` field.
             #[inline]
-            pub const fn bits_0_31_opaque(self) -> u32 {
-                self.0
+            pub const fn bit_22_opaque(self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<22>(self.0).get() != 0
             }
-        }
-    }
 
-    /// The `WORD_0D1C_OPAQUE` register.
-    ///
-    /// Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established.
-    pub mod word_0d1c_opaque {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0xd1c;
-
-        /// Width of `BITS_0_31_OPAQUE` in bits.
-        pub const BITS_0_31_OPAQUE_WIDTH: u32 = 32;
-        /// Lowest bit of `BITS_0_31_OPAQUE` in the register's word.
-        pub const BITS_0_31_OPAQUE_START: u32 = 0;
-        /// Greatest unsigned image of `BITS_0_31_OPAQUE`.
-        pub const BITS_0_31_OPAQUE_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `BITS_0_31_OPAQUE`.
-        pub const BITS_0_31_OPAQUE_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Observed source use; the individual hardware meaning is unknown.
+            /// The `BIT_23_OPAQUE` field.
             #[inline]
-            pub const fn bits_0_31_opaque(self) -> u32 {
-                self.0
+            pub const fn bit_23_opaque(self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<23>(self.0).get() != 0
             }
-        }
-    }
 
-    /// The `TX_QUEUE_5_CONTROL` register.
-    ///
-    /// The word the vendor addresses as the CONTROL word of hardware transmit queue 5, by its general formula 0xd70 - 16q, the 5th bank below CONTROL%s element 3 (queue 0). It is a separate register so that CONTROL%s keeps elements 0..3 and its reverse mapping. librftest Plcp0AddrGet returns this address from its constant table for selectors 15 and 25, and ConfAddrGet and BackOffCountGet pair those selectors with the CONFIG word 0x10 below it. No lmac software context exists for this queue. No reset, field meaning, read safety or hardware write effect is established. SOURCE: BLOB_LIBRFTEST_TX_QUEUES_5_7_ADDRESSES_20261221.
-    pub mod tx_queue_5_control {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0xd20;
-
-        /// Width of `BITS_0_31_OPAQUE` in bits.
-        pub const BITS_0_31_OPAQUE_WIDTH: u32 = 32;
-        /// Lowest bit of `BITS_0_31_OPAQUE` in the register's word.
-        pub const BITS_0_31_OPAQUE_START: u32 = 0;
-        /// Greatest unsigned image of `BITS_0_31_OPAQUE`.
-        pub const BITS_0_31_OPAQUE_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `BITS_0_31_OPAQUE`.
-        pub const BITS_0_31_OPAQUE_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Observed source use; the individual hardware meaning is unknown. The vendor's constant names the word only; no access to it was found.
+            /// The `PLCP_FORMAT` field.
             #[inline]
-            pub const fn bits_0_31_opaque(self) -> u32 {
-                self.0
+            pub const fn plcp_format(self) -> oer_portable_bounded::bits::U32<3> {
+                oer_portable_bounded::bits::U32::<3>::field::<24>(self.0)
             }
-        }
-    }
 
-    /// The `TX_CONTEXT_4_CONFIG` register.
-    ///
-    /// The word the vendor addresses as the CONFIG word of TX context 4, one 0x10 bank below CONFIG0 (context 3). It is a separate register so that CONFIG%s keeps elements 0..3 and its reverse mapping. librftest BackOffCountGet loads it as a direct constant and ConfAddrGet returns it from a constant table for selector 14, paired with TX_CONTEXT_4_CONTROL. The libpp lmac accessors reach it only through their general indexed formula with index 4, which remains a candidate address. The vendor initializes a software context with index 4 (lmacInit, lmacInitAc). No reset, field meaning, read safety or hardware write effect is established. SOURCE: BLOB_LIBRFTEST_TX_CONTEXT_4_ADDRESSES_20261109, BLOB_LIBPP_TX_CONTEXT_4_20261109.
-    pub mod tx_context_4_config {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0xd2c;
-
-        /// Width of `BITS_0_31_OPAQUE` in bits.
-        pub const BITS_0_31_OPAQUE_WIDTH: u32 = 32;
-        /// Lowest bit of `BITS_0_31_OPAQUE` in the register's word.
-        pub const BITS_0_31_OPAQUE_START: u32 = 0;
-        /// Greatest unsigned image of `BITS_0_31_OPAQUE`.
-        pub const BITS_0_31_OPAQUE_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `BITS_0_31_OPAQUE`.
-        pub const BITS_0_31_OPAQUE_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Observed source use; the individual hardware meaning is unknown. The direct librftest load uses bits 11:0; the five masked libpp writes are indexed candidate sites.
+            /// The `BITS_27_29_OPAQUE` field.
             #[inline]
-            pub const fn bits_0_31_opaque(self) -> u32 {
-                self.0
+            pub const fn bits_27_29_opaque(self) -> oer_portable_bounded::bits::U32<3> {
+                oer_portable_bounded::bits::U32::<3>::field::<27>(self.0)
             }
-        }
-    }
 
-    /// The `TX_CONTEXT_4_CONTROL` register.
-    ///
-    /// The word the vendor addresses as the CONTROL word of TX context 4, one 0x10 bank below CONTROL0 (context 3). It is a separate register so that CONTROL%s keeps elements 0..3 and its reverse mapping. libpp lmac_stop_hw_txq passes the constant index 4 through lmacStopTransmit to the queue-valid read, invalidate and disable accessors, which compute this address; the site runs only for a context whose software state is active, and no producer of that state for context 4 is established. librftest Plcp0AddrGet returns this address from a constant table for selector 14, paired with TX_CONTEXT_4_CONFIG. No reset, field meaning, read safety or hardware write effect is established; bits 29:0 have no use at the index-4 site. SOURCE: BLOB_LIBPP_TX_CONTEXT_4_20261109, BLOB_LIBRFTEST_TX_CONTEXT_4_ADDRESSES_20261109.
-    pub mod tx_context_4_control {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xc0000000;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0xd30;
-
-        /// Width of `BIT_30_OPAQUE` in bits.
-        pub const BIT_30_OPAQUE_WIDTH: u32 = 1;
-        /// Lowest bit of `BIT_30_OPAQUE` in the register's word.
-        pub const BIT_30_OPAQUE_START: u32 = 30;
-        /// Greatest unsigned image of `BIT_30_OPAQUE`.
-        pub const BIT_30_OPAQUE_MAX: u32 = 0x1;
-        /// Positioned bits of `BIT_30_OPAQUE`.
-        pub const BIT_30_OPAQUE_MASK: u32 = 0x40000000;
-
-        /// Width of `BIT_31_OPAQUE` in bits.
-        pub const BIT_31_OPAQUE_WIDTH: u32 = 1;
-        /// Lowest bit of `BIT_31_OPAQUE` in the register's word.
-        pub const BIT_31_OPAQUE_START: u32 = 31;
-        /// Greatest unsigned image of `BIT_31_OPAQUE`.
-        pub const BIT_31_OPAQUE_MAX: u32 = 0x1;
-        /// Positioned bits of `BIT_31_OPAQUE`.
-        pub const BIT_31_OPAQUE_MASK: u32 = 0x80000000;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Observed source use; the hardware meaning is unknown. At the index-4 site hal_mac_is_txq_valid returns this bit, hal_mac_set_txq_invalid clears it and hal_mac_txq_disable clears it together with bit 31.
+            /// The `VALID` field.
             #[inline]
-            pub const fn bit_30_opaque(self) -> bool {
+            pub const fn valid(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
             }
 
-            /// Observed source use; the hardware meaning is unknown. At the index-4 site hal_mac_txq_disable clears it together with bit 30.
+            /// The `ENABLE` field.
             #[inline]
-            pub const fn bit_31_opaque(self) -> bool {
+            pub const fn enable(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            }
+        }
+
+        /// The register's value while it is changed.
+        pub struct W(pub(super) u32);
+
+        impl W {
+            /// The `DESCRIPTOR_ADDRESS_LOW` field.
+            #[inline]
+            pub const fn descriptor_address_low(&self) -> oer_portable_bounded::bits::U32<20> {
+                oer_portable_bounded::bits::U32::<20>::field::<0>(self.0)
+            }
+
+            /// The `BITS_20_21_OPAQUE` field.
+            #[inline]
+            pub const fn bits_20_21_opaque(&self) -> oer_portable_bounded::bits::U32<2> {
+                oer_portable_bounded::bits::U32::<2>::field::<20>(self.0)
+            }
+
+            /// The `BIT_22_OPAQUE` field.
+            #[inline]
+            pub const fn bit_22_opaque(&self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<22>(self.0).get() != 0
+            }
+
+            /// The `BIT_23_OPAQUE` field.
+            #[inline]
+            pub const fn bit_23_opaque(&self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<23>(self.0).get() != 0
+            }
+
+            /// The `PLCP_FORMAT` field.
+            #[inline]
+            pub const fn plcp_format(&self) -> oer_portable_bounded::bits::U32<3> {
+                oer_portable_bounded::bits::U32::<3>::field::<24>(self.0)
+            }
+
+            /// The `BITS_27_29_OPAQUE` field.
+            #[inline]
+            pub const fn bits_27_29_opaque(&self) -> oer_portable_bounded::bits::U32<3> {
+                oer_portable_bounded::bits::U32::<3>::field::<27>(self.0)
+            }
+
+            /// The `VALID` field.
+            #[inline]
+            pub const fn valid(&self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            }
+
+            /// The `ENABLE` field.
+            #[inline]
+            pub const fn enable(&self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            }
+
+            /// Set `DESCRIPTOR_ADDRESS_LOW`.
+            #[inline]
+            pub fn set_descriptor_address_low(
+                &mut self,
+                value: oer_portable_memory::DmaRef<super::super::layouts::WifiTxDmaDescriptor>,
+            ) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<20>::field::<0>(value.address().get())
+                    .place::<0>(self.0);
+                self
+            }
+
+            /// Set `DESCRIPTOR_ADDRESS_LOW` to the zero image: no address.
+            #[inline]
+            pub fn clear_descriptor_address_low(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<20>::ZERO.place::<0>(self.0);
+                self
+            }
+
+            /// Set `BITS_20_21_OPAQUE`.
+            #[inline]
+            pub fn set_bits_20_21_opaque(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<2>,
+            ) -> &mut Self {
+                self.0 = value.place::<20>(self.0);
+                self
+            }
+
+            /// Set `BIT_22_OPAQUE` to one.
+            #[inline]
+            pub fn set_bit_22_opaque(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<22>(self.0);
+                self
+            }
+
+            /// Clear `BIT_22_OPAQUE` to zero.
+            #[inline]
+            pub fn clear_bit_22_opaque(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<22>(self.0);
+                self
+            }
+
+            /// Write `BIT_22_OPAQUE` with a value the caller holds: one if `value`, zero otherwise.
+            #[inline]
+            pub fn assign_bit_22_opaque(&mut self, value: bool) -> &mut Self {
+                let bit = if value {
+                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
+                } else {
+                    oer_portable_bounded::bits::U32::<1>::ZERO
+                };
+                self.0 = bit.place::<22>(self.0);
+                self
+            }
+
+            /// Set `BIT_23_OPAQUE` to one.
+            #[inline]
+            pub fn set_bit_23_opaque(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<23>(self.0);
+                self
+            }
+
+            /// Clear `BIT_23_OPAQUE` to zero.
+            #[inline]
+            pub fn clear_bit_23_opaque(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<23>(self.0);
+                self
+            }
+
+            /// Write `BIT_23_OPAQUE` with a value the caller holds: one if `value`, zero otherwise.
+            #[inline]
+            pub fn assign_bit_23_opaque(&mut self, value: bool) -> &mut Self {
+                let bit = if value {
+                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
+                } else {
+                    oer_portable_bounded::bits::U32::<1>::ZERO
+                };
+                self.0 = bit.place::<23>(self.0);
+                self
+            }
+
+            /// Set `PLCP_FORMAT`.
+            #[inline]
+            pub fn set_plcp_format(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<3>,
+            ) -> &mut Self {
+                self.0 = value.place::<24>(self.0);
+                self
+            }
+
+            /// Set `BITS_27_29_OPAQUE`.
+            #[inline]
+            pub fn set_bits_27_29_opaque(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<3>,
+            ) -> &mut Self {
+                self.0 = value.place::<27>(self.0);
+                self
+            }
+
+            /// Set `VALID` to one.
+            #[inline]
+            pub fn set_valid(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<30>(self.0);
+                self
+            }
+
+            /// Clear `VALID` to zero.
+            #[inline]
+            pub fn clear_valid(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<30>(self.0);
+                self
+            }
+
+            /// Write `VALID` with a value the caller holds: one if `value`, zero otherwise.
+            #[inline]
+            pub fn assign_valid(&mut self, value: bool) -> &mut Self {
+                let bit = if value {
+                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
+                } else {
+                    oer_portable_bounded::bits::U32::<1>::ZERO
+                };
+                self.0 = bit.place::<30>(self.0);
+                self
+            }
+
+            /// Set `ENABLE` to one.
+            #[inline]
+            pub fn set_enable(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<31>(self.0);
+                self
+            }
+
+            /// Clear `ENABLE` to zero.
+            #[inline]
+            pub fn clear_enable(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<31>(self.0);
+                self
+            }
+
+            /// Write `ENABLE` with a value the caller holds: one if `value`, zero otherwise.
+            #[inline]
+            pub fn assign_enable(&mut self, value: bool) -> &mut Self {
+                let bit = if value {
+                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
+                } else {
+                    oer_portable_bounded::bits::U32::<1>::ZERO
+                };
+                self.0 = bit.place::<31>(self.0);
+                self
             }
         }
     }
@@ -379969,9 +380607,669 @@ pub mod wifi_mac {
         }
     }
 
+    /// The `TX_QUEUES_7_4_PLCP1%s` register.
+    ///
+    /// The PLCP1 words of transmit queues 4 to 7, apart from PLCP1%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (PLCP1%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+    pub mod tx_queues_7_4_plcp1 {
+        /// The bits of the register's declared fields.
+        pub const FIELDS: u32 = 0xffffffff;
+        /// The register's width in bits.
+        pub const WIDTH: u32 = 32;
+
+        /// The first element's byte offset in its block.
+        pub const OFFSET: usize = 0x1174;
+        /// The byte distance between two elements.
+        pub const STRIDE: usize = 0x7c;
+        /// The element count.
+        pub const COUNT: usize = 4;
+
+        /// Width of `LEGACY_SIGNAL` in bits.
+        pub const LEGACY_SIGNAL_WIDTH: u32 = 12;
+        /// Lowest bit of `LEGACY_SIGNAL` in the register's word.
+        pub const LEGACY_SIGNAL_START: u32 = 0;
+        /// Greatest unsigned image of `LEGACY_SIGNAL`.
+        pub const LEGACY_SIGNAL_MAX: u32 = 0xfff;
+        /// Positioned bits of `LEGACY_SIGNAL`.
+        pub const LEGACY_SIGNAL_MASK: u32 = 0xfff;
+
+        /// Width of `RATE` in bits.
+        pub const RATE_WIDTH: u32 = 5;
+        /// Lowest bit of `RATE` in the register's word.
+        pub const RATE_START: u32 = 12;
+        /// Greatest unsigned image of `RATE`.
+        pub const RATE_MAX: u32 = 0x1f;
+        /// Positioned bits of `RATE`.
+        pub const RATE_MASK: u32 = 0x1f000;
+
+        /// Width of `KEY_ENTRY_INDEX` in bits.
+        pub const KEY_ENTRY_INDEX_WIDTH: u32 = 6;
+        /// Lowest bit of `KEY_ENTRY_INDEX` in the register's word.
+        pub const KEY_ENTRY_INDEX_START: u32 = 17;
+        /// Greatest unsigned image of `KEY_ENTRY_INDEX`.
+        pub const KEY_ENTRY_INDEX_MAX: u32 = 0x3f;
+        /// Positioned bits of `KEY_ENTRY_INDEX`.
+        pub const KEY_ENTRY_INDEX_MASK: u32 = 0x7e0000;
+
+        /// Width of `BSSID_SELECT` in bits.
+        pub const BSSID_SELECT_WIDTH: u32 = 2;
+        /// Lowest bit of `BSSID_SELECT` in the register's word.
+        pub const BSSID_SELECT_START: u32 = 23;
+        /// Greatest unsigned image of `BSSID_SELECT`.
+        pub const BSSID_SELECT_MAX: u32 = 0x3;
+        /// Positioned bits of `BSSID_SELECT`.
+        pub const BSSID_SELECT_MASK: u32 = 0x1800000;
+
+        /// Width of `VECTOR_FORMAT` in bits.
+        pub const VECTOR_FORMAT_WIDTH: u32 = 3;
+        /// Lowest bit of `VECTOR_FORMAT` in the register's word.
+        pub const VECTOR_FORMAT_START: u32 = 25;
+        /// Greatest unsigned image of `VECTOR_FORMAT`.
+        pub const VECTOR_FORMAT_MAX: u32 = 0x7;
+        /// Positioned bits of `VECTOR_FORMAT`.
+        pub const VECTOR_FORMAT_MASK: u32 = 0xe000000;
+
+        /// Width of `HIGH_CONTROL_28` in bits.
+        pub const HIGH_CONTROL_28_WIDTH: u32 = 1;
+        /// Lowest bit of `HIGH_CONTROL_28` in the register's word.
+        pub const HIGH_CONTROL_28_START: u32 = 28;
+        /// Greatest unsigned image of `HIGH_CONTROL_28`.
+        pub const HIGH_CONTROL_28_MAX: u32 = 0x1;
+        /// Positioned bits of `HIGH_CONTROL_28`.
+        pub const HIGH_CONTROL_28_MASK: u32 = 0x10000000;
+
+        /// Width of `CBW40` in bits.
+        pub const CBW40_WIDTH: u32 = 1;
+        /// Lowest bit of `CBW40` in the register's word.
+        pub const CBW40_START: u32 = 29;
+        /// Greatest unsigned image of `CBW40`.
+        pub const CBW40_MAX: u32 = 0x1;
+        /// Positioned bits of `CBW40`.
+        pub const CBW40_MASK: u32 = 0x20000000;
+
+        /// Width of `HIGH_CONTROL_31_30` in bits.
+        pub const HIGH_CONTROL_31_30_WIDTH: u32 = 2;
+        /// Lowest bit of `HIGH_CONTROL_31_30` in the register's word.
+        pub const HIGH_CONTROL_31_30_START: u32 = 30;
+        /// Greatest unsigned image of `HIGH_CONTROL_31_30`.
+        pub const HIGH_CONTROL_31_30_MAX: u32 = 0x3;
+        /// Positioned bits of `HIGH_CONTROL_31_30`.
+        pub const HIGH_CONTROL_31_30_MASK: u32 = 0xc0000000;
+
+        /// One observation of the register.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct R(pub(super) u32);
+
+        impl R {
+            /// The `LEGACY_SIGNAL` field.
+            #[inline]
+            pub const fn legacy_signal(self) -> oer_portable_bounded::bits::U32<12> {
+                oer_portable_bounded::bits::U32::<12>::field::<0>(self.0)
+            }
+
+            /// The `RATE` field.
+            #[inline]
+            pub const fn rate(self) -> oer_portable_bounded::bits::U32<5> {
+                oer_portable_bounded::bits::U32::<5>::field::<12>(self.0)
+            }
+
+            /// The `KEY_ENTRY_INDEX` field.
+            #[inline]
+            pub const fn key_entry_index(self) -> oer_portable_bounded::bits::U32<6> {
+                oer_portable_bounded::bits::U32::<6>::field::<17>(self.0)
+            }
+
+            /// The `BSSID_SELECT` field.
+            #[inline]
+            pub const fn bssid_select(self) -> oer_portable_bounded::bits::U32<2> {
+                oer_portable_bounded::bits::U32::<2>::field::<23>(self.0)
+            }
+
+            /// The `VECTOR_FORMAT` field.
+            #[inline]
+            pub const fn vector_format(self) -> oer_portable_bounded::bits::U32<3> {
+                oer_portable_bounded::bits::U32::<3>::field::<25>(self.0)
+            }
+
+            /// The `HIGH_CONTROL_28` field.
+            #[inline]
+            pub const fn high_control_28(self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<28>(self.0).get() != 0
+            }
+
+            /// The `CBW40` field.
+            #[inline]
+            pub const fn cbw40(self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<29>(self.0).get() != 0
+            }
+
+            /// The `HIGH_CONTROL_31_30` field.
+            #[inline]
+            pub const fn high_control_31_30(self) -> oer_portable_bounded::bits::U32<2> {
+                oer_portable_bounded::bits::U32::<2>::field::<30>(self.0)
+            }
+        }
+
+        /// The register's value while it is changed.
+        pub struct W(pub(super) u32);
+
+        impl W {
+            /// The `LEGACY_SIGNAL` field.
+            #[inline]
+            pub const fn legacy_signal(&self) -> oer_portable_bounded::bits::U32<12> {
+                oer_portable_bounded::bits::U32::<12>::field::<0>(self.0)
+            }
+
+            /// The `RATE` field.
+            #[inline]
+            pub const fn rate(&self) -> oer_portable_bounded::bits::U32<5> {
+                oer_portable_bounded::bits::U32::<5>::field::<12>(self.0)
+            }
+
+            /// The `KEY_ENTRY_INDEX` field.
+            #[inline]
+            pub const fn key_entry_index(&self) -> oer_portable_bounded::bits::U32<6> {
+                oer_portable_bounded::bits::U32::<6>::field::<17>(self.0)
+            }
+
+            /// The `BSSID_SELECT` field.
+            #[inline]
+            pub const fn bssid_select(&self) -> oer_portable_bounded::bits::U32<2> {
+                oer_portable_bounded::bits::U32::<2>::field::<23>(self.0)
+            }
+
+            /// The `VECTOR_FORMAT` field.
+            #[inline]
+            pub const fn vector_format(&self) -> oer_portable_bounded::bits::U32<3> {
+                oer_portable_bounded::bits::U32::<3>::field::<25>(self.0)
+            }
+
+            /// The `HIGH_CONTROL_28` field.
+            #[inline]
+            pub const fn high_control_28(&self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<28>(self.0).get() != 0
+            }
+
+            /// The `CBW40` field.
+            #[inline]
+            pub const fn cbw40(&self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<29>(self.0).get() != 0
+            }
+
+            /// The `HIGH_CONTROL_31_30` field.
+            #[inline]
+            pub const fn high_control_31_30(&self) -> oer_portable_bounded::bits::U32<2> {
+                oer_portable_bounded::bits::U32::<2>::field::<30>(self.0)
+            }
+
+            /// Set `LEGACY_SIGNAL`.
+            #[inline]
+            pub fn set_legacy_signal(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<12>,
+            ) -> &mut Self {
+                self.0 = value.place::<0>(self.0);
+                self
+            }
+
+            /// Set `RATE`.
+            #[inline]
+            pub fn set_rate(&mut self, value: oer_portable_bounded::bits::U32<5>) -> &mut Self {
+                self.0 = value.place::<12>(self.0);
+                self
+            }
+
+            /// Set `KEY_ENTRY_INDEX`.
+            #[inline]
+            pub fn set_key_entry_index(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<6>,
+            ) -> &mut Self {
+                self.0 = value.place::<17>(self.0);
+                self
+            }
+
+            /// Set `BSSID_SELECT`.
+            #[inline]
+            pub fn set_bssid_select(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<2>,
+            ) -> &mut Self {
+                self.0 = value.place::<23>(self.0);
+                self
+            }
+
+            /// Set `VECTOR_FORMAT`.
+            #[inline]
+            pub fn set_vector_format(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<3>,
+            ) -> &mut Self {
+                self.0 = value.place::<25>(self.0);
+                self
+            }
+
+            /// Set `HIGH_CONTROL_28` to one.
+            #[inline]
+            pub fn set_high_control_28(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<28>(self.0);
+                self
+            }
+
+            /// Clear `HIGH_CONTROL_28` to zero.
+            #[inline]
+            pub fn clear_high_control_28(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<28>(self.0);
+                self
+            }
+
+            /// Write `HIGH_CONTROL_28` with a value the caller holds: one if `value`, zero otherwise.
+            #[inline]
+            pub fn assign_high_control_28(&mut self, value: bool) -> &mut Self {
+                let bit = if value {
+                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
+                } else {
+                    oer_portable_bounded::bits::U32::<1>::ZERO
+                };
+                self.0 = bit.place::<28>(self.0);
+                self
+            }
+
+            /// Set `CBW40` to one.
+            #[inline]
+            pub fn set_cbw40(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<29>(self.0);
+                self
+            }
+
+            /// Clear `CBW40` to zero.
+            #[inline]
+            pub fn clear_cbw40(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<29>(self.0);
+                self
+            }
+
+            /// Write `CBW40` with a value the caller holds: one if `value`, zero otherwise.
+            #[inline]
+            pub fn assign_cbw40(&mut self, value: bool) -> &mut Self {
+                let bit = if value {
+                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
+                } else {
+                    oer_portable_bounded::bits::U32::<1>::ZERO
+                };
+                self.0 = bit.place::<29>(self.0);
+                self
+            }
+
+            /// Set `HIGH_CONTROL_31_30`.
+            #[inline]
+            pub fn set_high_control_31_30(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<2>,
+            ) -> &mut Self {
+                self.0 = value.place::<30>(self.0);
+                self
+            }
+        }
+    }
+
+    /// The `TX_QUEUES_7_4_PTI%s` register.
+    ///
+    /// The PTI words of transmit queues 4 to 7, apart from PTI%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (PTI%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+    pub mod tx_queues_7_4_pti {
+        /// The bits of the register's declared fields.
+        pub const FIELDS: u32 = 0xfffffff1;
+        /// The register's width in bits.
+        pub const WIDTH: u32 = 32;
+
+        /// The first element's byte offset in its block.
+        pub const OFFSET: usize = 0x117c;
+        /// The byte distance between two elements.
+        pub const STRIDE: usize = 0x7c;
+        /// The element count.
+        pub const COUNT: usize = 4;
+
+        /// Width of `TXOP` in bits.
+        pub const TXOP_WIDTH: u32 = 1;
+        /// Lowest bit of `TXOP` in the register's word.
+        pub const TXOP_START: u32 = 0;
+        /// Greatest unsigned image of `TXOP`.
+        pub const TXOP_MAX: u32 = 0x1;
+        /// Positioned bits of `TXOP`.
+        pub const TXOP_MASK: u32 = 0x1;
+
+        /// Width of `PTI_0` in bits.
+        pub const PTI_0_WIDTH: u32 = 4;
+        /// Lowest bit of `PTI_0` in the register's word.
+        pub const PTI_0_START: u32 = 4;
+        /// Greatest unsigned image of `PTI_0`.
+        pub const PTI_0_MAX: u32 = 0xf;
+        /// Positioned bits of `PTI_0`.
+        pub const PTI_0_MASK: u32 = 0xf0;
+
+        /// Width of `PTI_1` in bits.
+        pub const PTI_1_WIDTH: u32 = 4;
+        /// Lowest bit of `PTI_1` in the register's word.
+        pub const PTI_1_START: u32 = 8;
+        /// Greatest unsigned image of `PTI_1`.
+        pub const PTI_1_MAX: u32 = 0xf;
+        /// Positioned bits of `PTI_1`.
+        pub const PTI_1_MASK: u32 = 0xf00;
+
+        /// Width of `PTI_2` in bits.
+        pub const PTI_2_WIDTH: u32 = 4;
+        /// Lowest bit of `PTI_2` in the register's word.
+        pub const PTI_2_START: u32 = 12;
+        /// Greatest unsigned image of `PTI_2`.
+        pub const PTI_2_MAX: u32 = 0xf;
+        /// Positioned bits of `PTI_2`.
+        pub const PTI_2_MASK: u32 = 0xf000;
+
+        /// Width of `PTI_3` in bits.
+        pub const PTI_3_WIDTH: u32 = 4;
+        /// Lowest bit of `PTI_3` in the register's word.
+        pub const PTI_3_START: u32 = 16;
+        /// Greatest unsigned image of `PTI_3`.
+        pub const PTI_3_MAX: u32 = 0xf;
+        /// Positioned bits of `PTI_3`.
+        pub const PTI_3_MASK: u32 = 0xf0000;
+
+        /// Width of `COUNT` in bits.
+        pub const COUNT_WIDTH: u32 = 12;
+        /// Lowest bit of `COUNT` in the register's word.
+        pub const COUNT_START: u32 = 20;
+        /// Greatest unsigned image of `COUNT`.
+        pub const COUNT_MAX: u32 = 0xfff;
+        /// Positioned bits of `COUNT`.
+        pub const COUNT_MASK: u32 = 0xfff00000;
+
+        /// One observation of the register.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct R(pub(super) u32);
+
+        impl R {
+            /// The `TXOP` field.
+            #[inline]
+            pub const fn txop(self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
+            }
+
+            /// The `PTI_0` field.
+            #[inline]
+            pub const fn pti_0(self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<4>(self.0)
+            }
+
+            /// The `PTI_1` field.
+            #[inline]
+            pub const fn pti_1(self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<8>(self.0)
+            }
+
+            /// The `PTI_2` field.
+            #[inline]
+            pub const fn pti_2(self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<12>(self.0)
+            }
+
+            /// The `PTI_3` field.
+            #[inline]
+            pub const fn pti_3(self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<16>(self.0)
+            }
+
+            /// The `COUNT` field.
+            #[inline]
+            pub const fn count(self) -> oer_portable_bounded::bits::U32<12> {
+                oer_portable_bounded::bits::U32::<12>::field::<20>(self.0)
+            }
+        }
+
+        /// The register's value while it is changed.
+        pub struct W(pub(super) u32);
+
+        impl W {
+            /// The `TXOP` field.
+            #[inline]
+            pub const fn txop(&self) -> bool {
+                oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
+            }
+
+            /// The `PTI_0` field.
+            #[inline]
+            pub const fn pti_0(&self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<4>(self.0)
+            }
+
+            /// The `PTI_1` field.
+            #[inline]
+            pub const fn pti_1(&self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<8>(self.0)
+            }
+
+            /// The `PTI_2` field.
+            #[inline]
+            pub const fn pti_2(&self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<12>(self.0)
+            }
+
+            /// The `PTI_3` field.
+            #[inline]
+            pub const fn pti_3(&self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<16>(self.0)
+            }
+
+            /// The `COUNT` field.
+            #[inline]
+            pub const fn count(&self) -> oer_portable_bounded::bits::U32<12> {
+                oer_portable_bounded::bits::U32::<12>::field::<20>(self.0)
+            }
+
+            /// Set `TXOP` to one.
+            #[inline]
+            pub fn set_txop(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<0>(self.0);
+                self
+            }
+
+            /// Clear `TXOP` to zero.
+            #[inline]
+            pub fn clear_txop(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<0>(self.0);
+                self
+            }
+
+            /// Write `TXOP` with a value the caller holds: one if `value`, zero otherwise.
+            #[inline]
+            pub fn assign_txop(&mut self, value: bool) -> &mut Self {
+                let bit = if value {
+                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
+                } else {
+                    oer_portable_bounded::bits::U32::<1>::ZERO
+                };
+                self.0 = bit.place::<0>(self.0);
+                self
+            }
+
+            /// Set `PTI_0`.
+            #[inline]
+            pub fn set_pti_0(&mut self, value: oer_portable_bounded::bits::U32<4>) -> &mut Self {
+                self.0 = value.place::<4>(self.0);
+                self
+            }
+
+            /// Set `PTI_1`.
+            #[inline]
+            pub fn set_pti_1(&mut self, value: oer_portable_bounded::bits::U32<4>) -> &mut Self {
+                self.0 = value.place::<8>(self.0);
+                self
+            }
+
+            /// Set `PTI_2`.
+            #[inline]
+            pub fn set_pti_2(&mut self, value: oer_portable_bounded::bits::U32<4>) -> &mut Self {
+                self.0 = value.place::<12>(self.0);
+                self
+            }
+
+            /// Set `PTI_3`.
+            #[inline]
+            pub fn set_pti_3(&mut self, value: oer_portable_bounded::bits::U32<4>) -> &mut Self {
+                self.0 = value.place::<16>(self.0);
+                self
+            }
+
+            /// Set `COUNT`.
+            #[inline]
+            pub fn set_count(&mut self, value: oer_portable_bounded::bits::U32<12>) -> &mut Self {
+                self.0 = value.place::<20>(self.0);
+                self
+            }
+        }
+    }
+
+    /// The `TX_QUEUES_7_4_POWER%s` register.
+    ///
+    /// The POWER words of transmit queues 4 to 7, apart from POWER%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (POWER%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+    pub mod tx_queues_7_4_power {
+        /// The bits of the register's declared fields.
+        pub const FIELDS: u32 = 0xffffffff;
+        /// The register's width in bits.
+        pub const WIDTH: u32 = 32;
+
+        /// The first element's byte offset in its block.
+        pub const OFFSET: usize = 0x119c;
+        /// The byte distance between two elements.
+        pub const STRIDE: usize = 0x7c;
+        /// The element count.
+        pub const COUNT: usize = 4;
+
+        /// Width of `DATA_PRIMARY` in bits.
+        pub const DATA_PRIMARY_WIDTH: u32 = 8;
+        /// Lowest bit of `DATA_PRIMARY` in the register's word.
+        pub const DATA_PRIMARY_START: u32 = 0;
+        /// Greatest unsigned image of `DATA_PRIMARY`.
+        pub const DATA_PRIMARY_MAX: u32 = 0xff;
+        /// Positioned bits of `DATA_PRIMARY`.
+        pub const DATA_PRIMARY_MASK: u32 = 0xff;
+
+        /// Width of `DATA_ALTERNATE` in bits.
+        pub const DATA_ALTERNATE_WIDTH: u32 = 8;
+        /// Lowest bit of `DATA_ALTERNATE` in the register's word.
+        pub const DATA_ALTERNATE_START: u32 = 8;
+        /// Greatest unsigned image of `DATA_ALTERNATE`.
+        pub const DATA_ALTERNATE_MAX: u32 = 0xff;
+        /// Positioned bits of `DATA_ALTERNATE`.
+        pub const DATA_ALTERNATE_MASK: u32 = 0xff00;
+
+        /// Width of `RTS_PRIMARY` in bits.
+        pub const RTS_PRIMARY_WIDTH: u32 = 8;
+        /// Lowest bit of `RTS_PRIMARY` in the register's word.
+        pub const RTS_PRIMARY_START: u32 = 16;
+        /// Greatest unsigned image of `RTS_PRIMARY`.
+        pub const RTS_PRIMARY_MAX: u32 = 0xff;
+        /// Positioned bits of `RTS_PRIMARY`.
+        pub const RTS_PRIMARY_MASK: u32 = 0xff0000;
+
+        /// Width of `RTS_ALTERNATE` in bits.
+        pub const RTS_ALTERNATE_WIDTH: u32 = 8;
+        /// Lowest bit of `RTS_ALTERNATE` in the register's word.
+        pub const RTS_ALTERNATE_START: u32 = 24;
+        /// Greatest unsigned image of `RTS_ALTERNATE`.
+        pub const RTS_ALTERNATE_MAX: u32 = 0xff;
+        /// Positioned bits of `RTS_ALTERNATE`.
+        pub const RTS_ALTERNATE_MASK: u32 = 0xff000000;
+
+        /// One observation of the register.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct R(pub(super) u32);
+
+        impl R {
+            /// The `DATA_PRIMARY` field.
+            #[inline]
+            pub const fn data_primary(self) -> u8 {
+                oer_portable_bounded::bits::U8::<8>::field_u32::<0>(self.0).get()
+            }
+
+            /// The `DATA_ALTERNATE` field.
+            #[inline]
+            pub const fn data_alternate(self) -> u8 {
+                oer_portable_bounded::bits::U8::<8>::field_u32::<8>(self.0).get()
+            }
+
+            /// The `RTS_PRIMARY` field.
+            #[inline]
+            pub const fn rts_primary(self) -> u8 {
+                oer_portable_bounded::bits::U8::<8>::field_u32::<16>(self.0).get()
+            }
+
+            /// The `RTS_ALTERNATE` field.
+            #[inline]
+            pub const fn rts_alternate(self) -> u8 {
+                oer_portable_bounded::bits::U8::<8>::field_u32::<24>(self.0).get()
+            }
+        }
+
+        /// The register's value while it is changed.
+        pub struct W(pub(super) u32);
+
+        impl W {
+            /// The `DATA_PRIMARY` field.
+            #[inline]
+            pub const fn data_primary(&self) -> u8 {
+                oer_portable_bounded::bits::U8::<8>::field_u32::<0>(self.0).get()
+            }
+
+            /// The `DATA_ALTERNATE` field.
+            #[inline]
+            pub const fn data_alternate(&self) -> u8 {
+                oer_portable_bounded::bits::U8::<8>::field_u32::<8>(self.0).get()
+            }
+
+            /// The `RTS_PRIMARY` field.
+            #[inline]
+            pub const fn rts_primary(&self) -> u8 {
+                oer_portable_bounded::bits::U8::<8>::field_u32::<16>(self.0).get()
+            }
+
+            /// The `RTS_ALTERNATE` field.
+            #[inline]
+            pub const fn rts_alternate(&self) -> u8 {
+                oer_portable_bounded::bits::U8::<8>::field_u32::<24>(self.0).get()
+            }
+
+            /// Set `DATA_PRIMARY`.
+            #[inline]
+            pub fn set_data_primary(&mut self, value: u8) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<8>::from(value).place::<0>(self.0);
+                self
+            }
+
+            /// Set `DATA_ALTERNATE`.
+            #[inline]
+            pub fn set_data_alternate(&mut self, value: u8) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<8>::from(value).place::<8>(self.0);
+                self
+            }
+
+            /// Set `RTS_PRIMARY`.
+            #[inline]
+            pub fn set_rts_primary(&mut self, value: u8) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<8>::from(value).place::<16>(self.0);
+                self
+            }
+
+            /// Set `RTS_ALTERNATE`.
+            #[inline]
+            pub fn set_rts_alternate(&mut self, value: u8) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<8>::from(value).place::<24>(self.0);
+                self
+            }
+        }
+    }
+
     /// The `BANK_CONTROL%s` register.
     ///
-    /// Lower four unique words of the eight-word antenna traversal, at 0x201051ac..0x20105320. The upper four words are the canonical WIFI_MAC_TX_QUEUE_VECTOR.LENGTH_CONTROL array, whose decoded antenna fields occupy the same bits.
+    /// Lower four unique words of the eight-word antenna traversal, at 0x201051ac..0x20105320. The upper four words are the canonical WIFI_MAC_TX_QUEUE_VECTOR.LENGTH_CONTROL array, whose decoded antenna fields occupy the same bits. Element i is hardware queue 7 - i. The fields from bit 6 on are inferred, not observed: LENGTH_CONTROL%s's, carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
     pub mod bank_control {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0xffffffff;
@@ -380030,14 +381328,59 @@ pub mod wifi_mac {
         /// Positioned bits of `BITS_0_1_OPAQUE`.
         pub const BITS_0_1_OPAQUE_MASK: u32 = 0x3;
 
-        /// Width of `BITS_6_31_OPAQUE` in bits.
-        pub const BITS_6_31_OPAQUE_WIDTH: u32 = 26;
-        /// Lowest bit of `BITS_6_31_OPAQUE` in the register's word.
-        pub const BITS_6_31_OPAQUE_START: u32 = 6;
-        /// Greatest unsigned image of `BITS_6_31_OPAQUE`.
-        pub const BITS_6_31_OPAQUE_MAX: u32 = 0x3ffffff;
-        /// Positioned bits of `BITS_6_31_OPAQUE`.
-        pub const BITS_6_31_OPAQUE_MASK: u32 = 0xffffffc0;
+        /// Width of `RTS_RATE` in bits.
+        pub const RTS_RATE_WIDTH: u32 = 8;
+        /// Lowest bit of `RTS_RATE` in the register's word.
+        pub const RTS_RATE_START: u32 = 6;
+        /// Greatest unsigned image of `RTS_RATE`.
+        pub const RTS_RATE_MAX: u32 = 0xff;
+        /// Positioned bits of `RTS_RATE`.
+        pub const RTS_RATE_MASK: u32 = 0x3fc0;
+
+        /// Width of `BITS_14_21_OPAQUE` in bits.
+        pub const BITS_14_21_OPAQUE_WIDTH: u32 = 8;
+        /// Lowest bit of `BITS_14_21_OPAQUE` in the register's word.
+        pub const BITS_14_21_OPAQUE_START: u32 = 14;
+        /// Greatest unsigned image of `BITS_14_21_OPAQUE`.
+        pub const BITS_14_21_OPAQUE_MAX: u32 = 0xff;
+        /// Positioned bits of `BITS_14_21_OPAQUE`.
+        pub const BITS_14_21_OPAQUE_MASK: u32 = 0x3fc000;
+
+        /// Width of `HT20_EOF_COUNT` in bits.
+        pub const HT20_EOF_COUNT_WIDTH: u32 = 2;
+        /// Lowest bit of `HT20_EOF_COUNT` in the register's word.
+        pub const HT20_EOF_COUNT_START: u32 = 22;
+        /// Greatest unsigned image of `HT20_EOF_COUNT`.
+        pub const HT20_EOF_COUNT_MAX: u32 = 0x3;
+        /// Positioned bits of `HT20_EOF_COUNT`.
+        pub const HT20_EOF_COUNT_MASK: u32 = 0xc00000;
+
+        /// Width of `HT20_TXOP_COUNT` in bits.
+        pub const HT20_TXOP_COUNT_WIDTH: u32 = 4;
+        /// Lowest bit of `HT20_TXOP_COUNT` in the register's word.
+        pub const HT20_TXOP_COUNT_START: u32 = 24;
+        /// Greatest unsigned image of `HT20_TXOP_COUNT`.
+        pub const HT20_TXOP_COUNT_MAX: u32 = 0xf;
+        /// Positioned bits of `HT20_TXOP_COUNT`.
+        pub const HT20_TXOP_COUNT_MASK: u32 = 0xf000000;
+
+        /// Width of `TXOP_LIST_SELECT` in bits.
+        pub const TXOP_LIST_SELECT_WIDTH: u32 = 2;
+        /// Lowest bit of `TXOP_LIST_SELECT` in the register's word.
+        pub const TXOP_LIST_SELECT_START: u32 = 28;
+        /// Greatest unsigned image of `TXOP_LIST_SELECT`.
+        pub const TXOP_LIST_SELECT_MAX: u32 = 0x3;
+        /// Positioned bits of `TXOP_LIST_SELECT`.
+        pub const TXOP_LIST_SELECT_MASK: u32 = 0x30000000;
+
+        /// Width of `BITS_30_31_OPAQUE` in bits.
+        pub const BITS_30_31_OPAQUE_WIDTH: u32 = 2;
+        /// Lowest bit of `BITS_30_31_OPAQUE` in the register's word.
+        pub const BITS_30_31_OPAQUE_START: u32 = 30;
+        /// Greatest unsigned image of `BITS_30_31_OPAQUE`.
+        pub const BITS_30_31_OPAQUE_MAX: u32 = 0x3;
+        /// Positioned bits of `BITS_30_31_OPAQUE`.
+        pub const BITS_30_31_OPAQUE_MASK: u32 = 0xc0000000;
 
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -380074,10 +381417,40 @@ pub mod wifi_mac {
                 oer_portable_bounded::bits::U32::<2>::field::<0>(self.0)
             }
 
-            /// Observed source use; the individual hardware meaning is unknown.
+            /// The `RTS_RATE` field.
             #[inline]
-            pub const fn bits_6_31_opaque(self) -> oer_portable_bounded::bits::U32<26> {
-                oer_portable_bounded::bits::U32::<26>::field::<6>(self.0)
+            pub const fn rts_rate(self) -> u8 {
+                oer_portable_bounded::bits::U8::<8>::field_u32::<6>(self.0).get()
+            }
+
+            /// The `BITS_14_21_OPAQUE` field.
+            #[inline]
+            pub const fn bits_14_21_opaque(self) -> u8 {
+                oer_portable_bounded::bits::U8::<8>::field_u32::<14>(self.0).get()
+            }
+
+            /// The `HT20_EOF_COUNT` field.
+            #[inline]
+            pub const fn ht20_eof_count(self) -> oer_portable_bounded::bits::U32<2> {
+                oer_portable_bounded::bits::U32::<2>::field::<22>(self.0)
+            }
+
+            /// The `HT20_TXOP_COUNT` field.
+            #[inline]
+            pub const fn ht20_txop_count(self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<24>(self.0)
+            }
+
+            /// The `TXOP_LIST_SELECT` field.
+            #[inline]
+            pub const fn txop_list_select(self) -> oer_portable_bounded::bits::U32<2> {
+                oer_portable_bounded::bits::U32::<2>::field::<28>(self.0)
+            }
+
+            /// The `BITS_30_31_OPAQUE` field.
+            #[inline]
+            pub const fn bits_30_31_opaque(self) -> oer_portable_bounded::bits::U32<2> {
+                oer_portable_bounded::bits::U32::<2>::field::<30>(self.0)
             }
         }
 
@@ -380115,10 +381488,40 @@ pub mod wifi_mac {
                 oer_portable_bounded::bits::U32::<2>::field::<0>(self.0)
             }
 
-            /// Observed source use; the individual hardware meaning is unknown.
+            /// The `RTS_RATE` field.
             #[inline]
-            pub const fn bits_6_31_opaque(&self) -> oer_portable_bounded::bits::U32<26> {
-                oer_portable_bounded::bits::U32::<26>::field::<6>(self.0)
+            pub const fn rts_rate(&self) -> u8 {
+                oer_portable_bounded::bits::U8::<8>::field_u32::<6>(self.0).get()
+            }
+
+            /// The `BITS_14_21_OPAQUE` field.
+            #[inline]
+            pub const fn bits_14_21_opaque(&self) -> u8 {
+                oer_portable_bounded::bits::U8::<8>::field_u32::<14>(self.0).get()
+            }
+
+            /// The `HT20_EOF_COUNT` field.
+            #[inline]
+            pub const fn ht20_eof_count(&self) -> oer_portable_bounded::bits::U32<2> {
+                oer_portable_bounded::bits::U32::<2>::field::<22>(self.0)
+            }
+
+            /// The `HT20_TXOP_COUNT` field.
+            #[inline]
+            pub const fn ht20_txop_count(&self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<24>(self.0)
+            }
+
+            /// The `TXOP_LIST_SELECT` field.
+            #[inline]
+            pub const fn txop_list_select(&self) -> oer_portable_bounded::bits::U32<2> {
+                oer_portable_bounded::bits::U32::<2>::field::<28>(self.0)
+            }
+
+            /// The `BITS_30_31_OPAQUE` field.
+            #[inline]
+            pub const fn bits_30_31_opaque(&self) -> oer_portable_bounded::bits::U32<2> {
+                oer_portable_bounded::bits::U32::<2>::field::<30>(self.0)
             }
 
             /// Set `BIT_2_OPAQUE` to one.
@@ -380235,13 +381638,57 @@ pub mod wifi_mac {
                 self
             }
 
-            /// Set `BITS_6_31_OPAQUE`.
+            /// Set `RTS_RATE`.
             #[inline]
-            pub fn set_bits_6_31_opaque(
+            pub fn set_rts_rate(&mut self, value: u8) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<8>::from(value).place::<6>(self.0);
+                self
+            }
+
+            /// Set `BITS_14_21_OPAQUE`.
+            #[inline]
+            pub fn set_bits_14_21_opaque(&mut self, value: u8) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<8>::from(value).place::<14>(self.0);
+                self
+            }
+
+            /// Set `HT20_EOF_COUNT`.
+            #[inline]
+            pub fn set_ht20_eof_count(
                 &mut self,
-                value: oer_portable_bounded::bits::U32<26>,
+                value: oer_portable_bounded::bits::U32<2>,
             ) -> &mut Self {
-                self.0 = value.place::<6>(self.0);
+                self.0 = value.place::<22>(self.0);
+                self
+            }
+
+            /// Set `HT20_TXOP_COUNT`.
+            #[inline]
+            pub fn set_ht20_txop_count(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<4>,
+            ) -> &mut Self {
+                self.0 = value.place::<24>(self.0);
+                self
+            }
+
+            /// Set `TXOP_LIST_SELECT`.
+            #[inline]
+            pub fn set_txop_list_select(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<2>,
+            ) -> &mut Self {
+                self.0 = value.place::<28>(self.0);
+                self
+            }
+
+            /// Set `BITS_30_31_OPAQUE`.
+            #[inline]
+            pub fn set_bits_30_31_opaque(
+                &mut self,
+                value: oer_portable_bounded::bits::U32<2>,
+            ) -> &mut Self {
+                self.0 = value.place::<30>(self.0);
                 self
             }
         }
@@ -380541,66 +381988,183 @@ pub mod wifi_mac {
         }
     }
 
-    /// The `WORD_11D8_OPAQUE` register.
+    /// The `TX_QUEUES_7_4_PRIMARY%s` register.
     ///
-    /// Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established.
-    pub mod word_11d8_opaque {
+    /// The first completion words of transmit queues 4 to 7, apart from PRIMARY%s so that it keeps queues 0 to 3. libpp and ROM readers reach them by an indexed address (lmac_record_txtime, hal_mac_get_txq_pmd, hal_mac_get_txq_complete); no call with an index of 5 to 7 was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (PRIMARY%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+    pub mod tx_queues_7_4_primary {
         /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x07ffffff;
+        pub const FIELDS: u32 = 0xffffffff;
         /// The register's width in bits.
         pub const WIDTH: u32 = 32;
 
-        /// The register's byte offset in its block.
+        /// The first element's byte offset in its block.
         pub const OFFSET: usize = 0x11d8;
+        /// The byte distance between two elements.
+        pub const STRIDE: usize = 0x7c;
+        /// The element count.
+        pub const COUNT: usize = 4;
 
-        /// Width of `BIT_24_OPAQUE` in bits.
-        pub const BIT_24_OPAQUE_WIDTH: u32 = 1;
-        /// Lowest bit of `BIT_24_OPAQUE` in the register's word.
-        pub const BIT_24_OPAQUE_START: u32 = 24;
-        /// Greatest unsigned image of `BIT_24_OPAQUE`.
-        pub const BIT_24_OPAQUE_MAX: u32 = 0x1;
-        /// Positioned bits of `BIT_24_OPAQUE`.
-        pub const BIT_24_OPAQUE_MASK: u32 = 0x1000000;
+        /// Width of `DETAIL` in bits.
+        pub const DETAIL_WIDTH: u32 = 8;
+        /// Lowest bit of `DETAIL` in the register's word.
+        pub const DETAIL_START: u32 = 0;
+        /// Greatest unsigned image of `DETAIL`.
+        pub const DETAIL_MAX: u32 = 0xff;
+        /// Positioned bits of `DETAIL`.
+        pub const DETAIL_MASK: u32 = 0xff;
 
-        /// Width of `BITS_0_23_OPAQUE` in bits.
-        pub const BITS_0_23_OPAQUE_WIDTH: u32 = 24;
-        /// Lowest bit of `BITS_0_23_OPAQUE` in the register's word.
-        pub const BITS_0_23_OPAQUE_START: u32 = 0;
-        /// Greatest unsigned image of `BITS_0_23_OPAQUE`.
-        pub const BITS_0_23_OPAQUE_MAX: u32 = 0xffffff;
-        /// Positioned bits of `BITS_0_23_OPAQUE`.
-        pub const BITS_0_23_OPAQUE_MASK: u32 = 0xffffff;
+        /// Width of `STATUS` in bits.
+        pub const STATUS_WIDTH: u32 = 4;
+        /// Lowest bit of `STATUS` in the register's word.
+        pub const STATUS_START: u32 = 12;
+        /// Greatest unsigned image of `STATUS`.
+        pub const STATUS_MAX: u32 = 0xf;
+        /// Positioned bits of `STATUS`.
+        pub const STATUS_MASK: u32 = 0xf000;
 
-        /// Width of `BITS_25_26_OPAQUE` in bits.
-        pub const BITS_25_26_OPAQUE_WIDTH: u32 = 2;
-        /// Lowest bit of `BITS_25_26_OPAQUE` in the register's word.
-        pub const BITS_25_26_OPAQUE_START: u32 = 25;
-        /// Greatest unsigned image of `BITS_25_26_OPAQUE`.
-        pub const BITS_25_26_OPAQUE_MAX: u32 = 0x3;
-        /// Positioned bits of `BITS_25_26_OPAQUE`.
-        pub const BITS_25_26_OPAQUE_MASK: u32 = 0x6000000;
+        /// Width of `ACK_SNR_ENCODED` in bits.
+        pub const ACK_SNR_ENCODED_WIDTH: u32 = 8;
+        /// Lowest bit of `ACK_SNR_ENCODED` in the register's word.
+        pub const ACK_SNR_ENCODED_START: u32 = 16;
+        /// Greatest unsigned image of `ACK_SNR_ENCODED`.
+        pub const ACK_SNR_ENCODED_MAX: u32 = 0xff;
+        /// Positioned bits of `ACK_SNR_ENCODED`.
+        pub const ACK_SNR_ENCODED_MASK: u32 = 0xff0000;
+
+        /// Width of `BITS_8_11_OPAQUE` in bits.
+        pub const BITS_8_11_OPAQUE_WIDTH: u32 = 4;
+        /// Lowest bit of `BITS_8_11_OPAQUE` in the register's word.
+        pub const BITS_8_11_OPAQUE_START: u32 = 8;
+        /// Greatest unsigned image of `BITS_8_11_OPAQUE`.
+        pub const BITS_8_11_OPAQUE_MAX: u32 = 0xf;
+        /// Positioned bits of `BITS_8_11_OPAQUE`.
+        pub const BITS_8_11_OPAQUE_MASK: u32 = 0xf00;
+
+        /// Width of `BITS_24_31_OPAQUE` in bits.
+        pub const BITS_24_31_OPAQUE_WIDTH: u32 = 8;
+        /// Lowest bit of `BITS_24_31_OPAQUE` in the register's word.
+        pub const BITS_24_31_OPAQUE_START: u32 = 24;
+        /// Greatest unsigned image of `BITS_24_31_OPAQUE`.
+        pub const BITS_24_31_OPAQUE_MAX: u32 = 0xff;
+        /// Positioned bits of `BITS_24_31_OPAQUE`.
+        pub const BITS_24_31_OPAQUE_MASK: u32 = 0xff000000;
 
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub struct R(pub(super) u32);
 
         impl R {
-            /// Observed source use; the individual hardware meaning is unknown.
+            /// The `DETAIL` field.
             #[inline]
-            pub const fn bit_24_opaque(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<24>(self.0).get() != 0
+            pub const fn detail(self) -> u8 {
+                oer_portable_bounded::bits::U8::<8>::field_u32::<0>(self.0).get()
             }
 
-            /// Observed source use; the individual hardware meaning is unknown.
+            /// The `STATUS` field.
             #[inline]
-            pub const fn bits_0_23_opaque(self) -> oer_portable_bounded::bits::U32<24> {
-                oer_portable_bounded::bits::U32::<24>::field::<0>(self.0)
+            pub const fn status(self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<12>(self.0)
             }
 
-            /// Observed source use; the individual hardware meaning is unknown.
+            /// The `ACK_SNR_ENCODED` field.
             #[inline]
-            pub const fn bits_25_26_opaque(self) -> oer_portable_bounded::bits::U32<2> {
-                oer_portable_bounded::bits::U32::<2>::field::<25>(self.0)
+            pub const fn ack_snr_encoded(self) -> u8 {
+                oer_portable_bounded::bits::U8::<8>::field_u32::<16>(self.0).get()
+            }
+
+            /// The `BITS_8_11_OPAQUE` field.
+            #[inline]
+            pub const fn bits_8_11_opaque(self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<8>(self.0)
+            }
+
+            /// The `BITS_24_31_OPAQUE` field.
+            #[inline]
+            pub const fn bits_24_31_opaque(self) -> u8 {
+                oer_portable_bounded::bits::U8::<8>::field_u32::<24>(self.0).get()
+            }
+        }
+    }
+
+    /// The `TX_QUEUES_7_4_ALTERNATE%s` register.
+    ///
+    /// The ALTERNATE words of transmit queues 4 to 7, apart from ALTERNATE%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (ALTERNATE%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222.
+    pub mod tx_queues_7_4_alternate {
+        /// The bits of the register's declared fields.
+        pub const FIELDS: u32 = 0x7fffffff;
+        /// The register's width in bits.
+        pub const WIDTH: u32 = 32;
+
+        /// The first element's byte offset in its block.
+        pub const OFFSET: usize = 0x11dc;
+        /// The byte distance between two elements.
+        pub const STRIDE: usize = 0x7c;
+        /// The element count.
+        pub const COUNT: usize = 4;
+
+        /// Width of `DETAIL` in bits.
+        pub const DETAIL_WIDTH: u32 = 8;
+        /// Lowest bit of `DETAIL` in the register's word.
+        pub const DETAIL_START: u32 = 0;
+        /// Greatest unsigned image of `DETAIL`.
+        pub const DETAIL_MAX: u32 = 0xff;
+        /// Positioned bits of `DETAIL`.
+        pub const DETAIL_MASK: u32 = 0xff;
+
+        /// Width of `STATUS` in bits.
+        pub const STATUS_WIDTH: u32 = 4;
+        /// Lowest bit of `STATUS` in the register's word.
+        pub const STATUS_START: u32 = 12;
+        /// Greatest unsigned image of `STATUS`.
+        pub const STATUS_MAX: u32 = 0xf;
+        /// Positioned bits of `STATUS`.
+        pub const STATUS_MASK: u32 = 0xf000;
+
+        /// Width of `BITS_8_11_OPAQUE` in bits.
+        pub const BITS_8_11_OPAQUE_WIDTH: u32 = 4;
+        /// Lowest bit of `BITS_8_11_OPAQUE` in the register's word.
+        pub const BITS_8_11_OPAQUE_START: u32 = 8;
+        /// Greatest unsigned image of `BITS_8_11_OPAQUE`.
+        pub const BITS_8_11_OPAQUE_MAX: u32 = 0xf;
+        /// Positioned bits of `BITS_8_11_OPAQUE`.
+        pub const BITS_8_11_OPAQUE_MASK: u32 = 0xf00;
+
+        /// Width of `BITS_16_30_OPAQUE` in bits.
+        pub const BITS_16_30_OPAQUE_WIDTH: u32 = 15;
+        /// Lowest bit of `BITS_16_30_OPAQUE` in the register's word.
+        pub const BITS_16_30_OPAQUE_START: u32 = 16;
+        /// Greatest unsigned image of `BITS_16_30_OPAQUE`.
+        pub const BITS_16_30_OPAQUE_MAX: u32 = 0x7fff;
+        /// Positioned bits of `BITS_16_30_OPAQUE`.
+        pub const BITS_16_30_OPAQUE_MASK: u32 = 0x7fff0000;
+
+        /// One observation of the register.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct R(pub(super) u32);
+
+        impl R {
+            /// The `DETAIL` field.
+            #[inline]
+            pub const fn detail(self) -> u8 {
+                oer_portable_bounded::bits::U8::<8>::field_u32::<0>(self.0).get()
+            }
+
+            /// The `STATUS` field.
+            #[inline]
+            pub const fn status(self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<12>(self.0)
+            }
+
+            /// The `BITS_8_11_OPAQUE` field.
+            #[inline]
+            pub const fn bits_8_11_opaque(self) -> oer_portable_bounded::bits::U32<4> {
+                oer_portable_bounded::bits::U32::<4>::field::<8>(self.0)
+            }
+
+            /// The `BITS_16_30_OPAQUE` field.
+            #[inline]
+            pub const fn bits_16_30_opaque(self) -> oer_portable_bounded::bits::U32<15> {
+                oer_portable_bounded::bits::U32::<15>::field::<16>(self.0)
             }
         }
     }
@@ -381080,70 +382644,6 @@ pub mod wifi_mac {
         }
     }
 
-    /// The `WORD_1254_OPAQUE` register.
-    ///
-    /// Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established.
-    pub mod word_1254_opaque {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x07ffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x1254;
-
-        /// Width of `BIT_24_OPAQUE` in bits.
-        pub const BIT_24_OPAQUE_WIDTH: u32 = 1;
-        /// Lowest bit of `BIT_24_OPAQUE` in the register's word.
-        pub const BIT_24_OPAQUE_START: u32 = 24;
-        /// Greatest unsigned image of `BIT_24_OPAQUE`.
-        pub const BIT_24_OPAQUE_MAX: u32 = 0x1;
-        /// Positioned bits of `BIT_24_OPAQUE`.
-        pub const BIT_24_OPAQUE_MASK: u32 = 0x1000000;
-
-        /// Width of `BITS_0_23_OPAQUE` in bits.
-        pub const BITS_0_23_OPAQUE_WIDTH: u32 = 24;
-        /// Lowest bit of `BITS_0_23_OPAQUE` in the register's word.
-        pub const BITS_0_23_OPAQUE_START: u32 = 0;
-        /// Greatest unsigned image of `BITS_0_23_OPAQUE`.
-        pub const BITS_0_23_OPAQUE_MAX: u32 = 0xffffff;
-        /// Positioned bits of `BITS_0_23_OPAQUE`.
-        pub const BITS_0_23_OPAQUE_MASK: u32 = 0xffffff;
-
-        /// Width of `BITS_25_26_OPAQUE` in bits.
-        pub const BITS_25_26_OPAQUE_WIDTH: u32 = 2;
-        /// Lowest bit of `BITS_25_26_OPAQUE` in the register's word.
-        pub const BITS_25_26_OPAQUE_START: u32 = 25;
-        /// Greatest unsigned image of `BITS_25_26_OPAQUE`.
-        pub const BITS_25_26_OPAQUE_MAX: u32 = 0x3;
-        /// Positioned bits of `BITS_25_26_OPAQUE`.
-        pub const BITS_25_26_OPAQUE_MASK: u32 = 0x6000000;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Observed source use; the individual hardware meaning is unknown.
-            #[inline]
-            pub const fn bit_24_opaque(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<24>(self.0).get() != 0
-            }
-
-            /// Observed source use; the individual hardware meaning is unknown.
-            #[inline]
-            pub const fn bits_0_23_opaque(self) -> oer_portable_bounded::bits::U32<24> {
-                oer_portable_bounded::bits::U32::<24>::field::<0>(self.0)
-            }
-
-            /// Observed source use; the individual hardware meaning is unknown.
-            #[inline]
-            pub const fn bits_25_26_opaque(self) -> oer_portable_bounded::bits::U32<2> {
-                oer_portable_bounded::bits::U32::<2>::field::<25>(self.0)
-            }
-        }
-    }
-
     /// The `WORD_125C_OPAQUE` register.
     ///
     /// Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established.
@@ -381619,70 +383119,6 @@ pub mod wifi_mac {
         }
     }
 
-    /// The `WORD_12D0_OPAQUE` register.
-    ///
-    /// Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established.
-    pub mod word_12d0_opaque {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x07ffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x12d0;
-
-        /// Width of `BIT_24_OPAQUE` in bits.
-        pub const BIT_24_OPAQUE_WIDTH: u32 = 1;
-        /// Lowest bit of `BIT_24_OPAQUE` in the register's word.
-        pub const BIT_24_OPAQUE_START: u32 = 24;
-        /// Greatest unsigned image of `BIT_24_OPAQUE`.
-        pub const BIT_24_OPAQUE_MAX: u32 = 0x1;
-        /// Positioned bits of `BIT_24_OPAQUE`.
-        pub const BIT_24_OPAQUE_MASK: u32 = 0x1000000;
-
-        /// Width of `BITS_0_23_OPAQUE` in bits.
-        pub const BITS_0_23_OPAQUE_WIDTH: u32 = 24;
-        /// Lowest bit of `BITS_0_23_OPAQUE` in the register's word.
-        pub const BITS_0_23_OPAQUE_START: u32 = 0;
-        /// Greatest unsigned image of `BITS_0_23_OPAQUE`.
-        pub const BITS_0_23_OPAQUE_MAX: u32 = 0xffffff;
-        /// Positioned bits of `BITS_0_23_OPAQUE`.
-        pub const BITS_0_23_OPAQUE_MASK: u32 = 0xffffff;
-
-        /// Width of `BITS_25_26_OPAQUE` in bits.
-        pub const BITS_25_26_OPAQUE_WIDTH: u32 = 2;
-        /// Lowest bit of `BITS_25_26_OPAQUE` in the register's word.
-        pub const BITS_25_26_OPAQUE_START: u32 = 25;
-        /// Greatest unsigned image of `BITS_25_26_OPAQUE`.
-        pub const BITS_25_26_OPAQUE_MAX: u32 = 0x3;
-        /// Positioned bits of `BITS_25_26_OPAQUE`.
-        pub const BITS_25_26_OPAQUE_MASK: u32 = 0x6000000;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Observed source use; the individual hardware meaning is unknown.
-            #[inline]
-            pub const fn bit_24_opaque(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<24>(self.0).get() != 0
-            }
-
-            /// Observed source use; the individual hardware meaning is unknown.
-            #[inline]
-            pub const fn bits_0_23_opaque(self) -> oer_portable_bounded::bits::U32<24> {
-                oer_portable_bounded::bits::U32::<24>::field::<0>(self.0)
-            }
-
-            /// Observed source use; the individual hardware meaning is unknown.
-            #[inline]
-            pub const fn bits_25_26_opaque(self) -> oer_portable_bounded::bits::U32<2> {
-                oer_portable_bounded::bits::U32::<2>::field::<25>(self.0)
-            }
-        }
-    }
-
     /// The `WORD_12D8_OPAQUE` register.
     ///
     /// Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established.
@@ -382154,70 +383590,6 @@ pub mod wifi_mac {
             #[inline]
             pub const fn address_bytes_0_3(self) -> u32 {
                 self.0
-            }
-        }
-    }
-
-    /// The `WORD_134C_OPAQUE` register.
-    ///
-    /// Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established.
-    pub mod word_134c_opaque {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x07ffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x134c;
-
-        /// Width of `BIT_24_OPAQUE` in bits.
-        pub const BIT_24_OPAQUE_WIDTH: u32 = 1;
-        /// Lowest bit of `BIT_24_OPAQUE` in the register's word.
-        pub const BIT_24_OPAQUE_START: u32 = 24;
-        /// Greatest unsigned image of `BIT_24_OPAQUE`.
-        pub const BIT_24_OPAQUE_MAX: u32 = 0x1;
-        /// Positioned bits of `BIT_24_OPAQUE`.
-        pub const BIT_24_OPAQUE_MASK: u32 = 0x1000000;
-
-        /// Width of `BITS_0_23_OPAQUE` in bits.
-        pub const BITS_0_23_OPAQUE_WIDTH: u32 = 24;
-        /// Lowest bit of `BITS_0_23_OPAQUE` in the register's word.
-        pub const BITS_0_23_OPAQUE_START: u32 = 0;
-        /// Greatest unsigned image of `BITS_0_23_OPAQUE`.
-        pub const BITS_0_23_OPAQUE_MAX: u32 = 0xffffff;
-        /// Positioned bits of `BITS_0_23_OPAQUE`.
-        pub const BITS_0_23_OPAQUE_MASK: u32 = 0xffffff;
-
-        /// Width of `BITS_25_26_OPAQUE` in bits.
-        pub const BITS_25_26_OPAQUE_WIDTH: u32 = 2;
-        /// Lowest bit of `BITS_25_26_OPAQUE` in the register's word.
-        pub const BITS_25_26_OPAQUE_START: u32 = 25;
-        /// Greatest unsigned image of `BITS_25_26_OPAQUE`.
-        pub const BITS_25_26_OPAQUE_MAX: u32 = 0x3;
-        /// Positioned bits of `BITS_25_26_OPAQUE`.
-        pub const BITS_25_26_OPAQUE_MASK: u32 = 0x6000000;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// Observed source use; the individual hardware meaning is unknown.
-            #[inline]
-            pub const fn bit_24_opaque(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<24>(self.0).get() != 0
-            }
-
-            /// Observed source use; the individual hardware meaning is unknown.
-            #[inline]
-            pub const fn bits_0_23_opaque(self) -> oer_portable_bounded::bits::U32<24> {
-                oer_portable_bounded::bits::U32::<24>::field::<0>(self.0)
-            }
-
-            /// Observed source use; the individual hardware meaning is unknown.
-            #[inline]
-            pub const fn bits_25_26_opaque(self) -> oer_portable_bounded::bits::U32<2> {
-                oer_portable_bounded::bits::U32::<2>::field::<25>(self.0)
             }
         }
     }
@@ -394790,30 +396162,110 @@ pub mod wifi_mac {
             }
         }
 
-        /// The `BITS_4_31_OPAQUE` field.
+        /// The `QUEUE_4` field.
         #[inline]
-        pub const fn bits_4_31_opaque(&self) -> oer_portable_bounded::bits::U32<28> {
-            oer_portable_bounded::bits::U32::<28>::field::<4>(self.0)
+        pub const fn queue_4(&self) -> bool {
+            oer_portable_bounded::bits::U32::<1>::field::<4>(self.0).get() != 0
         }
 
-        /// The snapshot without `BITS_4_31_OPAQUE`: it is then not acknowledged.
-        pub const fn drop_bits_4_31_opaque(self) -> Self {
-            Self(oer_portable_bounded::bits::U32::<28>::ZERO.place::<4>(self.0))
+        /// The snapshot without `QUEUE_4`: it is then not acknowledged.
+        pub const fn drop_queue_4(self) -> Self {
+            Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<4>(self.0))
         }
 
-        /// The snapshot without `BITS_4_31_OPAQUE` unless `keep`: it is then not acknowledged.
-        pub const fn retain_bits_4_31_opaque_if(self, keep: bool) -> Self {
+        /// The snapshot without `QUEUE_4` unless `keep`: it is then not acknowledged.
+        pub const fn retain_queue_4_if(self, keep: bool) -> Self {
             if keep {
                 self
             } else {
-                Self(oer_portable_bounded::bits::U32::<28>::ZERO.place::<4>(self.0))
+                Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<4>(self.0))
+            }
+        }
+
+        /// The `QUEUE_5` field.
+        #[inline]
+        pub const fn queue_5(&self) -> bool {
+            oer_portable_bounded::bits::U32::<1>::field::<5>(self.0).get() != 0
+        }
+
+        /// The snapshot without `QUEUE_5`: it is then not acknowledged.
+        pub const fn drop_queue_5(self) -> Self {
+            Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<5>(self.0))
+        }
+
+        /// The snapshot without `QUEUE_5` unless `keep`: it is then not acknowledged.
+        pub const fn retain_queue_5_if(self, keep: bool) -> Self {
+            if keep {
+                self
+            } else {
+                Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<5>(self.0))
+            }
+        }
+
+        /// The `QUEUE_6` field.
+        #[inline]
+        pub const fn queue_6(&self) -> bool {
+            oer_portable_bounded::bits::U32::<1>::field::<6>(self.0).get() != 0
+        }
+
+        /// The snapshot without `QUEUE_6`: it is then not acknowledged.
+        pub const fn drop_queue_6(self) -> Self {
+            Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<6>(self.0))
+        }
+
+        /// The snapshot without `QUEUE_6` unless `keep`: it is then not acknowledged.
+        pub const fn retain_queue_6_if(self, keep: bool) -> Self {
+            if keep {
+                self
+            } else {
+                Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<6>(self.0))
+            }
+        }
+
+        /// The `QUEUE_7` field.
+        #[inline]
+        pub const fn queue_7(&self) -> bool {
+            oer_portable_bounded::bits::U32::<1>::field::<7>(self.0).get() != 0
+        }
+
+        /// The snapshot without `QUEUE_7`: it is then not acknowledged.
+        pub const fn drop_queue_7(self) -> Self {
+            Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<7>(self.0))
+        }
+
+        /// The snapshot without `QUEUE_7` unless `keep`: it is then not acknowledged.
+        pub const fn retain_queue_7_if(self, keep: bool) -> Self {
+            if keep {
+                self
+            } else {
+                Self(oer_portable_bounded::bits::U32::<1>::ZERO.place::<7>(self.0))
+            }
+        }
+
+        /// The `BITS_8_31_OPAQUE` field.
+        #[inline]
+        pub const fn bits_8_31_opaque(&self) -> oer_portable_bounded::bits::U32<24> {
+            oer_portable_bounded::bits::U32::<24>::field::<8>(self.0)
+        }
+
+        /// The snapshot without `BITS_8_31_OPAQUE`: it is then not acknowledged.
+        pub const fn drop_bits_8_31_opaque(self) -> Self {
+            Self(oer_portable_bounded::bits::U32::<24>::ZERO.place::<8>(self.0))
+        }
+
+        /// The snapshot without `BITS_8_31_OPAQUE` unless `keep`: it is then not acknowledged.
+        pub const fn retain_bits_8_31_opaque_if(self, keep: bool) -> Self {
+            if keep {
+                self
+            } else {
+                Self(oer_portable_bounded::bits::U32::<24>::ZERO.place::<8>(self.0))
             }
         }
     }
 
     /// The consumed event an acknowledgement of [`AcknowledgeMacTxCompletionSnapshot`] also writes.
     ///
-    /// The selected ordinary queue's completion, which the TX path read in COMPLETE_STATE.
+    /// The selected queue's completion, which the TX path read in COMPLETE_STATE.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub enum AcknowledgeMacTxCompletionConsumed {
         /// `QUEUE_0`.
@@ -394824,6 +396276,14 @@ pub mod wifi_mac {
         Queue2 = 0x00000004,
         /// `QUEUE_3`.
         Queue3 = 0x00000008,
+        /// `QUEUE_4`.
+        Queue4 = 0x00000010,
+        /// `QUEUE_5`.
+        Queue5 = 0x00000020,
+        /// `QUEUE_6`.
+        Queue6 = 0x00000040,
+        /// `QUEUE_7`.
+        Queue7 = 0x00000080,
     }
 
     impl AcknowledgeMacTxCompletionConsumed {
@@ -395641,6 +397101,206 @@ pub mod wifi_mac {
             let mut value = he_control_config::W(self.0.read_indexed::<0x13a4, 0x7c, 4>(index));
             change(&mut value);
             self.0.write_indexed::<0x13a4, 0x7c, 4>(index, value.0);
+        }
+    }
+
+    /// The `WifiMacTxHighQueues` part of `WIFI_MAC`.
+    #[must_use = "dropping a register owner permanently loses its register authority"]
+    pub struct WifiMacTxHighQueues<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20104000>,
+    >(oer_portable_mmio::Block<P, WifiMacTxHighQueuesWords>);
+
+    /// The words [`WifiMacTxHighQueues`] holds, as byte offsets from its instance's base.
+    pub struct WifiMacTxHighQueuesWords;
+
+    impl oer_portable_mmio::Registers for WifiMacTxHighQueuesWords {
+        type Sharing = oer_portable_mmio::sharing::Owned;
+        const WORDS: &'static [usize] = &[
+            0xcf4, 0xcfc, 0xd00, 0xd04, 0xd0c, 0xd10, 0xd14, 0xd1c, 0xd20, 0xd24, 0xd2c, 0xd30,
+            0x1174, 0x117c, 0x119c, 0x11d8, 0x11dc, 0x11f0, 0x11f8, 0x1218, 0x1254, 0x1258, 0x126c,
+            0x1274, 0x1294, 0x12d0, 0x12d4, 0x12e8, 0x12f0, 0x1310, 0x134c, 0x1350,
+        ];
+    }
+
+    impl oer_portable_mmio::Words for WifiMacTxHighQueuesWords {
+        const OWNED: &'static [usize] = &[
+            0xcf4, 0xcfc, 0xd00, 0xd04, 0xd0c, 0xd10, 0xd14, 0xd1c, 0xd20, 0xd24, 0xd2c, 0xd30,
+            0x1174, 0x117c, 0x119c, 0x11d8, 0x11dc, 0x11f0, 0x11f8, 0x1218, 0x1254, 0x1258, 0x126c,
+            0x1274, 0x1294, 0x12d0, 0x12d4, 0x12e8, 0x12f0, 0x1310, 0x134c, 0x1350,
+        ];
+        const OBSERVED: &'static [usize] = &[];
+    }
+
+    /// The part's device registers, as the PAC root claims them.
+    pub type WifiMacTxHighQueuesClaim =
+        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxHighQueuesWords>;
+
+    impl<P: oer_portable_mmio::Placement> WifiMacTxHighQueues<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
+        #[inline]
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacTxHighQueuesWords>) -> Self {
+            Self(block)
+        }
+    }
+
+    impl<'a> WifiMacTxHighQueues<oer_portable_mmio::Host<'a>> {
+        /// The part over host memory, for tests of its accessors.
+        pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+            oer_portable_mmio::Block::host(words).map(Self)
+        }
+    }
+
+    impl<P: oer_portable_mmio::Placement> WifiMacTxHighQueues<P> {
+        /// Read `TX_QUEUES_7_4_PROTECTION%s`.
+        #[inline]
+        pub fn read_tx_queues_7_4_protection(
+            &self,
+            index: oer_portable_bounded::Index<4>,
+        ) -> tx_queues_7_4_protection::R {
+            tx_queues_7_4_protection::R(self.0.read_indexed::<0xcf4, 0x10, 4>(index))
+        }
+
+        /// Read `TX_QUEUES_7_4_PROTECTION%s`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_tx_queues_7_4_protection(
+            &mut self,
+            index: oer_portable_bounded::Index<4>,
+            change: impl FnOnce(&mut tx_queues_7_4_protection::W),
+        ) {
+            let mut value =
+                tx_queues_7_4_protection::W(self.0.read_indexed::<0xcf4, 0x10, 4>(index));
+            change(&mut value);
+            self.0.write_indexed::<0xcf4, 0x10, 4>(index, value.0);
+        }
+
+        /// Read `TX_QUEUES_7_4_CONFIG%s`.
+        #[inline]
+        pub fn read_tx_queues_7_4_config(
+            &self,
+            index: oer_portable_bounded::Index<4>,
+        ) -> tx_queues_7_4_config::R {
+            tx_queues_7_4_config::R(self.0.read_indexed::<0xcfc, 0x10, 4>(index))
+        }
+
+        /// Read `TX_QUEUES_7_4_CONFIG%s`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_tx_queues_7_4_config(
+            &mut self,
+            index: oer_portable_bounded::Index<4>,
+            change: impl FnOnce(&mut tx_queues_7_4_config::W),
+        ) {
+            let mut value = tx_queues_7_4_config::W(self.0.read_indexed::<0xcfc, 0x10, 4>(index));
+            change(&mut value);
+            self.0.write_indexed::<0xcfc, 0x10, 4>(index, value.0);
+        }
+
+        /// Read `TX_QUEUES_7_4_CONTROL%s`.
+        #[inline]
+        pub fn read_tx_queues_7_4_control(
+            &self,
+            index: oer_portable_bounded::Index<4>,
+        ) -> tx_queues_7_4_control::R {
+            tx_queues_7_4_control::R(self.0.read_indexed::<0xd00, 0x10, 4>(index))
+        }
+
+        /// Read `TX_QUEUES_7_4_CONTROL%s`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_tx_queues_7_4_control(
+            &mut self,
+            index: oer_portable_bounded::Index<4>,
+            change: impl FnOnce(&mut tx_queues_7_4_control::W),
+        ) {
+            let mut value = tx_queues_7_4_control::W(self.0.read_indexed::<0xd00, 0x10, 4>(index));
+            change(&mut value);
+            self.0.write_indexed::<0xd00, 0x10, 4>(index, value.0);
+        }
+
+        /// Read `TX_QUEUES_7_4_PLCP1%s`.
+        #[inline]
+        pub fn read_tx_queues_7_4_plcp1(
+            &self,
+            index: oer_portable_bounded::Index<4>,
+        ) -> tx_queues_7_4_plcp1::R {
+            tx_queues_7_4_plcp1::R(self.0.read_indexed::<0x1174, 0x7c, 4>(index))
+        }
+
+        /// Read `TX_QUEUES_7_4_PLCP1%s`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_tx_queues_7_4_plcp1(
+            &mut self,
+            index: oer_portable_bounded::Index<4>,
+            change: impl FnOnce(&mut tx_queues_7_4_plcp1::W),
+        ) {
+            let mut value = tx_queues_7_4_plcp1::W(self.0.read_indexed::<0x1174, 0x7c, 4>(index));
+            change(&mut value);
+            self.0.write_indexed::<0x1174, 0x7c, 4>(index, value.0);
+        }
+
+        /// Read `TX_QUEUES_7_4_PTI%s`.
+        #[inline]
+        pub fn read_tx_queues_7_4_pti(
+            &self,
+            index: oer_portable_bounded::Index<4>,
+        ) -> tx_queues_7_4_pti::R {
+            tx_queues_7_4_pti::R(self.0.read_indexed::<0x117c, 0x7c, 4>(index))
+        }
+
+        /// Read `TX_QUEUES_7_4_PTI%s`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_tx_queues_7_4_pti(
+            &mut self,
+            index: oer_portable_bounded::Index<4>,
+            change: impl FnOnce(&mut tx_queues_7_4_pti::W),
+        ) {
+            let mut value = tx_queues_7_4_pti::W(self.0.read_indexed::<0x117c, 0x7c, 4>(index));
+            change(&mut value);
+            self.0.write_indexed::<0x117c, 0x7c, 4>(index, value.0);
+        }
+
+        /// Read `TX_QUEUES_7_4_POWER%s`.
+        #[inline]
+        pub fn read_tx_queues_7_4_power(
+            &self,
+            index: oer_portable_bounded::Index<4>,
+        ) -> tx_queues_7_4_power::R {
+            tx_queues_7_4_power::R(self.0.read_indexed::<0x119c, 0x7c, 4>(index))
+        }
+
+        /// Read `TX_QUEUES_7_4_POWER%s`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_tx_queues_7_4_power(
+            &mut self,
+            index: oer_portable_bounded::Index<4>,
+            change: impl FnOnce(&mut tx_queues_7_4_power::W),
+        ) {
+            let mut value = tx_queues_7_4_power::W(self.0.read_indexed::<0x119c, 0x7c, 4>(index));
+            change(&mut value);
+            self.0.write_indexed::<0x119c, 0x7c, 4>(index, value.0);
+        }
+
+        /// Read `TX_QUEUES_7_4_PRIMARY%s`.
+        #[inline]
+        pub fn read_tx_queues_7_4_primary(
+            &self,
+            index: oer_portable_bounded::Index<4>,
+        ) -> tx_queues_7_4_primary::R {
+            tx_queues_7_4_primary::R(self.0.read_indexed::<0x11d8, 0x7c, 4>(index))
+        }
+
+        /// Read `TX_QUEUES_7_4_ALTERNATE%s`.
+        #[inline]
+        pub fn read_tx_queues_7_4_alternate(
+            &self,
+            index: oer_portable_bounded::Index<4>,
+        ) -> tx_queues_7_4_alternate::R {
+            tx_queues_7_4_alternate::R(self.0.read_indexed::<0x11dc, 0x7c, 4>(index))
         }
     }
 
@@ -397158,6 +398818,8 @@ pub mod ownership {
         pub wifi_mac_tx_queue_control: super::wifi_mac::WifiMacTxQueueControl,
         /// The `WifiMacTxQueueVector` part.
         pub wifi_mac_tx_queue_vector: super::wifi_mac::WifiMacTxQueueVector,
+        /// The `WifiMacTxHighQueues` part.
+        pub wifi_mac_tx_high_queues: super::wifi_mac::WifiMacTxHighQueues,
         /// The `WifiMacTxStatistics` part.
         pub wifi_mac_tx_statistics: super::wifi_mac::WifiMacTxStatistics,
     }
@@ -397732,198 +399394,199 @@ pub mod ownership {
             (
                 super::wifi_mac::WifiMacTxQueueControlClaim,
                 super::wifi_mac::WifiMacTxQueueVectorClaim,
+                super::wifi_mac::WifiMacTxHighQueuesClaim,
                 super::wifi_mac::WifiMacTxStatisticsClaim,
-                super::wifi_mac::WifiMacInterfaceAddressClaim,
             ),
             (
+                super::wifi_mac::WifiMacInterfaceAddressClaim,
                 super::wifi_mac::WifiMacRxDmaClaim,
                 super::wifi_mac::WifiMacInterruptEnableClaim,
                 super::wifi_mac::WifiMacInterruptEventsClaim,
-                super::modem_pwr::WifiMacPowerInterruptClaim,
             ),
             (
+                super::modem_pwr::WifiMacPowerInterruptClaim,
                 super::modem_pwr::WifiMacLocalTimeClaim,
                 super::pmu::PmuSleepStateClaim,
                 super::pmu::PmuSleepControlClaim,
-                super::rtc_timer::RtcTimerWakeClaim,
             ),
             (
+                super::rtc_timer::RtcTimerWakeClaim,
                 super::pmu::PmuWakeStatusClaim,
                 super::modem_lpcon::ModemWakeStatusClaim,
                 super::interrupt_core::InterruptCore1Claim,
-                super::lp_system_reg::LpWakeStubClaim,
             ),
             (
+                super::lp_system_reg::LpWakeStubClaim,
                 super::cache::CacheAccessCountersClaim,
                 super::cache::CacheGeometryClaim,
-                super::hp_sys_clkrst::HpSysClkrstRadioClaim,
             ),
         ),
         (
             (
+                super::hp_sys_clkrst::HpSysClkrstRadioClaim,
                 super::pmu::PmuRadioClaim,
                 super::pmu::PmuActiveCkPowerClaim,
                 super::modem_syscon::ModemSysconClockResetClaim,
-                super::modem_syscon::ModemSysconRadioClaim,
             ),
             (
+                super::modem_syscon::ModemSysconRadioClaim,
                 super::fe::PhyAgcOracleFeClaim,
                 super::wifi_bb::PhyAgcOracleWifiBbClaim,
                 super::wifi_bb_brx::PhyAgcOracleWifiBbBrxClaim,
-                super::wifi_bb::PhyAgcRecoveredGapsClaim,
             ),
             (
+                super::wifi_bb::PhyAgcRecoveredGapsClaim,
                 super::fe::PhyBasebandConfigOracleFeClaim,
                 super::wifi_mac::PhyBasebandConfigOracleWifiMacClaim,
                 super::wifi_bb::PhyBasebandConfigOracleWifiBbClaim,
-                super::wifi_bb::PhyBbRecoveredGapsClaim,
             ),
             (
+                super::wifi_bb::PhyBbRecoveredGapsClaim,
                 super::wifi_bb_brx::PhyBrxRecoveredGapsClaim,
                 super::bt_bb::PhyBtagcRecoveredClaim,
                 super::fe::PhyClockOracleFeClaim,
-                super::wifi_bb::PhyClockOracleWifiBbClaim,
             ),
             (
+                super::wifi_bb::PhyClockOracleWifiBbClaim,
                 super::fe::PhyFectrlRecoveredClaim,
                 super::fe::PhyAdcDumpRecoveredFeClaim,
                 super::bt_bb::PhyAdcDumpRecoveredBtBbClaim,
-                super::wifi_bb::PhyAdcDumpRecoveredWifiBbClaim,
             ),
             (
+                super::wifi_bb::PhyAdcDumpRecoveredWifiBbClaim,
                 super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpClaim,
                 super::fe::PhyFedataRecoveredClaim,
                 super::fe::PhyFedataWifiRecoveredClaim,
-                super::fe::PhyFrequencyChannelOracleFeClaim,
             ),
             (
+                super::fe::PhyFrequencyChannelOracleFeClaim,
                 super::wifi_mac::PhyFrequencyChannelOracleWifiMacClaim,
                 super::wifi_bb::PhyFrequencyChannelOracleWifiBbClaim,
-                super::fe::PhyIqEstimatorOracleClaim,
             ),
         ),
         (
             (
+                super::fe::PhyIqEstimatorOracleClaim,
                 super::modem_lpcon::BluetoothLpTimerClockClaim,
                 super::modem_lpcon::CoexLpClockClaim,
                 super::modem_lpcon::ModemLpconPowerClaim,
-                super::modem_lpcon::ModemLpconPhyTickClaim,
             ),
             (
+                super::modem_lpcon::ModemLpconPhyTickClaim,
                 super::lp_aonclkrst::LpAonRadioClockClaim,
                 super::lp_aonclkrst::LpAonClkrstClaim,
                 super::fe::PhyMemoryClaim,
-                super::wifi_bb::PhyNrxRecoveredGapsClaim,
             ),
             (
+                super::wifi_bb::PhyNrxRecoveredGapsClaim,
                 super::fe::PhyPbusClaim,
                 super::fe::PhyRxDcoOracleClaim,
                 super::coex::CoexPolicyTimersClaim,
-                super::coex::PhyGrantProtectTimerClaim,
             ),
             (
+                super::coex::PhyGrantProtectTimerClaim,
                 super::coex::CoexExternalClaim,
                 super::fe::PhyFecoexRecoveredClaim,
                 super::bt_mac::BleControllerAddressSlotsClaim,
-                super::ble_accelerator::BleHwAcceleratorClaim,
             ),
             (
+                super::ble_accelerator::BleHwAcceleratorClaim,
                 super::bt_mac::BleHwCteRingControlClaim,
                 super::bt_mac::BleHwResolvingListClaim,
                 super::bt_mac::BleHwRuntimeControlClaim,
-                super::bt_mac::BleIsoSchedulerNotifyClaim,
             ),
             (
+                super::bt_mac::BleIsoSchedulerNotifyClaim,
                 super::bt_mac::BleHwPositionalWord1ff0Claim,
                 super::modem_etm::BleHwPositionalWord891cClaim,
                 super::bt_mac::BleScanBackoffClaim,
-                super::bt_mac::BleSyncPublicationClaim,
             ),
             (
+                super::bt_mac::BleSyncPublicationClaim,
                 super::bt_mac::BluetoothControllerCoreClaim,
                 super::bt_mac::BluetoothResetIdleStatus0Claim,
-                super::btdm::BtdmSchedulerTableClaim,
             ),
         ),
         (
             (
+                super::btdm::BtdmSchedulerTableClaim,
                 super::bt_mac::BtmacBlePhyInitClaim,
                 super::bt_bb::BtV32CteClaim,
                 super::modem_pwr::BtdmRuntimeControlClaim,
-                super::modem_pwr::BtdmLpTimerStatusClaim,
             ),
             (
+                super::modem_pwr::BtdmLpTimerStatusClaim,
                 super::bt_mac::BluetoothInterruptBankClaim,
                 super::bt_mac::BluetoothSchedulerInterruptRuntimeClaim,
                 super::bt_bb::BtV32BasebandClaim,
-                super::bt_bb::BtV32BasebandRxInfoClaim,
             ),
             (
+                super::bt_bb::BtV32BasebandRxInfoClaim,
                 super::wifi_mac::SharedRadioInitControlClaim,
                 super::ieee802154::SharedBasebandResetIdleStatusClaim,
                 super::bt_bb::SharedBasebandTxTimingClaim,
-                super::bt_bb::ZbbbRadioControlClaim,
             ),
             (
+                super::bt_bb::ZbbbRadioControlClaim,
                 super::modem_lpcon::ModemLpconChipClocksClaim,
                 super::hp_sys_clkrst::HpSysClkrstPll160Claim,
                 super::hp_sys_clkrst::HpSysClkrstBootClockClaim,
-                super::lp_aonclkrst::LpAonClkrstCpllClaim,
             ),
             (
+                super::lp_aonclkrst::LpAonClkrstCpllClaim,
                 super::pmu::PmuBootClockClaim,
                 super::hp_alive_sys::HpAliveSysPllClockClaim,
                 super::spi_mem_c::Spi0FlashClaim,
-                super::spi1_mem_c::Spi1FlashClaim,
             ),
             (
+                super::spi1_mem_c::Spi1FlashClaim,
                 super::spi_mem_s::Memspi2PsramClaim,
                 super::spi_mem_s::Memspi2PsramMmuClaim,
                 super::spi1_mem_s::Memspi3PsramClaim,
-                super::iomux_mspi_pin::IomuxMspiPsramPinsClaim,
             ),
             (
+                super::iomux_mspi_pin::IomuxMspiPsramPinsClaim,
                 super::lp_ana::LpAnaBrownoutClaim,
                 super::lp_peri_clkrst::LpPericlkrstClaim,
-                super::tsens::LpTsensClaim,
             ),
         ),
         (
             (
+                super::tsens::LpTsensClaim,
                 super::pmu::PmuSarI2cClaim,
                 super::i2c_ana_mst::I2cAnaMstClaim,
-                super::i2c_ana_mst_mem::PhyI2cCommandRamClaim,
             ),
             (
+                super::i2c_ana_mst_mem::PhyI2cCommandRamClaim,
                 super::bus_monitor::DebugModeStatusClaim,
                 super::hp_sys_clkrst::CryptoClockClaim,
-                super::hp_sys_clkrst::AxiDmaClockClaim,
             ),
             (
+                super::hp_sys_clkrst::AxiDmaClockClaim,
                 super::axi_dma::AxiDmaChannel0Claim,
                 super::aes::AesProgramClaim,
-                super::aes::AesInterruptClaim,
             ),
             (
+                super::aes::AesInterruptClaim,
                 super::timg::Timg0CalibrationClaim,
                 super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationClaim,
-                super::trng::TrngDivisionClaim,
             ),
             (
+                super::trng::TrngDivisionClaim,
                 super::usb_serial_jtag::UsbDeviceDivisionClaim,
                 super::timg::Timg1DivisionClaim,
+            ),
+            (
                 super::systimer::SystimerDivisionClaim,
+                super::clic::ClicDivisionClaim,
+                super::clic::ClicDivisionClaim,
             ),
             (
-                super::clic::ClicDivisionClaim,
-                super::clic::ClicDivisionClaim,
                 super::interrupt_core::InterruptCore0DivisionClaim,
-            ),
-            (
                 super::cache::CacheDivisionClaim,
                 super::modem_etm::ModemEtmDivisionClaim,
-                super::ieee802154::Ieee802154DivisionClaim,
             ),
+            (super::ieee802154::Ieee802154DivisionClaim,),
         ),
     );
 
@@ -397965,7 +399628,7 @@ pub mod ownership {
                 (claim_104, claim_105, claim_106, claim_107),
                 (claim_108, claim_109, claim_110, claim_111),
                 (claim_112, claim_113, claim_114, claim_115),
-                (claim_117, claim_118, claim_119),
+                (claim_116, claim_118, claim_119),
             ),
             (
                 (claim_120, claim_121, claim_122, claim_123),
@@ -397989,8 +399652,8 @@ pub mod ownership {
                 (claim_174, claim_175, claim_176, claim_177),
                 (claim_178, claim_179, claim_180, claim_181),
                 (claim_182, claim_183, claim_184, claim_185),
-                (claim_191, claim_192, claim_193, claim_194),
-                (claim_195, claim_196, claim_198, claim_199),
+                (claim_186, claim_192, claim_193, claim_194),
+                (claim_195, claim_196, claim_197, claim_199),
                 (claim_200, claim_201, claim_202, claim_203),
                 (claim_204, claim_205, claim_206),
             ),
@@ -397998,10 +399661,11 @@ pub mod ownership {
                 (claim_207, claim_208, claim_209),
                 (claim_210, claim_211, claim_212),
                 (claim_213, claim_214, claim_215),
-                (claim_216, claim_217, division_0),
-                (division_1, division_2, division_3),
-                (division_4_0, division_4_1, division_5),
-                (division_6, division_7, division_8),
+                (claim_216, claim_217, claim_218),
+                (division_0, division_1, division_2),
+                (division_3, division_4_0, division_4_1),
+                (division_5, division_6, division_7),
+                (division_8,),
             ),
         ) = claims;
         let owner_0 = super::lp_apm::LpApmFilter::new(claim_0);
@@ -398095,115 +399759,116 @@ pub mod ownership {
         let owner_99 = super::wifi_mac::WifiMacTxPowerInit::new(claim_99);
         let owner_100 = super::wifi_mac::WifiMacTxQueueControl::new(claim_100);
         let owner_101 = super::wifi_mac::WifiMacTxQueueVector::new(claim_101);
-        let owner_102 = super::wifi_mac::WifiMacTxStatistics::new(claim_102);
-        let owner_103 = super::wifi_mac::WifiMacInterfaceAddress::new(claim_103);
-        let owner_104 = super::wifi_mac::WifiMacRxDma::new(claim_104);
-        let owner_105 = super::wifi_mac::WifiMacInterruptEnable::new(claim_105);
-        let owner_106 = super::wifi_mac::WifiMacInterruptEvents::new(claim_106);
-        let owner_107 = super::modem_pwr::WifiMacPowerInterrupt::new(claim_107);
-        let owner_108 = super::modem_pwr::WifiMacLocalTime::new(claim_108);
-        let owner_109 = super::pmu::PmuSleepState::new(claim_109);
-        let owner_110 = super::pmu::PmuSleepControl::new(claim_110);
-        let owner_111 = super::rtc_timer::RtcTimerWake::new(claim_111);
-        let owner_112 = super::pmu::PmuWakeStatus::new(claim_112);
-        let owner_113 = super::modem_lpcon::ModemWakeStatus::new(claim_113);
-        let owner_114 = super::interrupt_core::InterruptCore1::new(claim_114);
-        let owner_115 = super::lp_system_reg::LpWakeStub::new(claim_115);
-        let owner_117 = super::cache::CacheAccessCounters::new(claim_117);
-        let owner_118 = super::cache::CacheGeometry::new(claim_118);
-        let owner_119 = super::hp_sys_clkrst::HpSysClkrstRadio::new(claim_119);
-        let owner_120 = super::pmu::PmuRadio::new(claim_120);
-        let owner_121 = super::pmu::PmuActiveCkPower::new(claim_121);
-        let owner_122 = super::modem_syscon::ModemSysconClockReset::new(claim_122);
-        let owner_123 = super::modem_syscon::ModemSysconRadio::new(claim_123);
-        let owner_124 = super::fe::PhyAgcOracleFe::new(claim_124);
-        let owner_125 = super::wifi_bb::PhyAgcOracleWifiBb::new(claim_125);
-        let owner_126 = super::wifi_bb_brx::PhyAgcOracleWifiBbBrx::new(claim_126);
-        let owner_127 = super::wifi_bb::PhyAgcRecoveredGaps::new(claim_127);
-        let owner_128 = super::fe::PhyBasebandConfigOracleFe::new(claim_128);
-        let owner_129 = super::wifi_mac::PhyBasebandConfigOracleWifiMac::new(claim_129);
-        let owner_130 = super::wifi_bb::PhyBasebandConfigOracleWifiBb::new(claim_130);
-        let owner_131 = super::wifi_bb::PhyBbRecoveredGaps::new(claim_131);
-        let owner_132 = super::wifi_bb_brx::PhyBrxRecoveredGaps::new(claim_132);
-        let owner_133 = super::bt_bb::PhyBtagcRecovered::new(claim_133);
-        let owner_134 = super::fe::PhyClockOracleFe::new(claim_134);
-        let owner_135 = super::wifi_bb::PhyClockOracleWifiBb::new(claim_135);
-        let owner_136 = super::fe::PhyFectrlRecovered::new(claim_136);
-        let owner_137 = super::fe::PhyAdcDumpRecoveredFe::new(claim_137);
-        let owner_138 = super::bt_bb::PhyAdcDumpRecoveredBtBb::new(claim_138);
-        let owner_139 = super::wifi_bb::PhyAdcDumpRecoveredWifiBb::new(claim_139);
-        let owner_140 = super::modem_datadump::PhyAdcDumpRecoveredModemDatadump::new(claim_140);
-        let owner_141 = super::fe::PhyFedataRecovered::new(claim_141);
-        let owner_142 = super::fe::PhyFedataWifiRecovered::new(claim_142);
-        let owner_143 = super::fe::PhyFrequencyChannelOracleFe::new(claim_143);
-        let owner_144 = super::wifi_mac::PhyFrequencyChannelOracleWifiMac::new(claim_144);
-        let owner_145 = super::wifi_bb::PhyFrequencyChannelOracleWifiBb::new(claim_145);
-        let owner_146 = super::fe::PhyIqEstimatorOracle::new(claim_146);
-        let owner_147 = super::modem_lpcon::BluetoothLpTimerClock::new(claim_147);
-        let owner_148 = super::modem_lpcon::CoexLpClock::new(claim_148);
-        let owner_149 = super::modem_lpcon::ModemLpconPower::new(claim_149);
-        let owner_150 = super::modem_lpcon::ModemLpconPhyTick::new(claim_150);
-        let owner_151 = super::lp_aonclkrst::LpAonRadioClock::new(claim_151);
-        let owner_152 = super::lp_aonclkrst::LpAonClkrst::new(claim_152);
-        let owner_153 = super::fe::PhyMemory::new(claim_153);
-        let owner_154 = super::wifi_bb::PhyNrxRecoveredGaps::new(claim_154);
-        let owner_155 = super::fe::PhyPbus::new(claim_155);
-        let owner_156 = super::fe::PhyRxDcoOracle::new(claim_156);
-        let owner_157 = super::coex::CoexPolicyTimers::new(claim_157);
-        let owner_158 = super::coex::PhyGrantProtectTimer::new(claim_158);
-        let owner_159 = super::coex::CoexExternal::new(claim_159);
-        let owner_160 = super::fe::PhyFecoexRecovered::new(claim_160);
-        let owner_161 = super::bt_mac::BleControllerAddressSlots::new(claim_161);
-        let owner_162 = super::ble_accelerator::BleHwAccelerator::new(claim_162);
-        let owner_163 = super::bt_mac::BleHwCteRingControl::new(claim_163);
-        let owner_164 = super::bt_mac::BleHwResolvingList::new(claim_164);
-        let owner_165 = super::bt_mac::BleHwRuntimeControl::new(claim_165);
-        let owner_166 = super::bt_mac::BleIsoSchedulerNotify::new(claim_166);
-        let owner_167 = super::bt_mac::BleHwPositionalWord1ff0::new(claim_167);
-        let owner_168 = super::modem_etm::BleHwPositionalWord891c::new(claim_168);
-        let owner_169 = super::bt_mac::BleScanBackoff::new(claim_169);
-        let owner_170 = super::bt_mac::BleSyncPublication::new(claim_170);
-        let owner_171 = super::bt_mac::BluetoothControllerCore::new(claim_171);
-        let owner_172 = super::bt_mac::BluetoothResetIdleStatus0::new(claim_172);
-        let owner_173 = super::btdm::BtdmSchedulerTable::new(claim_173);
-        let owner_174 = super::bt_mac::BtmacBlePhyInit::new(claim_174);
-        let owner_175 = super::bt_bb::BtV32Cte::new(claim_175);
-        let owner_176 = super::modem_pwr::BtdmRuntimeControl::new(claim_176);
-        let owner_177 = super::modem_pwr::BtdmLpTimerStatus::new(claim_177);
-        let owner_178 = super::bt_mac::BluetoothInterruptBank::new(claim_178);
-        let owner_179 = super::bt_mac::BluetoothSchedulerInterruptRuntime::new(claim_179);
-        let owner_180 = super::bt_bb::BtV32Baseband::new(claim_180);
-        let owner_181 = super::bt_bb::BtV32BasebandRxInfo::new(claim_181);
-        let owner_182 = super::wifi_mac::SharedRadioInitControl::new(claim_182);
-        let owner_183 = super::ieee802154::SharedBasebandResetIdleStatus::new(claim_183);
-        let owner_184 = super::bt_bb::SharedBasebandTxTiming::new(claim_184);
-        let owner_185 = super::bt_bb::ZbbbRadioControl::new(claim_185);
-        let owner_191 = super::modem_lpcon::ModemLpconChipClocks::new(claim_191);
-        let owner_192 = super::hp_sys_clkrst::HpSysClkrstPll160::new(claim_192);
-        let owner_193 = super::hp_sys_clkrst::HpSysClkrstBootClock::new(claim_193);
-        let owner_194 = super::lp_aonclkrst::LpAonClkrstCpll::new(claim_194);
-        let owner_195 = super::pmu::PmuBootClock::new(claim_195);
-        let owner_196 = super::hp_alive_sys::HpAliveSysPllClock::new(claim_196);
-        let owner_198 = super::spi_mem_c::Spi0Flash::new(claim_198);
-        let owner_199 = super::spi1_mem_c::Spi1Flash::new(claim_199);
-        let owner_200 = super::spi_mem_s::Memspi2Psram::new(claim_200);
-        let owner_201 = super::spi_mem_s::Memspi2PsramMmu::new(claim_201);
-        let owner_202 = super::spi1_mem_s::Memspi3Psram::new(claim_202);
-        let owner_203 = super::iomux_mspi_pin::IomuxMspiPsramPins::new(claim_203);
-        let owner_204 = super::lp_ana::LpAnaBrownout::new(claim_204);
-        let owner_205 = super::lp_peri_clkrst::LpPericlkrst::new(claim_205);
-        let owner_206 = super::tsens::LpTsens::new(claim_206);
-        let owner_207 = super::pmu::PmuSarI2c::new(claim_207);
-        let owner_208 = super::i2c_ana_mst::I2cAnaMst::new(claim_208);
-        let owner_209 = super::i2c_ana_mst_mem::PhyI2cCommandRam::new(claim_209);
-        let owner_210 = super::bus_monitor::DebugModeStatus::new(claim_210);
-        let owner_211 = super::hp_sys_clkrst::CryptoClock::new(claim_211);
-        let owner_212 = super::hp_sys_clkrst::AxiDmaClock::new(claim_212);
-        let owner_213 = super::axi_dma::AxiDmaChannel0::new(claim_213);
-        let owner_214 = super::aes::AesProgram::new(claim_214);
-        let owner_215 = super::aes::AesInterrupt::new(claim_215);
-        let owner_216 = super::timg::Timg0Calibration::new(claim_216);
-        let owner_217 = super::hp_sys_clkrst::HpSysClkrstTimg0Calibration::new(claim_217);
+        let owner_102 = super::wifi_mac::WifiMacTxHighQueues::new(claim_102);
+        let owner_103 = super::wifi_mac::WifiMacTxStatistics::new(claim_103);
+        let owner_104 = super::wifi_mac::WifiMacInterfaceAddress::new(claim_104);
+        let owner_105 = super::wifi_mac::WifiMacRxDma::new(claim_105);
+        let owner_106 = super::wifi_mac::WifiMacInterruptEnable::new(claim_106);
+        let owner_107 = super::wifi_mac::WifiMacInterruptEvents::new(claim_107);
+        let owner_108 = super::modem_pwr::WifiMacPowerInterrupt::new(claim_108);
+        let owner_109 = super::modem_pwr::WifiMacLocalTime::new(claim_109);
+        let owner_110 = super::pmu::PmuSleepState::new(claim_110);
+        let owner_111 = super::pmu::PmuSleepControl::new(claim_111);
+        let owner_112 = super::rtc_timer::RtcTimerWake::new(claim_112);
+        let owner_113 = super::pmu::PmuWakeStatus::new(claim_113);
+        let owner_114 = super::modem_lpcon::ModemWakeStatus::new(claim_114);
+        let owner_115 = super::interrupt_core::InterruptCore1::new(claim_115);
+        let owner_116 = super::lp_system_reg::LpWakeStub::new(claim_116);
+        let owner_118 = super::cache::CacheAccessCounters::new(claim_118);
+        let owner_119 = super::cache::CacheGeometry::new(claim_119);
+        let owner_120 = super::hp_sys_clkrst::HpSysClkrstRadio::new(claim_120);
+        let owner_121 = super::pmu::PmuRadio::new(claim_121);
+        let owner_122 = super::pmu::PmuActiveCkPower::new(claim_122);
+        let owner_123 = super::modem_syscon::ModemSysconClockReset::new(claim_123);
+        let owner_124 = super::modem_syscon::ModemSysconRadio::new(claim_124);
+        let owner_125 = super::fe::PhyAgcOracleFe::new(claim_125);
+        let owner_126 = super::wifi_bb::PhyAgcOracleWifiBb::new(claim_126);
+        let owner_127 = super::wifi_bb_brx::PhyAgcOracleWifiBbBrx::new(claim_127);
+        let owner_128 = super::wifi_bb::PhyAgcRecoveredGaps::new(claim_128);
+        let owner_129 = super::fe::PhyBasebandConfigOracleFe::new(claim_129);
+        let owner_130 = super::wifi_mac::PhyBasebandConfigOracleWifiMac::new(claim_130);
+        let owner_131 = super::wifi_bb::PhyBasebandConfigOracleWifiBb::new(claim_131);
+        let owner_132 = super::wifi_bb::PhyBbRecoveredGaps::new(claim_132);
+        let owner_133 = super::wifi_bb_brx::PhyBrxRecoveredGaps::new(claim_133);
+        let owner_134 = super::bt_bb::PhyBtagcRecovered::new(claim_134);
+        let owner_135 = super::fe::PhyClockOracleFe::new(claim_135);
+        let owner_136 = super::wifi_bb::PhyClockOracleWifiBb::new(claim_136);
+        let owner_137 = super::fe::PhyFectrlRecovered::new(claim_137);
+        let owner_138 = super::fe::PhyAdcDumpRecoveredFe::new(claim_138);
+        let owner_139 = super::bt_bb::PhyAdcDumpRecoveredBtBb::new(claim_139);
+        let owner_140 = super::wifi_bb::PhyAdcDumpRecoveredWifiBb::new(claim_140);
+        let owner_141 = super::modem_datadump::PhyAdcDumpRecoveredModemDatadump::new(claim_141);
+        let owner_142 = super::fe::PhyFedataRecovered::new(claim_142);
+        let owner_143 = super::fe::PhyFedataWifiRecovered::new(claim_143);
+        let owner_144 = super::fe::PhyFrequencyChannelOracleFe::new(claim_144);
+        let owner_145 = super::wifi_mac::PhyFrequencyChannelOracleWifiMac::new(claim_145);
+        let owner_146 = super::wifi_bb::PhyFrequencyChannelOracleWifiBb::new(claim_146);
+        let owner_147 = super::fe::PhyIqEstimatorOracle::new(claim_147);
+        let owner_148 = super::modem_lpcon::BluetoothLpTimerClock::new(claim_148);
+        let owner_149 = super::modem_lpcon::CoexLpClock::new(claim_149);
+        let owner_150 = super::modem_lpcon::ModemLpconPower::new(claim_150);
+        let owner_151 = super::modem_lpcon::ModemLpconPhyTick::new(claim_151);
+        let owner_152 = super::lp_aonclkrst::LpAonRadioClock::new(claim_152);
+        let owner_153 = super::lp_aonclkrst::LpAonClkrst::new(claim_153);
+        let owner_154 = super::fe::PhyMemory::new(claim_154);
+        let owner_155 = super::wifi_bb::PhyNrxRecoveredGaps::new(claim_155);
+        let owner_156 = super::fe::PhyPbus::new(claim_156);
+        let owner_157 = super::fe::PhyRxDcoOracle::new(claim_157);
+        let owner_158 = super::coex::CoexPolicyTimers::new(claim_158);
+        let owner_159 = super::coex::PhyGrantProtectTimer::new(claim_159);
+        let owner_160 = super::coex::CoexExternal::new(claim_160);
+        let owner_161 = super::fe::PhyFecoexRecovered::new(claim_161);
+        let owner_162 = super::bt_mac::BleControllerAddressSlots::new(claim_162);
+        let owner_163 = super::ble_accelerator::BleHwAccelerator::new(claim_163);
+        let owner_164 = super::bt_mac::BleHwCteRingControl::new(claim_164);
+        let owner_165 = super::bt_mac::BleHwResolvingList::new(claim_165);
+        let owner_166 = super::bt_mac::BleHwRuntimeControl::new(claim_166);
+        let owner_167 = super::bt_mac::BleIsoSchedulerNotify::new(claim_167);
+        let owner_168 = super::bt_mac::BleHwPositionalWord1ff0::new(claim_168);
+        let owner_169 = super::modem_etm::BleHwPositionalWord891c::new(claim_169);
+        let owner_170 = super::bt_mac::BleScanBackoff::new(claim_170);
+        let owner_171 = super::bt_mac::BleSyncPublication::new(claim_171);
+        let owner_172 = super::bt_mac::BluetoothControllerCore::new(claim_172);
+        let owner_173 = super::bt_mac::BluetoothResetIdleStatus0::new(claim_173);
+        let owner_174 = super::btdm::BtdmSchedulerTable::new(claim_174);
+        let owner_175 = super::bt_mac::BtmacBlePhyInit::new(claim_175);
+        let owner_176 = super::bt_bb::BtV32Cte::new(claim_176);
+        let owner_177 = super::modem_pwr::BtdmRuntimeControl::new(claim_177);
+        let owner_178 = super::modem_pwr::BtdmLpTimerStatus::new(claim_178);
+        let owner_179 = super::bt_mac::BluetoothInterruptBank::new(claim_179);
+        let owner_180 = super::bt_mac::BluetoothSchedulerInterruptRuntime::new(claim_180);
+        let owner_181 = super::bt_bb::BtV32Baseband::new(claim_181);
+        let owner_182 = super::bt_bb::BtV32BasebandRxInfo::new(claim_182);
+        let owner_183 = super::wifi_mac::SharedRadioInitControl::new(claim_183);
+        let owner_184 = super::ieee802154::SharedBasebandResetIdleStatus::new(claim_184);
+        let owner_185 = super::bt_bb::SharedBasebandTxTiming::new(claim_185);
+        let owner_186 = super::bt_bb::ZbbbRadioControl::new(claim_186);
+        let owner_192 = super::modem_lpcon::ModemLpconChipClocks::new(claim_192);
+        let owner_193 = super::hp_sys_clkrst::HpSysClkrstPll160::new(claim_193);
+        let owner_194 = super::hp_sys_clkrst::HpSysClkrstBootClock::new(claim_194);
+        let owner_195 = super::lp_aonclkrst::LpAonClkrstCpll::new(claim_195);
+        let owner_196 = super::pmu::PmuBootClock::new(claim_196);
+        let owner_197 = super::hp_alive_sys::HpAliveSysPllClock::new(claim_197);
+        let owner_199 = super::spi_mem_c::Spi0Flash::new(claim_199);
+        let owner_200 = super::spi1_mem_c::Spi1Flash::new(claim_200);
+        let owner_201 = super::spi_mem_s::Memspi2Psram::new(claim_201);
+        let owner_202 = super::spi_mem_s::Memspi2PsramMmu::new(claim_202);
+        let owner_203 = super::spi1_mem_s::Memspi3Psram::new(claim_203);
+        let owner_204 = super::iomux_mspi_pin::IomuxMspiPsramPins::new(claim_204);
+        let owner_205 = super::lp_ana::LpAnaBrownout::new(claim_205);
+        let owner_206 = super::lp_peri_clkrst::LpPericlkrst::new(claim_206);
+        let owner_207 = super::tsens::LpTsens::new(claim_207);
+        let owner_208 = super::pmu::PmuSarI2c::new(claim_208);
+        let owner_209 = super::i2c_ana_mst::I2cAnaMst::new(claim_209);
+        let owner_210 = super::i2c_ana_mst_mem::PhyI2cCommandRam::new(claim_210);
+        let owner_211 = super::bus_monitor::DebugModeStatus::new(claim_211);
+        let owner_212 = super::hp_sys_clkrst::CryptoClock::new(claim_212);
+        let owner_213 = super::hp_sys_clkrst::AxiDmaClock::new(claim_213);
+        let owner_214 = super::axi_dma::AxiDmaChannel0::new(claim_214);
+        let owner_215 = super::aes::AesProgram::new(claim_215);
+        let owner_216 = super::aes::AesInterrupt::new(claim_216);
+        let owner_217 = super::timg::Timg0Calibration::new(claim_217);
+        let owner_218 = super::hp_sys_clkrst::HpSysClkrstTimg0Calibration::new(claim_218);
         let (owner_3, owner_18) = super::trng::trng_divide(division_0);
         let (owner_6, owner_7) = super::usb_serial_jtag::usb_device_divide(division_1);
         let (owner_29, owner_31) = super::timg::timg1_divide(division_2);
@@ -398211,9 +399876,9 @@ pub mod ownership {
         let (owner_41_0, owner_44_0) = super::clic::clic_divide(division_4_0);
         let (owner_41_1, owner_44_1) = super::clic::clic_divide(division_4_1);
         let (owner_45, owner_46) = super::interrupt_core::interrupt_core0_divide(division_5);
-        let (owner_116, owner_197) = super::cache::cache_divide(division_6);
-        let (owner_186, owner_187, owner_188) = super::modem_etm::modem_etm_divide(division_7);
-        let (owner_189, owner_190) = super::ieee802154::ieee802154_divide(division_8);
+        let (owner_117, owner_198) = super::cache::cache_divide(division_6);
+        let (owner_187, owner_188, owner_189) = super::modem_etm::modem_etm_divide(division_7);
+        let (owner_190, owner_191) = super::ieee802154::ieee802154_divide(division_8);
         Partitions {
             soc: SocPeripherals {
                 lp_apm_filter: owner_0,
@@ -398346,182 +400011,183 @@ pub mod ownership {
                 wifi_mac_tx_power_init: owner_99,
                 wifi_mac_tx_queue_control: owner_100,
                 wifi_mac_tx_queue_vector: owner_101,
-                wifi_mac_tx_statistics: owner_102,
+                wifi_mac_tx_high_queues: owner_102,
+                wifi_mac_tx_statistics: owner_103,
             },
             wifi_mac_interface: WifiMacInterfacePeripherals {
-                wifi_mac_interface_address: owner_103,
+                wifi_mac_interface_address: owner_104,
             },
             wifi_rx_dma: WifiRxDmaPeripherals {
-                wifi_mac_rx_dma: owner_104,
+                wifi_mac_rx_dma: owner_105,
             },
             wifi_interrupts: WifiInterruptPeripherals {
-                wifi_mac_interrupt_enable: owner_105,
-                wifi_mac_interrupt_events: owner_106,
-                wifi_mac_power_interrupt: owner_107,
+                wifi_mac_interrupt_enable: owner_106,
+                wifi_mac_interrupt_events: owner_107,
+                wifi_mac_power_interrupt: owner_108,
             },
             mac_local_time: MacLocalTimePeripherals {
-                wifi_mac_local_time: owner_108,
+                wifi_mac_local_time: owner_109,
             },
             sleep: SleepPeripherals {
-                pmu_sleep_state: owner_109,
-                pmu_sleep_control: owner_110,
-                rtc_timer_wake: owner_111,
+                pmu_sleep_state: owner_110,
+                pmu_sleep_control: owner_111,
+                rtc_timer_wake: owner_112,
             },
             pmu_wake: PmuWakePeripherals {
-                pmu_wake_status: owner_112,
-                modem_wake_status: owner_113,
+                pmu_wake_status: owner_113,
+                modem_wake_status: owner_114,
             },
             secondary_launch: SecondaryLaunchPeripherals {
-                interrupt_core1: owner_114,
-                lp_wake_stub: owner_115,
-                cache_bus_observer: owner_116,
+                interrupt_core1: owner_115,
+                lp_wake_stub: owner_116,
+                cache_bus_observer: owner_117,
             },
             cache_counters: CacheCounterPeripherals {
-                cache_access_counters: owner_117,
-                cache_geometry: owner_118,
+                cache_access_counters: owner_118,
+                cache_geometry: owner_119,
             },
             radio_phy: RadioPhyPeripherals {
-                hp_sys_clkrst_radio: owner_119,
-                pmu_radio: owner_120,
-                pmu_active_ck_power: owner_121,
-                modem_syscon_clock_reset: owner_122,
-                modem_syscon_radio: owner_123,
-                phy_agc_oracle_fe: owner_124,
-                phy_agc_oracle_wifi_bb: owner_125,
-                phy_agc_oracle_wifi_bb_brx: owner_126,
-                phy_agc_recovered_gaps: owner_127,
-                phy_baseband_config_oracle_fe: owner_128,
-                phy_baseband_config_oracle_wifi_mac: owner_129,
-                phy_baseband_config_oracle_wifi_bb: owner_130,
-                phy_bb_recovered_gaps: owner_131,
-                phy_brx_recovered_gaps: owner_132,
-                phy_btagc_recovered: owner_133,
-                phy_clock_oracle_fe: owner_134,
-                phy_clock_oracle_wifi_bb: owner_135,
-                phy_fectrl_recovered: owner_136,
-                phy_adc_dump_recovered_fe: owner_137,
-                phy_adc_dump_recovered_bt_bb: owner_138,
-                phy_adc_dump_recovered_wifi_bb: owner_139,
-                phy_adc_dump_recovered_modem_datadump: owner_140,
-                phy_fedata_recovered: owner_141,
-                phy_fedata_wifi_recovered: owner_142,
-                phy_frequency_channel_oracle_fe: owner_143,
-                phy_frequency_channel_oracle_wifi_mac: owner_144,
-                phy_frequency_channel_oracle_wifi_bb: owner_145,
-                phy_iq_estimator_oracle: owner_146,
-                bluetooth_lp_timer_clock: owner_147,
-                coex_lp_clock: owner_148,
-                modem_lpcon_power: owner_149,
-                modem_lpcon_phy_tick: owner_150,
-                lp_aon_radio_clock: owner_151,
-                lp_aon_clkrst: owner_152,
-                phy_memory: owner_153,
-                phy_nrx_recovered_gaps: owner_154,
-                phy_pbus: owner_155,
-                phy_rx_dco_oracle: owner_156,
+                hp_sys_clkrst_radio: owner_120,
+                pmu_radio: owner_121,
+                pmu_active_ck_power: owner_122,
+                modem_syscon_clock_reset: owner_123,
+                modem_syscon_radio: owner_124,
+                phy_agc_oracle_fe: owner_125,
+                phy_agc_oracle_wifi_bb: owner_126,
+                phy_agc_oracle_wifi_bb_brx: owner_127,
+                phy_agc_recovered_gaps: owner_128,
+                phy_baseband_config_oracle_fe: owner_129,
+                phy_baseband_config_oracle_wifi_mac: owner_130,
+                phy_baseband_config_oracle_wifi_bb: owner_131,
+                phy_bb_recovered_gaps: owner_132,
+                phy_brx_recovered_gaps: owner_133,
+                phy_btagc_recovered: owner_134,
+                phy_clock_oracle_fe: owner_135,
+                phy_clock_oracle_wifi_bb: owner_136,
+                phy_fectrl_recovered: owner_137,
+                phy_adc_dump_recovered_fe: owner_138,
+                phy_adc_dump_recovered_bt_bb: owner_139,
+                phy_adc_dump_recovered_wifi_bb: owner_140,
+                phy_adc_dump_recovered_modem_datadump: owner_141,
+                phy_fedata_recovered: owner_142,
+                phy_fedata_wifi_recovered: owner_143,
+                phy_frequency_channel_oracle_fe: owner_144,
+                phy_frequency_channel_oracle_wifi_mac: owner_145,
+                phy_frequency_channel_oracle_wifi_bb: owner_146,
+                phy_iq_estimator_oracle: owner_147,
+                bluetooth_lp_timer_clock: owner_148,
+                coex_lp_clock: owner_149,
+                modem_lpcon_power: owner_150,
+                modem_lpcon_phy_tick: owner_151,
+                lp_aon_radio_clock: owner_152,
+                lp_aon_clkrst: owner_153,
+                phy_memory: owner_154,
+                phy_nrx_recovered_gaps: owner_155,
+                phy_pbus: owner_156,
+                phy_rx_dco_oracle: owner_157,
             },
             coexistence: CoexistencePeripherals {
-                coex_policy_timers: owner_157,
-                phy_grant_protect_timer: owner_158,
-                coex_external: owner_159,
-                phy_fecoex_recovered: owner_160,
+                coex_policy_timers: owner_158,
+                phy_grant_protect_timer: owner_159,
+                coex_external: owner_160,
+                phy_fecoex_recovered: owner_161,
             },
             bluetooth: BluetoothControllerPeripherals {
-                ble_controller_address_slots: owner_161,
-                ble_hw_accelerator: owner_162,
-                ble_hw_cte_ring_control: owner_163,
-                ble_hw_resolving_list: owner_164,
-                ble_hw_runtime_control: owner_165,
-                ble_iso_scheduler_notify: owner_166,
-                ble_hw_positional_word1ff0: owner_167,
-                ble_hw_positional_word891c: owner_168,
-                ble_scan_backoff: owner_169,
-                ble_sync_publication: owner_170,
-                bluetooth_controller_core: owner_171,
-                bluetooth_reset_idle_status0: owner_172,
-                btdm_scheduler_table: owner_173,
-                btmac_ble_phy_init: owner_174,
-                bt_v32_cte: owner_175,
+                ble_controller_address_slots: owner_162,
+                ble_hw_accelerator: owner_163,
+                ble_hw_cte_ring_control: owner_164,
+                ble_hw_resolving_list: owner_165,
+                ble_hw_runtime_control: owner_166,
+                ble_iso_scheduler_notify: owner_167,
+                ble_hw_positional_word1ff0: owner_168,
+                ble_hw_positional_word891c: owner_169,
+                ble_scan_backoff: owner_170,
+                ble_sync_publication: owner_171,
+                bluetooth_controller_core: owner_172,
+                bluetooth_reset_idle_status0: owner_173,
+                btdm_scheduler_table: owner_174,
+                btmac_ble_phy_init: owner_175,
+                bt_v32_cte: owner_176,
             },
             bluetooth_modem_lp_timer: BluetoothModemLpTimerPeripherals {
-                btdm_runtime_control: owner_176,
-                btdm_lp_timer_status: owner_177,
+                btdm_runtime_control: owner_177,
+                btdm_lp_timer_status: owner_178,
             },
             bluetooth_interrupts: BluetoothInterruptPeripherals {
-                bluetooth_interrupt_bank: owner_178,
-                bluetooth_scheduler_interrupt_runtime: owner_179,
+                bluetooth_interrupt_bank: owner_179,
+                bluetooth_scheduler_interrupt_runtime: owner_180,
             },
             shared_radio: SharedRadioPeripherals {
-                bt_v32_baseband: owner_180,
-                bt_v32_baseband_rx_info: owner_181,
-                shared_radio_init_control: owner_182,
-                shared_baseband_reset_idle_status: owner_183,
-                shared_baseband_tx_timing: owner_184,
-                zbbb_radio_control: owner_185,
+                bt_v32_baseband: owner_181,
+                bt_v32_baseband_rx_info: owner_182,
+                shared_radio_init_control: owner_183,
+                shared_baseband_reset_idle_status: owner_184,
+                shared_baseband_tx_timing: owner_185,
+                zbbb_radio_control: owner_186,
             },
             modem_etm: ModemEtmPeripherals {
-                modem_etm_ieee802154: owner_186,
-                modem_etm_bluetooth_phy: owner_187,
-                modem_etm_bluetooth: owner_188,
+                modem_etm_ieee802154: owner_187,
+                modem_etm_bluetooth_phy: owner_188,
+                modem_etm_bluetooth: owner_189,
             },
             ieee802154: Ieee802154Peripherals {
-                ieee802154_mac_task: owner_189,
-                ieee802154_mac_irq: owner_190,
+                ieee802154_mac_task: owner_190,
+                ieee802154_mac_irq: owner_191,
             },
             chip_clocks: ChipClockPeripherals {
-                modem_lpcon_chip_clocks: owner_191,
-                hp_sys_clkrst_pll160: owner_192,
+                modem_lpcon_chip_clocks: owner_192,
+                hp_sys_clkrst_pll160: owner_193,
             },
             boot: BootPeripherals {
-                hp_sys_clkrst_boot_clock: owner_193,
-                lp_aon_clkrst_cpll: owner_194,
-                pmu_boot_clock: owner_195,
-                hp_alive_sys_pll_clock: owner_196,
-                cache_boot: owner_197,
-                spi0_flash: owner_198,
-                spi1_flash: owner_199,
-                memspi2_psram: owner_200,
-                memspi2_psram_mmu: owner_201,
-                memspi3_psram: owner_202,
-                iomux_mspi_psram_pins: owner_203,
-                lp_ana_brownout: owner_204,
+                hp_sys_clkrst_boot_clock: owner_194,
+                lp_aon_clkrst_cpll: owner_195,
+                pmu_boot_clock: owner_196,
+                hp_alive_sys_pll_clock: owner_197,
+                cache_boot: owner_198,
+                spi0_flash: owner_199,
+                spi1_flash: owner_200,
+                memspi2_psram: owner_201,
+                memspi2_psram_mmu: owner_202,
+                memspi3_psram: owner_203,
+                iomux_mspi_psram_pins: owner_204,
+                lp_ana_brownout: owner_205,
             },
             temperature_sensor: TemperatureSensorPeripherals {
-                lp_periclkrst: owner_205,
-                lp_tsens: owner_206,
-                pmu_sar_i2c: owner_207,
+                lp_periclkrst: owner_206,
+                lp_tsens: owner_207,
+                pmu_sar_i2c: owner_208,
             },
             analog_bus: AnalogBusPeripherals {
-                i2c_ana_mst: owner_208,
-                phy_i2c_command_ram: owner_209,
+                i2c_ana_mst: owner_209,
+                phy_i2c_command_ram: owner_210,
             },
             debug: DebugPeripherals {
-                debug_mode_status: owner_210,
+                debug_mode_status: owner_211,
             },
             crypto_clock: CryptoClockPeripherals {
-                crypto_clock: owner_211,
+                crypto_clock: owner_212,
             },
             axi_dma: AxiDmaPeripherals {
-                axi_dma_clock: owner_212,
-                axi_dma_channel0: owner_213,
+                axi_dma_clock: owner_213,
+                axi_dma_channel0: owner_214,
             },
             aes: AesPeripherals {
-                aes_program: owner_214,
-                aes_interrupt: owner_215,
+                aes_program: owner_215,
+                aes_interrupt: owner_216,
             },
             slow_clock_calibration: SlowClockCalibrationPeripherals {
-                timg0_calibration: owner_216,
-                hp_sys_clkrst_timg0_calibration: owner_217,
+                timg0_calibration: owner_217,
+                hp_sys_clkrst_timg0_calibration: owner_218,
             },
         }
     }
 
     // Each hart reaches its own copy of a hart-local block at one address, so
     // each hart's context is checked alone: every other block with that hart's copies.
-    const _: () = if !oer_portable_mmio::check::disjoint_blocks(&[(0x20706c00, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504400, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504800, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::BYTES), (0x20359000, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::WORDS, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::BYTES), (0x20715000, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::WORDS, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::BYTES), (0x20800000, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20109000, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::WORDS, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::WORDS, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::BYTES), (0x20109800, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::WORDS, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::BYTES), (0x2010a000, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::WORDS, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20589000, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::BYTES), (0x20500000, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20501000, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20502000, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20502000, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::BYTES), (0x20503000, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20584000, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::WORDS, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::BYTES), (0x20702000, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::WORDS, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20818000, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::WORDS, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::BYTES), (0x2010f800, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::BYTES), (0x2010fc00, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::BYTES), (0x2d002000, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::BYTES), (0x20348000, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::WORDS, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (0x20814000, <super::trng::TrngDivision as oer_portable_mmio::Registers>::WORDS, <super::trng::TrngDivision as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Division as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Division as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheDivision as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheDivision as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicDivision as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicDivision as oer_portable_mmio::Registers>::BYTES)]) {
+    const _: () = if !oer_portable_mmio::check::disjoint_blocks(&[(0x20706c00, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504400, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504800, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::BYTES), (0x20359000, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::WORDS, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::BYTES), (0x20715000, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::WORDS, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::BYTES), (0x20800000, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20109000, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::WORDS, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::WORDS, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::BYTES), (0x20109800, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::WORDS, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::BYTES), (0x2010a000, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::WORDS, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20589000, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::BYTES), (0x20500000, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20501000, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20502000, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20502000, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::BYTES), (0x20503000, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20584000, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::WORDS, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::BYTES), (0x20702000, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::WORDS, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20818000, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::WORDS, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::BYTES), (0x2010f800, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::BYTES), (0x2010fc00, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::BYTES), (0x2d002000, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::BYTES), (0x20348000, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::WORDS, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (0x20814000, <super::trng::TrngDivision as oer_portable_mmio::Registers>::WORDS, <super::trng::TrngDivision as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Division as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Division as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheDivision as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheDivision as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicDivision as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicDivision as oer_portable_mmio::Registers>::BYTES)]) {
 panic!("no two claimed blocks of hart 0's context list the same word or byte")
 };
-    const _: () = if !oer_portable_mmio::check::disjoint_blocks(&[(0x20706c00, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504400, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504800, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::BYTES), (0x20359000, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::WORDS, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::BYTES), (0x20715000, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::WORDS, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::BYTES), (0x20800000, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20109000, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::WORDS, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::WORDS, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::BYTES), (0x20109800, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::WORDS, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::BYTES), (0x2010a000, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::WORDS, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20589000, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::BYTES), (0x20500000, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20501000, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20502000, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20502000, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::BYTES), (0x20503000, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20584000, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::WORDS, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::BYTES), (0x20702000, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::WORDS, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20818000, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::WORDS, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::BYTES), (0x2010f800, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::BYTES), (0x2010fc00, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::BYTES), (0x2d002000, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::BYTES), (0x20348000, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::WORDS, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (0x20814000, <super::trng::TrngDivision as oer_portable_mmio::Registers>::WORDS, <super::trng::TrngDivision as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Division as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Division as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheDivision as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheDivision as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicDivision as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicDivision as oer_portable_mmio::Registers>::BYTES)]) {
+    const _: () = if !oer_portable_mmio::check::disjoint_blocks(&[(0x20706c00, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504400, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504800, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::BYTES), (0x20359000, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::WORDS, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::BYTES), (0x20715000, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::WORDS, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxHighQueuesWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEnableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptEventsWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::BYTES), (0x20800000, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20109000, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::WORDS, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::WORDS, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::BYTES), (0x20109800, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::WORDS, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::BYTES), (0x2010a000, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::WORDS, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20589000, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::BYTES), (0x20500000, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20501000, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20502000, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20502000, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramMmuWords as oer_portable_mmio::Registers>::BYTES), (0x20503000, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20584000, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::WORDS, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::BYTES), (0x20702000, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::WORDS, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20818000, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::WORDS, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSarI2cWords as oer_portable_mmio::Registers>::BYTES), (0x2010f800, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::BYTES), (0x2010fc00, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::BYTES), (0x2d002000, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::BYTES), (0x20348000, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::WORDS, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0CalibrationWords as oer_portable_mmio::Registers>::BYTES), (0x20814000, <super::trng::TrngDivision as oer_portable_mmio::Registers>::WORDS, <super::trng::TrngDivision as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Division as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Division as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheDivision as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheDivision as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicEnablesWords as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicDivision as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicDivision as oer_portable_mmio::Registers>::BYTES)]) {
 panic!("no two claimed blocks of hart 1's context list the same word or byte")
 };
 }

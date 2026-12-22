@@ -411,7 +411,7 @@ fn the_esp32s31_policy_loads_over_the_root() {
         .iter()
         .find(|snapshot| snapshot.name == "acknowledge_mac_tx_completion")
         .expect("the completion snapshot exists");
-    assert_eq!(completion.consumed_fields.len(), 4);
+    assert_eq!(completion.consumed_fields.len(), 8);
     assert_eq!(
         owner("acknowledge_mac_tx_completion"),
         ("WifiMacPeripherals", "WifiMacTxCommon")
