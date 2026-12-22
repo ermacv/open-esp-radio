@@ -1,11 +1,19 @@
-# SOURCE: ESP_IDF_4D80C1B2_S31_AES and TRM_S31_V01_AES.
+# The AES accelerator's registers: the vendor's header, its driver interface
+# and the reference manual. What it cites is in sources.toml.
 schema = 3
+
 [type]
 name = "AES"
-sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"]
-description = "The S31 AES accelerator; Typical AES uses CPU-owned blocks without DMA."
+sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"]
+description = "The AES accelerator. In its Typical mode the CPU loads a key and one block, starts it and reads the block back; in the others a DMA channel feeds it."
+
+[[interrupt-outputs]]
+name = "DONE"
+description = "The end of a calculation over a DMA transfer. The Typical mode raises none."
+sources = ["TRM_S31_V01_AES"]
+
 [review]
-sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"]
+sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"]
 provenance = "imported"
 accuracy = "exact"
 completeness = "complete"
@@ -48,7 +56,7 @@ class = "read-only"
 name = "MODE"
 offset = 0x40
 reset = { value = 0x0 }
-reserved = { mask = 0xffffffe8, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"] }
+reserved = { mask = 0xffffffe8, sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"] }
 
 [[registers.fields]]
 name = "MODE"
@@ -59,7 +67,7 @@ values = [{ name = "ENCRYPT128", value = 0, sources = ["TRM_S31_V01_AES"] }, { n
 
 [[registers.fields]]
 name = "USE_HARDWARE_KEY"
-values = [{ name = "SOFTWARE", value = 0x0, description = "Software key.", sources = ["ESP_IDF_4D80C1B2_S31_AES"] }, { name = "HARDWARE", value = 0x1, description = "Hardware key.", sources = ["ESP_IDF_4D80C1B2_S31_AES"] }]
+values = [{ name = "SOFTWARE", value = 0x0, description = "Software key.", sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H"] }, { name = "HARDWARE", value = 0x1, description = "Hardware key.", sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H"] }]
 bits = "4"
 class = "plain"
 
@@ -67,7 +75,7 @@ class = "plain"
 name = "ENDIAN"
 offset = 0x44
 reset = { value = 0x0 }
-reserved = { mask = 0xffffffc0, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"] }
+reserved = { mask = 0xffffffc0, sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"] }
 
 [[registers.fields]]
 name = "ENDIAN"
@@ -78,7 +86,7 @@ class = "plain"
 name = "TRIGGER"
 offset = 0x48
 reset = { value = 0x0 }
-reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"] }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"] }
 
 [[registers.fields]]
 name = "TRIGGER"
@@ -89,7 +97,7 @@ class = "write-trigger"
 name = "STATE"
 offset = 0x4c
 reset = { value = 0x0 }
-reserved = { mask = 0xfffffffc, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"] }
+reserved = { mask = 0xfffffffc, sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"] }
 
 [[registers.fields]]
 name = "STATE"
@@ -141,18 +149,23 @@ class = "read-only"
 name = "DMA_ENABLE"
 offset = 0x90
 reset = { value = 0x0 }
-reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"] }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"] }
 
 [[registers.fields]]
 name = "DMA_ENABLE"
 bits = "0"
 class = "plain"
+description = "Where the blocks come from."
+values = [
+    { name = "TYPICAL", value = 0, description = "The CPU writes and reads one block.", sources = ["TRM_S31_V02_AES"] },
+    { name = "DMA", value = 1, description = "A DMA channel carries the blocks.", sources = ["TRM_S31_V02_AES"] },
+]
 
 [[registers]]
 name = "BLOCK_MODE"
 offset = 0x94
 reset = { value = 0x0 }
-reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"] }
+reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"] }
 
 [[registers.fields]]
 name = "BLOCK_MODE"
@@ -174,11 +187,11 @@ class = "plain"
 name = "INC_SEL"
 offset = 0x9c
 reset = { value = 0x0 }
-reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"] }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"] }
 
 [[registers.fields]]
 name = "INC_SEL"
-values = [{ name = "INC_32", value = 0x0, description = "The standard incrementing function INC_32.", sources = ["ESP_IDF_4D80C1B2_S31_AES"] }, { name = "INC_128", value = 0x1, description = "The standard incrementing function INC_128.", sources = ["ESP_IDF_4D80C1B2_S31_AES"] }]
+values = [{ name = "INC_32", value = 0x0, description = "The standard incrementing function INC_32.", sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H"] }, { name = "INC_128", value = 0x1, description = "The standard incrementing function INC_128.", sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H"] }]
 bits = "0"
 class = "plain"
 
@@ -196,7 +209,7 @@ class = "plain"
 name = "REMAINDER_BIT_NUM"
 offset = 0xa4
 reset = { value = 0x0 }
-reserved = { mask = 0xffffff80, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"] }
+reserved = { mask = 0xffffff80, sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"] }
 
 [[registers.fields]]
 name = "REMAINDER_BIT_NUM"
@@ -207,7 +220,7 @@ class = "plain"
 name = "CONTINUE"
 offset = 0xa8
 reset = { value = 0x0 }
-reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"] }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"] }
 
 [[registers.fields]]
 name = "CONTINUE"
@@ -218,7 +231,7 @@ class = "write-trigger"
 name = "INT_CLEAR"
 offset = 0xac
 reset = { value = 0x0 }
-reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"] }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"] }
 
 [[registers.fields]]
 name = "INT_CLEAR"
@@ -229,18 +242,23 @@ class = "write-trigger"
 name = "INT_ENA"
 offset = 0xb0
 reset = { value = 0x0 }
-reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"] }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"] }
 
 [[registers.fields]]
 name = "INT_ENA"
 bits = "0"
 class = "plain"
+description = "Whether the end of a calculation over a DMA transfer raises the interrupt."
+values = [
+    { name = "DISABLED", value = 0, description = "The interrupt is disabled.", sources = ["TRM_S31_V02_AES"] },
+    { name = "ENABLED", value = 1, description = "The interrupt is enabled.", sources = ["TRM_S31_V02_AES"] },
+]
 
 [[registers]]
 name = "DATE"
 offset = 0xb4
 reset = { value = 0x2507280 }
-reserved = { mask = 0xf0000000, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"] }
+reserved = { mask = 0xf0000000, sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"] }
 
 [[registers.fields]]
 name = "DATE"
@@ -251,7 +269,7 @@ class = "plain"
 name = "DMA_EXIT"
 offset = 0xb8
 reset = { value = 0x0 }
-reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"] }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"] }
 
 [[registers.fields]]
 name = "DMA_EXIT"
@@ -262,7 +280,7 @@ class = "write-trigger"
 name = "RX_RESET"
 offset = 0xc0
 reset = { value = 0x0 }
-reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"] }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"] }
 
 [[registers.fields]]
 name = "RX_RESET"
@@ -273,7 +291,7 @@ class = "write-trigger"
 name = "TX_RESET"
 offset = 0xc4
 reset = { value = 0x0 }
-reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"] }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"] }
 
 [[registers.fields]]
 name = "TX_RESET"
@@ -284,12 +302,17 @@ class = "write-trigger"
 name = "PSEUDO"
 offset = 0xd0
 reset = { value = 0x3c4 }
-reserved = { mask = 0xfffffc00, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"] }
+reserved = { mask = 0xfffffc00, sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"] }
 
 [[registers.fields]]
 name = "PSEUDO_EN"
 bits = "0"
 class = "plain"
+description = "Whether rounds that change no result are done beside the real ones."
+values = [
+    { name = "DISABLED", value = 0, description = "No pseudo-round.", sources = ["TRM_S31_V02_AES"] },
+    { name = "ENABLED", value = 1, description = "Pseudo-rounds.", sources = ["TRM_S31_V02_AES"] },
+]
 
 [[registers.fields]]
 name = "PSEUDO_BASE"
@@ -310,9 +333,14 @@ class = "plain"
 name = "FREE"
 offset = 0xd4
 reset = { value = 0x1 }
-reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES", "TRM_S31_V01_AES"] }
+reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D80C1B2_S31_AES_REG_H", "TRM_S31_V01_AES"] }
 
 [[registers.fields]]
 name = "FREE"
 bits = "0"
 class = "plain"
+description = "The RSA_DS block takes a free accelerator also in the middle of a calculation."
+values = [
+    { name = "HELD", value = 0, description = "The RSA_DS block does not take it.", sources = ["TRM_S31_V02_AES"] },
+    { name = "FREE", value = 1, description = "The RSA_DS block may take it.", sources = ["TRM_S31_V02_AES"] },
+]

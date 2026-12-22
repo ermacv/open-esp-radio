@@ -54,11 +54,11 @@ fn recorded_addresses_read_back_typed_and_absent_ones_do_not() {
 }
 
 fn allocation() -> (
-    &'static mut ([WifiTxDmaDescriptor; 2], [u8; 16]),
+    &'static mut [WifiTxDmaDescriptor; 2],
     super::PlacementProjection,
 ) {
     let placed = crate::system::memory::dma_static::Placed::host(std::boxed::Box::leak(
-        std::boxed::Box::new(([const { WifiTxDmaDescriptor::zeroed() }; 2], [0; 16])),
+        std::boxed::Box::new([const { WifiTxDmaDescriptor::zeroed() }; 2]),
     ));
     super::PlacementProjection::for_test(placed, BASE)
 }
@@ -66,16 +66,10 @@ fn allocation() -> (
 #[test]
 fn projections_keep_each_field_in_the_consumed_allocation() {
     let (storage, projection) = allocation();
-    let first = projection
-        .link::<WifiTxDmaDescriptor>(&storage.0[0])
-        .unwrap();
-    let table = projection.table::<WifiTxDmaDescriptor>(&storage.0).unwrap();
+    let first = projection.link::<WifiTxDmaDescriptor>(&storage[0]).unwrap();
+    let table = projection.table::<WifiTxDmaDescriptor>(&*storage).unwrap();
     assert_eq!(table.first(), first);
-    assert_eq!(table.element(1), projection.link(&storage.0[1]).ok());
-    let region = projection.region(&storage.1).unwrap();
-    assert_eq!(region.len(), 16);
-    assert_eq!(region.at(15).unwrap().get(), region.start().get() + 15);
-    assert!(region.at(16).is_none());
+    assert_eq!(table.element(1), projection.link(&storage[1]).ok());
 }
 
 #[test]
@@ -84,11 +78,9 @@ fn projections_refuse_foreign_fields_empty_extents_and_noncontiguous_tables() {
     let (storage, projection) = allocation();
     let foreign = WifiTxDmaDescriptor::zeroed();
     assert_eq!(projection.link(&foreign), Err(OutsideAllocation));
-    assert_eq!(projection.region(&[1; 32]), Err(OutsideAllocation));
-    assert_eq!(projection.region(&[]), Err(Empty));
     assert_eq!(projection.table::<WifiTxDmaDescriptor>(&[]), Err(Empty));
     assert_eq!(
-        projection.table([&storage.0[1], &storage.0[0]]),
+        projection.table([&storage[1], &storage[0]]),
         Err(NonContiguous)
     );
 }
@@ -112,12 +104,12 @@ fn refusing_a_projection_returns_the_exact_unchanged_placement() {
     let storage = std::boxed::Box::leak(std::boxed::Box::new([7u32; 4]));
     let original = core::ptr::from_ref(storage).addr();
     let placed = crate::system::memory::dma_static::Placed::host(storage);
-    let result = super::PlacementProjection::try_with::<
-        crate::radio::ieee80211::dma::space::HostDma,
-        _,
-        _,
-    >(placed, |_, projection| projection.region(&[0; 128]));
-    let (error, returned) = result.expect_err("foreign region is refused");
+    let result =
+        super::PlacementProjection::try_with::<crate::radio::ieee80211::dma::space::HostDma, _, _>(
+            placed,
+            |_, projection| projection.link(&WifiTxDmaDescriptor::zeroed()),
+        );
+    let (error, returned) = result.expect_err("a foreign layout is refused");
     assert_eq!(error, super::ProjectionError::OutsideAllocation);
     assert_eq!(core::ptr::from_ref(returned.as_ref()).addr(), original);
     assert_eq!(*returned.into_inner(), [7; 4]);

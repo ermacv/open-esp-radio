@@ -51,6 +51,8 @@ pub struct Watchdogs {
 /// Remaining unstarted resources. Interrupt publication stays after arming.
 pub struct RuntimeResources {
     pub(super) aes: crate::peripherals::aes::AesParts,
+    pub(super) crypto_clocks: crate::peripherals::crypto_clocks::CryptoClocks,
+    pub(super) reference_240: crate::peripherals::crypto_clocks::Reference240,
     pub(super) ecc: crate::peripherals::ecc::EccParts,
     pub(super) system_timer: SystemTimer,
     pub(super) timg0_alarm: Timg0AlarmParts,
@@ -89,8 +91,12 @@ pub struct PlatformParts {
 
 /// Hardware consumed by tasks or a verifier session after driver adoption.
 pub struct Hardware {
-    /// The CPU AES block and its exclusive crypto clock/reset word.
+    /// The CPU AES block.
     pub aes: crate::peripherals::aes::AesParts,
+    /// The gates, the resets and the source of the crypto blocks.
+    pub crypto_clocks: crate::peripherals::crypto_clocks::CryptoClocks,
+    /// The 240 MHz reference, a source of the crypto clocks.
+    pub reference_240: crate::peripherals::crypto_clocks::Reference240,
     /// The ECC accelerator (`ip/espressif/ecc`).
     pub ecc: crate::peripherals::ecc::EccParts,
     pub watchdogs: Watchdogs,
@@ -160,6 +166,8 @@ impl Port for RuntimePort {
     ) -> PlatformParts {
         let RuntimeResources {
             aes,
+            crypto_clocks,
+            reference_240,
             ecc,
             system_timer,
             timg0_alarm,
@@ -183,6 +191,8 @@ impl Port for RuntimePort {
             interrupts: InterruptBlocks::new(interrupt_matrix),
             hardware: Hardware {
                 aes,
+                crypto_clocks,
+                reference_240,
                 ecc,
                 watchdogs,
                 system_timer,

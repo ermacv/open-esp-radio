@@ -297,6 +297,14 @@ fn a_store_of_a_whole_word_keeps_its_read_only_field_as_read() {
     assert!(reader.contains("pub const fn divider(self)"), "{reader}");
 }
 
+/// A bit that is only read needs no names: no store says what it is.
+#[test]
+fn a_read_only_bit_of_a_whole_word_needs_no_names() {
+    let named = "class = \"write-trigger\"\n\
+                 values = [{ name = \"NONE\", value = 0 }, { name = \"START\", value = 1 }]\n";
+    read(&stored_whole(named, "class = \"read-only\"\n")).expect("the word is stored whole");
+}
+
 #[test]
 fn a_word_is_stored_whole_only_when_a_store_gives_every_bit_and_nothing_else_writes_it() {
     for (from, to, reason) in [

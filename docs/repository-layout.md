@@ -63,7 +63,7 @@ protocols/network/testing/model/
 protocols/radio/{coex, port, regulatory}/
 devices/ap-octal-psram/{facts, device, model}/
 devices/spi-nor-flash/{facts, device}/
-ip/espressif/{ecc, timg}/{facts, block}/
+ip/espressif/{aes, ecc, timg}/{facts, block}/
 soc/espressif/esp32s31/{entry, hal, knowledge, pac}/
 soc/espressif/esp32s31/drivers/{aes, brownout, cache, cpu-clock, flash, lp-clocks, psram,
     watchdog}/

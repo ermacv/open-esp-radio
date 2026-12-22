@@ -1584,7 +1584,6 @@ dependencies = [
  "oer-hil-services-ecc-facts",
  "oer-ip-espressif-ecc-block",
  "oer-portable-bounded",
- "oer-portable-crypto",
  "oer-portable-diagnostics",
  "oer-portable-embassy-time",
  "oer-portable-riscv",
@@ -1593,7 +1592,6 @@ dependencies = [
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-esp32s31-platform-runtime",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
@@ -1900,6 +1898,15 @@ dependencies = [
  "postcard",
  "postcard-schema",
  "serde",
+]
+
+[[package]]
+name = "oer-ip-espressif-aes-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-tools-registers-shape",
 ]
 
 [[package]]
@@ -2741,6 +2748,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "critical-section",
+ "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-timg-block",
  "oer-portable-address-space",
@@ -2998,6 +3006,7 @@ name = "oer-soc-espressif-esp32s31-pac"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-timg-block",
  "oer-portable-bounded",
