@@ -3,6 +3,8 @@
 //! stream's ends counted by the sender, its frames by the receiver, and the
 //! starts of the BlockAcks' windows held against the receiver's scoreboard.
 
+use std::time::Duration;
+
 use oer_hil_services_radio_pair::{
     Agreed, Agreement, AgreementEntry, BlockAckSeen, Category, Disturb, EntryIs, Guard, HtAir,
     Rate, Record, Spacing, Stream, StreamCipher, StreamEnded, StreamPpdu, StreamUnits, Streamed,
@@ -17,10 +19,15 @@ use crate::{RECEIVER, SENDER, STEP, keep, within};
 const WINDOW: u8 = 64;
 /// The most frames the sender's port aggregates: its buffers.
 const MOST: u8 = 8;
-/// The receiver's window, which outlasts every stream: the longest, 200
+/// The receiver's window, which outlasts its lead and every stream: the longest, 200
 /// frames of 1 500 octets at 65 Mb/s, is on the air about 40 ms, and one
 /// whose every answer is lost ends by its attempts.
-const WINDOW_MS: u32 = 600;
+const WINDOW_MS: u32 = 700;
+/// How long the receiver's window is open before the stream is asked: two
+/// boards take two requests in no order of their own, and a receiver whose
+/// window opens after the stream's first 56 frames has no buffer left for
+/// the next, which go unanswered.
+const LEAD: Duration = Duration::from_millis(100);
 /// The sequence numbers' space.
 const SEQUENCES: u16 = 4_096;
 /// The payload whose open MPDU is 100 octets: a QoS header of 26 and
@@ -251,7 +258,8 @@ fn rows(cx: &mut Cx<'_>, case: &str, rows: &[Row]) -> Result<(), Failure> {
 }
 
 /// `stream` sent through a window of the receiver, under an agreement when
-/// it aggregates.
+/// it aggregates. The window opens first: outside one nothing takes the
+/// receiver's units, and a stream fills its buffers.
 fn run(cx: &mut Cx<'_>, stream: &Stream) -> Result<(Streamed, Received), Failure> {
     let opened = match stream.ppdu {
         StreamPpdu::Singles { .. } => None,
@@ -264,18 +272,18 @@ fn run(cx: &mut Cx<'_>, stream: &Stream) -> Result<(Streamed, Received), Failure
             },
         )?),
     };
-    let posted = cx.device(SENDER)?.post(*stream)?;
-    let windowed = cx.device(RECEIVER)?.call(
-        Window {
-            millis: WINDOW_MS,
-            record: Record::Counts,
-        },
-        within(WINDOW_MS),
-    )?;
+    let opened_window = cx.device(RECEIVER)?.post(Window {
+        millis: WINDOW_MS,
+        record: Record::Counts,
+    })?;
+    std::thread::sleep(LEAD);
+    let sent: Streamed = cx.device(SENDER)?.call(*stream, within(WINDOW_MS))?;
+    let windowed = cx
+        .device(RECEIVER)?
+        .wait(opened_window, within(WINDOW_MS))?;
     let Windowed::Counted { counts, stream, .. } = windowed else {
         return Err(Failure::Fail(format!("receiver: window: {windowed:?}")));
     };
-    let sent: Streamed = cx.device(SENDER)?.wait(posted, within(WINDOW_MS))?;
     let entries = match opened {
         None => None,
         Some(opened) => Some((opened, agreement(cx, Agreement::Close)?)),
@@ -301,8 +309,8 @@ fn agreement(cx: &mut Cx<'_>, request: Agreement) -> Result<AgreementEntry, Fail
 /// A row's verdict: every MSDU laid left the book in one of its ways, no
 /// anomaly on either side and no end but an answer or its timeout; nine
 /// tenths acknowledged; the aggregates as long as the row says; every
-/// acknowledged frame given by the receiver, an open one octet by octet;
-/// and each BlockAck's window where the receiver's scoreboard has it.
+/// acknowledged open frame given by the receiver, octet by octet, and no
+/// protected one: the receiver holds no key; and each BlockAck's window where the receiver's scoreboard has it.
 fn verdict(row: &Row, sent: &Streamed, received: &Received) -> Vec<String> {
     let mut failed = Vec::new();
     let Row {
@@ -345,15 +353,13 @@ fn verdict(row: &Row, sent: &Streamed, received: &Received) -> Vec<String> {
         ));
     }
     let units = &received.stream;
-    let (given, elsewhere) = match stream.cipher {
-        StreamCipher::Open => (units.frames, units.protected),
-        StreamCipher::Ccmp128 => (units.protected, units.frames),
+    let given = match stream.cipher {
+        StreamCipher::Open => {
+            units.frames >= u32::from(tally.acknowledged) && units.retried >= u32::from(withdrawn)
+        }
+        StreamCipher::Ccmp128 => units.frames == 0,
     };
-    if given < u32::from(tally.acknowledged)
-        || elsewhere != 0
-        || units.mismatched != 0
-        || units.retried < u32::from(withdrawn)
-    {
+    if !given || units.mismatched != 0 || units.protected != 0 {
         failed.push(format!(
             "receiver: {units:?} of {} acknowledged",
             tally.acknowledged
@@ -577,6 +583,24 @@ mod tests {
             change(&mut received.stream);
             one(&verdict(&ROW, &sent(), &received), "receiver: StreamUnits");
         }
+    }
+
+    #[test]
+    fn a_protected_frame_given_fails() {
+        let row = Row {
+            stream: Stream {
+                cipher: StreamCipher::Ccmp128,
+                ..ROW.stream
+            },
+            ..ROW
+        };
+        one(
+            &verdict(&row, &sent(), &received()),
+            "receiver: StreamUnits",
+        );
+        let mut received = received();
+        received.stream.frames = 0;
+        assert_eq!(verdict(&row, &sent(), &received), Vec::<String>::new());
     }
 
     #[test]
