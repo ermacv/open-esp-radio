@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use oer_tools_registers_contracts::{FactAccuracy, FactCompleteness, FactProvenance, NameOrigin};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Result, ReviewAnnotation};
+use oer_tools_registers_shape::review::ReviewAnnotation;
+
+use crate::{Error, Result};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]

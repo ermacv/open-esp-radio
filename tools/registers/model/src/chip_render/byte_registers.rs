@@ -4,11 +4,13 @@
 
 use std::collections::BTreeMap;
 
-use oer_tools_registers_shape::byte_registers::{self as shape, View};
+use oer_tools_registers_shape::{
+    Error,
+    byte_registers::{self as shape, View},
+    mmio::{BlockType, Register, parse_bits, render::name_prefix},
+};
 
-use super::{Error, names};
-
-use crate::chip_model::{BlockType, ChipModel, Location, Register, parse_bits};
+use crate::chip_model::{ChipModel, Location};
 
 /// The registers of `instance`, of type `block`, each a module in
 /// `output` named in `modules`. `address` answers a register's address
@@ -77,6 +79,5 @@ pub(super) fn render_registers(
             views,
         });
     }
-    shape::render_registers(output, &names::block_prefix(block), &registers, modules)
-        .map_err(|error| Error::new(&error.entity, error.reason))
+    shape::render_registers(output, &name_prefix(block), &registers, modules)
 }

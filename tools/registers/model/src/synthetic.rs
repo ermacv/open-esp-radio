@@ -68,7 +68,7 @@ pub enum Error {
     #[error(transparent)]
     Policy(#[from] crate::chip_policy::Error),
     #[error(transparent)]
-    Render(#[from] crate::chip_render::Error),
+    Render(#[from] oer_tools_registers_shape::Error),
     /// The fixture's facts file states no geometry.
     #[error("{path}: {reason}", path = path.display())]
     Facts { path: PathBuf, reason: String },

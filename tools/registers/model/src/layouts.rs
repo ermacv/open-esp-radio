@@ -19,9 +19,15 @@ use std::{
 use oer_tools_os_durable::FileSystem;
 use serde::Deserialize;
 
-use crate::{
-    Error, Position, Result, ReviewAnnotation, mark_description, opaque_position_name,
-    review_annotation_is_assertion, validate_naming, validate_relative_fragment,
+use crate::{Error, Result, mark_description, validate_relative_fragment};
+use oer_tools_registers_shape::{
+    bits::{ones, storage},
+    mmio::{DMA_REGION, render::Carried},
+    names::{self, layout as camel},
+    review::{
+        OPAQUE_SUFFIX, Position, ReviewAnnotation, opaque_position_name,
+        review_annotation_is_assertion, validate_naming,
+    },
 };
 
 mod byte_array;
@@ -33,11 +39,6 @@ const MAX_LAYOUT_SIZE: u32 = 4096;
 
 /// The schema of a layout file.
 const LAYOUT_SCHEMA: u32 = 1;
-
-/// The RAM region whose addresses the PAC types: `DmaWindowAddress` for a
-/// buffer, `DmaRef<L>` for a layout placed there. An address field and the
-/// layout it points to name this region and no other.
-pub const DMA_REGION: &str = "dma-window";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -885,7 +886,7 @@ fn validate_reviews(layout: &MemoryLayout) -> Result<()> {
                 },
                 false,
             ),
-            LayoutKind::Bytes => format!("BYTE_{:04X}{}", unit.offset, crate::OPAQUE_SUFFIX),
+            LayoutKind::Bytes => format!("BYTE_{:04X}{}", unit.offset, OPAQUE_SUFFIX),
             LayoutKind::Array | LayoutKind::ByteArray => {
                 return Err(Error::message("an array has no units"));
             }
@@ -944,10 +945,10 @@ fn validate_reviews(layout: &MemoryLayout) -> Result<()> {
         match position {
             None => {
                 if review.is_some_and(|review| review.naming.is_some()) {
-                    validate_naming(entity, review, entity)?;
+                    validate_naming(entity, review, entity).map_err(Error::message)?;
                 }
             }
-            Some(position) => validate_naming(entity, review, position)?,
+            Some(position) => validate_naming(entity, review, position).map_err(Error::message)?,
         }
         if !review.is_some_and(review_annotation_is_assertion) {
             return Err(Error::message(format!(
@@ -958,38 +959,38 @@ fn validate_reviews(layout: &MemoryLayout) -> Result<()> {
     Ok(())
 }
 
+/// Every range of `layouts` a field may carry, by `LAYOUT.UNIT`, each with
+/// the bits its fields reach.
+pub(crate) fn carried(layouts: &[MemoryLayout]) -> BTreeMap<String, Carried> {
+    layouts
+        .iter()
+        .flat_map(|layout| {
+            layout.units.iter().map(move |range| {
+                let reach = range.fields.iter().fold(0_u32, |reach, field| {
+                    reach | ones(field.width).checked_shl(field.low).unwrap_or(0)
+                });
+                (
+                    format!("{}.{}", layout.name, range.name),
+                    Carried {
+                        stem: names::snake(&range.name),
+                        ty: format!("{}{}", camel(&layout.name), camel(&range.name)),
+                        reach,
+                        word: storage(range.size.saturating_mul(8)),
+                    },
+                )
+            })
+        })
+        .collect()
+}
+
 /// `UPPER_SNAKE` to `snake_case`.
 fn snake(name: &str) -> String {
     name.to_ascii_lowercase()
 }
 
-/// `UPPER_SNAKE` to `UpperCamel`.
-pub(crate) fn camel(name: &str) -> String {
-    name.split('_')
-        .map(|word| {
-            let mut chars = word.chars();
-            match chars.next() {
-                Some(first) => {
-                    first.to_ascii_uppercase().to_string() + &chars.as_str().to_ascii_lowercase()
-                }
-                None => String::new(),
-            }
-        })
-        .collect()
-}
-
 /// A region name as a constant: `dma-window` to `DMA_WINDOW`.
 fn region_constant(region: &str) -> String {
     region.replace('-', "_").to_ascii_uppercase()
-}
-
-/// The unsigned type holding `bits` bits.
-pub(crate) fn storage(bits: u32) -> &'static str {
-    match bits {
-        0..=8 => "u8",
-        9..=16 => "u16",
-        _ => "u32",
-    }
 }
 
 fn push_doc(output: &mut String, text: &str, indent: &str) {

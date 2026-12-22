@@ -6,7 +6,7 @@ use super::{
     Claim, Context, Elements, Error, ErrorKind, Holder, Index, PartId, PolicyFile, Target,
     Triggers, lower_snake, upper_camel,
 };
-use crate::chip_model::{FieldClass, ONE_BIT};
+use oer_tools_registers_shape::mmio::{FieldClass, ONE_BIT};
 
 /// How one word is held while the policy loads.
 enum State {

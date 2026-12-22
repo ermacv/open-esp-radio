@@ -150,3 +150,18 @@ pub fn camel_snake(name: &str) -> String {
     }
     snake
 }
+
+/// The type name of a memory layout or of one of its units.
+pub fn layout(name: &str) -> String {
+    name.split('_')
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => {
+                    first.to_ascii_uppercase().to_string() + &chars.as_str().to_ascii_lowercase()
+                }
+                None => String::new(),
+            }
+        })
+        .collect()
+}

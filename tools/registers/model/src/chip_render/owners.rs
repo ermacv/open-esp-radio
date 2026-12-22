@@ -8,15 +8,19 @@ use std::{
     fmt::Write as _,
 };
 
-use super::{
+use oer_tools_registers_shape::{
     Error,
-    block::{Call, Mode, Template, TypePlan, render_methods, render_split_triggers},
-    controls, irreducible, names,
+    mmio::{
+        bits,
+        render::{Call, Mode, Template, TypePlan, clean, render_methods, render_split_triggers},
+    },
+    names::{self, push_doc},
 };
+
+use super::{controls, irreducible};
 use crate::{
-    chip_model::{ChipModel, Location, bits},
+    chip_model::{ChipModel, Location},
     chip_policy::{ChipPolicy, Claim, Holder, Part, PartId},
-    chip_render::names::push_doc,
 };
 
 /// The words one part reaches, as byte offsets from its instance's base.
@@ -578,7 +582,7 @@ fn render_owner(
     );
     if let Some(description) = &owner.part.description {
         output.push_str("///\n");
-        push_doc(output, &super::block::clean(description), "");
+        push_doc(output, &clean(description), "");
     }
     if !owner.part.sources.is_empty() {
         let _ = writeln!(
@@ -965,7 +969,7 @@ pub(super) fn render_root(
                 "its member is another partition's",
             ));
         }
-        push_doc(output, &super::block::clean(&partition.description), "");
+        push_doc(output, &clean(&partition.description), "");
         let _ = writeln!(output, "pub struct {} {{", partition.name);
         let mut fields = BTreeSet::new();
         for owner in ownership

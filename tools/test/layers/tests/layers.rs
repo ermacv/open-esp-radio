@@ -12058,12 +12058,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/registers/model/src/lib.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/registers/model/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -12089,12 +12083,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/registers/model/src/lib.rs",
         "clippy::match_wildcard_for_single_variants",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/registers/model/src/lib.rs",
-        "clippy::string_slice",
         1,
         "host tool: the rule covers the code an image reaches",
     ),

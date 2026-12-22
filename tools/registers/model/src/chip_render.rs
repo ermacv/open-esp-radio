@@ -3,7 +3,8 @@
 //! [`render`] turns a loaded [`ChipModel`] and [`ChipPolicy`] into the Rust
 //! of the exact hardware model, over `oer-portable-mmio` and without `unsafe`:
 //!
-//! - one module per MMIO block type: a register module per template with
+//! - one module per MMIO block type, by the shape's render
+//!   (`oer_tools_registers_shape::mmio`): a register module per template with
 //!   its masks, offsets, value types and `R`/`W`/`Snapshot` images, and
 //!   the owner of every part the policy places on an instance of the type;
 //! - field accessors by class, in the one naming convention of the crate
@@ -36,42 +37,28 @@
 
 use std::{collections::BTreeMap, fmt::Write as _};
 
-use crate::{
-    chip_model::{ChipModel, Space},
-    chip_policy::ChipPolicy,
+use oer_tools_registers_shape::{
+    Error,
+    mmio::{
+        Space, VendorNarrowing,
+        render::{
+            Region, TypePlan, clean, render_chip_definitions, render_dictionaries,
+            render_register_module,
+        },
+    },
+    names::{self, push_doc},
 };
-use names::push_doc;
+
+use crate::{chip_model::ChipModel, chip_policy::ChipPolicy};
 
 mod analog;
-mod block;
 mod byte_registers;
 mod controls;
 mod irreducible;
-mod names;
 mod owners;
 #[cfg(test)]
 mod tests;
 mod unique;
-
-use block::{TypePlan, render_chip_definitions, render_dictionaries, render_register_module};
-
-/// Why the renderer refused the model or the policy: the entity and the
-/// reason.
-#[derive(Debug, thiserror::Error)]
-#[error("{entity}: {reason}")]
-pub struct Error {
-    pub entity: String,
-    pub reason: String,
-}
-
-impl Error {
-    fn new(entity: &str, reason: impl Into<String>) -> Self {
-        Self {
-            entity: entity.to_owned(),
-            reason: reason.into(),
-        }
-    }
-}
 
 /// Top-level module names the renderer itself uses.
 const RESERVED_MODULES: &[&str] = &["instances", "ownership", "layouts", "analog_i2c"];
@@ -93,7 +80,7 @@ fn narrowings_of<'m>(
     model: &ChipModel,
     policy: &'m ChipPolicy,
     type_name: &str,
-) -> Result<Vec<(&'m str, &'m str, &'m crate::chip_policy::VendorNarrowing)>, Error> {
+) -> Result<Vec<(&'m str, &'m str, &'m VendorNarrowing)>, Error> {
     let mut found = Vec::new();
     for narrowing in &policy.file().vendor_narrowings {
         let entity = narrowing.name.as_str();
@@ -126,6 +113,15 @@ fn narrowings_of<'m>(
 }
 
 fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, String), Error> {
+    let regions = model
+        .ram_regions()
+        .iter()
+        .map(|region| Region {
+            name: &region.name,
+            base: region.base,
+        })
+        .collect::<Vec<_>>();
+    let ranges = crate::layouts::carried(model.layouts());
     let mut plans = BTreeMap::new();
     for (name, block) in model.types() {
         if block.space() != Space::Mmio {
@@ -133,8 +129,8 @@ fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, Strin
         }
         let plan = TypePlan::new(
             block,
-            model.ram_regions(),
-            model.layouts(),
+            &regions,
+            &ranges,
             &narrowings_of(model, policy, name)?,
         )?;
         if RESERVED_MODULES.contains(&plan.module.as_str()) {
@@ -199,11 +195,7 @@ fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, Strin
     for plan in plans.values() {
         let _ = writeln!(output, "/// The `{}` block type.", plan.name);
         output.push_str("///\n");
-        push_doc(
-            &mut output,
-            &block::clean(&plan.block.file.header.description),
-            "",
-        );
+        push_doc(&mut output, &clean(&plan.block.file.header.description), "");
         let _ = writeln!(output, "pub mod {} {{", plan.module);
         for value in &plan.block.file.geometry {
             if let Some(description) = &value.description {

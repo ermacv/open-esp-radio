@@ -2,7 +2,9 @@
 
 use std::fmt::Write as _;
 
-use super::{LayoutUnit, MemoryLayout, camel, push_doc, sources_line};
+use oer_tools_registers_shape::names::layout as camel;
+
+use super::{LayoutUnit, MemoryLayout, push_doc, sources_line};
 
 pub(super) fn render(output: &mut String, layout: &MemoryLayout, element: &MemoryLayout) {
     let Some(array) = &layout.array else { return };

@@ -16,10 +16,9 @@ use oer_tools_registers_contracts::{FactAccuracy, NameOrigin};
 use oer_tools_registers_model::{
     RegisterEvidenceSet,
     analog::AnalogAddress,
-    chip_model::{
-        ChipModel, Error, ErrorKind, Facts, FactsMemory, Field, FieldClass, Geometry, Location,
-    },
+    chip_model::{ChipModel, Error, ErrorKind, Facts, FactsMemory, Geometry, Location},
 };
+use oer_tools_registers_shape::mmio::{self, Field, FieldClass};
 
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
 
@@ -628,7 +627,7 @@ fn errors_name_the_file_and_the_entity() -> TestResult {
         "name = \"T1\"\nbits = \"0\"",
     )?;
     assert!(
-        matches!(error.kind, ErrorKind::FieldOverlap(ref other) if other == "T0"),
+        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::FieldOverlap(ref other)) if other == "T0"),
         "{error}"
     );
     assert!(error.path.ends_with("types/timg.toml"), "{error}");
@@ -653,28 +652,28 @@ rejects!(
     "types/timg.toml",
     "schema = 3",
     "schema = 2",
-    ErrorKind::Schema { .. }
+    ErrorKind::Type(mmio::ErrorKind::Schema { .. })
 );
 rejects!(
     root_schema,
     "root.toml",
     "schema = 4",
     "schema = 3",
-    ErrorKind::Schema { .. }
+    ErrorKind::Type(mmio::ErrorKind::Schema { .. })
 );
 rejects!(
     unknown_key,
     "types/timg.toml",
     "class = \"read-only\"",
     "class = \"read-only\"\naccess = \"read-write\"",
-    ErrorKind::Parse(_)
+    ErrorKind::Type(mmio::ErrorKind::Parse(_))
 );
 rejects!(
     unknown_class,
     "types/timg.toml",
     "class = \"read-only\"",
     "class = \"read-write\"",
-    ErrorKind::Parse(_)
+    ErrorKind::Type(mmio::ErrorKind::Parse(_))
 );
 rejects!(
     unsafe_include,
@@ -695,14 +694,14 @@ rejects!(
     "root.toml",
     "\"types/ble.toml\"",
     "\"types/absent.toml\"",
-    ErrorKind::Read(_)
+    ErrorKind::Type(mmio::ErrorKind::Read(_))
 );
 rejects!(
     missing_description,
     "types/ble.toml",
     "description = \"Synthetic block known only from vendor binaries.\"",
     "description = \" \"",
-    ErrorKind::MissingDescription
+    ErrorKind::Type(mmio::ErrorKind::MissingDescription)
 );
 
 #[test]
@@ -715,7 +714,10 @@ fn duplicate_type() -> TestResult {
         "\"types/ble.toml\", \"types/timg-copy.toml\"",
     )?;
     let error = fixture.rejection()?;
-    assert!(matches!(error.kind, ErrorKind::Duplicate(_)), "{error}");
+    assert!(
+        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Duplicate(_))),
+        "{error}"
+    );
     Ok(())
 }
 
@@ -725,42 +727,42 @@ rejects!(
     "types/timg.toml",
     "name = \"INT_RAW\"",
     "name = \"int_raw\"",
-    ErrorKind::InvalidName(_)
+    ErrorKind::Type(mmio::ErrorKind::InvalidName(_))
 );
 rejects!(
     dim_without_index,
     "types/timg.toml",
     "name = \"REGCLK_%s\"",
     "name = \"REGCLK\"",
-    ErrorKind::InvalidName(_)
+    ErrorKind::Type(mmio::ErrorKind::InvalidName(_))
 );
 rejects!(
     group_without_index,
     "types/timg.toml",
     "name = \"T%s\"",
     "name = \"TIMER\"",
-    ErrorKind::InvalidName(_)
+    ErrorKind::Type(mmio::ErrorKind::InvalidName(_))
 );
 rejects!(
     duplicate_field,
     "types/timg.toml",
     "name = \"T1\"\nbits = \"1\"",
     "name = \"T0\"\nbits = \"1\"",
-    ErrorKind::Duplicate(_)
+    ErrorKind::Type(mmio::ErrorKind::Duplicate(_))
 );
 rejects!(
     duplicate_instance,
     "root.toml",
     "name = \"TIMG1\"",
     "name = \"TIMG0\"",
-    ErrorKind::Duplicate(_)
+    ErrorKind::Type(mmio::ErrorKind::Duplicate(_))
 );
 rejects!(
     group_element_shadows_register,
     "types/timg.toml",
     "name = \"FIFO\"",
     "name = \"T1\"",
-    ErrorKind::Duplicate(_)
+    ErrorKind::Type(mmio::ErrorKind::Duplicate(_))
 );
 
 // Register and field geometry.
@@ -769,105 +771,105 @@ rejects!(
     "types/timg.toml",
     "bits = \"7:4\"",
     "bits = \"35:4\"",
-    ErrorKind::FieldBits { .. }
+    ErrorKind::Type(mmio::ErrorKind::FieldBits { .. })
 );
 rejects!(
     field_bits_reversed,
     "types/timg.toml",
     "bits = \"7:4\"",
     "bits = \"4:7\"",
-    ErrorKind::FieldBits { .. }
+    ErrorKind::Type(mmio::ErrorKind::FieldBits { .. })
 );
 rejects!(
     field_overlap,
     "types/timg.toml",
     "bits = \"7:4\"",
     "bits = \"7:3\"",
-    ErrorKind::FieldOverlap(_)
+    ErrorKind::Type(mmio::ErrorKind::FieldOverlap(_))
 );
 rejects!(
     reserved_overlaps_field,
     "types/timg.toml",
     "mask = 0xfffffffc",
     "mask = 0xfffffffe",
-    ErrorKind::Reserved(_)
+    ErrorKind::Type(mmio::ErrorKind::Reserved(_))
 );
 rejects!(
     reserved_wider_than_register,
     "types/bbpll.toml",
     "[[registers.fields]]",
     "reserved = { mask = 0x1c0, sources = [\"SRC_HEADER\"] }\n\n[[registers.fields]]",
-    ErrorKind::Reserved(_)
+    ErrorKind::Type(mmio::ErrorKind::Reserved(_))
 );
 rejects!(
     reset_outside_mask,
     "types/timg.toml",
     "reset = { value = 0x80000000 }",
     "reset = { value = 0x80000000, mask = 0x1 }",
-    ErrorKind::Reset(_)
+    ErrorKind::Type(mmio::ErrorKind::Reset(_))
 );
 rejects!(
     value_wider_than_field,
     "types/timg.toml",
     "value = 1 }",
     "value = 256 }",
-    ErrorKind::Values(_)
+    ErrorKind::Type(mmio::ErrorKind::Values(_))
 );
 rejects!(
     write_range_on_read_only,
     "types/timg.toml",
     "class = \"read-only\"",
     "class = \"read-only\"\nwrite-range = { min = 0, max = 1 }",
-    ErrorKind::Values(_)
+    ErrorKind::Type(mmio::ErrorKind::Values(_))
 );
 rejects!(
     misaligned_register,
     "types/timg.toml",
     "offset = 0x70",
     "offset = 0x72",
-    ErrorKind::RegisterGeometry(_)
+    ErrorKind::Type(mmio::ErrorKind::RegisterGeometry(_))
 );
 rejects!(
     analog_register_not_a_byte,
     "types/bbpll.toml",
     "offset = 0x02",
     "offset = 0x02\nwidth = 32",
-    ErrorKind::RegisterGeometry(_)
+    ErrorKind::Type(mmio::ErrorKind::RegisterGeometry(_))
 );
 rejects!(
     analog_index_above_byte,
     "types/bbpll.toml",
     "offset = 0x02",
     "offset = 0x100",
-    ErrorKind::RegisterGeometry(_)
+    ErrorKind::Type(mmio::ErrorKind::RegisterGeometry(_))
 );
 rejects!(
     dim_stride_below_width,
     "types/timg.toml",
     "stride = 4 }",
     "stride = 2 }",
-    ErrorKind::Dim(_)
+    ErrorKind::Type(mmio::ErrorKind::Dim(_))
 );
 rejects!(
     group_stride_below_span,
     "types/timg.toml",
     "stride = 0x24",
     "stride = 0x20",
-    ErrorKind::Group(_)
+    ErrorKind::Type(mmio::ErrorKind::Group(_))
 );
 rejects!(
     group_overlaps_register,
     "types/timg.toml",
     "offset = 0x70",
     "offset = 0x40",
-    ErrorKind::WordOverlap { .. }
+    ErrorKind::Type(mmio::ErrorKind::WordOverlap { .. })
 );
 rejects!(
     registers_overlap,
     "types/timg.toml",
     "offset = 0xb0",
     "offset = 0xa0",
-    ErrorKind::WordOverlap { .. }
+    ErrorKind::Type(mmio::ErrorKind::WordOverlap { .. })
 );
 
 // Register-level constructs.
@@ -876,70 +878,70 @@ rejects!(
     "types/timg.toml",
     "commands = [\"READ\", \"ERASE\"]",
     "commands = [\"READ\", \"STATE\"]",
-    ErrorKind::Command(_)
+    ErrorKind::Type(mmio::ErrorKind::Command(_))
 );
 rejects!(
     command_leaves_a_self_clearing_bit,
     "types/timg.toml",
     "held = [\"BUSY\"]",
     "held = []",
-    ErrorKind::Command(_)
+    ErrorKind::Type(mmio::ErrorKind::Command(_))
 );
 rejects!(
     command_register_with_trigger,
     "types/timg.toml",
     "class = \"read-only\"",
     "class = \"write-trigger\"",
-    ErrorKind::Command(_)
+    ErrorKind::Type(mmio::ErrorKind::Command(_))
 );
 rejects!(
     command_unknown_register,
     "types/timg.toml",
     "register = \"CMD\"",
     "register = \"NOPE\"",
-    ErrorKind::Command(_)
+    ErrorKind::Type(mmio::ErrorKind::Command(_))
 );
 rejects!(
     fifo_write_one_to_clear,
     "types/timg.toml",
     "bits = \"7:0\"\nclass = \"plain\"\n\n[[registers]]\nname = \"DATA_PORT\"",
     "bits = \"7:0\"\nclass = \"write-one-to-clear\"\n\n[[registers]]\nname = \"DATA_PORT\"",
-    ErrorKind::Port(_)
+    ErrorKind::Type(mmio::ErrorKind::Port(_))
 );
 rejects!(
     data_port_read_only,
     "types/timg.toml",
     "class = \"hardware-written\"",
     "class = \"read-only\"",
-    ErrorKind::Port(_)
+    ErrorKind::Type(mmio::ErrorKind::Port(_))
 );
 rejects!(
     two_ports,
     "types/timg.toml",
     "fifo = { sources = [\"SRC_HEADER\"] }",
     "fifo = { sources = [\"SRC_HEADER\"] }\nread-side-effect = { sources = [\"SRC_HEADER\"] }",
-    ErrorKind::Port(_)
+    ErrorKind::Type(mmio::ErrorKind::Port(_))
 );
 rejects!(
     read_safe_outside_analog,
     "types/timg.toml",
     "offset = 0x70",
     "offset = 0x70\nread-safe = { epoch = \"boot\", sources = [\"SRC_USE\"] }",
-    ErrorKind::ByteRegistersOnly(_)
+    ErrorKind::Type(mmio::ErrorKind::ByteRegistersOnly(_))
 );
 rejects!(
     read_safe_of_read_clears,
     "types/bbpll.toml",
     "class = \"plain\"",
     "class = \"read-clears\"",
-    ErrorKind::ReadSafe(_)
+    ErrorKind::Type(mmio::ErrorKind::ReadSafe(_))
 );
 rejects!(
     view_not_a_strict_subrange,
     "types/bbpll.toml",
     "bits = \"2:0\"",
     "bits = \"5:0\"",
-    ErrorKind::View(_)
+    ErrorKind::Type(mmio::ErrorKind::View(_))
 );
 
 // Review.
@@ -948,35 +950,35 @@ rejects!(
     "types/timg.toml",
     "[review.entity.\"INT_RAW.T0\"]",
     "[review.entity.\"INT_RAW.T9\"]",
-    ErrorKind::ReviewUnknownEntity
+    ErrorKind::Type(mmio::ErrorKind::ReviewUnknownEntity)
 );
 rejects!(
     review_repeats_default,
     "types/timg.toml",
     "accuracy = \"bounded\"",
     "accuracy = \"exact\"",
-    ErrorKind::ReviewRepeatsDefault("accuracy")
+    ErrorKind::Type(mmio::ErrorKind::ReviewRepeatsDefault("accuracy"))
 );
 rejects!(
     review_incomplete,
     "types/ble.toml",
     "naming = \"descriptive\"\n",
     "",
-    ErrorKind::ReviewIncomplete("naming")
+    ErrorKind::Type(mmio::ErrorKind::ReviewIncomplete("naming"))
 );
 rejects!(
     opaque_name_not_positional,
     "types/timg.toml",
     "name = \"WORD_0080_OPAQUE\"",
     "name = \"WORD_0084_OPAQUE\"",
-    ErrorKind::Naming(_)
+    ErrorKind::Type(mmio::ErrorKind::Naming(_))
 );
 rejects!(
     descriptive_positional_name,
     "types/ble.toml",
     "name = \"PENDING\"",
     "name = \"BIT_0\"",
-    ErrorKind::Naming(_)
+    ErrorKind::Type(mmio::ErrorKind::Naming(_))
 );
 
 // Sources.
@@ -985,28 +987,28 @@ rejects!(
     "root.toml",
     "sources = [\"SRC_BASE\"]",
     "sources = [\"SRC_ABSENT\"]",
-    ErrorKind::UnknownSource(_)
+    ErrorKind::Type(mmio::ErrorKind::UnknownSource(_))
 );
 rejects!(
     empty_sources,
     "types/timg.toml",
     "fifo = { sources = [\"SRC_HEADER\"] }",
     "fifo = { sources = [] }",
-    ErrorKind::InvalidSources
+    ErrorKind::Type(mmio::ErrorKind::InvalidSources)
 );
 rejects!(
     repeated_sources,
     "root.toml",
     "sources = [\"SRC_BASE\"]",
     "sources = [\"SRC_BASE\", \"SRC_BASE\"]",
-    ErrorKind::InvalidSources
+    ErrorKind::Type(mmio::ErrorKind::InvalidSources)
 );
 rejects!(
     partial_extent_without_sources,
     "root.toml",
     "partial = true, sources = [\"SRC_BLOB\"]",
     "partial = true",
-    ErrorKind::InvalidSources
+    ErrorKind::Type(mmio::ErrorKind::InvalidSources)
 );
 
 // Instances.
@@ -1157,56 +1159,56 @@ rejects!(
     "root.toml",
     "chip = \"testchip\"",
     "chip = \"TestChip\"",
-    ErrorKind::InvalidName(_)
+    ErrorKind::Type(mmio::ErrorKind::InvalidName(_))
 );
 rejects!(
     duplicate_output,
     "types/timg.toml",
     "name = \"WDT\"",
     "name = \"TIMER\"",
-    ErrorKind::Duplicate(_)
+    ErrorKind::Type(mmio::ErrorKind::Duplicate(_))
 );
 rejects!(
     duplicate_interrupt_name,
     "root.toml",
     "name = \"BLE_EVENT_ALT\"",
     "name = \"BLE_EVENT\"",
-    ErrorKind::Duplicate(_)
+    ErrorKind::Type(mmio::ErrorKind::Duplicate(_))
 );
 rejects!(
     duplicate_command_register,
     "types/timg.toml",
     "[[commands]]",
     "[[commands]]\nregister = \"CMD\"\ncommands = [\"READ\"]\nqualifiers = [\"WHOLE_CHIP\"]\nheld = [\"BUSY\", \"ERASE\"]\nsources = [\"SRC_HEADER\"]\n\n[[commands]]",
-    ErrorKind::Duplicate(_)
+    ErrorKind::Type(mmio::ErrorKind::Duplicate(_))
 );
 rejects!(
     dim_of_zero,
     "types/timg.toml",
     "count = 2, stride = 4",
     "count = 0, stride = 4",
-    ErrorKind::Dim(_)
+    ErrorKind::Type(mmio::ErrorKind::Dim(_))
 );
 rejects!(
     group_of_one,
     "types/timg.toml",
     "count = 2\nstride = 0x24",
     "count = 1\nstride = 0x24",
-    ErrorKind::Group(_)
+    ErrorKind::Type(mmio::ErrorKind::Group(_))
 );
 rejects!(
     write_values_only_without_values,
     "types/timg.toml",
     "class = \"read-only\"",
     "class = \"plain\"\nwrite-values-only = true",
-    ErrorKind::Values(_)
+    ErrorKind::Type(mmio::ErrorKind::Values(_))
 );
 rejects!(
     read_safe_zero_comparison_mask,
     "types/bbpll.toml",
     "comparison-mask = 0x3f",
     "comparison-mask = 0",
-    ErrorKind::ReadSafe(_)
+    ErrorKind::Type(mmio::ErrorKind::ReadSafe(_))
 );
 rejects!(
     ambiguous_route,
@@ -1220,14 +1222,14 @@ rejects!(
     "root.toml",
     "regions = [\"dma-window\"]",
     "regions = [\"dma-window\"]\n\n[[layout-placements]]\nlayout = \"RX_DESCRIPTOR\"\nregions = [\"dma-window\"]",
-    ErrorKind::Duplicate(_)
+    ErrorKind::Type(mmio::ErrorKind::Duplicate(_))
 );
 rejects!(
     duplicate_ram_region,
     "root.toml",
     "[[layout-placements]]",
     "[[ram-regions]]\nname = \"dma-window\"\nmemory = \"internal-sram\"\n\n[[layout-placements]]",
-    ErrorKind::Duplicate(_)
+    ErrorKind::Type(mmio::ErrorKind::Duplicate(_))
 );
 
 /// A number the CPU computes, packed into one part: no memory.
@@ -1421,28 +1423,28 @@ rejects!(
     "types/timg.toml",
     "name = \"T%s\"\noffset = 0x00",
     "name = \"T%s\"\noffset = 0xfffffffc",
-    ErrorKind::RegisterGeometry(_)
+    ErrorKind::Type(mmio::ErrorKind::RegisterGeometry(_))
 );
 rejects!(
     huge_analog_dim_is_rejected_before_expansion,
     "types/bbpll.toml",
     "name = \"OC_DIV\"\noffset = 0x02",
     "name = \"OC_DIV_%s\"\noffset = 0x02\ndim = { count = 4294967295, stride = 1 }",
-    ErrorKind::RegisterGeometry(_)
+    ErrorKind::Type(mmio::ErrorKind::RegisterGeometry(_))
 );
 rejects!(
     huge_mmio_dim_is_rejected_before_expansion,
     "types/timg.toml",
     "count = 2, stride = 4",
     "count = 4294967295, stride = 4",
-    ErrorKind::ExpansionLimit(_)
+    ErrorKind::Type(mmio::ErrorKind::ExpansionLimit(_))
 );
 rejects!(
     huge_mmio_group_is_rejected_before_expansion,
     "types/timg.toml",
     "count = 2\nstride = 0x24",
     "count = 4294967295\nstride = 0x24",
-    ErrorKind::ExpansionLimit(_)
+    ErrorKind::Type(mmio::ErrorKind::ExpansionLimit(_))
 );
 
 #[test]
@@ -1458,7 +1460,10 @@ fn huge_analog_group_is_rejected_before_expansion() -> TestResult {
     )?;
     let error = fixture.rejection()?;
     assert!(
-        matches!(error.kind, ErrorKind::RegisterGeometry(_)),
+        matches!(
+            error.kind,
+            ErrorKind::Type(mmio::ErrorKind::RegisterGeometry(_))
+        ),
         "{error}"
     );
     Ok(())
@@ -1479,7 +1484,10 @@ fn nested_repetitions_share_the_type_budget() -> TestResult {
     )?;
     let error = fixture.rejection()?;
     assert!(
-        matches!(error.kind, ErrorKind::ExpansionLimit(_)),
+        matches!(
+            error.kind,
+            ErrorKind::Type(mmio::ErrorKind::ExpansionLimit(_))
+        ),
         "{error}"
     );
     Ok(())
@@ -1498,7 +1506,10 @@ fn long_names_share_the_expanded_text_budget() -> TestResult {
     )?;
     let error = fixture.rejection()?;
     assert!(
-        matches!(error.kind, ErrorKind::ExpansionLimit(_)),
+        matches!(
+            error.kind,
+            ErrorKind::Type(mmio::ErrorKind::ExpansionLimit(_))
+        ),
         "{error}"
     );
     Ok(())
@@ -1520,7 +1531,10 @@ fn instances_share_the_chip_expansion_budget() -> TestResult {
     )?;
     let error = fixture.rejection()?;
     assert!(
-        matches!(error.kind, ErrorKind::ExpansionLimit(_)),
+        matches!(
+            error.kind,
+            ErrorKind::Type(mmio::ErrorKind::ExpansionLimit(_))
+        ),
         "{error}"
     );
     Ok(())
@@ -1531,14 +1545,14 @@ rejects!(
     "types/timg.toml",
     "name = \"T%s\"\noffset = 0x00",
     "name = \"T%s\"\noffset = 0x01",
-    ErrorKind::Group(_)
+    ErrorKind::Type(mmio::ErrorKind::Group(_))
 );
 rejects!(
     misaligned_group_stride,
     "types/timg.toml",
     "stride = 0x24",
     "stride = 0x25",
-    ErrorKind::Group(_)
+    ErrorKind::Type(mmio::ErrorKind::Group(_))
 );
 
 #[test]
@@ -1577,7 +1591,10 @@ class = "plain"
             fixture.load()?;
         } else {
             let error = fixture.rejection()?;
-            assert!(matches!(error.kind, ErrorKind::Group(_)), "{error}");
+            assert!(
+                matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Group(_))),
+                "{error}"
+            );
         }
     }
     Ok(())
@@ -1597,7 +1614,10 @@ fn read_safe_requires_readable_comparison_bits() -> TestResult {
                 fixture.edit("types/bbpll.toml", ", comparison-mask = 0x3f", "")?;
             }
             let error = fixture.rejection()?;
-            assert!(matches!(error.kind, ErrorKind::ReadSafe(_)), "{error}");
+            assert!(
+                matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::ReadSafe(_))),
+                "{error}"
+            );
         }
     }
     Ok(())
@@ -1627,7 +1647,10 @@ class = "write-only"
             fixture.load()?;
         } else {
             let error = fixture.rejection()?;
-            assert!(matches!(error.kind, ErrorKind::ReadSafe(_)), "{error}");
+            assert!(
+                matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::ReadSafe(_))),
+                "{error}"
+            );
         }
     }
     Ok(())
@@ -1638,21 +1661,21 @@ rejects!(
     "types/ble.toml",
     "provenance = \"observed\"",
     "provenance = \"hint\"",
-    ErrorKind::ReviewHint
+    ErrorKind::Type(mmio::ErrorKind::ReviewHint)
 );
 rejects!(
     opaque_review_hint_is_not_an_assertion,
     "types/timg.toml",
     "provenance = \"observed\"",
     "provenance = \"hint\"",
-    ErrorKind::ReviewHint
+    ErrorKind::Type(mmio::ErrorKind::ReviewHint)
 );
 rejects!(
     review_override_hint_is_not_an_assertion,
     "types/timg.toml",
     "accuracy = \"bounded\"",
     "accuracy = \"bounded\"\nprovenance = \"hint\"",
-    ErrorKind::ReviewHint
+    ErrorKind::Type(mmio::ErrorKind::ReviewHint)
 );
 
 #[test]
@@ -1679,28 +1702,28 @@ rejects!(
     "types/timg.toml",
     "name = \"STATE\"\nbits = \"7:4\"\nclass = \"read-only\"",
     "name = \"STATE\"\nbits = \"7:4\"\nclass = \"unknown\"",
-    ErrorKind::Command(_)
+    ErrorKind::Type(mmio::ErrorKind::Command(_))
 );
 rejects!(
     unknown_class_as_a_fifo,
     "types/timg.toml",
     "fifo = { sources = [\"SRC_HEADER\"] }\n\n[[registers.fields]]\nname = \"DATA\"\nbits = \"7:0\"\nclass = \"plain\"",
     "fifo = { sources = [\"SRC_HEADER\"] }\n\n[[registers.fields]]\nname = \"DATA\"\nbits = \"7:0\"\nclass = \"unknown\"",
-    ErrorKind::Port(_)
+    ErrorKind::Type(mmio::ErrorKind::Port(_))
 );
 rejects!(
     unknown_class_as_a_data_port,
     "types/timg.toml",
     "class = \"hardware-written\"",
     "class = \"unknown\"",
-    ErrorKind::Port(_)
+    ErrorKind::Type(mmio::ErrorKind::Port(_))
 );
 rejects!(
     unknown_class_with_a_write_constraint,
     "types/timg.toml",
     "class = \"plain\"\nwrite-range",
     "class = \"unknown\"\nwrite-range",
-    ErrorKind::Values(_)
+    ErrorKind::Type(mmio::ErrorKind::Values(_))
 );
 
 #[test]
@@ -1722,7 +1745,13 @@ sources = ["SRC_BLOB"]
         ),
     )?;
     let error = fixture.rejection()?;
-    assert!(matches!(error.kind, ErrorKind::UnknownSource(_)), "{error}");
+    assert!(
+        matches!(
+            error.kind,
+            ErrorKind::Type(mmio::ErrorKind::UnknownSource(_))
+        ),
+        "{error}"
+    );
     Ok(())
 }
 
@@ -1738,7 +1767,8 @@ fn unused_opaque_review_sources_are_validated() -> TestResult {
         assert!(
             matches!(
                 error.kind,
-                ErrorKind::UnknownSource(_) | ErrorKind::InvalidSources
+                ErrorKind::Type(mmio::ErrorKind::UnknownSource(_))
+                    | ErrorKind::Type(mmio::ErrorKind::InvalidSources)
             ),
             "{error}"
         );
@@ -1798,7 +1828,10 @@ fn expanded_field_names_share_the_chip_text_budget() -> TestResult {
     fixture.edit("root.toml", "size = 0x20,", "size = 0x5000,")?;
     let error = fixture.rejection()?;
     assert!(
-        matches!(error.kind, ErrorKind::ExpansionLimit(_)),
+        matches!(
+            error.kind,
+            ErrorKind::Type(mmio::ErrorKind::ExpansionLimit(_))
+        ),
         "{error}"
     );
     assert_eq!(error.entity, "BLE");
@@ -1824,7 +1857,10 @@ fn included_types_share_the_materialization_budget() -> TestResult {
     )?;
     let error = fixture.rejection()?;
     assert!(
-        matches!(error.kind, ErrorKind::ExpansionLimit(_)),
+        matches!(
+            error.kind,
+            ErrorKind::Type(mmio::ErrorKind::ExpansionLimit(_))
+        ),
         "{error}"
     );
     assert!(error.entity.starts_with("BLE_COPY."));
@@ -1872,9 +1908,18 @@ fn a_hart_local_instance_needs_hart_facts_sources_and_no_dim() -> TestResult {
     assert!(matches!(error.kind, ErrorKind::HartLocal(_)), "{error}");
     assert_eq!(error.entity, "BLE");
     let error = hart_local("hart-local = { sources = [] }", true)?.rejection()?;
-    assert!(matches!(error.kind, ErrorKind::InvalidSources), "{error}");
+    assert!(
+        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::InvalidSources)),
+        "{error}"
+    );
     let error = hart_local("hart-local = { sources = [\"SRC_NONE\"] }", true)?.rejection()?;
-    assert!(matches!(error.kind, ErrorKind::UnknownSource(_)), "{error}");
+    assert!(
+        matches!(
+            error.kind,
+            ErrorKind::Type(mmio::ErrorKind::UnknownSource(_))
+        ),
+        "{error}"
+    );
     let error = hart_local(
         "hart-local = { sources = [\"SRC_BLOB\"] }\ndim = { count = 2, stride = 0x20 }",
         true,
@@ -1920,7 +1965,10 @@ fn a_field_naming_no_dictionary_of_its_type_is_refused() -> TestResult {
         "name = \"EN\"\nbits = \"31\"\nclass = \"plain\"\nvalues = { dictionary = \"LANE\" }",
     )?;
     let error = fixture.rejection()?;
-    assert!(matches!(error.kind, ErrorKind::Values(_)), "{error}");
+    assert!(
+        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Values(_))),
+        "{error}"
+    );
     assert!(error.entity.ends_with("CONFIG.EN"), "{error}");
     Ok(())
 }
@@ -1935,7 +1983,10 @@ fn a_field_of_another_width_than_its_dictionary_is_refused() -> TestResult {
         "name = \"BITS_0_7_OPAQUE\"\nbits = \"7:0\"\nclass = \"plain\"\nvalues = { dictionary = \"GATE\" }",
     )?;
     let error = fixture.rejection()?;
-    assert!(matches!(error.kind, ErrorKind::Values(_)), "{error}");
+    assert!(
+        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Values(_))),
+        "{error}"
+    );
     assert!(error.to_string().contains("8 bits wide"), "{error}");
     Ok(())
 }
@@ -1949,7 +2000,10 @@ fn a_dictionary_without_sources_is_refused() -> TestResult {
         &GATE.replace("sources = [\"SRC_HEADER\"]\n", "sources = []\n"),
     )?;
     let error = fixture.rejection()?;
-    assert!(matches!(error.kind, ErrorKind::InvalidSources), "{error}");
+    assert!(
+        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::InvalidSources)),
+        "{error}"
+    );
     Ok(())
 }
 
@@ -2036,7 +2090,10 @@ fn a_dictionary_of_the_type_and_the_chip_at_once_is_refused() -> TestResult {
     let fixture = with_definitions(DEFINITIONS)?;
     fixture.edit("types/timg.toml", "schema = 3\n", GATE)?;
     let error = fixture.rejection()?;
-    assert!(matches!(error.kind, ErrorKind::Duplicate(_)), "{error}");
+    assert!(
+        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Duplicate(_))),
+        "{error}"
+    );
     assert!(error.entity.ends_with("GATE"), "{error}");
     Ok(())
 }
@@ -2064,7 +2121,10 @@ fn a_flag_field_of_another_width_or_with_values_is_refused() -> TestResult {
     let fixture = with_definitions(DEFINITIONS)?;
     declare(&fixture, "", "\nflags = \"STATE_MAP\"")?;
     let error = fixture.rejection()?;
-    assert!(matches!(error.kind, ErrorKind::Values(_)), "{error}");
+    assert!(
+        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Values(_))),
+        "{error}"
+    );
     assert!(error.entity.ends_with("BITS_0_7_OPAQUE"), "{error}");
     for extra in [
         "\nvalues = [{ name = \"ALL\", value = 7 }]",
@@ -2078,7 +2138,7 @@ fn a_flag_field_of_another_width_or_with_values_is_refused() -> TestResult {
         )?;
         let error = fixture.rejection()?;
         assert!(
-            matches!(error.kind, ErrorKind::Values(_)),
+            matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Values(_))),
             "{extra} {error}"
         );
         assert!(error.entity.ends_with("BITS_0_3_OPAQUE"), "{error}");
@@ -2095,7 +2155,10 @@ fn a_flag_set_whose_flags_share_a_bit_or_leave_it_is_refused() -> TestResult {
     ] {
         let fixture = with_definitions(&DEFINITIONS.replace(from, to))?;
         let error = fixture.rejection()?;
-        assert!(matches!(error.kind, ErrorKind::Values(_)), "{from} {error}");
+        assert!(
+            matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Values(_))),
+            "{from} {error}"
+        );
         assert!(error.entity.ends_with("STATE_MAP"), "{error}");
     }
     Ok(())
@@ -2105,11 +2168,17 @@ fn a_flag_set_whose_flags_share_a_bit_or_leave_it_is_refused() -> TestResult {
 fn a_definitions_file_of_another_schema_or_a_name_twice_is_refused() -> TestResult {
     let fixture = with_definitions(&DEFINITIONS.replace("schema = 1", "schema = 2"))?;
     let error = fixture.rejection()?;
-    assert!(matches!(error.kind, ErrorKind::Schema { .. }), "{error}");
+    assert!(
+        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Schema { .. })),
+        "{error}"
+    );
     let fixture =
         with_definitions(&DEFINITIONS.replace("name = \"STATE_MAP\"", "name = \"GATE\""))?;
     let error = fixture.rejection()?;
-    assert!(matches!(error.kind, ErrorKind::Duplicate(_)), "{error}");
+    assert!(
+        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Duplicate(_))),
+        "{error}"
+    );
     Ok(())
 }
 
@@ -2150,7 +2219,7 @@ fn a_window_that_is_the_whole_quantity_reaches_past_it_or_is_signed_is_refused()
     ] {
         let error = window(quantity, "")?.rejection()?;
         assert!(
-            matches!(error.kind, ErrorKind::Values(_)),
+            matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Values(_))),
             "{quantity} {error}"
         );
         assert!(error.entity.ends_with("BITS_0_7_OPAQUE"), "{error}");
@@ -2162,9 +2231,18 @@ fn a_window_that_is_the_whole_quantity_reaches_past_it_or_is_signed_is_refused()
 fn a_window_on_a_field_with_values_or_without_its_source_is_refused() -> TestResult {
     let quantity = "{ quantity = \"u32\", sources = [\"SRC_HEADER\"] }";
     let error = window(quantity, "\nvalues = [{ name = \"ONE\", value = 1 }]")?.rejection()?;
-    assert!(matches!(error.kind, ErrorKind::Values(_)), "{error}");
+    assert!(
+        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Values(_))),
+        "{error}"
+    );
     let error = window(&quantity.replace("SRC_HEADER", "SRC_NONE"), "")?.rejection()?;
-    assert!(matches!(error.kind, ErrorKind::UnknownSource(_)), "{error}");
+    assert!(
+        matches!(
+            error.kind,
+            ErrorKind::Type(mmio::ErrorKind::UnknownSource(_))
+        ),
+        "{error}"
+    );
     Ok(())
 }
 
@@ -2180,7 +2258,10 @@ fn a_dictionary_value_wider_than_the_dictionary_is_refused() -> TestResult {
         ),
     )?;
     let error = fixture.rejection()?;
-    assert!(matches!(error.kind, ErrorKind::Values(_)), "{error}");
+    assert!(
+        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Values(_))),
+        "{error}"
+    );
     assert!(error.to_string().contains("OPEN"), "{error}");
     assert!(error.entity.ends_with("GATE"), "{error}");
     Ok(())
@@ -2198,7 +2279,10 @@ fn a_dictionary_naming_a_value_twice_is_refused() -> TestResult {
         ),
     )?;
     let error = fixture.rejection()?;
-    assert!(matches!(error.kind, ErrorKind::Values(_)), "{error}");
+    assert!(
+        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Values(_))),
+        "{error}"
+    );
     assert!(error.to_string().contains("CLOSED"), "{error}");
     assert!(error.entity.ends_with("GATE"), "{error}");
     Ok(())
@@ -2211,7 +2295,7 @@ fn two_dictionaries_of_one_name_in_a_type_are_refused() -> TestResult {
     fixture.edit("types/timg.toml", "schema = 3\n", &twice)?;
     let error = fixture.rejection()?;
     assert!(
-        matches!(error.kind, ErrorKind::Duplicate(ref what) if what == "dictionary GATE"),
+        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Duplicate(ref what)) if what == "dictionary GATE"),
         "{error}"
     );
     Ok(())
@@ -2230,7 +2314,10 @@ fn a_dictionary_without_a_description_is_refused() -> TestResult {
     )?;
     let error = fixture.rejection()?;
     assert!(
-        matches!(error.kind, ErrorKind::MissingDescription),
+        matches!(
+            error.kind,
+            ErrorKind::Type(mmio::ErrorKind::MissingDescription)
+        ),
         "{error}"
     );
     assert!(error.entity.ends_with("GATE"), "{error}");

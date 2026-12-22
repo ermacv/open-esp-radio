@@ -21,9 +21,10 @@ use std::path::{Path, PathBuf};
 use oer_tools_os_durable::{FileSystem as _, Host};
 use oer_tools_registers_model::{
     Chip, RegisterEvidenceSet,
-    chip_model::{ChipModel, ControlKind, FieldClass, Location},
+    chip_model::{ChipModel, ControlKind, Location},
     chip_policy::{ChipPolicy, Claim, Holder},
 };
+use oer_tools_registers_shape::mmio::FieldClass;
 
 /// The checkout this test is built from.
 fn root() -> PathBuf {
@@ -226,7 +227,6 @@ fn unestablished_facts_stay_unestablished() {
     use oer_tools_registers_contracts::{
         FactAccuracy, FactCompleteness, FactProvenance, NameOrigin,
     };
-    use oer_tools_registers_model::chip_model::FieldClass;
 
     let model = model();
     // A curated name without its own source cites the record that found the
@@ -296,8 +296,6 @@ fn unestablished_facts_stay_unestablished() {
 
 #[test]
 fn the_esp32s31_policy_loads_over_the_root() {
-    use oer_tools_registers_model::chip_model::FieldClass;
-
     let evidence = evidence();
     let model = model();
     let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model, &evidence)

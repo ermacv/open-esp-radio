@@ -5,7 +5,9 @@
 
 use oer_tools_os_durable::Memory;
 
-use super::{names, render};
+use oer_tools_registers_shape::{mmio::render::name_prefix, names};
+
+use super::render;
 use crate::{
     RegisterEvidenceSet,
     chip_model::ChipModel,
@@ -63,7 +65,7 @@ fn pending_bytes(more: &[(&'static str, &str, &str)]) -> Result<String, String> 
 }
 
 /// The render error of the fixture with `edits`.
-fn rejection(edits: &[(&str, &str, &str)]) -> super::Error {
+fn rejection(edits: &[(&str, &str, &str)]) -> oer_tools_registers_shape::Error {
     let (model, policy) = load(&edited(edits));
     match render(&model, &policy) {
         Ok(_) => panic!("the edited fixture renders"),
@@ -138,9 +140,9 @@ fn a_policy_record_that_renders_nothing_is_refused() {
 fn names_lose_the_block_prefix() {
     let (model, _) = load(&fixture());
     let radio = model.types().get("RADIO").expect("the RADIO type");
-    assert_eq!(names::block_prefix(radio), "RAD_");
+    assert_eq!(name_prefix(radio), "RAD_");
     let etm = model.types().get("ETM").expect("the ETM type");
-    assert_eq!(names::block_prefix(etm), "");
+    assert_eq!(name_prefix(etm), "");
     assert_eq!(names::strip("RAD_CONFIG", "RAD_"), "CONFIG");
     // What would start with a digit or be empty keeps its prefix.
     assert_eq!(names::strip("RAD_32K", "RAD_"), "RAD_32K");

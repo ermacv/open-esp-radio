@@ -7,8 +7,9 @@ use std::{
     fmt::Write as _,
 };
 
-use super::{Error, byte_registers, names};
+use oer_tools_registers_shape::{Error, names};
 
+use super::byte_registers;
 use crate::chip_model::{ChipModel, Location};
 
 /// The `analog_i2c` module, or nothing when the root has no analog block.

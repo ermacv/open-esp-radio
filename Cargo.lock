@@ -3822,8 +3822,10 @@ dependencies = [
 name = "oer-tools-registers-shape"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-tools-os-durable",
+ "oer-tools-registers-contracts",
  "serde",
  "thiserror",
  "toml_edit",
@@ -3884,6 +3886,7 @@ dependencies = [
  "oer-tools-registers-contracts",
  "oer-tools-registers-generate",
  "oer-tools-registers-model",
+ "oer-tools-registers-shape",
  "proc-macro2",
  "syn 2.0.119",
  "toml",

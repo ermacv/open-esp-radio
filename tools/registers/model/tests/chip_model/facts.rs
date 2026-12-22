@@ -175,7 +175,7 @@ fn pointer_rules_reject_invalid_facts_in_the_type_file() -> TestResult {
         }
         let error = fixture.rejection()?;
         assert!(
-            matches!(error.kind, ErrorKind::Pointer(_)),
+            matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Pointer(_))),
             "{from} -> {to}: {error}"
         );
         assert!(error.path.ends_with("types/timg.toml"));
@@ -194,7 +194,10 @@ fn the_type_file_refuses_a_shift_past_bit_31_and_a_width_past_32_bits_where_it_i
         let fixture = fixture()?;
         fixture.edit("types/timg.toml", "width = 20, shift = 2", to)?;
         let error = fixture.rejection()?;
-        assert!(matches!(error.kind, ErrorKind::Parse(_)), "{to}: {error}");
+        assert!(
+            matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Parse(_))),
+            "{to}: {error}"
+        );
         assert!(error.to_string().contains(refusal), "{to}: {error}");
         assert!(error.path.ends_with("types/timg.toml"));
     }
@@ -212,7 +215,7 @@ fn pointer_facts_cite_known_sources_and_target_word_layouts() -> TestResult {
     )?;
     assert!(matches!(
         fixture.rejection()?.kind,
-        ErrorKind::UnknownSource(_)
+        ErrorKind::Type(mmio::ErrorKind::UnknownSource(_))
     ));
     // A byte layout is no target of a pointer.
     let fixture = fresh()?;
@@ -221,7 +224,10 @@ fn pointer_facts_cite_known_sources_and_target_word_layouts() -> TestResult {
         "schema = 1\n\n[layout]\nname = \"RX_DESCRIPTOR\"\ndescription = \"Bytes.\"\nsize = 8\nalign = 4\n\n[layout.review]\nsources = [\"SRC_HEADER\"]\nprovenance = \"reviewed\"\naccuracy = \"exact\"\ncompleteness = \"complete\"\nnaming = \"descriptive\"\n\n[[layout.bytes]]\nname = \"HEAD\"\noffset = 0\nsize = 1\naccess = \"owned\"\ndescription = \"Bytes.\"\n\n[[layout.bytes.fields]]\nname = \"VALUE\"\nbits = \"7:0\"\nwriter = \"cpu\"\ndescription = \"Bytes.\"\n",
     )?;
     let error = fixture.rejection()?;
-    assert!(matches!(error.kind, ErrorKind::Pointer(_)), "{error}");
+    assert!(
+        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Pointer(_))),
+        "{error}"
+    );
     // An alignment that loses the encoding's omitted low bits.
     let fixture = fresh()?;
     fixture
@@ -232,7 +238,10 @@ fn pointer_facts_cite_known_sources_and_target_word_layouts() -> TestResult {
         )?;
     let error = fixture.rejection()?;
     assert!(
-        matches!(error.kind, ErrorKind::Pointer(_) | ErrorKind::Layouts(_)),
+        matches!(
+            error.kind,
+            ErrorKind::Type(mmio::ErrorKind::Pointer(_)) | ErrorKind::Layouts(_)
+        ),
         "{error}"
     );
     Ok(())
@@ -269,7 +278,10 @@ fn high_fields_supply_one_prefix() -> TestResult {
             "[[ram-regions]]\nname = \"far-ram\"\nview = \"cpu\"\nbase = 0x50000000\nsize = 0x1000\nsources = [\"SRC_HEADER\"]\n\n[[ram-regions]]",
         )?;
     let error = fixture.rejection()?;
-    assert!(matches!(error.kind, ErrorKind::Pointer(_)), "{error}");
+    assert!(
+        matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Pointer(_))),
+        "{error}"
+    );
     assert_eq!(error.entity, "TIMG.DMA2.ADDRESS");
     Ok(())
 }
@@ -283,14 +295,20 @@ fn pointers_require_placed_aligned_targets_and_one_address_prefix() -> TestResul
         "",
     )?;
     assert!(
-        matches!(unplaced.rejection()?.kind, ErrorKind::Pointer(_)),
+        matches!(
+            unplaced.rejection()?.kind,
+            ErrorKind::Type(mmio::ErrorKind::Pointer(_))
+        ),
         "an unplaced target"
     );
     // The window's bounds are the facts': one that crosses a prefix is a
     // pointer's refusal, one past 32 bits the region's own.
     let mut crossing = fixture()?;
     crossing.facts.memory[0].base = 0x40bf_fff0;
-    assert!(matches!(crossing.rejection()?.kind, ErrorKind::Pointer(_)));
+    assert!(matches!(
+        crossing.rejection()?.kind,
+        ErrorKind::Type(mmio::ErrorKind::Pointer(_))
+    ));
     let mut far = fixture()?;
     far.facts.memory[0].base = 0x1_4080_0000;
     assert!(matches!(far.rejection()?.kind, ErrorKind::RamRegion(_)));
@@ -302,7 +320,10 @@ fn pointers_require_placed_aligned_targets_and_one_address_prefix() -> TestResul
             "width = 20, shift = 3",
         )?
         .edit("types/timg.toml", "member-offset = 4", "member-offset = 0")?;
-    assert!(matches!(fixture.rejection()?.kind, ErrorKind::Pointer(_)));
+    assert!(matches!(
+        fixture.rejection()?.kind,
+        ErrorKind::Type(mmio::ErrorKind::Pointer(_))
+    ));
     Ok(())
 }
 
@@ -363,7 +384,10 @@ fn low_bits_require_a_matching_high_field() -> TestResult {
                 "width = 20, shift = 0, low-bits = true, high-field = \"HIGH.PREFIX\"",
             )?
             .edit("types/timg.toml", from, to)?;
-        assert!(matches!(fixture.rejection()?.kind, ErrorKind::Pointer(_)));
+        assert!(matches!(
+            fixture.rejection()?.kind,
+            ErrorKind::Type(mmio::ErrorKind::Pointer(_))
+        ));
     }
     Ok(())
 }
@@ -407,12 +431,16 @@ fn complete_domains_fit_the_field_and_cite_known_sources() -> TestResult {
             assert!(
                 matches!(
                     error.kind,
-                    ErrorKind::InvalidSources | ErrorKind::UnknownSource(_)
+                    ErrorKind::Type(mmio::ErrorKind::InvalidSources)
+                        | ErrorKind::Type(mmio::ErrorKind::UnknownSource(_))
                 ),
                 "{error}"
             );
         } else {
-            assert!(matches!(error.kind, ErrorKind::Values(_)), "{error}");
+            assert!(
+                matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::Values(_))),
+                "{error}"
+            );
         }
     }
     Ok(())
@@ -447,7 +475,10 @@ fn interrupt_pairs_require_matching_sourced_status_and_clear_words() -> TestResu
         let fixture = fixture()?;
         fixture.edit("types/timg.toml", from, to)?;
         assert!(
-            matches!(fixture.rejection()?.kind, ErrorKind::InterruptPair(_)),
+            matches!(
+                fixture.rejection()?.kind,
+                ErrorKind::Type(mmio::ErrorKind::InterruptPair(_))
+            ),
             "{from} -> {to}"
         );
     }
@@ -459,13 +490,13 @@ fn interrupt_pairs_require_matching_sourced_status_and_clear_words() -> TestResu
     )?;
     assert!(matches!(
         unknown.rejection()?.kind,
-        ErrorKind::UnknownSource(_)
+        ErrorKind::Type(mmio::ErrorKind::UnknownSource(_))
     ));
     let fixture = fixture()?;
     fixture.edit("types/timg.toml", "[[interrupt-pairs]]", "[[interrupt-pairs]]\nstatus = \"INT_RAW\"\nclear = \"ACK\"\nsources = [\"SRC_HEADER\"]\n\n[[interrupt-pairs]]")?;
     assert!(matches!(
         fixture.rejection()?.kind,
-        ErrorKind::InterruptPair(_)
+        ErrorKind::Type(mmio::ErrorKind::InterruptPair(_))
     ));
     Ok(())
 }

@@ -37,3 +37,19 @@ pub fn parse(bits: &str) -> Result<(Index<32>, Length<32>), &'static str> {
 pub fn count(width: Length<32>) -> u32 {
     u32::from(width.to_u8())
 }
+
+/// The unsigned type holding `bits` bits.
+pub fn storage(bits: u32) -> &'static str {
+    match bits {
+        0..=8 => "u8",
+        9..=16 => "u16",
+        _ => "u32",
+    }
+}
+
+/// The mask of the lowest `width` bits of a word, the whole word from 32 on.
+pub fn ones(width: u32) -> u32 {
+    1_u32
+        .checked_shl(width)
+        .map_or(u32::MAX, |bit| bit.wrapping_sub(1))
+}
