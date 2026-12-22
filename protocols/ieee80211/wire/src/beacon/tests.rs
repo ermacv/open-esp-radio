@@ -99,7 +99,7 @@ fn builds_the_bounded_wpa2_ht20_beacon() {
     );
     assert_eq!(beacon[32..34], [100, 0]);
     let ids: Vec<u8> = elements(&beacon).iter().map(|element| element[0]).collect();
-    assert_eq!(ids, [0, 1, 3, 5, 42, 48, 50, 221, 45, 61]);
+    assert_eq!(ids, [0, 1, 3, 5, 42, 50, 48, 45, 61, 221]);
     assert_eq!(element(&beacon, 3), Some(vec![6]));
     assert_eq!(element(&beacon, 42), Some(vec![0]));
     assert_eq!(
@@ -175,7 +175,6 @@ fn the_tim_is_the_canonical_bitmap_of_who_waits_and_what_follows_it_stays() {
 fn a_wpa3_beacon_carries_its_rsne_and_rsnxe_to_the_scan_record() {
     let beacon = written(&bss(&test_elements::WPA3_PERSONAL));
     assert_ne!(beacon[34] & 0x10, 0);
-    assert!(beacon.ends_with(&test_elements::SAE_H2E_RSNXE));
     let record = parse_management(&beacon).unwrap();
     assert!(record.privacy());
     assert_eq!(record.rsn_ie_bytes(), test_elements::WPA3_PERSONAL_RSNE);
@@ -341,6 +340,62 @@ fn a_probe_response_is_the_beacon_without_its_tim_to_one_peer_with_the_tsf() {
     }
 }
 
+/// The elements go in the order of their frame's table (IEEE Std
+/// 802.11-2020, 9.3.3.2, Table 9-32, and 9.3.3.10, Table 9-39), the
+/// vendor's own last, whatever the band, the security and the announcement.
+#[test]
+fn the_elements_go_in_the_order_of_their_frames_table() {
+    // The SSID, the rates, the DSSS Parameter Set, the TIM, the Channel
+    // Switch Announcement with its Secondary Channel Offset, the ERP, the
+    // Extended Supported Rates, the RSNE, the Extended Channel Switch
+    // Announcement, the HT Capabilities and Operation, the RSNXE, WMM.
+    const ORDER: [u8; 14] = [0, 1, 3, 5, 37, 62, 42, 50, 48, 60, 45, 61, 244, 221];
+    let to = Channel::ghz2_4(1, ChannelWidth::Mhz40Above).unwrap();
+    let plain = ChannelSwitch::to(to, ChannelSwitchMode::Continue, 3);
+    let extended = ChannelSwitch::extended_to(to, ChannelSwitchMode::Continue, 3);
+    let ghz5 = ApBss {
+        advertisement: &OFDM_ADVERTISEMENT,
+        channel: ApChannel::new(
+            Channel::ghz5(36, ChannelWidth::Mhz20).unwrap(),
+            &OFDM_ADVERTISEMENT,
+        )
+        .unwrap(),
+        ..bss(&test_elements::WPA3_PERSONAL)
+    };
+    for (bss, switch, absent) in [
+        (bss(&test_elements::WPA3_PERSONAL), Some(plain), &[60][..]),
+        (
+            bss(&test_elements::WPA3_PERSONAL),
+            Some(extended),
+            &[37, 62],
+        ),
+        (
+            bss(&BssSecurityElements::OPEN),
+            None,
+            &[37, 62, 48, 60, 244],
+        ),
+        (ghz5, Some(extended), &[3, 37, 62, 42]),
+    ] {
+        let bss = ApBss { switch, ..bss };
+        let ids = |frame: &[u8]| -> Vec<u8> {
+            elements(frame).iter().map(|element| element[0]).collect()
+        };
+        let expected = |also: &[u8]| -> Vec<u8> {
+            let there = |id: &u8| !absent.contains(id) && !also.contains(id);
+            ORDER.into_iter().filter(there).collect()
+        };
+        assert_eq!(ids(&written(&bss)), expected(&[]));
+        let mut output = [0; AP_PROBE_RESPONSE_CAPACITY];
+        let length = bss.write_probe_response(
+            &mut output,
+            Eui48::new([2, 0, 0, 0, 0, 2]),
+            seq(7),
+            TsfInstant::EPOCH,
+        );
+        assert_eq!(ids(length.prefix(&output)), expected(&[5]));
+    }
+}
+
 /// The capacity is the longest beacon's own length: every element at its
 /// type's bound.
 #[test]
@@ -360,7 +415,6 @@ fn the_longest_beacon_fills_its_capacity() {
     };
     let beacon = beacon_at(&longest, 0, BufferedTraffic::Clear, &[0, 255]);
     assert_eq!(beacon.len(), AP_BEACON_CAPACITY);
-    assert!(beacon.ends_with(&RSNXE));
     // An extended announcement is no longer.
     assert_eq!(
         ChannelSwitch {
