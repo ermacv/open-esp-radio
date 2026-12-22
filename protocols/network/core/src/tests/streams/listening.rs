@@ -56,11 +56,7 @@ impl<B: core::fmt::Debug> Bench<'_, B> {
     }
 
     fn takes(&mut self, listener: &ListenerId<B>) -> ConnectionId<B> {
-        let accepted = self
-            .net
-            .accept(listener, WHOLE)
-            .unwrap()
-            .expect("one waits");
+        let accepted = self.net.accept(listener, WHOLE).expect("one waits");
         assert_eq!(accepted.remote.address, remote().address);
         accepted.connection
     }
@@ -78,7 +74,7 @@ impl<B: core::fmt::Debug> Bench<'_, B> {
 fn a_stranger_is_answered_and_accepted() {
     bench(|b| {
         let listener = b.listens();
-        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
+        assert_eq!(b.net.accept(&listener, WHOLE), None);
         let answer = b.knocks();
         assert_eq!(answer.acknowledges(), IRS.wrapping_add(1));
         assert_eq!(answer.header.ports.source, PORT);
@@ -93,14 +89,14 @@ fn a_stranger_is_answered_and_accepted() {
         );
         assert_eq!(
             b.net.accept(&listener, WHOLE),
-            Ok(None),
+            None,
             "the handshake is open"
         );
         assert_eq!(b.free(), POOL);
         b.acknowledges(0);
         b.none();
         let id = b.takes(&listener);
-        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None), "it is given once");
+        assert_eq!(b.net.accept(&listener, WHOLE), None, "it is given once");
         b.says(b"question");
         assert_eq!(b.reads(&id), b"question");
         b.gives(&id, b"answer");
@@ -108,7 +104,7 @@ fn a_stranger_is_answered_and_accepted() {
         b.got = b.got.wrapping_add(6);
         b.closes();
         b.one();
-        b.net.finish(at(b.now), &id).unwrap();
+        b.net.finish(at(b.now), &id);
         b.one();
         b.acknowledges(1);
         assert_eq!(b.ended(&id), Some(Ending::Finished));
@@ -184,7 +180,7 @@ fn a_repeated_syn_is_answered_again_and_another_begins_anew() {
         assert_ne!(anew.sequence(), first.sequence());
         b.acknowledges(0);
         b.takes(&listener);
-        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
+        assert_eq!(b.net.accept(&listener, WHOLE), None);
     });
 }
 
@@ -203,7 +199,7 @@ fn an_answer_repeats_for_a_minute_and_is_forgotten() {
         assert_eq!(b.net.poll_deadline(), None);
         b.acknowledges(0);
         assert!(b.one().is_reset());
-        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
+        assert_eq!(b.net.accept(&listener, WHOLE), None);
     });
 }
 
@@ -265,13 +261,13 @@ fn a_handshake_ends_only_by_its_own_numbers() {
         b.events.0.clear();
         b.net.input(at(b.now), &octets, &mut b.events);
         assert_eq!(b.events.0, [NetEvent::Checksum]);
-        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
+        assert_eq!(b.net.accept(&listener, WHOLE), None);
         // The exact number ends it: the peer gave up.
         b.hears(&guess(b, 0), &[]);
         b.none();
         b.acknowledges(0);
         assert!(b.one().is_reset());
-        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
+        assert_eq!(b.net.accept(&listener, WHOLE), None);
     });
 }
 
@@ -294,7 +290,7 @@ fn a_flood_takes_nothing_but_the_records() {
         // One place is free, so one record stands: forty-nine gave way.
         assert_eq!(b.events.0, [NetEvent::OpeningDropped; 49]);
         assert_eq!(b.free(), POOL);
-        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
+        assert_eq!(b.net.accept(&listener, WHOLE), None);
         (b.next, b.got) = standing;
         b.says(b"still here");
         assert_eq!(b.reads(&id), b"still here");
@@ -319,7 +315,7 @@ fn the_oldest_handshake_gives_way() {
             last.ports.source = from;
             b.hears(&last, &[]);
             assert_eq!(b.all().iter().any(Seen::is_reset), !ends);
-            let accepted = b.net.accept(&listener, WHOLE).unwrap();
+            let accepted = b.net.accept(&listener, WHOLE);
             assert_eq!(
                 accepted.map(|accepted| accepted.remote.port),
                 ends.then_some(from)
@@ -344,7 +340,7 @@ fn without_a_free_place_a_syn_waits_for_its_repeat() {
         b.hears(&b.knock(1234), &[]);
         b.none();
         assert_eq!(b.events.0, [NetEvent::OpeningDropped]);
-        b.net.abort(at(b.now), ids.remove(0), &mut ()).unwrap();
+        b.net.abort(at(b.now), ids.remove(0), &mut ());
         b.enters(&listener);
     });
 }
@@ -423,7 +419,7 @@ fn an_end_of_listening_resets_who_was_not_taken() {
         syn.sequence = SequenceNumber::new(IRS.wrapping_add(1));
         syn.acknowledgement = Some(SequenceNumber::new(answer.sequence().wrapping_add(1)));
         b.hears(&syn, &[]);
-        b.net.unlisten(at(b.now), listener, &mut ()).unwrap();
+        b.net.unlisten(at(b.now), listener, &mut ());
         let reset = b.one();
         assert!(reset.is_reset());
         assert_eq!(reset.header.ports.destination, 1234);
@@ -444,7 +440,7 @@ fn an_end_of_listening_forgets_the_handshakes() {
     bench(|b| {
         let listener = b.listens();
         b.knocks();
-        b.net.unlisten(at(b.now), listener, &mut ()).unwrap();
+        b.net.unlisten(at(b.now), listener, &mut ());
         b.quiet(5000);
         b.acknowledges(0);
         assert!(b.one().is_reset());
@@ -462,7 +458,7 @@ fn a_connection_nobody_took_ends_unseen() {
         assert!(b.free() < POOL);
         b.next = b.next.wrapping_add(6);
         b.hears(&b.peers(Control::Reset), &[]);
-        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
+        assert_eq!(b.net.accept(&listener, WHOLE), None);
         assert_eq!(b.free(), POOL);
         for _ in 0..PLACES {
             b.net.connect(at(b.now), remote(), OPTIONS, WHOLE).unwrap();
@@ -488,7 +484,7 @@ fn connections_are_given_in_their_order() {
             numbers.push(from);
         }
         for from in numbers {
-            let accepted = b.net.accept(&listener, WHOLE).unwrap().unwrap();
+            let accepted = b.net.accept(&listener, WHOLE).unwrap();
             assert_eq!(accepted.remote.port, from);
         }
     });
@@ -505,14 +501,14 @@ fn a_port_is_listened_on_once() {
         b.acknowledges(0);
         assert_eq!(
             b.net.accept(&beside, WHOLE),
-            Ok(None),
+            None,
             "it came to the other port"
         );
         assert_eq!(
             b.net.listen(PORT + 2, LISTEN),
             Err(ListenRefused::NoListener)
         );
-        b.net.unlisten(at(0), first, &mut ()).unwrap();
+        b.net.unlisten(at(0), first, &mut ());
         assert!(b.one().is_reset(), "nobody took it");
         b.net.listen(PORT, LISTEN).unwrap();
         // Only a SYN alone knocks: an acknowledgement is nobody's.
@@ -533,7 +529,7 @@ fn a_pair_at_rest_opens_anew_by_a_later_syn() {
     bench(|b| {
         let listener = b.listens();
         let id = b.enters(&listener);
-        b.net.finish(at(b.now), &id).unwrap();
+        b.net.finish(at(b.now), &id);
         b.one();
         b.got = b.got.wrapping_add(1);
         b.closes();
@@ -561,7 +557,7 @@ fn a_pair_at_rest_opens_anew_by_a_later_syn() {
         b.says(b"again");
         assert_eq!(b.reads(&id), b"again");
         b.pass(DELAY);
-        b.net.abort(at(b.now), id, &mut ()).unwrap();
+        b.net.abort(at(b.now), id, &mut ());
         b.one();
         b.hears(&b.stream(Then::More), &[]);
         assert!(b.one().is_reset());
@@ -577,7 +573,7 @@ fn a_forged_syn_costs_a_resting_pair_nothing() {
     bench(|b| {
         let listener = b.listens();
         let id = b.enters(&listener);
-        b.net.finish(at(b.now), &id).unwrap();
+        b.net.finish(at(b.now), &id);
         b.one();
         b.got = b.got.wrapping_add(1);
         b.closes();
@@ -598,7 +594,7 @@ fn a_forged_syn_costs_a_resting_pair_nothing() {
         b.hears(&b.stream(Then::More), &[]);
         b.hears(&b.peers(Control::Reset), &[]);
         b.none();
-        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
+        assert_eq!(b.net.accept(&listener, WHOLE), None);
         // The SYN again, later: the same handshake answers, not a second one
         // with a number of its own; and its own end.
         b.now += 100;
@@ -645,7 +641,7 @@ fn a_stranger_without_room_for_its_neighbor_is_not_answered() {
         b.hears(&b.knock(1234), &[]);
         b.none();
         assert_eq!(b.events.0, [NetEvent::OpeningDropped]);
-        b.net.abort(at(0), id, &mut ()).unwrap();
+        b.net.abort(at(0), id, &mut ());
         b.hears(&b.knock(1234), &[]);
         b.one();
     });
@@ -688,7 +684,7 @@ fn a_listener_outlives_its_address() {
         b.net.input(at(b.now), &refusal, &mut b.events);
         b.leases(2, MessageType::Ack, [192, 0, 2, 77]);
         b.quiet(5000);
-        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
+        assert_eq!(b.net.accept(&listener, WHOLE), None);
     });
 }
 
@@ -713,7 +709,7 @@ fn a_window_grows_when_a_connection_is_accepted() {
         b.hears(&b.stream(Then::Push), &text(1460, 1460));
         b.all();
         assert_eq!(b.free(), POOL - 1);
-        let accepted = b.net.accept(&listener, WHOLE).unwrap().unwrap();
+        let accepted = b.net.accept(&listener, WHOLE).unwrap();
         // At once, not when the core's time comes next.
         assert!(b.net.poll_demand(at(b.now)).is_some());
         let told = b.one();
@@ -729,18 +725,16 @@ fn a_window_grows_when_a_connection_is_accepted() {
         assert_eq!(b.reads(&accepted.connection), text(0, SIZE + 1460));
         // A number that is less changes nothing.
         b.got = b.iss.wrapping_add(1);
-        b.net
-            .abort(at(b.now), accepted.connection, &mut ())
-            .unwrap();
+        b.net.abort(at(b.now), accepted.connection, &mut ());
         b.all();
         b.next = b.next.wrapping_add(10_000);
         let listener = {
-            b.net.unlisten(at(b.now), listener, &mut ()).unwrap();
+            b.net.unlisten(at(b.now), listener, &mut ());
             b.listens()
         };
         b.knocks();
         b.acknowledges(0);
-        b.net.accept(&listener, one).unwrap().unwrap();
+        b.net.accept(&listener, one).unwrap();
         b.none();
         b.says(&text(0, 1460));
         b.says(&text(1460, 1460));

@@ -8,9 +8,9 @@ use core::task::{Context, Poll};
 use oer_portable_events::EventSink;
 use oer_portable_time::Instant;
 use oer_protocols_network_core::{
-    Accepted, Block, ConnectRefused, ConnectionId, ConnectionOptions, Connects, End, EndRefused,
-    Group, ListenOptions, ListenRefused, ListenerId, NetEvent, NetworkOwner, Pool, Progress, Read,
-    Remote, Serves, Stored, Streams, WindowBlocks,
+    Accepted, Block, ConnectRefused, ConnectionId, ConnectionOptions, Connects, End, Group,
+    ListenOptions, ListenRefused, ListenerId, NetEvent, NetworkOwner, NotEnded, Pool, Progress,
+    Read, Remote, Serves, Stored, Streams, WindowBlocks,
 };
 use oer_protocols_network_port::FramePort;
 
@@ -94,10 +94,9 @@ pub(crate) trait Holds<'m, B, const SIZE: usize> {
         now: Instant,
         id: ConnectionId<B>,
         events: &mut impl EventSink<NetEvent>,
-    ) -> Option<End>;
-    /// `None` for a connection there is not.
-    fn stands(&self, id: &ConnectionId<B>) -> Option<(Progress, Stored)>;
-    fn take_end(&mut self, id: ConnectionId<B>) -> Result<End, EndRefused<B>>;
+    ) -> End;
+    fn stands(&self, id: &ConnectionId<B>) -> (Progress, Stored);
+    fn take_end(&mut self, id: ConnectionId<B>) -> Result<End, NotEnded<B>>;
     fn take(&mut self) -> Option<Block<'m, B, SIZE>>;
     fn give(&mut self, block: Block<'m, B, SIZE>);
 }
@@ -136,7 +135,7 @@ impl<
     }
 
     fn accept(&mut self, listener: &ListenerId<B>, window: WindowBlocks) -> Option<Accepted<B>> {
-        Self::accept(self, listener, window).ok().flatten()
+        Self::accept(self, listener, window)
     }
 
     fn unlisten(
@@ -145,8 +144,7 @@ impl<
         listener: ListenerId<B>,
         events: &mut impl EventSink<NetEvent>,
     ) {
-        // Not stale: this core gave it, and only this ends it.
-        Self::unlisten(self, now, listener, events).unwrap_or(());
+        Self::unlisten(self, now, listener, events);
     }
 
     fn write(
@@ -163,8 +161,7 @@ impl<
     }
 
     fn finish(&mut self, now: Instant, id: &ConnectionId<B>) {
-        // As in `unlisten`.
-        Self::finish(self, now, id).unwrap_or(());
+        Self::finish(self, now, id);
     }
 
     fn cut(
@@ -172,15 +169,15 @@ impl<
         now: Instant,
         id: ConnectionId<B>,
         events: &mut impl EventSink<NetEvent>,
-    ) -> Option<End> {
-        self.abort(now, id, events).ok()
+    ) -> End {
+        self.abort(now, id, events)
     }
 
-    fn stands(&self, id: &ConnectionId<B>) -> Option<(Progress, Stored)> {
-        Some((self.progress(id).ok()?, self.stored(id).ok()?))
+    fn stands(&self, id: &ConnectionId<B>) -> (Progress, Stored) {
+        (self.progress(id), self.stored(id))
     }
 
-    fn take_end(&mut self, id: ConnectionId<B>) -> Result<End, EndRefused<B>> {
+    fn take_end(&mut self, id: ConnectionId<B>) -> Result<End, NotEnded<B>> {
         Self::take_end(self, id)
     }
 
@@ -370,7 +367,7 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
         events: &mut impl EventSink<NetEvent>,
     ) -> Option<End> {
         match replace(&mut self.stands, Stands::Told) {
-            Stands::Opening(id, _) | Stands::Runs { id, .. } => owner.cut(now, id, events),
+            Stands::Opening(id, _) | Stands::Runs { id, .. } => Some(owner.cut(now, id, events)),
             other => {
                 self.stands = other;
                 None
@@ -490,25 +487,22 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
     /// Give the seat what the core has for its connection.
     fn tells<O: Holds<'m, B, SIZE>>(&mut self, owner: &mut O) {
         if let Stands::Opening(id, remote) = &self.stands {
-            let (stands, remote) = (owner.stands(id), *remote);
-            match stands {
-                Some((Progress::Opening, _)) => return,
-                Some((Progress::Open { .. }, _)) => {
+            let ((progress, _), remote) = (owner.stands(id), *remote);
+            match progress {
+                Progress::Opening => return,
+                Progress::Open { .. } => {
                     if let Stands::Opening(id, _) = replace(&mut self.stands, Stands::Told) {
                         self.opened(id, remote);
                     }
                 }
-                Some((Progress::Ended(end), _)) => {
+                Progress::Ended(end) => {
                     self.not_opened(owner, end);
                     return;
                 }
-                None => return,
             }
         }
         while let Stands::Runs { id, hears, asks } = &mut self.stands {
-            let Some((progress, stored)) = owner.stands(id) else {
-                return;
-            };
+            let (progress, stored) = owner.stands(id);
             // An ended one's count is its end's to say.
             if let (
                 Asked::Progress,
@@ -555,11 +549,11 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
             }
             // Nothing is left to read: an end is the seat's to hear, and its
             // place in the core is free.
-            if matches!(progress, Progress::Ended(_))
+            if let Progress::Ended(end) = progress
                 && let Stands::Runs { id, .. } = replace(&mut self.stands, Stands::Told)
-                && let Ok(end) = owner.take_end(id)
             {
-                self.ends(end);
+                // It said it ended, so the same end is there.
+                self.ends(owner.take_end(id).unwrap_or(end));
             }
             return;
         }
@@ -1110,14 +1104,11 @@ pub(crate) mod sealed {
                 };
                 match replace(&mut end.stands, Stands::Told) {
                     Stands::Opening(id, _) => {
-                        if let Ok(end_of) = retired.take_end(id) {
-                            put(&end.mouth.down, Down::Refused(NotOpened::Ended(end_of)));
-                        }
+                        let last = retired.take_end(id);
+                        put(&end.mouth.down, Down::Refused(NotOpened::Ended(last)));
                     }
                     Stands::Runs { id, .. } => {
-                        if let Ok(end_of) = retired.take_end(id) {
-                            end.ends(end_of);
-                        }
+                        end.ends(retired.take_end(id));
                     }
                     Stands::Rests | Stands::Accepts(_) | Stands::Told => {}
                 }

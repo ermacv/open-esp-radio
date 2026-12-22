@@ -2,7 +2,7 @@ use oer_portable_time::{Duration, Instant};
 use oer_protocols_network_wire::tcp::{SackBlock, SequenceNumber};
 
 use super::{Answer, COPIES, Carried, Mended, Mood, PERSISTS, Rack};
-use crate::tcp::flight::{Delivered, Flight, How, Times};
+use crate::tcp::flight::{Delivered, Flight, How, Times, Went};
 use crate::tcp::rto::Rto;
 use crate::tcp::tests::{number, span};
 
@@ -27,6 +27,7 @@ fn segment(end: usize, sent: u64, times: Times) -> Delivered {
         octets: span(10),
         sent: at(sent),
         times,
+        went: Went::Whole,
         how: How::Kept,
     }
 }

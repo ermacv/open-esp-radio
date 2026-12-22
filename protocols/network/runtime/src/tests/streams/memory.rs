@@ -299,8 +299,8 @@ fn blocks_kept_for_the_streams_relieve_no_pressure() {
 }
 
 /// A network without connections is of the type of one that has them: its
-/// storage takes no memory to speak of, it keeps no block and hands out no
-/// seat, and its datagrams go as ever.
+/// storage is the least there is, it keeps no block and hands out no seat, a
+/// stranger's segment is reset, and its datagrams go as ever.
 #[test]
 fn a_network_without_connections_is_of_the_same_type() {
     with_local_network(|right| {
@@ -323,11 +323,11 @@ fn a_network_without_connections_is_of_the_same_type() {
         let mut socket = storage_of(&mut service);
         let clock: &'static VirtualClock = Box::leak(Box::new(VirtualClock::new()));
         let (ended, ()) = drive(service, stop, clock, async {
-            // Nobody is there for a stranger, and no time comes for him.
+            // Nobody is there for a stranger, and he is told.
             let mut guest = Peer::on(wire);
             guest.port = 4000;
             guest.streams(Then::More, &[]);
-            assert!(guest.hears().await.is_empty());
+            assert!(guest.hears_one().await.is_reset());
             let mut block = socket.reserve().await.unwrap();
             block.fill(b"on").unwrap();
             socket.credit().await.unwrap();

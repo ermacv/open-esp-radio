@@ -20,9 +20,9 @@ use crate::machine::{
 use crate::payload::Payload;
 use crate::tcp::table::{NoTcp, Streams};
 use crate::tcp::{
-    Accepted, ConnectRefused, ConnectionId, ConnectionOptions, Connects, End, EndRefused,
-    ListenOptions, ListenRefused, ListenerId, Progress, Read, ReadRefusal, StaleConnection,
-    StaleListener, Stored, WindowBlocks, WriteRefused,
+    Accepted, ConnectRefused, ConnectionId, ConnectionOptions, Connects, End, ListenOptions,
+    ListenRefused, ListenerId, NoBlock, NotEnded, Progress, Read, Stored, WindowBlocks,
+    WriteRefused,
 };
 
 /// What a retired core hands on, each to its own owner.
@@ -67,11 +67,8 @@ impl<
     /// The end of a connection of the core, which the retirement gave it if
     /// nothing else had: [`Ending::Retired`](crate::Ending::Retired). A peer's
     /// close is said only if all before it was read.
-    ///
-    /// # Errors
-    /// [`EndRefused`].
-    pub fn take_end(&mut self, id: ConnectionId<B>) -> Result<End, EndRefused<B>> {
-        self.tcp.take_end(id, &mut self.pool)
+    pub fn take_end(&mut self, id: ConnectionId<B>) -> End {
+        self.tcp.leave(id, &mut self.pool)
     }
 }
 
@@ -730,28 +727,18 @@ impl<
     }
 
     /// See [`Core::accept`].
-    ///
-    /// # Errors
-    /// [`StaleListener`].
-    pub fn accept(
-        &mut self,
-        id: &ListenerId<B>,
-        window: WindowBlocks,
-    ) -> Result<Option<Accepted<B>>, StaleListener> {
+    pub fn accept(&mut self, id: &ListenerId<B>, window: WindowBlocks) -> Option<Accepted<B>> {
         self.core.accept(id, window, &self.pool)
     }
 
     /// See [`Core::unlisten`].
-    ///
-    /// # Errors
-    /// [`StaleListener`].
     pub fn unlisten(
         &mut self,
         now: Instant,
         id: ListenerId<B>,
         events: &mut impl EventSink<NetEvent>,
-    ) -> Result<(), StaleListener> {
-        self.core.unlisten(now, id, &mut self.pool, events)
+    ) {
+        self.core.unlisten(now, id, &mut self.pool, events);
     }
 
     /// See [`Core::write`].
@@ -770,53 +757,42 @@ impl<
     /// See [`Core::read`].
     ///
     /// # Errors
-    /// [`ReadRefusal`].
-    pub fn read(&mut self, id: &ConnectionId<B>) -> Result<Read<'m, B, SIZE>, ReadRefusal> {
+    /// [`NoBlock`]: there is text, and it needs a block that the pool has not: the
+    /// next read after one came back has it.
+    pub fn read(&mut self, id: &ConnectionId<B>) -> Result<Read<'m, B, SIZE>, NoBlock> {
         self.core.read(id, &mut self.pool)
     }
 
     /// See [`Core::finish`].
-    ///
-    /// # Errors
-    /// [`StaleConnection`].
-    pub fn finish(&mut self, now: Instant, id: &ConnectionId<B>) -> Result<(), StaleConnection> {
-        self.core.finish(now, id, &mut self.pool)
+    pub fn finish(&mut self, now: Instant, id: &ConnectionId<B>) {
+        self.core.finish(now, id, &mut self.pool);
     }
 
     /// See [`Core::abort`].
-    ///
-    /// # Errors
-    /// [`StaleConnection`].
     pub fn abort(
         &mut self,
         now: Instant,
         id: ConnectionId<B>,
         events: &mut impl EventSink<NetEvent>,
-    ) -> Result<End, StaleConnection> {
+    ) -> End {
         self.core.abort(now, id, &mut self.pool, events)
     }
 
     /// See [`Core::progress`].
-    ///
-    /// # Errors
-    /// [`StaleConnection`].
-    pub fn progress(&self, id: &ConnectionId<B>) -> Result<Progress, StaleConnection> {
+    pub fn progress(&self, id: &ConnectionId<B>) -> Progress {
         self.core.progress(id)
     }
 
     /// See [`Core::stored`].
-    ///
-    /// # Errors
-    /// [`StaleConnection`].
-    pub fn stored(&self, id: &ConnectionId<B>) -> Result<Stored, StaleConnection> {
+    pub fn stored(&self, id: &ConnectionId<B>) -> Stored {
         self.core.stored(id)
     }
 
     /// See [`Core::take_end`].
     ///
     /// # Errors
-    /// [`EndRefused`], with the connection if it has not ended.
-    pub fn take_end(&mut self, id: ConnectionId<B>) -> Result<End, EndRefused<B>> {
+    /// [`NotEnded`], with the connection.
+    pub fn take_end(&mut self, id: ConnectionId<B>) -> Result<End, NotEnded<B>> {
         self.core.take_end(id, &mut self.pool)
     }
 }

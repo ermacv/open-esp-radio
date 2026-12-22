@@ -45,9 +45,9 @@ use crate::tcp::table::{
     Carries, Hop, NoTcp, Reached, SegmentText, Stray, Streams, Told, Wanted, Which,
 };
 use crate::tcp::{
-    Accepted, ConnectRefused, ConnectionId, ConnectionOptions, Connects, Dropped, End, EndRefused,
-    ListenOptions, ListenRefused, ListenerId, Pair, Progress, Read, ReadRefusal, StaleConnection,
-    StaleListener, Stored, Trouble, WindowBlocks, WriteRefused,
+    Accepted, ConnectRefused, ConnectionId, ConnectionOptions, Connects, Dropped, End,
+    ListenOptions, ListenRefused, ListenerId, NoBlock, NotEnded, Pair, Progress, Read, Stored,
+    Trouble, WindowBlocks, WriteRefused,
 };
 use oer_protocols_network_port::{Held, Slot};
 
@@ -3528,7 +3528,7 @@ impl<
             options,
             window,
         };
-        self.tcp.open(now, place, wanted, serial, pool)
+        Ok(self.tcp.open(now, place, wanted, serial, pool))
     }
 
     /// Listen on `port`: a peer's SYN there begins a handshake, which holds no
@@ -3551,44 +3551,37 @@ impl<
     /// the caller's from here on, and its window may grow to `window`; one
     /// that is less than [`ListenOptions::window`] changes nothing. One that
     /// ended before is not told.
-    ///
-    /// # Errors
-    /// [`StaleListener`].
     pub fn accept<const BLOCKS: usize>(
         &mut self,
         id: &ListenerId<B>,
         window: WindowBlocks,
         pool: &Pool<'m, B, SIZE, BLOCKS>,
-    ) -> Result<Option<Accepted<B>>, StaleListener> {
+    ) -> Option<Accepted<B>> {
         let segment = self.segment_size();
         self.tcp.accept(id, window, segment, pool)
     }
 
     /// Listen no more: the port's handshakes are forgotten, and the
     /// connections nobody was given are reset. Those that were given go on.
-    ///
-    /// # Errors
-    /// [`StaleListener`].
     pub fn unlisten<const BLOCKS: usize>(
         &mut self,
         now: Instant,
         id: ListenerId<B>,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
-    ) -> Result<(), StaleListener> {
+    ) {
         let neighbors = &self.neighbors;
         let told = self.tcp.unlisten(
             id,
             |hop| neighbors.hardware(now, hop),
             &mut self.serial,
             pool,
-        )?;
+        );
         if told.is_err() {
             report(events, || NetEvent::ReplyDropped);
         }
         self.neighbors_moved();
         self.forget_unneeded();
-        Ok(())
     }
 
     /// Give `block` to the stream of `id`, behind what it has. This is the
@@ -3611,47 +3604,41 @@ impl<
     /// [`Pool::give`].
     ///
     /// # Errors
-    /// [`ReadRefusal`].
+    /// [`NoBlock`]: there is text, and it needs a block that the pool has not: the
+    /// next read after one came back has it.
     pub fn read<const BLOCKS: usize>(
         &mut self,
         id: &ConnectionId<B>,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) -> Result<Read<'m, B, SIZE>, ReadRefusal> {
+    ) -> Result<Read<'m, B, SIZE>, NoBlock> {
         let segment_size = self.segment_size();
         self.tcp.read(id, segment_size, pool)
     }
 
     /// The application sends no more on `id`: a FIN goes behind what it
     /// gave. Reading goes on until the peer's own.
-    ///
-    /// # Errors
-    /// [`StaleConnection`].
     pub fn finish<const BLOCKS: usize>(
         &mut self,
         now: Instant,
         id: &ConnectionId<B>,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) -> Result<(), StaleConnection> {
-        self.tcp.finish(now, id, pool)?;
+    ) {
+        self.tcp.finish(now, id, pool);
         self.forget_unneeded();
-        Ok(())
     }
 
     /// End `id` now: its blocks go home, its place is free, and its peer is
     /// told by a RST; if too many answers wait, its next segment is. An end
     /// that came before is given as it was.
-    ///
-    /// # Errors
-    /// [`StaleConnection`].
     pub fn abort<const BLOCKS: usize>(
         &mut self,
         now: Instant,
         id: ConnectionId<B>,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
-    ) -> Result<End, StaleConnection> {
+    ) -> End {
         let neighbors = &self.neighbors;
-        let aborted = self.tcp.abort(
+        let (end, told) = self.tcp.abort(
             id,
             |hop| neighbors.hardware(now, hop),
             &mut self.serial,
@@ -3659,27 +3646,20 @@ impl<
         );
         self.neighbors_moved();
         self.forget_unneeded();
-        let (end, told) = aborted?;
         if told.is_err() {
             report(events, || NetEvent::ReplyDropped);
         }
-        Ok(end)
+        end
     }
 
     /// How `id` stands.
-    ///
-    /// # Errors
-    /// [`StaleConnection`].
-    pub fn progress(&self, id: &ConnectionId<B>) -> Result<Progress, StaleConnection> {
+    pub fn progress(&self, id: &ConnectionId<B>) -> Progress {
         self.tcp.progress(id)
     }
 
     /// The blocks a connection holds of what it was given, and what it
     /// received that nobody read yet.
-    ///
-    /// # Errors
-    /// [`StaleConnection`].
-    pub fn stored(&self, id: &ConnectionId<B>) -> Result<Stored, StaleConnection> {
+    pub fn stored(&self, id: &ConnectionId<B>) -> Stored {
         self.tcp.stored(id)
     }
 
@@ -3687,12 +3667,12 @@ impl<
     /// nobody read goes home.
     ///
     /// # Errors
-    /// [`EndRefused`], with the connection if it has not ended.
+    /// [`NotEnded`], with the connection.
     pub fn take_end<const BLOCKS: usize>(
         &mut self,
         id: ConnectionId<B>,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) -> Result<End, EndRefused<B>> {
+    ) -> Result<End, NotEnded<B>> {
         self.tcp.take_end(id, pool)
     }
 }
