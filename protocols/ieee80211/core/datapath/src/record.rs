@@ -299,10 +299,31 @@ struct Tally<const PEERS: usize> {
     missed: FrameSet,
     /// Whether every frame was at its first transmission.
     transmission: Transmission,
-    /// The PSDUs of the frames that went, together.
-    psdu: u32,
-    /// The frames as an A-MPDU; `None` before the first.
-    ampdu: Option<AmpduLength>,
+    /// The PSDU its frames went in.
+    psdu: Psdu,
+}
+
+/// The PSDU a chain went in, as its frames are asked in their order.
+#[derive(Clone, Copy, Debug, Default)]
+enum Psdu {
+    /// No frame was asked.
+    #[default]
+    Nothing,
+    /// One MPDU's, of these octets.
+    Single(u16),
+    /// The A-MPDU of the frames so far.
+    Aggregate(AmpduLength),
+}
+
+impl Psdu {
+    /// Its octets.
+    const fn octets(self) -> u32 {
+        match self {
+            Self::Nothing => 0,
+            Self::Single(octets) => octets as u32,
+            Self::Aggregate(length) => length.octets(),
+        }
+    }
 }
 
 /// What a chain's frames showed of it: the first frame's peer and TID (a
@@ -408,17 +429,17 @@ where
         let position = tally.went;
         tally.went = tally.went.saturating_add(1);
         tally.seen = tally.seen.counted((record.peer, record.tid));
-        tally.psdu = tally.psdu.saturating_add(u32::from(record.psdu));
-        if let Sent::Aggregate { plan, .. } = &self.sent {
+        tally.psdu = match (&self.sent, tally.psdu) {
+            (Sent::Single { .. }, _) => Psdu::Single(record.psdu),
             // The chain's frames in its order, at the minimum it went with:
             // the length its publication counted.
-            tally.ampdu = Some(match tally.ampdu {
-                None => AmpduLength::of_head(record.psdu),
-                Some(length) => {
-                    length.with(length.empty_delimiters(plan.minimum.octets()), record.psdu)
-                }
-            });
-        }
+            (Sent::Aggregate { plan, .. }, Psdu::Aggregate(length)) => Psdu::Aggregate(
+                length.with(length.empty_delimiters(plan.minimum.octets()), record.psdu),
+            ),
+            (Sent::Aggregate { .. }, Psdu::Nothing | Psdu::Single(_)) => {
+                Psdu::Aggregate(AmpduLength::of_head(record.psdu))
+            }
+        };
         let (now, retry, edca) = match self.settling {
             Settling::Running { now, retry, edca } => (now, retry, edca),
             Settling::Resting => {
@@ -536,7 +557,7 @@ where
 /// Where a chain's end moves its access category's contention window
 /// (IEEE Std 802.11-2020, 10.23.2.2).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum NextWindow {
+pub enum NextWindow {
     /// Back to ECWmin: a frame of it was delivered, or none is kept for a
     /// retry (each left, delivered or given up).
     Least,
@@ -547,7 +568,7 @@ pub(crate) enum NextWindow {
 
 /// What a chain's end came to, read once its frames were asked.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Ended<K, B, D, const PEERS: usize> {
+pub struct Ended<K, B, D, const PEERS: usize> {
     /// The access category whose hardware queue carried the chain.
     pub category: WmmAccessCategory,
     /// Where its category's contention window moves.
@@ -590,10 +611,8 @@ where
             NextWindow::Least
         };
         let cost = match &sent {
-            Sent::Single { plan, outcome } => single_cost(plan, tally.psdu, outcome),
-            Sent::Aggregate { outcome, .. } => {
-                aggregate_cost(tally.ampdu.map_or(0, AmpduLength::octets), outcome)
-            }
+            Sent::Single { plan, outcome } => single_cost(plan, tally.psdu.octets(), outcome),
+            Sent::Aggregate { outcome, .. } => aggregate_cost(tally.psdu.octets(), outcome),
         };
         let current =
             matches!(settling, Settling::Running { .. }) && tally.chain_link == ChainLink::Current;
