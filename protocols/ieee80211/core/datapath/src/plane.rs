@@ -143,11 +143,15 @@ impl TxWindow {
 
     /// Whether `sequence` lies beyond the window's end: after its head in
     /// modulo-4096 order, but not inside it. The originator sends no MPDU
-    /// there until the window moves over the MPDUs before it.
+    /// there until the window moves over the MPDUs before it: the standard
+    /// lets one go, which moves both windows forward, and this originator
+    /// does not, so that no MPDU before it is given up unasked.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 10.25.6 (HT-immediate block ack: the
-    /// originator transmits within WinStartO to WinStartO + WinSizeO - 1)
-    /// and 10.24.7 (the half-space horizon of sequence comparisons).
+    /// SOURCE: IEEE Std 802.11-2020, 10.25.6.7 (the originator's window,
+    /// WinStartO to WinStartO + WinSizeO - 1) and 10.25.1 (its comparisons
+    /// are modulo 4096). Where ahead turns into behind the standard says of
+    /// the recipient, half the space from its window's start (10.25.6.6.2,
+    /// b) and c)); the originator takes the same border.
     fn ahead(self, sequence: SequenceNumber) -> bool {
         let distance = self.head.forward_distance(sequence);
         distance >= self.size && distance < SequenceNumber::HALF_SPACE

@@ -41,7 +41,7 @@ impl SequenceNumber {
 
     /// The number `increment` numbers after this one.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.2.4.4.2 (sequence numbers are
+    /// SOURCE: IEEE Std 802.11-2020, 10.3.2.14.2 (sequence numbers are
     /// assigned modulo 4096).
     #[must_use]
     pub const fn wrapping_add(self, increment: u16) -> Self {
@@ -58,8 +58,8 @@ impl SequenceNumber {
     /// The count of increments from this number forward to `later`, in
     /// `0..4096`.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 10.24.7 (the modulo-4096 distance of
-    /// two sequence numbers).
+    /// SOURCE: IEEE Std 802.11-2020, 10.25.1 (a block ack's arithmetic is
+    /// modulo 4096).
     pub const fn forward_distance(self, later: Self) -> u16 {
         Self::residue(later.get().wrapping_sub(self.get())).get()
     }
@@ -85,7 +85,7 @@ impl From<SequenceNumber> for u16 {
 oer_portable_wire::bitfield! {
     /// A sixteen-bit count and its low twelve bits: its residue modulo the
     /// 4096 sequence numbers.
-    /// SOURCE: IEEE Std 802.11-2020, 9.2.4.4.2 (sequence numbers modulo
+    /// SOURCE: IEEE Std 802.11-2020, 10.3.2.14.2 (sequence numbers modulo
     /// 4096).
     struct Residue[2] (little) {
         count, with_count: {u16} = 0..16, view;

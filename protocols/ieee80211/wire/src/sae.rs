@@ -3,7 +3,7 @@
 //! an element or a confirm value means is the cryptography of
 //! `oer-protocols-ieee80211-core-security-rsn`.
 //!
-//! SOURCE: IEEE Std 802.11-2020, 9.3.3.12, Table 9-41 (Authentication frame
+//! SOURCE: IEEE Std 802.11-2020, 9.3.3.11, Table 9-40 (Authentication frame
 //! body), 12.4.7.4 (Encoding and decoding of SAE Commit messages) and 12.4.7.5
 //! (Encoding and decoding of SAE Confirm messages); ESP-IDF
 //! `7b9cc1ac79f865983f59bb8ff3ff43eb74ff1dbe`
@@ -19,7 +19,7 @@ use oer_portable_wire::{Reader, Writer};
 /// Octets of the Finite Cyclic Group field that starts an SAE Commit body
 /// and of the Send-Confirm field that starts an SAE Confirm body.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.3.3.12, Table 9-41 (Authentication
+/// SOURCE: IEEE Std 802.11-2020, 9.3.3.11, Table 9-40 (Authentication
 /// frame body: Finite Cyclic Group, Send-Confirm).
 pub const SAE_FIELD_LEN: usize = 2;
 
@@ -57,7 +57,7 @@ pub const fn element_coordinates(
 oer_portable_wire::bitfield! {
     /// A two-octet little-endian field of an SAE body: the Finite Cyclic
     /// Group, a group of the Rejected Groups element, or the Send-Confirm.
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.38 (Finite Cyclic Group field),
+    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.42 (Finite Cyclic Group field),
     /// 9.4.1.37 (Send-Confirm field) and 9.4.2.246 (Rejected Groups
     /// element).
     pub struct SaeField[2] (little) {

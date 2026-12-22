@@ -10,7 +10,7 @@ use crate::frame::{DataSubtype, FrameControlFields, FrameType};
 use crate::sequence::SequenceControl;
 
 /// Frame Control, Duration/ID, three addresses and Sequence Control.
-/// SOURCE: IEEE Std 802.11-2020, 9.3.2.1 (Data frame format) and 9.3.3.2
+/// SOURCE: IEEE Std 802.11-2020, 9.3.2.1 (Data frame format) and 9.3.3.1
 /// (Management frame format).
 const BASE_HEADER_LENGTH: usize = 24;
 

@@ -201,7 +201,7 @@ impl<'a> ProtectedMpdu<'a> {
 oer_portable_wire::bitfield! {
     /// The CCM nonce's packet number, PN5 first.
     /// SOURCE: IEEE Std 802.11-2020, 12.5.3.3.4 (Construct CCM nonce,
-    /// Figure 12-18: PN5 to PN0).
+    /// Figure 12-21: PN5 to PN0).
     pub struct NoncePacketNumber[6] (big) {
         pub value, with_value: (u64) = 0..48;
     }
@@ -210,7 +210,7 @@ oer_portable_wire::bitfield! {
     /// The CCM Nonce Flags octet: the priority (the TID of QoS data), the
     /// management bit, and with SPP A-MSDU the A-MSDU Present bit.
     /// SOURCE: IEEE Std 802.11-2020, 12.5.3.3.4 (Construct CCM nonce,
-    /// Figure 12-18); with SPP the A-MSDU Present bit joins the priority as
+    /// Figure 12-22); with SPP the A-MSDU Present bit joins the priority as
     /// Linux v6.12 `ccmp_special_blocks` does.
     pub struct CcmNonceFlags[1] (little) {
         pub priority, with_priority: (Tid) = 0..4;
