@@ -1,9 +1,5 @@
 use super::*;
-use core::{
-    cell::RefCell,
-    pin::pin,
-    task::{Context, Poll, Waker},
-};
+use core::cell::RefCell;
 
 /// What the fake timer was asked, in order.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,18 +59,14 @@ fn at(pc: u32) -> Interrupted {
     }
 }
 
-/// The stop's account, `each` run at every period it waits, at most three.
-fn stop(sampler: &mut Sampler<'_, Fake<'_>, N>, mut each: impl FnMut()) -> Option<Account> {
-    let mut waits = 0;
-    let mut stop = pin!(sampler.stop(async |_| {
-        waits += 1;
-        assert!(waits < 4, "the handler hands it back at its next tick");
-        each();
-    }));
-    match stop.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
-        Poll::Ready(account) => account,
-        Poll::Pending => panic!("the test's periods are over at once"),
-    }
+/// The account of the session that runs: it is stopped, and `tick` is its
+/// next.
+fn stop(sampler: &mut Sampler<'_, Fake<'_>, N>, tick: impl FnOnce()) -> Option<Account> {
+    assert_eq!(sampler.ended(), None, "it runs until a tick finds the stop");
+    sampler.stop();
+    assert_eq!(sampler.ended(), None);
+    tick();
+    sampler.ended()
 }
 
 fn samples(sampler: &mut Sampler<'_, Fake<'_>, N>) -> Vec<(u32, u32)> {
@@ -198,11 +190,9 @@ fn a_session_that_ran_out_waits_for_its_stop_and_the_next_one_runs() {
         missed: 0,
         end: End::RanOut,
     });
-    assert_eq!(
-        stop(&mut sampler, || panic!("it needs no tick")),
-        ran_out,
-        "it waits already"
-    );
+    sampler.stop();
+    assert_eq!(sampler.ended(), ran_out);
+    assert_eq!(sampler.ended(), None, "an account is told once");
     // The stop it did not need is not the next session's.
     sampler.start(period(1000)).unwrap();
     handler.tick(at(5));

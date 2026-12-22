@@ -49,7 +49,7 @@ accounting keep the HAL's existing exclusive writer protocol.
 entry `I` above the levels it wants to see. T1's handler takes its entry
 as the event: its interrupt part strobes T1's acknowledgement and cannot
 read the group's status words. Between `start`
-and `stop` the timer runs an absolute schedule: tick `k` is due
+and the tick after `stop` the timer runs an absolute schedule: tick `k` is due
 `(k + 1) * period` after the start on the timer's own counter, and each
 tick moves the alarm one period on without a reload, so handler latency
 shifts no later tick; a tick due under masked interrupts fires where they
@@ -64,7 +64,7 @@ flag: the session (the timer's program with the schedule and the account)
 goes to the handler at the start and back at its end; a stop is found at the
 next tick; and the samples, `N` of 12 octets each, are taken by the task
 (`Sampler::sample`). A sample that finds its queue full is left out, and the
-session's `Account` counts it as missed: it falls into the busiest
+session's `Account` (`Sampler::ended`) counts it as missed: it falls into the busiest
 stretches, so a reader with many missed gives no shares. A tick that finds a
 stop sends none, stops the timer and hands the session back. The start runs
 with the hart's interrupts masked, so that the first tick finds the session.

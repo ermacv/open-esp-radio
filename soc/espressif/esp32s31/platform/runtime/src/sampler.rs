@@ -2,7 +2,8 @@
 //! it: T0 for hart 0, T1 for hart 1.
 //!
 //! The image binds the timer's interrupt above every level it wants to see. A
-//! session runs between [`Sampler::start`] and [`Sampler::stop`]; outside it
+//! session runs from [`Sampler::start`] until the tick after
+//! [`Sampler::stop`], and [`Sampler::ended`] gives its account; outside it
 //! the timer is stopped, and nothing enters the handler.
 //!
 //! The schedule is absolute: tick `k` is due `(k + 1) * period` after the
@@ -333,7 +334,7 @@ pub enum StartRefused {
 
 enum State<A> {
     Idle(A),
-    Running(Period),
+    Running,
 }
 
 /// The task's end.
@@ -352,9 +353,9 @@ impl<A: Alarm, const N: usize> Sampler<'_, A, N> {
     ///
     /// [`StartRefused`]; what was there stays.
     pub fn start(&mut self, period: Period) -> Result<(), StartRefused> {
-        let alarm = match core::mem::replace(&mut self.state, State::Running(period)) {
+        let alarm = match core::mem::replace(&mut self.state, State::Running) {
             State::Idle(alarm) => alarm,
-            running @ State::Running(_) => {
+            running @ State::Running => {
                 self.state = running;
                 return Err(StartRefused::Running);
             }
@@ -385,26 +386,23 @@ impl<A: Alarm, const N: usize> Sampler<'_, A, N> {
         self.samples.try_receive().ok()
     }
 
-    /// Stop the session that runs and take its account; `None` when none
-    /// does. The samples that wait stay for [`Self::sample`].
-    ///
-    /// `period` waits out one of its session's: the handler hands the session
-    /// back at its next tick, and while it has it the timer runs.
-    pub async fn stop(&mut self, mut period: impl AsyncFnMut(Duration)) -> Option<Account> {
-        let State::Running(of) = self.state else {
-            return None;
-        };
-        // One that ran out by itself, or does so now, leaves the stop to the
-        // next session's first tick, which lets it go.
-        put(&self.stops, Stop);
-        loop {
-            if let Ok(session) = self.ended.try_receive() {
-                let account = session.account();
-                self.state = State::Idle(session.alarm);
-                return Some(account);
-            }
-            period(of.duration()).await;
+    /// Ask the session that runs to stop: the handler finds it at the next
+    /// tick, a period away at most. With none it does nothing.
+    pub fn stop(&mut self) {
+        if matches!(self.state, State::Running) {
+            // One that ran out by itself, or does so now, leaves the stop to
+            // the next session's first tick, which lets it go.
+            put(&self.stops, Stop);
         }
+    }
+
+    /// The account of a session that ended, once: from then on another may
+    /// start. The samples that wait stay for [`Self::sample`].
+    pub fn ended(&mut self) -> Option<Account> {
+        let session = self.ended.try_receive().ok()?;
+        let account = session.account();
+        self.state = State::Idle(session.alarm);
+        Some(account)
     }
 }
 
@@ -413,8 +411,7 @@ pub use chip::{SamplerTimer, Storage, Timer, Timer0, Timer1};
 
 #[cfg(target_arch = "riscv32")]
 mod chip {
-    use super::{Account, Alarm, Handler, Interrupted, Queues, Sampler, TargetRefused};
-    use oer_portable_clock::Timer as _;
+    use super::{Alarm, Handler, Interrupted, Queues, Sampler, TargetRefused};
     use oer_portable_time::Duration;
     use oer_soc_espressif_esp32s31_hal::peripherals::timg1_alarm::{
         Timg1AlarmInterrupt, Timg1AlarmParts, Timg1AlarmProgram, Timg1Timer1Interrupt,
@@ -643,20 +640,6 @@ mod chip {
     {
         fn default() -> Self {
             Self::new()
-        }
-    }
-
-    impl<I: Entry<Part = T::Interrupt> + 'static, const N: usize, T: SamplerTimer>
-        Sampler<'_, Timer<I, T>, N>
-    {
-        /// [`Sampler::stop`] on the image's time.
-        pub async fn stopped(&mut self) -> Option<Account> {
-            self.stop(async |period| {
-                let _passed = oer_portable_embassy_time::EmbassyClock
-                    .wait_for(period)
-                    .await;
-            })
-            .await
         }
     }
 }
