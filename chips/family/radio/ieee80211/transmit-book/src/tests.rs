@@ -240,6 +240,14 @@ impl<const N: usize, const H: usize, C, const B: usize> Model<N, H, C, B> {
         })
     }
 
+    /// [`Self::going`] of a frame the book gives: with its own lay's
+    /// answer.
+    fn given(&mut self, (at, laid): (Index<N>, Stamp)) -> (Index<N>, Buffer<B>) {
+        let going = self.going(at);
+        assert_eq!(laid, going.1.laid, "a frame goes with its own lay's answer");
+        going
+    }
+
     /// A frame going on the air: Retry set exactly when it went before.
     fn going(&mut self, buffer: Index<N>) -> (Index<N>, Buffer<B>) {
         assert!(!self.out(buffer), "a frame is in one chain at a time");
@@ -352,20 +360,20 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Free<N, C, u8, u8>
         write(it.bytes.get_mut(..length).unwrap_or_default());
     }
 
-    fn link_single(self, first: Index<N>, plan: &u8) -> LinkedView<'d, N, H, C, B> {
-        let going = self.0.going(first);
+    fn link_single(self, first: (Index<N>, Stamp), plan: &u8) -> LinkedView<'d, N, H, C, B> {
+        let going = self.0.given(first);
         LinkedView(self.0, self.1, Ppdu::Single(*plan), std::vec![going])
     }
 
     fn link_aggregate(
         self,
-        first: Index<N>,
-        rest: impl Iterator<Item = Index<N>>,
+        first: (Index<N>, Stamp),
+        rest: impl Iterator<Item = (Index<N>, Stamp)>,
         plan: &u8,
     ) -> LinkedView<'d, N, H, C, B> {
-        let mut frames = std::vec![self.0.going(first)];
-        for at in rest {
-            let going = self.0.going(at);
+        let mut frames = std::vec![self.0.given(first)];
+        for frame in rest {
+            let going = self.0.given(frame);
             frames.push(going);
         }
         LinkedView(self.0, self.1, Ppdu::Aggregate(*plan), frames)
@@ -384,21 +392,13 @@ struct LinkedView<'d, const N: usize, const H: usize, C, const B: usize>(
 impl<'d, const N: usize, const H: usize, C, const B: usize> Linked<C>
     for LinkedView<'d, N, H, C, B>
 {
-    type Laid = Stamp;
-
     fn start<K: Ieee80211Capabilities>(
         self,
         chain: C,
-        laid: Stamp,
         contention: Contention<K>,
         lifetime: RemainingLifetime,
     ) {
         let Self(model, hardware, ppdu, frames) = self;
-        assert_eq!(
-            Some(laid),
-            frames.first().map(|(_, head)| head.laid),
-            "a chain starts with its head's lay"
-        );
         model.contended.push(Contended::of(contention, lifetime));
         let went: Vec<(u16, bool)> = frames.iter().map(|(_, b)| (msdu(b), retry(b))).collect();
         let went = match (ppdu, went.as_slice()) {

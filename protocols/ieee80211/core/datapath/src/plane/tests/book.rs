@@ -189,32 +189,31 @@ impl<'d, C, S: Copy, A: Copy> Free<BUFFERS, C, S, A> for FreeView<'d, C, S, A> {
         write(&mut buffer.slot(&mut self.0.buffers)[..length]);
     }
 
-    fn link_single(self, first: Index<BUFFERS>, plan: &S) -> LinkedView<'d, C, S, A> {
+    fn link_single(self, (first, ()): (Index<BUFFERS>, ()), plan: &S) -> LinkedView<'d, C, S, A> {
         LinkedView(self.0, self.1, std::vec![first], Ppdu::Single(*plan))
     }
 
     fn link_aggregate(
         self,
-        first: Index<BUFFERS>,
-        rest: impl Iterator<Item = Index<BUFFERS>>,
+        (first, ()): (Index<BUFFERS>, ()),
+        rest: impl Iterator<Item = (Index<BUFFERS>, ())>,
         plan: &A,
     ) -> LinkedView<'d, C, S, A> {
         LinkedView(
             self.0,
             self.1,
-            core::iter::once(first).chain(rest).collect(),
+            core::iter::once(first)
+                .chain(rest.map(|(at, ())| at))
+                .collect(),
             Ppdu::Aggregate(*plan),
         )
     }
 }
 
 impl<'d, C, S, A> Linked<C> for LinkedView<'d, C, S, A> {
-    type Laid = ();
-
     fn start<K: Ieee80211Capabilities>(
         self,
         chain: C,
-        (): (),
         _contention: Contention<K>,
         lifetime: RemainingLifetime,
     ) {

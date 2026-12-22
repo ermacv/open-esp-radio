@@ -1,12 +1,13 @@
 //! The transmit device over the journal of register accesses, the MAC's
-//! queues answered by the HAL's model of them: what a single's end reads
-//! as, what an anomaly does, and what the MAC's reset ends.
+//! queues answered by the HAL's model of them: how an aggregate's frames are
+//! linked, what a chain's end reads as, what an anomaly does, and what the MAC's reset ends.
 
 extern crate std;
 
 use core::mem::MaybeUninit;
 use std::boxed::Box;
 
+use oer_chips_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
 use oer_chips_esp32s31_hal::radio::ieee80211::dma::space::HostDma;
 use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::TxPlace;
 use oer_chips_esp32s31_hal::radio::ieee80211::init::MacStopReset;
@@ -46,12 +47,38 @@ type Chain = u8;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Plan(Solicits, Chain);
 
-/// A legacy program at 6 Mb/s, power code 0, which keeps the queue's
-/// settings and the PSDU of its last single.
-#[derive(Default)]
-struct Program(core::cell::Cell<Option<(MacTxQueueSettings, usize)>>);
+/// The aggregate's plan of these tests: the least octets between two of its
+/// subframes' starts and its chain's number.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Burst(MacMinimumMpduLength, Chain);
 
-impl QueueProgram<Plan> for Program {
+/// A legacy program at 6 Mb/s, power code 0, which keeps the queue's
+/// settings and the PSDU of its last single, and those and what the device
+/// counted of its last aggregate.
+#[derive(Default)]
+struct Program(
+    core::cell::Cell<Option<(MacTxQueueSettings, usize)>>,
+    core::cell::Cell<Option<(MacTxQueueSettings, TxAmpdu)>>,
+);
+
+/// The program every chain of these tests goes by.
+fn program(queue: MacTxQueueSettings, length: MacLegacyLength) -> MacTxProgram {
+    MacTxProgram::Legacy(MacLegacyTxProgram::new(MacLegacyTxParameters {
+        control: MacTxControlFrame {
+            protection: MacTxProtection::None,
+            rate: MacLegacyRate::Ofdm6M,
+            power_primary: MacTxPowerCode::new(0),
+            power_alternate: MacTxPowerCode::new(0),
+        },
+        rate: MacLegacyRate::Ofdm6M,
+        length,
+        data_power: MacTxPowerCode::new(0),
+        response: MacLegacyTxResponse::Ack,
+        queue,
+    }))
+}
+
+impl QueueProgram<Plan, Burst> for Program {
     fn single<const B: usize>(
         &self,
         plan: &Plan,
@@ -60,30 +87,37 @@ impl QueueProgram<Plan> for Program {
         _powers: &MacTxPowerTable,
     ) -> Programmed {
         self.0.set(Some((settings, frame.psdu.octets())));
-        let response = match plan.0 {
-            Solicits::Nothing => MacLegacyTxResponse::None,
-            Solicits::Ack => MacLegacyTxResponse::Ack,
-            Solicits::BlockAck => MacLegacyTxResponse::BlockAck,
-        };
         Programmed {
-            program: MacTxProgram::Legacy(MacLegacyTxProgram::new(MacLegacyTxParameters {
-                control: MacTxControlFrame {
-                    protection: MacTxProtection::None,
-                    rate: MacLegacyRate::Ofdm6M,
-                    power_primary: MacTxPowerCode::new(0),
-                    power_alternate: MacTxPowerCode::new(0),
-                },
-                rate: MacLegacyRate::Ofdm6M,
-                length: MacLegacyLength::of_psdu(frame.psdu),
-                data_power: MacTxPowerCode::new(0),
-                response,
-                queue: settings,
-            })),
-            rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
+            program: program(settings, MacLegacyLength::of_psdu(frame.psdu)),
+            rate: RATE,
             solicits: plan.0,
         }
     }
+
+    fn minimum(&self, plan: &Burst) -> MacMinimumMpduLength {
+        plan.0
+    }
+
+    fn aggregate(
+        &self,
+        _plan: &Burst,
+        ampdu: TxAmpdu,
+        settings: MacTxQueueSettings,
+        _powers: &MacTxPowerTable,
+    ) -> ProgrammedAggregate {
+        self.1.set(Some((settings, ampdu)));
+        ProgrammedAggregate {
+            program: program(
+                settings,
+                MacLegacyLength::of_psdu(TxPsdu::<BYTES>::of(Length::ZERO, TxMic::None)),
+            ),
+            rate: RATE,
+        }
+    }
 }
+
+/// The rate of every chain of these tests.
+const RATE: PhyRate = PhyRate::Legacy(LegacyRate::Ofdm6M);
 
 /// The indications raised.
 #[derive(Default)]
@@ -169,7 +203,7 @@ struct Bench<'a, 'm, M: MacPlacement> {
     queues: &'a MacTransmitQueues<AsWritten>,
     mac: &'a mut WifiMacHal<'m, M>,
     installation: &'a mut TxInstallation<COUNT, BYTES>,
-    air: &'a mut TxAir<Chain, Plan>,
+    air: &'a mut TxAir<Chain, Plan, Burst>,
     program: &'a Program,
     powers: &'a MacTxPowerTable,
     counter: &'a Ticking,
@@ -180,7 +214,7 @@ impl<'m, M: MacPlacement> Bench<'_, 'm, M> {
     /// The device, lent for one call.
     fn device(
         &mut self,
-    ) -> TxDevice<'_, 'm, M, Program, Ticking, Raised, Chain, Plan, COUNT, BYTES> {
+    ) -> TxDevice<'_, 'm, M, Program, Ticking, Raised, Chain, Plan, Burst, COUNT, BYTES> {
         TxDevice {
             mac: &mut *self.mac,
             installation: &mut *self.installation,
@@ -205,20 +239,52 @@ impl<'m, M: MacPlacement> Bench<'_, 'm, M> {
     ) {
         let (contention, lifetime) = contention();
         let mut device = self.device();
-        let laid = Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, NoAggregate>::lay(
-            &mut device,
-            buffer,
-            link,
-            |bytes| {
-                bytes.fill(0x5a);
-                Length::constant::<24>()
-            },
-        );
-        let free =
-            Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, NoAggregate>::free(&mut device, queue)
-                .expect("the queue is free");
-        let linked = free.link_single(buffer, &Plan(solicits, chain));
-        linked.start(chain, laid, contention, lifetime);
+        let laid = lay(&mut device, buffer, link, Length::constant::<24>());
+        let free = Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, Burst>::free(&mut device, queue)
+            .expect("the queue is free");
+        let linked = free.link_single((buffer, laid), &Plan(solicits, chain));
+        linked.start(chain, contention, lifetime);
+    }
+
+    /// Lay an MPDU of each length of `frames` in its buffer for `I` on
+    /// `link`, link them in that order as one aggregate of `minimum` octets
+    /// at least between two subframes' starts and start it on `queue` as
+    /// chain `chain`.
+    fn send_aggregate<I: InterfaceRole, const F: usize>(
+        &mut self,
+        queue: Index<TX_QUEUES>,
+        frames: [(Index<COUNT>, usize); F],
+        link: &TxLink<I>,
+        minimum: MacMinimumMpduLength,
+        chain: Chain,
+    ) {
+        let (contention, lifetime) = contention();
+        let mut device = self.device();
+        let mut frames = frames
+            .map(|(at, length)| {
+                let length = Length::new(length).expect("the buffer holds it");
+                (at, lay(&mut device, at, link, length))
+            })
+            .into_iter();
+        let free = Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, Burst>::free(&mut device, queue)
+            .expect("the queue is free");
+        let head = frames.next().expect("a head");
+        let linked = free.link_aggregate(head, frames, &Burst(minimum, chain));
+        linked.start(chain, contention, lifetime);
+    }
+
+    /// `buffer`'s two counts of empty delimiters, its container's bit and
+    /// the buffer it is linked to.
+    fn frame(&self, buffer: Index<COUNT>) -> (u8, u8, bool, Option<Index<COUNT>>) {
+        let mut entry = *self.installation.bytes(buffer).entry;
+        let entry = WifiTxMetadataEntryMut::new(&mut entry);
+        let delimiters = entry.delimiters();
+        (
+            delimiters.deli_num(),
+            delimiters.cbw40_deli_num(),
+            entry.control().single(),
+            self.installation.next(buffer),
+        )
     }
 
     /// How many registers have been read.
@@ -233,14 +299,13 @@ impl<'m, M: MacPlacement> Bench<'_, 'm, M> {
     /// Where `queue`'s chain stands, as the device says.
     fn air_is(&mut self, queue: Index<TX_QUEUES>) -> AirIs<Chain> {
         let device = self.device();
-        Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, NoAggregate>::air_is(&device, queue)
+        Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, Burst>::air_is(&device, queue)
     }
 
     /// Settle a chain that ended: it comes back with the plan it went with.
     fn end(&mut self) -> Ending {
         let mut device = self.device();
-        let Some(ended) =
-            Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, NoAggregate>::ended(&mut device)
+        let Some(ended) = Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, Burst>::ended(&mut device)
         else {
             return Ending::Nothing;
         };
@@ -252,7 +317,10 @@ impl<'m, M: MacPlacement> Bench<'_, 'm, M> {
                 assert_eq!(plan.1, chain, "the plan is its own chain's");
                 Ending::Settled(chain, outcome)
             }
-            Sent::Aggregate { plan, .. } => match plan {},
+            Sent::Aggregate { plan, outcome } => {
+                assert_eq!(plan.1, chain, "the plan is its own chain's");
+                Ending::Aggregate(chain, outcome)
+            }
         }
     }
 }
@@ -264,6 +332,20 @@ enum Ending {
     Nothing,
     Unsettled,
     Settled(Chain, TxSingleOutcome),
+    Aggregate(Chain, TxAggregateOutcome),
+}
+
+/// Lay an MPDU of `length` octets in `buffer` on `link`.
+fn lay<M: MacPlacement, I: InterfaceRole>(
+    device: &mut TxDevice<'_, '_, M, Program, Ticking, Raised, Chain, Plan, Burst, COUNT, BYTES>,
+    buffer: Index<COUNT>,
+    link: &TxLink<I>,
+    length: Length<BYTES>,
+) -> TxLaid<BYTES> {
+    Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, Burst>::lay(device, buffer, link, |bytes| {
+        bytes.fill(0x5a);
+        length
+    })
 }
 
 /// `run` over a bench: the MAC opened on the journal, an installation of
@@ -415,8 +497,7 @@ fn an_end_read_and_not_settled_is_given_again() {
         for _ in 0..2 {
             let mut device = bench.device();
             assert!(
-                Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, NoAggregate>::ended(&mut device)
-                    .is_some()
+                Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, Burst>::ended(&mut device).is_some()
             );
         }
         assert_eq!(bench.air_is(QUEUE), AirIs::Sending(8));
@@ -590,11 +671,11 @@ fn a_block_ack_completion_without_its_bit_reads_as_no_block_ack() {
         0,
     )
     .with_ack_snr_model(snr);
-    assert_eq!(read(&tx), Read::End(SingleIs::Sent));
+    assert_eq!(read(&tx), Read::End(EndIs::Sent));
     let rate = PhyRate::Legacy(LegacyRate::Ofdm6M);
     let end = |received| {
         let block_ack = MacHtAmpduCompletionObservation::new_model(tx, 0, 0, 0b1, received);
-        outcome(SingleIs::Sent, answered(&block_ack), rate)
+        outcome(EndIs::Sent, answered(&block_ack), rate)
     };
     assert_eq!(
         end(false),
@@ -717,8 +798,7 @@ fn the_reset_ends_every_chain_not_settled_aborted() {
         {
             let mut device = bench.device();
             assert!(
-                Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, NoAggregate>::ended(&mut device)
-                    .is_some()
+                Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, Burst>::ended(&mut device).is_some()
             );
         }
         bench
@@ -773,4 +853,178 @@ fn a_start_gives_its_program_the_heads_interface_key_entry_zero_and_the_publicat
             Some((expected(MacInterface::Station), 28))
         );
     });
+}
+
+/// The minimum of the aggregates below.
+const MINIMUM: MacMinimumMpduLength =
+    MacMinimumMpduLength::octets(oer_portable_bounded::bits::U32::constant::<60>());
+
+/// Three frames in buffers of no order. The first, 34 octets with its FCS,
+/// takes 40 with its delimiter and padding and so five empty delimiters; the
+/// second, 61, passes the minimum; the last takes nothing after it. The
+/// program is told the sum, 60 + 68 + 32, the frames, and the minimum the
+/// delimiters were counted with.
+#[test]
+fn an_aggregate_is_linked_in_the_books_order_and_told_whole_to_its_program() {
+    bench(|bench| {
+        let [a, b, c] = [2, 0, 3].map(|at| Index::<COUNT>::new(at).expect("a buffer"));
+        bench.send_aggregate::<AccessPoint, 3>(
+            QUEUE,
+            [(a, 30), (b, 57), (c, 24)],
+            &TxLink::OPEN,
+            MINIMUM,
+            9,
+        );
+        assert_eq!(bench.frame(a), (5, 5, false, Some(b)));
+        assert_eq!(bench.frame(b), (0, 0, false, Some(c)));
+        assert_eq!(bench.frame(c), (0, 0, false, None));
+        let (settings, ampdu) = bench.program.1.get().expect("an aggregate's program");
+        assert_eq!(settings.interface, MacInterface::AccessPoint);
+        assert_eq!(
+            (ampdu.length.get(), ampdu.count.get(), ampdu.minimum),
+            (160, 3, MINIMUM)
+        );
+        assert_eq!(bench.program.0.get(), None, "no single's program");
+        assert_eq!(bench.queues.is(MODEL_QUEUE), QueueIs::Published);
+        assert_eq!(bench.queues.publications(MODEL_QUEUE), 1);
+        assert_eq!(bench.air_is(QUEUE), AirIs::Sending(9));
+    });
+}
+
+/// A protected frame's MIC is in its subframe: 24 octets, the MIC's eight
+/// and the FCS's four, forty with the delimiter.
+#[test]
+fn an_aggregates_length_holds_the_mic_the_mac_appends() {
+    bench(|bench| {
+        let second = Index::constant::<1>();
+        bench.send_aggregate::<Station, 2>(
+            QUEUE,
+            [(FIRST, 24), (second, 24)],
+            &TxLink::CCMP128,
+            MacMinimumMpduLength::octets(U32::ZERO),
+            1,
+        );
+        let (_, ampdu) = bench.program.1.get().expect("an aggregate's program");
+        assert_eq!((ampdu.length.get(), ampdu.count.get()), (80, 2));
+        assert_eq!(bench.frame(FIRST), (0, 0, false, Some(second)));
+    });
+}
+
+/// A frame that goes again is linked anew: nothing of the chain it went in
+/// is left in its entry or its link word.
+#[test]
+fn a_frame_kept_of_an_aggregate_goes_alone_without_its_delimiters_and_its_link() {
+    bench(|bench| {
+        let second = Index::constant::<1>();
+        bench.send_aggregate::<Station, 2>(
+            QUEUE,
+            [(FIRST, 24), (second, 24)],
+            &TxLink::OPEN,
+            MINIMUM,
+            1,
+        );
+        assert_eq!(bench.frame(FIRST), (7, 7, false, Some(second)));
+        bench.queues.take_on_air(MODEL_QUEUE);
+        bench.queues.end(MODEL_QUEUE);
+        assert!(matches!(bench.end(), Ending::Aggregate(1, _)));
+        let (contention, lifetime) = contention();
+        let mut device = bench.device();
+        let laid = TxLaid {
+            interface: MacInterface::Station,
+            psdu: TxPsdu::of(Length::constant::<24>(), TxMic::None),
+        };
+        let free = Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, Burst>::free(&mut device, QUEUE)
+            .expect("the queue is free");
+        free.link_single((FIRST, laid), &Plan(Solicits::Ack, 2))
+            .start(2, contention, lifetime);
+        assert_eq!(bench.frame(FIRST), (0, 0, false, None));
+    });
+}
+
+/// An aggregate's ends through the queue: a completion no BlockAck answered,
+/// a timeout edge before the air took it, an anomaly the reset ends.
+#[test]
+fn an_aggregate_ends_as_its_queue_says() {
+    bench(|bench| {
+        let frames = [(FIRST, 24), (Index::constant::<1>(), 24)];
+        let send = |bench: &mut Bench<'_, '_, _>, chain| {
+            bench.send_aggregate::<Station, 2>(QUEUE, frames, &TxLink::OPEN, MINIMUM, chain);
+        };
+        send(bench, 1);
+        bench.queues.take_on_air(MODEL_QUEUE);
+        bench.queues.end(MODEL_QUEUE);
+        assert_eq!(
+            bench.end(),
+            Ending::Aggregate(1, TxOutcome::Ended(AggregateEnd::AckTimeout(once(RATE))))
+        );
+        assert_eq!(bench.air_is(QUEUE), AirIs::Free);
+
+        send(bench, 2);
+        bench.queues.time_out(MODEL_QUEUE);
+        assert_eq!(
+            bench.end(),
+            Ending::Aggregate(2, TxOutcome::Ended(AggregateEnd::ContentionLimit(None)))
+        );
+        assert_eq!(bench.air_is(QUEUE), AirIs::Free);
+
+        send(bench, 3);
+        let refused = status(4, 16);
+        bench.queues.take_on_air(MODEL_QUEUE);
+        bench.queues.end_with(MODEL_QUEUE, refused.0, refused.1);
+        assert_eq!(bench.end(), Ending::Unsettled);
+        assert_eq!(bench.raised.0, 1);
+        bench
+            .air
+            .ended_by_reset(&MacStopReset::for_host_model().transmit);
+        assert_eq!(
+            bench.end(),
+            Ending::Aggregate(3, TxOutcome::Indeterminate(IndeterminateCause::Aborted))
+        );
+    });
+}
+
+/// Every kind of end reads as an aggregate's; only a chain that went out and
+/// whose BlockAck's bit is set is delivered, with its window.
+#[test]
+fn an_aggregate_is_delivered_by_its_block_ack_alone() {
+    let snr = MacAckSnr::from_bits_model(27);
+    let tx = MacTxCompletionObservation::new_model(
+        MacTxCompletionStatus::Named(TxCompletionStatus::Success),
+        0,
+    )
+    .with_ack_snr_model(snr);
+    let end = |is, received| {
+        let block_ack = MacHtAmpduCompletionObservation::new_model(tx, 0, 4_093, 0b1011, received);
+        aggregate_outcome(is, &block_ack, RATE)
+    };
+    let lost = TxOutcome::Ended(AggregateEnd::AckTimeout(once(RATE)));
+    assert_eq!(
+        end(EndIs::Sent, true),
+        TxOutcome::Ended(AggregateEnd::Delivered {
+            air: once(RATE),
+            report: BlockAckReport::new(
+                SequenceNumber::new(4_093).expect("a sequence number"),
+                0b1011
+            ),
+            ack: snr,
+        })
+    );
+    assert_eq!(end(EndIs::Sent, false), lost);
+    assert_eq!(end(EndIs::AckTimeout, true), lost);
+    assert_eq!(
+        end(EndIs::CtsTimeout, true),
+        TxOutcome::Ended(AggregateEnd::CtsTimeout(None))
+    );
+    assert_eq!(
+        end(EndIs::NotSent, true),
+        TxOutcome::Ended(AggregateEnd::ContentionLimit(None))
+    );
+    assert_eq!(
+        end(EndIs::KeyRefused, true),
+        TxOutcome::Indeterminate(IndeterminateCause::KeyRefused)
+    );
+    assert_eq!(
+        end(EndIs::Aborted, true),
+        TxOutcome::Indeterminate(IndeterminateCause::Aborted)
+    );
 }

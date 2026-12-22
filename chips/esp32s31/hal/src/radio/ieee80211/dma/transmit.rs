@@ -352,6 +352,15 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
         TxBufferBytes { entry, mpdu, tail }
     }
 
+    /// The buffer whose descriptor `buffer`'s link word names, for a test.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn next(&self, buffer: Index<N>) -> Option<Index<N>> {
+        let next = buffer.entry(self.descriptors).layout().next().read();
+        Index::every().into_iter().find(|to| {
+            next == WifiTxDmaDescriptorNext::ZERO.with_address(Some(to.read(&self.addresses)))
+        })
+    }
+
     /// The address of `buffer`'s descriptor: a chain's head for a start.
     pub fn head(&self, buffer: Index<N>) -> DmaRef<WifiTxDmaDescriptor> {
         buffer.read(&self.addresses)

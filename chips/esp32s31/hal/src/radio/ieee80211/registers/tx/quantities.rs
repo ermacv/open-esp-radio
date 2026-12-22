@@ -180,6 +180,18 @@ impl MacHtLength {
         Self(NonZeroU16::MIN.saturating_add(u16::from_le_bytes([low, high]).saturating_sub(1)))
     }
 
+    /// The octets of an A-MPDU, delimiters and padding included. Its sender
+    /// bounds it by the recipient's Maximum A-MPDU Length, whose longest is
+    /// the field's; a longer one, which it never makes, reads as the
+    /// longest.
+    pub const fn of_ampdu(octets: u32) -> Self {
+        const LONGEST: u32 = u16::MAX as u32;
+        let [low, high, ..] = if octets < LONGEST { octets } else { LONGEST }.to_le_bytes();
+        // An A-MPDU holds a delimiter, so it is not empty: one more than its
+        // octets less one is its octets.
+        Self(NonZeroU16::MIN.saturating_add(u16::from_le_bytes([low, high]).saturating_sub(1)))
+    }
+
     /// The octets as HT-SIG's LENGTH holds them.
     pub const fn get(self) -> u16 {
         self.0.get()
@@ -352,9 +364,20 @@ impl MacHeSpatialReuse {
 pub struct MacMinimumMpduLength(U32<{ protection::MINIMUM_MPDU_LENGTH_CBW20_WIDTH }>);
 
 impl MacMinimumMpduLength {
+    /// The width of its fields in bits.
+    pub const WIDTH: u32 = protection::MINIMUM_MPDU_LENGTH_CBW20_WIDTH;
+
+    /// The most octets its fields hold.
+    pub const MAX: u32 = protection::MINIMUM_MPDU_LENGTH_CBW20_MAX;
+
     /// `octets` octets.
     pub const fn octets(octets: U32<{ protection::MINIMUM_MPDU_LENGTH_CBW20_WIDTH }>) -> Self {
         Self(octets)
+    }
+
+    /// The octets.
+    pub const fn get(self) -> u32 {
+        self.0.get()
     }
 
     /// The octets as an HE PPDU's lanes hold them.

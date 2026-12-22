@@ -124,8 +124,9 @@ pub trait Device<const N: usize, const BYTES: usize, const H: usize, C: Copy, S,
 
     /// Lay a frame of `link` in `buffer`, which no list but the free list
     /// held and no chain holds: `write` writes its bytes and answers their
-    /// length. The answer is what the start of a chain this frame heads
-    /// needs of the lay, which the book keeps beside the frame's record.
+    /// length. The answer is what a chain this frame goes in needs of the
+    /// lay, which the book keeps beside the frame's record and gives with
+    /// the frame at each link.
     fn lay<I: InterfaceRole>(
         &mut self,
         buffer: Index<N>,
@@ -138,7 +139,7 @@ pub trait Device<const N: usize, const BYTES: usize, const H: usize, C: Copy, S,
 /// links a chain.
 pub trait Free<const N: usize, C, S, A>: Sized {
     /// The chain linked and not yet started.
-    type Linked: Linked<C, Laid = Self::Laid>;
+    type Linked: Linked<C>;
     /// What a lay answered of its frame.
     type Laid;
 
@@ -146,33 +147,30 @@ pub trait Free<const N: usize, C, S, A>: Sized {
     /// no chain holds, to `write`: its bytes, for another send.
     fn rewrite(&mut self, buffer: Index<N>, write: impl FnOnce(&mut [u8]));
 
-    /// Link `first` alone, as a single MPDU sent as `plan` says.
-    fn link_single(self, first: Index<N>, plan: &S) -> Self::Linked;
+    /// Link the frame `first`, its buffer and what its lay answered, alone,
+    /// as a single MPDU sent as `plan` says.
+    fn link_single(self, first: (Index<N>, Self::Laid), plan: &S) -> Self::Linked;
 
-    /// Link `first` and each of `rest`, in their order, as one aggregate
-    /// sent as `plan` says.
+    /// Link the frame `first` and each of `rest`, in their order, each its
+    /// buffer and what its lay answered, as one aggregate sent as `plan`
+    /// says.
     fn link_aggregate(
         self,
-        first: Index<N>,
-        rest: impl Iterator<Item = Index<N>>,
+        first: (Index<N>, Self::Laid),
+        rest: impl Iterator<Item = (Index<N>, Self::Laid)>,
         plan: &A,
     ) -> Self::Linked;
 }
 
 /// A linked chain: it alone starts, with the book's value of it.
 pub trait Linked<C>: Sized {
-    /// What a lay answered of its frame.
-    type Laid;
-
-    /// Start the chain, whose head's lay answered `laid`, with
-    /// `contention`, its category's AIFSN and the backoff drawn for this
+    /// Start the chain with `contention`, its category's AIFSN and the backoff drawn for this
     /// start, and `lifetime`, the time its frames have left to live,
     /// carrying `chain` to its settlement. The device writes the three with
     /// the start and keeps none.
     fn start<K: Ieee80211Capabilities>(
         self,
         chain: C,
-        laid: Self::Laid,
         contention: Contention<K>,
         lifetime: RemainingLifetime,
     );
@@ -249,10 +247,10 @@ impl<const N: usize> List<N> {
 pub struct Book<R, L, const N: usize, const H: usize> {
     /// Each buffer's record: the engine's, carried and never read here.
     records: [R; N],
-    /// What the device answered of each buffer's last lay, for the start of
-    /// the chain it heads: carried and never read here. As a record, the
-    /// default stands in a buffer no lay wrote, which no list but the free
-    /// one holds, and so reaches no start.
+    /// What the device answered of each buffer's last lay, given with the
+    /// frame to each chain it goes in: carried and never read here. As a
+    /// record, the default stands in a buffer no lay wrote, which no list
+    /// but the free one holds, and so reaches no link.
     laid: [L; N],
     /// Each buffer's next in its list: read only within the list's length.
     links: [Index<N>; N],
@@ -306,8 +304,7 @@ pub trait DeviceTypes {
     type BlockAck;
     /// The air's denial.
     type Denial;
-    /// What a lay answers of its frame, for the start of a chain the frame
-    /// heads.
+    /// What a lay answers of its frame, for each chain the frame goes in.
     type Laid: Copy + Default;
 }
 
@@ -381,15 +378,15 @@ where
         // the count is exact.
         let mut count = ChainLength::constant::<1>();
         let linked = match &ppdu {
-            Ppdu::Single(plan) => free.link_single(first, plan),
+            Ppdu::Single(plan) => free.link_single((first, first.read(&book.laid)), plan),
             Ppdu::Aggregate(plan) => free.link_aggregate(
-                first,
+                (first, first.read(&book.laid)),
                 frames
                     .take_while(|(_, record)| publication.joins(record) == Joins::Yes)
                     .take(CHAIN_FRAMES.saturating_sub(1))
                     .map(|(at, _)| {
                         count = count.increment();
-                        at
+                        (at, at.read(&book.laid))
                     }),
                 plan,
             ),
@@ -403,12 +400,7 @@ where
             .take(count.get().saturating_sub(1))
             .map(|(_, record)| record);
         let lifetime = publication.lifetime(head, rest);
-        linked.start(
-            Chain { queue, count },
-            first.read(&book.laid),
-            contention,
-            lifetime,
-        );
+        linked.start(Chain { queue, count }, contention, lifetime);
         Published::Sent
     }
 
