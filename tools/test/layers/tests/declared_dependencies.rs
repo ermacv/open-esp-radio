@@ -679,10 +679,17 @@ fn production_writers(root: &Path, library: &str, word: &str) -> Result<Vec<Stri
 #[test]
 fn every_dependency_a_tool_declares_is_named_by_its_code() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let found: Vec<_> = ["tools/", "analysis/", "board/"]
-        .into_iter()
-        .flat_map(|host| scan(&root, host).unwrap_or_else(|Unreadable(reason)| panic!("{reason}")))
-        .collect();
+    let found: Vec<_> = [
+        "tools/",
+        "build/",
+        "analysis/",
+        "board/",
+        "lab/",
+        "hil/host/",
+    ]
+    .into_iter()
+    .flat_map(|host| scan(&root, host).unwrap_or_else(|Unreadable(reason)| panic!("{reason}")))
+    .collect();
     assert!(
         found.is_empty(),
         "declared and not named by code of their kind (remove the entry, or move it to the \

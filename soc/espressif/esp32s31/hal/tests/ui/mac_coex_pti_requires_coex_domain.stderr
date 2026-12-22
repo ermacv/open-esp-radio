@@ -22,4 +22,4 @@ note: constructor is not visible here due to private fields
   --> $WORKSPACE/soc/espressif/family/radio/coex/src/pti.rs
    |
    | pub struct CoexPti(oer_portable_values_bounded::Index<16>);
-   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ private field
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ private field

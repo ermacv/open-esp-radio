@@ -24,8 +24,9 @@ listed role whose package does not exist yet waits in `AWAITED_ROLES`. Other
 packages follow their root: protocol leaves (`wire`, `cipher`, `port`,
 `model`, `runtime`, otherwise a core; `instrumentation` is an
 `ObservationContract`), `protocols/{radio,network}` shared vocabulary,
-`portable/{mmio,riscv}` hardware access, `portable/embassy/*` adapters,
-other `portable/` support, firmware images and tools.
+`portable/machine/*` hardware access but `hot`, `portable/embassy/*` adapters,
+the other groups of `portable/` support, firmware images, and the host's roots
+(`tools/`, `build/`, `analysis/`, `board/`, `lab/`, `hil/host/`) tools.
 
 | Role | Packages | Direct normal dependencies allowed |
 | --- | --- | --- |
@@ -45,7 +46,7 @@ other `portable/` support, firmware images and tools.
 | `HilBinding` | `hil/services/{aes,ecc-facts,profile,profile-shares,radio-pair,timer-facts}`: the AES service's dictionary and handler over the crypto engine contract, and the pair probes', the ECC probe's and the timer probe's dictionaries | HIL protocol and agent, observation contracts, shared vocabulary, wire, port, runtime, portable without `portable/ports/clock` and `tools/test/time-virtual` (the values of `portable/values/time`, not its ports) |
 | `HilImage` | `hil/images/*` | the application entry (each depends on it), the HIL agent on the entry, HIL bindings, agent and protocol, portable, Embassy adapters |
 
-| `TestSupport` | `tools/test/journal` | portable, hardware access |
+| `TestSupport` | `tools/test/journal`, `tools/test/time-virtual` | portable, hardware access, the tests' time |
 
 Roles outside this table keep their own rules. The backend rule holds for
 facts, PAC, HAL, drivers, adapters, platform, platform contracts, observation
@@ -95,7 +96,7 @@ member's manifest:
   passes over the host tools for the same reason.
 
 `no_product_package_reaches_a_host_tool`: a package whose role is not
-`Tool` has no normal dependency on one of role `Tool` (`tools/*`, `analysis/*` and
+`Tool` has no normal dependency on one of role `Tool` (the host's roots and
 `hil/scenarios/*`), so what a host tool takes reaches no product package;
 `the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools`
 holds the refused edges (from a chip package, a portable package, test
@@ -167,8 +168,8 @@ is gone both fail, so every list only shrinks:
 
 - A state is a sum (`CLAUDE.md`). Clippy's `struct_excessive_bools` and
   `fn_params_excessive_bools` are errors in the whole workspace, at the
-  root's `max-struct-bools = 1` and `max-fn-params-bools = 0`; the tools
-  (`tools/`) read `tools/clippy.toml`, whose thresholds never fire (255).
+  root's `max-struct-bools = 1` and `max-fn-params-bools = 0`; the host's
+  roots read `tools/clippy.toml`, whose thresholds never fire (255).
   The packages outside the Wi-Fi path not yet clean, by the list
   `DEFERRED_BOOL_LINTS`, each with its two counts (a record) and what
   cleans it, expect the lints at their crate root with that step as the
@@ -243,7 +244,7 @@ function: a symbol made global inside an assembler macro is not seen.
 
 ## Declared dependencies
 
-`tests/declared_dependencies.rs` reads each package under `tools/` and fails
+`tests/declared_dependencies.rs` reads each package of the host's roots and fails
 on a dependency its sources of that kind never name: a normal one by the
 production modules of the library and the binaries (items under `cfg(test)`
 and `cfg(all(test, ...))`, and the files they load, are test code), a

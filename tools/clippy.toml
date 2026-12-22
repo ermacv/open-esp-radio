@@ -1,6 +1,7 @@
 # The host code's configuration: every package under `tools/` reads it but
 # the layer tests (their own file keeps the rule's thresholds), and every package under
-# `analysis/` and `board/`, whose `clippy.toml` is a link to this file.
+# `build/`, `analysis/`, `board/`, `lab/` and `hil/host/`, whose `clippy.toml` is a link
+# to this file.
 disallowed-methods = [
     { path = "oer_soc_espressif_family_platform_interrupt_table::__private::EntryProof::new", reason = "interrupt entry implementations and handler/cell proofs come from interrupt_table!" },
     { path = "oer_soc_espressif_family_platform_interrupt_table::__private::vector", reason = "an entry's part and its witness are lent by its vector alone, which interrupt_table! generates" },

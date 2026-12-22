@@ -507,13 +507,28 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   admission in the whole run are debt to remove, never a precedent to
   repeat.
 - **Where code goes** ([docs/repository-layout.md](docs/repository-layout.md)):
-  `tools/<domain>/` the developer's machine, `analysis/` the analyzer of
-  binaries, which names no vendor, no chip and nothing of this repository
-  but `portable/`, `board/` what the host does with one board plugged into
-  it, which knows of no laboratory, `portable/` libraries bound to
-  no chip, no vendor, no radio and no image: values and time, formats and
-  records, the architecture's instructions and volatile access, memory and
-  the hand-over, `protocols/` sans-IO protocols,
+  `build/` how an image comes of facts and code: the facts' model and its
+  renders, the register model, the link's scripts, the image's pipeline and
+  its checks, the pins of what comes from outside; it stands on `portable/`,
+  `analysis/` and the two domains under all host code, `tools/os` and
+  `tools/repository`,
+  `analysis/` the analyzer of binaries, which names no vendor, no chip and
+  nothing of this repository but `portable/`,
+  `board/` what the host does with one board plugged into it, which knows
+  of no laboratory,
+  `lab/` which boards a laboratory has, who uses them and since when, and
+  its equipment; it asks nothing of who has none,
+  `tools/<domain>/` the rest of the developer's machine: the program over
+  the roots before it (`fw`), the comparison with the vendor, the checks of
+  the repository, and what all host code stands on,
+  `portable/` libraries bound to no chip, no vendor, no radio and no image,
+  in six groups that answer one question each: `values` (what is data said
+  in?), `ports` (what do the surroundings give?), `records` (what is told
+  outside?), `crypto` (who computes, and by which contract?), `memory`
+  (where does it lie, and who may touch it now?) and `machine` (how is the
+  processor spoken to?); a group stands on `values` and on itself, and what
+  answers none of them lies with its reader,
+  `protocols/` sans-IO protocols,
   `ip/` the pieces of hardware that name no chip, each a unit
   (`ip/<vendor>/<unit>`: `facts/`, its registers and commands, how a word
   is accessed, how its words divide among owners and what it asks of what
@@ -530,17 +545,18 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   blocks of it, `soc/<vendor>/<soc>/entry` its application entry), `oer/` the
   application entry an image uses, `examples/` examples on it, `hil/` checks
   on hardware (`agent`, `services`, `images` on the entry, `probes` below
-  it, `scenarios` their host programs). A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. Executables only in `examples/`, `hil/`,
-  `tools/`, `analysis/` and a chip's `bootstrap`. A crate's code and its build recipe
+  it, `scenarios` their host programs, `host` the link, the harness and
+  `cargo hil`). A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. Executables only in `examples/`, `hil/`,
+  `tools/`, `build/`, `analysis/`, `lab/` and a chip's `bootstrap`. A crate's code and its build recipe
   are two things. The code (`src/`, `[dependencies]`) runs on the chip;
   the recipe (`build.rs`, `[build-dependencies]`) runs on the host, is a
-  thin line that calls a tool of `tools/`, and depends on tools alone, so
-  that no recipe compiles the code of a crate of `soc/`, `protocols/`,
-  `oer/`, `hil/` or `examples/` for the host (`portable/` libraries may be
-  among a tool's dependencies). `soc/` holds what runs on the chip and
+  thin line that calls a package of `build/`, names no other root, and
+  reaches nothing that opens a network or a vendor's file or starts a
+  program; so no recipe compiles the code of a crate of `soc/`,
+  `protocols/`, `oer/`, `hil/` or `examples/` for the host. `soc/` holds what runs on the chip and
   the data about the chip (the facts' TOML); the facts' model
   (`build/chip/facts`), its renders and the links (`build/chip/render`)
-  are tools. A value derived from the facts is computed once, by the tool,
+  are the host's. A value derived from the facts is computed once, by the tool,
   and rendered as a constant the code reads; where the code must compute
   it too, a check at compile time compares it with the rendered constant.
   A recipe with logic of its own, a product crate in a recipe's closure
@@ -556,8 +572,8 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   and its type in the chip's register model.
   A module read by one crate lives in that crate, unless a rule names its
   home (a hand-over between contexts is `portable/memory/hand-over`'s, whoever
-  reads it). Any other module enters `portable/` with two readers in the
-  build, each using it for its own purpose (a crate that only passes on
+  reads it). Any other module enters `portable/` where it answers the
+  question of a group and has two readers in the build, each using it for its own purpose (a crate that only passes on
   another's types is not a reader), named in the pull request. `portable/` holds no mechanism of the
   platform: nothing whose contract names an entry, a level, a line, a waker
   or an executor. An existing module of these kinds is debt to remove,
@@ -577,7 +593,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   services whose every endpoint has a handler (`oer_protocols_hil_agent::service!`);
   several scenarios share one image. A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. A HIL image is built on the product API
   (`oer`) and takes its runs' control at runtime from the host. Stand
-  equipment, its drivers and its ESP-IDF peer firmware belong to `lab`.
+  equipment, its drivers and its ESP-IDF peer firmware belong to `lab/`.
 
 ## Subsystem contracts
 
