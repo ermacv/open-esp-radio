@@ -168,14 +168,15 @@ impl<const N: usize> OwnedEapolFrame<N> {
         self.bytes.clear();
     }
 
+    /// A copy of the packet `bytes` begins with, without what follows it.
     pub fn try_copy(
         interface: RsnInterface,
         peer: Eui48,
         bytes: &[u8],
     ) -> Result<Self, EapolCopyError> {
-        EapolKeyFrame::parse(bytes).map_err(EapolCopyError::Invalid)?;
-        let owned =
-            heapless::Vec::from_slice(bytes).map_err(|_| EapolCopyError::CapacityExceeded)?;
+        let packet = EapolKeyFrame::parse(bytes).map_err(EapolCopyError::Invalid)?;
+        let owned = heapless::Vec::from_slice(packet.bytes())
+            .map_err(|_| EapolCopyError::CapacityExceeded)?;
         Ok(Self {
             interface,
             peer,

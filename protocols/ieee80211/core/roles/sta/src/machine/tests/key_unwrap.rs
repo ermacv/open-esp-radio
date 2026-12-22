@@ -134,3 +134,16 @@ fn an_engine_that_refuses_the_unwrap_is_a_counted_drop_and_the_link_stays() {
         assert_eq!(world.frames.len(), frames + 1);
     });
 }
+
+/// Octets behind the packet of Message 3, more than an EAPOL buffer has room
+/// for, are ignored (IEEE Std 802.1X-2020, 11.4): the handshake ends.
+#[test]
+fn a_message3_with_octets_behind_it_connects_the_station() {
+    installed(|mint| {
+        let (mut world, ptk) = wpa2_associated::<1>(mint);
+        let mut padded = message3(&ptk, 2);
+        padded.extend([0xa5; 450]);
+        world.receive(at(33), &padded);
+        assert!(world.station.is_connected());
+    });
+}
