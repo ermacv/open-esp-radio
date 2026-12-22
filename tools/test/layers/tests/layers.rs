@@ -580,6 +580,36 @@ fn no_protocol_names_a_critical_section_or_a_blocking_mutex() {
     assert!(offending.is_empty(), "{offending:#?}");
 }
 
+/// smoltcp is a second reading of the standards that the network's tests
+/// check ours against: its one user is `protocols/network/testing/model`,
+/// among its dev-dependencies, so no package that another may depend on
+/// brings it. Its version is one, and its default features are off.
+#[test]
+fn smoltcp_is_the_peer_of_the_networks_tests_alone() {
+    let root = root();
+    let workspace = read_toml(&root.join("Cargo.toml"));
+    let mut asked = Vec::new();
+    for (path, manifest) in packages(&root) {
+        for table in ["dependencies", "build-dependencies", "dev-dependencies"] {
+            if scoped_dependencies(&manifest, &workspace["workspace"], table)
+                .iter()
+                .any(|name| name == "smoltcp")
+            {
+                asked.push(std::format!("{path}: {table}"));
+            }
+        }
+    }
+    assert_eq!(asked, ["protocols/network/testing/model: dev-dependencies"]);
+    let manifest = read_toml(&root.join("protocols/network/testing/model/Cargo.toml"));
+    let entry = &manifest["dev-dependencies"]["smoltcp"];
+    assert!(
+        entry["version"]
+            .as_str()
+            .is_some_and(|version| version.starts_with('='))
+    );
+    assert_eq!(entry["default-features"].as_bool(), Some(false));
+}
+
 /// A package a sans-IO crate never reaches: a terminal-fault or platform
 /// owner, by a part of its name, and the architecture's instructions
 /// (`oer-portable-riscv`) by its exact name. A package whose name merely
@@ -10553,6 +10583,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::should_implement_trait",
         1,
         "an endless generator, not an iterator",
+    ),
+    (
+        "protocols/network/core/src/tcp/table.rs",
+        "clippy::large_enum_variant",
+        1,
+        "a place is sized for the connection it may have, and nothing moves it",
     ),
     (
         "protocols/network/runtime/src/lib.rs",

@@ -100,6 +100,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> SendStore<'m, B, SIZE, BLOCK
     }
 
     /// The blocks held.
+    #[cfg(test)]
     #[must_use]
     pub const fn blocks(&self) -> usize {
         self.pieces.len()

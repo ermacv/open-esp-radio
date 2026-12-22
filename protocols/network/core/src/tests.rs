@@ -1948,7 +1948,7 @@ type LoanCore<B> = Core<'static, B, SIZE, 1, 1, 1, 1>;
 
 fn next_core<B>(mut pool: Blocks<B>, brand: CoreBrand<B>) -> (Blocks<B>, CoreBrand<B>) {
     let core: LoanCore<B> = Core::new(brand, interface(OUR_IP, 24, None));
-    let (_results, brand, _no_server) = core.retire(&mut pool);
+    let (_results, brand, _no_server, _no_tcp) = core.retire(&mut pool);
     (pool, brand)
 }
 
@@ -2120,6 +2120,7 @@ mod materialised;
 mod prepared;
 mod produced;
 mod serving;
+mod streams;
 
 /// A handle of a retired core sends nothing through the next core's socket
 /// in the same slot, and reads nothing of its results.

@@ -1,0 +1,487 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![allow(
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unwrap_used,
+    reason = "test code: a test may panic"
+)]
+//! Our TCP against smoltcp's, another reading of the same documents, over an
+//! air that loses, repeats and reorders: every octet arrives once and in its
+//! order, both ways, and both ends agree on the end. All of it lies in
+//! memory, and time is the test's.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use oer_portable_time::{Duration, Instant};
+use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_network_core::{
+    BlockPlace, ClosedWindow, Coalesce, ConnectionOptions, Connections, End, Ending, Interface,
+    NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms, claim, with_local_network,
+};
+use oer_protocols_network_port::{FrameMeta, FramePort, Slot, Unpublished};
+use oer_protocols_network_wire::address::Ipv4Address;
+use oer_protocols_network_wire::ip::Dscp;
+use smoltcp::iface::{Config, SocketSet, SocketStorage};
+use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
+use smoltcp::socket::tcp;
+use smoltcp::wire::{EthernetAddress, HardwareAddress, IpCidr};
+
+const SIZE: usize = 1536;
+const POOL: usize = 24;
+const OURS: [u8; 6] = [2, 0, 0, 0, 0, 1];
+const THEIRS: [u8; 6] = [2, 0, 0, 0, 0, 2];
+const OUR_IP: [u8; 4] = [192, 0, 2, 1];
+const THEIR_IP: [u8; 4] = [192, 0, 2, 2];
+const HTTP: u16 = 80;
+
+/// How bad the air is, in frames of a hundred.
+#[derive(Clone, Copy, Debug)]
+struct Air {
+    lost: usize,
+    twice: usize,
+    /// A frame takes up to so many milliseconds, each its own time.
+    late: usize,
+}
+
+/// SplitMix64, by its published constants.
+struct Chance(u64);
+
+impl Chance {
+    fn below(&mut self, bound: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut mixed = self.0;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((mixed ^ (mixed >> 31)) >> 8) as usize % bound
+    }
+}
+
+/// Our port: what went.
+#[derive(Default)]
+struct Port(Rc<RefCell<Vec<Vec<u8>>>>);
+
+impl FramePort for Port {
+    type Refusal = ();
+    type Ticket = ();
+
+    fn is_final((): &()) -> bool {
+        false
+    }
+
+    fn is_fault((): &()) -> bool {
+        false
+    }
+
+    fn publish<E>(
+        &mut self,
+        meta: FrameMeta,
+        fill: impl FnOnce(&mut Slot<'_>) -> Result<(), E>,
+    ) -> Result<(), Unpublished<(), E>> {
+        let mut frame = vec![0; meta.length];
+        fill(&mut Slot::new(&mut frame, None)).map_err(Unpublished::Fill)?;
+        self.0.borrow_mut().push(frame);
+        Ok(())
+    }
+}
+
+/// smoltcp's device: one frame in, any number out.
+#[derive(Default)]
+struct Wire {
+    in_: Option<Vec<u8>>,
+    out: Vec<Vec<u8>>,
+}
+
+struct Received(Vec<u8>);
+struct Sent<'a>(&'a mut Vec<Vec<u8>>);
+
+impl RxToken for Received {
+    fn consume<R, F: FnOnce(&[u8]) -> R>(self, read: F) -> R {
+        read(&self.0)
+    }
+}
+
+impl TxToken for Sent<'_> {
+    fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, length: usize, write: F) -> R {
+        let mut frame = vec![0; length];
+        let result = write(&mut frame);
+        self.0.push(frame);
+        result
+    }
+}
+
+impl Device for Wire {
+    type RxToken<'a> = Received;
+    type TxToken<'a> = Sent<'a>;
+
+    fn receive(
+        &mut self,
+        _: smoltcp::time::Instant,
+    ) -> Option<(Self::RxToken<'_>, Self::TxToken<'_>)> {
+        let frame = self.in_.take()?;
+        Some((Received(frame), Sent(&mut self.out)))
+    }
+
+    fn transmit(&mut self, _: smoltcp::time::Instant) -> Option<Self::TxToken<'_>> {
+        Some(Sent(&mut self.out))
+    }
+
+    fn capabilities(&self) -> DeviceCapabilities {
+        let mut capabilities = DeviceCapabilities::default();
+        capabilities.medium = Medium::Ethernet;
+        capabilities.max_transmission_unit = 1514;
+        capabilities
+    }
+}
+
+/// Who closes its half once it sent all, and when.
+#[derive(Clone, Copy, Debug)]
+enum Closes {
+    /// As soon as its last octet is given, whatever the other does.
+    AtOnce,
+    /// Once it read the other's end.
+    Answering,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Case {
+    air: Air,
+    /// Octets of ours and of theirs.
+    ours: usize,
+    theirs: usize,
+    we: Closes,
+    they: Closes,
+    /// smoltcp's receive buffer: past 65 535 its windows are scaled.
+    buffer: usize,
+    /// How many octets each application takes at a time, at most.
+    reads: usize,
+    coalesce: Coalesce,
+}
+
+/// An application's octet `at`.
+fn octet(at: usize, salt: u8) -> u8 {
+    (at as u8).wrapping_mul(37) ^ (at >> 8) as u8 ^ salt
+}
+
+fn at(millis: u64) -> Instant {
+    Instant::from_micros(millis * 1000)
+}
+
+/// The end of our connection, and how many milliseconds it all took.
+fn run(case: Case, seed: u64) -> (End, u64) {
+    with_local_network(|right| {
+        let mut storage = [const { BlockPlace::<SIZE>::new() }; POOL];
+        let (pool, brand) = claim(right, &mut storage);
+        let terms = TcpTerms::new(Duration::from_millis(40), Duration::from_millis(60_000));
+        let mut table: Connections<'_, _, SIZE, 1, 8, 8, 1, 2> =
+            Connections::new(terms.unwrap(), Secret::new([seed, 9]));
+        let interface: Interface<NoServer> =
+            Interface::new(Eui48::new(OURS), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
+        let went = Rc::new(RefCell::new(Vec::new()));
+        let mut net: NetworkOwner<'_, _, SIZE, 1, 1, 1, 2, POOL, _, (), _, _> =
+            NetworkOwner::with_tcp(brand, interface, pool, Port(Rc::clone(&went)), &mut table);
+
+        let mut chance = Chance(seed);
+        let mut wire = Wire::default();
+        let mut config = Config::new(HardwareAddress::Ethernet(EthernetAddress(THEIRS)));
+        config.random_seed = seed;
+        let mut peer =
+            smoltcp::iface::Interface::new(config, &mut wire, smoltcp::time::Instant::ZERO);
+        peer.update_ip_addrs(|addresses| {
+            addresses
+                .push(IpCidr::new(std::net::Ipv4Addr::from(THEIR_IP).into(), 24))
+                .unwrap();
+        });
+        let mut places = [SocketStorage::EMPTY];
+        let (mut in_, mut out) = (vec![0; case.buffer], vec![0; 16_384]);
+        let mut sockets = SocketSet::new(&mut places[..]);
+        let mut socket = tcp::Socket::new(
+            tcp::SocketBuffer::new(&mut in_[..]),
+            tcp::SocketBuffer::new(&mut out[..]),
+        );
+        socket.listen(HTTP).unwrap();
+        let handle = sockets.add(socket);
+
+        let id = net
+            .connect(
+                at(0),
+                Remote {
+                    address: Ipv4Address::new(THEIR_IP),
+                    port: HTTP,
+                },
+                ConnectionOptions {
+                    dscp: Dscp::default(),
+                    coalesce: case.coalesce,
+                    user_timeout: Duration::from_millis(3_000_000),
+                    closed_window: ClosedWindow::Forever,
+                },
+            )
+            .unwrap();
+        // By when and in which order: to us, or to them.
+        let mut air: BTreeMap<(u64, usize), (bool, Vec<u8>)> = BTreeMap::new();
+        let mut flown = 0;
+        let mut now = 0_u64;
+        let (mut given, mut got) = (0, 0);
+        let (mut they_gave, mut they_got) = (0, 0);
+        let mut we_closed = false;
+        for _ in 0..200_000 {
+            let time = smoltcp::time::Instant::from_millis(now.cast_signed());
+            // What the air brings now.
+            while let Some(entry) = air.first_entry()
+                && entry.key().0 <= now
+            {
+                let (to_us, frame) = entry.remove();
+                if to_us {
+                    net.input(at(now), &frame, &mut ());
+                } else {
+                    wire.in_ = Some(frame);
+                    peer.poll(time, &mut wire, &mut sockets);
+                }
+            }
+            // Our application.
+            while let Ok(Read::Text(text)) = net.read(&id) {
+                for octet_read in text.octets() {
+                    assert_eq!(*octet_read, octet(got, 1), "our reader, octet {got}");
+                    got += 1;
+                }
+                net.pool().give(text.into_block());
+            }
+            while given < case.ours
+                && matches!(net.progress(&id), Ok(Progress::Open { .. }))
+                && let Some(mut block) = net.pool().take()
+            {
+                let length = (1 + chance.below(SIZE)).min(case.ours - given);
+                let text: Vec<_> = (given..given + length).map(|at| octet(at, 0)).collect();
+                block.fill(&text).unwrap();
+                match net.write(at(now), &id, block) {
+                    Ok(()) => given += length,
+                    Err(refused) => {
+                        net.pool().give(refused.block);
+                        break;
+                    }
+                }
+            }
+            let finished = matches!(net.read(&id), Ok(Read::Finished));
+            let open = matches!(net.progress(&id), Ok(Progress::Open { .. }));
+            if !we_closed
+                && open
+                && given == case.ours
+                && (finished || matches!(case.we, Closes::AtOnce))
+            {
+                net.finish(at(now), &id);
+                we_closed = true;
+            }
+            // Theirs.
+            let socket = sockets.get_mut::<tcp::Socket<'_>>(handle);
+            while socket.can_recv() && chance.below(4) != 0 {
+                socket
+                    .recv(|octets| {
+                        let taken = octets.len().min(1 + chance.below(case.reads));
+                        for octet_read in &octets[..taken] {
+                            assert_eq!(*octet_read, octet(they_got, 0), "their reader");
+                            they_got += 1;
+                        }
+                        (taken, ())
+                    })
+                    .unwrap();
+            }
+            while they_gave < case.theirs && socket.can_send() {
+                let text: Vec<_> = (they_gave..case.theirs.min(they_gave + 3000))
+                    .map(|at| octet(at, 1))
+                    .collect();
+                they_gave += socket.send_slice(&text).unwrap();
+            }
+            let read_all = socket.may_send() && !socket.may_recv() && !socket.can_recv();
+            if they_gave == case.theirs
+                && socket.may_send()
+                && (read_all || matches!(case.they, Closes::AtOnce))
+            {
+                socket.close();
+            }
+            peer.poll(time, &mut wire, &mut sockets);
+            net.tick(at(now), &mut ());
+            while let Some(demand) = net.poll_demand(at(now)) {
+                net.transmit(at(now), demand.grant(), |_, (), _| unreachable!(), &())
+                    .unwrap();
+            }
+            // Into the air.
+            let ours = went.take().into_iter().map(|frame| (false, frame));
+            let theirs = wire.out.drain(..).map(|frame| (true, frame));
+            for (to_us, frame) in ours.chain(theirs).collect::<Vec<_>>() {
+                // A neighbor's question is not what is asked here.
+                let arp = frame[12..14] == [8, 6];
+                let copies = if arp {
+                    1
+                } else if chance.below(100) < case.air.lost {
+                    0
+                } else {
+                    1 + usize::from(chance.below(100) < case.air.twice)
+                };
+                for _ in 0..copies {
+                    let delay = 1 + if arp { 0 } else { chance.below(case.air.late) };
+                    flown += 1;
+                    air.insert((now + delay as u64, flown), (to_us, frame.clone()));
+                }
+            }
+            let state = sockets.get::<tcp::Socket<'_>>(handle).state();
+            if let Ok(Progress::Ended(end)) = net.progress(&id)
+                && matches!(state, tcp::State::Closed | tcp::State::TimeWait)
+                && !sockets.get::<tcp::Socket<'_>>(handle).can_recv()
+            {
+                assert_eq!((got, they_got), (case.theirs, case.ours), "{case:?} {seed}");
+                assert_eq!(end.acknowledged, case.ours as u64);
+                while let Ok(Read::Text(text)) = net.read(&id) {
+                    net.pool().give(text.into_block());
+                }
+                let taken = net.take_end(id).unwrap();
+                assert_eq!(taken, end);
+                assert_eq!(net.pool().free(), POOL, "every block is home");
+                return (end, now);
+            }
+            // To the next thing that happens.
+            let next_ours = net
+                .poll_deadline()
+                .map(|next| next.as_micros().div_ceil(1000));
+            let next_theirs = peer
+                .poll_at(time, &sockets)
+                .map(|next| next.total_millis().max(0).cast_unsigned());
+            let next_air = air.first_key_value().map(|((time, _), _)| *time);
+            let next = [next_ours, next_theirs, next_air]
+                .into_iter()
+                .flatten()
+                .min();
+            // An application comes back each 50 ms at least.
+            now = next.map_or(now + 50, |next| next.clamp(now + 1, now + 50));
+        }
+        let state = sockets.get::<tcp::Socket<'_>>(handle).state();
+        panic!(
+            "{case:?} {seed}: no end by {now} ms: ours {:?}, given {given}, got {got}; theirs \
+             {state:?}, gave {they_gave}, got {they_got}",
+            net.progress(&id)
+        );
+    })
+}
+
+const CLEAR: Air = Air {
+    lost: 0,
+    twice: 0,
+    late: 3,
+};
+
+const CASE: Case = Case {
+    air: CLEAR,
+    ours: 60_000,
+    theirs: 60_000,
+    we: Closes::AtOnce,
+    they: Closes::Answering,
+    buffer: 16_384,
+    reads: 4000,
+    coalesce: Coalesce::WhileUnanswered,
+};
+
+const CLOSES: [(Closes, Closes); 3] = [
+    (Closes::AtOnce, Closes::Answering),
+    (Closes::Answering, Closes::AtOnce),
+    (Closes::AtOnce, Closes::AtOnce),
+];
+
+/// Whoever closes first, with much, little or nothing to say either way.
+#[test]
+fn every_octet_arrives_whoever_closes_first() {
+    for (we, they) in CLOSES {
+        for (ours, theirs) in [
+            (0, 0),
+            (1, 0),
+            (0, 1),
+            (60_000, 0),
+            (0, 60_000),
+            (9000, 9000),
+        ] {
+            for coalesce in [Coalesce::WhileUnanswered, Coalesce::Never] {
+                for seed in 0..3 {
+                    let case = Case {
+                        ours,
+                        theirs,
+                        we,
+                        they,
+                        coalesce,
+                        ..CASE
+                    };
+                    let (end, _) = run(case, seed);
+                    assert_eq!(end.ending, Ending::Finished);
+                }
+            }
+        }
+    }
+}
+
+/// One frame in ten is lost, one in twenty comes twice, and a frame takes up
+/// to forty milliseconds, so that later ones come before it.
+#[test]
+fn every_octet_arrives_over_a_bad_air() {
+    let air = Air {
+        lost: 10,
+        twice: 5,
+        late: 40,
+    };
+    for (we, they) in CLOSES {
+        for seed in 0..12 {
+            let case = Case {
+                air,
+                ours: 30_000,
+                theirs: 30_000,
+                we,
+                they,
+                ..CASE
+            };
+            let (end, _) = run(case, seed);
+            assert_eq!(end.ending, Ending::Finished);
+        }
+    }
+}
+
+/// A reader slower than the stream closes its window again and again, and
+/// the probes of it are lost as any frame is.
+#[test]
+fn a_slow_reader_gets_every_octet() {
+    for lost in [0, 20] {
+        for seed in 0..8 {
+            let case = Case {
+                air: Air { lost, ..CLEAR },
+                buffer: 2000,
+                reads: 100,
+                ours: 20_000,
+                theirs: 2000,
+                ..CASE
+            };
+            let (end, _) = run(case, seed);
+            assert_eq!(end.ending, Ending::Finished);
+        }
+    }
+}
+
+/// A window past 65 535 octets is scaled, as both agreed (RFC 7323).
+#[test]
+fn a_large_window_is_scaled() {
+    for seed in 0..4 {
+        let case = Case {
+            buffer: 200_000,
+            reads: 100_000,
+            ours: 300_000,
+            ..CASE
+        };
+        let (end, _) = run(case, seed);
+        assert_eq!(end.ending, Ending::Finished);
+    }
+}

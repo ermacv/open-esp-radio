@@ -18,6 +18,11 @@ use crate::machine::{
     SendRefused, SocketId, StaleSocket, WorkId,
 };
 use crate::payload::Payload;
+use crate::tcp::table::{NoTcp, Streams};
+use crate::tcp::{
+    ConnectRefused, ConnectionId, ConnectionOptions, Connects, End, NoBlock, Progress, Read,
+    StaleConnection, WriteRefused,
+};
 
 /// What a retired core hands on, each to its own owner.
 #[derive(Debug)]
@@ -31,6 +36,7 @@ pub struct Retired<
     P,
     T = (),
     S = NoServer,
+    X = NoTcp,
 > {
     /// Its results, whenever their observers come.
     pub results: RetiredResults<B, SOCKETS, CREDITS, T>,
@@ -40,6 +46,8 @@ pub struct Retired<
     /// The interface's DHCP server with its leases, if it had one: the next
     /// core of this interface goes on with it.
     pub server: Option<S>,
+    /// Its connections' table, with an end for each, or [`NoTcp`].
+    pub tcp: X,
 }
 
 /// A frame the port took: its ticket, and the declared work it ended, with
@@ -153,8 +161,9 @@ pub struct NetworkOwner<
     P,
     T = (),
     S = NoServer,
+    X = NoTcp,
 > {
-    core: Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S>,
+    core: Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
     pool: Pool<'m, B, SIZE, BLOCKS>,
     port: P,
     /// The port contradicted itself or failed: nothing is published until it
@@ -185,14 +194,42 @@ impl<
     S: Serves,
 > NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, T, S>
 {
+    /// The owner of `brand`'s core, which carries no connections.
     pub fn new(
         brand: CoreBrand<B>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE, BLOCKS>,
         port: P,
     ) -> Self {
+        Self::with_tcp(brand, interface, pool, port, NoTcp)
+    }
+}
+
+impl<
+    'm,
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    const BLOCKS: usize,
+    P: FramePort,
+    T: Copy,
+    S: Serves,
+    X: Streams<'m, B, SIZE>,
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, T, S, X>
+{
+    /// The owner of `brand`'s core, whose connections are `tcp`'s.
+    pub fn with_tcp(
+        brand: CoreBrand<B>,
+        interface: Interface<S>,
+        pool: Pool<'m, B, SIZE, BLOCKS>,
+        port: P,
+        tcp: X,
+    ) -> Self {
         Self {
-            core: Core::new(brand, interface),
+            core: Core::with_tcp(brand, interface, tcp),
             pool,
             port,
             broken: None,
@@ -601,25 +638,110 @@ impl<
 
     /// End the core: results, pool, the next core's brand and the port all
     /// come back. See [`Core::retire`].
-    pub fn retire(self) -> Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S> {
+    pub fn retire(self) -> Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S, X> {
         let Self {
             core,
             mut pool,
             port,
             ..
         } = self;
-        let (results, brand, server) = core.retire(&mut pool);
+        let (results, brand, server, tcp) = core.retire(&mut pool);
         Retired {
             results,
             pool,
             brand,
             port,
             server,
+            tcp,
         }
     }
 
     #[cfg(test)]
     pub(crate) const fn port_mut(&mut self) -> &mut P {
         &mut self.port
+    }
+}
+
+impl<
+    'm,
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    const BLOCKS: usize,
+    P: FramePort,
+    T: Copy,
+    S: Serves,
+    X: Connects<'m, B, SIZE>,
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, T, S, X>
+{
+    /// See [`Core::connect`].
+    ///
+    /// # Errors
+    /// [`ConnectRefused`].
+    pub fn connect(
+        &mut self,
+        now: Instant,
+        remote: Remote,
+        options: ConnectionOptions,
+    ) -> Result<ConnectionId<B>, ConnectRefused> {
+        self.core.connect(now, remote, options, &mut self.pool)
+    }
+
+    /// See [`Core::write`].
+    ///
+    /// # Errors
+    /// [`WriteRefused`], with the block.
+    pub fn write(
+        &mut self,
+        now: Instant,
+        id: &ConnectionId<B>,
+        block: Block<'m, B, SIZE>,
+    ) -> Result<(), WriteRefused<'m, B, SIZE>> {
+        self.core.write(now, id, block)
+    }
+
+    /// See [`Core::read`].
+    ///
+    /// # Errors
+    /// [`NoBlock`].
+    pub fn read(&mut self, id: &ConnectionId<B>) -> Result<Read<'m, B, SIZE>, NoBlock> {
+        self.core.read(id, &mut self.pool)
+    }
+
+    /// See [`Core::finish`].
+    pub fn finish(&mut self, now: Instant, id: &ConnectionId<B>) {
+        self.core.finish(now, id, &mut self.pool);
+    }
+
+    /// See [`Core::abort`].
+    ///
+    /// # Errors
+    /// [`StaleConnection`].
+    pub fn abort(
+        &mut self,
+        now: Instant,
+        id: ConnectionId<B>,
+        events: &mut impl EventSink<NetEvent>,
+    ) -> Result<End, StaleConnection> {
+        self.core.abort(now, id, &mut self.pool, events)
+    }
+
+    /// See [`Core::progress`].
+    ///
+    /// # Errors
+    /// [`StaleConnection`].
+    pub fn progress(&self, id: &ConnectionId<B>) -> Result<Progress, StaleConnection> {
+        self.core.progress(id)
+    }
+
+    /// See [`Core::take_end`].
+    ///
+    /// # Errors
+    /// The connection, which has not ended.
+    pub fn take_end(&mut self, id: ConnectionId<B>) -> Result<End, ConnectionId<B>> {
+        self.core.take_end(id, &mut self.pool)
     }
 }

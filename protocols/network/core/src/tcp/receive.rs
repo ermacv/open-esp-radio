@@ -14,7 +14,7 @@ use oer_protocols_network_wire::checksum::Checksum;
 use oer_protocols_network_wire::tcp::{SequenceNumber, Span, Way};
 
 use crate::block::{Block, Pool};
-use crate::tcp::store_span;
+use crate::tcp::{earlier, later, span, store_span};
 
 /// How many islands a store keeps: as many as a header tells a peer of
 /// (RFC 2018, 3), so none is held that the peer cannot be told of.
@@ -100,7 +100,7 @@ impl<'m, B, const SIZE: usize> ReceivedText<'m, B, SIZE> {
 
 impl<'m, B, const SIZE: usize, const CELLS: usize> ReceiveStore<'m, B, SIZE, CELLS> {
     /// What all cells hold.
-    const CAPACITY: Span = match store_span(SIZE, CELLS) {
+    pub const CAPACITY: Span = match store_span(SIZE, CELLS) {
         Some(span) => span,
         None => panic!("a store holds some octets, and less than 2^30"),
     };
@@ -108,6 +108,11 @@ impl<'m, B, const SIZE: usize, const CELLS: usize> ReceiveStore<'m, B, SIZE, CEL
     /// An empty store in its place, before [`Self::begin`].
     #[must_use]
     pub const fn new() -> Self {
+        const {
+            if Self::CAPACITY.get() == 0 {
+                panic!("a store holds some octets");
+            }
+        };
         let first = SequenceNumber::new(0);
         Self {
             base: first,
@@ -156,6 +161,7 @@ impl<'m, B, const SIZE: usize, const CELLS: usize> ReceiveStore<'m, B, SIZE, CEL
     }
 
     /// How many octets are received in order and not read.
+    #[cfg(test)]
     #[must_use]
     pub const fn unread(&self) -> Span {
         span(self.unread, self.next)
@@ -168,9 +174,19 @@ impl<'m, B, const SIZE: usize, const CELLS: usize> ReceiveStore<'m, B, SIZE, CEL
     }
 
     /// The cells held.
+    #[cfg(test)]
     #[must_use]
     pub const fn blocks(&self) -> usize {
         self.cells.len()
+    }
+
+    /// The largest window there is memory for: the cells held, and `free`
+    /// blocks more.
+    #[must_use]
+    pub fn room(&self, free: usize) -> Span {
+        let cells = self.cells.len().saturating_add(free);
+        let octets = Span::up_to(cells.saturating_mul(SIZE)).min(Self::CAPACITY);
+        span(self.next, self.base.plus(octets))
     }
 
     /// Announce `window` octets from RCV.NXT, or as many as the cells hold,
@@ -398,28 +414,6 @@ fn write<B, const SIZE: usize, const CELLS: usize>(
         from = 0;
     }
     rest.is_empty().then_some(sum)
-}
-
-/// How far `to` is past `from`, none if it is before it.
-const fn span(from: SequenceNumber, to: SequenceNumber) -> Span {
-    match from.to(to) {
-        Way::Ahead(span) => span,
-        Way::Behind => Span::ZERO,
-    }
-}
-
-const fn earlier(one: SequenceNumber, other: SequenceNumber) -> SequenceNumber {
-    match one.to(other) {
-        Way::Ahead(_) => one,
-        Way::Behind => other,
-    }
-}
-
-const fn later(one: SequenceNumber, other: SequenceNumber) -> SequenceNumber {
-    match one.to(other) {
-        Way::Ahead(_) => other,
-        Way::Behind => one,
-    }
 }
 
 #[cfg(test)]

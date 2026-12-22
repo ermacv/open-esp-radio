@@ -1,0 +1,1034 @@
+//! One connection: its handshake, both halves of its stream, and its end.
+//!
+//! SOURCE: RFC 9293, 3.10 (Event Processing); RFC 5961, 3 to 5 and 7 for
+//! what a stranger may try; RFC 5681, 4.2 for when an acknowledgement goes.
+//!
+//! The synchronized states of RFC 9293, 3.3.2 are pairs of the two halves:
+//!
+//! | Ours, theirs | `Open` | `Finished` |
+//! |---|---|---|
+//! | sending, no FIN asked | ESTABLISHED | CLOSE-WAIT |
+//! | sending, closed first | FIN-WAIT-1 | CLOSING |
+//! | sending, answering | | LAST-ACK |
+//! | acknowledged | FIN-WAIT-2 | it ended |
+
+use oer_portable_time::{Duration, Instant};
+use oer_protocols_network_wire::checksum::Checksum;
+use oer_protocols_network_wire::tcp::{
+    Control, Header, Segment, SegmentSize, SequenceNumber, Span, SynOptions, Then, Way, Window,
+    WindowField, WindowScale,
+};
+
+use crate::block::Pool;
+use crate::tcp::reno::SynWent;
+use crate::tcp::rto::Rto;
+use crate::tcp::sending::{Closed, Fin, Piece, R1, Rest, Said, Sending, Settled};
+use crate::tcp::{
+    BadChecksum, ConnectionOptions, Dropped, Ending, Entered, Pair, ReceiveStore, SendStore, span,
+};
+
+/// SOURCE: RFC 9293, 3.8.3 (MUST-23): a SYN is repeated for three minutes at
+/// least.
+const OPENING: Duration = Duration::from_secs(180);
+/// SOURCE: RFC 5961, 7: ten challenges in five seconds.
+const CHALLENGE: Duration = Duration::from_millis(500);
+/// The least segment a peer may ask for: less would be headers alone. Linux
+/// 6.12 has the same (`TCP_MIN_SND_MSS`).
+const LEAST_SEGMENT: u16 = 48;
+
+/// A connection's state, beside its two stores.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum State {
+    Opening(Opening),
+    Open(Open),
+}
+
+/// SYN-SENT, and SYN-RECEIVED once the peer's SYN crossed ours.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Opening {
+    began: Instant,
+    /// ISS.
+    number: SequenceNumber,
+    rto: Rto,
+    syn: Syn,
+    heard: Heard,
+}
+
+/// Where our SYN stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Syn {
+    /// None went yet.
+    New,
+    /// It is owed again.
+    Again,
+    /// It went once, or more than once, the last time at `sent`.
+    Went { how: SynWent, sent: Instant },
+}
+
+/// What we have of the peer's SYN.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Heard {
+    Nothing,
+    Syn(PeerSyn),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct PeerSyn {
+    /// IRS.
+    number: SequenceNumber,
+    window: WindowField,
+    options: SynOptions,
+}
+
+/// Every synchronized state but TIME-WAIT.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Open {
+    ours: Ours,
+    theirs: Theirs,
+    /// What our windows are written under, and the peer's read.
+    scale: WindowScale,
+    peer_scale: WindowScale,
+    owed: Owed,
+    /// RCV.NXT as it was last told.
+    told: SequenceNumber,
+    challenged: Challenged,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Ours {
+    Sending(Sending),
+    /// The peer has our FIN: SND.NXT is all that is left.
+    Acknowledged(SequenceNumber),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Theirs {
+    Open,
+    /// Its FIN came ahead of text that is still missing: it counts when the
+    /// stream reaches this number.
+    Ending(SequenceNumber),
+    Finished,
+}
+
+/// The acknowledgement owed. Whatever segment goes next carries it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Owed {
+    Nothing,
+    /// Delayed until then (SHLD-18).
+    By(Instant),
+    /// At once, and so many of the same: a peer without selective
+    /// acknowledgements learns of a loss by their number alone.
+    Now(Copies),
+}
+
+/// How many acknowledgements of one number are owed at once, one to three:
+/// the third is what a sender waits for (RFC 5681, 3.2), so a turn that
+/// reads many segments past a gap owes no more.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Copies {
+    One,
+    Two,
+    Three,
+}
+
+impl Owed {
+    const ONCE: Self = Self::Now(Copies::One);
+
+    /// One more segment lies past the gap.
+    const fn and_a_copy(self) -> Self {
+        match self {
+            Self::Nothing | Self::By(_) => Self::ONCE,
+            Self::Now(Copies::One) => Self::Now(Copies::Two),
+            Self::Now(Copies::Two | Copies::Three) => Self::Now(Copies::Three),
+        }
+    }
+
+    /// An acknowledgement went, with nothing beside it.
+    const fn less_one(self) -> Self {
+        match self {
+            Self::Nothing | Self::By(_) | Self::Now(Copies::One) => Self::Nothing,
+            Self::Now(Copies::Two) => Self::Now(Copies::One),
+            Self::Now(Copies::Three) => Self::Now(Copies::Two),
+        }
+    }
+}
+
+/// Whether a stranger's segment was answered lately.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Challenged {
+    Never,
+    At(Instant),
+}
+
+/// The one segment a connection would send now.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Cut {
+    /// Our SYN, with an acknowledgement if the peer's was heard.
+    Synchronize,
+    Piece(Piece),
+    Acknowledge,
+}
+
+/// A segment for a connection, with what its reader needs of the core.
+pub(crate) struct Arrival<'a> {
+    pub(crate) now: Instant,
+    pub(crate) segment: Segment<'a>,
+    /// The sum of the pseudo header and the segment's header.
+    pub(crate) sum: Checksum,
+    /// The largest text we take in a segment.
+    pub(crate) segment_size: u16,
+    pub(crate) delayed_ack: Duration,
+}
+
+/// What a segment brought, beyond what the connection keeps of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Reaction {
+    /// The connection goes on.
+    Stays,
+    /// It goes on, and the text was not kept.
+    Lost(Dropped),
+    /// It goes on, and its sender is told of an acknowledgement that cannot
+    /// be: a RST with this number.
+    Refuses(SequenceNumber),
+    /// It ended.
+    Ends(Ending),
+    /// It ended, and its pair rests in TIME-WAIT.
+    Rests(Resting),
+}
+
+/// What TIME-WAIT keeps of a connection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Resting {
+    /// SND.NXT.
+    pub(crate) next: SequenceNumber,
+    /// RCV.NXT.
+    pub(crate) expects: SequenceNumber,
+    pub(crate) last: Last,
+}
+
+/// Whether the peer was told of its FIN.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Last {
+    Owed,
+    Told,
+}
+
+/// What a segment means before its checksum is known: nothing changed yet.
+enum Verdict {
+    /// It is dropped without a word.
+    Nothing,
+    /// An acknowledgement is owed: a sender that repeats must learn more.
+    Answer,
+    /// The same, at most one each [`CHALLENGE`].
+    Challenge,
+    /// The peer has reset the connection.
+    Reset,
+    /// Its text and its acknowledgement count.
+    Take(SequenceNumber),
+}
+
+/// The memory of one connection's two streams.
+#[derive(Debug)]
+pub(crate) struct Stores<'m, B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize> {
+    pub(crate) send: SendStore<'m, B, SIZE, BLOCKS>,
+    pub(crate) receive: ReceiveStore<'m, B, SIZE, CELLS>,
+    /// Octets the peer acknowledged, since the open.
+    pub(crate) acknowledged: u64,
+}
+
+impl<'m, B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>
+    Stores<'m, B, SIZE, BLOCKS, CELLS>
+{
+    pub(crate) const fn new() -> Self {
+        Self {
+            send: SendStore::new(),
+            receive: ReceiveStore::new(),
+            acknowledged: 0,
+        }
+    }
+
+    /// The window our SYN says: it is never scaled (RFC 7323, 2.2).
+    fn syn_window() -> Window {
+        let most = Window::at_most(ReceiveStore::<'m, B, SIZE, CELLS>::CAPACITY.octets());
+        most.field(WindowScale::NONE).window(WindowScale::NONE)
+    }
+
+    /// The scale our windows need.
+    fn scale() -> WindowScale {
+        let most = ReceiveStore::<'m, B, SIZE, CELLS>::CAPACITY.octets();
+        WindowScale::covering(Window::at_most(most))
+    }
+}
+
+impl State {
+    /// An active open, whose SYN is owed.
+    pub(crate) const fn open(now: Instant, number: SequenceNumber) -> Self {
+        Self::Opening(Opening {
+            began: now,
+            number,
+            rto: Rto::new(),
+            syn: Syn::New,
+            heard: Heard::Nothing,
+        })
+    }
+
+    /// What goes now.
+    pub(crate) fn cut<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
+        &self,
+        stores: &Stores<'_, B, SIZE, BLOCKS, CELLS>,
+        options: &ConnectionOptions,
+    ) -> Option<Cut> {
+        match self {
+            Self::Opening(opening) => match opening.syn {
+                Syn::New | Syn::Again => Some(Cut::Synchronize),
+                Syn::Went { .. } => None,
+            },
+            Self::Open(open) => {
+                let piece = match &open.ours {
+                    Ours::Sending(sending) => sending.piece(&stores.send, options.coalesce),
+                    Ours::Acknowledged(_) => None,
+                };
+                let acknowledge = matches!(open.owed, Owed::Now(_)).then_some(Cut::Acknowledge);
+                piece.map(Cut::Piece).or(acknowledge)
+            }
+        }
+    }
+
+    /// The header of `cut`, which [`Self::cut`] gave.
+    pub(crate) fn header<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
+        &self,
+        cut: Cut,
+        pair: &Pair,
+        segment_size: u16,
+        stores: &Stores<'_, B, SIZE, BLOCKS, CELLS>,
+    ) -> Header {
+        let ports = pair.ports();
+        match self {
+            Self::Opening(opening) => {
+                let (acknowledgement, scales) = match opening.heard {
+                    Heard::Nothing => (None, true),
+                    Heard::Syn(syn) => (
+                        Some(syn.number.plus(Span::ONE)),
+                        syn.options.scale.is_some(),
+                    ),
+                };
+                Header {
+                    ports,
+                    sequence: opening.number,
+                    acknowledgement,
+                    window: Stores::<'_, B, SIZE, BLOCKS, CELLS>::syn_window()
+                        .field(WindowScale::NONE),
+                    // Neither ECN (SHLD-8) nor timestamps (SHLD-4, by RFC
+                    // 6191) are offered: departures from RFC 9293, 3.8.2 and
+                    // 3.6.1. Timestamps would take 12 octets of each segment,
+                    // and what they guard against, numbers that wrap within
+                    // an old segment's life, takes 275 s at 125 Mbit/s. ECN
+                    // is left for a change of its own: both halves and the IP
+                    // header take part in it.
+                    control: Control::Synchronize(SynOptions {
+                        segment: Some(SegmentSize::new(segment_size)),
+                        scale: scales.then(Stores::<'_, B, SIZE, BLOCKS, CELLS>::scale),
+                        sack: false,
+                    }),
+                }
+            }
+            Self::Open(open) => {
+                let (sequence, then) = match cut {
+                    Cut::Piece(piece) => (piece.at, piece.then),
+                    Cut::Synchronize | Cut::Acknowledge => (open.next(), Then::More),
+                };
+                let window = Window::at_most(stores.receive.window().octets());
+                Header {
+                    ports,
+                    sequence,
+                    acknowledgement: Some(open.expects(&stores.receive)),
+                    window: window.field(open.scale),
+                    control: Control::Stream {
+                        then,
+                        sacks: oer_protocols_network_wire::tcp::SackBlocks::NONE,
+                    },
+                }
+            }
+        }
+    }
+
+    /// The port took `cut`.
+    pub(crate) fn went<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
+        &mut self,
+        now: Instant,
+        cut: Cut,
+        stores: &Stores<'_, B, SIZE, BLOCKS, CELLS>,
+        options: &ConnectionOptions,
+    ) {
+        match self {
+            Self::Opening(opening) => {
+                let how = match opening.syn {
+                    Syn::New => SynWent::Once,
+                    Syn::Again | Syn::Went { .. } => SynWent::Repeated,
+                };
+                opening.syn = Syn::Went { how, sent: now };
+            }
+            Self::Open(open) => {
+                if let (Cut::Piece(piece), Ours::Sending(sending)) = (cut, &mut open.ours) {
+                    sending.went(now, piece);
+                    sending.settle(now, &stores.send, options.coalesce);
+                }
+                open.owed = match cut {
+                    Cut::Acknowledge => open.owed.less_one(),
+                    Cut::Synchronize | Cut::Piece(_) => Owed::Nothing,
+                };
+                open.told = open.expects(&stores.receive);
+            }
+        }
+    }
+
+    /// Take a segment of this connection's pair.
+    ///
+    /// # Errors
+    /// [`BadChecksum`]: nothing changed.
+    pub(crate) fn arrives<
+        'm,
+        B,
+        const SIZE: usize,
+        const BLOCKS: usize,
+        const CELLS: usize,
+        const N: usize,
+    >(
+        &mut self,
+        arrival: &Arrival<'_>,
+        stores: &mut Stores<'m, B, SIZE, BLOCKS, CELLS>,
+        options: &ConnectionOptions,
+        pool: &mut Pool<'m, B, SIZE, N>,
+    ) -> Result<Reaction, BadChecksum> {
+        if let Self::Opening(opening) = self {
+            // The whole is summed first: an opening keeps no text.
+            if !arrival.sum.with(arrival.segment.text).verifies() {
+                return Err(BadChecksum);
+            }
+            let syn = match opening.arrives(arrival) {
+                Ok(syn) => syn,
+                Err(reaction) => return Ok(reaction),
+            };
+            let open = opening.settles(arrival, syn, stores, pool);
+            *self = Self::Open(open);
+            // A SYN's own text is not taken: its sender repeats it.
+            if matches!(arrival.segment.fields.control, Control::Synchronize(_)) {
+                return Ok(Reaction::Stays);
+            }
+        }
+        match self {
+            Self::Open(open) => open.arrives(arrival, stores, options, pool),
+            Self::Opening(_) => Ok(Reaction::Stays),
+        }
+    }
+
+    /// Take what time brings at `now`.
+    ///
+    /// # Errors
+    /// The connection ended.
+    pub(crate) fn tick<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
+        &mut self,
+        now: Instant,
+        stores: &mut Stores<'_, B, SIZE, BLOCKS, CELLS>,
+        options: &ConnectionOptions,
+        segment_size: u16,
+        free: usize,
+    ) -> Result<(), Ending> {
+        match self {
+            Self::Opening(opening) => {
+                if now >= opening.began.saturating_add(OPENING) {
+                    return Err(Ending::TimedOut);
+                }
+                if let Syn::Went { sent, .. } = opening.syn
+                    && now >= sent.saturating_add(opening.rto.now())
+                {
+                    opening.rto.ran_out();
+                    opening.syn = Syn::Again;
+                }
+                Ok(())
+            }
+            Self::Open(open) => {
+                if let Owed::By(at) = open.owed
+                    && now >= at
+                {
+                    open.owed = Owed::ONCE;
+                }
+                open.widen(stores, segment_size, free);
+                if let Ours::Sending(sending) = &mut open.ours {
+                    sending.tick(now, &stores.send, options)?;
+                    sending.settle(now, &stores.send, options.coalesce);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// When [`Self::tick`] has something.
+    pub(crate) fn deadline(&self, options: &ConnectionOptions) -> Option<Instant> {
+        match self {
+            Self::Opening(opening) => {
+                let end = opening.began.saturating_add(OPENING);
+                Some(match opening.syn {
+                    Syn::Went { sent, .. } => end.min(sent.saturating_add(opening.rto.now())),
+                    Syn::New | Syn::Again => end,
+                })
+            }
+            Self::Open(open) => {
+                let owed = match open.owed {
+                    Owed::By(at) => Some(at),
+                    Owed::Nothing | Owed::Now(_) => None,
+                };
+                let sending = match &open.ours {
+                    Ours::Sending(sending) => sending.deadline(options),
+                    Ours::Acknowledged(_) => None,
+                };
+                owed.into_iter().chain(sending).min()
+            }
+        }
+    }
+
+    /// Whether anything of ours is still to be acknowledged or to go: what
+    /// needs its next hop.
+    pub(crate) fn works<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
+        &self,
+        stores: &Stores<'_, B, SIZE, BLOCKS, CELLS>,
+        options: &ConnectionOptions,
+    ) -> Works {
+        let under_way = match self {
+            Self::Opening(_) => true,
+            Self::Open(Open {
+                ours: Ours::Sending(sending),
+                ..
+            }) => sending.high() != stores.send.start(),
+            Self::Open(_) => false,
+        };
+        if under_way || self.cut(stores, options).is_some() {
+            Works::Now
+        } else {
+            Works::Rests
+        }
+    }
+}
+
+/// Whether a connection has something for its next hop.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Works {
+    Now,
+    Rests,
+}
+
+impl Opening {
+    /// RFC 9293, 3.10.7.3, and 3.10.7.4 for SYN-RECEIVED: the peer's SYN when
+    /// this segment ends the handshake, or what else it did.
+    fn arrives(&mut self, arrival: &Arrival<'_>) -> Result<PeerSyn, Reaction> {
+        let fields = &arrival.segment.fields;
+        let ours = self.number.plus(Span::ONE);
+        // An acknowledgement of a SYN that did not go is of nothing sent.
+        let acknowledges = fields.acknowledgement == Some(ours) && self.syn != Syn::New;
+        let wrong = match fields.acknowledgement {
+            Some(number) if !acknowledges => Err(Reaction::Refuses(number)),
+            _ => Ok(()),
+        };
+        match (fields.control, self.heard) {
+            (Control::Reset, Heard::Nothing) if acknowledges => {
+                Err(Reaction::Ends(Ending::Refused))
+            }
+            (Control::Reset, Heard::Syn(syn)) if fields.sequence == syn.number.plus(Span::ONE) => {
+                Err(Reaction::Ends(Ending::Refused))
+            }
+            (Control::Reset, _) => Err(Reaction::Stays),
+            (Control::Synchronize(options), heard) => {
+                wrong?;
+                let syn = PeerSyn {
+                    number: fields.sequence,
+                    window: fields.window,
+                    options,
+                };
+                if acknowledges {
+                    return Ok(syn);
+                }
+                // Both opened at once (MUST-10): ours goes again with the
+                // acknowledgement, and again for a repeat of theirs.
+                match heard {
+                    Heard::Nothing => {
+                        self.heard = Heard::Syn(syn);
+                        self.syn = self.syn.owed_again();
+                    }
+                    Heard::Syn(known) if known.number == syn.number => {
+                        self.syn = self.syn.owed_again();
+                    }
+                    Heard::Syn(_) => {}
+                }
+                Err(Reaction::Stays)
+            }
+            (Control::Stream { .. }, Heard::Syn(syn)) => {
+                wrong?;
+                if acknowledges {
+                    Ok(syn)
+                } else {
+                    Err(Reaction::Stays)
+                }
+            }
+            (Control::Stream { .. }, Heard::Nothing) => {
+                wrong?;
+                Err(Reaction::Stays)
+            }
+        }
+    }
+
+    /// The handshake ended with `syn`: both halves are open.
+    fn settles<
+        'm,
+        B,
+        const SIZE: usize,
+        const BLOCKS: usize,
+        const CELLS: usize,
+        const N: usize,
+    >(
+        &self,
+        arrival: &Arrival<'_>,
+        syn: PeerSyn,
+        stores: &mut Stores<'m, B, SIZE, BLOCKS, CELLS>,
+        pool: &mut Pool<'m, B, SIZE, N>,
+    ) -> Open {
+        let now = arrival.now;
+        let first = self.number.plus(Span::ONE);
+        let mut rto = Rto::new();
+        let went = match self.syn {
+            Syn::Went {
+                how: SynWent::Once,
+                sent,
+            } => {
+                rto.measured(now.saturating_duration_since(sent));
+                SynWent::Once
+            }
+            Syn::New | Syn::Again | Syn::Went { .. } => {
+                rto.after_lost_syn();
+                SynWent::Repeated
+            }
+        };
+        // MUST-15 and MUST-16; none is said as zero too.
+        let segment = match syn.options.segment {
+            Some(size) if size.get() != 0 => size.get().max(LEAST_SEGMENT),
+            _ => SegmentSize::DEFAULT_IPV4.get(),
+        }
+        .min(arrival.segment_size);
+        // RFC 7323, 2.3: both or neither.
+        let (scale, peer_scale) = match syn.options.scale {
+            Some(peer) => (Stores::<'m, B, SIZE, BLOCKS, CELLS>::scale(), peer),
+            None => (WindowScale::NONE, WindowScale::NONE),
+        };
+        let expects = syn.number.plus(Span::ONE);
+        stores.receive.begin(expects, pool);
+        let promised = Stores::<'m, B, SIZE, BLOCKS, CELLS>::syn_window().span();
+        let room = stores.receive.room(pool.free());
+        stores.receive.open(promised.max(room));
+        Open {
+            ours: Ours::Sending(Sending::new(
+                now,
+                &Settled {
+                    first,
+                    window: syn.window.window(WindowScale::NONE),
+                    from: Said {
+                        sequence: syn.number,
+                        acknowledgement: first,
+                    },
+                    segment,
+                    rto,
+                    syn: went,
+                },
+            )),
+            theirs: Theirs::Open,
+            scale,
+            peer_scale,
+            // The peer's SYN is acknowledged at once.
+            owed: Owed::ONCE,
+            told: syn.number,
+            challenged: Challenged::Never,
+        }
+    }
+}
+
+impl Syn {
+    /// Our SYN goes again: the first time, if none went yet.
+    const fn owed_again(self) -> Self {
+        match self {
+            Self::New => Self::New,
+            Self::Again | Self::Went { .. } => Self::Again,
+        }
+    }
+}
+
+impl Open {
+    /// SND.NXT.
+    pub(crate) const fn next(&self) -> SequenceNumber {
+        match &self.ours {
+            Ours::Sending(sending) => sending.high(),
+            Ours::Acknowledged(next) => *next,
+        }
+    }
+
+    /// RCV.NXT, the peer's FIN with it.
+    const fn expects<B, const SIZE: usize, const CELLS: usize>(
+        &self,
+        store: &ReceiveStore<'_, B, SIZE, CELLS>,
+    ) -> SequenceNumber {
+        match self.theirs {
+            Theirs::Open | Theirs::Ending(_) => store.next(),
+            Theirs::Finished => store.next().plus(Span::ONE),
+        }
+    }
+
+    /// Whether the peer may send more.
+    pub(crate) const fn hears(&self) -> Hears {
+        match self.theirs {
+            Theirs::Open | Theirs::Ending(_) => Hears::More,
+            Theirs::Finished => Hears::Nothing,
+        }
+    }
+
+    /// Whether the application may send more.
+    pub(crate) const fn speaks(&self) -> Speaks {
+        match &self.ours {
+            Ours::Sending(sending) if matches!(sending.fin(), Fin::NotAsked) => Speaks::More,
+            Ours::Sending(_) | Ours::Acknowledged(_) => Speaks::Nothing,
+        }
+    }
+
+    /// Whether what we sent is on its way or was sent again and again.
+    pub(crate) const fn delivery(&self) -> Delivery {
+        match &self.ours {
+            Ours::Sending(sending) if sending.repeats() >= R1 => Delivery::Delayed,
+            Ours::Sending(_) | Ours::Acknowledged(_) => Delivery::Going,
+        }
+    }
+
+    /// The application gives no more.
+    pub(crate) fn finish<B, const SIZE: usize, const BLOCKS: usize>(
+        &mut self,
+        now: Instant,
+        store: &SendStore<'_, B, SIZE, BLOCKS>,
+        options: &ConnectionOptions,
+    ) {
+        let closed = match self.theirs {
+            Theirs::Open | Theirs::Ending(_) => Closed::First,
+            Theirs::Finished => Closed::Answering,
+        };
+        if let Ours::Sending(sending) = &mut self.ours
+            && sending.fin() == Fin::NotAsked
+        {
+            sending.finish(closed);
+            sending.settle(now, store, options.coalesce);
+        }
+    }
+
+    /// The application gave a block.
+    pub(crate) fn gave<B, const SIZE: usize, const BLOCKS: usize>(
+        &mut self,
+        now: Instant,
+        store: &SendStore<'_, B, SIZE, BLOCKS>,
+        options: &ConnectionOptions,
+    ) {
+        if let Ours::Sending(sending) = &mut self.ours {
+            sending.settle(now, store, options.coalesce);
+        }
+    }
+
+    /// Announce more, once the reader or the pool made room worth telling:
+    /// RFC 9293, 3.8.6.2.2 with Fr = 1/2.
+    pub(crate) fn widen<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
+        &mut self,
+        stores: &mut Stores<'_, B, SIZE, BLOCKS, CELLS>,
+        segment_size: u16,
+        free: usize,
+    ) {
+        if self.theirs == Theirs::Finished {
+            return;
+        }
+        let room = stores.receive.room(free);
+        let half = ReceiveStore::<'_, B, SIZE, CELLS>::CAPACITY.octets() >> 1;
+        let worth = half.min(usize::from(segment_size));
+        if room.less(stores.receive.window()).octets() >= worth.max(1) {
+            stores.receive.open(room);
+            self.owed = Owed::ONCE;
+        }
+    }
+
+    /// RFC 9293, 3.10.7.4, the first five steps, with RFC 5961: what
+    /// `segment` is to this connection. It changes nothing, as its checksum
+    /// is not known yet.
+    fn judge<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
+        &self,
+        segment: &Segment<'_>,
+        stores: &Stores<'_, B, SIZE, BLOCKS, CELLS>,
+    ) -> Verdict {
+        let fields = &segment.fields;
+        let expects = self.expects(&stores.receive);
+        let window = match self.theirs {
+            Theirs::Open | Theirs::Ending(_) => stores.receive.window(),
+            Theirs::Finished => Span::ZERO,
+        };
+        let Ok(length) = segment.span() else {
+            return Verdict::Nothing;
+        };
+        // Table 6. Text in a closed window is not acceptable, yet what comes
+        // at RCV.NXT is looked at for its acknowledgement: nothing of the
+        // text finds room.
+        let at = fields.sequence;
+        let begins = within(expects, at, window);
+        let ends = length > Span::ZERO && within(expects, at.plus(length.less(Span::ONE)), window);
+        let acceptable = at == expects || begins || ends;
+        match (fields.control, acceptable) {
+            (Control::Reset, _) if at == expects => return Verdict::Reset,
+            (Control::Reset, true) => return Verdict::Challenge,
+            (Control::Reset, false) => return Verdict::Nothing,
+            (Control::Synchronize(_), _) => return Verdict::Challenge,
+            (Control::Stream { .. }, false) if length > Span::ZERO => return Verdict::Answer,
+            (Control::Stream { .. }, false) => return Verdict::Challenge,
+            (Control::Stream { .. }, true) => {}
+        }
+        let Some(number) = fields.acknowledgement else {
+            return Verdict::Nothing;
+        };
+        if self.next().to(number) != Way::Behind && number != self.next() {
+            // Of what was never sent.
+            return Verdict::Answer;
+        }
+        if let Ours::Sending(sending) = &self.ours {
+            // RFC 5961, 5.2: SND.UNA - MAX.SND.WND =< SEG.ACK.
+            let behind = span(number, stores.send.start());
+            if behind > sending.widest().span() {
+                return Verdict::Challenge;
+            }
+        }
+        Verdict::Take(number)
+    }
+
+    fn arrives<
+        'm,
+        B,
+        const SIZE: usize,
+        const BLOCKS: usize,
+        const CELLS: usize,
+        const N: usize,
+    >(
+        &mut self,
+        arrival: &Arrival<'_>,
+        stores: &mut Stores<'m, B, SIZE, BLOCKS, CELLS>,
+        options: &ConnectionOptions,
+        pool: &mut Pool<'m, B, SIZE, N>,
+    ) -> Result<Reaction, BadChecksum> {
+        let segment = &arrival.segment;
+        let now = arrival.now;
+        let verdict = self.judge(segment, stores);
+        let entered = match (&verdict, self.theirs) {
+            (Verdict::Take(_), Theirs::Open | Theirs::Ending(_)) => {
+                let before = if stores.receive.islands().is_empty() {
+                    Before::Whole
+                } else {
+                    Before::Gap
+                };
+                let entered = stores.receive.arrive(
+                    segment.fields.sequence,
+                    segment.text,
+                    arrival.sum,
+                    pool,
+                )?;
+                self.owes_for(entered, before, arrival, &stores.receive);
+                Some(entered)
+            }
+            _ => {
+                if !arrival.sum.with(segment.text).verifies() {
+                    return Err(BadChecksum);
+                }
+                None
+            }
+        };
+        match verdict {
+            Verdict::Nothing => return Ok(Reaction::Stays),
+            Verdict::Answer => {
+                self.owed = Owed::ONCE;
+                return Ok(Reaction::Stays);
+            }
+            Verdict::Challenge => {
+                let quiet = match self.challenged {
+                    Challenged::Never => true,
+                    Challenged::At(at) => now >= at.saturating_add(CHALLENGE),
+                };
+                if quiet {
+                    self.challenged = Challenged::At(now);
+                    self.owed = Owed::ONCE;
+                }
+                return Ok(Reaction::Stays);
+            }
+            Verdict::Reset => return Ok(Reaction::Ends(Ending::Reset)),
+            Verdict::Take(number) => {
+                if let Some(over) = self.acknowledged(number, arrival, stores, options, pool) {
+                    return Ok(over);
+                }
+            }
+        }
+        if self.theirs == Theirs::Finished {
+            if !segment.text.is_empty() {
+                self.owed = Owed::ONCE;
+            }
+            return Ok(Reaction::Stays);
+        }
+        if let Control::Stream {
+            then: Then::End, ..
+        } = segment.fields.control
+        {
+            let fin = segment
+                .fields
+                .sequence
+                .plus(Span::up_to(segment.text.len()));
+            self.owed = Owed::ONCE;
+            // It takes a number, which the window must have room for.
+            if within(stores.receive.next(), fin, stores.receive.window()) {
+                self.theirs = Theirs::Ending(fin);
+            }
+        }
+        if self.theirs == Theirs::Ending(stores.receive.next()) {
+            self.theirs = Theirs::Finished;
+            self.owed = Owed::ONCE;
+            if let Ours::Acknowledged(next) = self.ours {
+                return Ok(Reaction::Rests(Resting {
+                    next,
+                    expects: self.expects(&stores.receive),
+                    last: Last::Owed,
+                }));
+            }
+        }
+        Ok(match entered {
+            Some(Entered::Dropped(why)) => Reaction::Lost(why),
+            _ => Reaction::Stays,
+        })
+    }
+
+    /// The acknowledgement and the window of an acceptable segment. What the
+    /// connection became, if it ended.
+    fn acknowledged<
+        'm,
+        B,
+        const SIZE: usize,
+        const BLOCKS: usize,
+        const CELLS: usize,
+        const N: usize,
+    >(
+        &mut self,
+        number: SequenceNumber,
+        arrival: &Arrival<'_>,
+        stores: &mut Stores<'m, B, SIZE, BLOCKS, CELLS>,
+        options: &ConnectionOptions,
+        pool: &mut Pool<'m, B, SIZE, N>,
+    ) -> Option<Reaction> {
+        let expects = self.expects(&stores.receive);
+        let Ours::Sending(sending) = &mut self.ours else {
+            return None;
+        };
+        let next = sending.high();
+        let done = sending.acknowledged(arrival.now, number, &mut stores.send, pool);
+        stores.acknowledged = stores
+            .acknowledged
+            .saturating_add(u64::from(done.text.get()));
+        if done.rest == Rest::Nothing {
+            return match (self.theirs, sending.fin()) {
+                (Theirs::Finished, Fin::Asked(Closed::Answering)) => {
+                    Some(Reaction::Ends(Ending::Finished))
+                }
+                (Theirs::Finished, _) => Some(Reaction::Rests(Resting {
+                    next,
+                    expects,
+                    last: if self.owed == Owed::Nothing {
+                        Last::Told
+                    } else {
+                        Last::Owed
+                    },
+                })),
+                (Theirs::Open | Theirs::Ending(_), _) => {
+                    self.ours = Ours::Acknowledged(next);
+                    None
+                }
+            };
+        }
+        let fields = &arrival.segment.fields;
+        let said = Said {
+            sequence: fields.sequence,
+            acknowledgement: number,
+        };
+        sending.window(said, fields.window.window(self.peer_scale), &stores.send);
+        sending.settle(arrival.now, &stores.send, options.coalesce);
+        None
+    }
+
+    /// When the text that `entered` is acknowledged: at once if it lies past
+    /// a gap, filled one, was old or was dropped (RFC 5681, 4.2), or if two
+    /// segments of it wait; else within the composition's delay.
+    ///
+    /// All that one turn reads is one acknowledgement, and up to three past a
+    /// gap. A departure from RFC 9293, 3.8.6.3 (SHLD-19), which has one for
+    /// each second segment: MUST-58 and MUST-59 have every segment that waits
+    /// read first, and an aggregate of thirty-two would take the air for
+    /// sixteen answers.
+    fn owes_for<B, const SIZE: usize, const CELLS: usize>(
+        &mut self,
+        entered: Entered,
+        before: Before,
+        arrival: &Arrival<'_>,
+        store: &ReceiveStore<'_, B, SIZE, CELLS>,
+    ) {
+        if arrival.segment.text.is_empty() {
+            return;
+        }
+        let waiting = span(self.told, store.next()).octets();
+        let two = usize::from(arrival.segment_size).saturating_mul(2);
+        self.owed = match (entered, self.owed) {
+            (Entered::Next(_), owed) if before == Before::Whole && waiting < two => match owed {
+                Owed::Nothing => Owed::By(arrival.now.saturating_add(arrival.delayed_ack)),
+                Owed::By(_) | Owed::Now(_) => owed,
+            },
+            // Copies count only of one number, which the text left as it was.
+            (Entered::PastGap, owed) if self.told == store.next() => owed.and_a_copy(),
+            _ => Owed::ONCE,
+        };
+    }
+}
+
+/// Whether `at` lies in the `window` numbers from `first` on.
+fn within(first: SequenceNumber, at: SequenceNumber, window: Span) -> bool {
+    match first.to(at) {
+        Way::Ahead(past) => past < window,
+        Way::Behind => false,
+    }
+}
+
+/// What a text met in the store.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Before {
+    Whole,
+    Gap,
+}
+
+/// Whether the peer may send more.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Hears {
+    More,
+    Nothing,
+}
+
+/// Whether the application may send more.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Speaks {
+    More,
+    Nothing,
+}
+
+/// How what was sent fares.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Delivery {
+    /// As it should.
+    Going,
+    /// One segment was sent again three times and more, and is not
+    /// acknowledged (RFC 9293, 3.8.3, R1).
+    Delayed,
+}

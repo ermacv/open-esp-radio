@@ -39,6 +39,12 @@ use crate::places::{
     Declared, Occupied, Place, PlaceNumber, PlaceState, Places, Run, Sending, Vacant,
 };
 use crate::serial::{Serial, Serials};
+use crate::tcp::connection::Works;
+use crate::tcp::table::{Carries, NoTcp, Reached, SegmentText, Streams, Told, Wanted, Which};
+use crate::tcp::{
+    ConnectRefused, ConnectionId, ConnectionOptions, Connects, Dropped, End, NoBlock, Progress,
+    Read, StaleConnection, WriteRefused,
+};
 use oer_protocols_network_port::{Held, Slot};
 
 /// RFC 1122, 3.2.1.7: a default time to live large enough for the Internet.
@@ -47,8 +53,8 @@ const TIME_TO_LIVE: u8 = 64;
 const HEADERS: usize = ethernet::HEADER_LEN + IPV4_HEADER_LEN + UDP_HEADER_LEN;
 /// An ARP frame.
 const ARP_FRAME: usize = ethernet::HEADER_LEN + arp::PACKET_LEN;
-/// An echo reply's Ethernet and IPv4 headers.
-const ECHO_HEADERS: usize = ethernet::HEADER_LEN + IPV4_HEADER_LEN;
+/// Ethernet and IPv4 headers: an echo reply's, and a segment's.
+const IP_HEADERS: usize = ethernet::HEADER_LEN + IPV4_HEADER_LEN;
 /// What control work and a default socket carry.
 const BEST_EFFORT: Dscp = Dscp::from_field(oer_portable_bounded::bits::U8::constant::<0>());
 
@@ -91,6 +97,12 @@ enum Work {
         serial: Serial,
         /// As a datagram's.
         found: Holds,
+    },
+    /// A segment of a connection, or an answer to one of no connection.
+    Segment {
+        which: Which,
+        /// As a datagram's; an answer goes to the station it was asked from.
+        found: Option<Holds>,
     },
 }
 
@@ -140,7 +152,7 @@ pub struct Grant<B> {
 
 /// A frame ready to write, as values.
 #[derive(Debug)]
-pub(crate) enum Frame<'a, T, R> {
+pub(crate) enum Frame<'a, T, R, W> {
     Arp([u8; ARP_FRAME]),
     /// A stored datagram's: its data is copied into the slot after the
     /// headers and summed in the same pass, the UDP checksum last.
@@ -170,9 +182,16 @@ pub(crate) enum Frame<'a, T, R> {
     },
     /// An echo reply: the request's identity and data under a new header.
     Echo {
-        headers: [u8; ECHO_HEADERS],
+        headers: [u8; IP_HEADERS],
         reply: [u8; icmp::ECHO_HEADER_LEN],
         data: &'a [u8],
+    },
+    /// A TCP segment, its text cut from its connection's store as it is
+    /// written.
+    Segment {
+        headers: [u8; IP_HEADERS],
+        segment: W,
+        dscp: Dscp,
     },
 }
 
@@ -212,7 +231,7 @@ pub enum FillFailed {
     Declined(Declined),
 }
 
-impl<T: Copy, R: ServerReply + Copy> Frame<'_, T, R> {
+impl<T: Copy, R: ServerReply + Copy, W: SegmentText> Frame<'_, T, R, W> {
     /// What the port is told of the frame before it is written: its length,
     /// and the DSCP its IP header carries, the same field the write puts
     /// there.
@@ -225,6 +244,7 @@ impl<T: Copy, R: ServerReply + Copy> Frame<'_, T, R> {
             | Self::Leasing { headers, .. } => Some(headers.dscp),
             // An echo reply's header is written best effort.
             Self::Echo { .. } => Some(BEST_EFFORT),
+            Self::Segment { dscp, .. } => Some(*dscp),
         };
         FrameMeta {
             length: self.length(),
@@ -247,6 +267,7 @@ impl<T: Copy, R: ServerReply + Copy> Frame<'_, T, R> {
                 .len()
                 .saturating_add(reply.len())
                 .saturating_add(data.len()),
+            Self::Segment { segment, .. } => IP_HEADERS.saturating_add(segment.length()),
         }
     }
 
@@ -283,6 +304,15 @@ impl<T: Copy, R: ServerReply + Copy> Frame<'_, T, R> {
                 reply,
                 data,
             } => write_echo(slot, headers, *reply, data),
+            Self::Segment {
+                headers, segment, ..
+            } => {
+                let (head, rest) = slot
+                    .split_first_chunk_mut::<IP_HEADERS>()
+                    .ok_or(FillFailed::SlotTooShort)?;
+                *head = *headers;
+                segment.write(rest).map_err(|_| FillFailed::SlotTooShort)
+            }
             Self::Datagram { headers, data } => {
                 let (head, rest, sum) = headers.open(slot)?;
                 // One read of the stored data: its copy and its sum.
@@ -360,7 +390,7 @@ fn write_message(
 #[inline(never)]
 fn write_echo(
     slot: &mut [u8],
-    headers: &[u8; ECHO_HEADERS],
+    headers: &[u8; IP_HEADERS],
     reply: [u8; icmp::ECHO_HEADER_LEN],
     data: &[u8],
 ) -> Result<(), FillFailed> {
@@ -820,6 +850,8 @@ pub enum NetEvent {
     Leasing(ServerEvent),
     /// An ICMP message that got no reply.
     Icmp(IcmpDrop),
+    /// A connection's text was not kept; its peer sends it again.
+    TextLost(Dropped),
 }
 
 /// End every datagram that waits for `address` as `outcome`, its block home.
@@ -842,14 +874,45 @@ fn end_waiting<
     }
 }
 
-/// Whether a datagram or an echo reply goes through `address`: what data
-/// protects in the neighbor table.
-fn data_needs<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T: Copy>(
-    sockets: &[Socket<'m, B, SIZE, CREDITS, RECEIVED, T>],
-    echoes: &Echoes<'m, B, SIZE>,
-    address: Ipv4Address,
-) -> bool {
-    sockets.iter().any(|socket| socket.needs(address)) || echoes.needs(address)
+/// What data protects in the neighbor table: the neighbors of datagrams, of
+/// echo replies and of connections.
+struct DataNeeds<'s, 'm, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T, X> {
+    sockets: &'s [Socket<'m, B, SIZE, CREDITS, RECEIVED, T>],
+    echoes: &'s Echoes<'m, B, SIZE>,
+    connections: &'s X,
+}
+
+impl<
+    'm,
+    B,
+    const SIZE: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    T: Copy,
+    X: Streams<'m, B, SIZE>,
+> DataNeeds<'_, 'm, B, SIZE, CREDITS, RECEIVED, T, X>
+{
+    /// Whether something goes through `address`, now or later: a connection
+    /// keeps its neighbor's entry for as long as it lasts.
+    fn keeps(&self, address: Ipv4Address) -> bool {
+        self.packets(address) || self.streams(address, |_| true)
+    }
+
+    /// Whether something waits to go through `address`: a connection at rest
+    /// asks for nobody.
+    fn asks(&self, address: Ipv4Address) -> bool {
+        self.packets(address) || self.streams(address, |works| works == Works::Now)
+    }
+
+    fn packets(&self, address: Ipv4Address) -> bool {
+        self.sockets.iter().any(|socket| socket.needs(address)) || self.echoes.needs(address)
+    }
+
+    fn streams(&self, address: Ipv4Address, counts: impl Fn(Works) -> bool) -> bool {
+        (0..self.connections.places())
+            .filter_map(|place| self.connections.hop(place))
+            .any(|(hop, works)| hop == address && counts(works))
+    }
 }
 
 /// The interface's address, and who holds it.
@@ -1025,6 +1088,7 @@ pub struct Core<
     const NEIGHBORS: usize,
     T = (),
     S = NoServer,
+    X = NoTcp,
 > {
     station: Station,
     neighbors: Neighbors<NEIGHBORS>,
@@ -1050,6 +1114,8 @@ pub struct Core<
     /// Moves at every change of [`Self::configuration`].
     configuration_changes: u32,
     echoes: Echoes<'m, B, SIZE>,
+    /// Its connections, or nothing.
+    tcp: X,
     /// The port's link, as last observed.
     link: LinkSnapshot,
     brand: Tag<B>,
@@ -1067,6 +1133,25 @@ impl<
     S: Serves,
 > Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S>
 {
+    /// The core of `brand` without connections: as [`Self::with_tcp`].
+    pub fn new(brand: CoreBrand<B>, interface: Interface<S>) -> Self {
+        Self::with_tcp(brand, interface, NoTcp)
+    }
+}
+
+impl<
+    'm,
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    T: Copy,
+    S: Serves,
+    X: Streams<'m, B, SIZE>,
+> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>
+{
     const FITS: () = {
         if SOCKETS > 255 || CREDITS >= 255 || NEIGHBORS > 255 {
             panic!("sockets, places and neighbors are numbered in one octet");
@@ -1076,9 +1161,10 @@ impl<
         }
     };
 
-    /// The core of `brand`. An interface whose address DHCP leases has none
-    /// until a server grants one, and its client starts at the first link up.
-    pub fn new(brand: CoreBrand<B>, interface: Interface<S>) -> Self {
+    /// The core of `brand`, whose connections are `tcp`'s. An interface whose
+    /// address DHCP leases has none until a server grants one, and its client
+    /// starts at the first link up.
+    pub fn with_tcp(brand: CoreBrand<B>, interface: Interface<S>, tcp: X) -> Self {
         const { Self::FITS };
         let Interface {
             station,
@@ -1111,6 +1197,7 @@ impl<
             version: 0,
             configuration_changes: 0,
             echoes: Echoes::new(),
+            tcp,
             link: LinkSnapshot::DOWN,
             brand: brand.brand,
         }
@@ -1169,6 +1256,9 @@ impl<
             report(events, || NetEvent::Icmp(IcmpDrop::Readdressed));
         });
         self.neighbors.forget();
+        if let Some(ipv4) = self.address.ipv4() {
+            self.tcp.readdressed(&ipv4, pool);
+        }
         self.replies.clear();
         self.neighbors_moved();
     }
@@ -1224,14 +1314,25 @@ impl<
     /// data protects already stays its own, cached or expired, and one that
     /// is merely cached costs a place like any other.
     fn data_may_resolve(&self, hop: Ipv4Address) -> bool {
-        let sockets = &self.sockets;
-        let echoes = &self.echoes;
-        if self.address.client().is_none() || data_needs(sockets, echoes, hop) {
+        let needs = self.data_needs();
+        if self.address.client().is_none() || needs.keeps(hop) {
             return true;
         }
-        self.neighbors
-            .count(|address| data_needs(sockets, echoes, address))
-            < NEIGHBORS.saturating_sub(1)
+        self.neighbors.count(|address| needs.keeps(address)) < NEIGHBORS.saturating_sub(1)
+    }
+
+    const fn data_needs(&self) -> DataNeeds<'_, 'm, B, SIZE, CREDITS, RECEIVED, T, X> {
+        DataNeeds {
+            sockets: &self.sockets,
+            echoes: &self.echoes,
+            connections: &self.tcp,
+        }
+    }
+
+    /// The largest text of a segment that fits the interface (RFC 9293,
+    /// 3.7.1): its MTU less the two headers, their options never counted.
+    const fn segment_size(&self) -> u16 {
+        self.station.mtu.saturating_sub(40)
     }
 
     /// Resolve `hop` for data, within the control reserve.
@@ -1240,10 +1341,14 @@ impl<
             return Lookup::Full;
         }
         let serial = self.next_serial();
-        let (sockets, echoes) = (&self.sockets, &self.echoes);
+        let needs = DataNeeds {
+            sockets: &self.sockets,
+            echoes: &self.echoes,
+            connections: &self.tcp,
+        };
         let dhcp = self.address.dhcp_hop();
         self.neighbors.resolve(now, hop, serial, |address| {
-            data_needs(sockets, echoes, address) || dhcp == Some(address)
+            needs.keeps(address) || dhcp == Some(address)
         })
     }
 
@@ -1567,8 +1672,8 @@ impl<
     /// free for a new send: an ARP answer, an entry asked for again past its
     /// life, a resolution given up or refused, and every end of running work
     /// that held a neighbor (a commit, a reject, a decline, a withdrawal, a
-    /// close, an eviction, `Unreachable`, an echo reply's end, an address
-    /// change). A waiter for
+    /// close, an eviction, `Unreachable`, an echo reply's end, a connection's
+    /// end, an address change). A waiter for
     /// [`SendRefusal::NeighborsFull`] keeps the value it saw; reading it
     /// resets nothing.
     pub const fn neighbors_changed(&self) -> u32 {
@@ -1597,11 +1702,14 @@ impl<
     }
 
     fn forget_unneeded(&mut self) {
-        let (sockets, echoes) = (&self.sockets, &self.echoes);
+        let needs = DataNeeds {
+            sockets: &self.sockets,
+            echoes: &self.echoes,
+            connections: &self.tcp,
+        };
         let dhcp = self.address.dhcp_hop();
-        self.neighbors.forget_unneeded(|address| {
-            data_needs(sockets, echoes, address) || dhcp == Some(address)
-        });
+        self.neighbors
+            .forget_unneeded(|address| needs.asks(address) || dhcp == Some(address));
     }
 
     /// The command's result, once it ended: its place frees.
@@ -1844,7 +1952,7 @@ impl<
             self.input_arp(now, frame.payload, events);
             None
         } else if ether_type == EtherType::IPV4 {
-            self.input_ipv4(now, frame.payload, pool, events)
+            self.input_ipv4(now, frame.source, frame.payload, pool, events)
         } else {
             None
         }
@@ -1902,6 +2010,7 @@ impl<
     fn input_ipv4<'f, const BLOCKS: usize>(
         &mut self,
         now: Instant,
+        from: Eui48,
         payload: &'f [u8],
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
@@ -1937,11 +2046,36 @@ impl<
             return None;
         }
         let protocol = packet.protocol();
-        if protocol != IpProtocol::UDP && protocol != IpProtocol::ICMP {
+        let known = match protocol {
+            IpProtocol::UDP | IpProtocol::ICMP => true,
+            IpProtocol::TCP => self.tcp.places() != 0,
+            _ => false,
+        };
+        if !known {
             return None;
         }
         if packet.is_fragment() {
             report(events, || NetEvent::Fragment);
+            return None;
+        }
+        if protocol == IpProtocol::TCP {
+            let own = self
+                .usable(now)
+                .is_some_and(|ipv4| ipv4.address() == destination);
+            // MUST-57 and MUST-63: a segment is between two hosts.
+            if own && is_unicast(source) {
+                let reached = Reached {
+                    now,
+                    from,
+                    source,
+                    destination,
+                    segment_size: self.segment_size(),
+                    octets: packet.payload(),
+                };
+                self.input_tcp(&reached, pool, events);
+            } else {
+                report(events, || NetEvent::BadSource);
+            }
             return None;
         }
         if protocol == IpProtocol::ICMP {
@@ -2025,6 +2159,30 @@ impl<
             },
             data,
         })
+    }
+
+    /// A TCP segment from another host to our own address.
+    fn input_tcp<const BLOCKS: usize>(
+        &mut self,
+        reached: &Reached<'_>,
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        events: &mut impl EventSink<NetEvent>,
+    ) {
+        let ends = self.tcp.ends();
+        let input = self.tcp.input(reached, pool, &mut self.serial);
+        let ended = self.tcp.ends() != ends;
+        if let Err(told) = input {
+            report(events, || match told {
+                Told::Malformed => NetEvent::Malformed,
+                Told::Checksum => NetEvent::Checksum,
+                Told::Lost(why) => NetEvent::TextLost(why),
+                Told::AnswerDropped => NetEvent::ReplyDropped,
+            });
+        }
+        if ended {
+            self.neighbors_moved();
+            self.forget_unneeded();
+        }
     }
 
     /// Copy `arrived` into a block of its socket's group.
@@ -2185,18 +2343,29 @@ impl<
                 report(events, || NetEvent::Leasing(event));
             });
         }
+        let segment_size = self.segment_size();
+        let ends = self.tcp.ends();
+        self.tcp.tick(now, segment_size, pool);
+        if self.tcp.ends() != ends {
+            self.neighbors_moved();
+            self.forget_unneeded();
+        }
         let mut changes = self.neighbor_changes;
         let dhcp = self.address.dhcp_hop();
         // An expired neighbor some work still needs is asked again. The
         // table names its expired entries, usually none, so a turn walks no
         // work unless an entry expired.
-        let (sockets, echoes) = (&self.sockets, &self.echoes);
+        let needs = DataNeeds {
+            sockets: &self.sockets,
+            echoes: &self.echoes,
+            connections: &self.tcp,
+        };
         let hops = self
             .neighbors
             .expired(now)
             .into_iter()
             .flatten()
-            .filter(|address| data_needs(sockets, echoes, *address) || dhcp == Some(*address));
+            .filter(|address| needs.asks(*address) || dhcp == Some(*address));
         for hop in hops {
             let neighbors = &mut self.neighbors;
             if self.serial.next_if(|next| neighbors.reask(now, hop, next)) {
@@ -2204,21 +2373,28 @@ impl<
             }
         }
         // A renewal's neighbor that is neither known nor asked for is asked
-        // for: the reserve keeps an entry for it.
-        if let Some(hop) = dhcp
-            && !self.neighbors.holds(hop)
-        {
-            let serial = self.serial.next();
-            let (sockets, echoes) = (&self.sockets, &self.echoes);
-            self.neighbors.ask(now, hop, serial, |address| {
-                data_needs(sockets, echoes, address) || address == hop
-            });
+        // for: the reserve keeps an entry for it. So is a connection's, whose
+        // last question nobody answered: its own patience ends it, no
+        // neighbor's.
+        let streams = (0..self.tcp.places()).filter_map(|place| {
+            let (hop, works) = needs.connections.hop(place)?;
+            (works == Works::Now).then_some(hop)
+        });
+        for hop in dhcp.into_iter().chain(streams) {
+            if !self.neighbors.holds(hop) {
+                let serial = self.serial.next();
+                self.neighbors.ask(now, hop, serial, |address| {
+                    needs.keeps(address) || address == hop
+                });
+            }
         }
         let sockets = &mut self.sockets;
         let echoes = &mut self.echoes;
+        let tcp = &mut self.tcp;
         let mut client = self.address.client_mut();
         self.neighbors.tick(now, |address| {
             end_waiting(sockets, address, Outcome::Unreachable, pool);
+            tcp.unreachable(address, pool);
             echoes.take_through(address, |owed| {
                 pool.give(owed.block);
                 report(events, || NetEvent::Icmp(IcmpDrop::Unreachable));
@@ -2260,17 +2436,19 @@ impl<
     }
 
     /// When [`Self::tick`] has work: a request's time, the end of the life
-    /// of a neighbor a datagram or reply needs, or a DHCP time. Nothing else
+    /// of a neighbor a datagram, a reply or a connection's segment needs, a
+    /// DHCP time, or a connection's. Nothing else
     /// makes demand appear.
     pub fn poll_deadline(&self) -> Option<Instant> {
-        let (sockets, echoes) = (&self.sockets, &self.echoes);
+        let needs = self.data_needs();
         let dhcp = self.address.dhcp_hop();
         let neighbors = self
             .neighbors
-            .deadline(|address| data_needs(sockets, echoes, address) || dhcp == Some(address));
+            .deadline(|address| needs.asks(address) || dhcp == Some(address));
         let client = self.address.client().and_then(Client::deadline);
         let server = self.address.server().and_then(|server| server.deadline());
-        [neighbors, client, server].into_iter().flatten().min()
+        let tcp = self.tcp.deadline();
+        [neighbors, client, server, tcp].into_iter().flatten().min()
     }
 
     /// Whether certainly no work is ready, as [`Self::demands`] would find
@@ -2289,6 +2467,8 @@ impl<
                 .server()
                 .is_none_or(|server| server.due_after(None).is_none())
             && self.sockets.iter().all(|socket| !socket.places.runs())
+            && self.tcp.answer_after(None).is_none()
+            && (0..self.tcp.places()).all(|place| self.tcp.due(place).is_none())
             && !self.neighbors.owes_request()
     }
 
@@ -2301,7 +2481,7 @@ impl<
         &'s self,
         now: Instant,
         count: &'s C,
-    ) -> Demands<'s, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S> {
+    ) -> Demands<'s, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S, X> {
         Demands {
             core: self,
             now,
@@ -2396,7 +2576,7 @@ impl<
             Some(Demand {
                 ready: Ready {
                     class: Class::Control,
-                    length: ECHO_HEADERS.saturating_add(owed.block.octets().len()),
+                    length: IP_HEADERS.saturating_add(owed.block.octets().len()),
                     peer,
                     flow: None,
                     dscp: BEST_EFFORT,
@@ -2482,6 +2662,40 @@ impl<
         })
     }
 
+    /// How many places the connections have.
+    fn connections(&self) -> u8 {
+        self.tcp.places()
+    }
+
+    /// What the connection at `place` would send, if it carries `carries`,
+    /// its neighbor is known and our address is its own.
+    fn segment_demand(&self, now: Instant, place: u8, carries: Carries) -> Option<Demand<B>> {
+        let due = self.tcp.due(place)?;
+        if due.carries != carries || self.usable(now)?.address() != due.local {
+            return None;
+        }
+        let found = self.neighbors.find(now, due.hop)?;
+        let flow = usize::from(place).checked_add(SOCKETS)?;
+        let (class, flow) = match carries {
+            Carries::Control => (Class::Control, None),
+            Carries::Text => (Class::Data, Some(u8::try_from(flow).ok()?)),
+        };
+        Some(Demand {
+            ready: Ready {
+                class,
+                length: IP_HEADERS.saturating_add(due.length),
+                peer: found.hardware,
+                flow,
+                dscp: due.dscp,
+            },
+            work: Work::Segment {
+                which: due.which,
+                found: Some(found.holds()),
+            },
+            brand: self.brand,
+        })
+    }
+
     /// The next ready work, and the next socket's turn. A direct interface
     /// grants this at once; a port's refusal leaves it ready.
     pub fn poll_demand(&self, now: Instant) -> Option<Demand<B>> {
@@ -2496,7 +2710,7 @@ impl<
         &self,
         now: Instant,
         grant: &Grant<B>,
-    ) -> Option<Frame<'_, T, S::Reply<'_>>> {
+    ) -> Option<Frame<'_, T, S::Reply<'_>, X::Segment<'_>>> {
         match grant.work {
             Work::Reply { serial } => {
                 let reply = self.replies.iter().find(|reply| reply.serial == serial)?;
@@ -2523,17 +2737,58 @@ impl<
             Work::Dhcp { serial } => self.dhcp_frame(now, serial, grant.peer),
             Work::Leasing { serial } => self.leasing_frame(serial),
             Work::Echo { serial, found } => self.echo_frame(now, serial, grant.peer, &found),
+            Work::Segment { which, found } => {
+                self.segment_frame(now, which, grant.peer, found.as_ref())
+            }
         }
     }
 
-    /// Ethernet and IPv4 headers to `peer`, `destination`, of `protocol`
-    /// carrying `length` octets.
+    /// The segment `which` names for `peer`, while its connection would still
+    /// send that one, its neighbor is still there, and our address is its own.
+    fn segment_frame(
+        &self,
+        now: Instant,
+        which: Which,
+        peer: Eui48,
+        found: Option<&Holds>,
+    ) -> Option<Frame<'_, T, S::Reply<'_>, X::Segment<'_>>> {
+        let tcp = &self.tcp;
+        let dscp = match which {
+            Which::Answer(_) => BEST_EFFORT,
+            Which::Of { place, .. } => {
+                let due = tcp.due(place)?;
+                if self.next_hop(now, Some(due.hop), found, peer)? != peer {
+                    return None;
+                }
+                due.dscp
+            }
+        };
+        let (pair, segment) = tcp.segment(which, self.segment_size())?;
+        if self.usable(now)?.address() != pair.local {
+            return None;
+        }
+        let mut headers = [0; IP_HEADERS];
+        self.ip_headers(
+            peer,
+            (pair.local, pair.remote.address),
+            (IpProtocol::TCP, dscp),
+            segment.length(),
+            &mut Writer::new(&mut headers),
+        )?;
+        Some(Frame::Segment {
+            headers,
+            segment,
+            dscp,
+        })
+    }
+
+    /// Ethernet and IPv4 headers to `peer`, between two addresses, of a
+    /// protocol and a priority, carrying `length` octets.
     fn ip_headers(
         &self,
         peer: Eui48,
-        source: Ipv4Address,
-        destination: Ipv4Address,
-        protocol: IpProtocol,
+        (source, destination): (Ipv4Address, Ipv4Address),
+        (protocol, dscp): (IpProtocol, Dscp),
         length: usize,
         writer: &mut Writer<'_>,
     ) -> Option<()> {
@@ -2547,7 +2802,7 @@ impl<
         writer
             .write(
                 &Ipv4Fields {
-                    services: BEST_EFFORT.field(),
+                    services: dscp.field(),
                     total_length: u16::try_from(IPV4_HEADER_LEN.saturating_add(length)).ok()?,
                     identification: self.identification,
                     time_to_live: TIME_TO_LIVE,
@@ -2567,7 +2822,7 @@ impl<
         now: Instant,
         serial: Serial,
         peer: Eui48,
-    ) -> Option<Frame<'_, T, S::Reply<'_>>> {
+    ) -> Option<Frame<'_, T, S::Reply<'_>, X::Segment<'_>>> {
         let client = self.address.client()?;
         if self.dhcp_peer(now, client)? != peer {
             return None;
@@ -2601,7 +2856,7 @@ impl<
     /// settled when it was owed, so its grant cannot name another station.
     #[cold]
     #[inline(never)]
-    fn leasing_frame(&self, serial: Serial) -> Option<Frame<'_, T, S::Reply<'_>>> {
+    fn leasing_frame(&self, serial: Serial) -> Option<Frame<'_, T, S::Reply<'_>, X::Segment<'_>>> {
         let server = self.address.server()?;
         if let Some(address) = server.asks(serial) {
             return self.arp_frame(Operation::Request, Eui48::BROADCAST, Eui48::ZERO, address);
@@ -2640,18 +2895,17 @@ impl<
         serial: Serial,
         peer: Eui48,
         found: &Holds,
-    ) -> Option<Frame<'_, T, S::Reply<'_>>> {
+    ) -> Option<Frame<'_, T, S::Reply<'_>, X::Segment<'_>>> {
         let owed = self.echoes.get(serial)?;
         if self.next_hop(now, Some(owed.hop), Some(found), peer)? != peer {
             return None;
         }
         let request = Echo::parse(owed.block.octets()).ok()?;
-        let mut headers = [0; ECHO_HEADERS];
+        let mut headers = [0; IP_HEADERS];
         self.ip_headers(
             peer,
-            self.usable(now)?.address(),
-            owed.to,
-            IpProtocol::ICMP,
+            (self.usable(now)?.address(), owed.to),
+            (IpProtocol::ICMP, BEST_EFFORT),
             owed.block.octets().len(),
             &mut Writer::new(&mut headers),
         )?;
@@ -2670,7 +2924,7 @@ impl<
         destination: Eui48,
         target_hardware: Eui48,
         target_protocol: Ipv4Address,
-    ) -> Option<Frame<'_, T, S::Reply<'_>>> {
+    ) -> Option<Frame<'_, T, S::Reply<'_>, X::Segment<'_>>> {
         let mut frame = [0; ARP_FRAME];
         let (head, rest) = frame.split_at_mut_checked(ethernet::HEADER_LEN)?;
         EthernetHeader {
@@ -2718,7 +2972,7 @@ impl<
         place: PlaceNumber,
         serial: Serial,
         (peer, found): (Eui48, Option<Holds>),
-    ) -> Option<Frame<'_, T, S::Reply<'_>>> {
+    ) -> Option<Frame<'_, T, S::Reply<'_>, X::Segment<'_>>> {
         // No frame leaves from an address past its lease's end.
         let source = self.usable(now)?.address();
         let open = self.sockets.get(socket.slot())?;
@@ -2825,6 +3079,7 @@ impl<
                     end_waiting(&mut self.sockets, address, Outcome::Rejected, pool);
                     self.echoes
                         .take_through(address, |owed| pool.give(owed.block));
+                    self.tcp.unreachable(address, pool);
                     if self.address.dhcp_hop() == Some(address)
                         && let Some(client) = self.address.client_mut()
                         && let Some(owed) = client.owed()
@@ -2847,6 +3102,17 @@ impl<
                 }
             }
             Work::Echo { serial, .. } => self.end_echo(serial, pool),
+            Work::Segment { which, .. } => {
+                self.turn_past(which);
+                self.tcp.refused(now, which);
+            }
+        }
+    }
+
+    /// The turn after a connection's segment is the next one's.
+    fn turn_past(&mut self, which: Which) {
+        if let Which::Of { place, .. } = which {
+            self.cursor = SOCKETS.saturating_add(usize::from(place)).wrapping_add(1);
         }
     }
 
@@ -2952,6 +3218,14 @@ impl<
                 self.identification = self.identification.wrapping_add(1);
                 self.end_echo(serial, pool);
             }
+            Work::Segment { which, .. } => {
+                self.identification = self.identification.wrapping_add(1);
+                self.turn_past(which);
+                // Written or not, the port has it: what did not go is what
+                // the air lost, and its timer sends it again.
+                self.tcp.went(now, which);
+                self.forget_unneeded();
+            }
             Work::Datagram {
                 socket,
                 place,
@@ -2990,7 +3264,9 @@ impl<
     /// confirmed one never depends on having been read in time; a datagram
     /// still running ends [`Outcome::Retired`]. What applications hold stays
     /// out ([`Pool::outstanding`]) and returns whenever they give it. The DHCP
-    /// server comes back with every lease it gave, for the next core.
+    /// server comes back with every lease it gave, for the next core, and so does
+    /// the table of connections: each ends [`Ending::Retired`](crate::Ending),
+    /// and its end waits there for its holder.
     pub fn retire<const BLOCKS: usize>(
         self,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
@@ -2998,6 +3274,7 @@ impl<
         RetiredResults<B, SOCKETS, CREDITS, T>,
         CoreBrand<B>,
         Option<S>,
+        X,
     ) {
         // Loans outlive a core: what is out stays owed, to this pool.
         pool.loans().reinstall();
@@ -3007,6 +3284,7 @@ impl<
             brand,
             mut echoes,
             address,
+            mut tcp,
             ..
         } = self;
         let server = match address {
@@ -3014,6 +3292,7 @@ impl<
             Address::Given(_) | Address::Dhcp(_) => None,
         };
         echoes.take_all(|owed| pool.give(owed.block));
+        tcp.retire(pool);
         let mut received_dropped = 0_u32;
         let mut index = 0;
         let mut results = [const { [Kept::Nothing; CREDITS] }; SOCKETS];
@@ -3075,7 +3354,153 @@ impl<
             },
             CoreBrand { brand, serial },
             server,
+            tcp,
         )
+    }
+}
+
+impl<
+    'm,
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    T: Copy,
+    S: Serves,
+    X: Connects<'m, B, SIZE>,
+> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>
+{
+    /// Open a connection to `remote`: its SYN is owed, and
+    /// [`Self::progress`] says when the handshake ended. It keeps its next
+    /// hop's neighbor entry for its life.
+    ///
+    /// # Errors
+    /// [`ConnectRefused`]: nothing moved.
+    pub fn connect<const BLOCKS: usize>(
+        &mut self,
+        now: Instant,
+        remote: Remote,
+        options: ConnectionOptions,
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+    ) -> Result<ConnectionId<B>, ConnectRefused> {
+        let ipv4 = self.usable(now).ok_or(ConnectRefused::NoAddress)?;
+        // MUST-46; port 0 is nobody's.
+        if !is_unicast(remote.address)
+            || self.is_broadcast(remote.address)
+            || remote.address == ipv4.address()
+            || remote.port == 0
+        {
+            return Err(ConnectRefused::NotAHost);
+        }
+        let hop = ipv4
+            .next_hop(remote.address)
+            .ok_or(ConnectRefused::NoRoute)?;
+        let place = self.tcp.vacant()?;
+        if self.resolve_for_data(now, hop) == Lookup::Full {
+            return Err(ConnectRefused::NeighborsFull);
+        }
+        let serial = self.next_serial();
+        let wanted = Wanted {
+            local: ipv4.address(),
+            remote,
+            hop,
+            options,
+        };
+        self.tcp.open(now, place, wanted, serial, pool)
+    }
+
+    /// Give `block` to the stream of `id`, behind what it has. This is the
+    /// acceptance point: from here on the block is the connection's until its
+    /// octets are acknowledged or it ends, and [`Progress`] says how many
+    /// are.
+    ///
+    /// # Errors
+    /// [`WriteRefused`], with the block.
+    pub fn write(
+        &mut self,
+        now: Instant,
+        id: &ConnectionId<B>,
+        block: Block<'m, B, SIZE>,
+    ) -> Result<(), WriteRefused<'m, B, SIZE>> {
+        self.tcp.write(now, id, block)
+    }
+
+    /// The next text of `id`, in a block that goes back to the pool by
+    /// [`Pool::give`].
+    ///
+    /// # Errors
+    /// [`NoBlock`].
+    pub fn read<const BLOCKS: usize>(
+        &mut self,
+        id: &ConnectionId<B>,
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+    ) -> Result<Read<'m, B, SIZE>, NoBlock> {
+        let segment_size = self.segment_size();
+        self.tcp.read(id, segment_size, pool)
+    }
+
+    /// The application sends no more on `id`: a FIN goes behind what it
+    /// gave. Reading goes on until the peer's own.
+    pub fn finish<const BLOCKS: usize>(
+        &mut self,
+        now: Instant,
+        id: &ConnectionId<B>,
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+    ) {
+        self.tcp.finish(now, id, pool);
+        self.forget_unneeded();
+    }
+
+    /// End `id` now: its blocks go home, its place is free, and its peer is
+    /// told by a RST; if too many answers wait, its next segment is. An end
+    /// that came before is given as it was.
+    ///
+    /// # Errors
+    /// [`StaleConnection`].
+    pub fn abort<const BLOCKS: usize>(
+        &mut self,
+        now: Instant,
+        id: ConnectionId<B>,
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        events: &mut impl EventSink<NetEvent>,
+    ) -> Result<End, StaleConnection> {
+        let neighbors = &self.neighbors;
+        let aborted = self.tcp.abort(
+            id,
+            |hop| neighbors.hardware(now, hop),
+            &mut self.serial,
+            pool,
+        );
+        self.neighbors_moved();
+        self.forget_unneeded();
+        let (end, told) = aborted?;
+        if told.is_err() {
+            report(events, || NetEvent::ReplyDropped);
+        }
+        Ok(end)
+    }
+
+    /// How `id` stands.
+    ///
+    /// # Errors
+    /// [`StaleConnection`].
+    pub fn progress(&self, id: &ConnectionId<B>) -> Result<Progress, StaleConnection> {
+        self.tcp.progress(id)
+    }
+
+    /// The end of `id`, once it ended: its place is free. What it received and
+    /// nobody read goes home.
+    ///
+    /// # Errors
+    /// The connection, which has not ended.
+    pub fn take_end<const BLOCKS: usize>(
+        &mut self,
+        id: ConnectionId<B>,
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+    ) -> Result<End, ConnectionId<B>> {
+        self.tcp.take_end(id, pool)
     }
 }
 
@@ -3102,8 +3527,14 @@ enum DemandAt {
     Leasing(Option<Serial>),
     /// The next echo reply owed after this serial (`None`: the oldest).
     Echoes(Option<Serial>),
-    /// The `offset`-th socket from the core's cursor, at running place `at`
-    /// (`None`: its chain's head is next).
+    /// The next answer to a segment of no connection, owed after this serial
+    /// (`None`: the oldest).
+    Answers(Option<Serial>),
+    /// The next connection to look at for a handshake or an acknowledgement.
+    Acknowledgements(u8),
+    /// The `offset`-th from the core's cursor among the sockets and, behind
+    /// them, the connections: a socket at running place `at` (`None`: its
+    /// chain's head is next), or a connection's next text.
     Datagrams {
         offset: usize,
         at: Option<PlaceNumber>,
@@ -3127,8 +3558,9 @@ pub struct Demands<
     T,
     C: ?Sized,
     S,
+    X,
 > {
-    core: &'s Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S>,
+    core: &'s Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
     now: Instant,
     count: &'s C,
     at: DemandAt,
@@ -3147,7 +3579,8 @@ impl<
     T,
     C: ?Sized,
     S,
-> Clone for Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S>
+    X,
+> Clone for Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S, X>
 {
     fn clone(&self) -> Self {
         Self {
@@ -3170,7 +3603,8 @@ impl<
     T: Copy,
     C: Count + ?Sized,
     S: Serves,
-> Iterator for Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S>
+    X: Streams<'m, B, SIZE>,
+> Iterator for Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S, X>
 {
     type Item = Demand<B>;
 
@@ -3257,7 +3691,7 @@ impl<
                         // datagram does.
                         if let Some(found) = core.neighbors.find(self.now, owed.hop) {
                             return Some(control(
-                                ECHO_HEADERS.saturating_add(owed.block.octets().len()),
+                                IP_HEADERS.saturating_add(owed.block.octets().len()),
                                 found.hardware,
                                 Work::Echo {
                                     serial: owed.serial,
@@ -3266,23 +3700,56 @@ impl<
                             ));
                         }
                     }
-                    None => {
+                    None => self.at = DemandAt::Answers(None),
+                },
+                DemandAt::Answers(after) => match core.tcp.answer_after(after) {
+                    Some((serial, peer, length)) => {
+                        self.at = DemandAt::Answers(Some(serial));
+                        return Some(control(
+                            IP_HEADERS.saturating_add(length),
+                            peer,
+                            Work::Segment {
+                                which: Which::Answer(serial),
+                                found: None,
+                            },
+                        ));
+                    }
+                    None => self.at = DemandAt::Acknowledgements(0),
+                },
+                DemandAt::Acknowledgements(place) => {
+                    if place >= core.connections() {
                         self.at = DemandAt::Datagrams {
                             offset: 0,
                             at: None,
-                        }
+                        };
+                        continue;
                     }
-                },
+                    self.at = DemandAt::Acknowledgements(place.saturating_add(1));
+                    if let Some(demand) = core.segment_demand(self.now, place, Carries::Control) {
+                        return Some(demand);
+                    }
+                }
                 DemandAt::Datagrams { offset, at } => {
-                    if offset >= SOCKETS {
+                    let flows = SOCKETS.saturating_add(usize::from(core.connections()));
+                    if offset >= flows {
                         self.at = DemandAt::Done;
                         continue;
                     }
-                    let socket = core
-                        .cursor
-                        .wrapping_add(offset)
-                        .checked_rem(SOCKETS)
-                        .and_then(|index| Some((index, core.sockets.get(index)?)));
+                    let index = core.cursor.wrapping_add(offset).checked_rem(flows);
+                    let place = index
+                        .and_then(|index| index.checked_sub(SOCKETS))
+                        .and_then(|place| u8::try_from(place).ok());
+                    if let Some(place) = place {
+                        self.at = DemandAt::Datagrams {
+                            offset: offset.saturating_add(1),
+                            at: None,
+                        };
+                        match core.segment_demand(self.now, place, Carries::Text) {
+                            Some(demand) => return Some(demand),
+                            None => continue,
+                        }
+                    }
+                    let socket = index.and_then(|index| Some((index, core.sockets.get(index)?)));
                     let Some((index, socket)) = socket else {
                         self.at = DemandAt::Datagrams {
                             offset: offset.saturating_add(1),

@@ -1,14 +1,14 @@
 # oer-protocols-network-core
 
-A sans-IO network core with one owner: IPv4, ARP, UDP, a DHCPv4 client or
-server and ICMP echo replies over one Ethernet interface. It takes frames, commands and the current time as values and gives
+A sans-IO network core with one owner: IPv4, ARP, UDP, TCP connections it opens,
+a DHCPv4 client or server and ICMP echo replies over one Ethernet interface. It takes frames, commands and the current time as values and gives
 work back as values. It awaits nothing, holds no waker and places no memory.
 
 The core takes values and gives values. Work is chosen before it exists:
 `demands` lists what is ready, with its peer, flow and priority, without building
 a frame. `idle` says, with no walk of the running chains, that the list is
 certainly empty: no ARP reply, echo reply or DHCP message of the client's or the
-server's owed, no running chain
+server's owed, no connection with a segment to send, no running chain
 with a head, and no neighbor entry owing a request (a look at each of the
 table's entries); `false` says only that work may be ready. A `Grant` chooses one piece, named by a serial that never returns and
 by the station address it was chosen for, so an old grant sends neither later
@@ -259,10 +259,119 @@ Three bounds of what it promises:
   untouched. A station that completes the exchange under many identities can
   take the range.
 
-## TCP's memory
+## Connections
 
-`tcp` holds the two stores a connection keeps its streams in, both in the
-pool's blocks. There is no connection yet.
+A core may carry TCP connections (RFC 9293): `Core::with_tcp` is lent their
+table, `Connections`, which is the composition's memory. They are a parameter of
+the core, `X`: `NoTcp`, the default, is empty, so a core without them holds
+nothing of TCP. It opens connections; it does not listen.
+
+An application opens one with `connect`, gives its stream blocks with `write`,
+takes the peer's with `read`, and ends its half with `finish`. `write` accepts
+or gives the block back. After that a block has no result of its own:
+`Progress` says how many octets the peer has, and `End` says it once more with
+how the connection ended. That count is certain, and no later failure takes it
+back. `abort` ends a connection at once and resets the peer.
+
+### The states
+
+A connection is `Opening` or `Open`; an open one is two halves. RFC 9293's names
+are pairs of them:
+
+| Ours | Theirs open | Theirs finished |
+| --- | --- | --- |
+| sending | ESTABLISHED | CLOSE-WAIT |
+| closed first, not acknowledged | FIN-WAIT-1 | CLOSING |
+| closed after theirs, not acknowledged | | LAST-ACK |
+| closed and acknowledged | FIN-WAIT-2 | it ended |
+
+`Opening` is SYN-SENT, and SYN-RECEIVED once the peer's SYN crossed ours.
+TIME-WAIT is no state of a connection: the pair rests in the table, in a record
+without a place and without a block. A place is free once its holder took the
+end, so nothing late meets a later connection. What came in order before a
+peer's close stays to be read until then.
+
+An open here never takes a pair that a connection or TIME-WAIT has: it tries
+another port. Ports are drawn by RFC 6056's Algorithm 3 and first numbers by RFC
+6528, both under a `Secret` the image draws at each start.
+
+### What goes, and when
+
+A segment is chosen when a port gives it room, and accepted when the port took
+it: SND.NXT moves then. An acknowledgement, a RST and a FIN hold no memory: each
+is a fact that the next frame says.
+
+- **Handshakes and acknowledgements go with control work,** texts take turns with
+  the sockets' datagrams, a segment each.
+- **All that one turn reads is one acknowledgement** (MUST-58, MUST-59). A turn of
+  the service reads eight frames at most, so a sender hears one for each eight
+  segments at least, and one for whatever its window let it send. Past a gap up to
+  three of one number go in a turn: three are what a sender without SACK repeats a
+  segment on (RFC 5681, 3.2), so it needs no second turn.
+- **One timer runs for our half:** for an acknowledgement (RFC 6298), or for a
+  window that is closed or too small. After it runs out one segment goes, and
+  what was under way goes again behind it as the congestion window allows (RFC
+  5681, 3.1).
+- **A refusal of the port for good counts as a loss on the air:** the timer sends
+  the segment again.
+
+### Who may keep a connection waiting
+
+| Who | How long |
+| --- | --- |
+| a peer that opens nothing | three minutes (MUST-23): `TimedOut` |
+| a peer that acknowledges nothing | `user_timeout`: `TimedOut`. At the third repeat of a segment `Delivery` says `Delayed` |
+| a peer that answers and keeps its window closed | `closed_window`: for ever (MUST-37), or `Stalled` |
+| a neighbor that never answers | an opening ends `Unreachable`. An open connection asks again until its own time is over |
+| a link that is down, an address that is gone | as a silent peer. Another address ends its connections at once: `AddressLost` (MUST-45) |
+
+A connection keeps its next hop's neighbor entry for its life, and asks for it
+only while something waits to go.
+
+### What the composition says
+
+Nothing here has a default. Beside each value is what a document or Linux 6.12
+says of it.
+
+| Value | Said elsewhere |
+| --- | --- |
+| `TcpTerms`: the delay of an acknowledgement | under 500 ms (MUST-40), or it does not build; Linux 40 ms at least |
+| `TcpTerms`: the rest of a pair | four minutes (3.4.2, 3.6.1); Linux 60 s |
+| `ConnectionOptions::user_timeout` | 100 s at least (SHLD-11) |
+| `ConnectionOptions::closed_window` | for ever (MUST-37) |
+| `ConnectionOptions::coalesce` | on (SHLD-7), and off by choice (MUST-17) |
+| `PLACES`, `WAITS`, `ANSWERS` | connections, pairs at rest and answers to strangers at once |
+| `BLOCKS`, `CELLS` | blocks given and not acknowledged, and blocks of the window. At 125 Mbit/s a round trip of 10 ms takes 156 KB of each |
+
+What an RFC gives with a clause is a constant at its site: 1 s and 60 s for the
+retransmission timeout, three segments for the first window, 500 ms between two
+challenges.
+
+A connection's place takes about 400 octets, and a handle for each of its blocks;
+a pair at rest takes 32.
+
+### What a stranger may do
+
+A segment's numbers are judged first, and nothing changes before its checksum is
+right. A RST ends a connection only at the exact next number. Any other in the
+window, a SYN, or an acknowledgement older than any window is answered at most
+twice a second (RFC 5961). A segment of no connection is reset, to the station it
+came from: no neighbor is asked.
+
+### Departures from RFC 9293
+
+Each is signed at its site with its reason.
+
+- Urgent data is read as the rest, and nobody is signalled (MUST-30 to MUST-33).
+- A pair rests for as long as the composition says, and a full table gives its
+  oldest away (MUST-13).
+- A RST does not end that rest (RFC 1337), and an acknowledgement alone is not
+  answered there.
+- A segment with a bad option is dropped, and nothing is reset (MUST-7).
+- Neither ECN (SHLD-8) nor timestamps (SHLD-4) are offered.
+- One acknowledgement a turn, where SHLD-19 has one for each second segment.
+
+### The stores
 
 **What we send** (`SendStore`) is the application's own blocks in the stream's
 order, given by value. A segment is cut from them each time it goes, over as
