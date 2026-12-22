@@ -229,8 +229,8 @@ how many strangers may wait for a seat, and the window of each until then; and w
 for datagrams. The numbers of a seat are its own, up to the table's `BLOCKS`, `CELLS` and
 the lanes' `READ`.
 
-The table's type has no numbers, so `ConnectionStorage::open` gives their proof beside it,
-`Holds`. `Kept::of` takes that and makes the pool keep the sum. A plan past what the table
+The table's type has no numbers, so `claim_with_tcp` gives their proof beside it, `Holds`,
+which is of the brand's only table. `Kept::of` takes that and makes the pool keep the sum. A plan past what the table
 holds does not build, nor one whose sum the pool does not hold with the datagrams' number
 beside it. So a connection has its blocks from the
 start. An application that does not read, write or accept stops its own peer, and takes

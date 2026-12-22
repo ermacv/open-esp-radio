@@ -266,9 +266,11 @@ table, `Connections`. They are a parameter of the core, `X`: `NoTcp`, the defaul
 empty, so a core without them holds nothing of TCP.
 
 The composition owns the memory, a `ConnectionStorage`, whose type has every number:
-places, blocks, cells and the rest. `ConnectionStorage::open` checks nothing at run
-time, as its numbers were checked when it was built, and lends the table over it, with
-`Holds`, the proof of its numbers. The table's type has none of them, so tables of any sizes share one copy of the code. An
+places, blocks, cells and the rest, checked when it is built. `claim_with_tcp` gives it
+to a brand together with the pool's blocks, by the brand's one right: so a brand has one
+table, as it has one pool, through every core that takes them. It gives back the table
+and `Holds`, the proof of its numbers. The table's type has none of them, so tables of
+any sizes share one copy of the code. An
 image whose networks differ in having TCP gives them one type too: the one without has
 the table of `NoConnections`, a storage of no place, which takes 128 octets on a 32-bit
 chip. With `NoTcp` there it would have the core and the service twice.
@@ -523,7 +525,8 @@ counted (`NetEvent::Icmp`) and never answered.
 
 A brand is made by its scope, `with_local_network`, which gives the one right to
 claim it (`NetworkClaim`, neither `Copy` nor `Clone`). `claim` takes that right and
-cannot refuse: it gives one pool and the right to one core. Blocks are values lent
+cannot refuse: it gives one pool and the right to one core, and `claim_with_tcp` one
+table of connections too. Blocks are values lent
 from that pool, and they and every handle carry the brand, invariantly, so another
 network's value does not compile. A brand lives as long as its scope. A block
 always has its place in its pool. A socket has `CREDITS` command places and a place of its own for its

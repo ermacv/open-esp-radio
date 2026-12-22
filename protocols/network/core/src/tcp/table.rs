@@ -20,7 +20,8 @@ use oer_protocols_network_wire::tcp::{
 };
 use oer_protocols_network_wire::transport::Ports;
 
-use crate::block::{Block, Pool, Tag};
+use crate::block::{Block, BlockPlace, Claimed, Pool, Tag, claim};
+use crate::brand::{Brand, NetworkClaim};
 use crate::machine::Remote;
 use crate::serial::{Serial, Serials};
 use crate::tcp::connection::{
@@ -39,7 +40,7 @@ const FIRST_PORT: u16 = 1024;
 const PORTS: usize = (u16::MAX - FIRST_PORT) as usize + 1;
 
 /// The memory of one interface's connections, which its composition owns:
-/// [`Self::open`] makes the table over it.
+/// [`claim_with_tcp`] makes the table over it.
 ///
 /// `PLACES` connections at once, each with at most `BLOCKS` blocks given and
 /// not acknowledged, `SEGMENTS` segments under way, and a window of `CELLS`
@@ -138,16 +139,13 @@ impl<
         }
     }
 
-    /// The table, with nobody in it, and the proof of what it holds. `secret`
-    /// hides its numbers and ports from everyone outside.
-    pub fn open(
+    /// The table, with nobody in it, and the proof of what it holds: a step of
+    /// [`claim_with_tcp`], which makes it the brand's only one.
+    pub(crate) fn open(
         &'t mut self,
         terms: TcpTerms,
         secret: Secret,
-    ) -> (
-        &'t mut Connections<'t, 'm, B, SIZE>,
-        Holds<B, PLACES, BLOCKS, CELLS>,
-    ) {
+    ) -> Opened<'t, 'm, B, SIZE, PLACES, BLOCKS, CELLS> {
         let Self {
             given,
             flights,
@@ -186,10 +184,93 @@ impl<
     }
 }
 
+/// The table of a brand, and the proof of its numbers.
+pub type Opened<
+    't,
+    'm,
+    B,
+    const SIZE: usize,
+    const PLACES: usize,
+    const BLOCKS: usize,
+    const CELLS: usize,
+> = (
+    &'t mut Connections<'t, 'm, B, SIZE>,
+    Holds<B, PLACES, BLOCKS, CELLS>,
+);
+
+/// [`claim`], with a table of connections for the brand's cores: `secret`
+/// hides its numbers and ports from everyone outside.
+///
+/// `right` is the brand's only one, so the brand has one table as it has one
+/// pool, through every core that takes them. A second does not compile:
+///
+/// ```compile_fail,E0382
+/// # use oer_protocols_network_core::{BlockPlace, Brand, ConnectionStorage, NetworkClaim, Secret, TcpTerms, claim_with_tcp};
+/// fn twice<B: Brand>(right: NetworkClaim<B>, terms: TcpTerms, secret: Secret) {
+///     let blocks = Box::leak(Box::new([const { BlockPlace::<64>::new() }; 1]));
+///     let table: &mut ConnectionStorage<'_, '_, B, 64, 1, 1, 1, 1, 1, 1, 1> =
+///         Box::leak(Box::new(ConnectionStorage::new()));
+///     let first = claim_with_tcp(right, blocks, table, terms, secret);
+///     let blocks = Box::leak(Box::new([const { BlockPlace::<64>::new() }; 1]));
+///     let table: &mut ConnectionStorage<'_, '_, B, 64, 2, 1, 1, 1, 1, 1, 1> =
+///         Box::leak(Box::new(ConnectionStorage::new()));
+///     let second = claim_with_tcp(right, blocks, table, terms, secret);
+/// }
+/// ```
+///
+/// One does:
+///
+/// ```
+/// # use oer_protocols_network_core::{BlockPlace, Brand, ConnectionStorage, NetworkClaim, Secret, TcpTerms, claim_with_tcp};
+/// fn once<B: Brand>(right: NetworkClaim<B>, terms: TcpTerms, secret: Secret) {
+///     let blocks = Box::leak(Box::new([const { BlockPlace::<64>::new() }; 1]));
+///     let table: &mut ConnectionStorage<'_, '_, B, 64, 1, 1, 1, 1, 1, 1, 1> =
+///         Box::leak(Box::new(ConnectionStorage::new()));
+///     let first = claim_with_tcp(right, blocks, table, terms, secret);
+/// }
+/// ```
+pub fn claim_with_tcp<
+    't,
+    'm,
+    B: Brand,
+    const SIZE: usize,
+    const POOL: usize,
+    const PLACES: usize,
+    const BLOCKS: usize,
+    const CELLS: usize,
+    const SEGMENTS: usize,
+    const WAITS: usize,
+    const ANSWERS: usize,
+    const LISTENERS: usize,
+>(
+    right: NetworkClaim<B>,
+    blocks: &'m mut [BlockPlace<'m, SIZE>; POOL],
+    storage: &'t mut ConnectionStorage<
+        't,
+        'm,
+        B,
+        SIZE,
+        PLACES,
+        BLOCKS,
+        CELLS,
+        SEGMENTS,
+        WAITS,
+        ANSWERS,
+        LISTENERS,
+    >,
+    terms: TcpTerms,
+    secret: Secret,
+) -> (
+    Claimed<'m, B, SIZE, POOL>,
+    Opened<'t, 'm, B, SIZE, PLACES, BLOCKS, CELLS>,
+) {
+    (claim(right, blocks), storage.open(terms, secret))
+}
+
 /// The proof that the table of brand `B` has `PLACES` places, each with
 /// `BLOCKS` blocks given and a window of `CELLS`: the numbers the table's type
-/// does not have. [`ConnectionStorage::open`] alone makes one, for the table it
-/// opens, and it lasts as long as that.
+/// does not have. [`claim_with_tcp`] alone gives one out, and a brand has one
+/// table, so it holds for as long as the brand does.
 #[derive(Debug)]
 pub struct Holds<B, const PLACES: usize, const BLOCKS: usize, const CELLS: usize> {
     of: PhantomData<fn(B) -> B>,

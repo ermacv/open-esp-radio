@@ -157,9 +157,9 @@ pub use payload::{Payload, PayloadFull};
 pub use tcp::{
     Accepted, ClosedWindow, Coalesce, ConnectRefused, ConnectionId, ConnectionOptions,
     ConnectionStorage, Connections, Connects, Delivery, Dropped, End, EndRefused, Ending, Holds,
-    ListenOptions, ListenRefused, ListenerId, NoConnections, NoTcp, Progress, Read, ReadRefusal,
-    ReceivedText, Secret, StaleConnection, StaleListener, Stored, Streams, TcpTerms,
-    TcpTermsRefused, WindowBlocks, WriteRefusal, WriteRefused,
+    ListenOptions, ListenRefused, ListenerId, NoConnections, NoTcp, Opened, Progress, Read,
+    ReadRefusal, ReceivedText, Secret, StaleConnection, StaleListener, Stored, Streams, TcpTerms,
+    TcpTermsRefused, WindowBlocks, WriteRefusal, WriteRefused, claim_with_tcp,
 };
 
 #[cfg(test)]

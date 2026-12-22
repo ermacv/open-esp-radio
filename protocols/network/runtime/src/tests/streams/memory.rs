@@ -305,7 +305,6 @@ fn blocks_kept_for_the_streams_relieve_no_pressure() {
 fn a_network_without_connections_is_of_the_same_type() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; POOL]));
-        let (mut pool, brand) = claim(right, memory);
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let interface =
@@ -313,7 +312,8 @@ fn a_network_without_connections_is_of_the_same_type() {
         let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
         let storage: &mut NoConnections<'_, '_, _, SIZE> =
             Box::leak(Box::new(NoConnections::new()));
-        let (table, holds) = storage.open(terms, Secret::new([3, 5]));
+        let ((mut pool, brand), (table, holds)) =
+            claim_with_tcp(right, memory, storage, terms, Secret::new([3, 5]));
         let kept = Kept::<_, NoSeats, 0>::of(&mut pool, holds).unwrap();
         assert_eq!(pool.free_for(Group::shared()), POOL);
         let owner = NetworkOwner::with_tcp(brand, interface, pool, wire.clone(), table);

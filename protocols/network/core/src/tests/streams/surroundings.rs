@@ -13,13 +13,12 @@ use oer_protocols_network_wire::transport::Ports;
 use super::super::dhcp::{answered, asked};
 use super::super::{LOCAL, OUR_IP, Port, PortFault, at, best_effort, interface, unproduced};
 use super::bench::{
-    Bench, IRS, Neighbor, OPTIONS, POOL, SIZE, WHOLE, bench, bench_on, frame, remote, table, text,
+    Bench, IRS, Neighbor, OPTIONS, POOL, WHOLE, bench, bench_on, claims, frame, remote, text,
 };
 use super::listening::{LISTEN, PORT};
 use crate::{
-    BlockPlace, ConnectRefused, ConnectionOptions, EndRefused, Ending, Interface, NetworkOwner,
-    Progress, ReadRefusal, SendRefusal, StaleConnection, StaleListener, WriteRefusal, claim,
-    with_local_network,
+    ConnectRefused, ConnectionOptions, EndRefused, Ending, Interface, NetworkOwner, Progress,
+    ReadRefusal, SendRefusal, StaleConnection, StaleListener, WriteRefusal, with_local_network,
 };
 
 /// Only what opens ends with its neighbor; an open connection asks again
@@ -27,11 +26,7 @@ use crate::{
 #[test]
 fn a_neighbor_that_never_answers_ends_an_opening_alone() {
     with_local_network(|right| {
-        let storage = std::boxed::Box::leak(std::boxed::Box::new(
-            [const { BlockPlace::<SIZE>::new() }; POOL],
-        ));
-        let (pool, brand) = claim(right, storage);
-        let table = table();
+        let ((pool, brand), table) = claims(right);
         let mut net: super::bench::Net<'_, _> = NetworkOwner::with_tcp(
             brand,
             interface(OUR_IP, 24, None),
@@ -178,11 +173,7 @@ fn a_connections_text_takes_its_turn() {
 #[test]
 fn a_retired_core_ends_its_connections() {
     with_local_network(|right| {
-        let storage = std::boxed::Box::leak(std::boxed::Box::new(
-            [const { BlockPlace::<SIZE>::new() }; POOL],
-        ));
-        let (pool, brand) = claim(right, storage);
-        let table = table();
+        let ((pool, brand), table) = claims(right);
         let mut net: super::bench::Net<'_, _> = NetworkOwner::with_tcp(
             brand,
             interface(OUR_IP, 24, None),
@@ -267,15 +258,12 @@ fn a_connection_ends_with_its_address_and_not_with_an_outage() {
     }
 }
 
-/// A handle of another table names nothing here, and every call says so.
+/// A handle of another table names nothing here, and every call says so. A
+/// brand has one table, so the second is made here by the crate's own means.
 #[test]
 fn a_handle_of_another_table_is_stale_everywhere() {
     with_local_network(|right| {
-        let storage = std::boxed::Box::leak(std::boxed::Box::new(
-            [const { BlockPlace::<SIZE>::new() }; POOL],
-        ));
-        let (pool, brand) = claim(right, storage);
-        let table = table();
+        let ((pool, brand), table) = claims(right);
         let mut net: super::bench::Net<'_, _> = NetworkOwner::with_tcp(
             brand,
             interface(OUR_IP, 24, None),
@@ -286,7 +274,7 @@ fn a_handle_of_another_table_is_stale_everywhere() {
         let first = net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
         let second = net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
         let retired = net.retire();
-        let other = super::bench::table();
+        let other = super::bench::another();
         let mut net: super::bench::Net<'_, _> = NetworkOwner::with_tcp(
             retired.brand,
             interface(OUR_IP, 24, None),
@@ -313,11 +301,7 @@ fn a_handle_of_another_table_is_stale_everywhere() {
 fn a_retired_core_says_no_close_of_what_was_not_read() {
     for (reads, ending) in [(true, Ending::Finished), (false, Ending::Retired)] {
         with_local_network(|right| {
-            let storage = std::boxed::Box::leak(std::boxed::Box::new(
-                [const { BlockPlace::<SIZE>::new() }; POOL],
-            ));
-            let (pool, brand) = claim(right, storage);
-            let table = table();
+            let ((pool, brand), table) = claims(right);
             let interface = interface(OUR_IP, 24, None);
             let net = NetworkOwner::with_tcp(brand, interface, pool, Port::default(), table);
             let mut b = Bench::over(net);

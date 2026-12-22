@@ -29,7 +29,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_core::{
     BlockPlace, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, End, Ending,
     Interface, ListenOptions, NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms,
-    WindowBlocks, claim, with_local_network,
+    WindowBlocks, claim_with_tcp, with_local_network,
 };
 use oer_protocols_network_port::{FrameMeta, FramePort, Slot, Unpublished};
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -192,11 +192,12 @@ fn at(millis: u64) -> Instant {
 fn run(case: Case, seed: u64) -> (End, u64) {
     with_local_network(|right| {
         let mut storage = [const { BlockPlace::<SIZE>::new() }; POOL];
-        let (pool, brand) = claim(right, &mut storage);
         let terms = TcpTerms::new(Duration::from_millis(40), Duration::from_millis(60_000));
-        let storage: &mut ConnectionStorage<'_, '_, _, SIZE, 1, 8, 8, 16, 1, 2, 1> =
+        let table: &mut ConnectionStorage<'_, '_, _, SIZE, 1, 8, 8, 16, 1, 2, 1> =
             Box::leak(Box::new(ConnectionStorage::new()));
-        let (table, _) = storage.open(terms.unwrap(), Secret::new([seed, 9]));
+        let secret = Secret::new([seed, 9]);
+        let ((pool, brand), (table, _)) =
+            claim_with_tcp(right, &mut storage, table, terms.unwrap(), secret);
         let interface: Interface<NoServer> =
             Interface::new(Eui48::new(OURS), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
         let went = Rc::new(RefCell::new(Vec::new()));

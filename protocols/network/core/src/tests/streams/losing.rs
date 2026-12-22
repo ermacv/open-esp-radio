@@ -8,7 +8,7 @@ use std::vec::Vec;
 use oer_protocols_network_wire::tcp::{Control, SegmentSize, SynOptions};
 
 use super::super::{OUR_IP, interface};
-use super::bench::{Bench, Brand, Permits, SIZE, bench_over, text};
+use super::bench::{Bench, Here, Permits, SIZE, bench_over, text};
 use crate::{ConnectionId, Delivery, Progress};
 
 /// The peer's segments are small, so that many are under way.
@@ -20,8 +20,8 @@ const LONE: u32 = 200;
 
 /// A connection of ours in ESTABLISHED, and where its stream stands.
 struct Stream<'b, 't, 'n> {
-    b: &'b mut Bench<'t, Brand<'n>>,
-    id: ConnectionId<Brand<'n>>,
+    b: &'b mut Bench<'t, Here<'n>>,
+    id: ConnectionId<Here<'n>>,
     /// Octets given.
     given: usize,
     /// Octets the peer acknowledged: segments are counted from here.

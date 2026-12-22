@@ -22,9 +22,10 @@ use oer_protocols_network_wire::transport::Ports;
 use super::super::dhcp::{answered, asked};
 use super::super::{Dropped, LOCAL, OUR_IP, PEER, PEER_IP, Passes, Port, arp_frame, at, interface};
 use crate::{
-    BlockPlace, ClosedWindow, Coalesce, ConnectionId, ConnectionOptions, ConnectionStorage,
-    Connections, End, Ending, Interface, LocalNetwork, NetworkOwner, NoServer, Progress, Read,
-    Remote, Secret, TcpTerms, Unsent, WindowBlocks, claim, with_local_network,
+    BlockPlace, Brand, Claimed, ClosedWindow, Coalesce, ConnectionId, ConnectionOptions,
+    ConnectionStorage, Connections, End, Ending, Interface, LocalNetwork, NetworkClaim,
+    NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms, Unsent, WindowBlocks,
+    claim_with_tcp, with_local_network,
 };
 
 pub const SIZE: usize = 1536;
@@ -63,7 +64,7 @@ pub type Storage<'t, B, const SEGMENTS: usize> = ConnectionStorage<
 pub type Table<'t, B> = &'t mut Connections<'t, 'static, B, SIZE>;
 pub type Net<'t, B> =
     NetworkOwner<'static, B, SIZE, 1, 1, 1, 2, POOL, Port, u32, NoServer, Table<'t, B>>;
-pub type Brand<'n> = LocalNetwork<'n>;
+pub type Here<'n> = LocalNetwork<'n>;
 
 pub const OPTIONS: ConnectionOptions = ConnectionOptions {
     dscp: Dscp::from_field(oer_portable_bounded::bits::U8::constant::<0>()),
@@ -82,12 +83,27 @@ pub const fn terms() -> TcpTerms {
     }
 }
 
-/// A table with nobody in it.
-pub fn table<'t, B: 't>() -> Table<'t, B> {
-    table_of::<_, SEGMENTS>()
+/// The memory of one brand: its pool, the right to its core, and its table.
+pub fn claims<'t, B: Brand + 't>(
+    right: NetworkClaim<B>,
+) -> (Claimed<'static, B, SIZE, POOL>, Table<'t, B>) {
+    claims_of::<_, SEGMENTS>(right)
 }
 
-fn table_of<'t, B: 't, const SEGMENTS: usize>() -> Table<'t, B> {
+fn claims_of<'t, B: Brand + 't, const SEGMENTS: usize>(
+    right: NetworkClaim<B>,
+) -> (Claimed<'static, B, SIZE, POOL>, Table<'t, B>) {
+    let blocks = std::boxed::Box::leak(std::boxed::Box::new(
+        [const { BlockPlace::<SIZE>::new() }; POOL],
+    ));
+    let storage: &'t mut Storage<'t, B, SEGMENTS> =
+        std::boxed::Box::leak(std::boxed::Box::new(ConnectionStorage::new()));
+    let (memory, (table, _)) = claim_with_tcp(right, blocks, storage, terms(), Secret::new([3, 5]));
+    (memory, table)
+}
+
+/// A second table, which no composition can have.
+pub fn another<'t, B: 't>() -> Table<'t, B> {
     let storage: &'t mut Storage<'t, B, SEGMENTS> =
         std::boxed::Box::leak(std::boxed::Box::new(ConnectionStorage::new()));
     storage.open(terms(), Secret::new([3, 5])).0
@@ -173,7 +189,7 @@ pub enum Neighbor {
     Silent,
 }
 
-pub fn bench(test: impl for<'t, 'n> FnOnce(&mut Bench<'t, Brand<'n>>)) {
+pub fn bench(test: impl for<'t, 'n> FnOnce(&mut Bench<'t, Here<'n>>)) {
     bench_on(interface(OUR_IP, 24, None), |b| {
         b.meets();
         test(b);
@@ -181,21 +197,17 @@ pub fn bench(test: impl for<'t, 'n> FnOnce(&mut Bench<'t, Brand<'n>>)) {
 }
 
 /// The same on `interface`, before anything happened.
-pub fn bench_on(interface: Interface, test: impl for<'t, 'n> FnOnce(&mut Bench<'t, Brand<'n>>)) {
+pub fn bench_on(interface: Interface, test: impl for<'t, 'n> FnOnce(&mut Bench<'t, Here<'n>>)) {
     bench_over::<SEGMENTS>(interface, test);
 }
 
 /// The same over a table whose connections have `SEGMENTS` under way.
 pub fn bench_over<const SEGMENTS: usize>(
     interface: Interface,
-    test: impl for<'t, 'n> FnOnce(&mut Bench<'t, Brand<'n>>),
+    test: impl for<'t, 'n> FnOnce(&mut Bench<'t, Here<'n>>),
 ) {
     with_local_network(|right| {
-        let storage = std::boxed::Box::leak(std::boxed::Box::new(
-            [const { BlockPlace::<SIZE>::new() }; POOL],
-        ));
-        let (pool, brand) = claim(right, storage);
-        let table = table_of::<_, SEGMENTS>();
+        let ((pool, brand), table) = claims_of::<_, SEGMENTS>(right);
         let net = NetworkOwner::with_tcp(brand, interface, pool, Port::default(), table);
         let mut bench = Bench::over(net);
         test(&mut bench);
