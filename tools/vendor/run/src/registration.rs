@@ -4,15 +4,15 @@
 
 use oer_portable_address_space::{Address as ImageAddress, Image as Space};
 use oer_portable_mmio::HostTooSmall;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{
+    NoopPhyObserver, PhyConfig, PhyState, fault::PhyFault, register_state,
+};
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::{
     radio::phy::registers::journal::{SensorPower, with_powered_sensed_hardware},
     system::owner::PhyInitializationAccess,
-};
-use oer_soc_espressif_esp32s31_radio_phy::{
-    NoopPhyObserver, PhyConfig, PhyState, fault::PhyFault, register_state,
 };
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
@@ -44,7 +44,7 @@ use crate::{
 /// The library's function.
 pub const FUNCTION: &str = "register_chipv7_phy";
 /// Ours, by its path.
-pub const PROCEDURE: &str = "oer_soc_espressif_esp32s31_radio_phy::register_state";
+pub const PROCEDURE: &str = "oer_soc_espressif_esp32s31_drivers_radio_phy::register_state";
 
 /// The names the library calls that neither it nor the ROM defines, each
 /// at an address no segment holds.
@@ -117,7 +117,7 @@ impl AnalogSpace for Settled {
         use analog_i2c::rfpll::charge_pump_lock_status::{ADDRESS, CHARGE_PUMP_LOCK_STATUS};
         let byte = self.0.answer(address, now);
         if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
-            oer_soc_espressif_esp32s31_radio_phy::PHY_I2C_SDM_STABLE_VALUE
+            oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE
         } else if address == ADDRESS {
             CHARGE_PUMP_LOCK_STATUS
                 .place(1)
@@ -367,7 +367,7 @@ pub async fn ours<
     counter: &Counting<'_, A>,
     hardware: &mut R,
     state: &mut PhyState,
-) -> Result<oer_soc_espressif_esp32s31_radio_phy::ChannelRequest, PhyFault> {
+) -> Result<oer_soc_espressif_esp32s31_drivers_radio_phy::ChannelRequest, PhyFault> {
     register_state::<_, _>(counter, hardware, state, NoopPhyObserver).await
 }
 
@@ -546,7 +546,7 @@ mod tests {
         let sdm = analog_i2c::sdm::update_enable::UPDATE_ENABLE.address();
         assert_eq!(
             space.answer(sdm, oer_tools_test_journal::RunInstant::from_micros(0)),
-            oer_soc_espressif_esp32s31_radio_phy::PHY_I2C_SDM_STABLE_VALUE
+            oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE
         );
         space.written(
             sdm,
@@ -555,7 +555,7 @@ mod tests {
         );
         assert_eq!(
             space.answer(sdm, oer_tools_test_journal::RunInstant::from_micros(1)),
-            oer_soc_espressif_esp32s31_radio_phy::PHY_I2C_SDM_STABLE_VALUE,
+            oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE,
             "a write does not unsettle the sample"
         );
         // The lock status: its lock bit set, every other bit as written.

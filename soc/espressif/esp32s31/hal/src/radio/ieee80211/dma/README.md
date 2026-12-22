@@ -151,6 +151,6 @@ memory-ordering sufficiency on silicon.
 The transmit installation's [tests](transmit/tests.rs) run over the MAC's
 registers on a journal, the transmit queues a device model
 (`registers::tx::model`). The old backend's MAC ownership tests
-(`soc/espressif/esp32s31/radio/ieee80211/backend/tests/cases/tx_ownership.rs` at the
+(`chips/esp32s31/radio/ieee80211/backend/tests/cases/tx_ownership.rs` at the
 tag `legacy-wifi-2026-11-20`) exercised repeated generations, retained payload, stale release
 and failed detach.

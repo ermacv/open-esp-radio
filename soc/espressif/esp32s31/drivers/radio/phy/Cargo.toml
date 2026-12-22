@@ -1,0 +1,41 @@
+[package]
+name = "oer-soc-espressif-esp32s31-drivers-radio-phy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+description = "Allocation-free Rust ESP32-S31 PHY state machines"
+
+[dependencies]
+oer-portable-clock = { path = "../../../../../../portable/clock" }
+oer-soc-espressif-family-radio-phy = { path = "../../../../family/radio/phy" }
+oer-portable-byte-registers = { path = "../../../../../../portable/byte-registers" }
+oer-portable-hot = { path = "../../../../../../portable/hot" }
+oer-portable-time = { path = "../../../../../../portable/time" }
+oer-portable-settle = { path = "../../../../../../portable/settle" }
+oer-portable-memory = { path = "../../../../../../portable/memory" }
+oer-soc-espressif-family-platform-interrupt-table = { path = "../../../../family/platform/interrupt-table" }
+pin-project-lite = "0.2.17"
+oer-soc-espressif-esp32s31-hal = { path = "../../../hal" }
+oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../../ip/i2c-ana-mst/block" }
+oer-portable-bounded = { path = "../../../../../../portable/bounded" }
+
+[dev-dependencies]
+oer-soc-espressif-family-platform-interrupt-table = { path = "../../../../family/platform/interrupt-table", features = ["test-support"] }
+oer-portable-time-virtual = { path = "../../../../../../portable/time-virtual" }
+oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-support"] }
+oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
+oer-portable-mmio = { path = "../../../../../../portable/mmio" }
+oer-tools-test-journal = { path = "../../../../../../tools/test/journal" }
+oer-portable-address-space = { path = "../../../../../../portable/address-space" }
+oer-tools-test-ui-cases = { path = "../../../../../../tools/test/ui-cases" }
+tempfile = "=3.27.0"
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+# Chip APIs exist only for the chip target; document them there alone.
+default-target = "riscv32imafc-unknown-none-elf"
+targets = []

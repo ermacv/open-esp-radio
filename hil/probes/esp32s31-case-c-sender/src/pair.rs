@@ -3,13 +3,13 @@
 //! (`oer-hil-services-radio-pair`'s `Radio` endpoints).
 
 use oer_hil_services_radio_pair as service;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyCalibrationSnapshot, Rf};
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_soc_espressif_esp32s31_hal::{
     radio::ieee80211::dma::receive::{NextAt, Standing},
     radio::phy::power_words::RadioPowerWords,
     system::owner::RadioAccess,
 };
-use oer_soc_espressif_esp32s31_radio_phy::{PhyCalibrationSnapshot, Rf};
 use service::{Item, PAGE_READINGS, Reading, Refusal, SnapshotPage, Value};
 
 use crate::radio::Phy;
@@ -414,7 +414,7 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
         Item::WifiRxSaturation,
         [u32::from(matches!(
             wifi.rx_saturation,
-            oer_soc_espressif_esp32s31_radio_phy::RxSaturation::Detected
+            oer_soc_espressif_esp32s31_drivers_radio_phy::RxSaturation::Detected
         ))],
     );
     words(

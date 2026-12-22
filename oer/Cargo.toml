@@ -11,19 +11,19 @@ description = "The Espressif family's application entry: peripherals, drivers an
 [features]
 ## The ESP32-S31 implementation. Exactly one chip feature is selected; the
 ## image pipeline selects it from the board, never the image's manifest.
-esp32s31 = ["dep:oer-soc-espressif-esp32s31-app"]
+esp32s31 = ["dep:oer-soc-espressif-esp32s31-entry"]
 ## The USB Serial/JTAG console as the application's byte stream.
-console = ["oer-soc-espressif-esp32s31-app?/console"]
+console = ["oer-soc-espressif-esp32s31-entry?/console"]
 ## The task group (`entry!(main, group = setup)`), with the networks it
 ## starts, on its own hart where the chip has a second core. Without it a
 ## task group runs on the application's executor: both are product
 ## placements.
-group = ["oer-soc-espressif-esp32s31-app?/group"]
+group = ["oer-soc-espressif-esp32s31-entry?/group"]
 
 [dependencies]
-oer-soc-espressif-family-app = { path = "../soc/espressif/family/app" }
+oer-soc-espressif-family-entry = { path = "../soc/espressif/family/entry" }
 oer-portable-diagnostics = { path = "../portable/diagnostics" }
-oer-soc-espressif-esp32s31-app = { path = "../soc/espressif/esp32s31/app", optional = true }
+oer-soc-espressif-esp32s31-entry = { path = "../soc/espressif/esp32s31/entry", optional = true }
 
 [lints]
 workspace = true

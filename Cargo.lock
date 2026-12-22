@@ -1282,8 +1282,8 @@ name = "oer"
 version = "0.1.0"
 dependencies = [
  "oer-portable-diagnostics",
- "oer-soc-espressif-esp32s31-app",
- "oer-soc-espressif-family-app",
+ "oer-soc-espressif-esp32s31-entry",
+ "oer-soc-espressif-family-entry",
 ]
 
 [[package]]
@@ -1393,14 +1393,14 @@ dependencies = [
  "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-port",
  "oer-protocols-radio-regulatory",
+ "oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port",
+ "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-esp32s31-platform-runtime",
- "oer-soc-espressif-esp32s31-radio-ieee80211-port",
- "oer-soc-espressif-esp32s31-radio-phy",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-interrupt-table",
@@ -1550,14 +1550,14 @@ dependencies = [
  "oer-protocols-ieee80211-contracts-port",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-regulatory",
+ "oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port",
+ "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-platform-board",
  "oer-soc-espressif-esp32s31-platform-runtime",
- "oer-soc-espressif-esp32s31-radio-ieee80211-port",
- "oer-soc-espressif-esp32s31-radio-phy",
  "oer-soc-espressif-family-drivers-receive-list",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-platform-executor",
@@ -2336,31 +2336,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-soc-espressif-esp32s31-app"
-version = "0.1.0"
-dependencies = [
- "embassy-time",
- "oer-portable-clock",
- "oer-portable-diagnostics",
- "oer-portable-embassy-time",
- "oer-portable-riscv",
- "oer-portable-time",
- "oer-portable-trace",
- "oer-portable-waker",
- "oer-soc-espressif-esp32s31-drivers-watchdog",
- "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-platform-board",
- "oer-soc-espressif-esp32s31-platform-runtime",
- "oer-soc-espressif-family-app",
- "oer-soc-espressif-family-boot",
- "oer-soc-espressif-family-platform-executor",
- "oer-soc-espressif-family-platform-interrupt-table",
- "oer-soc-espressif-family-platform-runtime",
- "oer-tools-chip-facts",
- "oer-tools-chip-render",
-]
-
-[[package]]
 name = "oer-soc-espressif-esp32s31-drivers-aes"
 version = "0.1.0"
 dependencies = [
@@ -2503,6 +2478,54 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-hand-over",
+ "oer-portable-hot",
+ "oer-portable-memory",
+ "oer-portable-receive-keeper",
+ "oer-portable-riscv",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-protocols-ieee80211-contracts-port",
+ "oer-protocols-ieee80211-testing-model",
+ "oer-protocols-ieee80211-wire",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-family-drivers-receive-list",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-platform-port",
+ "oer-soc-espressif-family-radio-ieee80211-transmit-book",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-drivers-radio-phy"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-byte-registers",
+ "oer-portable-clock",
+ "oer-portable-hot",
+ "oer-portable-memory",
+ "oer-portable-mmio",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-radio-phy",
+ "oer-tools-test-journal",
+ "oer-tools-test-ui-cases",
+ "pin-project-lite",
+ "tempfile",
+]
+
+[[package]]
 name = "oer-soc-espressif-esp32s31-drivers-watchdog"
 version = "0.1.0"
 dependencies = [
@@ -2519,6 +2542,31 @@ dependencies = [
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
  "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-entry"
+version = "0.1.0"
+dependencies = [
+ "embassy-time",
+ "oer-portable-clock",
+ "oer-portable-diagnostics",
+ "oer-portable-embassy-time",
+ "oer-portable-riscv",
+ "oer-portable-time",
+ "oer-portable-trace",
+ "oer-portable-waker",
+ "oer-soc-espressif-esp32s31-drivers-watchdog",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-platform-board",
+ "oer-soc-espressif-esp32s31-platform-runtime",
+ "oer-soc-espressif-family-boot",
+ "oer-soc-espressif-family-entry",
+ "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-platform-runtime",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
 ]
 
 [[package]]
@@ -2864,54 +2912,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-soc-espressif-esp32s31-radio-ieee80211-port"
-version = "0.1.0"
-dependencies = [
- "oer-portable-bounded",
- "oer-portable-hand-over",
- "oer-portable-hot",
- "oer-portable-memory",
- "oer-portable-receive-keeper",
- "oer-portable-riscv",
- "oer-portable-settle",
- "oer-portable-time",
- "oer-protocols-ieee80211-contracts-port",
- "oer-protocols-ieee80211-testing-model",
- "oer-protocols-ieee80211-wire",
- "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-family-drivers-receive-list",
- "oer-soc-espressif-family-platform-interrupt-table",
- "oer-soc-espressif-family-platform-port",
- "oer-soc-espressif-family-radio-ieee80211-transmit-book",
- "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-soc-espressif-esp32s31-radio-phy"
-version = "0.1.0"
-dependencies = [
- "oer-portable-address-space",
- "oer-portable-bounded",
- "oer-portable-byte-registers",
- "oer-portable-clock",
- "oer-portable-hot",
- "oer-portable-memory",
- "oer-portable-mmio",
- "oer-portable-settle",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
- "oer-soc-espressif-esp32s31-testing-models",
- "oer-soc-espressif-family-platform-interrupt-table",
- "oer-soc-espressif-family-radio-phy",
- "oer-tools-test-journal",
- "oer-tools-test-ui-cases",
- "pin-project-lite",
- "tempfile",
-]
-
-[[package]]
 name = "oer-soc-espressif-esp32s31-testing-models"
 version = "0.1.0"
 dependencies = [
@@ -2924,16 +2924,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-memspi3-model",
  "oer-soc-espressif-esp32s31-pac",
  "oer-tools-test-journal",
-]
-
-[[package]]
-name = "oer-soc-espressif-family-app"
-version = "0.1.0"
-dependencies = [
- "oer-portable-bounded",
- "oer-portable-memory",
- "oer-portable-waker",
- "static_cell",
 ]
 
 [[package]]
@@ -2982,6 +2972,16 @@ dependencies = [
  "oer-portable-diagnostics",
  "oer-portable-memory",
  "oer-soc-espressif-family-platform-interrupt-table",
+]
+
+[[package]]
+name = "oer-soc-espressif-family-entry"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-memory",
+ "oer-portable-waker",
+ "static_cell",
 ]
 
 [[package]]
@@ -4067,9 +4067,9 @@ dependencies = [
  "oer-protocols-ieee80211-contracts-port",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-port",
+ "oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port",
+ "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-radio-ieee80211-port",
- "oer-soc-espressif-esp32s31-radio-phy",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-radio-ieee80211-transmit-book",
  "oer-tools-analysis-journal-run",

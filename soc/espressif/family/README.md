@@ -12,6 +12,6 @@ hold a directory the family lacks.
 | `boot/` | Cold-start sequences and runtime adoption |
 | `drivers/` | One block each: regi2c, eFuse, PMU sleep, system timer, USB Serial/JTAG, watchdog |
 | `radio/` | Radio power and clocks, PHY operations, coexistence, and under each protocol what its chips share |
-| `app/` | What the application entry shares across chips |
+| `entry/` | What the application entry shares across chips |
 
 The words are defined in [repository layout](../../../docs/repository-layout.md#chip-crates).

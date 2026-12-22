@@ -875,7 +875,10 @@ async fn worker(
     // `phy_tsens_read_init`, and lent powered to the PHY's operations for
     // the run; its drop, after RF's guard, switches it off.
     let powered = sensor.power_on_for_registration(|| {
-        oer_soc_espressif_esp32s31_radio_phy::wait::short_settle(&timer, SAR_I2C_RESET_SETTLE);
+        oer_soc_espressif_esp32s31_drivers_radio_phy::wait::short_settle(
+            &timer,
+            SAR_I2C_RESET_SETTLE,
+        );
     });
     let crate::radio::Rest {
         wifi,
@@ -1089,7 +1092,7 @@ async fn serving<'e>(
     mac_irq.mask_all_mac_interrupts();
     let (mut run, mut ring, enabled, queues) = begin::<_, BYTES, RING, SERVED>(
         prepared,
-        oer_soc_espressif_esp32s31_radio_ieee80211_port::Masked::take(power_irq),
+        oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::Masked::take(power_irq),
         place,
         parts,
     );
@@ -1478,8 +1481,9 @@ async fn serving<'e>(
             }
             SenderCommand::Stop(_) => {
                 let began = EmbassyClock.now();
-                let bank =
-                    oer_soc_espressif_esp32s31_radio_ieee80211_port::Masked::take(&mut mac_irq);
+                let bank = oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::Masked::take(
+                    &mut mac_irq,
+                );
                 let edge = ring.stop_walker(enabled);
                 let mut stopped = stop_after_edge(on, run, &bank, ring, edge, cycles);
                 sender.retire(stopped.mac.access(), timer, stopped.transmit);
