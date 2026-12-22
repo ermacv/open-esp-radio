@@ -8,8 +8,8 @@ use super::{Failure, RadioAccess, Timer, service};
 use crate::case_c::{CASES, before_index, byte, order};
 
 /// What a round borrows.
-pub(super) struct AmsduParts<'a> {
-    pub(super) sender: &'a mut Sender,
+pub(super) struct AmsduParts<'a, 'p, 'id> {
+    pub(super) sender: &'a mut Sender<'p, 'id>,
     pub(super) station: [u8; 6],
     pub(super) peer: [u8; 6],
     pub(super) rounds: u32,
@@ -39,7 +39,7 @@ pub(super) fn at(round: u32, case: crate::case_c::Case) -> impl Fn(Failure) -> R
 /// The cases' ends are written into `cases`, the caller's place for them,
 /// emptied first (tasks/676).
 pub(super) async fn series(
-    parts: AmsduParts<'_>,
+    parts: AmsduParts<'_, '_, '_>,
     access: &mut RadioAccess,
     timer: &(impl Timer + oer_portable_settle::SettleCounter),
     cases: &mut heapless::Vec<service::CaseEnds, { service::CASES }>,
@@ -57,7 +57,7 @@ pub(super) async fn series(
 /// Case C's rounds.
 #[cfg(not(feature = "ccmp"))]
 async fn rounds(
-    parts: AmsduParts<'_>,
+    parts: AmsduParts<'_, '_, '_>,
     access: &mut RadioAccess,
     timer: &(impl Timer + oer_portable_settle::SettleCounter),
     cases: &mut heapless::Vec<service::CaseEnds, { service::CASES }>,

@@ -3,13 +3,32 @@
 //! - [`AmpduRate`]: a rate the backend aggregates at, which an A-MPDU
 //!   publication takes ([`AggregatePpdu`](crate::AggregatePpdu)) and only
 //!   [`RadioPort::ampdu_rate`](crate::RadioPort::ampdu_rate) checks.
+//! - [`MinimumSubframe`]: what the recipient's Minimum MPDU Start Spacing is
+//!   in octets at that rate.
 
-use super::PortRate;
+use core::marker::PhantomData;
+
+use oer_portable_bounded::bits::U32;
+use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
+use oer_protocols_ieee80211_wire::phy::{HeRate, HtRate, PhyRate};
+
+use super::{Ieee80211Capabilities, PortRate};
 
 /// A rate the backend aggregates at, checked by
 /// [`RadioPort::ampdu_rate`](crate::RadioPort::ampdu_rate).
 #[derive(Debug)]
-pub struct AmpduRate<'p, K>(PortRate<'p, K>);
+pub struct AmpduRate<'p, K> {
+    phy: AmpduPhy,
+    brand: PhantomData<PortRate<'p, K>>,
+}
+
+/// The formats an A-MPDU goes in: a non-HT PPDU carries none.
+#[derive(Clone, Copy, Debug)]
+enum AmpduPhy {
+    Ht(HtRate),
+    He(HeRate),
+}
+
 impl<K> Copy for AmpduRate<'_, K> {}
 impl<K> Clone for AmpduRate<'_, K> {
     fn clone(&self) -> Self {
@@ -17,13 +36,83 @@ impl<K> Clone for AmpduRate<'_, K> {
     }
 }
 impl<'p, K> AmpduRate<'p, K> {
-    /// A rate a port's arena checked; nothing outside this crate mints one.
-    pub(crate) const fn checked(rate: PortRate<'p, K>) -> Self {
-        Self(rate)
+    /// A rate a port's arena checked, when its format carries an A-MPDU;
+    /// nothing outside this crate mints one.
+    pub(crate) const fn checked(rate: PortRate<'p, K>) -> Option<Self> {
+        let phy = match rate.get() {
+            PhyRate::Legacy(_) => return None,
+            PhyRate::Ht(rate) => AmpduPhy::Ht(rate),
+            PhyRate::He(rate) => AmpduPhy::He(rate),
+        };
+        Some(Self {
+            phy,
+            brand: PhantomData,
+        })
     }
 
     /// The rate.
-    pub const fn rate(&self) -> &PortRate<'p, K> {
-        &self.0
+    pub const fn rate(&self) -> PortRate<'p, K> {
+        PortRate::checked(match self.phy {
+            AmpduPhy::Ht(rate) => PhyRate::Ht(rate),
+            AmpduPhy::He(rate) => PhyRate::He(rate),
+        })
+    }
+
+    /// The least octets from one subframe's start to the next's in an
+    /// aggregate at this rate for a recipient of `spacing`.
+    pub const fn minimum_subframe(&self, spacing: MinimumMpduStartSpacing) -> MinimumSubframe<K> {
+        MinimumSubframe {
+            octets: match self.phy {
+                AmpduPhy::Ht(rate) => rate.minimum_subframe(spacing),
+                AmpduPhy::He(rate) => rate.minimum_subframe(spacing),
+            },
+            capabilities: PhantomData,
+        }
+    }
+}
+
+/// The least octets from one subframe's start to the next's in one
+/// aggregate: its recipient's Minimum MPDU Start Spacing at the rate the
+/// aggregate goes at, of the rates the capabilities `K` name. A shorter
+/// subframe that is not the last is filled to it with empty delimiters
+/// (IEEE Std 802.11-2020, 10.12.3).
+pub struct MinimumSubframe<K> {
+    octets: u32,
+    capabilities: PhantomData<fn(K) -> K>,
+}
+
+impl<K> Copy for MinimumSubframe<K> {}
+impl<K> Clone for MinimumSubframe<K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<K> core::fmt::Debug for MinimumSubframe<K> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("MinimumSubframe")
+            .field(&self.octets)
+            .finish()
+    }
+}
+
+impl<K> MinimumSubframe<K> {
+    /// The octets.
+    pub const fn octets(self) -> u32 {
+        self.octets
+    }
+}
+
+impl<K: Ieee80211Capabilities> MinimumSubframe<K> {
+    /// The octets as a backend's field of `BITS` bits holds them: that the
+    /// largest minimum of the rates `K` names fits is checked as the
+    /// program is built, so a field too narrow for them does not compile.
+    pub const fn field<const BITS: u32>(self) -> U32<BITS> {
+        const {
+            if U32::<BITS>::new(K::CAPS.largest_minimum_subframe()).is_err() {
+                panic!("the field holds every rate's minimum subframe");
+            }
+        }
+        // Every bit past the field is zero, by the check above.
+        U32::field::<0>(self.octets)
     }
 }

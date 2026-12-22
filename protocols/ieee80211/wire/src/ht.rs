@@ -348,3 +348,19 @@ oer_portable_wire::bitfield! {
         Us16 = 7,
     }
 }
+
+impl MinimumMpduStartSpacing {
+    /// The time as quarters of a microsecond.
+    pub(crate) const fn quarters_of_a_microsecond(self) -> u32 {
+        match self {
+            Self::NoRestriction => 0,
+            Self::Us0_25 => 1,
+            Self::Us0_5 => 2,
+            Self::Us1 => 4,
+            Self::Us2 => 8,
+            Self::Us4 => 16,
+            Self::Us8 => 32,
+            Self::Us16 => 64,
+        }
+    }
+}

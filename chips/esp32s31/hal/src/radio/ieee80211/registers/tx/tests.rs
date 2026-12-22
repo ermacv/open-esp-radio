@@ -204,6 +204,52 @@ fn what_ended_is_read_of_the_four_queues_at_once() {
     }
 }
 
+/// Each queue's end is its own bit's of each word: with one bit up, that
+/// queue alone has an end, of that word's kind. The hardware raises both
+/// words and the PAC gives neither a writer, so the bit is laid by its
+/// generated mask.
+#[test]
+fn one_bit_up_ends_its_own_queue_alone() {
+    use oer_chips_esp32s31_pac::wifi_mac::{complete_state, queue_state};
+    /// A word: its offset, its four queues' bits and its end.
+    type Word = (usize, [u32; 4], fn(MacTxQueueIndex) -> MacTxEnd);
+    let completed = |queue| MacTxEnd::Completed(MacTxCompleted { queue });
+    let timed_out = |queue| MacTxEnd::TimedOut(MacTxTimedOut { queue });
+    let words: [Word; 2] = [
+        (
+            complete_state::OFFSET,
+            [
+                complete_state::QUEUE_0_MASK,
+                complete_state::QUEUE_1_MASK,
+                complete_state::QUEUE_2_MASK,
+                complete_state::QUEUE_3_MASK,
+            ],
+            completed,
+        ),
+        (
+            queue_state::OFFSET,
+            [
+                queue_state::TIMEOUT_QUEUE_0_MASK,
+                queue_state::TIMEOUT_QUEUE_1_MASK,
+                queue_state::TIMEOUT_QUEUE_2_MASK,
+                queue_state::TIMEOUT_QUEUE_3_MASK,
+            ],
+            timed_out,
+        ),
+    ];
+    for (offset, masks, end) in words {
+        for (raised, mask) in MacTxQueueIndex::ALL.into_iter().zip(masks) {
+            let mut memory = HostWords::filled(0);
+            memory.wifi_mac_tx_common[offset / 4] = mask;
+            let mut ends = memory.owners().registers.mac_tx_ends();
+            for queue in MacTxQueueIndex::ALL {
+                let expected = (queue == raised).then(|| end(queue));
+                assert_eq!(ends.take(queue), expected, "{raised:?} up, {queue:?} asked");
+            }
+        }
+    }
+}
+
 /// A counter of one cycle a microsecond that moves one at every sample,
 /// so a settle ends.
 #[derive(Default)]
@@ -533,10 +579,20 @@ fn a_tx_queue_of_each_interface_carries_its_selector() {
 /// An HT publication carries its rate's guard interval and channel width
 /// into HT-SIG, and the width into PLCP1, for each of the two values.
 #[test]
-fn an_ht_publication_carries_its_guard_interval_and_width() {
-    for (guard_interval, channel_width) in [
-        (GuardInterval::Short, HtChannelWidth::Mhz40),
-        (GuardInterval::Normal, HtChannelWidth::Mhz20),
+fn an_ht_publication_carries_its_guard_interval_its_width_and_its_minimum() {
+    for (guard_interval, channel_width, minimum, lane) in [
+        (
+            GuardInterval::Short,
+            HtChannelWidth::Mhz40,
+            U32::constant::<300>(),
+            300,
+        ),
+        (
+            GuardInterval::Normal,
+            HtChannelWidth::Mhz20,
+            U32::constant::<13>(),
+            20,
+        ),
     ] {
         let dma = head();
         let program = MacHtTxProgram::new(MacHtTxParameters {
@@ -555,7 +611,7 @@ fn an_ht_publication_carries_its_guard_interval_and_width() {
             length: MacHtLength::octets(NonZeroU16::new(1500).expect("not zero")),
             data_power_primary: MacTxPowerCode::new(0x31),
             data_power_alternate: MacTxPowerCode::new(0x32),
-            protection_spacing: MacHtProtectionSpacing::Density0To4,
+            minimum_mpdu_length: MacMinimumMpduLength::octets(minimum),
             txop: crate::types::MacTxop::None,
             queue: queue_settings(),
         });
@@ -576,6 +632,20 @@ fn an_ht_publication_carries_its_guard_interval_and_width() {
             oer_chips_esp32s31_pac::wifi_mac::ht_signal::NotSounding::NotSounding
         );
         assert_eq!(vectors.read_plcp1(bank).cbw40(), channel_width);
+        // The three lanes alike, never below the vendor's least.
+        let lanes = owners
+            .registers
+            .mac
+            .wifi_mac_tx_queue_control
+            .read_protection(bank);
+        assert_eq!(
+            [
+                lanes.minimum_mpdu_length_cbw20().get(),
+                lanes.minimum_mpdu_length_cbw40().get(),
+                lanes.minimum_mpdu_length_cbw80().get(),
+            ],
+            [lane; 3]
+        );
     }
 }
 
@@ -631,7 +701,7 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
             software_he_control: None,
             data_power_primary: MacTxPowerCode::new(0x31),
             data_power_alternate: MacTxPowerCode::new(0x32),
-            protection_spacing: MacHeMinimumMpduLength::octets(U32::ZERO),
+            minimum_mpdu_length: MacMinimumMpduLength::octets(U32::ZERO),
             queue: queue_settings(),
         });
         // Every word reads ones before: each field is written, not kept.

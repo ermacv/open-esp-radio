@@ -67,3 +67,16 @@ fn a_key_names_its_entry_and_the_field_holds_it() {
     let last = MacKeyEntryIndex::new(MacKeyEntryIndex::MAX).expect("the last entry");
     assert_eq!(MacTxKey::entry(last).field().get(), MacKeyEntryIndex::MAX);
 }
+
+#[test]
+fn an_ampdu_s_length_is_its_octets_up_to_the_field_s_longest() {
+    for (octets, held) in [
+        (1, 1),
+        (9_262, 9_262),
+        (65_535, 65_535),
+        (65_536, 65_535),
+        (u32::MAX, 65_535),
+    ] {
+        assert_eq!(MacHtLength::of_ampdu(octets).get(), held);
+    }
+}

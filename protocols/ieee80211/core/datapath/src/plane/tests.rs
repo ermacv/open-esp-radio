@@ -4,7 +4,6 @@ use super::*;
 use crate::cost::transmission_micros;
 use crate::events::DataLoss;
 use crate::model::{FixedDraws, Installed, StationPort, installed};
-use crate::record::subframe;
 use core::num::{NonZeroU8, NonZeroU16};
 use oer_portable_time::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -13,7 +12,8 @@ use oer_protocols_ieee80211_contracts_port::{
     SingleResponse, SupportedEdca, TxEstimate, TxResponse,
 };
 use oer_protocols_ieee80211_contracts_port::{
-    AmpduRate, PortRate, Protection, RadioPort, RetryPlan, RetryStage, RxMeta, TransmitGate,
+    AmpduLengthTable, AmpduRate, PhyFormat, PhyRate, PortRate, Protection, RadioPort, RetryPlan,
+    RetryStage, RxMeta, TransmitGate,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{
     CcmpPacketNumberStep, InstalledCcmpTxKey, SoftwareCcmpKey,
@@ -93,6 +93,14 @@ fn link(protection: LinkProtection) -> DataLink<ModelCaps> {
     }
 }
 
+/// What a port of eight subframes an aggregate, of any length HT names,
+/// aggregates.
+const EIGHT: AmpduCapabilities = AmpduCapabilities {
+    max_subframes: 8,
+    formats: PhyFormat::Ht.set().union(PhyFormat::He.set()),
+    max_length: &AmpduLengthTable::uniform(65_535),
+};
+
 /// Key material of a test key, which software alone owns.
 struct TestKey;
 
@@ -133,7 +141,7 @@ fn once<R>(rate: R) -> RetryPlan<R> {
 /// aggregate's rates, each answering its own kind.
 struct Both<'id> {
     single: Option<RetryPlan<PortRate<'id, ModelCaps>>>,
-    aggregate: AggregateRates<'id, ModelCaps>,
+    aggregate: Option<AmpduRate<'id, ModelCaps>>,
 }
 
 impl<'id> PlanRates<'id, ModelCaps> for Both<'id> {
@@ -142,9 +150,7 @@ impl<'id> PlanRates<'id, ModelCaps> for Both<'id> {
     }
 
     fn aggregate(&mut self, _plan: PpduPlan) -> Option<AggregateRates<'id, ModelCaps>> {
-        Some(AggregateRates {
-            rate: self.aggregate.rate,
-        })
+        self.aggregate.map(|rate| AggregateRates { rate })
     }
 }
 
@@ -186,7 +192,9 @@ struct World<'id> {
     gate: TransmitGate<'id>,
     plane: DataPlane<ModelCaps>,
     single: PortRate<'id, ModelCaps>,
-    aggregate: AmpduRate<'id, ModelCaps>,
+    /// The rate it answers for an aggregate; none while the selection
+    /// sends none.
+    aggregate: Option<AmpduRate<'id, ModelCaps>>,
     /// The plan the rate selection answers for a single: once at
     /// [`Self::single`] unless a test sets another; none while the
     /// selection has no plan.
@@ -209,16 +217,11 @@ impl<'id> World<'id> {
         Self::at(model, link, ht())
     }
 
-    /// The plane whose aggregates go at `rate`, its singles at 24 Mb/s.
+    /// The plane of a port of [`EIGHT`]'s aggregates, which go at `rate`, its singles at 24 Mb/s.
     fn at(model: Installed<'id>, link: DataLink<ModelCaps>, rate: PhyRate) -> Self {
         let Installed { port, gate } = model;
         let mut plane = DataPlane::new();
-        plane.link(link);
-        plane.aggregate_rate(Some(AggregateRate {
-            rate,
-            max_subframes: 8,
-            max_length: 65_535,
-        }));
+        plane.link(link, EIGHT);
         let single = port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)).unwrap();
         let aggregate = port.ampdu_rate(port.rate(rate).unwrap()).unwrap();
         Self {
@@ -226,7 +229,7 @@ impl<'id> World<'id> {
             gate,
             plane,
             single,
-            aggregate,
+            aggregate: Some(aggregate),
             plan: Some(once(single)),
             sequences: [SequenceCounter::new(SequenceNumber::ZERO); 8],
             key: None,
@@ -299,7 +302,7 @@ impl<'id> World<'id> {
     fn rates(single: PortRate<'id, ModelCaps>, aggregate: AmpduRate<'id, ModelCaps>) -> Both<'id> {
         Both {
             single: Some(once(single)),
-            aggregate: AggregateRates { rate: aggregate },
+            aggregate: Some(aggregate),
         }
     }
 
@@ -307,9 +310,7 @@ impl<'id> World<'id> {
     fn how(&self) -> Both<'id> {
         Both {
             single: self.plan,
-            aggregate: AggregateRates {
-                rate: self.aggregate,
-            },
+            aggregate: self.aggregate,
         }
     }
 
@@ -441,6 +442,13 @@ cases! {
     a_single_mpdu_s_attempt_is_charged_and_a_withdrawn_frame_charges_nothing => cost_single,
     an_attempt_whose_end_is_unknown_is_charged_unknown => cost_unknown,
     a_prefix_the_rate_admits_goes_and_the_rest_stays_with_no_attempt_spent => prefix,
+    a_head_whose_next_frame_does_not_fit_the_rates_bound_goes_alone => second_does_not_fit,
+    an_aggregate_the_policy_gives_no_rate_sends_its_head_alone => no_aggregate_rate,
+    a_list_whose_single_has_no_plan_waits_whatever_the_aggregate_s_answer => single_has_no_plan,
+    an_aggregate_is_bound_by_its_category_s_txop_limit_and_a_limit_of_zero_bounds_none => txop_limit,
+    a_set_announced_between_two_publications_bounds_the_second => txop_limit_changed,
+    short_frames_are_spaced_by_the_octets_a_fast_rate_sends_in_the_recipient_s_time => short_frames_fast,
+    a_slow_rate_spaces_no_frame_apart_for_the_same_recipient => short_frames_slow,
     an_aggregate_that_reached_no_receiver_spends_no_attempt_of_its_frames => unreached,
     a_head_of_an_ended_link_is_withdrawn_and_the_next_link_publishes => ended_link_head,
     the_radio_s_stop_settles_each_chain_unknown_and_withdraws_the_rest => rest_at_stop,
@@ -854,9 +862,10 @@ fn member_alone(model: Installed<'_>) {
 /// payload and its FCS.
 const PSDU: u32 = (OPEN_FRONT + PAYLOAD + FCS_LEN) as u32;
 
-/// What `frames` such MPDUs take in an aggregate.
+/// What `frames` such MPDUs take in an aggregate: each a delimiter, itself
+/// and its padding to four octets, the last without padding.
 const fn aggregate_octets(frames: u32) -> u32 {
-    frames * subframe(PSDU as u16)
+    (frames - 1) * (4 + PSDU.next_multiple_of(4)) + 4 + PSDU
 }
 
 fn cost_split(model: Installed<'_>) {
@@ -1224,7 +1233,7 @@ fn round_trip(model: Installed<'_>) {
     assert_eq!(told.lost, [DataLoss::LeftBehind; 3]);
     assert_eq!(world.sequences[0].peek().get(), 3);
     assert_eq!(world.sequences[5].peek().get(), 0);
-    world.plane.link(link);
+    world.plane.link(link, EIGHT);
     world.taken(3, BE);
     let (went, frames) = world.publish();
     assert_eq!(went, Went::Single);
@@ -1419,12 +1428,12 @@ fn withdraw_unpublished(model: Installed<'_>) {
 fn prefix(model: Installed<'_>) {
     // An aggregate of at most 3 000 octets: two subframes of a 1 000-octet
     // payload.
-    let mut world = World::new(model, link(LinkProtection::Open));
-    world.plane.aggregate_rate(Some(AggregateRate {
-        rate: ht(),
-        max_subframes: 8,
+    let mut data = link(LinkProtection::Open);
+    data.ht = Some(HtLimits {
+        spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction,
         max_length: 3_000,
-    }));
+    });
+    let mut world = World::new(model, data);
     world.agree(BE, 64);
     for tag in 0..8 {
         assert_eq!(world.offer(&ethernet(tag, 1_000), BE), Intake::Taken(BE));
@@ -1441,6 +1450,206 @@ fn prefix(model: Installed<'_>) {
     // The frames that went once carry the Retry bit; the rest none.
     let retries = frames.iter().filter(|frame| retried(frame)).count();
     assert_eq!(retries, went.min(frames.len()));
+}
+
+/// HT MCS 0 on 20 MHz: 26 bits a 4 us symbol.
+fn ht_mcs0() -> PhyRate {
+    PhyRate::Ht(
+        HtRate::new(
+            HtMcs::new(0).unwrap(),
+            PpduBandwidth::Mhz20,
+            oer_protocols_ieee80211_wire::phy::HtGuardInterval::Normal,
+        )
+        .unwrap(),
+    )
+}
+
+/// The aggregate's rate is asked and not used: the two frames do not fit the
+/// recipient's length, so the head goes as a single at the single's rate, and
+/// the next publication sends the other.
+fn second_does_not_fit(model: Installed<'_>) {
+    let mut data = link(LinkProtection::Open);
+    data.ht = data.ht.map(|ht| HtLimits {
+        max_length: 1_500,
+        ..ht
+    });
+    let mut world = World::new(model, data);
+    world.agree(BE, 64);
+    for tag in 0..2 {
+        assert_eq!(world.offer(&ethernet(tag, 1_000), BE), Intake::Taken(BE));
+    }
+    for number in 0..2 {
+        let (went, frames) = world.publish();
+        assert_eq!(went, Went::Single);
+        assert_eq!(world.went_at(), PhyRate::Legacy(LegacyRate::Ofdm24M));
+        assert_eq!(
+            frames.iter().map(|f| sequence(f)).collect::<Vec<_>>(),
+            [number]
+        );
+        world.answer(Air::Ack);
+        world.settle();
+    }
+}
+
+/// No rate for an aggregate is "no aggregate now": the frames that would have
+/// joined go one at a time.
+fn no_aggregate_rate(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.aggregate = None;
+    world.agree(BE, 64);
+    for tag in 0..3 {
+        world.taken(tag, BE);
+    }
+    let (went, frames) = world.publish();
+    assert_eq!((went, frames.len()), (Went::Single, 1));
+    assert_eq!(world.listed().len(), 3);
+}
+
+/// Only a single's plan holds a list back: with none, frames that do not
+/// aggregate wait, and frames that do go.
+fn single_has_no_plan(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    let aggregate = world.aggregate.take();
+    world.plan = None;
+    world.agree(BE, 64);
+    for tag in 0..2 {
+        world.taken(tag, BE);
+    }
+    let (went, told) = world.publish_told();
+    assert_eq!(went, Publishing::Nothing);
+    assert!(told.lost.is_empty());
+    assert_eq!(world.listed(), [0, 1]);
+    world.aggregate = aggregate;
+    let (went, frames) = world.publish();
+    assert_eq!((went, frames.len()), (Went::Aggregate, 2));
+}
+
+/// The time an A-MPDU of `frames` at MCS 0 takes with
+/// its BlockAck.
+fn air_of(frames: &[Vec<u8>]) -> u64 {
+    // Of 538 octets each: 544 with its delimiter and padding.
+    assert!(frames.iter().all(|frame| frame.len() + FCS_LEN == 538));
+    let octets = frames.len() as u32 * 544 - 2;
+    u64::from(transmission_micros(ht_mcs0(), octets, TxResponse::BlockAck).unwrap())
+}
+
+/// Eight frames of a category at MCS 0, 670 us each: the standard's voice
+/// limit, 1 504 us, holds two with their BlockAck, its video limit, 3 008 us,
+/// four; best effort's limit is zero, and the PPDU's own longest time bounds
+/// it alone, at 5 484 us.
+fn txop_limit(model: Installed<'_>) {
+    let mut world = World::at(model, link(LinkProtection::Open), ht_mcs0());
+    for (tid, count, limit) in [
+        (WmmUserPriority::UP6, 2, Some(47 * 32)),
+        (VIDEO, 4, Some(94 * 32)),
+        (BE, 8, None),
+    ] {
+        world.agree(tid, 64);
+        world.port.set_air(tid.access_category(), Air::Hold);
+        for tag in 0..8 {
+            assert_eq!(world.offer(&ethernet(tag, 500), tid), Intake::Taken(tid));
+        }
+        let (went, frames) = world.publish();
+        assert_eq!((went, frames.len()), (Went::Aggregate, count), "{tid:?}");
+        let Some(limit) = limit else {
+            // The eight last longer than any limit above: no limit is not the
+            // smallest one.
+            assert!(air_of(&frames) > 94 * 32);
+            continue;
+        };
+        assert!(air_of(&frames) <= limit);
+        let one_more: Vec<_> = frames.iter().cloned().chain([frames[0].clone()]).collect();
+        assert!(air_of(&one_more) > limit);
+    }
+}
+
+/// MCS 7 of 20 MHz at the short guard interval: 260 bits a 3.6 us symbol.
+fn ht_mcs7_short() -> PhyRate {
+    PhyRate::Ht(
+        HtRate::new(
+            HtMcs::new(7).unwrap(),
+            PpduBandwidth::Mhz20,
+            oer_protocols_ieee80211_wire::phy::HtGuardInterval::Short,
+        )
+        .unwrap(),
+    )
+}
+
+/// Eight short frames, 76 octets each as a subframe, for a recipient that
+/// asks 16 us between MPDU starts and takes 440 octets: `count` of them go at
+/// `rate`, in an A-MPDU of `octets`, which the attempt is charged for.
+fn short_frames(model: Installed<'_>, rate: PhyRate, count: usize, octets: u32) {
+    let mut data = link(LinkProtection::Open);
+    data.ht = Some(HtLimits {
+        spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::Us16,
+        max_length: 440,
+    });
+    let mut world = World::at(model, data, rate);
+    world.agree(BE, 64);
+    for tag in 0..8 {
+        assert_eq!(world.offer(&ethernet(tag, 34), BE), Intake::Taken(BE));
+    }
+    let (went, frames) = world.publish();
+    assert_eq!((went, frames.len()), (Went::Aggregate, count));
+    let whole = transmission_micros(rate, octets, TxResponse::BlockAck).unwrap();
+    assert_eq!(
+        world.settle().cost,
+        TxEstimate::Estimated(Duration::from_micros(u64::from(whole)))
+    );
+}
+
+/// At 72.2 Mb/s 16 us are 145 octets, 148 with whole delimiters: two such
+/// and the last subframe are 372 octets, and a fourth frame would make 520.
+fn short_frames_fast(model: Installed<'_>) {
+    short_frames(model, ht_mcs7_short(), 3, 2 * 148 + 76);
+}
+
+/// At 6.5 Mb/s 16 us are 13 octets, which every subframe is longer than:
+/// five go in 380 octets, and a sixth would make 456.
+fn short_frames_slow(model: Installed<'_>) {
+    short_frames(model, ht_mcs0(), 5, 5 * 76);
+}
+
+/// The access point announces a limit for best effort between two
+/// publications: the second is bound by it.
+fn txop_limit_changed(model: Installed<'_>) {
+    use oer_protocols_ieee80211_wire::extensions::wmm::{
+        TxopLimit, WmmAcParameters, WmmParameterSet,
+    };
+    let mut world = World::at(model, link(LinkProtection::Open), ht_mcs0());
+    world.agree(BE, 64);
+    for tag in 0..8 {
+        assert_eq!(world.offer(&ethernet(tag, 500), BE), Intake::Taken(BE));
+    }
+    assert_eq!(world.publish().1.len(), 8);
+    let standard = WmmParameterSet::STANDARD_DEFAULT;
+    let limited = |category| {
+        let of = standard.access_category(category);
+        if category == BEST_EFFORT {
+            WmmAcParameters {
+                txop_limit: TxopLimit::new(47),
+                ..of
+            }
+        } else {
+            of
+        }
+    };
+    world.plane.edca(
+        SupportedEdca::new(EdcaParameterSet::new(
+            WmmParameterSet::new(
+                standard.parameter_set_count,
+                standard.uapsd,
+                WmmAccessCategory::ALL.map(limited),
+            ),
+            oer_protocols_ieee80211_contracts_port::ByCategory::from_fn(|_| {
+                EdcaParameterSet::DEFAULT_MSDU_LIFETIME
+            }),
+        ))
+        .unwrap(),
+    );
+    world.answer(Air::NoAck);
+    world.settle();
+    assert_eq!(world.publish().1.len(), 2);
 }
 
 /// An aggregate whose end says it reached no receiver (the air denied before
@@ -1487,7 +1696,7 @@ fn ended_link_head(model: Installed<'_>) {
     world.publish();
     world.answer(Air::Hold);
     world.plane.stop(&mut world.port, &mut ());
-    world.plane.link(data);
+    world.plane.link(data, EIGHT);
     world.answer(Air::Ack);
     let settled = world.settle();
     assert!(
@@ -1724,16 +1933,6 @@ fn without_a_threshold_or_at_an_ht_rate_nothing_is_protected() {
             assert!(protection.iter().all(|stage| *stage == Protection::None));
         }
     }
-}
-
-/// An A-MPDU subframe is its delimiter and its MPDU padded to four octets
-/// (IEEE Std 802.11-2020, 9.7.1).
-#[test]
-fn an_a_mpdu_subframe_is_its_mpdu_padded_to_four_and_its_delimiter() {
-    assert_eq!(subframe(100), 104);
-    assert_eq!(subframe(101), 108);
-    assert_eq!(subframe(103), 108);
-    assert_eq!(subframe(104), 108);
 }
 
 /// The originator sends within its window's head and size, and a number a

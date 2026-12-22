@@ -49,6 +49,31 @@ descriptor.
 | `whole-list-thirty` | as `whole-list`, thirty times in one life of the ring | as `whole-list`, every time |
 | `whole-list-through` | ten times in one life of the ring: the broadcast; then 60 Data frames of 100 octets to the receiver, without a pause, through a 400 ms window | each time the chain is given with no anomaly, and every frame the sender saw acknowledged is given whole |
 
+The cases of the receiver built with `buffers-1664` that send the sender's
+frames through the product's data plane, the transmit book and the port's
+device. Each row opens the receiver's agreement (an aggregating row's), then
+its window, then the stream; the agreement's window is 64 frames, the
+sender's port aggregates at most eight.
+
+| Case | Rows | Longest aggregate |
+|---|---|---|
+| `stream-loads` | 64 frames of 100 octets, one withdrawn before it goes and one told as lost: singles at 6 Mb/s; aggregates at MCS 0 | none; 8 |
+| `stream-short` | 160 MSDUs of one octet at 20 MHz: MCS 7 short guard for a recipient without a minimum spacing; MCS 0 long guard and MCS 7 short guard for one of 16 µs | 8 |
+| `stream-txop` | 64 full frames at MCS 3: best effort; video, whose TXOP of 3 008 µs holds six of them | 8; 6 |
+| `stream-wrap` | 160 frames of 100 octets from sequence number 4 000 | 8 |
+| `stream-copy` | 200 full frames at MCS 7, open and under CCMP-128; the cycles of the plane's intake and publication are records | 8 |
+| `stream-short-ht40` | `stream-short` at 40 MHz, MCS 7: short guard without a minimum, long and short guard for 16 µs. Both boards are built for it: `--features receiver=buffers-1664 --features receiver=ht40 --features sender=ht40` | 8 |
+
+A row passes when every MSDU laid ended in one way (acknowledged, lost,
+withdrawn), nine tenths of them acknowledged; no chain ended but by an
+answer or its timeout; no anomaly on either side; the longest aggregate is
+the row's; the receiver gave every acknowledged open frame with its octets,
+and no protected one (it holds no key: its MAC acknowledges such a frame and
+gives nothing); and each BlockAck's window starts where a full-state
+recipient's does (IEEE Std 802.11-2020, 10.25.6.3): at the agreement's start,
+then 63 behind the newest frame received, through 4 095 to zero. The
+receiver's own entry stands at the last BlockAck's start.
+
 The case of the receiver built with `restore-fields`
 (`cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b
 --features receiver=restore-fields`). The sender is flashed and asked

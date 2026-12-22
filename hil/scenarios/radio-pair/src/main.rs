@@ -132,7 +132,7 @@ const SMALL_RING: [Case; 3] = [
 
 /// The cases of the decided geometry, the receiver built with
 /// `buffers-1664`: the figures.
-const DECIDED: [Case; 4] = [
+const DECIDED: [Case; 9] = [
     Case {
         name: "top-rate",
         run: figures::top_rate_figures,
@@ -149,7 +149,34 @@ const DECIDED: [Case; 4] = [
         name: "group-silence",
         run: figures::group_silence,
     },
+    // The sender's frames through the data plane.
+    Case {
+        name: "stream-loads",
+        run: stream::loads,
+    },
+    Case {
+        name: "stream-short",
+        run: stream::short,
+    },
+    Case {
+        name: "stream-txop",
+        run: stream::txop,
+    },
+    Case {
+        name: "stream-wrap",
+        run: stream::wrap,
+    },
+    Case {
+        name: "stream-copy",
+        run: stream::copy,
+    },
 ];
+
+/// The case of both boards built for a channel of 40 MHz (`ht40`).
+const HT40: [Case; 1] = [Case {
+    name: "stream-short-ht40",
+    run: stream::short_ht40,
+}];
 
 /// One step that answers at once.
 pub(crate) const STEP: Duration = Duration::from_secs(5);
@@ -288,6 +315,7 @@ mod level_wait;
 mod restore_fields;
 mod ring_full;
 mod silent;
+mod stream;
 mod take_down;
 mod whole_list;
 
@@ -299,10 +327,11 @@ const RESTORE: [Case; 1] = [Case {
 }];
 
 /// The scenario's cases by the receiver's build.
-const GROUPS: [oer_tools_hil_harness::Group; 4] = [
+const GROUPS: [oer_tools_hil_harness::Group; 5] = [
     oer_tools_hil_harness::Group::for_role(RECEIVER, &[], &CASES),
     oer_tools_hil_harness::Group::for_role(RECEIVER, &["small-ring"], &SMALL_RING),
     oer_tools_hil_harness::Group::for_role(RECEIVER, &["buffers-1664"], &DECIDED),
+    oer_tools_hil_harness::Group::for_role(RECEIVER, &["buffers-1664", "ht40"], &HT40),
     oer_tools_hil_harness::Group::for_role(RECEIVER, &["restore-fields"], &RESTORE),
 ];
 

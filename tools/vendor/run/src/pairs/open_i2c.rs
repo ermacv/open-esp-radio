@@ -43,6 +43,7 @@ pub const PAIR: Pair<OpenI2c> = Pair {
     ours: "oer_chips_esp32s31_radio_phy::{open_i2c_xpd, open_i2c_power}",
     start: Start::InLibrary,
     arguments,
+    structures: None,
     cases: &CASES,
     models,
     run_ours,
@@ -88,7 +89,7 @@ fn run_ours<'c>(
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
     memories: RadioMemories,
-) -> Result<usize, String> {
+) -> Result<super::Made, String> {
     let mut record = PhyRecord::CLEAN;
     with_sensed_hardware(log, memories, |hardware| {
         let ended = match case {
@@ -111,7 +112,7 @@ fn run_ours<'c>(
     })
     .map_err(|error| format!("{error:?}"))
     .and_then(|ended| ended)
-    .map(|()| log.entries().len())
+    .map(|()| super::Made::accesses(log))
 }
 
 /// Whether `step` is an access to `offset` of the PMU.

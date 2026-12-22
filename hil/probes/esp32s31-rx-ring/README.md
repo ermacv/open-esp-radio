@@ -17,6 +17,10 @@ walker's list five of them, one held; the other 26 buffers are spares), for
 the scenario's cases of a chain over the whole list: the sender's broadcast
 of 1 150 octets spans the five.
 
+Built with the feature `buffers-1664`, the ring is 32 descriptors of 1 664
+octets, one ordinary MPDU a buffer, with 24 spares. With `ht40` the channel
+is 9 and 13 at 40 MHz, the primary 9, as the sender's built with its own.
+
 Built with the feature `restore-fields`, the receiver reads the fields
 the PHY's calibrations change and write back (the RX DCO control, TX-DC PWDET's two fields and the
 first tone path's control) at each point of its boot, through the HAL's
@@ -57,6 +61,7 @@ The cases, their thresholds and the verdict are
 | `snapshot-up` | the cold snapshot's words read again after the bring-up, the temperature code, the RF PLL's frequency block and the PHY's calibration results |
 | `receive-counters` | the MAC's receive counters, the walker's standing and every descriptor's control word, raw and as its fields read (armed, done with its `LENGTH`, other), the ring's state asked of the keeper and its one answer awaited; no ring's state after a failed turn's stop |
 | `expect` | the sender's address: a unit is the sender's when it is to the station from that address, never learned from a first frame |
+| `agreement` | the MAC's receive BlockAck entry zero of the sender's station: opened for a TID, a start and a window, or closed. Answers the entry as the registers hold it, after the opening or before the removal: its TID and window, the start loaded, the scoreboard's current start and its bitmap |
 | `window` | takes the keeper's units for the given time: every single rebound for a spare and every chain joined into a long place, each checked as it comes down, its buffer or place sent back up and the keeper pended; with chains recorded, each case's chains and those whose bytes or length were not the case's; each round the keeper's indication counted; and the MAC handler's: each round what its latch holds taken and counted by cause, the first fatal word it kept, and at the end its entries and its longest run in cycles, since the last window's end. The spares are those up the keeper's queue at its end |
 | `stall` | withholds the spares from the keeper for the given time (no window takes its units or gives its spares back), so that the ring fills, then asks the keeper where the walker stands |
 | `hand-over` | nothing: the radio's owner reads the hart's cycle counter before it hands the command and after it has the answer, the radio level's task when it took the command and when it answers; the answer carries the three spans, `down`, `held` and `up` |

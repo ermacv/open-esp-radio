@@ -3,8 +3,8 @@
 //! The plane holds what one link's data needs ([`DataLink`], handed over at
 //! connect and returned at stop): the header template, the access
 //! categories the link admits, each TID's operational transmit Block Ack
-//! window, the retry policy and the access point's HT limits, with each
-//! TID's A-MPDU bound at the aggregate rate. It holds no frame and no book
+//! window, the retry policy and the access point's HT limits, with what the
+//! port aggregates. It holds no frame and no book
 //! of frames: the port's book holds each frame laid, with the engine's
 //! record beside it ([`Frame`]), and the plane reads a record back where
 //! the port asks of it.
@@ -19,15 +19,16 @@
 //! header, LLC/SNAP), its sequence number and packet number drawn there.
 //! An access category is laid while the frames that wait in its list,
 //! those not in the chain out, are fewer than its next publication takes:
-//! the TID's [`PpduLimit`] in subframes, one for a TID without an
-//! operational agreement; the frames a settlement kept count, and the
+//! the port's subframes, one for a TID without an operational agreement; the frames a settlement kept count, and the
 //! hardware queue may be sending, so that the next chain is ready at this
 //! one's end. An MSDU that cannot be laid now waits in the network's queue
 //! ([`Intake::Wait`]).
 //!
 //! [`DataPlane::publish`] asks the port to publish each access category's
 //! list: the head's record names the PPDU, an A-MPDU under its TID's
-//! agreement when the record after it joins, else one transmission of a
+//! agreement when the rate selection gives it a rate and the record after
+//! it joins within the time the category's TXOP limit leaves at that rate,
+//! else one transmission of a
 //! single MPDU at the stage of its plan that its single transmissions
 //! pick; each next record joins while it is of the head's TID and link,
 //! inside the window and within the bound. A head of an ended link is
@@ -47,13 +48,15 @@
 //!
 //! The plane reads no clock: every instant is the caller's.
 
-use super::{AggregateRetry, DataProtection, ETHERNET_HEADER_LEN, PpduLimit};
+use super::{AggregateRetry, DataProtection, ETHERNET_HEADER_LEN, MAX_AGGREGATE};
+use crate::aggregate::PpduLimit;
+use crate::cost::aggregate_air;
 use crate::engine::ACCESS_POINT;
 use crate::events::DataEvent;
 use crate::numbers::{TxKey, TxNumbers};
 use crate::record::{
     AggregatePlan, Ended, EngineTx, Frame, LinkSerial, NextWindow, Settling, SinglePlan, expired,
-    settle_one, subframe, withdraw_named,
+    settle_one, withdraw_named,
 };
 use core::marker::PhantomData;
 use oer_portable_bounded::Length;
@@ -61,10 +64,10 @@ use oer_portable_events::EventSink;
 use oer_portable_time::Instant;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateOutcome, AggregatePpdu, AmpduRate, BackoffSource, ByCategory, Contention, GateOpen,
-    Ieee80211Capabilities, Joins, MpduLength, NoBuffer, PhyRate, PortRate, Ppdu, Publish,
-    Published, RemainingLifetime, RetryPlan, RxMetadata, SingleEnd, SingleOutcome, SingleResponse,
-    Station, SupportedEdca, TxOutcome, TxResponse, WindowExponent,
+    AggregateOutcome, AggregatePpdu, AmpduCapabilities, AmpduRate, BackoffSource, ByCategory,
+    Contention, GateOpen, Ieee80211Capabilities, Joins, MpduLength, NoBuffer, PortRate, Ppdu,
+    Publish, Published, RemainingLifetime, RetryPlan, RxMetadata, SingleEnd, SingleOutcome,
+    SingleResponse, Station, SupportedEdca, TxOutcome, TxResponse, WindowExponent,
 };
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
 use oer_protocols_ieee80211_core_upper_mac::{
@@ -72,6 +75,7 @@ use oer_protocols_ieee80211_core_upper_mac::{
     rate_control::BlockAckTally,
     rate_selection::{FrameRates, LinkGeneration, RateSelection},
 };
+use oer_protocols_ieee80211_wire::ampdu::AmpduLength;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::{
     ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpHeader, CcmpKeyId},
@@ -253,6 +257,8 @@ enum Linkage<K> {
     Unlinked,
     Linked {
         link: DataLink<K>,
+        /// What the port aggregates, a constant of the installation.
+        ampdu: AmpduCapabilities,
         windows: ByCategory<WindowExponent<K>>,
     },
 }
@@ -261,25 +267,13 @@ impl<K> core::fmt::Debug for Linkage<K> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Unlinked => f.write_str("Unlinked"),
-            Self::Linked { link, windows } => f
+            Self::Linked { link, windows, .. } => f
                 .debug_struct("Linked")
                 .field("link", link)
                 .field("windows", windows)
                 .finish(),
         }
     }
-}
-
-/// The port's A-MPDU limits at the rate the aggregate rate selection
-/// gives now.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AggregateRate {
-    /// The aggregate rate.
-    pub rate: PhyRate,
-    /// The most subframes the port aggregates.
-    pub max_subframes: u16,
-    /// The port's longest A-MPDU at the rate, in octets.
-    pub max_length: u32,
 }
 
 /// Why the plane refused an MSDU; its memory goes back to the network.
@@ -336,11 +330,8 @@ pub enum Waits {
 pub enum PpduKind {
     /// One MPDU that solicits an ACK.
     Single,
-    /// An A-MPDU under the TID's agreement, at the recipient's spacing.
-    Aggregate {
-        /// The recipient's Minimum MPDU Start Spacing.
-        spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing,
-    },
+    /// An A-MPDU under the TID's agreement.
+    Aggregate,
 }
 
 /// The publication the plane plans: the caller's rate plan answers it in
@@ -358,7 +349,7 @@ impl PpduPlan {
     pub const fn frame_rates(&self) -> FrameRates {
         match self.kind {
             PpduKind::Single => FrameRates::Data,
-            PpduKind::Aggregate { .. } => FrameRates::Aggregate,
+            PpduKind::Aggregate => FrameRates::Aggregate,
         }
     }
 }
@@ -367,12 +358,18 @@ impl PpduPlan {
 /// planned: a single MPDU's retry plan, whose stage the frame's single
 /// transmissions pick, asked at each publication and settlement, or an
 /// aggregate's rate. Each answers its own kind, so no answer is of a
-/// kind the plane did not ask; `None` when the policy gives none now, and
-/// the list waits.
+/// kind the plane did not ask.
 pub trait PlanRates<'id, K> {
-    /// The plan of a single MPDU of `plan`.
+    /// The plan of a single MPDU of `plan`; `None` when the policy gives
+    /// none now, and the list waits.
     fn single(&mut self, plan: PpduPlan) -> Option<RetryPlan<PortRate<'id, K>>>;
-    /// The rates of an aggregate of `plan`.
+    /// The rates of an aggregate of `plan`; `None` when the policy sends no
+    /// aggregate now, and the list's head goes as a single MPDU.
+    ///
+    /// The answer may stay unused: the frame after the head may not fit what
+    /// the rate sends in the aggregate's time, and the head goes as a single
+    /// MPDU then. So a policy changes nothing by being asked: it learns of
+    /// an aggregate at its end.
     fn aggregate(&mut self, plan: PpduPlan) -> Option<AggregateRates<'id, K>>;
 }
 
@@ -483,18 +480,13 @@ pub struct Offered<'f> {
     pub now: Instant,
 }
 
-/// The connected station's data plane: plain data of its link, the
-/// aggregate rate's bounds and each TID's next number, of a port whose
+/// The connected station's data plane: plain data of its link and each
+/// TID's next number, of a port whose
 /// capabilities are `K`. The port holds the frames.
 pub struct DataPlane<K> {
     linkage: Linkage<K>,
     /// The generation of the current link, which each record carries.
     generation: LinkSerial,
-    /// The port's A-MPDU limits at the aggregate rate.
-    rate: Option<AggregateRate>,
-    /// Each TID's A-MPDU bound: with its window, the access point's HT
-    /// limits and the aggregate rate.
-    limits: [Option<PpduLimit>; 8],
     /// Each TID's sequence number after the last MPDU the link's data drew.
     next: [Option<SequenceNumber>; 8],
 }
@@ -511,8 +503,6 @@ impl<K: Ieee80211Capabilities> DataPlane<K> {
         Self {
             linkage: Linkage::Unlinked,
             generation: LinkSerial::BEFORE_ANY,
-            rate: None,
-            limits: [None; 8],
             next: [None; 8],
         }
     }
@@ -546,14 +536,7 @@ impl<K: Ieee80211Capabilities> DataPlane<K> {
     /// The plane's whole state, for the engine's search.
     #[cfg(test)]
     pub(crate) fn key(&self) -> std::string::String {
-        std::format!(
-            "{:?}|{:?}|{:?}|{:?}|{:?}",
-            self.linkage,
-            self.generation,
-            self.rate,
-            self.limits,
-            self.next,
-        )
+        std::format!("{:?}|{:?}|{:?}", self.linkage, self.generation, self.next,)
     }
 
     /// Whether the plane holds a link.
@@ -594,18 +577,19 @@ impl<K: Ieee80211Capabilities> DataPlane<K> {
         }
     }
 
-    /// The link is the plane's: it starts without an aggregate rate
-    /// ([`Self::aggregate_rate`]), and every frame laid before it is of an
-    /// ended link. Its caller links the station's one peer when it is
+    /// The link is the plane's, on a port that aggregates as `ampdu` says:
+    /// every frame laid before it is of an ended link. Its caller links the station's one peer when it is
     /// free, and ends the link ([`Self::stop`]) before it frees the peer.
     /// Each access category's window starts at its ECWmin.
-    pub fn link(&mut self, link: DataLink<K>) {
+    pub fn link(&mut self, link: DataLink<K>, ampdu: AmpduCapabilities) {
         self.generation = self.generation.next();
-        self.rate = None;
-        self.limits = [None; 8];
         self.next = [None; 8];
         let windows = ByCategory::from_fn(|category| link.edca.least(category));
-        self.linkage = Linkage::Linked { link, windows };
+        self.linkage = Linkage::Linked {
+            link,
+            ampdu,
+            windows,
+        };
     }
 
     /// The link's EDCA set is `edca` from now on: the access point's
@@ -614,7 +598,7 @@ impl<K: Ieee80211Capabilities> DataPlane<K> {
     /// with, and the next start contends by the new set. Without a link
     /// there is nothing to change: the next link brings its own set.
     pub fn edca(&mut self, edca: SupportedEdca<K>) {
-        let Linkage::Linked { link, windows } = &mut self.linkage else {
+        let Linkage::Linked { link, windows, .. } = &mut self.linkage else {
             return;
         };
         link.edca = edca;
@@ -625,7 +609,7 @@ impl<K: Ieee80211Capabilities> DataPlane<K> {
 
     /// The window of `category` after a chain of it ended as `next` says.
     fn contended(&mut self, category: WmmAccessCategory, next: NextWindow) {
-        let Linkage::Linked { link, windows } = &mut self.linkage else {
+        let Linkage::Linked { link, windows, .. } = &mut self.linkage else {
             return;
         };
         let window = windows.at_mut(category);
@@ -648,8 +632,6 @@ impl<K: Ieee80211Capabilities> DataPlane<K> {
         P: EngineTx<'id, 1, BYTES, FRAMES>,
         E: EventSink<DataEvent>,
     {
-        self.rate = None;
-        self.limits = [None; 8];
         self.next = [None; 8];
         self.linkage = Linkage::Unlinked;
         for category in WmmAccessCategory::ALL {
@@ -714,36 +696,6 @@ impl<K: Ieee80211Capabilities> DataPlane<K> {
         }
     }
 
-    /// The port's A-MPDU limits at the aggregate rate changed: every TID's
-    /// bound is computed again, once.
-    pub fn aggregate_rate(&mut self, rate: Option<AggregateRate>) {
-        if self.rate == rate {
-            return;
-        }
-        self.rate = rate;
-        for tid in WmmUserPriority::ALL {
-            self.limit(tid);
-        }
-    }
-
-    /// Compute `tid`'s A-MPDU bound again.
-    fn limit(&mut self, tid: WmmUserPriority) {
-        let limit = self.current().and_then(|link| {
-            // An aggregate needs the TID's agreement. Its window bounds an
-            // aggregate too, frame by frame at the intake (`TxWindow::ahead`)
-            // and at the publication: no window term here.
-            let _window = (*tid.select(&link.windows))?;
-            let ht = link.ht?;
-            let rate = self.rate?;
-            Some(PpduLimit::new(
-                usize::from(rate.max_subframes),
-                rate.max_length.min(ht.max_length),
-                Some(rate.rate),
-            ))
-        });
-        *tid.select_mut(&mut self.limits) = limit;
-    }
-
     /// `tid`'s transmit agreement became operational with `window`, or
     /// ended (`None`). Frames of a TID without agreement go as single
     /// MPDUs.
@@ -752,13 +704,25 @@ impl<K: Ieee80211Capabilities> DataPlane<K> {
             return;
         };
         *tid.select_mut(&mut link.windows) = window;
-        self.limit(tid);
     }
 
-    /// The frames `tid`'s next publication takes: its A-MPDU bound's
-    /// subframes under an agreement, one without.
+    /// The most frames `tid`'s next publication takes: the port's subframes
+    /// under an agreement on an HT link, one without. The time an aggregate
+    /// lasts at the rate it goes at may cut it shorter: what it leaves waits
+    /// in the list.
     fn publication_size(&self, tid: WmmUserPriority) -> usize {
-        (*tid.select(&self.limits)).map_or(1, |limit| limit.subframes())
+        match &self.linkage {
+            Linkage::Linked { link, ampdu, .. }
+                if link.ht.is_some() && tid.select(&link.windows).is_some() =>
+            {
+                match usize::from(ampdu.max_subframes) {
+                    0 => 1,
+                    more if more > MAX_AGGREGATE => MAX_AGGREGATE,
+                    most => most,
+                }
+            }
+            Linkage::Linked { .. } | Linkage::Unlinked => 1,
+        }
     }
 
     /// Lay the `offered` MSDU into the port as one MPDU of the port's
@@ -864,13 +828,8 @@ impl<K: Ieee80211Capabilities> DataPlane<K> {
             write_front(&mut front, &header, ethernet, tid, sequence, ccmp);
             // The front is flush against the end of its array: the MPDU is
             // its last `prefix` octets, then the payload.
-            let octets = front
-                .iter()
-                .skip(FRONT.saturating_sub(prefix))
-                .chain(payload);
-            for (place, octet) in buffer.iter_mut().zip(octets) {
-                *place = *octet;
-            }
+            let front = front.into_iter().skip(FRONT.saturating_sub(prefix));
+            crate::mpdu::lay(buffer, front, payload);
             length
         });
         match laid {
@@ -918,12 +877,18 @@ impl<K: Ieee80211Capabilities> DataPlane<K> {
             for _ in 0..=FRAMES {
                 // The link's set is lent for the pass: a pass's withdrawal
                 // moves the TID's window, after the publication let it go.
-                let Linkage::Linked { link, windows } = &self.linkage else {
+                let Linkage::Linked {
+                    link,
+                    ampdu,
+                    windows,
+                } = &self.linkage
+                else {
                     withdraw_named(port, category, |_| true, events, |_| {});
                     break;
                 };
                 let mut publication = Publication {
                     plane: &*self,
+                    ampdu,
                     rates: &mut *rates,
                     now,
                     head: Head::Asked,
@@ -986,7 +951,7 @@ impl<K: Ieee80211Capabilities> DataPlane<K> {
     /// the TID's agreement. `None` while no chain ended.
     /// A kept single's end is the plan `rates` gives now: lost once its
     /// attempts reach the plan's transmissions.
-    pub(crate) fn completed<'id, P, R, E, const BYTES: usize, const FRAMES: usize>(
+    pub fn completed<'id, P, R, E, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         now: Instant,
@@ -1122,6 +1087,8 @@ enum Head {
 /// records ([`Publish`]).
 struct Publication<'p, 'r, 'id, K, R, D> {
     plane: &'p DataPlane<K>,
+    /// What the port aggregates.
+    ampdu: &'p AmpduCapabilities,
     rates: &'r mut R,
     now: Instant,
     head: Head,
@@ -1179,39 +1146,43 @@ impl<K: Ieee80211Capabilities> Contending<'_, K> {
 struct Joining {
     tid: WmmUserPriority,
     link: LinkSerial,
+    window: TxWindow,
     limit: PpduLimit,
-    window: Option<TxWindow>,
+    /// The least octets between two subframes' starts.
+    minimum: u32,
     count: usize,
-    octets: u32,
+    length: AmpduLength,
 }
 
 impl Joining {
-    /// Whether `record` joins: of the head's TID and link, inside the
-    /// window, within the bound.
-    fn fits(&self, record: &Frame<1>) -> bool {
-        record.tid == self.tid
-            && record.link == self.link
-            && self
-                .window
-                .is_none_or(|window| !window.ahead(record.sequence))
-            && self.count < self.limit.subframes()
-            && self
-                .octets
-                .checked_add(subframe(record.psdu))
-                .is_some_and(|octets| octets <= self.limit.octets())
+    /// The aggregate's length with `record`, when it joins: it follows the
+    /// head, within the bound.
+    fn with(&self, record: &Frame<1>) -> Option<AmpduLength> {
+        if !follows(record, self.tid, self.link, self.window)
+            || self.count >= self.limit.subframes()
+        {
+            return None;
+        }
+        let empty = self.length.empty_delimiters(self.minimum);
+        let length = self.length.with(empty, record.psdu);
+        (length.octets() <= self.limit.octets()).then_some(length)
     }
-}
 
-impl Joining {
     /// `record` joins when it fits: counted.
     fn join(&mut self, record: &Frame<1>) -> Joins {
-        if !self.fits(record) {
+        let Some(length) = self.with(record) else {
             return Joins::No;
-        }
+        };
         self.count = self.count.saturating_add(1);
-        self.octets = self.octets.saturating_add(subframe(record.psdu));
+        self.length = length;
         Joins::Yes
     }
+}
+
+/// Whether `record` may stand in an aggregate of `tid` and `link` under
+/// `window`: it is of the same TID and link, and inside the window.
+fn follows(record: &Frame<1>, tid: WmmUserPriority, link: LinkSerial, window: TxWindow) -> bool {
+    record.tid == tid && record.link == link && !window.ahead(record.sequence)
 }
 
 impl<'id, K, R, D> Publish<Frame<1>, SinglePlan<'id, K>, AggregatePlan<'id, K>, K>
@@ -1254,21 +1225,6 @@ where
             return None;
         }
         let tid = head.tid;
-        // An aggregate under the TID's agreement on an HT link, when the
-        // record after the head joins it; a single MPDU otherwise, at its
-        // plan's stage.
-        let joining = (*tid.select(&self.plane.limits)).map(|limit| Joining {
-            tid,
-            link: head.link,
-            limit,
-            window: *tid.select(&link.windows),
-            count: 1,
-            octets: subframe(head.psdu),
-        });
-        let aggregate = match (joining, next, link.ht) {
-            (Some(joining), Some(next), Some(ht)) if joining.fits(next) => Some((joining, ht)),
-            _ => None,
-        };
         // Every individually addressed HE PPDU of a BSS that advertises an
         // HE TXOP Duration RTS Threshold goes behind RTS/CTS, its retries
         // and an aggregate alike: the plane estimates no TXOP duration.
@@ -1276,54 +1232,77 @@ where
             oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold::Off,
         );
         policy.install_bss(link.protection);
-        let protect = |rate: &PortRate<'id, K>| policy.every_he_txop_protection(rate.get());
-        // The rate selection answers the kind the plan asks, in its own
-        // type: no answer is of another kind.
-        match aggregate {
-            None => {
-                let plan = PpduPlan {
-                    tid,
-                    kind: PpduKind::Single,
-                };
-                // The plan is asked at each publication: the head's singles
-                // pick its stage of the plan as it is now. No plan sends
-                // nothing and the head waits; a plan shorter now than the
-                // head's single transmissions has spent them, and the head
-                // is withdrawn.
-                // The station's frames go to its access point, an individual
-                // address: each solicits an Ack.
-                let Some(stage) = self
-                    .rates
-                    .single(plan)?
-                    .stage_at(head.singles, TxResponse::Ack)
-                else {
-                    self.head = Head::RetryLimit {
-                        tid,
-                        sequence: head.sequence,
-                    };
-                    return None;
-                };
-                Some(Ppdu::Single(SinglePlan {
-                    protection: protect(&stage.rate),
-                    ..stage
-                }))
-            }
-            Some((joining, ht)) => {
-                let plan = PpduPlan {
-                    tid,
-                    kind: PpduKind::Aggregate {
-                        spacing: ht.spacing,
-                    },
-                };
-                let AggregateRates { rate } = self.rates.aggregate(plan)?;
+        // An aggregate under the TID's agreement on an HT link, when the
+        // record after the head may stand in it, the rate selection gives
+        // it a rate, and the two fit what it sends in its time; a single
+        // MPDU otherwise, at its plan's stage. The bound is computed here,
+        // of the rate the aggregate goes at and the set its category
+        // contends by now, so that neither is ever an earlier one's.
+        if let (Some(window), Some(ht), Some(next)) = (*tid.select(&link.windows), link.ht, next)
+            && follows(next, tid, head.link, window)
+            && let Some(AggregateRates { rate }) = self.rates.aggregate(PpduPlan {
+                tid,
+                kind: PpduKind::Aggregate,
+            })
+            && let phy = rate.rate().get()
+            // The port aggregates at the rate, as its type says.
+            && let Ok(longest) = self.ampdu.max_length.at(phy)
+        {
+            let protection = policy.every_he_txop_protection(phy);
+            let minimum = rate.minimum_subframe(ht.spacing);
+            let txop = link
+                .edca
+                .get()
+                .wmm()
+                .access_category(tid.access_category())
+                .txop_limit;
+            let joining = Joining {
+                tid,
+                link: head.link,
+                window,
+                limit: PpduLimit::new(
+                    usize::from(self.ampdu.max_subframes),
+                    longest.get().min(ht.max_length),
+                    phy,
+                    aggregate_air(phy, protection, txop),
+                ),
+                minimum: minimum.octets(),
+                count: 1,
+                length: AmpduLength::of_head(head.psdu),
+            };
+            if joining.with(next).is_some() {
                 self.head = Head::Joining(joining);
-                Some(Ppdu::Aggregate(AggregatePpdu {
+                return Some(Ppdu::Aggregate(AggregatePpdu {
                     rate,
-                    spacing: ht.spacing,
-                    protection: policy.every_he_txop_protection(rate.rate().get()),
-                }))
+                    minimum,
+                    protection,
+                }));
             }
         }
+        // The plan is asked at each publication: the head's singles pick its
+        // stage of the plan as it is now. No plan sends nothing and the head
+        // waits; a plan shorter now than the head's single transmissions has
+        // spent them, and the head is withdrawn.
+        // The station's frames go to its access point, an individual
+        // address: each solicits an Ack.
+        let Some(stage) = self
+            .rates
+            .single(PpduPlan {
+                tid,
+                kind: PpduKind::Single,
+            })?
+            .stage_at(head.singles, TxResponse::Ack)
+        else {
+            self.head = Head::RetryLimit {
+                tid,
+                sequence: head.sequence,
+            };
+            return None;
+        };
+        Some(Ppdu::Single(SinglePlan {
+            protection: policy.every_he_txop_protection(stage.rate.get()),
+            ..stage
+        }))
     }
 
     fn joins(&mut self, next: &Frame<1>) -> Joins {

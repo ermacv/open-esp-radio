@@ -69,6 +69,10 @@ oer_protocols_hil_protocol::messages! {
     topic Bursted = "radio-pair/bursted";
     endpoint Keyed = "radio-pair/keyed" => KeyedSent;
     topic KeyedSent = "radio-pair/keyed-sent";
+    endpoint Stream = "radio-pair/stream" => Streamed;
+    topic Streamed = "radio-pair/streamed";
+    endpoint Agreement = "radio-pair/agreement" => Agreed;
+    topic Agreed = "radio-pair/agreed";
     endpoint HandOver = "radio-pair/hand-over" => HandedOver;
     topic HandedOver = "radio-pair/handed-over";
     endpoint PowerWords = "radio-pair/power-words" => SnapshotPage;
@@ -224,6 +228,12 @@ pub enum Refusal {
     NoSuchPage,
     /// A frame's length outside [`SINGLE_LENGTHS`].
     LengthOutOfRange,
+    /// A rate the sender's port does not send: an HT MCS past 7, or 40 MHz
+    /// on a channel of 20.
+    NoSuchRate,
+    /// A Block Ack window outside 1 to 64 frames, or a sequence number past
+    /// 4 095.
+    NoSuchWindow,
     /// The image was built without what the request reads (the receiver's
     /// `restore-fields` feature for [`RestoreFields`]).
     NotBuilt,
@@ -1079,6 +1089,294 @@ pub enum KeyedSent {
     Refused(Refusal),
 }
 
+/// A stream of `frames` MSDUs to the receiver through the data plane, as a
+/// station's: each an Ethernet frame of `length` octets after its header,
+/// every one its offset's low byte, laid by the plane in the port's book as
+/// one QoS Data MPDU of `category`'s TID and published as `ppdu` asks, the
+/// next publication after the last one's settlement. The first carries the
+/// sequence number `start`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Stream {
+    pub frames: u16,
+    pub length: u16,
+    pub start: u16,
+    pub category: Category,
+    pub cipher: StreamCipher,
+    pub ppdu: StreamPpdu,
+    pub disturb: Disturb,
+}
+
+/// The octets of a [`Stream`]'s MSDU after its Ethernet header: at most
+/// Ethernet's 1 500.
+pub const STREAM_LENGTHS: core::ops::RangeInclusive<u16> = 1..=1_500;
+
+/// The access category of a [`Stream`] and the TID its frames go in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Category {
+    /// Best effort, TID 0: no TXOP limit.
+    BestEffort,
+    /// Video, TID 5: the standard's TXOP limit of 3 008 us.
+    Video,
+}
+
+impl Category {
+    /// The TID its frames go in.
+    pub const fn tid(self) -> u8 {
+        match self {
+            Self::BestEffort => 0,
+            Self::Video => 5,
+        }
+    }
+}
+
+/// Whether a [`Stream`]'s frames are protected.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum StreamCipher {
+    Open,
+    /// Under the pair's pairwise key in the sender's key entry zero, sealed
+    /// by its MAC. The receiver holds no key.
+    Ccmp128,
+}
+
+/// How a [`Stream`]'s frames go.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum StreamPpdu {
+    /// Each alone: the TID has no agreement.
+    Singles { rate: Rate },
+    /// In HT A-MPDUs under a Block Ack agreement of `window` frames, for a
+    /// recipient that asks `spacing` between two MPDUs' starts.
+    Aggregates {
+        window: u8,
+        spacing: Spacing,
+        rate: HtAir,
+    },
+}
+
+/// The recipient's Minimum MPDU Start Spacing (IEEE 802.11-2020,
+/// 9.4.2.55.3): its two ends.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Spacing {
+    NoRestriction,
+    Us16,
+}
+
+/// An HT rate of one spatial stream.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct HtAir {
+    /// 0 to 7.
+    pub mcs: u8,
+    pub guard: Guard,
+    pub width: Width,
+}
+
+/// An HT guard interval.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Guard {
+    Long,
+    Short,
+}
+
+/// The width of an HT PPDU.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Width {
+    Mhz20,
+    /// Only a sender built with `ht40` has it.
+    Mhz40,
+}
+
+/// What the sender does to a [`Stream`] besides sending it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Disturb {
+    Nothing,
+    /// The third frame laid is withdrawn before it goes, and the first
+    /// answer that acknowledges a frame is told to the plane without its
+    /// oldest acknowledged frame: that one is kept and sent again with
+    /// Retry.
+    WithdrawAndKeep,
+}
+
+/// What a [`Stream`] came to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct StreamTally {
+    /// The MSDUs laid.
+    pub laid: u16,
+    /// The frames withdrawn before they went.
+    pub withdrawn: u16,
+    /// The chains that went as one MPDU, and as an A-MPDU.
+    pub singles: u16,
+    pub aggregates: u16,
+    /// The most frames an A-MPDU went with.
+    pub largest: u8,
+    /// The frames an answer acknowledged, by what the plane was told.
+    pub acknowledged: u16,
+    /// The times a frame was kept for another publication.
+    pub kept: u16,
+    /// The frames the plane gave up.
+    pub lost: u16,
+    /// The chains no answer came for.
+    pub unanswered: u16,
+    /// The chains that ended in any other way.
+    pub other: u16,
+    /// The anomalies the sender's device raised since its start.
+    pub raised: u32,
+}
+
+impl StreamTally {
+    /// Nothing yet.
+    pub const NONE: Self = Self {
+        laid: 0,
+        withdrawn: 0,
+        singles: 0,
+        aggregates: 0,
+        largest: 0,
+        acknowledged: 0,
+        kept: 0,
+        lost: 0,
+        unanswered: 0,
+        other: 0,
+        raised: 0,
+    };
+}
+
+/// Spans of the sender's cycle counter.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct CycleSpans {
+    pub count: u16,
+    pub least: u32,
+    pub most: u32,
+    pub sum: u32,
+}
+
+impl CycleSpans {
+    /// None yet.
+    pub const NONE: Self = Self {
+        count: 0,
+        least: 0,
+        most: 0,
+        sum: 0,
+    };
+
+    /// `cycles` counted.
+    pub const fn add(&mut self, cycles: u32) {
+        if self.count == 0 || cycles < self.least {
+            self.least = cycles;
+        }
+        if cycles > self.most {
+            self.most = cycles;
+        }
+        self.count = self.count.saturating_add(1);
+        self.sum = self.sum.saturating_add(cycles);
+    }
+}
+
+/// A BlockAck as the sender's MAC captured it, beside the aggregate it
+/// answered.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct BlockAckSeen {
+    /// The window's head the aggregate went at.
+    pub head: u16,
+    /// The newest number laid when it went: no frame of it is newer.
+    pub newest: u16,
+    /// Its frames.
+    pub members: u8,
+    /// The starting sequence number captured.
+    pub start: u16,
+    /// The bitmap captured, bit 0 the start's.
+    pub bitmap: u64,
+}
+
+/// The BlockAcks a [`Streamed`] names: a stream's first ones.
+pub const BLOCK_ACKS: usize = 22;
+
+/// The answer to [`Stream`]: how it ended, and what it came to until then.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Streamed {
+    pub ended: StreamEnded,
+    pub tally: StreamTally,
+    /// The plane's intake of one MSDU, laid.
+    pub intake: CycleSpans,
+    /// The plane's publication of one chain.
+    pub publication: CycleSpans,
+    pub block_acks: heapless::Vec<BlockAckSeen, BLOCK_ACKS>,
+}
+
+impl Streamed {
+    /// A stream that ended as `ended` before anything was laid.
+    pub const fn of(ended: StreamEnded) -> Self {
+        Self {
+            ended,
+            tally: StreamTally::NONE,
+            intake: CycleSpans::NONE,
+            publication: CycleSpans::NONE,
+            block_acks: heapless::Vec::new(),
+        }
+    }
+}
+
+/// How a [`Stream`] ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum StreamEnded {
+    /// Every MSDU was laid and left the book.
+    Sent,
+    /// A step failed: a chain may still be the hardware's.
+    Failed(Failure),
+    Refused(Refusal),
+}
+
+/// The receiver's Block Ack agreement with the sender, in its MAC's
+/// recipient entry zero.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Agreement {
+    /// Program the entry: the sender's frames of `tid` from `start`, a
+    /// window of `window`.
+    Open { tid: u8, start: u16, window: u8 },
+    /// Read the entry, then remove it.
+    Close,
+}
+
+/// The receiver's recipient entry as its MAC holds it: after the
+/// programming, or before the removal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AgreementEntry {
+    /// Whether the entry is enabled.
+    pub live: EntryIs,
+    pub tid: u8,
+    pub window: u8,
+    /// The window's start the MAC holds.
+    pub current: u16,
+    /// The start last loaded.
+    pub loaded: u16,
+    /// The scoreboard.
+    pub bitmap: u64,
+}
+
+/// Whether a recipient entry is enabled.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum EntryIs {
+    Live,
+    Empty,
+}
+
+/// The answer to [`Agreement`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Agreed {
+    Entry(AgreementEntry),
+    Refused(Refusal),
+}
+
+/// The sender's [`Stream`] frames a window saw.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct StreamUnits {
+    /// Open frames, every octet of the MSDU its offset's.
+    pub frames: u32,
+    /// Of them, those with Retry set.
+    pub retried: u32,
+    /// Open frames with another octet.
+    pub mismatched: u32,
+    /// Protected frames, unread.
+    pub protected: u32,
+}
+
 /// One case's ends by the frame before it: acknowledged, ACK timeouts,
 /// and every other end in all.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -1203,6 +1501,8 @@ pub enum Windowed {
         signal: Signal,
         spares: u8,
         chains: heapless::Vec<ChainCase, CASES>,
+        /// The sender's [`Stream`] frames.
+        stream: StreamUnits,
         /// The window's first foreign units, named.
         foreign: heapless::Vec<ForeignUnit, FOREIGN>,
     },
@@ -1748,6 +2048,7 @@ oer_protocols_hil_agent::service! {
         Single(Single) => command single,
         Burst(Burst) => command burst,
         Keyed(Keyed) => command keyed,
+        Stream(Stream) => command stream,
         LevelRestart(LevelRestart) => command level_restart,
     }
 }
@@ -1774,6 +2075,7 @@ oer_protocols_hil_agent::service! {
         LevelRestart(LevelRestart) => command level_restart,
         RestoreFields(RestoreFields) => command restore_fields,
         LastPass(LastPass) => command last_pass,
+        Agreement(Agreement) => command agreement,
     }
 }
 

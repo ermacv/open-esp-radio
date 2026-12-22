@@ -1,7 +1,3 @@
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "the radio's controller and the roles"
-)]
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
@@ -20,6 +16,7 @@
         clippy::disallowed_macros,
         clippy::unreachable,
         clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
         clippy::else_if_without_else,
         clippy::use_debug,
         reason = "test code: what the in-tests options of clippy.toml do not cover"
@@ -71,10 +68,11 @@ pub const fn calibrated_power<K: oer_protocols_ieee80211_contracts_port::Ieee802
 }
 
 mod aggregate;
-pub use aggregate::{AggregateRetry, MAX_AGGREGATE, PpduLimit};
+pub use aggregate::{AggregateRetry, MAX_AGGREGATE};
 pub mod cost;
 pub mod engine;
 pub mod events;
+mod mpdu;
 pub mod numbers;
 pub mod plane;
 pub mod queues;

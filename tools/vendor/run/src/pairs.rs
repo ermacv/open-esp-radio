@@ -29,6 +29,7 @@ use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
 
 use crate::ours::Counting;
 
+pub mod ampdu_delimiters;
 pub mod bt_tx_pwctrl;
 pub mod open_i2c;
 pub mod tsens;
@@ -38,13 +39,19 @@ pub mod txdc_pwdet;
 /// The models a pair's sides run over.
 pub type Devices = PhyDevices<AsWritten>;
 
-/// One step of a side: a command of the analog bus, another access, or
-/// what the code asks of time there.
+/// One step of a side: a command of the analog bus, another access, what
+/// the code asks of time there, or, after them, an octet it left in a
+/// structure of memory the hardware reads.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Step {
     Command(Command),
     Access(Access),
     Time(Time),
+    /// The octet left in the field `of` a structure.
+    Left {
+        of: &'static str,
+        octet: u8,
+    },
 }
 
 impl Step {
@@ -90,6 +97,7 @@ impl Step {
                 ),
                 Time::Unplaced(mark) => format!("mark {}", report::shown(mark)),
             },
+            Self::Left { of, octet } => format!("left {of} = {octet}"),
         }
     }
 }
@@ -203,14 +211,41 @@ pub fn with_state_block(mut image: Image) -> Result<Image, String> {
 }
 
 /// Our side of a pair: our procedure for a case over the journal's
-/// memories, and the count of the journal's entries when it returned (or
-/// its failure, in words).
+/// memories, and what it made ([`Made`]) or its failure, in words.
 pub type RunOurs<C> = for<'c> fn(
     C,
     &Counting<'c, Devices>,
     &'c JournalLog<Devices, Mark>,
     RadioMemories,
-) -> Result<usize, String>;
+) -> Result<Made, String>;
+
+/// What our side made of a case.
+pub struct Made {
+    /// The count of the journal's entries when the procedure returned.
+    pub entries: usize,
+    /// What it left in the memory the pair compares, as steps; none for a
+    /// pair of accesses alone.
+    pub left: Vec<Step>,
+}
+
+impl Made {
+    /// The entries of `log` and nothing left in memory.
+    pub fn accesses(log: &JournalLog<Devices, Mark>) -> Self {
+        Self {
+            entries: log.entries().len(),
+            left: Vec::new(),
+        }
+    }
+}
+
+/// What the vendor's side of a pair is given of memory and what is read of
+/// it after the function returned: its structures, at the pair's addresses.
+pub struct Structures<C> {
+    /// The segments a case adds to the image.
+    pub given: fn(C) -> Vec<Segment>,
+    /// The octets the function left in them, as steps.
+    pub left: fn(&Memory) -> Vec<Step>,
+}
 
 /// A pair: the vendor's symbol, our procedure, the start, the cases, the
 /// models of a case, our side's run, the stated differences and the
@@ -225,6 +260,9 @@ pub struct Pair<C: Copy + 'static> {
     pub start: Start,
     /// The vendor's function's arguments for a case, in its registers.
     pub arguments: fn(C) -> Vec<(Reg, u32)>,
+    /// The structures of memory the vendor's function works over; `None`
+    /// for a pair of accesses alone.
+    pub structures: Option<Structures<C>>,
     pub cases: &'static [C],
     /// The models a case runs over, made fresh for each side.
     pub models: fn(C) -> Devices,
@@ -232,7 +270,8 @@ pub struct Pair<C: Copy + 'static> {
     /// journal's memories (lent as the procedure needs them), and how it
     /// ended: the count of the journal's entries when the procedure
     /// returned (what follows, such as a guard's take-down at the end of
-    /// its scope, is not compared), or its failure, in words.
+    /// its scope, is not compared) with what it left in memory, or its
+    /// failure, in words.
     pub run_ours: RunOurs<C>,
     /// The vendor's calls the run answers instead of running them, by
     /// symbol, each with the value it gives in `a0`: a procedure between a
@@ -282,10 +321,17 @@ impl<C: Copy> Pair<C> {
             (self.run_ours)(case, &counter, log, memories)
         };
         let entries = ours_log.entries();
-        let ours = steps(match &ended {
-            Ok(made) => entries.get(..*made).unwrap_or(&entries),
-            Err(_) => &entries,
-        });
+        let ours = match &ended {
+            Ok(Made {
+                entries: made,
+                left,
+            }) => {
+                let mut ours = steps(entries.get(..*made).unwrap_or(&entries));
+                ours.extend_from_slice(left);
+                ours
+            }
+            Err(_) => steps(&entries),
+        };
         let ours_end = ended.map(|_| ());
         let mut vendor_log = JournalLog::marked((self.models)(case));
         let _placed: RadioMemories = RadioMemories::new(&mut vendor_log, 0);
@@ -294,8 +340,22 @@ impl<C: Copy> Pair<C> {
             .iter()
             .filter_map(|(name, value)| image.function(name).map(|at| (at, *value)))
             .collect();
+        let mut image = image.clone();
+        if let Some(structures) = &self.structures {
+            for segment in (structures.given)(case) {
+                if let Err(error) = image.give(segment) {
+                    return Ran {
+                        ours_end: ours_end.and(Err(format!("the vendor's structures: {error:?}"))),
+                        ours,
+                        vendor: Vec::new(),
+                        expected: Vec::new(),
+                        vendor_end: run::Ended::Unmade,
+                    };
+                }
+            }
+        }
         let (installed, read) = run::run_after(
-            image,
+            &image,
             (installer, &[]),
             &[],
             (entry, |_: &Memory| (self.arguments)(case)),
@@ -310,11 +370,14 @@ impl<C: Copy> Pair<C> {
             &vendor_log,
             &mut |_, _| {},
         );
-        let (vendor_end, begins) = match read {
-            Some(read) => (read.run.ended, read.begins),
-            None => (installed.ended, 0),
+        let (vendor_end, begins, left) = match read {
+            Some(read) => (read.run.ended, read.begins, Some(read.left)),
+            None => (installed.ended, 0, None),
         };
-        let vendor = steps(vendor_log.entries().get(begins..).unwrap_or_default());
+        let mut vendor = steps(vendor_log.entries().get(begins..).unwrap_or_default());
+        if let (Some(structures), Some(left)) = (&self.structures, &left) {
+            vendor.extend((structures.left)(left));
+        }
         let expected = (self.expected)(case, &vendor);
         Ran {
             ours_end,
@@ -342,16 +405,20 @@ pub enum Paired {
     TxdcPwdet,
     /// `phy_bt_tx_pwctrl_init` against our Bluetooth TX power's level.
     BtTxPwctrl,
+    /// `ppProcTxSecFrame`'s count of an HT subframe's empty delimiters
+    /// against our device's.
+    AmpduDelimiters,
 }
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::TsensReadInit,
         Self::TxdcPwdet,
         Self::BtTxPwctrl,
+        Self::AmpduDelimiters,
     ];
 
     /// The pair's name.
@@ -362,6 +429,7 @@ impl Paired {
             Self::TsensReadInit => tsens_init::PAIR.name,
             Self::TxdcPwdet => txdc_pwdet::PAIR.name,
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.name,
+            Self::AmpduDelimiters => ampdu_delimiters::PAIR.name,
         }
     }
 
@@ -373,6 +441,7 @@ impl Paired {
             Self::TsensReadInit => tsens_init::PAIR.vendor,
             Self::TxdcPwdet => txdc_pwdet::PAIR.vendor,
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.vendor,
+            Self::AmpduDelimiters => ampdu_delimiters::PAIR.vendor,
         }
     }
 
@@ -384,6 +453,7 @@ impl Paired {
             Self::TsensReadInit => tsens_init::PAIR.differences.len(),
             Self::TxdcPwdet => txdc_pwdet::PAIR.differences.len(),
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.differences.len(),
+            Self::AmpduDelimiters => ampdu_delimiters::PAIR.differences.len(),
         }
     }
 
@@ -411,6 +481,11 @@ impl Paired {
             Self::BtTxPwctrl => report(&bt_tx_pwctrl::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
+            Self::AmpduDelimiters => {
+                report(&ampdu_delimiters::PAIR, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
         }
     }
 }

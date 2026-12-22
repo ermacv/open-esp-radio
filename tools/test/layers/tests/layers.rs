@@ -5804,7 +5804,7 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/receive.rs", 831, RX_RING_ATOMS),
     (
         "radio/ieee80211/dma/transmit.rs",
-        352,
+        368,
         TX_INSTALLATION_ATOMS,
     ),
     ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
@@ -8948,14 +8948,6 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
         BY_CONTROLLER,
     ),
     (
-        "protocols/ieee80211/core/datapath/src/plane.rs::DataPlane.rate",
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/datapath/src/events.rs::AggregateSettled.rate",
-        BY_CONTROLLER,
-    ),
-    (
         "protocols/ieee80211/core/roles/sta/src/ftm.rs::FtmPartialResult.pending",
         BY_CONTROLLER,
     ),
@@ -10433,12 +10425,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::too_many_arguments",
         1,
         "the unit, its need, link and place, the port's places, the clock and the room",
-    ),
-    (
-        "protocols/ieee80211/core/datapath/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_CONTROLLER,
     ),
     (
         "protocols/ieee80211/core/roles/ap/src/beacon.rs",

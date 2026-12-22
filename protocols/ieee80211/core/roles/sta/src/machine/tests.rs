@@ -3044,6 +3044,8 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                     let _open = shut.open(&mut port, install.gate);
                 }
                 let mut plane = DataPlane::<ModelCaps>::new();
+                let aggregates =
+                    oer_protocols_ieee80211_contracts_port::RadioPort::ampdu_capabilities(&port);
                 plane.link(DataLink {
                     header,
                     edca: oer_protocols_ieee80211_contracts_port::SupportedEdca::new(
@@ -3054,7 +3056,7 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                     ht: None,
                     windows: [None; 8],
                     protection: Default::default(),
-                });
+                }, aggregates);
                 let mut send = |world: &mut World<'_>, priority: u8| -> (u8, u16) {
                     // The link's holder numbers the data from the link's
                     // spaces, as it numbers the station's own frames.

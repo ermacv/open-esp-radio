@@ -5,7 +5,7 @@
 use super::*;
 use crate::AggregateRetry;
 use crate::model::{FixedDraws, Records, Running, running};
-use crate::plane::{AggregateRate, AggregateRates, HtLimits};
+use crate::plane::{AggregateRates, HtLimits};
 use crate::record::Frame;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
@@ -659,11 +659,6 @@ fn station_with_radio<'e, 'id, const POOL: usize, const P: usize, const W: usize
         panic!("the peer is free");
     };
     let _ = free.link(station_link(attempts, lifetime), &mut around.turn());
-    engine.aggregate_rate(&AggregateRate {
-        rate: ht(),
-        max_subframes: 8,
-        max_length: 65_535,
-    });
     (engine, around, running, right)
 }
 

@@ -118,6 +118,59 @@ fn a_publication_that_never_reached_the_air_adds_no_cost_and_keeps_the_earlier()
     });
 }
 
+/// An A-MPDU's PPDU has what its TXOP limit leaves of the exchange around
+/// it: its BlockAck a SIFS after it, and ahead of it an RTS and its CTS, or
+/// a CTS to the sender itself, each a SIFS before the next. The rate's own
+/// longest PPDU bounds it where it is shorter, a limit of zero bounds
+/// nothing, and a limit the exchange fills leaves no time.
+#[test]
+fn an_aggregate_has_what_its_txop_leaves_of_the_exchange_around_it() {
+    use oer_protocols_ieee80211_wire::phy::{Dcm, FecCoding, HeGiLtf, HeMcs};
+    use oer_protocols_ieee80211_wire::phy::{HeRate, HtGuardInterval, HtMcs, HtRate};
+    use oer_protocols_ieee80211_wire::phy::{PpduBandwidth, SpatialStreams};
+    let ht = PhyRate::Ht(
+        HtRate::new(
+            HtMcs::new(7).unwrap(),
+            PpduBandwidth::Mhz20,
+            HtGuardInterval::Normal,
+        )
+        .unwrap(),
+    );
+    let he = PhyRate::He(
+        HeRate::new(
+            HeMcs::new(9).unwrap(),
+            SpatialStreams::ONE,
+            PpduBandwidth::Mhz20,
+            HeGiLtf::Ltf2xGi800Ns,
+            FecCoding::Bcc,
+            Dcm::NotUsed,
+        )
+        .unwrap(),
+    );
+    let air = |rate, protection, units| {
+        aggregate_air(rate, protection, TxopLimit::new(units)).map(Duration::as_micros)
+    };
+    let block_ack = u64::from(10 + BLOCK_ACK_AT_6M);
+    let rts = u64::from(20 + 4 * (16 + 20 * 8 + 6_u32).div_ceil(24) + 6 + 10);
+    let cts = u64::from(ACK_AT_6M + 10);
+    let rate = LegacyRate::Ofdm6M;
+    for rated in [ht, he] {
+        assert_eq!(air(rated, Protection::None, 47), Some(1_504 - block_ack));
+        assert_eq!(
+            air(rated, Protection::RtsCts { rate }, 47),
+            Some(1_504 - block_ack - rts - cts)
+        );
+        assert_eq!(
+            air(rated, Protection::CtsToSelf { rate }, 47),
+            Some(1_504 - block_ack - cts)
+        );
+        assert_eq!(air(rated, Protection::None, 1), Some(0));
+    }
+    assert_eq!(air(ht, Protection::None, 0), Some(5_484));
+    assert_eq!(air(ht, Protection::None, u16::MAX), Some(5_484));
+    assert_eq!(air(he, Protection::None, 0), None);
+}
+
 /// An attempt whose end is not known may have reached the air: its cost is
 /// unknown, never zero; one withdrawn before the air costs nothing.
 #[test]

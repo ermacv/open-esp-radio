@@ -415,6 +415,13 @@ pub(crate) enum Answer {
     SentOne(service::SentOne),
     Bursted(service::Bursted),
     KeyedSent(service::KeyedSent),
+    Streamed(service::Streamed),
+}
+
+impl From<service::Streamed> for Answer {
+    fn from(answer: service::Streamed) -> Self {
+        Self::Streamed(answer)
+    }
 }
 
 impl From<service::LevelRestarted> for Answer {
@@ -506,6 +513,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Sent(answer) => frame.write(answer),
             Self::SentOne(answer) => frame.write(answer),
             Self::KeyedSent(answer) => frame.write(answer),
+            Self::Streamed(answer) => frame.write(answer),
             Self::Bursted(answer) => frame.write(answer),
         }
     }
@@ -642,6 +650,9 @@ async fn host_task(host: Host) {
 mod amsdu;
 #[cfg(feature = "ccmp")]
 mod ccmp;
+mod installed;
+mod program;
+mod stream;
 mod transmit;
 
 type SessionRun = impl core::future::Future<Output = RadioStart>;
@@ -665,7 +676,12 @@ fn session_future(
         // Made in this future's own state, once: each poll counted. Its
         // borrow of the alarm ends with the block.
         let worked = {
-            let body = core::pin::pin!(worker(parts, work, reset, &timer));
+            // The transmit side's installation is the worker's life: its
+            // brand names the rates and the gate of this run alone.
+            let body = core::pin::pin!(oer_protocols_radio_port::branded(async |mint, _grant| {
+                let installed = installed::Installed::new(mint);
+                core::pin::pin!(worker(parts, work, reset, &timer, installed)).await
+            }));
             let mut driven = core::pin::pin!(oer_chips_family_platform_executor::level::drive(
                 &timer, &mut alarm, body,
             ));
@@ -743,6 +759,9 @@ fn refuse(
         SenderCommand::Single(_) => answer(identity, || service::SentOne::Refused(refusal)),
         SenderCommand::Burst(_) => answer(identity, || service::Bursted::Refused(refusal)),
         SenderCommand::Keyed(_) => answer(identity, || service::KeyedSent::Refused(refusal)),
+        SenderCommand::Stream(_) => answer(identity, || {
+            service::Streamed::of(service::StreamEnded::Refused(refusal))
+        }),
         SenderCommand::LevelRestart(_) => {
             answer(identity, || service::LevelRestarted::Refused(refusal));
         }
@@ -789,6 +808,7 @@ async fn worker(
     mut inbox: RadioWork,
     reset: u32,
     waits: &TaskTimer,
+    installed: installed::Installed<'_>,
 ) -> Result<(SessionParts, RadioWork), Ended> {
     let cycles = parts.cycles;
     let ap = parts.ap;
@@ -812,6 +832,8 @@ async fn worker(
     let mut sequence: u16 = 0;
     let mut radio_memory = MaybeUninit::uninit();
     let mut phy_memory = MaybeUninit::uninit();
+    let mut air = MaybeUninit::uninit();
+    let installed::Installed { port, gate } = installed;
     let Placed {
         mut radio,
         mut right,
@@ -902,7 +924,8 @@ async fn worker(
         mac_irq.publish_mac_interrupt_mask(
             oer_chips_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK,
         );
-        let sender = transmit::prepare(&mut sources, queues)?;
+        let sender = transmit::prepare(&mut sources, queues, port, &mut air)?;
+        let msdu = stream::msdu()?;
         Ok((
             (
                 open,
@@ -919,6 +942,7 @@ async fn worker(
             power_irq,
             station,
             sender,
+            msdu,
         ))
     };
     let (
@@ -932,6 +956,7 @@ async fn worker(
         _power_irq,
         station,
         mut sender,
+        msdu,
     ) = match up.await {
         Ok(up) => up,
         Err((phase, index)) => {
@@ -956,6 +981,8 @@ async fn worker(
     let mut receiver = None;
     // The last round's ends, written by the rounds where they are kept.
     let mut cases = heapless::Vec::new();
+    // The last stream's answer, written by the stream where it is kept.
+    let mut streamed = service::Streamed::of(service::StreamEnded::Sent);
     let mut steps = Steps::Open;
     loop {
         let (request, id) = inbox.next().await;
@@ -1007,6 +1034,41 @@ async fn worker(
             }
             SenderCommand::Keyed(_) if matches!(steps, Steps::Failed) => {
                 answer(id, || service::KeyedSent::Refused(Refusal::StepFailed));
+            }
+            SenderCommand::Stream(_) if matches!(steps, Steps::Failed) => {
+                answer(id, || {
+                    service::Streamed::of(service::StreamEnded::Refused(Refusal::StepFailed))
+                });
+            }
+            SenderCommand::Stream(request) => {
+                let refused =
+                    |refusal| service::Streamed::of(service::StreamEnded::Refused(refusal));
+                let Some(peer) = receiver else {
+                    answer(id, || refused(Refusal::NoReceiver));
+                    continue;
+                };
+                // Opened as the installation was made, for its life.
+                let Some(open_gate) = gate.open_gate() else {
+                    answer(id, || refused(Refusal::Down));
+                    continue;
+                };
+                let data = transmit::Addresses {
+                    receiver: peer,
+                    transmitter: station,
+                    bssid: peer,
+                };
+                apart!(sender.stream(
+                    &mut access,
+                    &timer,
+                    (&data, &request, &mut *msdu),
+                    open_gate,
+                    &mut streamed,
+                ));
+                if matches!(streamed.ended, service::StreamEnded::Failed(_)) {
+                    // A chain may still be the hardware's.
+                    steps = Steps::Failed;
+                }
+                answer(id, || streamed.clone());
             }
             SenderCommand::Keyed(request) => {
                 let Some(peer) = receiver else {

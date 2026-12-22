@@ -1,46 +1,58 @@
 use super::*;
 
+/// The octets a rate sends in each spacing, rounded up: by hand for HT20's
+/// MCS 7 at the short guard interval (260 bits in 3.6 us) and for the widest
+/// HE rate (1 960 subcarriers, 10 bits, 5/6, 8 streams, 13.6 us symbols),
+/// then for every rate against the exact fraction.
 #[test]
-fn mpdu_spacing_rounds_exact_symbol_rates_up_to_octets() {
-    let ht = PhyRate::Ht(
-        HtRate::new(
-            HtMcs::new(7).unwrap(),
-            PpduBandwidth::Mhz20,
-            crate::phy::HtGuardInterval::Short,
-        )
-        .unwrap(),
-    );
-    // 260 bits / 3.6 us, multiplied by each spacing then divided by eight.
+fn a_rate_s_minimum_subframe_is_what_it_sends_in_the_spacing_rounded_up() {
     use crate::ht::MinimumMpduStartSpacing as Spacing;
-    for (spacing, bytes) in [
+    let spacings = [
         (Spacing::NoRestriction, 0),
-        (Spacing::Us0_25, 3),
-        (Spacing::Us0_5, 5),
-        (Spacing::Us1, 10),
-        (Spacing::Us2, 19),
-        (Spacing::Us4, 37),
-        (Spacing::Us8, 73),
-        (Spacing::Us16, 145),
-    ] {
-        assert_eq!(ht.minimum_mpdu_spacing_bytes(spacing), Some(bytes));
-    }
+        (Spacing::Us0_25, 250),
+        (Spacing::Us0_5, 500),
+        (Spacing::Us1, 1_000),
+        (Spacing::Us2, 2_000),
+        (Spacing::Us4, 4_000),
+        (Spacing::Us8, 8_000),
+        (Spacing::Us16, 16_000),
+    ];
+    let minimum = |rate, spacing| match rate {
+        PhyRate::Legacy(_) => None,
+        PhyRate::Ht(rate) => Some(rate.minimum_subframe(spacing)),
+        PhyRate::He(rate) => Some(rate.minimum_subframe(spacing)),
+    };
+    let mcs7 = ht(7, PpduBandwidth::Mhz20, crate::phy::HtGuardInterval::Short);
     assert_eq!(
-        PhyRate::Legacy(LegacyRate::Ofdm54M).minimum_mpdu_spacing_bytes(Spacing::NoRestriction),
-        None
+        spacings.map(|(spacing, _)| minimum(mcs7, spacing).unwrap()),
+        [0, 3, 5, 10, 19, 37, 73, 145]
     );
-    let he = PhyRate::He(
-        HeRate::new(
-            HeMcs::new(11).unwrap(),
-            SpatialStreams::new(8).unwrap(),
-            PpduBandwidth::Mhz160,
-            HeGiLtf::Ltf2xGi800Ns,
-            FecCoding::Ldpc,
-            crate::phy::Dcm::NotUsed,
-        )
-        .unwrap(),
-    );
-    // 1960 subcarriers * 10 bits * 5/6 * 8 streams, 13.6 us symbols.
-    assert_eq!(he.minimum_mpdu_spacing_bytes(Spacing::Us16), Some(19_216));
+    let mut largest = 0;
+    for rate in every_rate() {
+        // Bits a symbol as a fraction, and the symbol's nanoseconds.
+        let (bits, over, symbol) = match rate {
+            PhyRate::Legacy(_) => continue,
+            PhyRate::Ht(rate) => (
+                u64::from(rate.parameters().2),
+                1,
+                if rate.short_gi() { 3_600 } else { 4_000 },
+            ),
+            PhyRate::He(rate) => {
+                let (bits, over) = rate.data_bits_wide();
+                (bits, over, 12_800 + rate.gi_ltf().guard_interval().get())
+            }
+        };
+        for (spacing, nanos) in spacings {
+            let exact = (bits * nanos).div_ceil(over * symbol * 8);
+            assert_eq!(
+                minimum(rate, spacing).map(u64::from),
+                Some(exact),
+                "{rate:?} {spacing:?}"
+            );
+            largest = largest.max(exact);
+        }
+    }
+    assert_eq!(largest, 19_216);
 }
 
 #[test]
@@ -325,7 +337,7 @@ fn every_const_rate_and_symbol_fraction_matches_the_standard_formula() {
                 assert_eq!(rate.nominal_kbps(), row[usize::from(index % 8)] * streams);
                 assert_eq!(
                     rate.parameters().2,
-                    u64::from(long[usize::from(index % 8)] * streams * 4 / 1_000)
+                    long[usize::from(index % 8)] * streams * 4 / 1_000
                 );
             }
         }
@@ -692,4 +704,100 @@ fn every_he_rate_keeps_its_nominal_rate_and_its_data_bits_per_symbol() {
         }
     }
     assert_eq!(rates, 12 * 8 * 4 * 4 * 2 + 4 * 2 * 4 * 4 * 2);
+}
+
+/// Every rate a PPDU goes at: DSSS, CCK and OFDM, HT and HE SU.
+fn every_rate() -> std::vec::Vec<PhyRate> {
+    let mut rates: std::vec::Vec<_> = [
+        LegacyRate::Dsss1M,
+        LegacyRate::Dsss2M(DsssPreamble::Long),
+        LegacyRate::Dsss2M(DsssPreamble::Short),
+        LegacyRate::Cck5M5(DsssPreamble::Long),
+        LegacyRate::Cck5M5(DsssPreamble::Short),
+        LegacyRate::Cck11M(DsssPreamble::Long),
+        LegacyRate::Cck11M(DsssPreamble::Short),
+        LegacyRate::Ofdm6M,
+        LegacyRate::Ofdm9M,
+        LegacyRate::Ofdm12M,
+        LegacyRate::Ofdm18M,
+        LegacyRate::Ofdm24M,
+        LegacyRate::Ofdm36M,
+        LegacyRate::Ofdm48M,
+        LegacyRate::Ofdm54M,
+    ]
+    .into_iter()
+    .map(PhyRate::Legacy)
+    .collect();
+    for mcs in 0..=31 {
+        for bandwidth in [PpduBandwidth::Mhz20, PpduBandwidth::Mhz40] {
+            for guard in [
+                crate::phy::HtGuardInterval::Normal,
+                crate::phy::HtGuardInterval::Short,
+            ] {
+                rates.push(ht(mcs, bandwidth, guard));
+            }
+        }
+    }
+    for mcs in 0..=11 {
+        for streams in 1..=8 {
+            for bandwidth in [
+                PpduBandwidth::Mhz20,
+                PpduBandwidth::Mhz40,
+                PpduBandwidth::Mhz80,
+                PpduBandwidth::Mhz160,
+            ] {
+                for gi_ltf in [
+                    HeGiLtf::Ltf1xGi800Ns,
+                    HeGiLtf::Ltf2xGi800Ns,
+                    HeGiLtf::Ltf2xGi1600Ns,
+                    HeGiLtf::Ltf4xGi3200Ns,
+                ] {
+                    for dcm in [Dcm::NotUsed, Dcm::Used] {
+                        rates.extend(
+                            HeRate::new(
+                                HeMcs::new(mcs).unwrap(),
+                                SpatialStreams::new(streams).unwrap(),
+                                bandwidth,
+                                gi_ltf,
+                                FecCoding::Bcc,
+                                dcm,
+                            )
+                            .map(PhyRate::He),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    rates
+}
+
+/// At every rate, and for limits from below a preamble to the longest HT
+/// PPDU, the longest PSDU within a limit fits it and one octet more does
+/// not; a limit no PSDU fits has none.
+#[test]
+fn the_longest_psdu_within_a_limit_fits_it_and_one_octet_more_does_not() {
+    for rate in every_rate() {
+        for micros in (0..60).chain((60..5_600).step_by(37)).chain([5_484, 5_485]) {
+            let limit = Duration::from_micros(micros);
+            let fits = |octets| rate.max_ppdu_duration(octets).unwrap() <= limit;
+            match rate.max_psdu_within(limit) {
+                Some(octets) => assert!(
+                    fits(octets) && !fits(octets + 1),
+                    "{rate:?} within {micros} us: {octets} octets"
+                ),
+                None => assert!(!fits(0), "{rate:?} within {micros} us"),
+            }
+        }
+    }
+}
+
+/// A length past a `u32` is answered as the largest one.
+#[test]
+fn a_limit_no_psdu_reaches_answers_the_largest_length() {
+    let fast = ht(31, PpduBandwidth::Mhz40, crate::phy::HtGuardInterval::Short);
+    assert_eq!(
+        fast.max_psdu_within(Duration::from_micros(u64::from(u32::MAX))),
+        Some(u32::MAX)
+    );
 }

@@ -377,6 +377,8 @@ pub struct Second {
     pub run: Run,
     /// The journal's entries the first made: the second's begin after them.
     pub begins: usize,
+    /// The memory it left.
+    pub left: Memory,
 }
 
 /// Run `first` of `image` (its address and its arguments), then, once it
@@ -405,14 +407,28 @@ pub fn run_after<A: Answers>(
         let begins = log.entries().len();
         let (then, left) = run_on(image, memory, entry, calls, log, at_edge);
         let Ended::Returned { .. } = then.ended else {
-            return (ran, Some(Second { run: then, begins }));
+            return (
+                ran,
+                Some(Second {
+                    run: then,
+                    begins,
+                    left,
+                }),
+            );
         };
         memory = left;
     }
     let begins = log.entries().len();
     let arguments = arguments(&memory);
-    let (then, _) = run_on(image, memory, (second, &arguments), calls, log, at_edge);
-    (ran, Some(Second { run: then, begins }))
+    let (then, left) = run_on(image, memory, (second, &arguments), calls, log, at_edge);
+    (
+        ran,
+        Some(Second {
+            run: then,
+            begins,
+            left,
+        }),
+    )
 }
 
 /// Run `entry` (its address and its arguments) over `memory`, `image`'s

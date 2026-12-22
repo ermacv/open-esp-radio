@@ -189,32 +189,31 @@ impl<'d, C, S: Copy, A: Copy> Free<BUFFERS, C, S, A> for FreeView<'d, C, S, A> {
         write(&mut buffer.slot(&mut self.0.buffers)[..length]);
     }
 
-    fn link_single(self, first: Index<BUFFERS>, plan: &S) -> LinkedView<'d, C, S, A> {
+    fn link_single(self, (first, ()): (Index<BUFFERS>, ()), plan: &S) -> LinkedView<'d, C, S, A> {
         LinkedView(self.0, self.1, std::vec![first], Ppdu::Single(*plan))
     }
 
     fn link_aggregate(
         self,
-        first: Index<BUFFERS>,
-        rest: impl Iterator<Item = Index<BUFFERS>>,
+        (first, ()): (Index<BUFFERS>, ()),
+        rest: impl Iterator<Item = (Index<BUFFERS>, ())>,
         plan: &A,
     ) -> LinkedView<'d, C, S, A> {
         LinkedView(
             self.0,
             self.1,
-            core::iter::once(first).chain(rest).collect(),
+            core::iter::once(first)
+                .chain(rest.map(|(at, ())| at))
+                .collect(),
             Ppdu::Aggregate(*plan),
         )
     }
 }
 
 impl<'d, C, S, A> Linked<C> for LinkedView<'d, C, S, A> {
-    type Laid = ();
-
     fn start<K: Ieee80211Capabilities>(
         self,
         chain: C,
-        (): (),
         _contention: Contention<K>,
         lifetime: RemainingLifetime,
     ) {
@@ -366,12 +365,7 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
             brand: PhantomData,
         };
         let mut plane = DataPlane::new();
-        plane.link(link(LinkProtection::Open));
-        plane.aggregate_rate(Some(AggregateRate {
-            rate: ht(),
-            max_subframes: 8,
-            max_length: 65_535,
-        }));
+        plane.link(link(LinkProtection::Open), EIGHT);
         plane.agreement(BE, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
         // The link's lifetime is 100 ms (100 000 µs). The first MSDU is
         // admitted at 1 µs, the second 40 TU later; the chain starts 60 TU
@@ -496,12 +490,7 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
             brand: PhantomData,
         };
         let mut plane = DataPlane::new();
-        plane.link(link(LinkProtection::Open));
-        plane.aggregate_rate(Some(AggregateRate {
-            rate: ht(),
-            max_subframes: 8,
-            max_length: 65_535,
-        }));
+        plane.link(link(LinkProtection::Open), EIGHT);
         plane.agreement(BE, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
         let now = Instant::from_micros(1);
         let mut sequences = [SequenceCounter::new(SequenceNumber::ZERO); 8];
