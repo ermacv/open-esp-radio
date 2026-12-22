@@ -5,11 +5,11 @@
 
 use std::fmt;
 
-use oer_tools_analysis_riscv_decode::{Extensions, FileSet, NotDecoded};
-use oer_tools_analysis_riscv_lift::RiscvDecoder;
-use oer_tools_analysis_riscv_model::{Error, ErrorCode};
-use oer_tools_analysis_riscv_program::facts::ImageFacts;
-pub use oer_tools_analysis_riscv_program::facts::declared_set;
+use oer_analysis_riscv_decode::{Extensions, FileSet, NotDecoded};
+use oer_analysis_riscv_lift::RiscvDecoder;
+use oer_analysis_riscv_model::{Error, ErrorCode};
+use oer_analysis_riscv_program::facts::ImageFacts;
+pub use oer_analysis_riscv_program::facts::declared_set;
 
 /// Why an image gives no set to decode its code by.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -75,7 +75,7 @@ pub const fn decoder(image: &ImageFacts<'_>) -> Result<RiscvDecoder, SetRefusal>
 /// # Errors
 ///
 /// Its declaration does not read ([`declared_set`]), or it declares none.
-pub fn of_file(file: &oer_tools_analysis_elf::Contents<'_>) -> Result<Extensions, Error> {
+pub fn of_file(file: &oer_analysis_elf::Contents<'_>) -> Result<Extensions, Error> {
     Ok(of(declared_set(file)?)?)
 }
 
@@ -97,7 +97,7 @@ pub fn not_decoded(declared: FileSet<'_>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_tools_analysis_riscv_decode::Extension;
+    use oer_analysis_riscv_decode::Extension;
 
     #[test]
     fn a_declared_file_gives_its_set_and_an_undeclared_one_is_refused() {

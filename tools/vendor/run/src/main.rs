@@ -4,7 +4,7 @@
 //! and what the code asks of time.
 //!
 //! An executed run, beside Blobray's static analyses
-//! (`tools/analysis/blobray-README.md`). It reads the pinned vendor files
+//! (`analysis/blobray-README.md`). It reads the pinned vendor files
 //! from the host-wide store; its report goes in a pull request, as a stand
 //! file does, and is no gate. The exit code of a comparison: 0 both planes
 //! the same in every case, 1 a plane differs, 2 a side stopped before its
@@ -39,13 +39,13 @@ use std::{io::Write as _, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 use oer_portable_address_space::{Address, Image as ImageSpace};
-use oer_tools_analysis_journal_run::{
+use oer_tools_pins_artifacts::{Manifest, Origin};
+use oer_tools_repository_checkout::Checkout;
+use oer_tools_vendor_journal_run::{
     image::Image,
     link::{self, Families},
     report::Verdict,
 };
-use oer_tools_pins_artifacts::{Manifest, Origin};
-use oer_tools_repository_checkout::Checkout;
 
 /// The chip whose ROM is run.
 const CHIP: &str = "esp32s31";
@@ -402,7 +402,7 @@ fn compare(
         | Comparison::TrackCalibrationForced { .. } => {
             let (library_path, library_pin) = pinned(&checkout.root, LIBRARY)?;
             out.push_str(&library_pin);
-            let elf = oer_tools_analysis_riscv_program::rv32::executable(&rom_bytes)
+            let elf = oer_analysis_riscv_program::rv32::executable(&rom_bytes)
                 .map_err(|error| format!("the ROM: {error}"))?;
             let script = link::script(
                 link::defined(&elf),
@@ -579,7 +579,7 @@ fn pair_image(root: &std::path::Path) -> Result<(Image, String, Address<ImageSpa
     let (rom_path, rom_pin) = pinned(root, ROM)?;
     let rom_bytes = read(&rom_path)?;
     let (library_path, library_pin) = pinned(root, LIBRARY)?;
-    let elf = oer_tools_analysis_riscv_program::rv32::executable(&rom_bytes)
+    let elf = oer_analysis_riscv_program::rv32::executable(&rom_bytes)
         .map_err(|error| format!("the ROM: {error}"))?;
     let script = link::script(
         link::defined(&elf),
@@ -610,7 +610,7 @@ fn mac_pair_image(root: &std::path::Path) -> Result<(Image, String), String> {
     let (rom_path, rom_pin) = pinned(root, ROM)?;
     let rom_bytes = read(&rom_path)?;
     let (library_path, library_pin) = pinned(root, MAC_LIBRARY)?;
-    let elf = oer_tools_analysis_riscv_program::rv32::executable(&rom_bytes)
+    let elf = oer_analysis_riscv_program::rv32::executable(&rom_bytes)
         .map_err(|error| format!("the ROM: {error}"))?;
     let mut script = link::script(
         link::defined(&elf),

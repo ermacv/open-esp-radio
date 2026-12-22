@@ -1,16 +1,16 @@
 //! Functions, compiler frame records and value-analysis observations of one
 //! static RV32 image.
 use crate::TransferKind;
-use oer_portable_address_space::{Address, Image, Offset};
-use oer_tools_analysis_riscv_analysis::{
+use oer_analysis_riscv_analysis::{
     FunctionInput, JumpTableSource, KnownJump, PreparedReferences, research_following_tables,
 };
-use oer_tools_analysis_riscv_decode::Extensions;
-use oer_tools_analysis_riscv_decode::Length;
-use oer_tools_analysis_riscv_lift::RiscvDecoder;
-use oer_tools_analysis_riscv_model::*;
-use oer_tools_analysis_riscv_program::ProgramView;
-use oer_tools_analysis_riscv_program::facts::ImageFacts;
+use oer_analysis_riscv_decode::Extensions;
+use oer_analysis_riscv_decode::Length;
+use oer_analysis_riscv_lift::RiscvDecoder;
+use oer_analysis_riscv_model::*;
+use oer_analysis_riscv_program::ProgramView;
+use oer_analysis_riscv_program::facts::ImageFacts;
+use oer_portable_address_space::{Address, Image, Offset};
 use std::collections::BTreeMap;
 
 const SP: u8 = 2;
@@ -20,7 +20,7 @@ const SP: u8 = 2;
 mod tests;
 
 /// A defined code symbol and every alias at its address.
-pub use oer_tools_analysis_riscv_program::code::Function;
+pub use oer_analysis_riscv_program::code::Function;
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::new(ErrorCode::Integrity, message)
@@ -98,9 +98,8 @@ impl TableEntries for ReadOnlyTables<'_, '_> {
         section: u32,
         control: &mut Work,
     ) -> Result<Option<TableWords>> {
-        let Some(words) =
-            oer_tools_analysis_riscv_program::tables::ImageTables { image: self.image }
-                .entries(base, count, section, control)?
+        let Some(words) = oer_analysis_riscv_program::tables::ImageTables { image: self.image }
+            .entries(base, count, section, control)?
         else {
             return Ok(None);
         };
@@ -181,7 +180,7 @@ pub fn stack_sizes(
 
 /// The bytes of `function` in its section.
 pub(crate) fn function_bytes<'a>(
-    file: &oer_tools_analysis_elf::Executable<'a>,
+    file: &oer_analysis_elf::Executable<'a>,
     function: &Function,
 ) -> Result<&'a [u8]> {
     let section = file
@@ -317,7 +316,7 @@ impl OpenGraph {
     }
 
     fn record(&mut self, record: &FunctionRecord) {
-        if oer_tools_analysis_riscv_analysis::closes_local_graph(record) {
+        if oer_analysis_riscv_analysis::closes_local_graph(record) {
             return;
         }
         let (site, eligible) = match record {
@@ -496,7 +495,7 @@ pub(crate) type Observe<'a> =
 /// function's. The function's stack is handed back by the load: what it used
 /// before the load is its depth, and where the exit goes is not claimed.
 fn hands_back(code: &[u8], start: Address<Image>, first: u64, set: Extensions) -> bool {
-    use oer_tools_analysis_riscv_decode::{
+    use oer_analysis_riscv_decode::{
         Access, AccessKind, Flow, Instruction, Memory, Reg, Register, decode,
     };
     let sp = Reg::SP;
@@ -554,7 +553,7 @@ fn hands_back(code: &[u8], start: Address<Image>, first: u64, set: Extensions) -
 pub(crate) fn observing<R>(
     image: &ImageFacts<'_>,
     call_behavior: &dyn CallBehavior,
-    traps: oer_tools_analysis_riscv_analysis::TrapSemantics,
+    traps: oer_analysis_riscv_analysis::TrapSemantics,
     control: &mut Work,
     body: impl FnOnce(&mut Observe<'_>, &mut Work) -> Result<R>,
 ) -> Result<R> {

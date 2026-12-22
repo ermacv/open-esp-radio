@@ -24,7 +24,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 /// shared script's link tests (`tests/placement.rs`) stand behind.
 /// Mandatory for every staged bootstrap, including a diagnostic build.
 pub fn bootstrap(sram: Region, flash: Region, elf: &[u8]) -> Result<BootstrapPlacement> {
-    let elf = oer_tools_analysis_riscv_program::rv32::executable(elf)?;
+    let elf = oer_analysis_riscv_program::rv32::executable(elf)?;
     let mut violations = Vec::new();
     let mut code_bytes = 0_u64;
     let mut constant_bytes = 0_u64;
@@ -113,7 +113,7 @@ pub struct Contract<'a> {
 pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Result<Placed> {
     let (memory, placement) = (contract.memory, contract.placement);
     let bytes = fs::read(elf)?;
-    let elf = oer_tools_analysis_riscv_program::rv32::executable(&bytes)?;
+    let elf = oer_analysis_riscv_program::rv32::executable(&bytes)?;
     let set = oer_tools_image_stack::set::of_file(elf.contents())?;
     let symbols = elf.addresses();
     let symbol = |name: &str| -> Result<u64> {
@@ -164,7 +164,7 @@ pub fn audit(contract: &Contract<'_>, elf: &Path, binary: Option<&Path>) -> Resu
     }
     for rule in &placement.range {
         let [start_name, end_name] = &rule.range;
-        let bounds = oer_tools_analysis_elf::StorageBounds::range(&elf, start_name, end_name)?
+        let bounds = oer_analysis_elf::StorageBounds::range(&elf, start_name, end_name)?
             .ok_or_else(|| format!("the ELF lacks `{start_name}`..`{end_name}`"))?;
         let (start, end) = (bounds.start, bounds.end);
         if !region(rule.region)?.contains_range(start, end) {
@@ -324,7 +324,7 @@ fn handler_violations(
 
 /// The address of the defined symbol whose demangled name is `name`: a
 /// mangled Rust symbol, whose hash differs between builds.
-fn by_demangled_name(elf: &oer_tools_analysis_elf::Executable<'_>, name: &str) -> Option<u64> {
+fn by_demangled_name(elf: &oer_analysis_elf::Executable<'_>, name: &str) -> Option<u64> {
     elf.symbols()
         .find(|symbol| symbol.defined && symbol.demangled() == name)
         .map(|symbol| symbol.address)
@@ -334,7 +334,7 @@ fn by_demangled_name(elf: &oer_tools_analysis_elf::Executable<'_>, name: &str) -
 /// each entry `bytes` long with its handler word at `handler`, named as
 /// `kind` and its index; an empty entry has none.
 fn interrupt_handlers(
-    elf: &oer_tools_analysis_elf::Executable<'_>,
+    elf: &oer_analysis_elf::Executable<'_>,
     table: u64,
     (bytes, handler): (u32, u32),
     kind: &str,
@@ -361,13 +361,13 @@ fn interrupt_handlers(
 /// Each named entry's first instruction swaps `sp` with `mscratch`
 /// (`csrrw sp, mscratch, sp`) before anything touches the interrupted stack.
 fn audit_stack_swap_entries(
-    elf: &oer_tools_analysis_elf::Executable<'_>,
+    elf: &oer_analysis_elf::Executable<'_>,
     symbols: &BTreeMap<&str, u64>,
     entries: &[Symbols],
-    set: oer_tools_analysis_riscv_decode::Extensions,
+    set: oer_analysis_riscv_decode::Extensions,
 ) -> Result<()> {
+    use oer_analysis_riscv_decode::{Csr, CsrOp, Operand, Reg};
     use oer_portable_riscv::machine::MSCRATCH;
-    use oer_tools_analysis_riscv_decode::{Csr, CsrOp, Operand, Reg};
     for name in entries.iter().flat_map(Symbols::names) {
         let address = *symbols
             .get(name.as_str())
@@ -380,8 +380,8 @@ fn audit_stack_swap_entries(
         let instruction = section
             .data
             .get(at..)
-            .and_then(|bytes| oer_tools_analysis_riscv_decode::decode(bytes, set).ok())
-            .map(oer_tools_analysis_riscv_decode::Decoded::instruction)
+            .and_then(|bytes| oer_analysis_riscv_decode::decode(bytes, set).ok())
+            .map(oer_analysis_riscv_decode::Decoded::instruction)
             .ok_or_else(|| format!("the code has no instruction for `{name}`"))?;
         let swaps = instruction.csr()
             == Some(Csr {

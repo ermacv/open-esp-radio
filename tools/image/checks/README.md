@@ -94,7 +94,7 @@ ceiling_bytes = 8192
 ```
 
 `function` is the complete demangled symbol without Rust hashes, as printed
-by `oer_tools_analysis_elf::demangle` and the frame report. Concrete type and const
+by `oer_analysis_elf::demangle` and the frame report. Concrete type and const
 arguments, closure identities and compiler shims remain part of the key;
 there are no prefixes or wildcards. Matching examines every alias; aliases
 at one address count as one implementation. A key matching zero or multiple

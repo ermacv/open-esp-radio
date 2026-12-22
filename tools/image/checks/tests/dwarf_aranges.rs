@@ -13,7 +13,7 @@
 //! write only their output, into a directory of this process's build under
 //! `CARGO_TARGET_TMPDIR`; a later program reads an earlier one's output
 //! there (a crate through `--extern`).
-use oer_tools_analysis_elf::{
+use oer_analysis_elf::{
     Executable,
     dwarf::{Symbolizer, load},
 };
@@ -181,7 +181,7 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
                 && frame.line == Some(5)
         }));
         for function in
-            oer_tools_analysis_riscv_program::code::functions(&fixed).expect("fixture functions")
+            oer_analysis_riscv_program::code::functions(&fixed).expect("fixture functions")
         {
             for address in
                 (function.address.get()..function.address.get() + function.size.get()).step_by(2)

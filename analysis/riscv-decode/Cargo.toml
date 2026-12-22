@@ -1,0 +1,24 @@
+[package]
+name = "oer-analysis-riscv-decode"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "RV32 instruction decoding: the base, M, A, C, F, Zicsr, Zifencei, Zba, Zbb, Zbs, Zcb and Zcmp forms"
+
+[features]
+# The encoder of the base, M and A forms, for other packages' tests.
+test-support = []
+
+[dependencies]
+oer-portable-address-space = { path = "../../portable/address-space" }
+# The operations' names as the analysis's reports serialize them.
+serde = { version = "=1.0.230", default-features = false, features = ["derive"] }
+oer-portable-bounded = { path = "../../portable/bounded" }
+oer-portable-riscv-isa = { path = "../../portable/riscv-isa" }
+
+[lints]
+workspace = true
+

@@ -13,8 +13,8 @@ readme = "README.md"
 oer-tools-os-process = { path = "../../os/process" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-repository-checkout = { path = "../../repository/checkout" }
-oer-tools-analysis-elf = { path = "../../analysis/elf" }
-oer-tools-analysis-function-identity = { path = "../../analysis/function-identity" }
+oer-analysis-elf = { path = "../../../analysis/elf" }
+oer-analysis-function-identity = { path = "../../../analysis/function-identity" }
 oer-tools-registers-model = { path = "../../registers/model" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
 

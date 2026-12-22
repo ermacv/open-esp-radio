@@ -3,6 +3,7 @@
 //! registration on the same journal and the same `PhyState`. Each side's
 //! view holds what it made after its registration.
 
+use oer_analysis_riscv_execute::{Memory, Reg};
 use oer_portable_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     ChannelRequest, ForceTxRxDepth, NoopPhyObserver, PhyConfig, PhyGrantProtectPort, PhyState,
@@ -20,12 +21,11 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     JournalPlacement, SensorPower, with_powered_sensed_hardware,
 };
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
-use oer_tools_analysis_journal_run::{
+use oer_tools_vendor_journal_run::{
     image::Image,
     planes::{self, Mark},
     run,
 };
-use oer_tools_analysis_riscv_execute::{Memory, Reg};
 
 use crate::{
     ours::{Counting, to_end},
@@ -785,7 +785,7 @@ pub fn compare(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_tools_analysis_riscv_execute::{Contents, Segment};
+    use oer_analysis_riscv_execute::{Contents, Segment};
 
     #[test]
     fn an_argument_is_a_value_an_object_s_address_or_its_byte_as_the_memory_holds_it() {

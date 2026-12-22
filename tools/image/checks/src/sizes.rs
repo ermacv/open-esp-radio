@@ -60,7 +60,7 @@ pub fn remeasure(
 }
 
 pub(crate) fn measure(image: &Image, profile: &Profile) -> Result<Measurements> {
-    let file = oer_tools_analysis_elf::Executable::read(&image.elf)?;
+    let file = oer_analysis_elf::Executable::read(&image.elf)?;
     let memory = profile
         .facts
         .memory
@@ -135,7 +135,7 @@ pub(crate) fn measure(image: &Image, profile: &Profile) -> Result<Measurements> 
             .ok_or_else(|| format!("sizes: unnamed frame at {address:#x}"))?;
         for name in &function.names {
             out.frames
-                .entry(oer_tools_analysis_elf::demangle(name))
+                .entry(oer_analysis_elf::demangle(name))
                 .or_default()
                 .push(u64::from(bytes.get()));
         }
@@ -247,7 +247,7 @@ fn bound(
                     .is_some_and(|offset| offset < facts.function.size) =>
             {
                 (
-                    oer_tools_analysis_elf::demangle(&facts.function.label()),
+                    oer_analysis_elf::demangle(&facts.function.label()),
                     site.checked_sub(start).map_or(0, |offset| offset.get()),
                 )
             }
@@ -267,7 +267,7 @@ fn bound(
         .analysis
         .functions
         .get(&bound.root)
-        .map(|f| oer_tools_analysis_elf::demangle(&f.function.label()))
+        .map(|f| oer_analysis_elf::demangle(&f.function.label()))
         .unwrap_or_else(|| format!("{:#x}", bound.root));
     insert_bound(
         measurements,

@@ -2,6 +2,7 @@
 //! given ESP-IDF's default `init_data` and a zeroed `cal_data`, against our
 //! `register_state`, each on a journal of its own over the same models.
 
+use oer_analysis_riscv_execute::{Contents, Reg, Segment};
 use oer_portable_address_space::{Address as ImageAddress, Image as Space};
 use oer_portable_mmio::HostTooSmall;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
@@ -28,13 +29,12 @@ use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Conversion;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::SarScript;
-use oer_tools_analysis_journal_run::{
+use oer_tools_test_journal::{AsWritten, EntryIndex, JournalLog, Region, RunInstant};
+use oer_tools_vendor_journal_run::{
     image::{Image, LoadError},
     planes::{self, Mark, Viewed},
     run,
 };
-use oer_tools_analysis_riscv_execute::{Contents, Reg, Segment};
-use oer_tools_test_journal::{AsWritten, EntryIndex, JournalLog, Region, RunInstant};
 
 use crate::{
     ours::{Counting, to_end},

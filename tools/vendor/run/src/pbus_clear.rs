@@ -18,12 +18,12 @@ use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
-use oer_tools_analysis_journal_run::{
+use oer_tools_test_journal::{AsWritten, JournalLog};
+use oer_tools_vendor_journal_run::{
     image::Image,
     planes::{self, Viewed},
     run,
 };
-use oer_tools_test_journal::{AsWritten, JournalLog};
 
 use crate::{
     ours::Counting,

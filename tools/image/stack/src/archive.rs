@@ -27,12 +27,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use oer_tools_analysis_elf::{File, Place, Reason, SymbolKind, Target};
-use oer_tools_analysis_riscv_decode::{
+use oer_analysis_elf::{File, Place, Reason, SymbolKind, Target};
+use oer_analysis_riscv_decode::{
     Computation, Extensions, Flow, Input, Instruction, Link, Reg, Register, Target as Jump, Value,
     decode,
 };
-use oer_tools_analysis_riscv_program::rv32::{self, Role};
+use oer_analysis_riscv_program::rv32::{self, Role};
 use serde::{Deserialize, Serialize};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -103,7 +103,7 @@ struct Relocation {
 
 /// A function of an object: its section, start and size.
 struct Function {
-    section: oer_tools_analysis_elf::SectionIndex,
+    section: oer_analysis_elf::SectionIndex,
     start: u64,
     size: u64,
 }
@@ -115,10 +115,10 @@ struct Object<'data> {
     declared: Option<Extensions>,
     archive: String,
     member: String,
-    elf: oer_tools_analysis_elf::Object<'data>,
+    elf: oer_analysis_elf::Object<'data>,
     functions: BTreeMap<String, Function>,
     /// Each code section's relocations, in offset order.
-    relocations: BTreeMap<oer_tools_analysis_elf::SectionIndex, Vec<Relocation>>,
+    relocations: BTreeMap<oer_analysis_elf::SectionIndex, Vec<Relocation>>,
 }
 
 /// A relocation of a call (`auipc`+`jalr`).
@@ -144,21 +144,17 @@ fn is_address(r_type: u32) -> bool {
 }
 
 impl<'data> Object<'data> {
-    fn of(
-        archive: &str,
-        member: String,
-        elf: oer_tools_analysis_elf::Object<'data>,
-    ) -> Result<Self> {
+    fn of(archive: &str, member: String, elf: oer_analysis_elf::Object<'data>) -> Result<Self> {
         let contents = elf.contents();
         // The object's own declaration: the link's check holds it within
         // the harts' set (`tools/image/checks`, `linker`).
         let declared = match crate::set::declared_set(contents)
             .map_err(|error| format!("{archive}({member}): {error}"))?
         {
-            oer_tools_analysis_riscv_decode::FileSet::Declared(declared) => Some(declared.set),
-            oer_tools_analysis_riscv_decode::FileSet::Undeclared => None,
+            oer_analysis_riscv_decode::FileSet::Declared(declared) => Some(declared.set),
+            oer_analysis_riscv_decode::FileSet::Undeclared => None,
         };
-        let executable: BTreeSet<oer_tools_analysis_elf::SectionIndex> = contents
+        let executable: BTreeSet<oer_analysis_elf::SectionIndex> = contents
             .sections()
             .filter(|section| section.executable)
             .map(|section| section.index)
@@ -208,7 +204,7 @@ impl<'data> Object<'data> {
     /// The decoded instruction at `offset` of `section`.
     fn instruction(
         &self,
-        section: oer_tools_analysis_elf::SectionIndex,
+        section: oer_analysis_elf::SectionIndex,
         offset: u64,
     ) -> Option<(Instruction, u64)> {
         let data = self.elf.contents().section(section).ok()?.data;
@@ -221,11 +217,7 @@ impl<'data> Object<'data> {
     }
 
     /// The function of `section` that holds `offset`.
-    fn containing(
-        &self,
-        section: oer_tools_analysis_elf::SectionIndex,
-        offset: u64,
-    ) -> Option<&str> {
+    fn containing(&self, section: oer_analysis_elf::SectionIndex, offset: u64) -> Option<&str> {
         self.functions
             .iter()
             .find(|(_, function)| {
@@ -447,12 +439,12 @@ pub fn read(archives: &[(String, Vec<u8>)], wanted: &BTreeSet<String>) -> Result
                         // A member of another kind is no prebuilt code: its
                         // addresses are no places in sections.
                         Err(
-                            not @ oer_tools_analysis_elf::NotObject {
+                            not @ oer_analysis_elf::NotObject {
                                 reason: Reason::NotRelocatable(..),
                                 ..
                             },
                         ) => {
-                            return Err(oer_tools_analysis_elf::Error::from(not).into());
+                            return Err(oer_analysis_elf::Error::from(not).into());
                         }
                         // A member that is no object (the metadata) holds no
                         // code.

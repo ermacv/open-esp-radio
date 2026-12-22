@@ -1,7 +1,7 @@
 //! Input-free linker ranges, identified by existing boundary contracts, never
 //! by output section names: the runtime minimum payload tail and bootstrap
 //! alignment between its embedded payload and cold-reference pages.
-use oer_tools_analysis_elf::{Executable, LinkedSection as Section};
+use oer_analysis_elf::{Executable, LinkedSection as Section};
 use oer_tools_chip_facts::StagedBoot;
 
 /// The pages the staged boot's contracts align to, from `[staged]`.

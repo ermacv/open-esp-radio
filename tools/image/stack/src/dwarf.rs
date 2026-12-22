@@ -6,16 +6,16 @@
 //!
 //! [`read`] reads the return types, the copies and the type facts in one
 //! pass over the debug sections borrowed from the ELF's bytes (a compressed
-//! one is an error: `oer-tools-analysis-elf` reads none), and admits everything it
+//! one is an error: `oer-analysis-elf` reads none), and admits everything it
 //! keeps or builds on the way in the analysis's working memory; what only
 //! the pass needs borrows its strings from the sections. Inline chains are
 //! addr2line's, over sections shared with the same bytes
 //! ([`Symbolizer::shared`]): the caches it grows as it answers are the
 //! library's own, which the working memory does not account.
 use crate::cha::{TypeFacts, TypeWalk};
+use oer_analysis_elf::dwarf::{DebugSections, SliceReader, Symbolizer, gimli};
+use oer_analysis_riscv_model::{CallBehavior, Callee, Error, ErrorCode, Result, Work};
 use oer_portable_address_space::{Address, Image};
-use oer_tools_analysis_elf::dwarf::{DebugSections, SliceReader, Symbolizer, gimli};
-use oer_tools_analysis_riscv_model::{CallBehavior, Callee, Error, ErrorCode, Result, Work};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -164,7 +164,7 @@ pub(crate) fn origin_reference(unit: &Unit<'_>, entry: &Entry<'_>) -> Option<usi
 /// PC-specific local/parameter locations are not read here: they need the
 /// instruction pass's [`LocationQueries`] ([`read_locations`]).
 pub fn read(elf: &Arc<[u8]>, control: &mut Work) -> Result<(Dwarf, TypeFacts)> {
-    let file = oer_tools_analysis_elf::Executable::read(elf).map_err(|_| invalid("invalid ELF"))?;
+    let file = oer_analysis_elf::Executable::read(elf).map_err(|_| invalid("invalid ELF"))?;
     let sections =
         DebugSections::load(file.contents()).map_err(|error| invalid(error.to_string()))?;
     let dwarf = sections
@@ -236,8 +236,7 @@ pub fn read_locations(
         .source
         .clone()
         .ok_or_else(|| Error::new(ErrorCode::Incompatible, "type facts have no source ELF"))?;
-    let file =
-        oer_tools_analysis_elf::Executable::read(&elf).map_err(|_| invalid("invalid ELF"))?;
+    let file = oer_analysis_elf::Executable::read(&elf).map_err(|_| invalid("invalid ELF"))?;
     let sections =
         DebugSections::load(file.contents()).map_err(|error| invalid(error.to_string()))?;
     let dwarf = sections
@@ -594,7 +593,7 @@ impl Copies {
         if let Some(value) = entry.attr_value(gimli::DW_AT_linkage_name)
             && let Some(linkage) = text(dwarf, unit, value)
         {
-            let path = plain(&oer_tools_analysis_elf::demangle(&linkage));
+            let path = plain(&oer_analysis_elf::demangle(&linkage));
             self.paths.insert(offset, path);
         }
         // A copy names its subprogram by origin, or is one itself.

@@ -6,10 +6,10 @@ use std::convert::Infallible;
 use serde::Serialize;
 
 use crate::archive::Revision;
-use oer_tools_analysis_function_identity::correspond::{
+use oer_analysis_function_identity::correspond::{
     Evidence, Names, Outcome, Paired, Policy, correlate,
 };
-use oer_tools_analysis_function_identity::fingerprint::Function;
+use oer_analysis_function_identity::fingerprint::Function;
 
 /// Whether `name` carries a generated obfuscation token instead of a source
 /// name. A token is a final `_`-separated component, before any compiler

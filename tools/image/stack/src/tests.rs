@@ -1,6 +1,6 @@
 use super::*;
+use oer_analysis_riscv_model::UnknownCallBehavior;
 use oer_portable_address_space::Offset;
-use oer_tools_analysis_riscv_model::UnknownCallBehavior;
 
 /// The image address of a test's word.
 pub(crate) const fn at(address: u32) -> Address<Image> {
@@ -243,10 +243,10 @@ const RODATA: u32 = 0x2000;
 pub(crate) const DECLARED: &str = "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp_zcmt";
 
 /// The decoder of a file that declares [`DECLARED`].
-pub(crate) fn declared_decoder() -> oer_tools_analysis_riscv_lift::RiscvDecoder {
-    let declared = oer_tools_analysis_riscv_decode::FileSet::read(Some(DECLARED))
+pub(crate) fn declared_decoder() -> oer_analysis_riscv_lift::RiscvDecoder {
+    let declared = oer_analysis_riscv_decode::FileSet::read(Some(DECLARED))
         .expect("the tests' string declares a set");
-    oer_tools_analysis_riscv_lift::RiscvDecoder::new(
+    oer_analysis_riscv_lift::RiscvDecoder::new(
         crate::set::of(declared).expect("the tests' string declares a set"),
     )
 }
@@ -2213,8 +2213,8 @@ fn a_jump_through_t0_of_a_function_whose_address_is_made_is_no_return() {
 
 #[test]
 fn rule_3_needs_an_entry_and_one_way_out() {
-    let t0 = oer_tools_analysis_riscv_decode::Reg::T0.number();
-    let ra = oer_tools_analysis_riscv_decode::Reg::RA.number();
+    let t0 = oer_analysis_riscv_decode::Reg::T0.number();
+    let ra = oer_analysis_riscv_decode::Reg::RA.number();
     assert!(crate::sweep::alternate_return([t0, t0], false, 1));
     assert!(!crate::sweep::alternate_return([], false, 1));
     assert!(!crate::sweep::alternate_return([t0, ra], false, 1));
@@ -2658,7 +2658,7 @@ fn an_empty_table_needs_no_pointer_relocation() {
 fn a_corrupt_table_length_fails_on_the_table_not_the_budget() {
     let mut elf = table_image(&[(25, 16, 1, 0, 0, Some(TEXT))], true);
     let at = {
-        let file = oer_tools_analysis_elf::Executable::read(&elf).unwrap();
+        let file = oer_analysis_elf::Executable::read(&elf).unwrap();
         let table = file.symbol("__OER_INTERRUPT_TABLE").unwrap();
         let section = file.section(table.section.unwrap()).unwrap();
         (section.file_offset + table.address + 4 - section.address) as usize
@@ -3510,7 +3510,7 @@ fn every_image_query_charges_its_reads_to_the_work_budget() {
     // size claims: the words past the data are never charged.
     let mut oversized = image(&[leaf(Some(32))], &[TEXT, TEXT], true);
     let size_at = {
-        let file = oer_tools_analysis_elf::Executable::read(&oversized).unwrap();
+        let file = oer_analysis_elf::Executable::read(&oversized).unwrap();
         let table = file.symbol("table").unwrap();
         let symtab = file
             .section(file.contents().symbol_table_section().unwrap())
@@ -3588,8 +3588,8 @@ fn the_analysis_charges_each_table_entry_it_follows() {
 
 #[test]
 fn image_tables_read_a_labelled_table_a_sized_object_or_a_bounded_run() {
-    use oer_tools_analysis_riscv_model::{AbstractValue, TableEntries, TableSource};
-    use oer_tools_analysis_riscv_program::tables::ImageTables;
+    use oer_analysis_riscv_model::{AbstractValue, TableEntries, TableSource};
+    use oer_analysis_riscv_program::tables::ImageTables;
     let entries = |elf: &[u8], base: AbstractValue, count: Option<u32>| {
         with_facts(elf, |facts| {
             Ok(ImageTables { image: facts }
@@ -3634,7 +3634,7 @@ fn shared_sections_give_the_inline_chain_copied_ones_give() {
     for name in ["waker", "writer"] {
         let elf = fixture(name);
         let reader = crate::Lines::of(&std::sync::Arc::from(&elf[..])).unwrap();
-        let copied = oer_tools_analysis_elf::dwarf::Symbolizer::new(&elf).unwrap();
+        let copied = oer_analysis_elf::dwarf::Symbolizer::new(&elf).unwrap();
         let mut inlined = 0;
         for function in functions(&elf).unwrap() {
             for address in
@@ -3688,7 +3688,7 @@ fn marked_compressed(elf: &[u8], name: &str) -> Vec<u8> {
 
 #[test]
 fn a_compressed_debug_section_is_an_error_not_a_read() {
-    // `oer-tools-analysis-elf` reads no compressed section; the analysis fails closed.
+    // `oer-analysis-elf` reads no compressed section; the analysis fails closed.
     let compressed = marked_compressed(&fixture("writer"), ".debug_info");
     let error = crate::read_debug(
         &std::sync::Arc::from(&compressed[..]),
@@ -3704,7 +3704,7 @@ fn a_compressed_debug_section_is_an_error_not_a_read() {
     // The symbolizer, which reads sections as ranges of the bytes, never
     // hands addr2line compressed bytes as DWARF.
     let Err(error) =
-        oer_tools_analysis_elf::dwarf::Symbolizer::shared(std::sync::Arc::from(&compressed[..]))
+        oer_analysis_elf::dwarf::Symbolizer::shared(std::sync::Arc::from(&compressed[..]))
     else {
         panic!("the symbolizer read a compressed section");
     };
@@ -3717,7 +3717,7 @@ fn a_compressed_debug_section_is_an_error_not_a_read() {
 #[test]
 fn the_typed_storage_audit_takes_the_source_symbol_of_either_kind() {
     use crate::relocations::function_use;
-    use oer_tools_analysis_elf::{Executable, SectionKind};
+    use oer_analysis_elf::{Executable, SectionKind};
     let f = Symbol {
         name: "f",
         words: vec![RET],
@@ -3789,9 +3789,9 @@ fn main_and_companion_address_uses_keep_independent_elf_identities() {
     let old_sizes = companion[shoff + 80..shoff + 120].to_vec();
     companion[shoff + 40..shoff + 80].copy_from_slice(&old_sizes);
     companion[shoff + 80..shoff + 120].copy_from_slice(&old_text);
-    let symtab = oer_tools_analysis_elf::Executable::read(&companion)
+    let symtab = oer_analysis_elf::Executable::read(&companion)
         .unwrap()
-        .section(oer_tools_analysis_elf::SectionIndex::new(3))
+        .section(oer_analysis_elf::SectionIndex::new(3))
         .unwrap()
         .file_offset as usize;
     companion[symtab + 16 + 14..symtab + 16 + 16].copy_from_slice(&2_u16.to_le_bytes());
@@ -3848,7 +3848,7 @@ fn removing_unproven_declaration_exclusion_exposes_an_unresolved_callee() {
             .values()
             .find(|facts| {
                 facts.function.names.iter().any(|name| {
-                    let name = oer_tools_analysis_elf::demangle(name);
+                    let name = oer_analysis_elf::demangle(name);
                     name == needle || name.ends_with(&format!("::{needle}"))
                 })
             })
@@ -3953,7 +3953,7 @@ fn a_zcmp_pop_writes_its_list_so_an_earlier_load_is_not_the_call_target() {
 fn a_source_line_is_the_innermost_frame_s_file_and_line() {
     let elf = fixture("writer");
     let reader = crate::Lines::of(&std::sync::Arc::from(&elf[..])).unwrap();
-    let copied = oer_tools_analysis_elf::dwarf::Symbolizer::new(&elf).unwrap();
+    let copied = oer_analysis_elf::dwarf::Symbolizer::new(&elf).unwrap();
     let mut lines = 0;
     for function in functions(&elf).unwrap() {
         for address in
@@ -4037,7 +4037,7 @@ fn an_encoding_outside_the_declared_set_is_a_hole_of_its_own_with_what_it_needs(
         [(
             Place::Site(at(TEXT + 8)),
             Reason::OutsideSet {
-                needs: oer_tools_analysis_riscv_decode::Extension::M.set()
+                needs: oer_analysis_riscv_decode::Extension::M.set()
             }
         )]
     );

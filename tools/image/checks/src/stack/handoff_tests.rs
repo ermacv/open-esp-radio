@@ -29,7 +29,7 @@ fn code(name: &'static str, words: Vec<u32>) -> Code {
 
 fn scan(code: Vec<Code>, entry: &str, top: u32) -> std::result::Result<(), String> {
     let bytes = executable(&code, &[]);
-    let elf = oer_tools_analysis_riscv_program::rv32::executable(&bytes).unwrap();
+    let elf = oer_analysis_riscv_program::rv32::executable(&bytes).unwrap();
     let address = Address::of_field("entry", elf.address(entry).unwrap()).unwrap();
     installs_stack_pointer(
         &elf,
@@ -188,8 +188,8 @@ fn a_jal_or_c_jal_call_on_the_path_is_followed_as_the_auipc_jalr_pair_is() {
 
 fn jump_target(words: Vec<u32>, site: u32) -> Option<u32> {
     let bytes = executable(&[code("jumper", words)], &[]);
-    let elf = oer_tools_analysis_riscv_program::rv32::executable(&bytes).unwrap();
-    let function = oer_tools_analysis_riscv_program::code::functions(&elf)
+    let elf = oer_analysis_riscv_program::rv32::executable(&bytes).unwrap();
+    let function = oer_analysis_riscv_program::code::functions(&elf)
         .unwrap()
         .remove(0);
     constant_jump_target(&elf, crate::every_decoded(), &function, Address::new(site))
@@ -286,15 +286,15 @@ fn a_functions_bytes_come_from_its_address_whatever_section_index_it_carries() {
         )],
         &[("label", 0, 0)],
     );
-    let elf = oer_tools_analysis_riscv_program::rv32::executable(&bytes).unwrap();
-    let mut function = oer_tools_analysis_riscv_program::code::functions(&elf)
+    let elf = oer_analysis_riscv_program::rv32::executable(&bytes).unwrap();
+    let mut function = oer_analysis_riscv_program::code::functions(&elf)
         .unwrap()
         .remove(0);
     let above = elf
         .sections()
         .position(|section| section.address > u64::from(function.address.get()))
         .unwrap();
-    function.section = oer_tools_analysis_elf::SectionIndex::new(above);
+    function.section = oer_analysis_elf::SectionIndex::new(above);
     let code = function_code(&elf, &function).unwrap();
     assert_eq!(code.len(), 12);
     assert_eq!(code[..4], LUI_T1_0X50014000.to_le_bytes());

@@ -19,7 +19,7 @@
 
 use std::collections::BTreeMap;
 
-use oer_tools_analysis_elf::Executable;
+use oer_analysis_elf::Executable;
 use oer_tools_chip_facts::roots::{Presence, Root, RootKind};
 
 use crate::Result;
@@ -78,7 +78,7 @@ impl View {
         holders: &[&str],
     ) -> Result<Self> {
         let mut functions = BTreeMap::new();
-        for function in oer_tools_analysis_riscv_program::code::functions(elf)? {
+        for function in oer_analysis_riscv_program::code::functions(elf)? {
             // Its end, the address past its last byte; the top of the
             // space where its size would pass it.
             let end = function
@@ -98,7 +98,7 @@ impl View {
             }
         }
         let mut references = Vec::new();
-        let code: Vec<oer_tools_analysis_elf::SectionIndex> = elf
+        let code: Vec<oer_analysis_elf::SectionIndex> = elf
             .sections()
             .filter(|section| section.executable)
             .map(|section| section.index)
@@ -118,7 +118,7 @@ impl View {
             }
         }
         let mut uses = Vec::new();
-        let allocated: Vec<oer_tools_analysis_elf::SectionIndex> = elf
+        let allocated: Vec<oer_analysis_elf::SectionIndex> = elf
             .sections()
             .filter(|section| section.allocated)
             .map(|section| section.index)
@@ -128,7 +128,7 @@ impl View {
                 // A linker script's absolute symbol (a section's bound) names
                 // no function or object, even where its value equals one's
                 // address, as the census reads it.
-                if let oer_tools_analysis_elf::Target::Symbol(symbol) = relocation.target
+                if let oer_analysis_elf::Target::Symbol(symbol) = relocation.target
                     && elf
                         .symbol_at(symbol)
                         .is_ok_and(|symbol| oer_tools_image_stack::classes::names_a_bound(&symbol))

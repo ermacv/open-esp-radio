@@ -2,11 +2,11 @@
 use super::{Field, TypeFacts};
 use crate::dwarf::locations::Place;
 use crate::image::{Walk, length};
+use oer_analysis_elf::dwarf::gimli;
+use oer_analysis_riscv_decode::IntegerOp;
+use oer_analysis_riscv_model::*;
+use oer_analysis_riscv_program::facts::ImageFacts;
 use oer_portable_address_space::{Address, Image, Offset};
-use oer_tools_analysis_elf::dwarf::gimli;
-use oer_tools_analysis_riscv_decode::IntegerOp;
-use oer_tools_analysis_riscv_model::*;
-use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -16,10 +16,9 @@ pub(super) struct Locations {
     pub(super) aliases: BTreeMap<(Address<Image>, u8), u32>,
     /// Potential alternate entries, collected in the alias pass. Section
     /// identities prevent equal numerical PCs in different sections merging.
-    pub(super) entries: BTreeSet<(oer_tools_analysis_elf::SectionIndex, Address<Image>)>,
+    pub(super) entries: BTreeSet<(oer_analysis_elf::SectionIndex, Address<Image>)>,
     /// An unknown local jump or decoding gap prevents a straight-line proof.
-    pub(super) unclosed:
-        BTreeMap<(oer_tools_analysis_elf::SectionIndex, Address<Image>), Address<Image>>,
+    pub(super) unclosed: BTreeMap<(oer_analysis_elf::SectionIndex, Address<Image>), Address<Image>>,
 }
 
 impl Locations {

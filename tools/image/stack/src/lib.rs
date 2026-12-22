@@ -3,7 +3,7 @@
 //!
 //! Every function is a defined code symbol of the image. Its frame is the
 //! compiler's `.stack_sizes` entry, cross-checked with the deepest entry-relative
-//! `sp` the bounded value analysis of `oer-tools-analysis-riscv-analysis` observes; a function
+//! `sp` the bounded value analysis of `oer-analysis-riscv-analysis` observes; a function
 //! without an entry takes the observed depth only when its control-flow graph
 //! is complete. Its callees are every direct call and out-of-function jump of a
 //! linear sweep over its whole extent, which also reaches code behind jump
@@ -110,12 +110,12 @@ mod trap;
 mod trap_semantics;
 mod wakers;
 
-use oer_portable_address_space::{Address, Image, Offset};
-use oer_tools_analysis_riscv_decode::Reg;
-use oer_tools_analysis_riscv_model::{
+use oer_analysis_riscv_decode::Reg;
+use oer_analysis_riscv_model::{
     CallBehavior, CodeRange, Error, ErrorCode, FunctionRecord, JumpDispatch, Result, Work,
 };
-use oer_tools_analysis_riscv_program::facts::ImageFacts;
+use oer_analysis_riscv_program::facts::ImageFacts;
+use oer_portable_address_space::{Address, Image, Offset};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -132,10 +132,8 @@ pub use image::{Function, stack_sizes};
 pub use interrupts::{
     Class, Field, Kind, TableEntry, TableLayout, TaskLayout, interrupt_table, level_task_table,
 };
-pub use oer_tools_analysis_riscv_analysis::TrapSemantics;
-use oer_tools_analysis_riscv_analysis::{
-    JumpTableSource, KnownJump, ProvenTables, RecognizedTables,
-};
+pub use oer_analysis_riscv_analysis::TrapSemantics;
+use oer_analysis_riscv_analysis::{JumpTableSource, KnownJump, ProvenTables, RecognizedTables};
 pub use relocations::taken_addresses;
 pub use resolutions::{Assumption, Fact, Place, Refused, Resolution, Resolutions, task_poll_sites};
 pub use sweep::{LevelDrop, Load, TableBase, TableDispatch, TargetSource, Transfer, TransferKind};
@@ -360,7 +358,7 @@ pub enum Reason {
     /// does not declare: assembly, or code built with other flags. It may
     /// be a call or a jump the sweep does not follow.
     OutsideSet {
-        needs: oer_tools_analysis_riscv_decode::Extensions,
+        needs: oer_analysis_riscv_decode::Extensions,
     },
     /// A call outside the psABI's preserved-register contract: one that
     /// links `t0` (x5), as millicode does (`__riscv_save_N` returns with
@@ -601,7 +599,7 @@ pub struct Analysis {
 /// charges `control`; running out of either fails the analysis with
 /// [`ErrorCode::ResourceLimited`].
 /// `call_behavior` supplies explicit proofs, such as the [`Dwarf`] facts
-/// from [`read_debug`]; pass [`oer_tools_analysis_riscv_model::UnknownCallBehavior`]
+/// from [`read_debug`]; pass [`oer_analysis_riscv_model::UnknownCallBehavior`]
 /// when no such facts are available.
 pub fn analyze(
     image: &ImageFacts<'_>,
@@ -622,7 +620,7 @@ pub fn analyze(
 /// by [`prove_traps`] before applying Terminal to any function.
 /// An image the analysis' static profile refuses is a refusal of the
 /// request to bound it: the stack tool has no other answer for it.
-pub(crate) fn outside_profile(outside: oer_tools_analysis_riscv_model::OutsideProfile) -> Error {
+pub(crate) fn outside_profile(outside: oer_analysis_riscv_model::OutsideProfile) -> Error {
     Error::new(ErrorCode::Incompatible, outside.to_string())
 }
 
@@ -760,9 +758,9 @@ pub fn inspect_function(
     image: &ImageFacts<'_>,
     function: &Function,
     call_behavior: &dyn CallBehavior,
-    options: oer_tools_analysis_riscv_analysis::ResearchOptions,
+    options: oer_analysis_riscv_analysis::ResearchOptions,
     control: &mut Work,
-    sink: &mut dyn oer_tools_analysis_riscv_model::FunctionSink,
+    sink: &mut dyn oer_analysis_riscv_model::FunctionSink,
 ) -> Result<()> {
     inspect_function_as(
         image,
@@ -770,7 +768,7 @@ pub fn inspect_function(
         call_behavior,
         options,
         &[],
-        &oer_tools_analysis_riscv_lift::StructuralRiscvDecoder(crate::set::decoder(image)?),
+        &oer_analysis_riscv_lift::StructuralRiscvDecoder(crate::set::decoder(image)?),
         TrapSemantics::Unknown,
         control,
         sink,
@@ -782,18 +780,18 @@ fn inspect_function_as(
     image: &ImageFacts<'_>,
     function: &Function,
     call_behavior: &dyn CallBehavior,
-    options: oer_tools_analysis_riscv_analysis::ResearchOptions,
+    options: oer_analysis_riscv_analysis::ResearchOptions,
     extra: &[KnownJump],
-    decoder: &dyn oer_tools_analysis_riscv_model::FunctionSemantics,
+    decoder: &dyn oer_analysis_riscv_model::FunctionSemantics,
     traps: TrapSemantics,
     control: &mut Work,
-    sink: &mut dyn oer_tools_analysis_riscv_model::FunctionSink,
+    sink: &mut dyn oer_analysis_riscv_model::FunctionSink,
 ) -> Result<()> {
-    use oer_tools_analysis_riscv_analysis::{
+    use oer_analysis_riscv_analysis::{
         FunctionInput, PreparedReferences, research_following_tables_with_options,
     };
-    use oer_tools_analysis_riscv_model::NoSummaries;
-    use oer_tools_analysis_riscv_program::ProgramView;
+    use oer_analysis_riscv_model::NoSummaries;
+    use oer_analysis_riscv_program::ProgramView;
     let swept = sweep::transfers(image, function, control)?;
     let mut jumps = Vec::new();
     for jump in extra {
@@ -807,7 +805,7 @@ fn inspect_function_as(
     let view = ProgramView::new(
         image.bytes(),
         image.file(),
-        oer_tools_analysis_riscv_model::ConstantMemory::default(),
+        oer_analysis_riscv_model::ConstantMemory::default(),
         control,
     )?
     .map_err(outside_profile)?;

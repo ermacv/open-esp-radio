@@ -2,7 +2,7 @@
 //! it came from in a `SOURCE` block (`crate::markers::source`, the one recogniser
 //! of that grammar, which tidy uses too), and the citation is registered with
 //! that function's fingerprint
-//! ([`oer_tools_analysis_function_identity::fingerprint`]) in the chip's provenance registry
+//! ([`oer_analysis_function_identity::fingerprint`]) in the chip's provenance registry
 //! ([`registry`]): its check fails when a pinned artifact's function no
 //! longer matches its registered fingerprint. [`diff`] compares two
 //! revisions of an archive function by function over the same identity's

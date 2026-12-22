@@ -25,5 +25,5 @@ count. Each answer is an `Option`, none past the space or below zero.
 
 It builds for the host and `no_std`, has no dependency, and forbids
 `unsafe`. The width of a load or a store is the instruction set's, and
-stays in `oer-tools-analysis-riscv-decode` (`Width`), as does an
+stays in `oer-analysis-riscv-decode` (`Width`), as does an
 instruction's `Length`, whose `Offset` the decoder gives.

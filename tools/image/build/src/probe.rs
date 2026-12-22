@@ -330,7 +330,7 @@ fn runtime_links_match(
 ) -> Result<bool> {
     for image in images {
         let bytes = fs.read(image)?;
-        let elf = oer_tools_analysis_elf::Executable::read(&bytes)?;
+        let elf = oer_analysis_elf::Executable::read(&bytes)?;
         // The runtime script defines this boundary. The package's other
         // binary uses a standalone script and writes no placement record.
         if elf.symbol("__runtime_image_start").is_some()

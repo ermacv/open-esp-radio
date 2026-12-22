@@ -82,7 +82,7 @@ advisory database is fetched into `$CARGO_HOME/advisory-dbs`, the default
 
 | Task | Entry point |
 | --- | --- |
-| Analyze a captured binary or vendor library | [Blobray](analysis/blobray-README.md) |
+| Analyze a captured binary or vendor library | [Blobray](../analysis/blobray-README.md) |
 | Edit or generate the register model | [Register generation](registers/generate/README.md) |
 | Build, inspect or run an application image | [`cargo fw`](image/cli/README.md) |
 | Inspect the image artifact format | [Image bundle](image/bundle/README.md) |

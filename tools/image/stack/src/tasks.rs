@@ -12,8 +12,8 @@
 //! set whose executor the image never runs links no boundary. The calls are
 //! direct, so the polls assume nothing.
 use crate::{Analysis, Dwarf, Resolutions, TransferKind};
+use oer_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use oer_portable_address_space::{Address, Image};
-use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use std::collections::BTreeMap;
 
 /// The DWARF path of the type that marks a task poll boundary: the
@@ -43,12 +43,7 @@ pub fn task_poll_resolutions(
             .and_then(|facts| facts.function.names.first())
             .map_or_else(
                 || format!("{address:#010x}"),
-                |name| {
-                    format!(
-                        "`{}` ({address:#010x})",
-                        oer_tools_analysis_elf::demangle(name)
-                    )
-                },
+                |name| format!("`{}` ({address:#010x})", oer_analysis_elf::demangle(name)),
             )
     };
     let marked = dwarf.poll_boundaries();

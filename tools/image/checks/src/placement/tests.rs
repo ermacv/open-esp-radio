@@ -47,7 +47,7 @@ fn swapping() -> Vec<Symbols> {
 }
 
 fn audit_entries(bytes: &[u8]) -> Result<()> {
-    let elf = oer_tools_analysis_elf::Executable::read(bytes).unwrap();
+    let elf = oer_analysis_elf::Executable::read(bytes).unwrap();
     audit_stack_swap_entries(&elf, &elf.addresses(), &swapping(), crate::every_decoded())
 }
 
@@ -124,7 +124,7 @@ fn a_mangled_rust_symbol_is_found_by_its_demangled_name() {
         flags: SymbolFlags::None,
     });
     let bytes = executable(writer.write().unwrap());
-    let elf = oer_tools_analysis_elf::Executable::read(&bytes).unwrap();
+    let elf = oer_analysis_elf::Executable::read(&bytes).unwrap();
     assert_eq!(
         by_demangled_name(&elf, "__rustc::rust_begin_unwind"),
         Some(offset)

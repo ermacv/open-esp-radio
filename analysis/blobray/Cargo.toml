@@ -1,0 +1,21 @@
+[package]
+name = "oer-analysis-blobray"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "`blobray`: Blobray's general command line over the files a caller names"
+
+[[bin]]
+name = "blobray"
+path = "src/main.rs"
+
+[dependencies]
+oer-analysis-cli = { path = "../cli" }
+oer-analysis-riscv-model = { path = "../riscv-model" }
+oer-tools-os-process = { path = "../../tools/os/process" }
+
+[lints]
+workspace = true

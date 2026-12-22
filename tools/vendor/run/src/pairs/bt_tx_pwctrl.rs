@@ -3,6 +3,7 @@
 //! between its edges answered, ours is the TX power's level
 //! (`BluetoothTxPowerLevel`) set up and taken down around an empty body.
 
+use oer_analysis_riscv_execute::Reg;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     BluetoothTxPowerLevel, PhyTxCalibrationParameters, record::PhyRecord, within,
 };
@@ -18,9 +19,8 @@ use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
-use oer_tools_analysis_journal_run::planes::Mark;
-use oer_tools_analysis_riscv_execute::Reg;
 use oer_tools_test_journal::{AsWritten, JournalLog};
+use oer_tools_vendor_journal_run::planes::Mark;
 
 use super::{Devices, Pair, Start, Step};
 

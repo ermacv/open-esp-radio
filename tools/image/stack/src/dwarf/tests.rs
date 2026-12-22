@@ -3,8 +3,8 @@ use super::*;
 use crate::tests::at;
 use object::write::Object;
 use object::{Architecture, BinaryFormat, Endianness, SectionKind};
+use oer_analysis_riscv_model::Callee;
 use oer_portable_address_space::{Displacement, Offset};
-use oer_tools_analysis_riscv_model::Callee;
 
 /// Tiny DWARF4 fixtures. Attribute values are already encoded in their
 /// declared forms; the production reader still parses every section/DIE.

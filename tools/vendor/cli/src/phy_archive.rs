@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-use oer_tools_analysis_elf::{NotObject, Reason};
+use oer_analysis_elf::{NotObject, Reason};
 use oer_tools_os_process as process;
 use oer_tools_repository_checkout::Checkout;
 use std::collections::BTreeSet;
@@ -41,7 +41,7 @@ fn archive_symbols(
     ctx: &Checkout,
     bytes: &[u8],
 ) -> Result<Symbols> {
-    let members = oer_tools_analysis_elf::Archive::read(bytes)
+    let members = oer_analysis_elf::Archive::read(bytes)
         .map_err(|error| format!("PHY archive must contain its own members: {error}"))?
         .members();
     let mut symbols = Symbols::default();
@@ -103,7 +103,7 @@ fn bitcode<'data>(not: &NotObject<'data>) -> std::result::Result<&'data [u8], St
 }
 
 fn elf_symbols(
-    file: &oer_tools_analysis_elf::Contents<'_>,
+    file: &oer_analysis_elf::Contents<'_>,
     symbols: &mut Symbols,
     require_table: bool,
 ) -> Result<()> {
@@ -115,7 +115,7 @@ fn elf_symbols(
     for symbol in file.symbols() {
         if matches!(
             symbol.kind,
-            oer_tools_analysis_elf::SymbolKind::File | oer_tools_analysis_elf::SymbolKind::Section
+            oer_analysis_elf::SymbolKind::File | oer_analysis_elf::SymbolKind::Section
         ) || symbol.name.is_empty()
         {
             continue;
@@ -192,7 +192,7 @@ fn check_symbols(symbols: &Symbols, sources: &[String]) -> Result<()> {
         }
     }
     for raw in symbols.undefined.difference(&symbols.defined) {
-        let demangled = oer_tools_analysis_elf::demangle(raw);
+        let demangled = oer_analysis_elf::demangle(raw);
         if !allowed_external(&demangled, sources) {
             return Err(format!(
                 "unexpected external symbol in source-only radio rlib: {demangled}"

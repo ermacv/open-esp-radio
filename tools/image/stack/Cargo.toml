@@ -12,12 +12,12 @@ description = "Worst-case stack bounds of a static RV32 image from its machine c
 oer-portable-address-space = { path = "../../../portable/address-space" }
 # The ULEB128 reader of `.stack_sizes` records.
 gimli = { workspace = true, features = ["read-core"] }
-oer-tools-analysis-elf = { path = "../../analysis/elf" }
-oer-tools-analysis-riscv-analysis = { path = "../../analysis/riscv-analysis" }
-oer-tools-analysis-riscv-decode = { path = "../../analysis/riscv-decode" }
-oer-tools-analysis-riscv-lift = { path = "../../analysis/riscv-lift" }
-oer-tools-analysis-riscv-model = { path = "../../analysis/riscv-model" }
-oer-tools-analysis-riscv-program = { path = "../../analysis/riscv-program" }
+oer-analysis-elf = { path = "../../../analysis/elf" }
+oer-analysis-riscv-analysis = { path = "../../../analysis/riscv-analysis" }
+oer-analysis-riscv-decode = { path = "../../../analysis/riscv-decode" }
+oer-analysis-riscv-lift = { path = "../../../analysis/riscv-lift" }
+oer-analysis-riscv-model = { path = "../../../analysis/riscv-model" }
+oer-analysis-riscv-program = { path = "../../../analysis/riscv-program" }
 oer-portable-riscv = { path = "../../../portable/riscv" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

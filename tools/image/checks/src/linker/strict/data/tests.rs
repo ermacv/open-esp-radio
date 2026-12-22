@@ -11,7 +11,7 @@ fn section(
 ) -> InputSection {
     InputSection {
         file: file.into(),
-        index: oer_tools_analysis_elf::SectionIndex::new(3),
+        index: oer_analysis_elf::SectionIndex::new(3),
         name: name.into(),
         size: Offset::of_field("fixture size", size).unwrap(),
         fill,

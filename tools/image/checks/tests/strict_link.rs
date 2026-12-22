@@ -191,7 +191,7 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
     for input in [object.to_str().unwrap(), archived.1.as_str()] {
         let none = oer_tools_chip_render::parts::Strict::default();
         let first_bytes = link(input, &none, &output);
-        let first = oer_tools_analysis_elf::Executable::read(&first_bytes).unwrap();
+        let first = oer_analysis_elf::Executable::read(&first_bytes).unwrap();
         let handlers = ["worst_handler", "other_handler"].map(|name| {
             let function = first.symbol(name).unwrap();
             assert!(function.address >= 0x50000000);
@@ -201,7 +201,7 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
                 ),
                 size: oer_portable_address_space::Offset::of_field("size", function.size).unwrap(),
                 names: vec![name.into()],
-                section: oer_tools_analysis_elf::SectionIndex::new(0),
+                section: oer_analysis_elf::SectionIndex::new(0),
             }
         });
         let code = same_level_handler_placement(handlers.clone());
@@ -236,7 +236,7 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
                 .any(|selected| selected.section.contains(".text.unlikely.actual_section"))
         );
         let second_bytes = link(input, &strict, &output);
-        let second = oer_tools_analysis_elf::Executable::read(&second_bytes).unwrap();
+        let second = oer_analysis_elf::Executable::read(&second_bytes).unwrap();
         for handler in &handlers {
             let symbol = second.symbol(&handler.names[0]).unwrap();
             assert!(
@@ -266,8 +266,8 @@ fn the_data_a_handler_reaches_is_linked_into_sram() {
     for input in [object.to_str().unwrap(), archived.1.as_str()] {
         let none = oer_tools_chip_render::parts::Strict::default();
         let first_bytes = link(input, &none, &output);
-        let first = oer_tools_analysis_elf::Executable::read(&first_bytes).unwrap();
-        let named = |elf: &oer_tools_analysis_elf::Executable<'_>, part: &str| {
+        let first = oer_analysis_elf::Executable::read(&first_bytes).unwrap();
+        let named = |elf: &oer_analysis_elf::Executable<'_>, part: &str| {
             elf.symbols()
                 .find(|symbol| {
                     symbol.name == part || symbol.name.ends_with(&format!("{}{part}", part.len()))
@@ -302,7 +302,7 @@ fn the_data_a_handler_reaches_is_linked_into_sram() {
         assert!(holds(&strict.data, "LAST"));
         assert!(holds(&strict.zeroed, "COUNTS"));
         let second_bytes = link(input, &strict, &output);
-        let second = oer_tools_analysis_elf::Executable::read(&second_bytes).unwrap();
+        let second = oer_analysis_elf::Executable::read(&second_bytes).unwrap();
         for part in ["TABLE", "LAST", "COUNTS"] {
             assert!(
                 (0x20000000..0x20001000).contains(&named(&second, part)),

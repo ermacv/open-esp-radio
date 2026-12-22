@@ -205,7 +205,7 @@ fn psram_data_references_use_the_whole_sized_object_once_and_ignore_sram() {
             address: oer_portable_address_space::Address::new(0),
             size: Offset::new(32),
             names: vec!["handler".into()],
-            section: oer_tools_analysis_elf::SectionIndex::new(1),
+            section: oer_analysis_elf::SectionIndex::new(1),
         }],
         &BTreeSet::from([0].map(Address::new)),
         &stacks.contract.memory,
@@ -338,7 +338,7 @@ fn sram_inventory_reads_placement_symbols_sections_and_the_boundary_source() {
     let mut bytes = writer.write().unwrap();
     // object::write emits relocatables; give .text an SRAM sh_addr to
     // represent allocated code outside the contract's explicit ranges.
-    let index = oer_tools_analysis_elf::Object::read(&bytes)
+    let index = oer_analysis_elf::Object::read(&bytes)
         .unwrap()
         .contents()
         .section_by_name(".text")
@@ -508,7 +508,7 @@ mod terminal {
         }
         let mut bytes = writer.write().unwrap();
         // object::write emits relocatables: give .text its cached address.
-        let index = oer_tools_analysis_elf::Object::read(&bytes)
+        let index = oer_analysis_elf::Object::read(&bytes)
             .unwrap()
             .contents()
             .section_by_name(".text")
@@ -546,7 +546,7 @@ mod terminal {
             address: oer_portable_address_space::Address::new(address(offset)),
             size: Offset::new(8),
             names: vec![name.to_owned()],
-            section: oer_tools_analysis_elf::SectionIndex::new(1),
+            section: oer_analysis_elf::SectionIndex::new(1),
         })
         .collect();
         let analysis = Analysis {

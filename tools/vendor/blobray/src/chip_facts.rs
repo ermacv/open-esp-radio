@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use oer_tools_analysis_riscv_model::Result;
+use oer_analysis_riscv_model::Result;
 use oer_tools_chip_facts::{Source, tracked};
 use oer_tools_os_durable::{FileSystem, Kind};
 

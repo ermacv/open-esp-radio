@@ -85,7 +85,7 @@ pub(crate) fn part(
     stacks: &InterruptStacks,
     placement: &InterruptPlacement,
 ) -> Result<HotReach> {
-    let elf = oer_tools_analysis_elf::Executable::read(&image.elf)?;
+    let elf = oer_analysis_elf::Executable::read(&image.elf)?;
     let hot = hot_code(&elf);
     let isr = isr_code(&elf);
     let memory = &stacks.contract.memory;
@@ -145,7 +145,7 @@ pub(crate) fn part(
         .iter()
         .flat_map(|(_, reached)| reached.iter().copied())
         .collect();
-    let facts = oer_tools_analysis_riscv_program::facts::ImageFacts::new(
+    let facts = oer_analysis_riscv_program::facts::ImageFacts::new(
         &image.elf,
         &[],
         &mut crate::stack::budget::of_image(),

@@ -1673,7 +1673,7 @@ remaining cost while off is the observing image's alone.
   harness leases a board and opens its console, which the service streams;
   the HIL core carries data and commands over it.
 - **Analysis.** Binary analysis is a set of building blocks (ELF view, RV32
-  decoding, lifting, control-flow and value analysis) under `tools/analysis`,
+  decoding, lifting, control-flow and value analysis) under `analysis`,
   with Blobray as the entry point for vendor libraries; ELF is read only
   through `object`. Vendor register sequences are compared by hand with
   `tools/vendor`.

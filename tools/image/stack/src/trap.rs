@@ -38,17 +38,17 @@
 //! `ra`. The entry never reads it, and the exception entry may not store
 //! into it.
 use crate::image::Function;
+use oer_analysis_riscv_decode::{
+    Access, AccessKind, Comparison, Csr, Extension, Flow, Input, Instruction, IntegerOp, Memory,
+    Reg, Register, Target, Trap as DecodedTrap, TrapReturn, Width, decode,
+};
+use oer_analysis_riscv_model::{CallAbi, Error, ErrorCode, Result, Work};
+use oer_analysis_riscv_program::facts::ImageFacts;
+use oer_analysis_riscv_program::rv32::{self, Role};
 use oer_portable_address_space::{Address, Image, Offset};
 use oer_portable_riscv::clic::MINTTHRESH;
 use oer_portable_riscv::machine::{MCAUSE, MEPC, MSCRATCH, MSTATUS, status};
 use oer_portable_riscv::trigger::TCONTROL;
-use oer_tools_analysis_riscv_decode::{
-    Access, AccessKind, Comparison, Csr, Extension, Flow, Input, Instruction, IntegerOp, Memory,
-    Reg, Register, Target, Trap as DecodedTrap, TrapReturn, Width, decode,
-};
-use oer_tools_analysis_riscv_model::{CallAbi, Error, ErrorCode, Result, Work};
-use oer_tools_analysis_riscv_program::facts::ImageFacts;
-use oer_tools_analysis_riscv_program::rv32::{self, Role};
 use std::collections::BTreeMap;
 
 /// The image symbol whose words an interrupt entry may store into outside
@@ -268,10 +268,7 @@ fn check(
 }
 
 /// The code bytes at `address`, to the end of their section.
-fn code<'a>(
-    file: &oer_tools_analysis_elf::Executable<'a>,
-    address: Address<Image>,
-) -> Option<&'a [u8]> {
+fn code<'a>(file: &oer_analysis_elf::Executable<'a>, address: Address<Image>) -> Option<&'a [u8]> {
     let address = u64::from(address.get());
     file.sections().find_map(|section| {
         if !section.executable || !section.contains(address) {
@@ -665,13 +662,13 @@ impl State {
     /// A CSR access: `dest` takes the old value, `csr` the new one.
     fn csr(
         &mut self,
-        op: oer_tools_analysis_riscv_decode::CsrOp,
+        op: oer_analysis_riscv_decode::CsrOp,
         dest: Reg,
         operand: Value,
         writes: bool,
         csr: u16,
     ) -> Step {
-        use oer_tools_analysis_riscv_decode::CsrOp;
+        use oer_analysis_riscv_decode::CsrOp;
         // The entry runs at the interrupt's level until its handler, and
         // the exit until `mret`: nothing on the way may lower it.
         let masked = self.mstatus.enabled == Some(false);
@@ -795,7 +792,7 @@ impl State {
             },
         ) = instruction.csr()
         {
-            use oer_tools_analysis_riscv_decode::Operand;
+            use oer_analysis_riscv_decode::Operand;
             let operand = match source {
                 Operand::Register(register) => self.get(register),
                 Operand::Immediate(value) => Value::Constant(value),

@@ -2,11 +2,11 @@
 
 use super::*;
 use crate::pbus_clear::CASES;
+use oer_analysis_riscv_execute::{Attempt, Stop};
 use oer_portable_mmio::HostTooSmall;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::record::PhyRecord;
-use oer_tools_analysis_journal_run::planes::{Asked, Departure, Kinds, Mark, view};
-use oer_tools_analysis_riscv_execute::{Attempt, Stop};
 use oer_tools_test_journal::{Access, Direction, Entry, Region, Width};
+use oer_tools_vendor_journal_run::planes::{Asked, Departure, Kinds, Mark, view};
 
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
 /// ends inside the 32-bit space.
@@ -185,7 +185,7 @@ fn a_side_not_run_to_its_end_is_stopped_whatever_its_planes() {
     let clobbered = run::Ended::Clobbered {
         steps: 10,
         registers: vec![run::Clobbered {
-            register: oer_tools_analysis_riscv_execute::Reg::constant::<8>(),
+            register: oer_analysis_riscv_execute::Reg::constant::<8>(),
             given: 0x5eed_0008,
             returned: Some(0),
         }],

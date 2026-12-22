@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use oer_tools_analysis_riscv_program::facts::ImageFacts;
+use oer_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_chip_facts::roots::{RootKind, Stage};
 use oer_tools_image_stack::taken::Fact as Taken;
 
@@ -282,7 +282,7 @@ pub struct Image {
     /// 4): counted, no code to read.
     pub bodiless: BTreeMap<oer_tools_image_stack::taken::BodilessKind, usize>,
     /// What the analysis used of its [`budget`].
-    pub resources: Box<oer_tools_analysis_riscv_model::AnalysisResources>,
+    pub resources: Box<oer_analysis_riscv_model::AnalysisResources>,
     /// The family's selectors, which apply even when an image supplies its
     /// own stack layout.
     pub observed_functions: Vec<String>,
@@ -447,7 +447,7 @@ impl Image {
         let companions = companions
             .iter()
             .map(|companion| ImageFacts::new(companion, &[], &mut control))
-            .collect::<oer_tools_analysis_riscv_model::Result<Vec<_>>>()?;
+            .collect::<oer_analysis_riscv_model::Result<Vec<_>>>()?;
         let companions: Vec<&ImageFacts<'_>> = companions.iter().collect();
         let (dwarf, mut types) = read_debug(&elf, &mut control)?;
         let mut preliminary = BTreeMap::new();
@@ -471,7 +471,7 @@ impl Image {
                     .filter_map(|trap| trap.holder.as_deref())
                     .collect();
                 let view = crate::roots::View::of(
-                    &oer_tools_analysis_elf::Executable::read(&elf)?,
+                    &oer_analysis_elf::Executable::read(&elf)?,
                     vector_table,
                     &holders,
                 )?;
@@ -527,7 +527,7 @@ impl Image {
             control.checkpoint(1)?;
             functions.push(function.clone());
             for name in &function.names {
-                names.add(function.address, oer_tools_analysis_elf::demangle(name));
+                names.add(function.address, oer_analysis_elf::demangle(name));
             }
         }
         // The typed locations the resolutions can ask for, which only the
@@ -556,7 +556,7 @@ impl Image {
         let mut holders = Vec::new();
         if let Some(contract) = &contract
             && contract.stage == Stage::Runtime
-            && let Some(table) = oer_tools_analysis_elf::Executable::read(&elf)?
+            && let Some(table) = oer_analysis_elf::Executable::read(&elf)?
                 .symbol(&contract.interrupts.vector_table_symbol)
         {
             let start = Address::of_field("vector table address", table.address)?;
@@ -610,10 +610,10 @@ impl Image {
             resources: Box::new(budget::resources(0, Default::default())),
             observed_functions: Vec::new(),
         };
-        let mut limited = oer_tools_analysis_riscv_model::AnalysisLimited::default();
+        let mut limited = oer_analysis_riscv_model::AnalysisLimited::default();
         for (&address, function) in &image.analysis.functions {
             let first = preliminary.remove(&address).unwrap_or_default();
-            let limits = oer_tools_analysis_riscv_model::FunctionLimits::value_events([
+            let limits = oer_analysis_riscv_model::FunctionLimits::value_events([
                 first[0] + function.limit_events[0],
                 first[1] + function.limit_events[1],
             ]);
@@ -673,21 +673,17 @@ impl Image {
             .names
             .label(start)
             .map(str::to_owned)
-            .unwrap_or_else(|| oer_tools_analysis_elf::demangle(&facts.function.label()));
+            .unwrap_or_else(|| oer_analysis_elf::demangle(&facts.function.label()));
         Some((name, offset.get()))
     }
 
     /// The linked bounds of `storage`, or `None` when the image links
     /// none of its symbols.
-    pub fn storage(
-        &self,
-        bounds: &StackBounds,
-    ) -> Result<Option<oer_tools_analysis_elf::StorageBounds>> {
-        let file = oer_tools_analysis_elf::Executable::read(&self.elf)?;
-        let bounds =
-            oer_tools_analysis_elf::StorageBounds::range(&file, &bounds.bottom, &bounds.top)?;
+    pub fn storage(&self, bounds: &StackBounds) -> Result<Option<oer_analysis_elf::StorageBounds>> {
+        let file = oer_analysis_elf::Executable::read(&self.elf)?;
+        let bounds = oer_analysis_elf::StorageBounds::range(&file, &bounds.bottom, &bounds.top)?;
         Ok(bounds
-            .map(oer_tools_analysis_elf::StorageBounds::nonempty)
+            .map(oer_analysis_elf::StorageBounds::nonempty)
             .transpose()?)
     }
 }
@@ -700,7 +696,7 @@ pub struct StackAudit {
     pub coverage: Coverage,
     pub stacks: Vec<StackBound>,
     /// What the image's analysis used of its [`budget`].
-    pub resources: Box<oer_tools_analysis_riscv_model::AnalysisResources>,
+    pub resources: Box<oer_analysis_riscv_model::AnalysisResources>,
     /// Independent task roots, reported without changing the stack gate.
     pub task_bounds: Vec<Bound>,
     /// The boot identity from the image's chip contract, absent without a contract.
@@ -967,8 +963,8 @@ impl StackAudit {
         if self.expression_limited_functions != 0 {
             resources
                 .limited
-                .result(oer_tools_analysis_riscv_model::LimitReason::LocalBudget(
-                    oer_tools_analysis_riscv_model::LocalBudgetScope::FunctionExpressions,
+                .result(oer_analysis_riscv_model::LimitReason::LocalBudget(
+                    oer_analysis_riscv_model::LocalBudgetScope::FunctionExpressions,
                 ));
         }
         stack::MainStacks {

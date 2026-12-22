@@ -13,16 +13,16 @@
 //!
 //! Anything else stays a hole, as before.
 
+use oer_analysis_riscv_decode::Extensions;
 use oer_portable_address_space::{Address, Image as Space, Offset};
-use oer_tools_analysis_riscv_decode::Extensions;
 use std::collections::BTreeSet;
 
-use oer_tools_analysis_elf::Executable;
-use oer_tools_analysis_riscv_decode::{
+use oer_analysis_elf::Executable;
+use oer_analysis_riscv_decode::{
     Computation, Flow, Imm, Input, Instruction, IntegerOp, Link, Reg, Register, Target, decode,
 };
-use oer_tools_analysis_riscv_lift::RiscvDecoder;
-use oer_tools_analysis_riscv_model::{FunctionSemantics, SemanticOp};
+use oer_analysis_riscv_lift::RiscvDecoder;
+use oer_analysis_riscv_model::{FunctionSemantics, SemanticOp};
 use oer_tools_image_stack::Fact;
 
 use super::{Image, Result};
@@ -61,7 +61,7 @@ impl Image {
         stage_two: &[u8],
         stack_top: &str,
     ) -> Result<Handoff> {
-        let elf = oer_tools_analysis_riscv_program::rv32::executable(stage_two)?;
+        let elf = oer_analysis_riscv_program::rv32::executable(stage_two)?;
         let set = oer_tools_image_stack::set::of_file(elf.contents())?;
         let entry = Address::of_field(
             "handoff address",
@@ -76,7 +76,7 @@ impl Image {
         installs_stack_pointer(&elf, set, entry, top, 0, &mut BTreeSet::new())
             .map_err(|problem| format!("stage-two entry `{symbol}`: {problem}"))?;
 
-        let own = oer_tools_analysis_riscv_program::rv32::executable(&self.elf)?;
+        let own = oer_analysis_riscv_program::rv32::executable(&self.elf)?;
         let own_set = oer_tools_image_stack::set::of_file(own.contents())?;
         let mut sites = Vec::new();
         for facts in self.analysis.functions.values() {
@@ -118,7 +118,7 @@ impl Image {
 /// holds all of them.
 pub(super) fn function_code<'a>(
     elf: &Executable<'a>,
-    function: &oer_tools_analysis_riscv_program::code::Function,
+    function: &oer_analysis_riscv_program::code::Function,
 ) -> Option<&'a [u8]> {
     let address = u64::from(function.address.get());
     let section = elf.sections().find(|section| section.contains(address))?;
@@ -162,7 +162,7 @@ fn add_immediate(instruction: Instruction) -> Option<(Reg, Reg, u32)> {
 pub(super) fn constant_jump_target(
     elf: &Executable<'_>,
     set: Extensions,
-    function: &oer_tools_analysis_riscv_program::code::Function,
+    function: &oer_analysis_riscv_program::code::Function,
     site: Address<Space>,
 ) -> Option<Address<Space>> {
     let code = function_code(elf, function)?;
@@ -285,7 +285,7 @@ pub(super) fn installs_stack_pointer(
     if depth > CALL_DEPTH {
         return Err("calls nest too deeply before the stack pointer is installed".into());
     }
-    let function = oer_tools_analysis_riscv_program::code::functions(elf)
+    let function = oer_analysis_riscv_program::code::functions(elf)
         .map_err(|error| error.to_string())?
         .into_iter()
         .find(|function| function.address == entry)

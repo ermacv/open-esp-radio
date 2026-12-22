@@ -3,8 +3,8 @@
 
 use super::{InterruptStacks, Result, cached_hook_references, code::Role};
 use crate::stack::Image;
+use oer_analysis_elf::{Executable, SymbolKind};
 use oer_portable_address_space::{Address, Image as Space, Offset};
-use oer_tools_analysis_elf::{Executable, SymbolKind};
 use oer_tools_chip_facts::Region;
 use oer_tools_chip_profile::Profile;
 use oer_tools_image_stack::{Analysis, HartStack};
@@ -213,7 +213,7 @@ impl InterruptPlacement {
             .flat_map(|hart| &hart.levels)
             .flat_map(|level| level.bound.reached.iter().copied())
             .collect();
-        let facts = oer_tools_analysis_riscv_program::facts::ImageFacts::new(
+        let facts = oer_analysis_riscv_program::facts::ImageFacts::new(
             &image.elf,
             &[],
             &mut crate::stack::budget::of_image(),

@@ -1,7 +1,7 @@
 use super::*;
 use crate::blocks::{Border, Kind};
-use oer_tools_analysis_journal_run::planes::{Asked, Mark, view};
 use oer_tools_test_journal::{Access, Direction, Entry, Region, Width};
+use oer_tools_vendor_journal_run::planes::{Asked, Mark, view};
 
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
 /// ends inside the 32-bit space.

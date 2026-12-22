@@ -18,13 +18,13 @@ use object::{
     SymbolScope,
     write::{Object, Relocation, Symbol, SymbolSection},
 };
-use oer_portable_address_space::Offset;
-use oer_tools_analysis_elf::SymbolIndex;
-use oer_tools_analysis_function_identity::{
+use oer_analysis_elf::SymbolIndex;
+use oer_analysis_function_identity::{
     correspond::{self, Evidence, Names, Outcome, Policy},
     fingerprint::Function,
 };
-use oer_tools_analysis_riscv_program::code::{Code, Reference, Site};
+use oer_analysis_riscv_program::code::{Code, Reference, Site};
+use oer_portable_address_space::Offset;
 use oer_tools_vendor_lineage::{
     archive::{Revision, read_archive},
     lineage::{NameClass, trace},

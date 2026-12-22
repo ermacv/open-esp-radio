@@ -111,7 +111,7 @@ fn run_ours<'c>(
     counter: &crate::ours::Counting<'c, Devices>,
     log: &'c oer_tools_test_journal::JournalLog<
         Devices,
-        oer_tools_analysis_journal_run::planes::Mark,
+        oer_tools_vendor_journal_run::planes::Mark,
     >,
     memories: oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories,
 ) -> Result<super::Made, String> {

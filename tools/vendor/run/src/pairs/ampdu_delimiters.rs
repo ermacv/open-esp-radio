@@ -11,6 +11,7 @@
 
 use core::mem::MaybeUninit;
 
+use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_portable_address_space::{Address, Image as Space, Offset};
 use oer_portable_bounded::{Index, Length};
 use oer_portable_memory::zeroed::ZeroedStatic;
@@ -38,9 +39,8 @@ use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Device as _, Free as _};
-use oer_tools_analysis_journal_run::planes::Mark;
-use oer_tools_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_tools_test_journal::{AsWritten, JournalLog};
+use oer_tools_vendor_journal_run::planes::Mark;
 
 use super::rates::{Minted, with_port};
 use super::{Devices, Made, Pair, Start, Step, Structures};

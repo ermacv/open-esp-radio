@@ -1,0 +1,20 @@
+[package]
+name = "oer-analysis-blobray-domain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Blobray investigation identities and immutable inventory records"
+
+[dependencies]
+oer-portable-address-space = { path = "../../portable/address-space" }
+oer-analysis-riscv-decode = { path = "../riscv-decode" }
+oer-analysis-function-identity = { path = "../function-identity" }
+oer-analysis-riscv-model = { path = "../riscv-model" }
+serde = { workspace = true, features = ["derive", "rc"] }
+
+[lints]
+workspace = true
+

@@ -77,7 +77,7 @@ inside the chip root's MMIO instance windows, with `--abi riscv-integer
 arrives, without a child process or a `registers.json` corpus. It requires a
 complete `reads: ReadUses`
 classification for each integer or floating load, using the shared
-`oer-tools-analysis-blobray-domain` types. A `CallArgument` to an exact name in the
+`oer-analysis-blobray-domain` types. A `CallArgument` to an exact name in the
 checker's [chip-specific cited diagnostic lists](src/checks/inventory/uses/read_policy.rs)
 does not count as use. Other sinks, including unresolved calls and behavior
 parameters such as `ets_delay_us`, count with both `Exact` and `May` precision;

@@ -95,7 +95,7 @@ pub(crate) fn facts(
             address,
             size,
             names: Vec::new(),
-            section: oer_tools_analysis_elf::SectionIndex::new(0),
+            section: oer_analysis_elf::SectionIndex::new(0),
         },
         frame: Some(Offset::new(0)),
         source: None,

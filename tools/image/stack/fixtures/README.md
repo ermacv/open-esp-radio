@@ -24,7 +24,7 @@ removed and with every debug section the analysis reads: each one gimli's
 the same units from their own ranges). `.debug_frame` is read by nothing:
 frames come from `.stack_sizes`. Every fixture that carries DWARF keeps
 `.debug_str`, so its names are known. For each kept section, a mutation
-that hides it from the loaders of `oer-tools-analysis-elf` fails tests on
+that hides it from the loaders of `oer-analysis-elf` fails tests on
 these fixtures; hiding `.debug_aranges` changes no result.
 
 A program that writes or copies memory links `memset` or `memcpy` from the

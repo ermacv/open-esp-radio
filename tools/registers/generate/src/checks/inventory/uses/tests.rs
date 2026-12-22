@@ -1,10 +1,10 @@
 use super::*;
 use crate::checks::inventory::{DeclaredField, DeclaredRegister, declared_words};
-use oer_tools_analysis_blobray_domain::{
+use oer_analysis_blobray_domain::{
     CallTarget, FunctionBlock, ImageRegion, LibraryFunction, PartialCauses, ReadLimit,
     ReadLimitKind, ReadSink, ReadUse,
 };
-use oer_tools_analysis_riscv_model::{
+use oer_analysis_riscv_model::{
     AbstractValue, ObjectId, ObjectLocation, SymbolId, SymbolTableKind,
 };
 use serde_json::Value;
@@ -911,7 +911,7 @@ fn records_received_one_at_a_time_match_the_same_ordered_list() {
 
 #[test]
 fn signature_conflicts_fail_only_after_complete_reports_are_written() {
-    use oer_tools_analysis_blobray_domain::{SignatureConflict, SignatureOrigin};
+    use oer_analysis_blobray_domain::{SignatureConflict, SignatureOrigin};
     let mut report = run(vec![constant(0)], None, 0);
     assert_eq!(report.violations(), 0);
     report.corpus.summary.signature_conflicts = [10, 11]
@@ -986,7 +986,7 @@ fn signature_conflicts_fail_only_after_complete_reports_are_written() {
 
 #[test]
 fn rom_header_diagnostics_do_not_fail_the_inventory() {
-    use oer_tools_analysis_blobray_domain::RomSignatureDiagnostic;
+    use oer_analysis_blobray_domain::RomSignatureDiagnostic;
     let mut report = run(vec![constant(0)], None, 0);
     report.corpus.summary.rom_signature_diagnostic_count = 1;
     report
@@ -1012,19 +1012,17 @@ fn rom_header_diagnostics_do_not_fail_the_inventory() {
         .corpus
         .summary
         .rom_signature_summary_unavailable
-        .push(
-            oer_tools_analysis_blobray_domain::SignatureAuditIncomplete {
-                function: LibraryFunction {
-                    input: 0,
-                    symbol: symbol(b"fixture"),
-                    name: Some(b"large_synthetic_rom".to_vec()),
-                },
-                reason: oer_tools_analysis_riscv_model::Error::new(
-                    oer_tools_analysis_riscv_model::ErrorCode::ResourceLimited,
-                    "synthetic ROM diagnostic limit",
-                ),
+        .push(oer_analysis_blobray_domain::SignatureAuditIncomplete {
+            function: LibraryFunction {
+                input: 0,
+                symbol: symbol(b"fixture"),
+                name: Some(b"large_synthetic_rom".to_vec()),
             },
-        );
+            reason: oer_analysis_riscv_model::Error::new(
+                oer_analysis_riscv_model::ErrorCode::ResourceLimited,
+                "synthetic ROM diagnostic limit",
+            ),
+        });
     let reports = reports(&report, &resources());
     reports.verdict.unwrap();
     let json: Value = serde_json::from_str(&reports.json).unwrap();
@@ -1046,7 +1044,7 @@ fn rom_header_diagnostics_do_not_fail_the_inventory() {
 /// `/reports`.
 fn reports(
     report: &crate::checks::inventory::uses::Report,
-    resources: &oer_tools_analysis_riscv_model::AnalysisResources,
+    resources: &oer_analysis_riscv_model::AnalysisResources,
 ) -> crate::checks::inventory::run::Reports {
     crate::checks::inventory::run::reports(
         std::path::Path::new("/reports"),
@@ -1057,14 +1055,14 @@ fn reports(
     .expect("the reports render")
 }
 
-fn resources() -> oer_tools_analysis_riscv_model::AnalysisResources {
-    use oer_tools_analysis_riscv_model::AnalysisResources;
+fn resources() -> oer_analysis_riscv_model::AnalysisResources {
+    use oer_analysis_riscv_model::AnalysisResources;
     AnalysisResources::new(PROFILE, LIMITS, Default::default(), Default::default())
 }
 
 #[test]
 fn independent_input_limits_are_summed_and_retained_in_inventory_json() {
-    use oer_tools_analysis_riscv_model::{
+    use oer_analysis_riscv_model::{
         AnalysisLimited, FunctionLimits, LimitReason, LocalBudgetExceeded, LocalBudgetScope,
         SummaryOutcome,
     };

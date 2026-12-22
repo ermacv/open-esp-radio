@@ -2,7 +2,7 @@
 
 `oer-tools-vendor-blobray` is the repository's Blobray command, the binary of
 the same name that `cargo blobray` runs. Its grammar, run and output are those of
-[`oer-tools-analysis-cli`](../../analysis/cli/README.md) (`door::blobray`): it
+[`oer-analysis-cli`](../../../analysis/cli/README.md) (`door::blobray`): it
 adds no command and no option. What it adds is the input it reads. An
 `--input` (and `--old`, `--new`) is `ROLE=PATH` or `ROLE=pin:CHIP/ID`, the
 pinned artifact `ID` of `CHIP`
@@ -19,7 +19,7 @@ verified against its SHA-256.
   `cargo blobray` rebuild message.
 
 The general command, `blobray`
-([`oer-tools-analysis-blobray`](../../analysis/blobray/README.md)), reads only
+([`oer-analysis-blobray`](../../../analysis/blobray/README.md)), reads only
 the files a caller names and knows neither pins nor chips.
 
 ```console

@@ -471,7 +471,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   facts, never code or verbatim tables
   ([docs/source-policy.md](docs/source-policy.md)). To find something in vendor libraries, ROM or
   a vendor image, use Blobray (`cargo blobray`,
-  [tools/analysis/blobray-README.md](tools/analysis/blobray-README.md)) first.
+  [analysis/blobray-README.md](analysis/blobray-README.md)) first.
   Where our code repeats a vendor's operation that looks redundant (a write
   of a value the hardware already holds, a read whose result nothing uses, a
   step a later step replaces, a procedure for a radio that is not there),

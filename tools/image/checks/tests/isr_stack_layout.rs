@@ -286,7 +286,7 @@ fn per_hart_allocations_keep_both_guard_bottoms_aligned_without_growing_other_st
             profile.facts.memory.as_ref().unwrap().sram.origin(),
         )
         .unwrap();
-        let elf = oer_tools_analysis_elf::Executable::read(&bytes).unwrap();
+        let elf = oer_analysis_elf::Executable::read(&bytes).unwrap();
         for &hart in &contract.harts {
             let bottom = elf
                 .address(&format!("__runtime_isr_stack_hart{hart}_bottom"))

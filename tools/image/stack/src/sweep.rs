@@ -1,15 +1,15 @@
 //! Calls and out-of-function jumps of one function by a linear sweep over its
 //! whole extent, independent of which code its control-flow graph reaches.
 use crate::image::{Function, Walk, code_end, function_bytes};
-use oer_portable_address_space::{Address, Displacement, Image, Offset};
-use oer_portable_riscv::{clic, machine::float};
-use oer_tools_analysis_riscv_decode::{
+use oer_analysis_riscv_decode::{
     Access, AccessKind, Comparison, Computation, Csr, Direction, Extensions, Flow, Input,
     Instruction, IntegerOp, Link, LoadWidth, Memory, Reg, Register, ShiftAddScale, StackAccess,
     TableJump, Target, Trap, Undecoded, decode, list_registers,
 };
-use oer_tools_analysis_riscv_model::*;
-use oer_tools_analysis_riscv_program::facts::ImageFacts;
+use oer_analysis_riscv_model::*;
+use oer_analysis_riscv_program::facts::ImageFacts;
+use oer_portable_address_space::{Address, Displacement, Image, Offset};
+use oer_portable_riscv::{clic, machine::float};
 use std::collections::BTreeSet;
 
 /// The refusal of a Zcmt table jump at `pc` in a function's code: no

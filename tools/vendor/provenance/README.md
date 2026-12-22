@@ -6,7 +6,7 @@ that function's fingerprint in `soc/<vendor>/<soc>/vendor/facts/provenance.toml`
 (see the [vendor evidence rules](../../../docs/source-policy.md#recovered-tables-and-coefficients)).
 
 The fingerprint is the one of
-[`oer-tools-analysis-function-identity`](../../analysis/function-identity/README.md),
+[`oer-analysis-function-identity`](../../../analysis/function-identity/README.md),
 which [`oer-tools-vendor-lineage`](../lineage/README.md) uses too.
 
 The other modules are the provenance check itself; `cargo vendor-check check
@@ -22,7 +22,7 @@ them:
   and vendor documents — and `check`, `violations`,
   `registered` and `update`;
 - `diff`: function-by-function classification of two archive revisions,
-  paired by the correspondence of `oer-tools-analysis-function-identity`
+  paired by the correspondence of `oer-analysis-function-identity`
   over symbol names, the statics of one name each by its member. A pair is `unchanged`, `references-renamed` (the same
   code, other external target names), `renamed` (the same code under
   another name), `changed` (its name, other code, with the body similarity)
@@ -35,7 +35,7 @@ them:
   cannot be read fails the run, naming it.
 
 The fingerprint's test pins one function's fingerprint and
-`oer-tools-analysis-elf` pins the relocation table: changing either changes
+`oer-analysis-elf` pins the relocation table: changing either changes
 registered fingerprints, which are then regenerated with
 `cargo vendor-check provenance --chip <chip> --rebuild` after
 `cargo vendor-check check provenance` passed with the previous fingerprints.

@@ -3,9 +3,9 @@
 //! function declaration. Global and PC-specific field discovery stay distinct.
 use crate::dwarf::{Entry, Reader, Unit, reference, text};
 use crate::{Fact, Resolutions, TransferKind};
+use oer_analysis_elf::dwarf::gimli;
+use oer_analysis_riscv_model::{Result, Work};
 use oer_portable_address_space::{Address, Image, Offset};
-use oer_tools_analysis_elf::dwarf::gimli;
-use oer_tools_analysis_riscv_model::{Result, Work};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod audit;

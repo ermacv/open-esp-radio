@@ -487,11 +487,11 @@ fn production_sources(directory: &Path, found: &mut Vec<(PathBuf, String)>) {
 
 /// The ELF crate names no architecture: what one architecture gives an ELF
 /// file (its relocations, functions, attributes, machine) is its reader's,
-/// `tools/analysis/riscv-program` for RV32.
+/// `analysis/riscv-program` for RV32.
 #[test]
 fn the_elf_crate_names_no_architecture() {
     let mut sources = Vec::new();
-    production_sources(&root().join("tools/analysis/elf/src"), &mut sources);
+    production_sources(&root().join("analysis/elf/src"), &mut sources);
     assert!(!sources.is_empty(), "the ELF crate has sources");
     let named: Vec<String> = sources
         .iter()
@@ -615,7 +615,7 @@ fn smoltcp_is_the_peer_of_the_networks_tests_alone() {
 /// (`oer-portable-riscv`) by its exact name. A package whose name merely
 /// holds `riscv` is not one: the ISA string's reader
 /// (`oer-portable-riscv-isa`) is portable data, and the `riscv-*` crates of
-/// `tools/analysis` are host tools, which no product reaches
+/// `analysis` are host tools, which no product reaches
 /// (`no_product_package_reaches_a_host_tool`).
 fn forbidden_dependency(name: &str) -> bool {
     name.split('-')
@@ -713,8 +713,8 @@ fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_r
     // A riscv-* crate of the tools: not by its name any more, but by its
     // role: a sans-IO package, the facts' model among the tools, takes no
     // host tool.
-    let decode = "tools/analysis/riscv-decode";
-    assert!(!forbidden_dependency("oer-tools-analysis-riscv-decode"));
+    let decode = "analysis/riscv-decode";
+    assert!(!forbidden_dependency("oer-analysis-riscv-decode"));
     let member = |path: &str, dependencies: &[&str]| Member {
         path: path.to_owned(),
         name: path.to_owned(),
@@ -3772,12 +3772,12 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
     };
     let tool = "tools/vendor/run";
     let members = [
-        member(tool, &["tools/test/journal", "tools/analysis/elf"]),
-        member("tools/analysis/elf", &[]),
-        member("hil/scenarios/aes", &["tools/analysis/elf"]),
+        member(tool, &["tools/test/journal", "analysis/elf"]),
+        member("analysis/elf", &[]),
+        member("hil/scenarios/aes", &["analysis/elf"]),
         member("soc/espressif/esp32s31/hal", &["tools/test/journal", tool]),
-        member("portable/time", &["tools/analysis/elf"]),
-        member("tools/test/journal", &["tools/analysis/elf"]),
+        member("portable/time", &["analysis/elf"]),
+        member("tools/test/journal", &["analysis/elf"]),
         member("examples/example", &["hil/scenarios/aes"]),
     ];
     assert_eq!(
@@ -3785,8 +3785,8 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
         BTreeSet::from(
             [
                 ("soc/espressif/esp32s31/hal", tool),
-                ("portable/time", "tools/analysis/elf"),
-                ("tools/test/journal", "tools/analysis/elf"),
+                ("portable/time", "analysis/elf"),
+                ("tools/test/journal", "analysis/elf"),
                 ("examples/example", "hil/scenarios/aes"),
             ]
             .map(|(from, to)| (from.to_owned(), to.to_owned()))
@@ -3910,18 +3910,18 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
     );
 }
 
-/// Whether a package under `tools/analysis` may depend on the workspace
+/// Whether a package under `analysis` may depend on the workspace
 /// package at `path`: the analyzer, `portable/`, the host's operating
 /// system and the journal.
 fn analysis_may_take(path: &str) -> bool {
-    path.starts_with("tools/analysis/")
+    path.starts_with("analysis/")
         || path.starts_with("portable/")
         || path.starts_with("tools/os/")
         || path == "tools/test/journal"
 }
 
 /// The edges, normal, build and dev, by which a package under
-/// `tools/analysis` takes a workspace package it may not.
+/// `analysis` takes a workspace package it may not.
 fn analysis_breaches(
     packages: &BTreeMap<String, toml::Value>,
     workspace: &toml::Value,
@@ -3929,7 +3929,7 @@ fn analysis_breaches(
 ) -> BTreeSet<String> {
     packages
         .iter()
-        .filter(|(path, _)| path.starts_with("tools/analysis/"))
+        .filter(|(path, _)| path.starts_with("analysis/"))
         .flat_map(|(from, manifest)| {
             ["dependencies", "build-dependencies", "dev-dependencies"]
                 .into_iter()
@@ -3947,7 +3947,7 @@ fn analysis_breaches(
 }
 
 /// The analyzer names no vendor and no chip: a package under
-/// `tools/analysis` depends only on the analyzer, `portable/`, `tools/os/`
+/// `analysis` depends only on the analyzer, `portable/`, `tools/os/`
 /// and `tools/test/journal`, with no exception.
 #[test]
 fn the_analyzer_takes_only_the_analyzer_portable_the_host_and_the_journal() {
@@ -3965,7 +3965,7 @@ fn the_analyzer_takes_only_the_analyzer_portable_the_host_and_the_journal() {
 #[test]
 fn the_analyzer_rule_refuses_every_edge_but_its_own() {
     let paths: BTreeMap<String, String> = [
-        ("oer-tools-analysis-elf", "tools/analysis/elf"),
+        ("oer-analysis-elf", "analysis/elf"),
         ("oer-portable-time", "portable/time"),
         ("oer-tools-os-durable", "tools/os/durable"),
         ("oer-tools-test-journal", "tools/test/journal"),
@@ -3998,14 +3998,14 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
         )
     };
     let own = [
-        "oer-tools-analysis-elf",
+        "oer-analysis-elf",
         "oer-portable-time",
         "oer-tools-os-durable",
         "oer-tools-test-journal",
         "clap",
     ];
     for table in ["dependencies", "build-dependencies", "dev-dependencies"] {
-        assert!(of("tools/analysis/riscv-execute", manifest(table, &own)).is_empty());
+        assert!(of("analysis/riscv-execute", manifest(table, &own)).is_empty());
         for refused in [
             "oer-soc-espressif-esp32s31-hal",
             "oer-tools-chip-facts",
@@ -4015,7 +4015,7 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
             "oer-tools-test-layers",
         ] {
             assert_eq!(
-                of("tools/analysis/riscv-execute", manifest(table, &[refused])).len(),
+                of("analysis/riscv-execute", manifest(table, &[refused])).len(),
                 1,
                 "{table} {refused}"
             );
@@ -4023,7 +4023,7 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
         // The command line is judged as every other package.
         assert_eq!(
             of(
-                "tools/analysis/cli",
+                "analysis/cli",
                 manifest(table, &["oer-tools-pins-artifacts", "oer-tools-chip-facts"])
             )
             .len(),
@@ -4031,7 +4031,7 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
             "{table}"
         );
     }
-    // A package outside `tools/analysis` is not judged.
+    // A package outside `analysis` is not judged.
     assert!(
         of(
             "tools/vendor/run",
@@ -10774,547 +10774,547 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_UNOWNED_ROWS,
     ),
     (
-        "tools/analysis/blobray-analysis/src/lib.rs",
+        "analysis/blobray-analysis/src/lib.rs",
         "clippy::cast_lossless",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-analysis/src/lib.rs",
+        "analysis/blobray-analysis/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-analysis/src/lib.rs",
+        "analysis/blobray-analysis/src/lib.rs",
         "clippy::cast_possible_wrap",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-analysis/src/lib.rs",
+        "analysis/blobray-analysis/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-analysis/src/lib.rs",
+        "analysis/blobray-analysis/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-analysis/src/lib.rs",
+        "analysis/blobray-analysis/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-analysis/src/lib.rs",
+        "analysis/blobray-analysis/src/lib.rs",
         "clippy::enum_glob_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-analysis/src/lib.rs",
+        "analysis/blobray-analysis/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-analysis/src/lib.rs",
+        "analysis/blobray-analysis/src/lib.rs",
         "clippy::large_types_passed_by_value",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-analysis/src/lib.rs",
+        "analysis/blobray-analysis/src/lib.rs",
         "clippy::wildcard_imports",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-application/src/lib.rs",
+        "analysis/blobray-application/src/lib.rs",
         "clippy::allow_attributes",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-application/src/lib.rs",
+        "analysis/blobray-application/src/lib.rs",
         "clippy::allow_attributes_without_reason",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-application/src/lib.rs",
+        "analysis/blobray-application/src/lib.rs",
         "clippy::cast_lossless",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-application/src/lib.rs",
+        "analysis/blobray-application/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-application/src/lib.rs",
+        "analysis/blobray-application/src/lib.rs",
         "clippy::cast_possible_wrap",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-application/src/lib.rs",
+        "analysis/blobray-application/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-application/src/lib.rs",
+        "analysis/blobray-application/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-application/src/lib.rs",
+        "analysis/blobray-application/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-application/src/lib.rs",
+        "analysis/blobray-application/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-application/src/lib.rs",
+        "analysis/blobray-application/src/lib.rs",
         "clippy::string_slice",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-application/src/lib.rs",
+        "analysis/blobray-application/src/lib.rs",
         "clippy::wildcard_imports",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-application/src/lib.rs",
+        "analysis/blobray-application/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-application/src/library.rs",
+        "analysis/blobray-application/src/library.rs",
         "clippy::too_many_arguments",
         2,
         "unknown, to read",
     ),
     (
-        "tools/analysis/blobray-application/src/library/queries.rs",
+        "analysis/blobray-application/src/library/queries.rs",
         "clippy::too_many_arguments",
         3,
         "unknown, to read",
     ),
     (
-        "tools/analysis/blobray-application/src/library/summaries.rs",
+        "analysis/blobray-application/src/library/summaries.rs",
         "clippy::too_many_arguments",
         6,
         "unknown, to read",
     ),
     (
-        "tools/analysis/blobray-application/src/mmio_diff.rs",
+        "analysis/blobray-application/src/mmio_diff.rs",
         "clippy::too_many_arguments",
         2,
         "unknown, to read",
     ),
     (
-        "tools/analysis/blobray-application/src/registers.rs",
+        "analysis/blobray-application/src/registers.rs",
         "clippy::too_many_arguments",
         1,
         "unknown, to read",
     ),
     (
-        "tools/analysis/blobray-artifacts/src/lib.rs",
+        "analysis/blobray-artifacts/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-artifacts/src/lib.rs",
+        "analysis/blobray-artifacts/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-artifacts/src/lib.rs",
+        "analysis/blobray-artifacts/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-artifacts/src/lib.rs",
+        "analysis/blobray-artifacts/src/lib.rs",
         "clippy::wildcard_imports",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-domain/src/lib.rs",
+        "analysis/blobray-domain/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-domain/src/lib.rs",
+        "analysis/blobray-domain/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-domain/src/lib.rs",
+        "analysis/blobray-domain/src/lib.rs",
         "clippy::trivially_copy_pass_by_ref",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-domain/src/lib.rs",
+        "analysis/blobray-domain/src/lib.rs",
         "clippy::wildcard_imports",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/lib.rs",
+        "analysis/cli/src/lib.rs",
         "clippy::cast_possible_wrap",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/lib.rs",
+        "analysis/cli/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/lib.rs",
+        "analysis/cli/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/lib.rs",
+        "analysis/cli/src/lib.rs",
         "clippy::match_wildcard_for_single_variants",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/lib.rs",
+        "analysis/cli/src/lib.rs",
         "clippy::trivially_copy_pass_by_ref",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/lib.rs",
+        "analysis/cli/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/lib.rs",
+        "analysis/cli/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/lib.rs",
+        "analysis/cli/src/lib.rs",
         "clippy::expect_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/lib.rs",
+        "analysis/cli/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray/src/main.rs",
+        "analysis/blobray/src/main.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/lib.rs",
+        "analysis/cli/src/lib.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/lib.rs",
+        "analysis/cli/src/lib.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/lib.rs",
+        "analysis/cli/src/lib.rs",
         "clippy::use_debug",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/cli/src/lib.rs",
+        "analysis/cli/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/elf/src/lib.rs",
+        "analysis/elf/src/lib.rs",
         "clippy::wildcard_imports",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/lib.rs",
+        "analysis/riscv-analysis/src/lib.rs",
         "clippy::allow_attributes",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/lib.rs",
+        "analysis/riscv-analysis/src/lib.rs",
         "clippy::allow_attributes_without_reason",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/lib.rs",
+        "analysis/riscv-analysis/src/lib.rs",
         "clippy::cast_lossless",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/lib.rs",
+        "analysis/riscv-analysis/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/lib.rs",
+        "analysis/riscv-analysis/src/lib.rs",
         "clippy::cast_possible_wrap",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/lib.rs",
+        "analysis/riscv-analysis/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/lib.rs",
+        "analysis/riscv-analysis/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/lib.rs",
+        "analysis/riscv-analysis/src/lib.rs",
         "clippy::enum_glob_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/lib.rs",
+        "analysis/riscv-analysis/src/lib.rs",
         "clippy::large_types_passed_by_value",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/lib.rs",
+        "analysis/riscv-analysis/src/lib.rs",
         "clippy::too_many_arguments",
         2,
         "unknown, to read",
     ),
     (
-        "tools/analysis/riscv-analysis/src/lib.rs",
+        "analysis/riscv-analysis/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/lib.rs",
+        "analysis/riscv-analysis/src/lib.rs",
         "clippy::expect_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/lib.rs",
+        "analysis/riscv-analysis/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/lib.rs",
+        "analysis/riscv-analysis/src/lib.rs",
         "clippy::unreachable",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/lib.rs",
+        "analysis/riscv-analysis/src/lib.rs",
         "clippy::unwrap_in_result",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/lib.rs",
+        "analysis/riscv-analysis/src/lib.rs",
         "clippy::unwrap_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/lib.rs",
+        "analysis/riscv-analysis/src/lib.rs",
         "clippy::wildcard_imports",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/tables.rs",
+        "analysis/riscv-analysis/src/tables.rs",
         "clippy::too_many_arguments",
         2,
         "unknown, to read",
     ),
     (
-        "tools/analysis/riscv-analysis/src/values.rs",
+        "analysis/riscv-analysis/src/values.rs",
         "clippy::too_many_arguments",
         3,
         "unknown, to read",
     ),
     (
-        "tools/analysis/riscv-analysis/src/values/alignment.rs",
+        "analysis/riscv-analysis/src/values/alignment.rs",
         "clippy::too_many_arguments",
         1,
         "unknown, to read",
     ),
     (
-        "tools/analysis/riscv-analysis/src/values/alignment/relations.rs",
+        "analysis/riscv-analysis/src/values/alignment/relations.rs",
         "clippy::too_many_arguments",
         4,
         "unknown, to read",
     ),
     (
-        "tools/analysis/riscv-decode/src/lib.rs",
+        "analysis/riscv-decode/src/lib.rs",
         "clippy::enum_glob_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-decode/src/lib.rs",
+        "analysis/riscv-decode/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-decode/src/lib.rs",
+        "analysis/riscv-decode/src/lib.rs",
         "clippy::option_option",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-lift/src/lib.rs",
+        "analysis/riscv-lift/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-lift/src/lib.rs",
+        "analysis/riscv-lift/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-lift/src/lib.rs",
+        "analysis/riscv-lift/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-lift/src/lib.rs",
+        "analysis/riscv-lift/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-lift/src/lib.rs",
+        "analysis/riscv-lift/src/lib.rs",
         "clippy::unwrap_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-lift/src/lib.rs",
+        "analysis/riscv-lift/src/lib.rs",
         "clippy::wildcard_imports",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-model/src/lib.rs",
+        "analysis/riscv-model/src/lib.rs",
         "clippy::cast_lossless",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-model/src/lib.rs",
+        "analysis/riscv-model/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-model/src/lib.rs",
+        "analysis/riscv-model/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-model/src/lib.rs",
+        "analysis/riscv-model/src/lib.rs",
         "clippy::expect_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-model/src/lib.rs",
+        "analysis/riscv-model/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-model/src/lib.rs",
+        "analysis/riscv-model/src/lib.rs",
         "clippy::unreachable",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-model/src/lib.rs",
+        "analysis/riscv-model/src/lib.rs",
         "clippy::wildcard_imports",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-program/src/lib.rs",
+        "analysis/riscv-program/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-program/src/lib.rs",
+        "analysis/riscv-program/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-program/src/lib.rs",
+        "analysis/riscv-program/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-program/src/lib.rs",
+        "analysis/riscv-program/src/lib.rs",
         "clippy::wildcard_imports",
         1,
         "host tool: the rule covers the code an image reaches",

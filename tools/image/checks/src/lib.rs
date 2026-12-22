@@ -107,11 +107,11 @@ pub mod test_support;
 
 /// The set of a file that declares every name the decoder decodes.
 #[cfg(test)]
-pub(crate) fn every_decoded() -> oer_tools_analysis_riscv_decode::Extensions {
-    match oer_tools_analysis_riscv_decode::FileSet::read(Some(
+pub(crate) fn every_decoded() -> oer_analysis_riscv_decode::Extensions {
+    match oer_analysis_riscv_decode::FileSet::read(Some(
         "rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp",
     )) {
-        Ok(oer_tools_analysis_riscv_decode::FileSet::Declared(declared)) => declared.set,
+        Ok(oer_analysis_riscv_decode::FileSet::Declared(declared)) => declared.set,
         other => panic!("the tests' string declares a set: {other:?}"),
     }
 }
@@ -230,7 +230,7 @@ fn forbidden_rom(
 }
 
 /// An audit of the runtime ELF that the caller adds to the checks.
-pub type Audit = Box<dyn Fn(&oer_tools_analysis_elf::Executable<'_>) -> Result<()> + Send + Sync>;
+pub type Audit = Box<dyn Fn(&oer_analysis_elf::Executable<'_>) -> Result<()> + Send + Sync>;
 
 /// One check a developer can request.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -359,7 +359,7 @@ fn rom_code(
         &profile.facts.id,
         &rom.elf,
     )?)?;
-    let elf = oer_tools_analysis_elf::Executable::read(&bytes)?;
+    let elf = oer_analysis_elf::Executable::read(&bytes)?;
     elf.sections()
         .filter(|section| section.allocated && section.executable && section.size > 0)
         .map(|section| {
@@ -1012,7 +1012,7 @@ impl Gates {
         }
         if let Some(audit) = &self.audit {
             let result = ran((|| -> Result<()> {
-                audit(&oer_tools_analysis_elf::Executable::read(
+                audit(&oer_analysis_elf::Executable::read(
                     &input.fs.read(input.elf)?,
                 )?)
             })());

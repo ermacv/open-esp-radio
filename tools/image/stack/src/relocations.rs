@@ -1,7 +1,7 @@
 //! Consumer projections of the image's structural address-use index.
+use oer_analysis_riscv_model::{Result, Work};
+use oer_analysis_riscv_program::facts::{ImageFacts, addresses::AddressUse};
 use oer_portable_address_space::{Address, Image};
-use oer_tools_analysis_riscv_model::{Result, Work};
-use oer_tools_analysis_riscv_program::facts::{ImageFacts, addresses::AddressUse};
 
 /// Every numerical address taken through a symbol or absolute relocation.
 /// Keep this consumer's existing policy: direct section targets do not enter
@@ -25,7 +25,7 @@ pub fn taken_addresses(
 pub(super) fn taken_address(address_use: &AddressUse<'_>) -> Option<Address<Image>> {
     if matches!(
         address_use.relocation.target,
-        oer_tools_analysis_elf::Target::Section(_) | oer_tools_analysis_elf::Target::Other
+        oer_analysis_elf::Target::Section(_) | oer_analysis_elf::Target::Other
     ) {
         None
     } else {
@@ -63,8 +63,8 @@ pub(super) fn function_use(
         .canonical()
         .map(Address::new)
         .ok_or_else(|| {
-            oer_tools_analysis_riscv_model::Error::new(
-                oer_tools_analysis_riscv_model::ErrorCode::Integrity,
+            oer_analysis_riscv_model::Error::new(
+                oer_analysis_riscv_model::ErrorCode::Integrity,
                 "address-use value exceeds RV32",
             )
         })?;
