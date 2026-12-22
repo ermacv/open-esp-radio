@@ -99,6 +99,11 @@ operations by hash to element and 42 by hunting and pecking, the keys 4. An
 engine that stops ends that attempt with `StaSaeFailure::EngineStopped`, which
 is no word about the password, and nothing is asked again.
 
+An access point may send its Confirm with its Commit, or while the station
+computes the keys. The last such Confirm is kept and read once our own went; a
+wrong one ends the attempt then. The station associates right after its own
+Confirm in that case.
+
 An exchange that is given up with its operation on its way (a leave, a stop,
 `Station::finish`) waits for nothing. The station keeps the one fact that a
 completion is still to come, across a restart, and the completion says

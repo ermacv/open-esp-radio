@@ -10,12 +10,15 @@ use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_core_security_rsn::sae::SaePassword;
 use oer_protocols_ieee80211_core_security_rsn::sae::anti_clogging::{SaeTokenKey, SaeTokenPeriod};
-use oer_protocols_ieee80211_core_security_rsn::sae::computation::SaeCredential;
+use oer_protocols_ieee80211_core_security_rsn::sae::computation::{Progress, SaeCredential};
 use oer_protocols_ieee80211_core_security_rsn::sae::responder::{
     SaeAccepted, SaeLent, SaePolicy, SaeReceived, SaeReply, SaeResponder,
 };
+use oer_protocols_ieee80211_core_security_rsn::sae::station::SaeCommitting;
 use oer_protocols_ieee80211_core_security_rsn::sae::token::{SaeTokenDerivation, SaeTokenProgress};
 use oer_protocols_ieee80211_wire::management::AuthenticationTransaction;
+use oer_protocols_ieee80211_wire::sae::{SAE_COMMIT_LEN, SaeCommitValues};
+use oer_protocols_ieee80211_wire::security::SaePwe;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
 /// A curve engine in software that counts what it was asked, and stops at the
@@ -61,6 +64,55 @@ pub(crate) fn credential(ssid: &[u8], password: &[u8]) -> SaeCredential {
         let completion = oer_portable_curve_software::run(derivation.operation().unwrap());
         if let SaeTokenProgress::Derived(token) = derivation.completed(completion).unwrap() {
             return SaeCredential { password, token };
+        }
+    }
+}
+
+/// An access point that says its Commit and its Confirm at once, as the
+/// standard's side does that has the other's Commit before its own went.
+pub(crate) struct Eager {
+    pub commit: Vec<u8>,
+    pub confirm: Vec<u8>,
+}
+
+impl Eager {
+    /// Its answer to the station's Commit `body`, by `pwe`.
+    pub fn new(
+        local: [u8; 6],
+        station: [u8; 6],
+        credential: &SaeCredential,
+        pwe: SaePwe,
+        body: &[u8],
+    ) -> Self {
+        let (local, station) = (Eui48::new(local), Eui48::new(station));
+        let mut committing = SaeCommitting::new(credential, pwe, local, station).unwrap();
+        let committed = loop {
+            let completion =
+                oer_portable_curve_software::run(committing.operation(credential).unwrap());
+            match committing
+                .completed(completion, credential, &mut Draws(0x40))
+                .unwrap()
+            {
+                Progress::Next(next) => committing = next,
+                Progress::Done(committed) => break committed,
+            }
+        };
+        let mut commit = [0; SAE_COMMIT_LEN];
+        let length = committed.values().encode(None, pwe, &mut commit).unwrap();
+        let claim = committed
+            .offered(SaeCommitValues::parse(body, pwe).unwrap())
+            .unwrap();
+        let mut keying = committed.keying(claim);
+        let keys = loop {
+            let completion = oer_portable_curve_software::run(keying.operation().unwrap());
+            match keying.completed(completion).unwrap() {
+                Progress::Next(next) => keying = next,
+                Progress::Done(keys) => break keys,
+            }
+        };
+        Self {
+            commit: commit[..length].to_vec(),
+            confirm: keys.own_confirm(1).to_vec(),
         }
     }
 }

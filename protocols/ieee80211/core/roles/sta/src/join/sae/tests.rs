@@ -1,4 +1,4 @@
-use super::peer::{AccessPoint, Curve, Draws, credential};
+use super::peer::{AccessPoint, Curve, Draws, Eager, credential};
 use super::*;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use std::vec::Vec;
@@ -399,4 +399,135 @@ fn confirmation_deadline_overflow_keeps_no_live_exchange() {
         Some(Err(StaSaeFailure::DeadlineOverflow))
     );
     over(&mut station);
+}
+
+/// Where the access point's Confirm comes: before each of the keys' four
+/// operations, while each is out, and when ours is to go.
+const POINTS: usize = 9;
+
+/// Take a station by `pwe` to its Confirm with `early` heard at each point
+/// `at` names, and hand that Confirm out.
+fn confirming(
+    pwe: SaePwe,
+    early: &dyn Fn(&Eager, usize) -> Option<Vec<u8>>,
+) -> (Station, Result<(), StaSaeFailure>) {
+    let (mut station, sent) = start(pwe, Instant::EPOCH);
+    let eager = Eager::new(BSSID, LOCAL, &station.credential, pwe, sent.body());
+    let theirs = from_access_point(1, sent.status_code.value(), &eager.commit);
+    let _going = station.hear(&theirs, Instant::EPOCH);
+    for point in 0..POINTS {
+        let completion = if point % 2 == 1 {
+            let operation = station.exchange.operation(&station.credential).unwrap();
+            Some(station.curve.run(operation))
+        } else {
+            None
+        };
+        if let Some(body) = early(&eager, point) {
+            let event = station.hear(&from_access_point(2, 0, &body), Instant::EPOCH);
+            if let StaSaeEvent::Failed(reason) = event {
+                return (station, Err(reason));
+            }
+        }
+        // Nothing of it is read before ours went.
+        assert!(matches!(station.exchange.read_early(), StaSaeEvent::Going));
+        if let Some(completion) = completion {
+            let event = station
+                .exchange
+                .completed(completion, &station.credential, &mut Draws(0));
+            assert!(matches!(event, StaSaeEvent::Going));
+        }
+    }
+    assert_eq!(station.exchange.computing(), None);
+    let _confirm = station.sent(Instant::EPOCH);
+    (station, Ok(()))
+}
+
+/// An access point that answers with its Commit and its Confirm together, at
+/// whatever point of the computation the Confirm is heard.
+#[test]
+fn a_confirm_that_comes_before_ours_went_is_read_once_it_did() {
+    for pwe in METHODS {
+        for heard_at in 0..POINTS {
+            let (mut station, went) = confirming(pwe, &|eager, point| {
+                (point == heard_at).then(|| eager.confirm.clone())
+            });
+            assert_eq!(went, Ok(()));
+            assert_eq!(station.exchange.next_deadline(), None, "it is here");
+            assert!(
+                matches!(station.exchange.read_early(), StaSaeEvent::Authenticated(_)),
+                "{pwe:?} at {heard_at}"
+            );
+            over(&mut station);
+        }
+    }
+}
+
+/// The last one that came counts, and a wrong one ends the attempt when ours
+/// went, as one that comes after it does.
+#[test]
+fn the_last_early_confirm_counts_and_a_wrong_one_ends_the_attempt() {
+    let wrong = |eager: &Eager| {
+        let mut body = eager.confirm.clone();
+        body[2] ^= 1;
+        body
+    };
+    let (mut station, _) = confirming(SaePwe::HashToElement, &|eager, point| match point {
+        1 => Some(wrong(eager)),
+        4 => Some(eager.confirm.clone()),
+        _ => None,
+    });
+    assert!(matches!(
+        station.exchange.read_early(),
+        StaSaeEvent::Authenticated(_)
+    ));
+    let (mut station, _) = confirming(SaePwe::HashToElement, &|eager, point| match point {
+        1 => Some(eager.confirm.clone()),
+        8 => Some(wrong(eager)),
+        _ => None,
+    });
+    assert!(matches!(
+        station.exchange.read_early(),
+        StaSaeEvent::Failed(StaSaeFailure::Protocol(SaeError::ConfirmMismatch))
+    ));
+    over(&mut station);
+    // A body that is none ends it at once, whatever the keys will be.
+    for point in [0, 8] {
+        let (mut station, went) = confirming(SaePwe::HashToElement, &|eager, at| {
+            (at == point).then(|| eager.confirm[..33].to_vec())
+        });
+        assert_eq!(went, Err(StaSaeFailure::Protocol(SaeError::Malformed)));
+        over(&mut station);
+    }
+}
+
+/// A refusal of a Confirm that did not go is nothing, and one that comes with
+/// none early is awaited for its two seconds.
+#[test]
+fn an_early_refusal_is_ignored_and_a_slow_access_point_is_awaited() {
+    let (mut station, sent) = start(SaePwe::HashToElement, Instant::EPOCH);
+    let eager = Eager::new(
+        BSSID,
+        LOCAL,
+        &station.credential,
+        SaePwe::HashToElement,
+        sent.body(),
+    );
+    let _going = station.hear(&from_access_point(1, 126, &eager.commit), Instant::EPOCH);
+    assert!(matches!(
+        station.hear(&from_access_point(2, 15, &[]), Instant::EPOCH),
+        StaSaeEvent::Going
+    ));
+    assert!(matches!(station.compute(), StaSaeEvent::Going));
+    let _confirm = station.sent(Instant::EPOCH);
+    assert!(matches!(station.exchange.read_early(), StaSaeEvent::Going));
+    let last = station
+        .exchange
+        .next_deadline()
+        .unwrap()
+        .checked_sub(Duration::from_micros(1))
+        .unwrap();
+    assert!(matches!(
+        station.hear(&from_access_point(2, 0, &eager.confirm), last),
+        StaSaeEvent::Authenticated(_)
+    ));
 }

@@ -810,6 +810,38 @@ fn a_finished_run_leaves_its_operation_to_the_engine() {
     }
 }
 
+/// The machine says its Commit when the keys are there: a station that
+/// answers it in the same moment is authenticated, and nothing it says before
+/// is lost, since it has nothing to answer.
+#[test]
+fn our_commit_goes_after_the_last_operation() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = serving(&mut slot);
+    bench.curve = CurveEngine::Holds(Vec::new());
+    let mut client = Client::wpa3(1);
+    let (commit, frame) = client.commit();
+    let mut did = bench.hear(&frame);
+    for _ in 0..6 {
+        assert_eq!(did, "compute");
+        let CurveEngine::Holds(held) = &mut bench.curve else {
+            panic!("the engine holds");
+        };
+        let completion = held.pop().unwrap();
+        bench.ap.computed(completion, at(1), &mut bench.random);
+        did = bench.steps();
+    }
+    assert_eq!(did, "sae: commit 126");
+    let keys = client.keys(commit, &bench.frame);
+    let confirm = client.sae(2, 0, &keys.own_confirm(1));
+    assert_eq!(
+        bench.take(&confirm, Integrity::Unverified),
+        ApReceived::Taken
+    );
+    bench.sae_ended();
+    assert_eq!(bench.steps(), "sae: confirm 0");
+    assert_eq!(bench.state(0), "authenticated");
+}
+
 /// No secret of a client outlives the run, by either end of it.
 #[test]
 fn the_pmks_of_a_run_end_with_it() {
