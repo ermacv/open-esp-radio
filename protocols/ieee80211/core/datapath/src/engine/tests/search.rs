@@ -28,7 +28,6 @@ use std::time::Instant as Clock;
 
 const TIDS: [WmmUserPriority; 2] = [WmmUserPriority::UP0, WmmUserPriority::UP3];
 const WINDOW: u16 = 2;
-const CAPACITY: u16 = 3;
 const POOL: usize = 3;
 const BUDGET: u8 = 2;
 const ATTEMPTS: u8 = 2;
@@ -787,13 +786,6 @@ impl<'w, 'id> World<'w, 'id> {
                 }
             }
         };
-        if ask == Ask::Link {
-            self.engine.aggregate_rate(&AggregateRate {
-                rate: ht(),
-                max_subframes: CAPACITY,
-                max_length: 65_535,
-            });
-        }
         answer
     }
 

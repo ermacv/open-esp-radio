@@ -71,7 +71,7 @@ pub const fn calibrated_power<K: oer_protocols_ieee80211_contracts_port::Ieee802
 }
 
 mod aggregate;
-pub use aggregate::{AggregateRetry, MAX_AGGREGATE, PpduLimit};
+pub use aggregate::{AggregateRetry, MAX_AGGREGATE};
 pub mod cost;
 pub mod engine;
 pub mod events;

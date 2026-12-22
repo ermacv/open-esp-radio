@@ -533,6 +533,21 @@ impl HeRate {
         )
     }
 
+    /// What precedes the data of an HE SU PPDU at this rate, in nanoseconds:
+    /// L-STF, L-LTF, L-SIG, RL-SIG, HE-SIG-A and HE-STF, then the HE-LTFs,
+    /// one a stream and four for three (802.11ax-2021 27.4.3).
+    const fn preamble_ns(self) -> u64 {
+        let ltf: u64 = match self.gi_ltf {
+            HeGiLtf::Ltf1xGi800Ns => 3_200,
+            HeGiLtf::Ltf2xGi800Ns | HeGiLtf::Ltf2xGi1600Ns => 6_400,
+            HeGiLtf::Ltf4xGi3200Ns => 12_800,
+        };
+        let streams = self.spatial_streams.0 as u64;
+        let ltfs = if streams > 2 { 4 } else { streams };
+        let ltf_ns = ltf.saturating_add(self.gi_ltf.guard_interval().get());
+        36_000_u64.saturating_add(ltfs.saturating_mul(ltf_ns))
+    }
+
     /// [`Self::data_bits_per_symbol`] in the width times are counted in.
     const fn data_bits_wide(self) -> (u64, u64) {
         let (numerator, denominator) = self.data_bits_per_symbol();
@@ -687,13 +702,7 @@ impl PhyRate {
         let psdu_bits = checked!(8_u64.checked_mul(psdu_octets as u64));
         let micros = match self {
             Self::Legacy(rate) if !rate.is_ofdm() => {
-                let preamble: u64 = match rate {
-                    LegacyRate::Dsss2M(DsssPreamble::Short)
-                    | LegacyRate::Cck5M5(DsssPreamble::Short)
-                    | LegacyRate::Cck11M(DsssPreamble::Short) => 96,
-                    _ => 192,
-                };
-                checked!(preamble.checked_add(checked!(ceil_div(
+                checked!(dsss_preamble(rate).checked_add(checked!(ceil_div(
                     checked!(psdu_bits.checked_mul(1_000)),
                     rate.kbps() as u64
                 ))))
@@ -732,21 +741,12 @@ impl PhyRate {
                 } else {
                     checked!(4_u64.checked_mul(symbols))
                 };
-                // L-STF, L-LTF, L-SIG, HT-SIG, HT-STF and HT-LTFs (19.4.3).
-                let ltfs = if streams > 2 { 4 } else { streams };
                 checked!(
-                    checked!(
-                        checked!(36_u64.checked_add(checked!(
-                            4_u64.checked_mul(checked!(ltfs.checked_sub(1)))
-                        )))
-                        .checked_add(data)
-                    )
-                    .checked_add(SIGNAL_EXTENSION)
+                    checked!(ht_preamble(streams).checked_add(data)).checked_add(SIGNAL_EXTENSION)
                 )
             }
             Self::He(rate) => {
                 let (numerator, denominator) = rate.data_bits_wide();
-                let streams = rate.spatial_streams.0 as u64;
                 // BCC tail bound: one encoder per 600 Mb/s (802.11ax-2021 27.4.3).
                 let encoders = checked!(ceil_div(rate.nominal_kbps() as u64, 600_000));
                 let bits = checked!(
@@ -758,22 +758,9 @@ impl PhyRate {
                 let symbols =
                     checked!(ceil_div(checked!(bits.checked_mul(denominator)), numerator));
                 let guard_ns = rate.gi_ltf.guard_interval().get();
-                let ltf: u64 = match rate.gi_ltf {
-                    HeGiLtf::Ltf1xGi800Ns => 3_200,
-                    HeGiLtf::Ltf2xGi800Ns | HeGiLtf::Ltf2xGi1600Ns => 6_400,
-                    HeGiLtf::Ltf4xGi3200Ns => 12_800,
-                };
-                let ltf_ns = checked!(ltf.checked_add(guard_ns));
-                // L-STF, L-LTF, L-SIG, RL-SIG, HE-SIG-A, HE-STF, then
-                // HE-LTFs and data symbols (27.4.3).
-                let ns = checked!(
-                    checked!(36_000_u64.checked_add(checked!(
-                        (if streams > 2 { 4 } else { streams }).checked_mul(ltf_ns)
-                    )))
-                    .checked_add(checked!(
-                        symbols.checked_mul(checked!(12_800_u64.checked_add(guard_ns)))
-                    ))
-                );
+                let ns = checked!(rate.preamble_ns().checked_add(checked!(
+                    symbols.checked_mul(checked!(12_800_u64.checked_add(guard_ns)))
+                )));
                 checked!(
                     checked!(checked!(ceil_div(ns, 1_000)).checked_add(16))
                         .checked_add(SIGNAL_EXTENSION)
@@ -784,6 +771,74 @@ impl PhyRate {
             Ok(micros) => Some(Duration::from_micros(micros.get())),
             Err(_) => None,
         }
+    }
+
+    /// The longest PSDU, in octets, whose PPDU at this rate lasts at most
+    /// `limit` by [`Self::max_ppdu_duration`]: that function's inverse, each
+    /// format's terms and clauses its own. `None` where no PSDU fits, not
+    /// even an empty one. A length past a `u32` is answered as its largest.
+    pub const fn max_psdu_within(self, limit: Duration) -> Option<u32> {
+        macro_rules! checked {
+            ($value:expr) => {
+                match $value {
+                    Some(value) => value,
+                    None => return None,
+                }
+            };
+        }
+        const SIGNAL_EXTENSION: u64 = 6;
+        let limit = limit.as_micros();
+        // What the data symbols carry, less SERVICE and the BCC tails.
+        let psdu_bits = match self {
+            Self::Legacy(rate) if !rate.is_ofdm() => {
+                let data = checked!(limit.checked_sub(dsss_preamble(rate)));
+                checked!(data.checked_mul(rate.kbps() as u64)) / 1_000
+            }
+            Self::Legacy(rate) => {
+                let data = checked!(limit.checked_sub(20 + SIGNAL_EXTENSION));
+                let bits_per_symbol = checked!((rate.kbps() as u64).checked_mul(4)) / 1_000;
+                checked!(checked!((data / 4).checked_mul(bits_per_symbol)).checked_sub(16 + 6))
+            }
+            Self::Ht(rate) => {
+                let data = checked!(limit.checked_sub(checked!(
+                    ht_preamble(rate.mcs.spatial_streams() as u64).checked_add(SIGNAL_EXTENSION)
+                )));
+                // Short GI: the symbols whose 3.6 us each, rounded up to
+                // 4 us together, last at most the data's whole 4 us.
+                let symbols = if rate.short_gi {
+                    checked!((data / 4).checked_mul(10)) / 9
+                } else {
+                    data / 4
+                };
+                let encoders = checked!(ceil_div(rate.nominal_kbps() as u64, 300_000));
+                checked!(
+                    checked!(symbols.checked_mul(rate.parameters().2)).checked_sub(checked!(
+                        16_u64.checked_add(checked!(6_u64.checked_mul(encoders)))
+                    ))
+                )
+            }
+            Self::He(rate) => {
+                let (numerator, denominator) = rate.data_bits_wide();
+                let whole = checked!(limit.checked_sub(16 + SIGNAL_EXTENSION));
+                let data =
+                    checked!(checked!(whole.checked_mul(1_000)).checked_sub(rate.preamble_ns()));
+                let symbol = checked!(12_800_u64.checked_add(rate.gi_ltf.guard_interval().get()));
+                let symbols = checked!(data.checked_div(symbol));
+                let encoders = checked!(ceil_div(rate.nominal_kbps() as u64, 600_000));
+                checked!(
+                    checked!(checked!(symbols.checked_mul(numerator)).checked_div(denominator))
+                        .checked_sub(checked!(
+                            16_u64.checked_add(checked!(6_u64.checked_mul(encoders)))
+                        ))
+                )
+            }
+        };
+        Some(
+            match oer_portable_bounded::bits::U64::<32>::new(psdu_bits / 8) {
+                Ok(octets) => octets.to_u32(),
+                Err(_) => u32::MAX,
+            },
+        )
     }
 
     /// The instant, in nanoseconds from the start of a PPDU at this rate, at
@@ -815,17 +870,10 @@ impl PhyRate {
         let nanos = match self {
             Self::Legacy(rate) if !rate.is_ofdm() => {
                 // No SERVICE field: the PLCP header lies in the preamble.
-                let preamble: u64 = match rate {
-                    LegacyRate::Dsss2M(DsssPreamble::Short)
-                    | LegacyRate::Cck5M5(DsssPreamble::Short)
-                    | LegacyRate::Cck11M(DsssPreamble::Short) => 96,
-                    _ => 192,
-                };
                 checked!(
-                    checked!(preamble.checked_mul(1_000)).checked_add(checked!(ceil_div(
-                        checked!(bits.checked_mul(1_000_000)),
-                        rate.kbps() as u64
-                    )))
+                    checked!(dsss_preamble(rate).checked_mul(1_000)).checked_add(checked!(
+                        ceil_div(checked!(bits.checked_mul(1_000_000)), rate.kbps() as u64)
+                    ))
                 )
             }
             Self::Legacy(rate) => {
@@ -837,15 +885,8 @@ impl PhyRate {
             Self::Ht(rate) => {
                 // HT-mixed preamble and its HT-LTFs, then 4 us or 3.6 us
                 // symbols of N_DBPS bits (19.4.3).
-                let streams = rate.mcs.spatial_streams() as u64;
-                let ltfs = if streams > 2 { 4 } else { streams };
                 let preamble =
-                    checked!(
-                        checked!(36_u64.checked_add(checked!(
-                            4_u64.checked_mul(checked!(ltfs.checked_sub(1)))
-                        )))
-                        .checked_mul(1_000)
-                    );
+                    checked!(ht_preamble(rate.mcs.spatial_streams() as u64).checked_mul(1_000));
                 let symbols = checked!(ceil_div(data, rate.parameters().2));
                 let symbol_ns: u64 = if rate.short_gi { 3_600 } else { 4_000 };
                 checked!(preamble.checked_add(checked!(symbols.checked_mul(symbol_ns))))
@@ -854,20 +895,10 @@ impl PhyRate {
                 // L-STF to HE-STF, the HE-LTFs, then symbols of 12.8 us
                 // plus the guard interval over exact N_DBPS (27.4.3).
                 let (numerator, denominator) = rate.data_bits_wide();
-                let streams = rate.spatial_streams.0 as u64;
                 let guard_ns = rate.gi_ltf.guard_interval().get();
-                let ltf: u64 = match rate.gi_ltf {
-                    HeGiLtf::Ltf1xGi800Ns => 3_200,
-                    HeGiLtf::Ltf2xGi800Ns | HeGiLtf::Ltf2xGi1600Ns => 6_400,
-                    HeGiLtf::Ltf4xGi3200Ns => 12_800,
-                };
-                let ltf_ns = checked!(ltf.checked_add(guard_ns));
-                let preamble = checked!(36_000_u64.checked_add(checked!(
-                    (if streams > 2 { 4 } else { streams }).checked_mul(ltf_ns)
-                )));
                 let symbols =
                     checked!(ceil_div(checked!(data.checked_mul(denominator)), numerator));
-                checked!(preamble.checked_add(checked!(
+                checked!(rate.preamble_ns().checked_add(checked!(
                     symbols.checked_mul(checked!(12_800_u64.checked_add(guard_ns)))
                 )))
             }
@@ -886,6 +917,25 @@ oer_portable_wire::bitfield! {
 
 #[cfg(test)]
 mod tests;
+
+/// The preamble and header of a DSSS or CCK PPDU at `rate`, in microseconds
+/// (IEEE Std 802.11-2020 15.4.3).
+const fn dsss_preamble(rate: LegacyRate) -> u64 {
+    match rate {
+        LegacyRate::Dsss2M(DsssPreamble::Short)
+        | LegacyRate::Cck5M5(DsssPreamble::Short)
+        | LegacyRate::Cck11M(DsssPreamble::Short) => 96,
+        _ => 192,
+    }
+}
+
+/// What precedes the data of an HT-mixed PPDU of `streams` streams, in
+/// microseconds: L-STF, L-LTF, L-SIG, HT-SIG, HT-STF and the HT-LTFs, one a
+/// stream and four for three (IEEE Std 802.11-2020 19.4.3).
+const fn ht_preamble(streams: u64) -> u64 {
+    let ltfs = if streams > 2 { 4 } else { streams };
+    32_u64.saturating_add(ltfs.saturating_mul(4))
+}
 
 /// Ceiling division which refuses a zero divisor and an unrepresentable result.
 const fn ceil_div(value: u64, divisor: u64) -> Option<u64> {

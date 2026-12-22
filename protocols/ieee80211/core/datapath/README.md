@@ -63,10 +63,11 @@ its own: every instant and every arena is its caller's. It holds today:
   it went at, one SIFS and the response at the lowest mandatory rate of its
   modulation class; nothing for a transmission that never reached the air,
   unknown where a rate cannot be timed or the end is not known;
-- the A-MPDU limits (`PpduLimit`: the port's subframes, the lower of the
+- the A-MPDU bound (`PpduLimit`: the port's subframes, the lower of the
   access point's Maximum A-MPDU Length and the port's length at the
-  aggregate's rate, and the rate's PPDU time limit,
-  `PhyRate::max_txtime`) and the attempts an aggregate's member may miss
+  aggregate's rate, and what its PPDU holds in its time on the air), made at
+  each publication of the rate the aggregate goes at, and the attempts an
+  aggregate's member may miss
   (`AggregateRetry`) under the station's transmit agreements.
 
 The engine's receive half. Each section that touches received units
@@ -161,9 +162,8 @@ the next sequence number of its TID, the CCMP header of the key's next
 packet number, LLC/SNAP), written by `StaDataHeaderTemplate::write_before`,
 which cannot fail; the network's memory goes home at once. An access
 category is laid while the frames that wait in its list, those not in the
-chain out, are fewer than its next publication takes (the TID's
-`PpduLimit` in subframes, one for a TID without an operational
-agreement): the frames a settlement kept count, and the hardware queue
+chain out, are fewer than its next publication takes (the port's subframes
+under an operational agreement on an HT link, one without): the frames a settlement kept count, and the hardware queue
 may be sending, so that the next chain is laid during this one's air and
 published in the turn of its settlement. The port's one read of a queue
 answers both numbers, the list and the chain out (`TxPort::queue`,
@@ -175,10 +175,11 @@ the air in the same turn.
 `DataPlane::publish` asks the port to publish each access category's
 list as the caller's rate plan gives its PPDU (`Publishing::Went` or
 `Nothing`): the head's record names it, an A-MPDU under the TID's
-agreement when the record after the head joins (`Ppdu::Aggregate`, with
-the access point's spacing and the protection the BSS asks), else a single
-MPDU (`Ppdu::Single`, one transmission at one stage: a rate and a
-protection), so the frames of a TID whose agreement ended drain one MPDU
+agreement when the rate policy gives it a rate and the record after the
+head joins within what that rate sends in the aggregate's time
+(`Ppdu::Aggregate`, with the access point's spacing and the protection the
+BSS asks), else a single MPDU (`Ppdu::Single`, one transmission at one
+stage: a rate and a protection), so the frames of a TID whose agreement ended drain one MPDU
 at a time; each next record joins while it is of the head's TID and link,
 inside the window and within the bound. A head of an ended link is
 withdrawn, left behind; a head whose MSDU outlived its access category's
@@ -187,7 +188,10 @@ head whose single plan is shorter now than its single transmissions is
 withdrawn at its retry limit. Only a head is read so: a frame behind it waits for its turn at the head or for
 its settlement. The rate selection answers the kind the plane asks in its
 own type (`PlanRates::single`, a retry plan; `PlanRates::aggregate`, an
-aggregate's rates), so no answer is of a kind the plane did not ask. The
+aggregate's rate), so no answer is of a kind the plane did not ask. An
+aggregate's rate may be asked and not used, so a policy changes nothing by
+being asked; `None` for an aggregate sends the head as a single, and only a
+single's `None` leaves the list waiting. The
 plan is asked at each publication and each settlement, never kept: the
 frame's single transmissions pick its stage of the plan as it is now, and
 no plan sends nothing and keeps the frame. A frame withdrawn at a
@@ -195,6 +199,14 @@ publication under its TID's agreement moves the window past it, to the
 number after its own: every number of the TID before the head's left the
 port settled, since a TID's frames lie in one category in order and no
 chain of the category is on the air while it publishes.
+
+An aggregate's time is the lower of its PPDU's own longest
+(`PhyRate::max_txtime`) and what the category's TXOP limit leaves of the
+exchange around it: its BlockAck a SIFS after it, at the lowest mandatory
+rate, and the control exchange that protects it (`cost::aggregate_air`). A
+limit of zero bounds nothing. The limit is the plane's alone: it is read of
+the set in force as the aggregate is published and never crosses the port.
+A single MPDU is not cut by the limit: nothing here fragments it.
 
 `DataPlane::completed` settles the first chain that ended (`TxPort::settle`):
 acknowledged frames are delivered; missing ones are kept where they lie,

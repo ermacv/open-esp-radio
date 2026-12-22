@@ -159,7 +159,9 @@ pub trait Rates<'id, K> {
     ) -> Option<RetryPlan<PortRate<'id, K>>>;
 
     /// The rates of an aggregate of a publication's `plan` to `peer`;
-    /// `None` when the policy gives none now, and the list waits.
+    /// `None` when the policy sends no aggregate now, and the list's head
+    /// goes as a single MPDU. The answer may stay unused, and being asked
+    /// changes nothing in the policy ([`PlanRates::aggregate`]).
     fn planned_aggregate<const PEERS: usize>(
         &mut self,
         peer: Peer<PEERS>,
@@ -2210,7 +2212,10 @@ where
             let running = &mut engine.places;
             // The link's data state into the plane's variant: a copy, once
             // an association.
-            running.form.plane.link(data);
+            running
+                .form
+                .plane
+                .link(data, turn.port.ampdu_capabilities());
         }
         engine.link(peer, StationEntry { port, numbers }, turn)
     }
@@ -2504,12 +2509,6 @@ where
             policy,
         );
         Self::assemble(slot, budget, places)
-    }
-
-    /// The port's A-MPDU limits at the rate the aggregate rate selection
-    /// gives now: the arenas' fill follows them.
-    pub fn aggregate_rate(&mut self, rate: &crate::plane::AggregateRate) {
-        self.places.form.plane.aggregate_rate(Some(*rate));
     }
 }
 
