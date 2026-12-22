@@ -12,6 +12,7 @@ use crate::types::{MacPlcpRate as PlcpRate, MacRtsRate as RtsRate};
 use oer_chips_esp32s31_pac::wifi_mac::{
     control_n::PlcpFormat, length_control::TxopListSelect, plcp1::VectorFormat,
 };
+use oer_portable_bounded::Set;
 use oer_portable_bounded::bits::U32;
 
 use crate::radio::ieee80211::registers::{
@@ -702,6 +703,24 @@ impl MacTxCompletionStatus {
     }
 }
 
+/// The code of the signal-to-noise ratio the MAC measured on the response
+/// to a frame, as the queue's result word holds it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacAckSnr(u8);
+
+impl MacAckSnr {
+    /// The code of `bits`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn from_bits_model(bits: u8) -> Self {
+        Self(bits)
+    }
+
+    /// The code's bits.
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacTxCompletionObservation {
     status: MacTxCompletionStatus,
@@ -716,7 +735,7 @@ pub struct MacTxCompletionObservation {
     trigger_based_packet_count: u8,
     last_transmission: MacTxFlow,
     secondary_trigger_based_packet_count: u8,
-    ack_snr_encoded: u8,
+    ack_snr: MacAckSnr,
 }
 
 impl MacTxCompletionObservation {
@@ -747,8 +766,9 @@ impl MacTxCompletionObservation {
         self.secondary_trigger_based_packet_count
     }
 
-    pub const fn ack_snr_encoded(self) -> u8 {
-        self.ack_snr_encoded
+    /// The response's signal-to-noise ratio.
+    pub const fn ack_snr(self) -> MacAckSnr {
+        self.ack_snr
     }
 
     /// Construct a semantic completion supplied by a native hardware model.
@@ -761,7 +781,7 @@ impl MacTxCompletionObservation {
             trigger_based_packet_count: 0,
             last_transmission: MacTxFlow::Ordinary,
             secondary_trigger_based_packet_count: 0,
-            ack_snr_encoded: 0,
+            ack_snr: MacAckSnr(0),
         }
     }
 
@@ -785,8 +805,8 @@ impl MacTxCompletionObservation {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub const fn with_ack_snr_encoded_model(mut self, encoded: u8) -> Self {
-        self.ack_snr_encoded = encoded;
+    pub const fn with_ack_snr_model(mut self, ack_snr: MacAckSnr) -> Self {
+        self.ack_snr = ack_snr;
         self
     }
 }
@@ -857,9 +877,6 @@ pub const MAC_TX_ABORT_SETTLE: oer_portable_settle::SettleLimit =
 /// How one queue's abort ([`WifiRadioRegisters::abort_mac_tx`]) ended.
 #[derive(Debug, Eq, PartialEq)]
 pub enum MacTxAbortOutcome<T> {
-    /// A [`MacTxAbortCause::TimeoutEdge`] abort found no edge: nothing was
-    /// written.
-    NoEdge,
     /// VALID was already clear: the MAC took the PPDU before CCA was forced.
     /// The queue keeps its descriptors; only its own completion ends them.
     OnAir,
@@ -890,14 +907,50 @@ impl MacTxQueueAborted<'_> {
     }
 }
 
-/// What begins the abort of a published queue.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MacTxAbortCause {
-    /// The queue's own timeout edge; without it the abort does not begin.
-    TimeoutEdge,
-    /// The caller gave up on the queue: the air can hold it past its
-    /// programmed timeout without that edge, so the abort needs none.
-    Forced,
+/// One read of what ended on the ordinary queues: the completions of all
+/// four, then their timeout edges ([`WifiRadioRegisters::mac_tx_ends`]).
+/// Reading acknowledges nothing.
+#[derive(Debug, Eq, PartialEq)]
+pub struct MacTxEnds {
+    completed: Set<MacTxQueueIndex>,
+    timed_out: Set<MacTxQueueIndex>,
+}
+
+/// What a read found on one queue: the right to the atom that takes it.
+#[derive(Debug, Eq, PartialEq)]
+pub enum MacTxEnd {
+    /// Its completion rose.
+    Completed(MacTxCompleted),
+    /// Its timeout edge rose and no completion.
+    TimedOut(MacTxTimedOut),
+}
+
+/// A queue whose completion was read risen.
+#[derive(Debug, Eq, PartialEq)]
+pub struct MacTxCompleted {
+    queue: MacTxQueueIndex,
+}
+
+/// A queue whose timeout edge was read risen.
+#[derive(Debug, Eq, PartialEq)]
+pub struct MacTxTimedOut {
+    queue: MacTxQueueIndex,
+}
+
+impl MacTxEnds {
+    /// What ended on `queue`, given once; `None`: nothing did.
+    pub fn take(&mut self, queue: MacTxQueueIndex) -> Option<MacTxEnd> {
+        let of_queue = queue.set();
+        if self.completed.includes(of_queue) {
+            self.completed = self.completed.without(of_queue);
+            Some(MacTxEnd::Completed(MacTxCompleted { queue }))
+        } else if self.timed_out.includes(of_queue) {
+            self.timed_out = self.timed_out.without(of_queue);
+            Some(MacTxEnd::TimedOut(MacTxTimedOut { queue }))
+        } else {
+            None
+        }
+    }
 }
 
 impl<M: MacPlacement> WifiRadioRegisters<M> {
@@ -1508,13 +1561,22 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.publish_packet_pti(queue, parameters.queue);
     }
 
+    /// What ended on the ordinary queues: `COMPLETE_STATE` read once, then
+    /// `QUEUE_STATE` once.
+    pub fn mac_tx_ends(&self) -> MacTxEnds {
+        let common = &self.mac.wifi_mac_tx_common;
+        MacTxEnds {
+            completed: queue::completed(common),
+            timed_out: queue::timed_out(common),
+        }
+    }
+
+    /// Take the completion of the queue read `completed` and acknowledge it.
     pub fn take_mac_tx_completion(
         &mut self,
-        queue: MacTxQueueIndex,
-    ) -> Option<MacTxCompletionObservation> {
-        if !queue::completion_pending(&self.mac.wifi_mac_tx_common, queue) {
-            return None;
-        }
+        completed: MacTxCompleted,
+    ) -> MacTxCompletionObservation {
+        let MacTxCompleted { queue } = completed;
 
         let bank = queue::bank(queue);
         let tx_results = &self.mac.wifi_mac_block_ack;
@@ -1566,15 +1628,15 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let flow = MacTxFlow::observed(queue::queue_in_trigger_flow(common, queue));
         queue::acknowledge_completion(common, queue);
         oer_portable_riscv::fence();
-        Some(MacTxCompletionObservation {
+        MacTxCompletionObservation {
             status,
             detail,
             flow,
             trigger_based_packet_count,
             last_transmission,
             secondary_trigger_based_packet_count,
-            ack_snr_encoded: primary.ack_snr_encoded(),
-        })
+            ack_snr: MacAckSnr(primary.ack_snr_encoded()),
+        }
     }
 
     /// Sample the BlockAck solicited by an A-MPDU or a BlockAckReq before
@@ -1585,27 +1647,23 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// while that completion edge still owns the result registers.
     pub fn take_mac_block_ack_completion(
         &mut self,
-        queue: MacTxQueueIndex,
-    ) -> Option<MacHtAmpduCompletionObservation> {
-        if !queue::completion_pending(&self.mac.wifi_mac_tx_common, queue) {
-            return None;
-        }
-        let block_ack = self.read_tx_block_ack_observation(queue.get() as u8)?;
-        let tx = self.take_mac_tx_completion(queue)?;
-        Some(MacHtAmpduCompletionObservation {
+        completed: MacTxCompleted,
+    ) -> MacHtAmpduCompletionObservation {
+        let block_ack = self.read_tx_block_ack_observation(completed.queue);
+        let tx = self.take_mac_tx_completion(completed);
+        MacHtAmpduCompletionObservation {
             tx,
             block_ack_control: block_ack.control,
             block_ack_starting_sequence: block_ack.starting_sequence,
             block_ack_bitmap: block_ack.bitmap,
             block_ack_received: block_ack.block_ack_received,
-        })
+        }
     }
 
-    /// Abort `queue` by the vendor's sequence, in one step: force CCA to
+    /// Abort the queue read `timed_out` by the vendor's sequence, in one step: force CCA to
     /// three, settle [`MAC_TX_ABORT_SETTLE`], sample VALID and clear it,
     /// release CCA, disable the queue if it was still valid, then
-    /// acknowledge its timeout edge if one is pending. A
-    /// [`MacTxAbortCause::TimeoutEdge`] abort with no edge writes nothing.
+    /// acknowledge its timeout edge.
     ///
     /// Nothing is read back to decide: a queue that was valid is disabled and
     /// its chain returns through `aborted`; one that was not is on the air.
@@ -1615,16 +1673,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// cleared, CCA released, the queue disabled only if it was valid.
     pub fn abort_mac_tx<'registers, K: oer_portable_settle::SettleCounter + ?Sized, R>(
         &'registers mut self,
-        queue: MacTxQueueIndex,
-        cause: MacTxAbortCause,
+        timed_out: MacTxTimedOut,
         counter: &K,
         aborted: impl FnOnce(MacTxQueueAborted<'registers>) -> R,
     ) -> MacTxAbortOutcome<R> {
+        let MacTxTimedOut { queue } = timed_out;
         let common = &mut self.mac.wifi_mac_tx_common;
         let queue_control = &mut self.mac.wifi_mac_tx_queue_control;
-        if cause == MacTxAbortCause::TimeoutEdge && !queue::timeout_pending(common, queue) {
-            return MacTxAbortOutcome::NoEdge;
-        }
         let _ = queue::set_cca_force(common, U32::constant::<3>());
         oer_portable_riscv::fence();
         // The vendor's fixed delay.

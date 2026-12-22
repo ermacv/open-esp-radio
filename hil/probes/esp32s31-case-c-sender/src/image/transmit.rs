@@ -32,9 +32,9 @@ use oer_chips_esp32s31_hal::types::{
 };
 use oer_chips_esp32s31_radio_ieee80211_port::transmit::{
     NoAggregate, NoDenial, Programmed, QueueProgram, Solicits, TX_QUEUES, TxAir, TxAnomaly,
-    TxDevice, TxFrame, TxIndication, TxLink, TxObservation,
+    TxDevice, TxFrame, TxIndication, TxLaid, TxLink, TxSent,
 };
-use oer_chips_family_radio_ieee80211_transmit_book::{Book, Chain, Observation, Port};
+use oer_chips_family_radio_ieee80211_transmit_book::{Book, Chain, Port};
 use oer_portable_bounded::Index;
 use oer_portable_bounded::Length;
 use oer_portable_bounded::bits::U8;
@@ -44,8 +44,8 @@ use oer_protocols_ieee80211_contracts_port::owner::Station;
 use oer_protocols_ieee80211_contracts_port::{
     Backoff, BackoffDraw, ByCategory, Contention, Delivery, EdcaParameterSet,
     Ieee80211Capabilities, IndeterminateCause, Joins, LowerMacCapabilities, PhyRate, Ppdu, Publish,
-    Published, RemainingLifetime, Sent, Settlement, SingleEnd, SingleResponse, SupportedEdca,
-    TxOutcome, TxPort, Withdrawn,
+    Published, RemainingLifetime, Sent, Settlement, SingleEnd, SingleOutcome, SingleResponse,
+    SupportedEdca, TxOutcome, TxPort, Withdrawn,
 };
 use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
 use oer_protocols_ieee80211_wire::frame::set_retry_bit;
@@ -269,12 +269,10 @@ impl Publish<Record, Plan, NoAggregate, Caps> for Publication {
 }
 
 type Installation = TxInstallation<BUFFERS, FRAME>;
-type ChainOf = Chain<Plan, NoAggregate>;
-type Air = TxAir<ChainOf, BUFFERS, FRAME>;
-type TxBook = Book<Record, BUFFERS, TX_QUEUES>;
-type Device<'a, 'm, K> = TxDevice<'a, 'm, Chip, Program, K, Raised, ChainOf, BUFFERS, FRAME>;
+type Air = TxAir<Chain, Plan>;
+type TxBook = Book<Record, TxLaid<FRAME>, BUFFERS, TX_QUEUES>;
+type Device<'a, 'm, K> = TxDevice<'a, 'm, Chip, Program, K, Raised, Chain, Plan, BUFFERS, FRAME>;
 type ProbePort<'p, 'a, 'm, K> = Port<'p, Record, Device<'a, 'm, K>, BUFFERS, TX_QUEUES>;
-type Ack = <TxObservation as Observation>::Ack;
 
 oer_chips_esp32s31_hal::dma_static! {
     static TX_PLACE: TxPlace<BUFFERS, FRAME> = zeroed in block "case_c_sender_tx";
@@ -542,7 +540,7 @@ impl Sender {
             .ok_or((tx_phase::END, 0))?;
         loop {
             let settled = self.with_port(access, timer, |port| {
-                port.settle(|_, sent| Settling::new(sent.into()))
+                port.settle(|_, sent| Settling::new(sent))
             });
             if let Some(settled) = settled {
                 let kept = settled.kept;
@@ -585,7 +583,7 @@ impl Sender {
         self.air.ended_by_reset(&reset);
         self.with_port(access, counter, |port| {
             for _ in 0..BUFFERS {
-                if port.settle(|_, sent| Settling::new(sent.into())).is_none() {
+                if port.settle(|_, sent| Settling::new(sent)).is_none() {
                     break;
                 }
             }
@@ -606,25 +604,6 @@ struct Attempt {
     kept: Keep,
 }
 
-/// A single's outcome on this device.
-type Outcome = TxOutcome<SingleEnd<Ack, NoDenial>>;
-
-/// What a settlement learns of an ended chain: a single's outcome.
-struct Single(Outcome);
-
-impl From<Sent<Plan, NoAggregate, Ack, <TxObservation as Observation>::BlockAck, NoDenial>>
-    for Single
-{
-    fn from(
-        sent: Sent<Plan, NoAggregate, Ack, <TxObservation as Observation>::BlockAck, NoDenial>,
-    ) -> Self {
-        match sent {
-            Sent::Single { outcome, .. } => Self(outcome),
-            Sent::Aggregate { plan, .. } => match plan {},
-        }
-    }
-}
-
 /// The probe's settlement of one frame's chain: a frame to keep once is
 /// kept, marked Retry; every other leaves.
 struct Settling {
@@ -633,9 +612,12 @@ struct Settling {
 }
 
 impl Settling {
-    fn new(sent: Single) -> Self {
+    fn new(sent: TxSent<Plan>) -> Self {
         Self {
-            end: end(sent.0),
+            end: match sent {
+                Sent::Single { outcome, .. } => end(outcome),
+                Sent::Aggregate { plan, .. } => match plan {},
+            },
             kept: Keep::Never,
         }
     }
@@ -658,12 +640,10 @@ impl Settlement<Record> for Settling {
             set_retry_bit(control);
         }
     }
-
-    fn done(&mut self, _record: Record) {}
 }
 
 /// A single's outcome in the service's words.
-fn end(outcome: Outcome) -> service::FrameEnd {
+fn end<K>(outcome: SingleOutcome<K, NoDenial>) -> service::FrameEnd {
     match outcome {
         TxOutcome::Ended(SingleEnd::Delivered { response, .. }) => match response {
             SingleResponse::Unsolicited => service::FrameEnd::Sent,

@@ -89,11 +89,16 @@ impl EdcaParameterSet {
         self.wmm
     }
 
+    /// The lifetime of an MSDU of this access category.
+    pub const fn msdu_lifetime(&self, category: WmmAccessCategory) -> oer_portable_time::Duration {
+        *self.msdu_lifetimes.at(category)
+    }
+
     /// Complete record for this access category.
     pub const fn access_category(self, category: WmmAccessCategory) -> EdcaAcParameters {
         EdcaAcParameters {
             wmm: self.wmm.access_category(category),
-            msdu_lifetime: *self.msdu_lifetimes.at(category),
+            msdu_lifetime: self.msdu_lifetime(category),
         }
     }
 }

@@ -44,10 +44,9 @@ mod search_rx;
 /// actor's 10 ms.
 pub(super) const LATE: Duration = Duration::from_millis(10);
 
-/// The access point's MSDU lifetime in the tests: the longest a supported
-/// EDCA set holds (500 TU), which no test reaches but those of the
-/// lifetime.
-pub(super) const AP_LIFETIME: Duration = EdcaParameterSet::DEFAULT_MSDU_LIFETIME;
+/// The access point's MSDU lifetime in the tests, of best effort alone:
+/// no test reaches it but those of the lifetime.
+pub(super) const AP_LIFETIME: Duration = Duration::from_millis(200);
 
 /// The receive policy the tests' engines take: the episode's bound, and a
 /// reorder gap of 100 ms.
@@ -465,16 +464,17 @@ pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<Mode
     }
 }
 
-/// The standard's contention with every access category's MSDUs living
-/// `lifetime`.
+/// The standard's contention with best effort's MSDUs living `lifetime`,
+/// and every other category's the standard's default, so that a lifetime
+/// taken of another category shows.
 pub(super) fn lives(lifetime: Duration) -> SupportedEdca<ModelCaps> {
     SupportedEdca::new(EdcaParameterSet::new(
         oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet::STANDARD_DEFAULT,
         oer_protocols_ieee80211_contracts_port::ByCategory {
             best_effort: lifetime,
-            background: lifetime,
-            video: lifetime,
-            voice: lifetime,
+            background: EdcaParameterSet::DEFAULT_MSDU_LIFETIME,
+            video: EdcaParameterSet::DEFAULT_MSDU_LIFETIME,
+            voice: EdcaParameterSet::DEFAULT_MSDU_LIFETIME,
         },
     ))
     .expect("the standard's contention fits the model")

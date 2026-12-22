@@ -2,8 +2,8 @@
 
 The port holds every transmit buffer for the installation's life; this
 crate is the order kept over them, as `receive-list` is for the receive
-ring. Its state is plain data: the engine's record a buffer (carried,
-never read), a link a buffer, a list an access category (the engine's
+ring. Its state is plain data: the engine's record a buffer and the
+device's answer to its lay (both carried, never read), a link a buffer, a list an access category (the engine's
 logical queue) and the free list. An access category has one of the
 device's hardware queues, fixed where the book is placed; several
 categories may share one.
@@ -13,20 +13,21 @@ The book implements the engine's side of the port contract
 
 - **lay** takes the free list's head, lets the producer write the frame
   through the device (with its interface's link) and links it at its
-  category's tail;
+  category's tail; what the device answers of the lay stays with the
+  frame until the chain it heads starts;
 - **publish** asks the engine's publication of the head's record which
   PPDU it begins and, for an aggregate, of each next record whether it
   joins; the device links the frames by index as they come and starts the
-  chain with the book's value of it (`Chain`: its category, its count and
-  the publication), which it carries as a generic parameter it cannot
-  make, and with the contention and the lifetime the publication gives
+  chain with the book's value of it (`Chain`: its category and its count),
+  which it carries as a generic parameter it cannot make, and with the contention and the lifetime the publication gives
   once before the start (`Publish::contention`, `Publish::lifetime` of
   the frames the device linked);
-- **settle** walks the hardware queues in their order and settles the
-  first chain that ended: the device gives the chain's value back with the
-  hardware's observation, which the publication's kind reads (a single's
-  end, or an aggregate's end and the frames its response acknowledged),
-  and the book answers the engine's settlement with the category and the
+- **settle** asks the device which chain ended, one the stop ended among
+  them, and settles it; one with nothing to settle yet hides no other:
+  the device gives the chain's value back with the
+  publication it was linked with and its end, of one kind by type (`Sent`:
+  a single's end, or an aggregate's with its BlockAck's report), and the
+  book answers the engine's settlement with the category and the
   chain as it went, then asks it of each frame: one that leaves goes to
   the free list, one kept is marked Retry where it lies;
 - **withdraw** takes the oldest frame of a category the engine names,

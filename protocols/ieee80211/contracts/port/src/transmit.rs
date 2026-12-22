@@ -14,7 +14,7 @@
 
 use oer_portable_bounded::Length;
 
-use crate::{AggregateOutcome, ChainLength, FrameSet, InterfaceRole, SingleOutcome};
+use crate::{AggregateOutcome, ChainLength, InterfaceRole, SingleOutcome};
 
 /// No buffer is free: nothing was laid.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -102,15 +102,14 @@ pub enum Sent<S, A, K, B, D> {
         /// How it ended.
         outcome: SingleOutcome<K, D>,
     },
-    /// An aggregate went.
+    /// An aggregate went. Which of its frames were acknowledged the engine
+    /// reads from the BlockAck's report by their sequence numbers, which
+    /// its records hold.
     Aggregate {
         /// Its publication.
         plan: A,
         /// How it ended.
         outcome: AggregateOutcome<B, D>,
-        /// The frames the response acknowledged, by their position in the
-        /// chain, the first at bit 0.
-        acknowledged: FrameSet,
     },
 }
 
@@ -126,9 +125,6 @@ pub trait Settlement<R> {
     /// Retry bit set (IEEE Std 802.11-2020, 9.2.4.1.6), in `mpdu`, its
     /// bytes.
     fn retry(&mut self, record: &R, mpdu: &mut [u8]);
-    /// The record of a frame that [`Delivery::Leaves`], after it left its
-    /// queue.
-    fn done(&mut self, record: R);
 }
 
 /// What a withdrawal answered.
@@ -234,7 +230,7 @@ pub trait TxPort<Q: Copy, R: Copy, S: Copy, A: Copy, const BYTES: usize, const F
     /// Settle one ended chain, of any hardware queue: `ended` is given the
     /// logical queue it went from, the chain as it went, and makes the
     /// settlement; each frame of the chain is asked of it in order, one
-    /// that leaves its record to [`Settlement::done`], one kept stays at
+    /// that leaves goes with its record, one kept stays at
     /// its queue's front, marked Retry. The settlement comes back; `None`
     /// while no chain ended, and `ended` is not called.
     fn settle<T: Settlement<R>>(

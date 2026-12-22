@@ -89,6 +89,7 @@ use oer_protocols_ieee80211_contracts_port::{
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
+use oer_protocols_ieee80211_wire::frame::sequence_control;
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
 use oer_protocols_ieee80211_wire::security::Spp;
@@ -964,13 +965,14 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
                     outcome: single_end(on_air, air),
                 },
                 Ppdu::Aggregate(plan) => {
-                    let sent = FrameSet::prefix(chain.count);
-                    let (outcome, acknowledged) =
-                        aggregate_end(on_air, air, sent, self.acknowledge.take());
+                    let frames = self.lists.at(chain.from).iter().take(chain.count.get());
+                    let report = block_ack(
+                        frames.map(|frame| frame.mpdu.as_slice()),
+                        self.acknowledge.take(),
+                    );
                     Sent::Aggregate {
                         plan,
-                        outcome,
-                        acknowledged,
+                        outcome: aggregate_end(on_air, air, report),
                     }
                 }
             });
@@ -1038,7 +1040,6 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
                 Ppdu::Aggregate(plan) => Sent::Aggregate {
                     plan,
                     outcome: TxOutcome::Indeterminate(IndeterminateCause::Aborted),
-                    acknowledged: FrameSet::EMPTY,
                 },
             });
         }
@@ -1107,46 +1108,50 @@ fn single_end(on_air: OnAirAir, air: Air) -> SingleOutcome<(), ()> {
     }
 }
 
-/// An aggregate's end at `air`: its outcome and the frames its BlockAck
-/// acknowledged, those the lever names or every frame that went.
-fn aggregate_end(
-    on_air: OnAirAir,
-    air: Air,
-    sent: FrameSet,
+/// The BlockAck the peer answers the aggregate of the MPDUs `frames` with:
+/// its window begins at the first one's sequence number, and the bit of each
+/// frame `acknowledge` names by its position, or of every one, is set. The
+/// peer reads the numbers from the frames; one without the field it did not
+/// receive.
+fn block_ack<'f>(
+    frames: impl Iterator<Item = &'f [u8]>,
     acknowledge: Option<FrameSet>,
-) -> (AggregateOutcome<(), ()>, FrameSet) {
+) -> BlockAckReport {
+    let mut numbers = frames
+        .map(|mpdu| sequence_control(mpdu).map(SequenceNumber::from_sequence_control))
+        .enumerate()
+        .filter_map(|(position, number)| number.map(|number| (position, number)))
+        .peekable();
+    let start = numbers
+        .peek()
+        .map_or(SequenceNumber::ZERO, |&(_, first)| first);
+    let bitmap = numbers
+        .filter(|&(position, _)| {
+            acknowledge.is_none_or(|frames| {
+                u8::try_from(position).is_ok_and(|position| frames.contains(position))
+            })
+        })
+        .filter_map(|(_, number)| 1_u64.checked_shl(u32::from(start.forward_distance(number))))
+        .fold(0, |bitmap, bit| bitmap | bit);
+    BlockAckReport::new(start, bitmap)
+}
+
+/// An aggregate's end at `air`, answered with `report` where the air
+/// answers.
+fn aggregate_end(on_air: OnAirAir, air: Air, report: BlockAckReport) -> AggregateOutcome<(), ()> {
     match air {
-        Air::Timeout => (
-            TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout),
-            FrameSet::EMPTY,
-        ),
-        Air::Ack => {
-            let acknowledged =
-                FrameSet::from_bits(acknowledge.map_or(sent.bits(), FrameSet::bits) & sent.bits());
-            (
-                TxOutcome::Ended(AggregateEnd::Delivered {
-                    air: on_air,
-                    report: BlockAckReport::new(SequenceNumber::ZERO, acknowledged.bits()),
-                    ack: (),
-                }),
-                acknowledged,
-            )
-        }
-        Air::NoAck => (
-            TxOutcome::Ended(AggregateEnd::AckTimeout(on_air)),
-            FrameSet::EMPTY,
-        ),
-        Air::NoCts => (
-            TxOutcome::Ended(AggregateEnd::CtsTimeout(None)),
-            FrameSet::EMPTY,
-        ),
-        Air::Deny | Air::Hold => (
-            TxOutcome::Ended(AggregateEnd::AirDenied {
-                denial: (),
-                air: None,
-            }),
-            FrameSet::EMPTY,
-        ),
+        Air::Timeout => TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout),
+        Air::Ack => TxOutcome::Ended(AggregateEnd::Delivered {
+            air: on_air,
+            report,
+            ack: (),
+        }),
+        Air::NoAck => TxOutcome::Ended(AggregateEnd::AckTimeout(on_air)),
+        Air::NoCts => TxOutcome::Ended(AggregateEnd::CtsTimeout(None)),
+        Air::Deny | Air::Hold => TxOutcome::Ended(AggregateEnd::AirDenied {
+            denial: (),
+            air: None,
+        }),
     }
 }
 
@@ -1515,7 +1520,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
                 frame.record = written;
             }
             match delivery {
-                Delivery::Leaves => settlement.done(frame.record),
+                Delivery::Leaves => {}
                 Delivery::Kept => {
                     let mut mpdu = frame.mpdu.clone();
                     settlement.retry(&frame.record, &mut mpdu);

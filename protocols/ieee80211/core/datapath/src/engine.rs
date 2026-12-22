@@ -3139,7 +3139,11 @@ where
                 let now = turn.now;
                 let gone = |record: &Frame<PEERS>| {
                     !form.holds(&*entries, record)
-                        || expired(record, now, form.edca.get())
+                        || expired(
+                            record,
+                            now,
+                            form.edca.msdu_lifetime(record.tid.access_category()),
+                        )
                         || spent == Some((record.peer, record.tid, record.sequence))
                 };
                 match turn.port.withdraw(category, gone) {
@@ -3191,7 +3195,7 @@ where
             let settling = Settling::Running {
                 now: turn.now,
                 retry: None,
-                edca: form.edca.get(),
+                edca: &form.edca,
             };
             let rates = &mut *turn.rates;
             let budget = |record: &Frame<PEERS>| {
@@ -3522,7 +3526,11 @@ where
             self.head = Head::EndedLink;
             return None;
         }
-        if expired(head, self.now, self.form.edca.get()) {
+        if expired(
+            head,
+            self.now,
+            self.form.edca.msdu_lifetime(head.tid.access_category()),
+        ) {
             self.head = Head::Expired;
             return None;
         }

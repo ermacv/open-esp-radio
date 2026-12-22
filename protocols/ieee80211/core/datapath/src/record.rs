@@ -14,12 +14,13 @@ use crate::events::{AggregateSettled, DataEvent, DataLoss};
 use crate::plane::RateLesson;
 use oer_portable_bounded::Index;
 use oer_portable_events::{EventSink, report};
-use oer_portable_time::Instant;
+use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateEnd, AggregateOutcome, AggregatePpdu, DataPlanePort, Delivery, EdcaParameterSet,
-    FrameSet, PhyRate, PortBase, PortRate, Sent, SentOf, Settlement, SingleEnd, SingleOutcome,
-    TxEstimate, TxOutcome, TxPort, TxStage, Withdrawn,
+    AggregateEnd, AggregateOutcome, AggregatePpdu, DataPlanePort, Delivery, FrameSet,
+    Ieee80211Capabilities, PhyRate, PortBase, PortRate, Sent, SentOf, Settlement, SingleEnd,
+    SingleOutcome, SupportedEdca, TxEstimate, TxOutcome, TxPort, TxStage, Withdrawn,
 };
+use oer_protocols_ieee80211_core_upper_mac::block_ack::acknowledges;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
 use oer_protocols_ieee80211_wire::frame::set_retry_bit;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
@@ -222,33 +223,29 @@ const fn aggregate_rate<B, D>(outcome: &AggregateOutcome<B, D>) -> Option<PhyRat
     }
 }
 
-/// Whether `record`'s MSDU outlived its access category's lifetime in
-/// `edca` at `now`: dot11EDCATableMSDULifetime (IEEE Std 802.11-2020,
+/// Whether `record`'s MSDU outlived `lifetime`, its access category's, at
+/// `now`: dot11EDCATableMSDULifetime (IEEE Std 802.11-2020,
 /// Annex C), the time after the MSDU's initial transmission after which no
 /// further attempt is made. Its age counts from its admission, which its
 /// initial transmission follows.
 pub(crate) fn expired<const PEERS: usize>(
     record: &Frame<PEERS>,
     now: Instant,
-    edca: EdcaParameterSet,
+    lifetime: Duration,
 ) -> bool {
-    let lifetime = edca
-        .access_category(record.tid.access_category())
-        .msdu_lifetime;
     now.checked_duration_since(record.admitted)
         .is_some_and(|age| age >= lifetime)
 }
 
 /// When a chain's end is settled.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Settling {
+pub(crate) enum Settling<'s, Caps> {
     /// While the data runs, at `now`: its frames' fates as the end tells
     /// them, a missed aggregate's frame retried as `retry` says, every
     /// frame kept until its access category's MSDU lifetime in `edca`.
     Running {
         now: Instant,
         retry: Option<AggregateRetry>,
-        edca: EdcaParameterSet,
+        edca: &'s SupportedEdca<Caps>,
     },
     /// At the radio's stop, which ended every chain on the air: each of
     /// its frames is lost with its fate unknown, and leaves.
@@ -265,7 +262,7 @@ pub(crate) struct ChainEnd<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize> 
     /// The access category whose hardware queue carried the chain.
     category: WmmAccessCategory,
     sent: SentPlans<'id, Caps, K, B, D>,
-    settling: Settling,
+    settling: Settling<'a, Caps>,
     /// Whether a record is of a link that still holds.
     current: C,
     /// The transmissions a single's retry plan makes now; `None` while
@@ -390,7 +387,7 @@ impl<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize>
     pub(crate) fn new(
         category: WmmAccessCategory,
         sent: SentPlans<'id, Caps, K, B, D>,
-        settling: Settling,
+        settling: Settling<'a, Caps>,
         current: C,
         budget: T,
         events: &'a mut E,
@@ -410,6 +407,7 @@ impl<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize>
 impl<Caps, E, C, T, K, B, D, const PEERS: usize> Settlement<Frame<PEERS>>
     for ChainEnd<'_, '_, Caps, E, C, T, K, B, D, PEERS>
 where
+    Caps: Ieee80211Capabilities,
     E: EventSink<DataEvent>,
     C: Fn(&Frame<PEERS>) -> bool,
     T: FnMut(&Frame<PEERS>) -> Option<u16>,
@@ -449,13 +447,17 @@ where
                     .saturating_add(u8::from(single_reached(outcome)));
                 outcome.is_delivered()
             }
-            Sent::Aggregate {
-                outcome,
-                acknowledged,
-                ..
-            } => {
+            Sent::Aggregate { outcome, .. } => {
                 record.attempts = record.attempts.saturating_add(u8::from(reached(outcome)));
-                acknowledged.contains(position)
+                match outcome {
+                    // The BlockAck names sequence numbers, not positions: a
+                    // frame kept from an earlier chain leaves a gap before
+                    // the younger ones it goes with.
+                    TxOutcome::Ended(AggregateEnd::Delivered { report, .. }) => {
+                        acknowledges(*report, record.sequence)
+                    }
+                    _ => false,
+                }
             }
         };
         if record.attempts.saturating_add(record.singles) > 1 {
@@ -484,7 +486,14 @@ where
                 outcome: TxOutcome::Expired { .. },
                 ..
             } => Some(DataLoss::Expired),
-            _ if expired(record, now, edca) => Some(DataLoss::Expired),
+            _ if expired(
+                record,
+                now,
+                edca.msdu_lifetime(record.tid.access_category()),
+            ) =>
+            {
+                Some(DataLoss::Expired)
+            }
             // A single's plan: its transmissions ran out. A frame the
             // policy gives no plan now stays; its lifetime or its link's
             // end takes it.
@@ -521,11 +530,6 @@ where
         {
             set_retry_bit(field);
         }
-    }
-
-    fn done(&mut self, _record: Frame<PEERS>) {
-        // The frame's buffer is the port's again; its record holds nothing
-        // owned.
     }
 }
 
@@ -644,7 +648,7 @@ pub(crate) fn settle_one<
     const FRAMES: usize,
 >(
     port: &mut P,
-    settling: Settling,
+    settling: Settling<'_, P::Caps>,
     current: &C,
     budget: T,
     events: &mut E,

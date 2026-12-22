@@ -8,8 +8,8 @@ use oer_chips_esp32s31_pac::wifi_mac::{
     AcknowledgeMacTxCompletionConsumed, WifiMacTxCommon, WifiMacTxQueueControl,
     WifiMacTxQueueVector,
 };
-use oer_portable_bounded::Index;
 use oer_portable_bounded::bits::U32;
+use oer_portable_bounded::{Index, Set};
 use oer_portable_mmio::Placement;
 
 use super::MacTxProtection;
@@ -90,6 +90,32 @@ pub(crate) fn set_cca_force<P: Placement>(
         writer.set_force(value);
     });
     0
+}
+
+/// The set of `queue` alone where its bit is up, else of none.
+#[inline(always)]
+const fn risen(bit: bool, queue: MacTxQueueIndex) -> Set<MacTxQueueIndex> {
+    if bit { queue.set() } else { Set::EMPTY }
+}
+
+/// The queues whose completion rose, all of one read.
+#[inline(always)]
+pub(crate) fn completed<P: Placement>(registers: &WifiMacTxCommon<P>) -> Set<MacTxQueueIndex> {
+    let state = registers.read_complete_state();
+    risen(state.queue_0(), MacTxQueueIndex::Zero)
+        | risen(state.queue_1(), MacTxQueueIndex::One)
+        | risen(state.queue_2(), MacTxQueueIndex::Two)
+        | risen(state.queue_3(), MacTxQueueIndex::Three)
+}
+
+/// The queues whose timeout edge rose, all of one read.
+#[inline(always)]
+pub(crate) fn timed_out<P: Placement>(registers: &WifiMacTxCommon<P>) -> Set<MacTxQueueIndex> {
+    let state = registers.read_queue_state();
+    risen(state.timeout_queue_0(), MacTxQueueIndex::Zero)
+        | risen(state.timeout_queue_1(), MacTxQueueIndex::One)
+        | risen(state.timeout_queue_2(), MacTxQueueIndex::Two)
+        | risen(state.timeout_queue_3(), MacTxQueueIndex::Three)
 }
 
 #[inline(always)]

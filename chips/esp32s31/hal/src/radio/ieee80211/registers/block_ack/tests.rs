@@ -1,5 +1,6 @@
 //! The BlockAck register leaves over host memory.
 
+use crate::types::MacTxQueueIndex;
 use oer_chips_esp32s31_pac::wifi_mac::{
     bitmap_high, bitmap_low, extra_softap_rx_block_ack_bitmap_high,
     extra_softap_rx_block_ack_bitmap_low, extra_softap_rx_block_ack_control,
@@ -343,16 +344,13 @@ fn tx_block_ack_results_are_read_by_vendor_queue() {
     let owners = words.owners();
     let payload = owners
         .registers
-        .read_tx_block_ack_payload(0)
-        .expect("an ordinary queue");
+        .read_tx_block_ack_payload(MacTxQueueIndex::Zero);
     assert_eq!(payload.bitmap(), 0x0506_0708_0102_0304);
     assert_eq!(payload.bitmap_low(), 0x0102_0304);
     assert_eq!(payload.bitmap_high(), 0x0506_0708);
-    assert!(owners.registers.read_tx_block_ack_payload(4).is_none());
     let observation = owners
         .registers
-        .read_tx_block_ack_observation(0)
-        .expect("an ordinary queue");
+        .read_tx_block_ack_observation(MacTxQueueIndex::Zero);
     assert!(!observation.block_ack_received);
 
     assert_eq!(before.changes(&words), []);

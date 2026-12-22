@@ -263,7 +263,7 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
         category: WmmAccessCategory,
         age: oer_portable_time::Duration,
     ) -> RemainingLifetime {
-        let lifetime = self.get().access_category(category).msdu_lifetime;
+        let lifetime = self.msdu_lifetime(category);
         let micros = lifetime.as_micros().saturating_sub(age.as_micros());
         // A TU is 2^10 µs: the whole TU, and one more for a part begun.
         let whole = micros >> RemainingLifetime::TIME_UNIT_SHIFT;

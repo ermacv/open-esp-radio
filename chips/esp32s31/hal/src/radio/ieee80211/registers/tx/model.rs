@@ -14,6 +14,8 @@
 //! - [`MacTransmitQueues::end`] raises the queue's completion; its result
 //!   word (the status and its detail) reads as the test gives it
 //!   ([`MacTransmitQueues::end_with`]), zero (success) otherwise.
+//! - `COMPLETE_CLEAR` reads clear while completions are raised: this alone
+//!   comes from a run (`HW_WIFIMAC_TX_COMPLETE_CLEAR_READS_ZERO_20261221`).
 //! - Every write that clears a queue's ENABLE is counted
 //!   ([`MacTransmitQueues::disables`]).
 //! - A queue the test sticks ([`MacTransmitQueues::stick`]) reads ENABLE and
@@ -203,9 +205,8 @@ impl<A> MacTransmitQueues<A> {
             }));
         }
         if word == offset!(complete_clear::OFFSET).get() / 4 {
-            return Some(self.place(read.written(), COMPLETE_CLEAR_MASKS, |queue| {
-                queue.completion.get()
-            }));
+            // SOURCE: HW_WIFIMAC_TX_COMPLETE_CLEAR_READS_ZERO_20261221.
+            return Some(self.place(read.written(), COMPLETE_CLEAR_MASKS, |_| false));
         }
         if word == offset!(queue_state::OFFSET).get() / 4 {
             return Some(self.place(read.written(), TIMEOUT_STATE_MASKS, |queue| {

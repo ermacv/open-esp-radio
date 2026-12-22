@@ -57,16 +57,17 @@ fn ht() -> PhyRate {
     )
 }
 
-/// The standard's contention with every access category's MSDUs living
-/// `lifetime`.
+/// The standard's contention with best effort's MSDUs living `lifetime`,
+/// and every other category's the standard's default, so that a lifetime
+/// taken of another category shows.
 fn lives(lifetime: Duration) -> SupportedEdca<ModelCaps> {
     SupportedEdca::new(EdcaParameterSet::new(
         oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet::STANDARD_DEFAULT,
         oer_protocols_ieee80211_contracts_port::ByCategory {
             best_effort: lifetime,
-            background: lifetime,
-            video: lifetime,
-            voice: lifetime,
+            background: EdcaParameterSet::DEFAULT_MSDU_LIFETIME,
+            video: EdcaParameterSet::DEFAULT_MSDU_LIFETIME,
+            voice: EdcaParameterSet::DEFAULT_MSDU_LIFETIME,
         },
     ))
     .expect("the standard's contention fits the model")
@@ -420,6 +421,7 @@ cases! {
     a_set_change_moves_each_window_inside_its_bounds_before_the_next_start => edca_holds_the_window,
     a_full_block_ack_releases_every_frame_in_order_and_moves_the_window => full_block_ack,
     a_partial_block_ack_keeps_the_missing_frames_first_in_the_book => partial_block_ack,
+    a_block_ack_over_a_gap_names_frames_by_their_numbers => block_ack_over_a_gap,
     only_an_answered_first_transmission_reports_its_holes => holes_of_first_transmissions,
     frames_past_the_attempt_limit_are_dropped_and_owe_a_block_ack_request => attempt_limit,
     aged_frames_are_dropped_and_owe_a_block_ack_request => lifetime,
@@ -1038,6 +1040,30 @@ fn partial_block_ack(model: Installed<'_>) {
     assert_eq!(settled.counts, Some((3, 0, 0)));
     assert_eq!(world.returned_sequences(), [1, 3, 4]);
     assert_eq!(world.plane.window(BE).unwrap().head.get(), 5);
+}
+
+/// A chain of frames 1, 3 and 4, whose BlockAck names 1 and 4 by their
+/// numbers: the third of the chain leaves, the second is kept.
+fn block_ack_over_a_gap(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.agree(BE, 64);
+    for tag in 0..4 {
+        world.taken(tag, BE);
+    }
+    world.publish();
+    world.block_ack(positions(&[0, 2]));
+    world.settle();
+    world.taken(4, BE);
+    let (_, frames) = world.publish();
+    assert_eq!(
+        frames.iter().map(|f| sequence(f)).collect::<Vec<_>>(),
+        [1, 3, 4]
+    );
+    assert_eq!(world.returned_sequences(), [0, 2]);
+    world.block_ack(positions(&[0, 2]));
+    assert_eq!(world.settle().counts, Some((2, 0, 1)));
+    assert_eq!(world.returned_sequences(), [1, 4]);
+    assert_eq!(world.listed(), [3]);
 }
 
 fn holes_of_first_transmissions(model: Installed<'_>) {

@@ -128,7 +128,8 @@ a continuation and takes its bytes as `SIZE`. The records are in
 
 The HAL gives a transmit queue its atoms on `WifiMacHal`, and no chain:
 `start_chain_tx` (the program and the first descriptor, then the queue
-published), `take_tx_completion`, `detach_completed_tx` after a taken
+published), `tx_ends` (what ended on the four queues, each of the MAC's two
+words read once), `take_tx_completion`, `detach_completed_tx` after a taken
 completion (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`) and `abort_tx_queue`
 (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`). A queue's right is a value
 (`tx_queue`): `TxIdle<Q>`, one a queue an opening, given back to the
