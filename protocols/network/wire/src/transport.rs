@@ -1,29 +1,17 @@
-//! TCP and UDP header bounds and ports.
+//! The ports TCP and UDP share, and the UDP header.
 //!
 //! SOURCE: RFC 9293, 3.1 (Header Format); RFC 768 (User Datagram Protocol).
-//! Checksums are not checked.
+//! A parse does not check the checksum.
 
 use oer_portable_wire::Reader;
 
-use crate::ip::IpProtocol;
-
-/// A TCP or UDP header that cannot be one.
+/// A UDP header that cannot be one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TransportError {
-    /// Fewer octets than the fixed header.
+    /// Fewer octets than the header.
     Truncated,
-    /// TCP's Data Offset or UDP's Length is below the fixed header or past
-    /// the octets given.
+    /// Its Length is below the header or past the octets given.
     Length,
-}
-
-oer_portable_wire::bitfield! {
-    /// TCP's Data Offset octet.
-    /// SOURCE: RFC 9293, 3.1 (Header Format).
-    pub struct TcpDataOffset[1] (little) {
-        pub reserved, with_reserved: u8 = 0..4;
-        pub words, with_words: u8 = 4..8;
-    }
 }
 
 oer_portable_wire::bitfield! {
@@ -123,56 +111,6 @@ impl Ports {
         Self {
             source: fields.source(),
             destination: fields.destination(),
-        }
-    }
-
-    /// The ports of the TCP or UDP header at the front of `payload`;
-    /// `Ok(None)` for another protocol.
-    pub fn parse(protocol: IpProtocol, payload: &[u8]) -> Result<Option<Self>, TransportError> {
-        let mut reader = Reader::new(payload);
-        match protocol {
-            IpProtocol::TCP => {
-                let [
-                    p0,
-                    p1,
-                    p2,
-                    p3,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    offset,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                ] = reader.read::<20>().map_err(|_| TransportError::Truncated)?;
-                let header_len = usize::from(TcpDataOffset::from_bytes([offset]).words())
-                    .checked_mul(4)
-                    .ok_or(TransportError::Length)?;
-                if header_len < 20 || header_len > payload.len() {
-                    return Err(TransportError::Length);
-                }
-                Ok(Some(Self::from_bytes([p0, p1, p2, p3])))
-            }
-            IpProtocol::UDP => {
-                let ports = reader.read().map_err(|_| TransportError::Truncated)?;
-                let numbers =
-                    UdpNumbers::from_bytes(reader.read().map_err(|_| TransportError::Truncated)?);
-                let length = usize::from(numbers.length());
-                if length < 8 || length > payload.len() {
-                    return Err(TransportError::Length);
-                }
-                Ok(Some(Self::from_bytes(ports)))
-            }
-            _ => Ok(None),
         }
     }
 }
