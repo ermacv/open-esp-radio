@@ -1419,7 +1419,6 @@ dependencies = [
  "oer-hil-services-ecc-facts",
  "oer-ip-espressif-ecc-block",
  "oer-portable-bounded",
- "oer-portable-crypto",
  "oer-portable-diagnostics",
  "oer-portable-embassy-time",
  "oer-portable-riscv",

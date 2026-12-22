@@ -16,7 +16,6 @@ oer-hil-services-ecc-facts = { path = "../../services/ecc-facts" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
 oer-portable-riscv = { path = "../../../portable/riscv" }
 oer-portable-bounded = { path = "../../../portable/bounded" }
-oer-portable-crypto = { path = "../../../portable/crypto" }
 p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "expose-field"] }
 oer-portable-diagnostics = { path = "../../../portable/diagnostics" }
 oer-portable-embassy-time = { path = "../../../portable/embassy/time" }
