@@ -92,11 +92,12 @@ impl<'id, P: PoolSet, Id: SlotIdentity> Mint<'id, P, Id> {
 /// the brand's one grant (`oer-portable-hand-over`'s [`generation`]), which
 /// the installation's circulation of memory consumes. Nothing branded by
 /// `'id` can leave the callback. A nested call has its own brand, so its
-/// pools cannot be substituted for this installation's.
+/// pools cannot be substituted for this installation's. The callback's
+/// future is made in its place inside this one and polled there.
 pub fn branded<P: PoolSet, R>(
     install: impl for<'id> AsyncFnOnce(Mint<'id, P>, Grant<'id>) -> R,
 ) -> impl core::future::Future<Output = R> {
-    generation(async move |grant| install(Mint::new(), grant).await)
+    generation(async move |grant| core::pin::pin!(install(Mint::new(), grant)).await)
 }
 
 /// Single-use authority supplied only to a [`PoolSet`] factory.
