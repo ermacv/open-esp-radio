@@ -15,7 +15,7 @@
 //! | a response the frame or rate cannot carry | the publication's [`Ppdu`](crate::Ppdu) kind: an [`IndividualAddress`] or [`GroupAddress`] receiver, and for no ACK a [`NoAckHeader`] at a [`SupportedNoAck`] rate; the port writes the QoS Ack Policy from the kind ([`QosControl`]) |
 //! | an invalid length | [`MpduLength`] |
 //! | an invalid key | [`Ccmp128Key`](oer_protocols_ieee80211_contracts_security::Ccmp128Key), [`GroupKeyId`](oer_protocols_ieee80211_wire::ccmp::GroupKeyId), an [`IndividualAddress`] peer |
-//! | an invalid Block Ack agreement | [`SupportedBlockAck`] |
+//! | an invalid Block Ack agreement | [`SupportedBlockAck`], [`SupportedTid`] |
 //! | an unsupported EDCA record | [`SupportedEdca`] |
 //!
 //! These stay the world's outcomes: a clock that could not be read, a TSF that failed its timing check, and hardware that rejects a
@@ -149,6 +149,7 @@ use core::marker::PhantomData;
 use oer_portable_bounded::Index;
 use oer_portable_bounded::bits::U8;
 use oer_protocols_ieee802_wire::{Eui48, GroupAddress, IndividualAddress};
+use oer_protocols_ieee80211_wire::block_ack::frame::WindowWithin;
 use oer_protocols_ieee80211_wire::extensions::wmm::{WmmAcParameters, WmmParameterSet};
 use oer_protocols_ieee80211_wire::frame::{
     FrameControl, MacHeader, QosAckPolicy, QosControl as QosControlField,
@@ -409,27 +410,57 @@ pub struct SupportedBlockAck<K> {
     brand: PhantomData<fn() -> K>,
 }
 
-impl<K: Ieee80211Capabilities> SupportedBlockAck<K> {
-    /// An agreement with `peer` on `tid`, when `K` acknowledges its TID and
-    /// window.
-    pub const fn new(
-        peer: IndividualAddress,
-        tid: Tid,
-        start_sequence: SequenceNumber,
-        window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow,
-    ) -> Option<Self> {
-        if tid.get() <= K::CAPS.rx_block_ack_max_tid.get()
-            && window.get() <= K::CAPS.rx_block_ack_max_window
-        {
-            Some(Self {
-                peer,
-                tid,
-                start_sequence,
-                window,
-                brand: PhantomData,
-            })
+impl<K> Clone for SupportedBlockAck<K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<K> Copy for SupportedBlockAck<K> {}
+
+/// A TID whose agreements `K` acknowledges.
+pub struct SupportedTid<K>(Tid, PhantomData<fn() -> K>);
+
+impl<K: Ieee80211Capabilities> SupportedTid<K> {
+    /// `tid`, when `K` acknowledges it.
+    pub const fn new(tid: Tid) -> Option<Self> {
+        if tid.get() <= K::CAPS.rx_block_ack_max_tid.get() {
+            Some(Self(tid, PhantomData))
         } else {
             None
+        }
+    }
+}
+
+impl<K: Ieee80211Capabilities> SupportedBlockAck<K> {
+    /// An agreement with `peer` on `tid`, whose `window` is within `K`'s by
+    /// its type.
+    pub const fn new<const MOST: usize>(
+        peer: IndividualAddress,
+        tid: SupportedTid<K>,
+        start_sequence: SequenceNumber,
+        window: WindowWithin<MOST>,
+    ) -> Self {
+        const {
+            if MOST > K::CAPS.rx_block_ack_max_window as usize {
+                panic!("the agreement's window is within the capabilities'");
+            }
+        }
+        Self {
+            peer,
+            tid: tid.0,
+            start_sequence,
+            window: window.window(),
+            brand: PhantomData,
+        }
+    }
+
+    /// The same agreement from `start_sequence` on.
+    #[must_use]
+    pub const fn starting_at(self, start_sequence: SequenceNumber) -> Self {
+        Self {
+            start_sequence,
+            ..self
         }
     }
 

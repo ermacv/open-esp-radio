@@ -5,6 +5,7 @@
 extern crate std;
 
 use super::*;
+use crate::block_ack::{Age, Carried};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::PhyFormat;
 use oer_protocols_ieee80211_contracts_port::ReceiveRule;
@@ -90,6 +91,7 @@ enum Call {
         peer: u8,
         tid: u8,
         window: u16,
+        start: u16,
     },
     Remove(u8),
 }
@@ -130,6 +132,7 @@ impl<'id> LinkCommands<'id> for Recording {
             peer: agreement.get().0.get().octets()[5],
             tid: agreement.get().1.get(),
             window: agreement.get().3.get(),
+            start: agreement.get().2.get(),
         });
     }
 
@@ -238,12 +241,32 @@ impl<const BANKS: usize, const FRAMES: usize, const WINDOW: usize> Bench<BANKS, 
         assert_eq!(self.replies(of), [(tid, Said::Accepted(5))]);
     }
 
+    /// A frame without a packet number, in an A-MPDU.
     fn receive(&mut self, of: u8, tid: u8, number: u16, room: RetainRoom) -> Went {
+        self.arrive(of, tid, number, room, (Age::Unknown, Carried::Aggregate))
+    }
+
+    fn arrive(
+        &mut self,
+        of: u8,
+        tid: u8,
+        number: u16,
+        room: RetainRoom,
+        (age, carried): (Age, Carried),
+    ) -> Went {
         let frame = Frame { of, number };
+        let arrival = Arrival {
+            sequence: seq(number),
+            age,
+            carried,
+        };
         let went = self.store.receive(
+            &mut self.port,
             now(self.at),
-            lane(of, tid),
-            seq(number),
+            RxArrival {
+                lane: lane(of, tid),
+                arrival,
+            },
             frame,
             room,
             &mut self.events,
@@ -359,11 +382,16 @@ fn accepted(window: u16) -> AddbaOutcome {
 }
 
 fn add(slot: u8, peer: u8, tid: u8, window: u16) -> Call {
+    added_at(slot, peer, tid, window, 100)
+}
+
+fn added_at(slot: u8, peer: u8, tid: u8, window: u16, start: u16) -> Call {
     Call::Add {
         slot,
         peer,
         tid,
         window,
+        start,
     }
 }
 
@@ -996,4 +1024,67 @@ fn a_window_is_refused_exactly_at_its_bounds() {
     assert_eq!(window_refusal(16, 15, 64), Some(frames));
     assert_eq!(window_refusal(16, 256, 64), None);
     assert_eq!(window_refusal(16, 257, 64), Some(cells));
+}
+
+/// A TID the port acknowledges no agreement of is declined, the one below it
+/// taken, and nothing is written of the first.
+#[test]
+fn a_tid_past_the_ports_is_declined() {
+    let mut bench = Bench::<2, 8, 8>::new();
+    let _ = bench.offer(client(0), asks(5, 8, 8, 0));
+    assert_eq!(bench.replies(0), [(8, Said::Declined(5))]);
+    assert_eq!(bench.port.0, []);
+    let _ = bench.offer(client(0), asks(6, 7, 8, 0));
+    assert_eq!(bench.replies(0), [(7, Said::Accepted(6))]);
+}
+
+/// A window that a stranger's request moved ahead goes back to its client's
+/// first frame, in the hardware too: the agreement ends and begins at that
+/// frame, what was held is released before it, and the client's next frames
+/// are in order. Another client's agreement stays.
+#[test]
+fn a_wrong_window_begins_anew_at_its_peers_newest_frame() {
+    const NEWEST: (Age, Carried) = (Age::Newest, Carried::Aggregate);
+    let mut bench = Bench::<2, 16, 8>::new();
+    bench.agreed(0, 0);
+    bench.agreed(1, 0);
+    let at = now(bench.at);
+    bench
+        .store
+        .block_ack_request(at, lane(0, 0), seq(2000), &mut bench.events);
+    // Sent under the wrong window: it waits behind a hole.
+    assert_eq!(bench.receive(0, 0, 2002, Free), Went::Retained);
+    bench.port.0.clear();
+    bench.events.0.clear();
+    assert_eq!(bench.arrive(0, 0, 101, Free, NEWEST), Went::Retained);
+    assert_eq!(
+        bench.port.0,
+        [Call::Remove(0), added_at(0, 0, 0, 8, 101)],
+        "the port's window goes with it"
+    );
+    assert_eq!(bench.ready(), [(0, 2002), (0, 101)]);
+    let restarted = RxBlockAckEvent::Restarted {
+        lane: lane(0, 0),
+        start: seq(101),
+    };
+    assert_eq!(bench.events.0.first(), Some(&restarted));
+    assert_eq!(bench.arrive(0, 0, 102, Free, NEWEST), Went::Delivered);
+    assert_eq!(bench.receive(1, 0, 100, Free), Went::Delivered);
+    assert_eq!(bench.port.0.len(), 2, "nothing more is written");
+    // Its peer's request again is the same agreement's.
+    let _ = bench.offer(client(0), asks(5, 0, 0, 0));
+    assert_eq!(bench.replies(0), [(0, Said::Accepted(5))]);
+    assert_eq!(bench.port.0.len(), 2);
+}
+
+/// Without a packet number an old frame is told from a new one by nothing:
+/// once an aggregate came, one behind the window goes back.
+#[test]
+fn an_unnumbered_frame_behind_a_window_in_use_goes_back() {
+    let mut bench = Bench::<1, 8, 8>::new();
+    bench.agreed(0, 0);
+    assert_eq!(bench.receive(0, 0, 100, Free), Went::Delivered);
+    bench.port.0.clear();
+    assert_eq!(bench.receive(0, 0, 99, Free), Went::Back);
+    assert_eq!(bench.port.0, []);
 }

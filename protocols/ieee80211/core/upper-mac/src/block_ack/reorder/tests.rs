@@ -16,6 +16,11 @@ fn frame(sequence: u16, slot: u8) -> RxReorderMpdu {
     }
 }
 
+/// A window of `MPDUS` in a buffer of `MOST`.
+fn window<const MPDUS: u16, const MOST: usize>() -> WindowWithin<MOST> {
+    WindowWithin::of(BlockAckWindow::constant::<MPDUS>())
+}
+
 /// Whether `release` holds exactly `expected`, in order.
 fn releases<const N: usize>(release: &RxReorderRelease<N>, expected: &[RxReorderMpdu]) -> bool {
     release.iter().eq(expected.iter().copied())
@@ -23,11 +28,7 @@ fn releases<const N: usize>(release: &RxReorderRelease<N>, expected: &[RxReorder
 
 #[test]
 fn in_order_frames_are_released_immediately() {
-    let mut reorder = Buffer::new(
-        seq(10),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
-    )
-    .unwrap();
+    let mut reorder = Buffer::new(seq(10), window::<64, _>());
     let release = reorder.ingest(frame(10, 0)).unwrap();
     assert!(releases(&release, &[frame(10, 0)]));
     assert_eq!(reorder.next_sequence(), seq(11));
@@ -39,11 +40,7 @@ fn in_order_frames_are_released_immediately() {
 /// stop, says so.
 #[test]
 fn an_in_order_mpdu_is_released_and_an_operation_without_one_received_nothing() {
-    let mut reorder = Buffer::new(
-        seq(10),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
-    )
-    .unwrap();
+    let mut reorder = Buffer::new(seq(10), window::<64, _>());
     assert_eq!(
         reorder.ingest(frame(10, 0)).unwrap().received,
         Received::Released
@@ -67,11 +64,7 @@ fn an_in_order_mpdu_is_released_and_an_operation_without_one_received_nothing() 
 
 #[test]
 fn immediate_ingest_avoids_a_release_list_only_without_a_buffered_successor() {
-    let mut reorder = RxReorderBuffer::<WINDOW, 65>::new(
-        seq(100),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<16>(),
-    )
-    .unwrap();
+    let mut reorder = RxReorderBuffer::<WINDOW, 65>::new(seq(100), window::<16, _>());
     assert_eq!(
         reorder.try_ingest_immediate(frame(100, 64)),
         Ok(Some(frame(100, 64)))
@@ -86,11 +79,7 @@ fn immediate_ingest_avoids_a_release_list_only_without_a_buffered_successor() {
 
 #[test]
 fn a_gap_is_buffered_and_then_released_in_sequence_order() {
-    let mut reorder = Buffer::new(
-        seq(100),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
-    )
-    .unwrap();
+    let mut reorder = Buffer::new(seq(100), window::<64, _>());
     assert!(reorder.ingest(frame(102, 2)).unwrap().received == Received::Buffered);
     assert!(reorder.ingest(frame(101, 1)).unwrap().received == Received::Buffered);
     let release = reorder.ingest(frame(100, 0)).unwrap();
@@ -103,11 +92,7 @@ fn a_gap_is_buffered_and_then_released_in_sequence_order() {
 
 #[test]
 fn a_window_advance_releases_buffered_frames_and_counts_the_missing() {
-    let mut reorder = Buffer::new(
-        seq(0),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
-    )
-    .unwrap();
+    let mut reorder = Buffer::new(seq(0), window::<64, _>());
     reorder.ingest(frame(2, 2)).unwrap();
     reorder.ingest(frame(31, 31)).unwrap();
     let release = reorder.ingest(frame(1000, 1)).unwrap();
@@ -120,11 +105,7 @@ fn a_window_advance_releases_buffered_frames_and_counts_the_missing() {
 
 #[test]
 fn gap_expiry_skips_only_the_current_gap() {
-    let mut reorder = Buffer::new(
-        seq(20),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-    )
-    .unwrap();
+    let mut reorder = Buffer::new(seq(20), window::<8, _>());
     reorder.ingest(frame(22, 2)).unwrap();
     reorder.ingest(frame(23, 3)).unwrap();
     let release = reorder.expire_gap();
@@ -135,11 +116,7 @@ fn gap_expiry_skips_only_the_current_gap() {
 
 #[test]
 fn sequence_wrap_and_stale_rejection_are_unambiguous() {
-    let mut reorder = Buffer::new(
-        seq(0x0fff),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-    )
-    .unwrap();
+    let mut reorder = Buffer::new(seq(0x0fff), window::<8, _>());
     reorder.ingest(frame(0, 1)).unwrap();
     let release = reorder.ingest(frame(0x0fff, 0)).unwrap();
     assert!(releases(&release, &[frame(0x0fff, 0), frame(0, 1)]));
@@ -149,21 +126,13 @@ fn sequence_wrap_and_stale_rejection_are_unambiguous() {
 
 #[test]
 fn a_window_of_one_retains_nothing() {
-    let mut singleton = RxReorderBuffer::<WINDOW, 1>::new(
-        seq(10),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<1>(),
-    )
-    .unwrap();
+    let mut singleton = RxReorderBuffer::<WINDOW, 1>::new(seq(10), window::<1, _>());
     assert!(singleton.ingest(frame(20, 0)).unwrap().received != Received::Buffered);
 }
 
 #[test]
 fn a_slot_cannot_be_owned_twice_or_leave_its_domain() {
-    let mut reorder = Buffer::new(
-        seq(1),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-    )
-    .unwrap();
+    let mut reorder = Buffer::new(seq(1), window::<8, _>());
     reorder.ingest(frame(2, 4)).unwrap();
     assert_eq!(
         reorder.ingest(frame(3, 4)),
@@ -179,31 +148,17 @@ fn a_slot_cannot_be_owned_twice_or_leave_its_domain() {
 
 #[test]
 fn the_window_is_bounded_by_the_buffer_capacity() {
-    assert!(
-        RxReorderBuffer::<8, SLOTS>::new(
-            seq(0),
-            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>()
-        )
-        .is_ok()
-    );
-    assert!(matches!(
-        RxReorderBuffer::<8, SLOTS>::new(seq(0), oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<9>()),
-        Err(RxReorderError::InvalidWindow(window)) if window.get() == 9
-    ));
+    let of = |window| RxReorderBuffer::<8, SLOTS>::new(seq(0), window).window();
+    assert_eq!(of(window::<7, _>()).get(), 7);
+    assert_eq!(of(window::<9, _>()).get(), 8);
+    assert_eq!(of(WindowWithin::WHOLE).get(), 8);
     // A window of no positions is no window.
-    assert_eq!(
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(0),
-        None
-    );
+    assert_eq!(BlockAckWindow::new(0), None);
 }
 
 #[test]
 fn a_small_capacity_reorders_within_its_window() {
-    let mut reorder = RxReorderBuffer::<8, SLOTS>::new(
-        seq(4090),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-    )
-    .unwrap();
+    let mut reorder = RxReorderBuffer::<8, SLOTS>::new(seq(4090), window::<8, _>());
     reorder.ingest(frame(4093, 3)).unwrap();
     reorder.ingest(frame(4095, 5)).unwrap();
     let release = reorder.ingest(frame(4090, 0)).unwrap();
@@ -222,11 +177,7 @@ fn a_small_capacity_reorders_within_its_window() {
 
 #[test]
 fn stop_releases_every_buffered_slot_in_sequence_order() {
-    let mut reorder = Buffer::new(
-        seq(4094),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-    )
-    .unwrap();
+    let mut reorder = Buffer::new(seq(4094), window::<8, _>());
     reorder.ingest(frame(1, 3)).unwrap();
     reorder.ingest(frame(4095, 1)).unwrap();
     let release = reorder.stop();
@@ -236,11 +187,7 @@ fn stop_releases_every_buffered_slot_in_sequence_order() {
 
 #[test]
 fn a_block_ack_request_releases_frames_before_its_start_then_the_run_from_it() {
-    let mut reorder = RxReorderBuffer::<WINDOW, 40>::new(
-        seq(10),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-    )
-    .unwrap();
+    let mut reorder = RxReorderBuffer::<WINDOW, 40>::new(seq(10), window::<8, _>());
     reorder.ingest(frame(11, 1)).unwrap();
     reorder.ingest(frame(13, 3)).unwrap();
     reorder.ingest(frame(14, 4)).unwrap();
@@ -255,11 +202,7 @@ fn a_block_ack_request_releases_frames_before_its_start_then_the_run_from_it() {
 
 #[test]
 fn a_block_ack_request_at_or_behind_the_window_start_is_ignored() {
-    let mut reorder = RxReorderBuffer::<WINDOW, 40>::new(
-        seq(100),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-    )
-    .unwrap();
+    let mut reorder = RxReorderBuffer::<WINDOW, 40>::new(seq(100), window::<8, _>());
     assert!(reorder.move_window_to(seq(100)).is_none());
     assert!(reorder.move_window_to(seq(99)).is_none());
     assert!(reorder.move_window_to(seq(100 + 2048)).is_none());
@@ -267,47 +210,8 @@ fn a_block_ack_request_at_or_behind_the_window_start_is_ignored() {
 }
 
 #[test]
-fn a_stale_first_aggregate_rebases_the_window() {
-    let mut reorder = Buffer::new(
-        seq(100),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-    )
-    .unwrap();
-    reorder.ingest(frame(102, 2)).unwrap();
-    // Ahead of the window: nothing to rebase.
-    assert!(
-        reorder
-            .resynchronize_stale_initial_ampdu(seq(105), ResyncStart::Negotiated)
-            .is_none()
-    );
-    // Behind the window and behind the negotiated start: the window ends at
-    // the received sequence.
-    let (released, start) = reorder
-        .resynchronize_stale_initial_ampdu(seq(50), ResyncStart::Negotiated)
-        .unwrap();
-    assert!(releases(&released, &[frame(102, 2)]));
-    assert_eq!(start, seq(43));
-    assert_eq!(reorder.next_sequence(), seq(43));
-
-    // A newer format starts at the received sequence itself.
-    let mut reorder = Buffer::new(
-        seq(100),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-    )
-    .unwrap();
-    let (_, start) = reorder
-        .resynchronize_stale_initial_ampdu(seq(50), ResyncStart::Received)
-        .unwrap();
-    assert_eq!(start, seq(50));
-}
-
-#[test]
 fn a_non_power_of_two_window_keeps_distinct_sequences_across_wrap() {
-    let mut reorder = RxReorderBuffer::<3, 3>::new(
-        seq(4094),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<3>(),
-    )
-    .unwrap();
+    let mut reorder = RxReorderBuffer::<3, 3>::new(seq(4094), window::<3, _>());
     assert!(reorder.ingest(frame(4095, 1)).unwrap().received == Received::Buffered);
     assert!(reorder.ingest(frame(0, 2)).unwrap().received == Received::Buffered);
     let release = reorder.ingest(frame(4094, 0)).unwrap();
@@ -322,11 +226,7 @@ fn a_non_power_of_two_window_keeps_distinct_sequences_across_wrap() {
 
 #[test]
 fn immediate_ingest_refuses_a_slot_still_owned_by_a_later_frame() {
-    let mut reorder = Buffer::new(
-        seq(100),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-    )
-    .unwrap();
+    let mut reorder = Buffer::new(seq(100), window::<8, _>());
     reorder.ingest(frame(103, 7)).unwrap();
     assert_eq!(
         reorder.try_ingest_immediate(frame(100, 7)),
@@ -344,14 +244,7 @@ fn one_input_returns_a_full_window_without_losing_or_repeating_any_slot() {
             // all N frames, including the frame supplied by this input.
             for received_offset in [0, N] {
                 let start = seq(start);
-                let mut reorder = RxReorderBuffer::<N, 64>::new(
-                    start,
-                    oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(
-                        u16::try_from(N).unwrap(),
-                    )
-                    .unwrap(),
-                )
-                .unwrap();
+                let mut reorder = RxReorderBuffer::<N, 64>::new(start, WindowWithin::WHOLE);
                 for offset in (1..N).rev() {
                     let release = reorder
                         .ingest(RxReorderMpdu {
@@ -395,13 +288,9 @@ fn one_input_returns_a_full_window_without_losing_or_repeating_any_slot() {
 
 #[test]
 fn every_drain_returns_all_retained_slots_at_the_capacity_boundary() {
-    for operation in 0..5 {
+    for operation in 0..3 {
         let start = seq(4090);
-        let mut reorder = RxReorderBuffer::<64, 64>::new(
-            start,
-            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
-        )
-        .unwrap();
+        let mut reorder = RxReorderBuffer::<64, 64>::new(start, window::<64, _>());
         for offset in (1..64).rev() {
             assert!(
                 reorder
@@ -418,20 +307,7 @@ fn every_drain_returns_all_retained_slots_at_the_capacity_boundary() {
             0 => reorder.expire_gap(),
             1 => reorder.move_window_to(start.wrapping_add(32)).unwrap(),
             2 => reorder.stop(),
-            3 | 4 => {
-                reorder
-                    .resynchronize_stale_initial_ampdu(
-                        start.wrapping_sub(10),
-                        if operation == 4 {
-                            ResyncStart::Received
-                        } else {
-                            ResyncStart::Negotiated
-                        },
-                    )
-                    .unwrap()
-                    .0
-            }
-            _ => panic!("the loop names operations 0 through 4"),
+            _ => panic!("the loop names operations 0 through 2"),
         };
         assert!(release.iter().eq((1..64).map(|offset| RxReorderMpdu {
             sequence: start.wrapping_add(offset),
@@ -452,11 +328,7 @@ fn every_drain_returns_all_retained_slots_at_the_capacity_boundary() {
 #[test]
 fn every_refusal_preserves_the_window_and_its_retained_slot() {
     for refused in [frame(103, 7), frame(102, 6), frame(104, 34)] {
-        let mut reorder = Buffer::new(
-            seq(100),
-            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-        )
-        .unwrap();
+        let mut reorder = Buffer::new(seq(100), window::<8, _>());
         assert!(reorder.ingest(frame(102, 7)).unwrap().received == Received::Buffered);
         assert!(reorder.ingest(refused).is_err());
         assert_eq!(reorder.next_sequence(), seq(100));
@@ -486,14 +358,11 @@ fn run_script<const CAPACITY: usize, const SLOT_CAPACITY: usize>(bytes: &[u8]) {
         return;
     };
     let start = SequenceNumber::ZERO.wrapping_add(u16::from_le_bytes([start0, start1]));
-    let Some(window) =
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(u16::from(window) % 70)
-    else {
+    let Some(window) = BlockAckWindow::new(u16::from(window) % 70) else {
         return;
     };
-    let Ok(mut reorder) = RxReorderBuffer::<CAPACITY, SLOT_CAPACITY>::new(start, window) else {
-        return;
-    };
+    let mut reorder =
+        RxReorderBuffer::<CAPACITY, SLOT_CAPACITY>::new(start, WindowWithin::of(window));
     let window = usize::from(reorder.window().get());
     let check = |release: &RxReorderRelease<CAPACITY>,
                  reorder: &RxReorderBuffer<CAPACITY, SLOT_CAPACITY>| {
@@ -519,17 +388,8 @@ fn run_script<const CAPACITY: usize, const SLOT_CAPACITY: usize>(bytes: &[u8]) {
                 }
             }
             4 => {
-                if let Some((release, next)) = reorder.resynchronize_stale_initial_ampdu(
-                    sequence,
-                    if slot & 1 != 0 {
-                        ResyncStart::Received
-                    } else {
-                        ResyncStart::Negotiated
-                    },
-                ) {
-                    check(&release, &reorder);
-                    assert_eq!(reorder.next_sequence(), next);
-                }
+                check(&reorder.stop(), &reorder);
+                reorder = RxReorderBuffer::new(sequence, WindowWithin::of(reorder.window()));
             }
             5 => check(&reorder.expire_gap(), &reorder),
             _ => check(&reorder.stop(), &reorder),
@@ -598,11 +458,7 @@ fn received_sequences_never_panic_full() {
 
 #[test]
 fn an_invalid_result_position_refuses_the_input_and_preserves_buffered_owners() {
-    let mut reorder = Buffer::new(
-        seq(100),
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-    )
-    .unwrap();
+    let mut reorder = Buffer::new(seq(100), window::<8, _>());
     reorder.ingest(frame(102, 7)).unwrap();
     for position in [WINDOW, usize::MAX] {
         reorder.head = position;

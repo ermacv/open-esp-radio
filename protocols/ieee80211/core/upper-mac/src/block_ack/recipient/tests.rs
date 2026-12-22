@@ -20,18 +20,16 @@ fn request(tid: u8, timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits) -> Rx
 }
 
 fn session(clock: &VirtualClock, timeout: u16) -> RxBlockAckSession<8, 8> {
-    let negotiation = RxBlockAckNegotiation::request(
+    let negotiation = RxBlockAckNegotiation::<8>::request(
         request(
             0,
             oer_protocols_ieee80211_wire::tsf::TimeUnits::new(timeout),
         ),
-        Tid::constant::<7>(),
         AmsduInAmpdu::Delivered,
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
         clock.now(),
     )
     .unwrap();
-    RxBlockAckSession::activate(negotiation).unwrap()
+    RxBlockAckSession::activate(negotiation)
 }
 
 fn frame(sequence: u16, slot: u8) -> RxReorderMpdu {
@@ -48,11 +46,9 @@ fn released<const N: usize>(release: &RxReorderRelease<N>) -> std::vec::Vec<u8> 
 #[test]
 fn acceptance_is_bounded_by_the_frame_pool_and_preserves_dialog_and_amsdu() {
     let clock = VirtualClock::new();
-    let negotiation = RxBlockAckNegotiation::request(
+    let negotiation = RxBlockAckNegotiation::<8>::request(
         request(3, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0)),
-        Tid::constant::<7>(),
         AmsduInAmpdu::Delivered,
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
         clock.now(),
     )
     .unwrap();
@@ -100,14 +96,8 @@ fn amsdus_are_granted_only_when_requested_and_the_backend_delivers_them() {
         (without, AmsduInAmpdu::Delivered, false),
         (without, AmsduInAmpdu::NotDelivered, false),
     ] {
-        let negotiation = RxBlockAckNegotiation::request(
-            request,
-            Tid::constant::<7>(),
-            delivers,
-            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-            clock.now(),
-        )
-        .unwrap();
+        let negotiation =
+            RxBlockAckNegotiation::<8>::request(request, delivers, clock.now()).unwrap();
         assert_eq!(negotiation.response().status, AddbaStatus::Success);
         assert_eq!(negotiation.response().amsdu, granted);
         assert!(matches!(
@@ -118,7 +108,7 @@ fn amsdus_are_granted_only_when_requested_and_the_backend_delivers_them() {
         ));
         // A retried identical request repeats the same grant; the session
         // compares what was requested, not what was granted.
-        let receiver: RxBlockAckSession<8, 8> = RxBlockAckSession::activate(negotiation).unwrap();
+        let receiver: RxBlockAckSession<8, 8> = RxBlockAckSession::activate(negotiation);
         let repeated = receiver.repeated_request(request).unwrap();
         assert_eq!(repeated.status, AddbaStatus::Success);
         assert_eq!(repeated.amsdu, granted);
@@ -130,14 +120,8 @@ fn a_zero_request_window_uses_the_ht_default_bounded_by_the_widest_granted() {
     let clock = VirtualClock::new();
     let mut request = request(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0));
     request.window = oer_protocols_ieee80211_wire::block_ack::frame::BufferSize::Unnamed;
-    let accepted = RxBlockAckNegotiation::request(
-        request,
-        Tid::constant::<7>(),
-        AmsduInAmpdu::Delivered,
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<7>(),
-        clock.now(),
-    )
-    .unwrap();
+    let accepted =
+        RxBlockAckNegotiation::<7>::request(request, AmsduInAmpdu::Delivered, clock.now()).unwrap();
     assert_eq!(
         accepted.response().window,
         oer_protocols_ieee80211_wire::block_ack::frame::BufferSize::Window(
@@ -151,23 +135,97 @@ fn unsupported_parameters_have_explicit_responses() {
     let clock = VirtualClock::new();
     let mut delayed = request(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0));
     delayed.policy = BlockAckPolicy::Delayed;
-    for request in [
-        request(15, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0)),
-        delayed,
+    let response =
+        RxBlockAckNegotiation::<8>::request(delayed, AmsduInAmpdu::Delivered, clock.now())
+            .err()
+            .unwrap();
+    assert_eq!(response.status, AddbaStatus::RequestDeclined);
+    assert_eq!(response.dialog_token, DialogToken::new(17));
+    assert_eq!(response.tid, delayed.tid);
+}
+
+/// Where the window goes for a frame that lies behind it, by the frame's age
+/// and how it came: a window of eight, negotiated from 4094.
+#[test]
+fn a_window_goes_to_a_newer_frame_and_by_the_vendors_rule_to_an_unnumbered_one() {
+    use Age::{Newest, Unknown};
+    use Carried::{Aggregate, Alone, HeAggregate};
+    let clock = VirtualClock::new();
+    let at = |value| SequenceNumber::new(value).unwrap();
+    let arrival = |sequence, age, carried| Arrival {
+        sequence: at(sequence),
+        age,
+        carried,
+    };
+    // Behind the negotiated start: at the frame, but of an older format's
+    // aggregate so that the window ends at it.
+    for (age, carried, start) in [
+        (Newest, Alone, 4000),
+        (Newest, Aggregate, 4000),
+        (Newest, HeAggregate, 4000),
+        (Unknown, Alone, 4000),
+        (Unknown, Aggregate, 4000 - 7),
+        (Unknown, HeAggregate, 4000),
     ] {
-        let response = RxBlockAckNegotiation::request(
-            request,
-            Tid::constant::<7>(),
-            AmsduInAmpdu::Delivered,
-            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-            clock.now(),
-        )
-        .err()
-        .unwrap();
-        assert_eq!(response.status, AddbaStatus::RequestDeclined);
-        assert_eq!(response.dialog_token, DialogToken::new(17));
-        assert_eq!(response.tid, request.tid);
+        let mut fresh = session(&clock, 0);
+        assert_eq!(
+            fresh.arrives(arrival(4000, age, carried)),
+            Some(at(start)),
+            "{age:?} {carried:?}"
+        );
+        // Within the window or ahead of it nothing is wrong.
+        let mut fresh = session(&clock, 0);
+        assert_eq!(fresh.arrives(arrival(4094, age, carried)), None);
+        assert_eq!(fresh.arrives(arrival(900, age, carried)), None);
     }
+    // Moved past the negotiated start, the older format's goes back to it.
+    let mut moved = session(&clock, 0);
+    let gap = Duration::from_micros(1);
+    let _ = moved.block_ack_request(clock.now(), at(100), gap).unwrap();
+    assert_eq!(
+        moved.arrives(arrival(3, Unknown, Aggregate)),
+        Some(at(4094))
+    );
+    // One frame in an aggregate, in its place or not, and an unnumbered
+    // frame behind the window is an old one, however it comes. One that came
+    // alone ends nothing.
+    for (first, after) in [(Alone, Some(at(4000))), (Aggregate, None)] {
+        let mut begun = session(&clock, 0);
+        assert_eq!(begun.arrives(arrival(4094, Unknown, first)), None);
+        assert_eq!(begun.arrives(arrival(4000, Unknown, Alone)), after);
+        assert_eq!(
+            begun.arrives(arrival(4000, Newest, Alone)),
+            Some(at(4000)),
+            "a number speaks at any time"
+        );
+    }
+}
+
+/// A window begun anew releases what it held in order and closes its hole.
+#[test]
+fn a_restarted_window_holds_nothing_and_waits_for_nothing() {
+    let clock = VirtualClock::new();
+    let mut receiver = session(&clock, 0);
+    let gap = Duration::from_micros(10);
+    for (sequence, slot) in [(1, 3), (4095, 1)] {
+        let _ = receiver
+            .ingest(clock.now(), frame(sequence, slot), gap)
+            .unwrap();
+    }
+    assert!(receiver.hole().is_some());
+    let start = SequenceNumber::new(50).unwrap();
+    assert_eq!(released(&receiver.restart(start)), [1, 3]);
+    assert_eq!(receiver.hole(), None);
+    assert!(
+        receiver
+            .try_ingest_immediate(clock.now(), frame(50, 1))
+            .unwrap()
+    );
+    assert_eq!(
+        receiver.response().status,
+        AddbaStatus::Success,
+        "the agreement is the same"
+    );
 }
 
 #[test]
@@ -249,11 +307,9 @@ fn inactivity_refreshes_on_rx_and_expiry_releases_the_bank_and_frames() {
 #[test]
 fn overflowing_deadline_refuses_negotiation_without_creating_a_session() {
     let clock = VirtualClock::starting_at(Instant::from_micros(u64::MAX));
-    let response = RxBlockAckNegotiation::request(
+    let response = RxBlockAckNegotiation::<8>::request(
         request(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(1)),
-        Tid::constant::<7>(),
         AmsduInAmpdu::Delivered,
-        oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
         clock.now(),
     )
     .err()
@@ -276,25 +332,4 @@ fn invalid_timer_inputs_leave_the_reorder_owner_unchanged() {
     );
     let release = receiver.stop();
     assert!(released(&release).is_empty());
-}
-
-/// The largest TID an integration takes is taken; the one above it is
-/// refused.
-#[test]
-fn the_maximum_tid_is_accepted_and_the_one_above_refused() {
-    let clock = VirtualClock::new();
-    let at = |tid| {
-        RxBlockAckNegotiation::request(
-            request(tid, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0)),
-            Tid::constant::<7>(),
-            AmsduInAmpdu::Delivered,
-            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
-            clock.now(),
-        )
-    };
-    assert!(at(7).is_ok());
-    assert_eq!(
-        at(8).err().map(|response| response.status),
-        Some(AddbaStatus::RequestDeclined)
-    );
 }
