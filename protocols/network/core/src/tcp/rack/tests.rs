@@ -24,6 +24,7 @@ fn path() -> (Rack, Rto) {
 fn segment(end: usize, sent: u64, times: Times) -> Delivered {
     Delivered {
         end: number(end),
+        octets: span(10),
         sent: at(sent),
         times,
         how: How::Kept,

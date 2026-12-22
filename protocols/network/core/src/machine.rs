@@ -19,10 +19,11 @@ use oer_protocols_network_wire::arp::{self, Arp, Operation};
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
 use oer_protocols_network_wire::dhcp;
 use oer_protocols_network_wire::ethernet::{self, EthernetHeader};
-use oer_protocols_network_wire::icmp::{self, Echo};
+use oer_protocols_network_wire::icmp::{self, Echo, Notice};
 use oer_protocols_network_wire::ip::{
     Dscp, IPV4_HEADER_LEN, Ipv4Fields, Ipv4Header, Ipv4VersionIhl,
 };
+use oer_protocols_network_wire::tcp::{QuotedSegment, SegmentSize};
 use oer_protocols_network_wire::transport::{Ports, UDP_HEADER_LEN, UdpHeader};
 use oer_protocols_network_wire::udp_frame::UdpFrameTemplate;
 
@@ -40,11 +41,13 @@ use crate::places::{
 };
 use crate::serial::{Serial, Serials};
 use crate::tcp::connection::Works;
-use crate::tcp::table::{Carries, Hop, NoTcp, Reached, SegmentText, Streams, Told, Wanted, Which};
+use crate::tcp::table::{
+    Carries, Hop, NoTcp, Reached, SegmentText, Stray, Streams, Told, Wanted, Which,
+};
 use crate::tcp::{
     Accepted, ConnectRefused, ConnectionId, ConnectionOptions, Connects, Dropped, End, EndRefused,
-    ListenOptions, ListenRefused, ListenerId, Progress, Read, ReadRefusal, StaleConnection,
-    StaleListener, Stored, WindowBlocks, WriteRefused,
+    ListenOptions, ListenRefused, ListenerId, Pair, Progress, Read, ReadRefusal, StaleConnection,
+    StaleListener, Stored, Trouble, WindowBlocks, WriteRefused,
 };
 use oer_protocols_network_port::{Held, Slot};
 
@@ -677,6 +680,29 @@ pub enum Evicted {
     TakenBack,
     /// It ended or went before: nothing changed.
     NotQueued,
+}
+
+/// What `notice` says of a segment. SOURCE: RFC 9293, 3.9.2.2; RFC 1191, 5 for a
+/// router that does not say how much its next hop takes: 576 octets are taken
+/// then, and not a table of older routers' links.
+fn trouble_of(notice: &Notice<'_>) -> Trouble {
+    if notice.kind != icmp::MessageType::DestinationUnreachable {
+        return Trouble::Lost;
+    }
+    match notice.code {
+        icmp::IcmpCode::PROTOCOL_UNREACHABLE | icmp::IcmpCode::PORT_UNREACHABLE => Trouble::Refused,
+        icmp::IcmpCode::FRAGMENTATION_NEEDED => Trouble::Narrow(match notice.next_hop_mtu {
+            0 => SegmentSize::DEFAULT_IPV4,
+            mtu => SegmentSize::new(text_within(mtu)),
+        }),
+        _ => Trouble::Lost,
+    }
+}
+
+/// The largest text of a segment in a packet of `mtu` octets (RFC 9293, 3.7.1):
+/// less the two headers, their options never counted.
+const fn text_within(mtu: u16) -> u16 {
+    mtu.saturating_sub(40)
 }
 
 /// What became of a command.
@@ -1343,10 +1369,9 @@ impl<
         }
     }
 
-    /// The largest text of a segment that fits the interface (RFC 9293,
-    /// 3.7.1): its MTU less the two headers, their options never counted.
+    /// The largest text of a segment that fits the interface.
     const fn segment_size(&self) -> u16 {
-        self.station.mtu.saturating_sub(40)
+        text_within(self.station.mtu)
     }
 
     /// Resolve `hop` for data, within the control reserve.
@@ -2302,9 +2327,58 @@ impl<
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
     ) {
-        if let Err(drop) = self.owe_echo(now, source, destination, message, pool) {
+        let done = match message
+            .first()
+            .copied()
+            .map(icmp::MessageType::from_encoding)
+        {
+            Some(
+                icmp::MessageType::DestinationUnreachable
+                | icmp::MessageType::TimeExceeded
+                | icmp::MessageType::ParameterProblem,
+            ) if self.tcp.places() != 0 => self.told_of_trouble(now, message, pool),
+            _ => self.owe_echo(now, source, destination, message, pool),
+        };
+        if let Err(drop) = done {
             report(events, || NetEvent::Icmp(drop));
         }
+    }
+
+    /// `message` is about a packet of ours that did not arrive: the connection
+    /// it is of hears so (RFC 9293, 3.9.2.2, MUST-54). Whoever sent it may be
+    /// anyone on the way, so what it quotes is all there is to judge it by.
+    fn told_of_trouble<const BLOCKS: usize>(
+        &mut self,
+        now: Instant,
+        message: &[u8],
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+    ) -> Result<(), IcmpDrop> {
+        if !Checksum::new().with(message).verifies() {
+            return Err(IcmpDrop::Checksum);
+        }
+        let notice = Notice::parse(message).map_err(|_| IcmpDrop::Malformed)?;
+        let quote = notice.quote;
+        if quote.protocol != IpProtocol::TCP {
+            return Err(IcmpDrop::Stray);
+        }
+        let segment = QuotedSegment::parse(quote.payload).ok_or(IcmpDrop::Malformed)?;
+        let pair = Pair {
+            local: quote.source,
+            port: segment.ports.source,
+            remote: Remote {
+                address: quote.destination,
+                port: segment.ports.destination,
+            },
+        };
+        let ends = self.tcp.ends();
+        let told = self
+            .tcp
+            .troubled(now, pair, segment.sequence, trouble_of(&notice), pool);
+        if self.tcp.ends() != ends {
+            self.neighbors_moved();
+            self.forget_unneeded();
+        }
+        told.map_err(|Stray| IcmpDrop::Stray)
     }
 
     fn owe_echo<const BLOCKS: usize>(

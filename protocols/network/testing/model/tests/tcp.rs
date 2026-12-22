@@ -33,7 +33,8 @@ use oer_protocols_network_core::{
 };
 use oer_protocols_network_port::{FrameMeta, FramePort, Slot, Unpublished};
 use oer_protocols_network_wire::address::Ipv4Address;
-use oer_protocols_network_wire::ip::Dscp;
+use oer_protocols_network_wire::checksum::Checksum;
+use oer_protocols_network_wire::ip::{Dscp, IpProtocol, Ipv4Fields};
 use smoltcp::iface::{Config, SocketSet, SocketStorage};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::socket::tcp;
@@ -55,6 +56,41 @@ struct Air {
     twice: usize,
     /// A frame takes up to so many milliseconds, each its own time.
     late: usize,
+}
+
+/// The way from us to them.
+#[derive(Clone, Copy, Debug)]
+enum Way {
+    /// As wide as the interface.
+    Wide,
+    /// A router's next hop takes packets of so many octets, and it says so.
+    Narrow(usize),
+    /// The same, and it says nothing.
+    Silent(usize),
+}
+
+/// What the router at 192.0.2.254 says of `frame`, which is too large.
+fn too_large(frame: &[u8], limit: usize) -> Vec<u8> {
+    let mut message = vec![3, 4, 0, 0, 0, 0];
+    message.extend((limit as u16).to_be_bytes());
+    message.extend(&frame[14..14 + 28]);
+    let sum = Checksum::new().with(&message).finish();
+    message[2..4].copy_from_slice(&sum.to_be_bytes());
+    let mut packet = OURS.to_vec();
+    packet.extend(THEIRS);
+    packet.extend([8, 0]);
+    let header = Ipv4Fields {
+        services: Dscp::default().field(),
+        total_length: 20 + message.len() as u16,
+        identification: 1,
+        time_to_live: 64,
+        protocol: IpProtocol::ICMP,
+        source: Ipv4Address::new([192, 0, 2, 254]),
+        destination: Ipv4Address::new(OUR_IP),
+    };
+    packet.extend(header.to_bytes());
+    packet.extend(message);
+    packet
 }
 
 /// SplitMix64, by its published constants.
@@ -167,6 +203,7 @@ enum Opens {
 struct Case {
     opens: Opens,
     air: Air,
+    way: Way,
     /// Octets of ours and of theirs.
     ours: usize,
     theirs: usize,
@@ -354,7 +391,17 @@ fn run(case: Case, seed: u64) -> (End, u64) {
             // Into the air.
             let ours = went.take().into_iter().map(|frame| (false, frame));
             let theirs = wire.out.drain(..).map(|frame| (true, frame));
-            for (to_us, frame) in ours.chain(theirs).collect::<Vec<_>>() {
+            for (mut to_us, mut frame) in ours.chain(theirs).collect::<Vec<_>>() {
+                if let Way::Narrow(limit) | Way::Silent(limit) = case.way
+                    && !to_us
+                    && frame.len() > 14 + limit
+                {
+                    if matches!(case.way, Way::Silent(_)) {
+                        continue;
+                    }
+                    frame = too_large(&frame, limit);
+                    to_us = true;
+                }
                 // A neighbor's question is not what is asked here.
                 let arp = frame[12..14] == [8, 6];
                 let copies = if arp {
@@ -419,6 +466,7 @@ const CLEAR: Air = Air {
 const CASE: Case = Case {
     opens: Opens::We,
     air: CLEAR,
+    way: Way::Wide,
     ours: 60_000,
     theirs: 60_000,
     we: Closes::AtOnce,
@@ -536,6 +584,33 @@ fn a_large_window_is_scaled() {
         };
         let (end, _) = run(case, seed);
         assert_eq!(end.ending, Ending::Finished);
+    }
+}
+
+/// A router whose next hop takes less than the interface, over an air that
+/// loses its words as any frame. One that says nothing costs the timer's first
+/// seven seconds once.
+#[test]
+fn every_octet_arrives_over_a_narrow_way() {
+    for (way, most) in [
+        (Way::Narrow(1492), 3000),
+        (Way::Narrow(1420), 3000),
+        (Way::Narrow(600), 3000),
+        (Way::Silent(1420), 12_000),
+    ] {
+        for lost in [0, 3] {
+            for seed in 0..8 {
+                let case = Case {
+                    way,
+                    air: Air { lost, ..CLEAR },
+                    buffer: 60_000,
+                    ..CASE
+                };
+                let (end, took) = run(case, seed);
+                assert_eq!(end.ending, Ending::Finished);
+                assert!(lost != 0 || took < most, "{way:?} {seed}: {took} ms");
+            }
+        }
     }
 }
 

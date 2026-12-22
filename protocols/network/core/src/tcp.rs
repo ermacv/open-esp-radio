@@ -25,7 +25,7 @@ mod send;
 mod sending;
 pub(crate) mod table;
 
-pub use connection::Delivery;
+pub use connection::{Delivery, Trouble};
 pub use receive::{BadChecksum, Dropped, Entered, NoBlock, ReceiveStore, ReceivedText};
 pub use secret::Secret;
 pub use send::{GiveRefusal, SendStore};
@@ -94,13 +94,16 @@ pub enum Ending {
     Finished,
     /// The peer reset it.
     Reset,
-    /// The peer refused it: nobody listens there.
+    /// The peer refused it, or a word from the way did for it: nobody listens
+    /// there.
     Refused,
     /// The peer left something unanswered for longer than allowed.
     TimedOut,
     /// The peer answered and kept its window closed for longer than allowed.
     Stalled,
-    /// No neighbor answered for its next hop while it opened.
+    /// No neighbor answered for its next hop while it opened; or the peer was
+    /// silent for longer than allowed, and somebody on the way said since it was
+    /// heard last that it is not reached.
     Unreachable,
     /// Its own application ended it.
     Aborted,

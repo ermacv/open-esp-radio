@@ -49,6 +49,7 @@ pub(crate) enum Times {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Delivered {
     pub(crate) end: SequenceNumber,
+    pub(crate) octets: Span,
     pub(crate) sent: Instant,
     pub(crate) times: Times,
     pub(crate) how: How,
@@ -339,7 +340,7 @@ impl FlightView {
             self.first = record.end;
             if record.stands != Stands::Kept {
                 told.delivered = both(told.delivered, octets);
-                each(&record.delivered(How::Acknowledged));
+                each(&record.delivered(octets, How::Acknowledged));
             }
         }
         if let Some(stands) = self.records.front().map(|record| record.stands) {
@@ -367,7 +368,7 @@ impl FlightView {
                 self.stands(index, Stands::Kept, octets);
                 told.delivered = both(told.delivered, octets);
                 told.held = both(told.held, octets);
-                each(&record.delivered(How::Kept));
+                each(&record.delivered(octets, How::Kept));
             }
             begin = record.end;
             index = index.saturating_add(1);
@@ -380,10 +381,11 @@ impl FlightView {
         let mut begin = self.first;
         let mut index = 0;
         while let Some(record) = self.records.get(index).copied() {
+            let octets = span(begin, record.end);
             if record.stands == Stands::UnderWay
-                && fate(&record.delivered(How::Acknowledged)) == Fate::Lost
+                && fate(&record.delivered(octets, How::Acknowledged)) == Fate::Lost
             {
-                self.stands(index, Stands::Lost, span(begin, record.end));
+                self.stands(index, Stands::Lost, octets);
             }
             begin = record.end;
             index = index.saturating_add(1);
@@ -396,6 +398,64 @@ impl FlightView {
         if let Some(record) = first.filter(|record| record.stands == Stands::UnderWay) {
             self.stands(0, Stands::Lost, span(self.first, record.end));
         }
+    }
+
+    /// The segment that begins at `at`, if it is not acknowledged: how many
+    /// numbers it has.
+    pub(crate) fn begins_at(&self, at: SequenceNumber) -> Option<Span> {
+        let mut begin = self.first;
+        for record in &self.records {
+            if begin == at {
+                return Some(span(begin, record.end));
+            }
+            begin = record.end;
+        }
+        None
+    }
+
+    /// Whether `at` to before `to` are sent with the records there are: `at` is
+    /// where a record begins, or [`Self::high`].
+    pub(crate) fn needs(&self, at: SequenceNumber, to: SequenceNumber) -> Needs {
+        match self.begins_at(at) {
+            // Every record it covers whole is one it takes the place of.
+            Some(octets) if octets <= span(at, to) => Needs::Nothing,
+            Some(_) | None => Needs::Record,
+        }
+    }
+
+    /// Each segment of more than `most` numbers is lost, and lost ones that
+    /// border are one: they are cut anew, into more than they were.
+    pub(crate) fn lose_larger(&mut self, most: Span) {
+        self.lose(|segment| {
+            if segment.octets > most {
+                Fate::Lost
+            } else {
+                Fate::Stays
+            }
+        });
+        let mut to = 0_usize;
+        let mut from = 0_usize;
+        while let Some(record) = self.records.get(from).copied() {
+            from = from.saturating_add(1);
+            if record.stands == Stands::Lost
+                && let Some(before) = to.checked_sub(1).and_then(|at| self.records.get_mut(at))
+                && before.stands == Stands::Lost
+            {
+                // Who hears of all of it hears of what went last, too.
+                before.end = record.end;
+                before.sent = before.sent.max(record.sent);
+                if record.times == Times::Again {
+                    before.times = Times::Again;
+                }
+                self.lost = self.lost.saturating_sub(1);
+                continue;
+            }
+            if let Some(place) = self.records.get_mut(to) {
+                *place = record;
+            }
+            to = to.saturating_add(1);
+        }
+        self.records.truncate(to);
     }
 
     /// Everything under way is lost.
@@ -451,6 +511,13 @@ impl FlightView {
     }
 }
 
+/// Whether a segment needs a record more than there are in use.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Needs {
+    Nothing,
+    Record,
+}
+
 /// Whether a record goes, or some of its octets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Whole {
@@ -459,9 +526,10 @@ enum Whole {
 }
 
 impl Record {
-    const fn delivered(&self, how: How) -> Delivered {
+    const fn delivered(&self, octets: Span, how: How) -> Delivered {
         Delivered {
             end: self.end,
+            octets,
             sent: self.sent,
             times: self.times,
             how,

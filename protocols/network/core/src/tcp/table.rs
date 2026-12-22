@@ -642,6 +642,10 @@ pub enum Told {
     AsksHop,
 }
 
+/// A message is about no segment of a connection that waits for its answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Stray;
+
 /// Where the packets to a segment's source go.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Hop {
@@ -1429,20 +1433,20 @@ pub(crate) mod sealed {
     use oer_portable_time::Instant;
     use oer_protocols_ieee802_wire::Eui48;
     use oer_protocols_network_wire::address::Ipv4Address;
-    use oer_protocols_network_wire::tcp::Span;
+    use oer_protocols_network_wire::tcp::{SequenceNumber, Span};
 
     use super::{
         Accepted, Answer, Carries, ConnectRefused, ConnectionId, Connections, DueSegment, End,
         EndRefused, HANDSHAKE, Holder, ListenOptions, ListenRefused, ListenerId, Listening,
         NoSegment, NoTcp, Progress, Reached, Read, ReadRefusal, Running, Says, SegmentFrame,
-        SegmentText, StaleConnection, StaleListener, Standing, Stored, Told, Wanted, Which,
+        SegmentText, StaleConnection, StaleListener, Standing, Stored, Stray, Told, Wanted, Which,
         WriteRefusal, WriteRefused,
     };
     use crate::block::{Block, Group, Pool};
     use crate::interface::Ipv4;
     use crate::serial::{Serial, Serials};
-    use crate::tcp::connection::{Cut, Hears, Owes, Room, Speaks, State, Works};
-    use crate::tcp::{Ending, GiveRefusal, NoBlock, Pair, WindowBlocks};
+    use crate::tcp::connection::{Cut, Hears, Heeded, Owes, Room, Speaks, State, Works};
+    use crate::tcp::{Ending, GiveRefusal, NoBlock, Pair, Trouble, WindowBlocks};
 
     /// What the core asks of its connections. The names in it are public in
     /// private modules, so nobody outside this crate can call it.
@@ -1498,6 +1502,16 @@ pub(crate) mod sealed {
             hop: Ipv4Address,
             pool: &mut Pool<'m, B, SIZE, N>,
         );
+        /// A message tells of `trouble` with a segment of ours: the one of
+        /// `pair` that began at `at`.
+        fn troubled<const N: usize>(
+            &mut self,
+            now: Instant,
+            pair: Pair,
+            at: SequenceNumber,
+            trouble: Trouble,
+            pool: &mut Pool<'m, B, SIZE, N>,
+        ) -> Result<(), Stray>;
         /// The interface's address is `ipv4` now.
         fn readdressed<const N: usize>(&mut self, ipv4: &Ipv4, pool: &mut Pool<'m, B, SIZE, N>);
         /// The core ends, and every connection with it.
@@ -1617,6 +1631,16 @@ pub(crate) mod sealed {
             0
         }
         fn unreachable<const N: usize>(&mut self, _: Ipv4Address, _: &mut Pool<'m, B, SIZE, N>) {}
+        fn troubled<const N: usize>(
+            &mut self,
+            _: Instant,
+            _: Pair,
+            _: SequenceNumber,
+            _: Trouble,
+            _: &mut Pool<'m, B, SIZE, N>,
+        ) -> Result<(), Stray> {
+            Err(Stray)
+        }
         fn readdressed<const N: usize>(&mut self, _: &Ipv4, _: &mut Pool<'m, B, SIZE, N>) {}
         fn retire<const N: usize>(&mut self, _: &mut Pool<'m, B, SIZE, N>) {}
     }
@@ -1842,6 +1866,37 @@ pub(crate) mod sealed {
                 let opening = matches!(running.state, State::Opening(_));
                 (opening && running.through == hop).then_some(Ending::Unreachable)
             });
+        }
+
+        fn troubled<const N: usize>(
+            &mut self,
+            now: Instant,
+            pair: Pair,
+            at: SequenceNumber,
+            trouble: Trouble,
+            pool: &mut Pool<'m, B, SIZE, N>,
+        ) -> Result<(), Stray> {
+            for place in self.places.iter_mut() {
+                let Standing::Running(running) = &mut place.standing else {
+                    continue;
+                };
+                if running.pair != pair {
+                    continue;
+                }
+                let state = &mut running.state;
+                return match state.troubled(now, trouble, at, &mut place.stores, &running.options) {
+                    Heeded::Stays => Ok(()),
+                    Heeded::Stray => Err(Stray),
+                    Heeded::Ends(ending) => {
+                        place.end(ending, pool);
+                        self.ends = self.ends.wrapping_add(1);
+                        Ok(())
+                    }
+                };
+            }
+            // A handshake nobody accepted and a pair at rest go by their own
+            // time.
+            Err(Stray)
         }
 
         fn readdressed<const N: usize>(&mut self, ipv4: &Ipv4, pool: &mut Pool<'m, B, SIZE, N>) {

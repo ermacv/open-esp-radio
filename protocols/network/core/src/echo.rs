@@ -19,7 +19,8 @@ pub const ECHOES: usize = 4;
 pub const ECHO_RATE: u8 = 16;
 const WINDOW: Duration = Duration::from_secs(1);
 
-/// Why an ICMP message got no reply. Counted, never answered.
+/// Why an ICMP message got no reply and changed nothing. Counted, never
+/// answered.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IcmpDrop {
     /// Shorter than an echo's header, or an echo with a code other than 0.
@@ -28,9 +29,13 @@ pub enum IcmpDrop {
     Checksum,
     /// An echo to a broadcast address, RFC 1122, 3.2.2.6.
     Broadcast,
-    /// A message that is not an echo: this core asks nothing that a reply
-    /// could answer, and RFC 1122, 3.2.2 has the rest discarded.
+    /// A message of another type: this core asks nothing that a reply could
+    /// answer, a Source Quench is dropped (RFC 9293, 3.9.2.2, MUST-55), and RFC
+    /// 1122, 3.2.2 has the rest discarded.
     Other,
+    /// A word of a packet that is not under way: of no connection, of a segment
+    /// that was acknowledged, or a guess (RFC 5927, 4.1).
+    Stray,
     /// The data does not fit a block.
     TooLong,
     /// [`ECHOES`] replies are owed already.

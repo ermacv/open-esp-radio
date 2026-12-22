@@ -272,6 +272,22 @@ impl Reno {
         self.recovery = Recovery::TimedOut { until };
     }
 
+    /// The way takes segments of `segment` octets at most, and what was larger
+    /// goes again, up to `until`. That is no congestion: the window begins at
+    /// one segment, and slow start brings it back to where it was (RFC 1191,
+    /// 6.4).
+    pub(crate) fn narrows(&mut self, segment: u16, until: SequenceNumber) {
+        self.threshold = match self.recovery {
+            Recovery::None => self.threshold.max(self.window),
+            // It was coming down to there.
+            Recovery::Fast { .. } | Recovery::TimedOut { .. } => self.threshold,
+        };
+        self.segment = u32::from(segment.max(1));
+        self.window = self.segment;
+        self.counted = 0;
+        self.recovery = Recovery::TimedOut { until };
+    }
+
     /// Nothing was sent for a retransmission timeout: the window is the
     /// first one at most (4.1).
     pub(crate) fn rested(&mut self) {
@@ -524,6 +540,29 @@ mod tests {
         reno.lost(now, Instant::from_micros(0), &losing, span(2000));
         assert_eq!(reno.acknowledged(until, span(20_000)), Ended::Yes);
         assert_eq!(reno.window(), span(10_000));
+    }
+
+    /// RFC 1191, 6.4: a segment that was too large is no congestion. The window
+    /// comes back to where it was, or to where a loss was taking it.
+    #[test]
+    fn a_narrower_way_leaves_the_threshold() {
+        let until = SequenceNumber::new(9);
+        let mut reno = Reno::new(1000, SynWent::Once);
+        reno.window = 20_000;
+        reno.threshold = 5000;
+        reno.narrows(500, until);
+        assert_eq!((reno.window(), reno.threshold()), (span(500), 20_000));
+        let losing = Losing {
+            until,
+            outstanding: span(20_000),
+            flight: span(20_000),
+        };
+        let mut reno = Reno::new(1000, SynWent::Once);
+        reno.window = 20_000;
+        let now = Instant::from_micros(5);
+        reno.lost(now, now, &losing, span(18_000));
+        reno.narrows(500, until);
+        assert_eq!((reno.window(), reno.threshold()), (span(500), 10_000));
     }
 
     /// RFC 5681, 4.3: what went before a loss was told of is of that loss, and
