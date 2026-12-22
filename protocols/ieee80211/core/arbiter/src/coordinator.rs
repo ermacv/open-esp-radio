@@ -31,14 +31,15 @@
 //!   access point again on its previous channel, and the next attempt
 //!   follows `after` later ([`ChannelCoordinator::upstream_rescan`]).
 
-use core::num::{NonZeroU8, NonZeroU64};
+use core::num::NonZeroU8;
 use oer_portable_bounded::Set;
 use oer_protocols_ieee80211_wire::channel::Band;
 
-use oer_portable_time::{Duration, Instant};
+use oer_portable_time::{Duration, Instant, Monotonic};
 use oer_protocols_ieee80211_contracts_port::{Ieee80211Capabilities, SupportedChannel};
 use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
+use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
 use crate::channel::requires_radar_detection;
 
@@ -73,7 +74,7 @@ pub struct ApFollowPolicy {
     /// ```
     /// A nonzero count is carried unchanged into the announcement:
     /// ```
-    /// use core::num::{NonZeroU8, NonZeroU64};
+    /// use core::num::NonZeroU8;
     /// use oer_protocols_ieee80211_core_arbiter::coordinator::ApFollowPolicy;
     /// let policy = ApFollowPolicy {
     ///     announce_count: NonZeroU8::MIN,
@@ -252,38 +253,6 @@ pub enum JoinAway {
     ScheduleExhausted,
 }
 
-/// A strictly positive AP beacon interval, in microseconds.
-///
-/// ```
-/// use oer_protocols_ieee80211_core_arbiter::coordinator::BeaconInterval;
-/// use oer_portable_time::Duration;
-/// assert!(BeaconInterval::new(Duration::ZERO).is_none());
-/// assert_eq!(BeaconInterval::new(Duration::from_millis(100)).unwrap().as_micros(), 100_000);
-/// ```
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BeaconInterval(NonZeroU64);
-impl BeaconInterval {
-    pub const fn new(interval: Duration) -> Option<Self> {
-        match NonZeroU64::new(interval.as_micros()) {
-            Some(value) => Some(Self(value)),
-            None => None,
-        }
-    }
-    pub const fn as_micros(self) -> u64 {
-        self.0.get()
-    }
-    // Both operands are nonzero in the division; zero elapsed time needs no interval.
-    pub(crate) const fn intervals_covering(self, micros: u64) -> u64 {
-        match NonZeroU64::new(micros) {
-            Some(micros) => micros.div_ceil(self.0).get(),
-            None => 0,
-        }
-    }
-    pub const fn duration(self) -> Duration {
-        Duration::from_micros(self.as_micros())
-    }
-}
-
 /// The access point's schedule, which counts and absences follow.
 /// Raw durations cannot construct a schedule; zero must be rejected before
 /// publishing an AP fact:
@@ -300,12 +269,13 @@ impl BeaconInterval {
 /// ```compile_fail,E0308
 /// use oer_protocols_ieee80211_core_arbiter::coordinator::ApSchedule;
 /// use oer_protocols_ieee80211_wire::channel::Channel;
-/// use oer_portable_time::{Duration, Instant};
+/// use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
+/// use oer_portable_time::Instant;
 /// fn raw_schedule<K>(channel: Channel) -> ApSchedule<K> {
 ///     ApSchedule {
 ///         channel,
 ///         next_tbtt: Instant::from_micros(100),
-///         beacon_interval: oer_protocols_ieee80211_core_arbiter::coordinator::BeaconInterval::new(Duration::from_millis(100)).unwrap(),
+///         beacon_interval: BeaconInterval::new(TimeUnits::new(100)).unwrap(),
 ///     }
 /// }
 /// ```
@@ -313,12 +283,13 @@ impl BeaconInterval {
 /// ```
 /// use oer_protocols_ieee80211_core_arbiter::coordinator::ApSchedule;
 /// use oer_protocols_ieee80211_contracts_port::SupportedChannel;
-/// use oer_portable_time::{Duration, Instant};
+/// use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
+/// use oer_portable_time::Instant;
 /// fn checked_schedule<K>(channel: SupportedChannel<K>) -> ApSchedule<K> {
 ///     ApSchedule {
 ///         channel,
 ///         next_tbtt: Instant::from_micros(100),
-///         beacon_interval: oer_protocols_ieee80211_core_arbiter::coordinator::BeaconInterval::new(Duration::from_millis(100)).unwrap(),
+///         beacon_interval: BeaconInterval::new(TimeUnits::new(100)).unwrap(),
 ///     }
 /// }
 /// ```
@@ -336,11 +307,8 @@ impl<K> ApSchedule<K> {
         if instant <= self.next_tbtt {
             return 0;
         }
-        self.beacon_interval.intervals_covering(
-            instant
-                .saturating_duration_since(self.next_tbtt)
-                .as_micros(),
-        )
+        self.beacon_interval
+            .covering(instant.saturating_duration_since(self.next_tbtt))
     }
 
     /// When a switch announced at `now` in the next `count` beacons is
@@ -349,9 +317,9 @@ impl<K> ApSchedule<K> {
     pub fn switch_at(self, now: Instant, count: u8) -> Option<Instant> {
         let offset = self
             .beacon_interval
-            .as_micros()
+            .span::<Monotonic>()
             .checked_mul(u64::from(count))?;
-        crate::slot(self, now, Duration::ZERO)?.checked_add(Duration::from_micros(offset))
+        crate::slot(self, now, Duration::ZERO)?.checked_add(offset)
     }
 }
 

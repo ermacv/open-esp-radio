@@ -1,10 +1,8 @@
 //! The access point's TSF as its beacons follow it: its link to the owner's
 //! clock and the schedule of the target beacon transmission times.
 
-use core::num::NonZeroU64;
-
 use oer_portable_time::{Duration, Instant};
-use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TsfDuration, TsfInstant};
+use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TsfInstant};
 
 /// A TSF on the owner's clock: where it began from zero. The two count the
 /// same microseconds from there, since the owner takes the moment anew at
@@ -43,16 +41,12 @@ impl TsfLink {
 ///
 /// Returns `None` past the end of time.
 pub fn next_tbtt(due: TsfInstant, interval: BeaconInterval, now: TsfInstant) -> Option<TsfInstant> {
-    let late = now.as_micros().saturating_sub(due.as_micros());
     // The vendor's body always adds once, but an exact interval multiple may
     // stop at zero remaining distance.
-    let steps = match NonZeroU64::new(late) {
-        Some(late) => late.div_ceil(interval.micros()),
-        None => NonZeroU64::MIN,
-    };
-    due.checked_add(TsfDuration::from_micros(
-        interval.micros().get().checked_mul(steps.get())?,
-    ))
+    let steps = now
+        .checked_duration_since(due)
+        .map_or(1, |late| interval.covering(late).max(1));
+    due.checked_add(interval.span().checked_mul(steps)?)
 }
 
 #[cfg(test)]

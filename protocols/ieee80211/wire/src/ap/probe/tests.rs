@@ -3,7 +3,7 @@ use super::*;
 use crate::ap::{
     ApManagementRequest, parse_ap_management_request, profile::tests::TEST_ADVERTISEMENT,
 };
-use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 
 const AP: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const PEER: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -31,7 +31,7 @@ fn accepts_broadcast_and_directed_discovery_without_association() {
             assert_eq!(
                 parse_ap_management_request(&TEST_ADVERTISEMENT, &frame, Eui48::new(AP)),
                 Some(ApManagementRequest::Probe {
-                    peer: Eui48::new(PEER),
+                    peer: IndividualAddress::new(Eui48::new(PEER)).unwrap(),
                     ssid: name
                 })
             );

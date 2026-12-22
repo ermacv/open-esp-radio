@@ -117,26 +117,28 @@ impl<const M: usize> ApDataFrame<'_, M> {
     }
 }
 
+/// One request to this access point. Its `peer` is the frame's transmitter,
+/// a nonzero individual address: any other sends no request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApManagementRequest<'a> {
     Probe {
-        peer: Eui48,
+        peer: IndividualAddress,
         ssid: &'a [u8],
     },
     OpenAuthentication {
-        peer: Eui48,
+        peer: IndividualAddress,
     },
     /// An SAE Authentication frame: a Commit (transaction 1) or a Confirm
     /// (transaction 2) with its status and the body after the status.
     SaeAuthentication {
-        peer: Eui48,
+        peer: IndividualAddress,
         transaction: AuthenticationTransaction,
         status: StatusCode,
         body: &'a [u8],
     },
     /// An Association or a Reassociation Request.
     Association {
-        peer: Eui48,
+        peer: IndividualAddress,
         kind: ApAssociationKind,
         security: ApAssociationSecurityObservation<'a>,
         /// The highest legacy rate the peer and this AP's advertisement
@@ -153,20 +155,20 @@ pub enum ApManagementRequest<'a> {
         preamble: DsssPreamble,
     },
     Disassociation {
-        peer: Eui48,
+        peer: IndividualAddress,
         reason: ReasonCode,
     },
     Deauthentication {
-        peer: Eui48,
+        peer: IndividualAddress,
         reason: ReasonCode,
     },
     BlockAck {
-        peer: Eui48,
+        peer: IndividualAddress,
         action: BlockAckAction,
     },
     /// The association check of a peer protecting its management frames.
     SaQuery {
-        peer: Eui48,
+        peer: IndividualAddress,
         query: crate::management_protection::SaQuery,
     },
 }
@@ -252,7 +254,7 @@ pub fn parse_ap_management_request<'a>(
         sc1,
     ] = *header;
     let destination = Eui48::new([d0, d1, d2, d3, d4, d5]);
-    let peer = Eui48::new([p0, p1, p2, p3, p4, p5]);
+    let peer = IndividualAddress::for_interface(Eui48::new([p0, p1, p2, p3, p4, p5])).ok()?;
     let bssid = Eui48::new([b0, b1, b2, b3, b4, b5]);
     let frame_control = FrameControlFields::from_bytes([fc0, fc1]);
     if frame_control.kind() != FrameType::Management {
@@ -266,7 +268,6 @@ pub fn parse_ap_management_request<'a>(
             || frame_control.more_fragments()
             || frame_control.protected())
             || crate::sequence::SequenceControl::from_bytes([sc0, sc1]).fragment() != 0
-            || IndividualAddress::for_interface(peer).is_err()
             || (destination != access_point && destination != Eui48::BROADCAST)
             || (bssid != access_point && bssid != Eui48::BROADCAST)
         {
@@ -280,7 +281,6 @@ pub fn parse_ap_management_request<'a>(
     if (frame_control.version() != 0
         || frame_control.kind() != FrameType::Management
         || frame_control.ds() != 0)
-        || IndividualAddress::for_interface(peer).is_err()
         || destination != access_point
         || bssid != access_point
     {

@@ -187,7 +187,7 @@ fn schedule_exhaustion_has_no_announcement_or_follow_backoff() {
             AccessPointFact::Running {
                 channel: channel(1),
                 next_tbtt: end,
-                beacon_interval: BeaconInterval::new(Duration::from_millis(100)).unwrap(),
+                beacon_interval: BEACONS,
             },
         );
         let Answer::Refused(Refusal::ScheduleExhausted, place) =
@@ -210,23 +210,23 @@ fn follow_without_switch_fact_cancels_once_after_one_beacon_interval() {
     installed(|mint| {
         let (mut arbiter, place) = beside_access_point::<NoReservation>(mint);
         let pending = lease(arbiter.request(at(0), connect(6), place));
-        assert_eq!(pending.from(), at(550));
+        assert_eq!(pending.from(), tbtt(5, 0));
         run(&mut arbiter, at(0));
-        assert_eq!(arbiter.poll_deadline(), Some(at(650)));
-        assert!(run(&mut arbiter, at(649)).is_empty());
-        let events = run(&mut arbiter, at(650));
+        assert_eq!(arbiter.poll_deadline(), Some(tbtt(6, 0)));
+        assert!(run(&mut arbiter, tbtt(5, 102)).is_empty());
+        let events = run(&mut arbiter, tbtt(6, 0));
         assert!(matches!(
             events.as_slice(),
             [Seen::Station(StationNotice::LeaseCancelled(_, _))]
         ));
-        assert!(run(&mut arbiter, at(650)).is_empty());
+        assert!(run(&mut arbiter, tbtt(6, 0)).is_empty());
         assert_eq!(arbiter.poll_deadline(), None);
         assert_eq!(arbiter.channel(), Some(channel(1)));
         // A later AP terminal may still move its announced BSS, but cannot
         // resurrect the cancelled station lease or publish its Started.
-        arbiter.access_point(at(651), AccessPointFact::SwitchDue(channel(6)));
+        arbiter.access_point(tbtt(6, 1), AccessPointFact::SwitchDue(channel(6)));
         assert!(
-            !run(&mut arbiter, at(651))
+            !run(&mut arbiter, tbtt(6, 1))
                 .iter()
                 .any(|event| matches!(event, Seen::Station(StationNotice::LeaseStarted(_))))
         );
