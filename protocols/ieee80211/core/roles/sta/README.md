@@ -245,7 +245,7 @@ Module map:
   has no way through it, sent or received; what the network offers before the
   keys waits. The link goes with the association's EDCA set, checked where it
   entered (`SupportedEdca::received`: a window past the interface's largest is
-  taken as that largest; a set that contradicts itself, or an AIFSN or a TXOP
+  taken as that largest, an AIFSN below 2 as 2; a set that contradicts itself, or an AIFSN or a TXOP
   limit past the interface's, fails the association,
   `StaDisconnectReason::UnsupportedEdca`, and in a beacon leaves the set in
   force).

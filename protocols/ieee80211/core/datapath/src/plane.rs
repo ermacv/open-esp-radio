@@ -377,6 +377,10 @@ pub enum IntakeRefusal {
     NoAdmittedAccessCategory,
     /// The frame is shorter than an Ethernet header.
     ShortFrame,
+    /// An EAPOL frame from an access point's network: what a client is sent
+    /// of EAPOL is the controller's alone (Wi-Fi Alliance WPA3 Specification
+    /// 4.0, 14.9).
+    ForwardedEapol,
     /// The MPDU is longer than the port sends.
     TooLong,
     /// The key's packet numbers are used up.

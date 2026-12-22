@@ -179,10 +179,21 @@ impl Net {
 
     /// Offer MSDU `id` of `priority` to `destination`.
     pub fn offer(&mut self, id: u32, priority: WmmUserPriority, destination: [u8; 6]) {
+        self.offer_of(id, priority, destination, EtherType::IPV4);
+    }
+
+    /// Offer MSDU `id` of `priority` and `ether_type` to `destination`.
+    pub fn offer_of(
+        &mut self,
+        id: u32,
+        priority: WmmUserPriority,
+        destination: [u8; 6],
+        ether_type: EtherType,
+    ) {
         let mut frame = Vec::new();
         frame.extend_from_slice(&destination);
         frame.extend_from_slice(&STATION);
-        frame.extend_from_slice(&0x0800_u16.to_be_bytes());
+        frame.extend_from_slice(&ether_type.octets());
         frame.extend((0..PAYLOAD).map(|octet| octet as u8 ^ id as u8));
         self.frames.push((id, priority, frame));
         self.waiting.push_back(id);
@@ -2435,6 +2446,29 @@ fn an_access_point_refuses_an_msdu_for_a_station_it_has_no_link_with() {
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.net.home(), [1]);
         assert_eq!(around.seen.0, [Event::Refused(IntakeRefusal::NoLink)]);
+    });
+}
+
+/// An EAPOL frame of the network's is laid for no client, linked or not, and
+/// its reason says so; what comes with it goes on.
+#[test]
+fn an_access_point_forwards_no_eapol() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        for (id, client) in [(1, CLIENT_A), (2, [2, 0, 0, 0, 0, 0x77]), (3, [0xff; 6])] {
+            around
+                .net
+                .offer_of(id, WmmUserPriority::UP0, client, EtherType::EAPOL);
+        }
+        around.net.offer(4, WmmUserPriority::UP0, CLIENT_A);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(
+            around.seen.0,
+            [Event::Refused(IntakeRefusal::ForwardedEapol); 3]
+        );
+        assert_eq!(around.net.home(), [1, 2, 3, 4], "each memory comes home");
+        assert_eq!(laid(&around), [4]);
     });
 }
 

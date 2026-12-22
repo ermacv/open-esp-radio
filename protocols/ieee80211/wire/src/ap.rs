@@ -137,7 +137,7 @@ pub enum ApManagementRequest<'a> {
     /// An Association or a Reassociation Request.
     Association {
         peer: IndividualAddress,
-        kind: ApAssociationKind,
+        asked: ApAssociationAsked,
         security: ApAssociationSecurityObservation<'a>,
         /// The highest legacy rate the peer and this AP's advertisement
         /// share; `None` without one.
@@ -177,6 +177,20 @@ pub enum ApManagementRequest<'a> {
 pub enum ApAssociationKind {
     Association,
     Reassociation,
+}
+
+/// Whether an association request carried WMM's Information element.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WmmInformation {
+    Present,
+    Absent,
+}
+
+/// What an association request asked that its response follows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ApAssociationAsked {
+    pub kind: ApAssociationKind,
+    pub wmm: WmmInformation,
 }
 
 /// What an access point answers an association's request.
@@ -355,6 +369,7 @@ pub fn parse_ap_management_request<'a>(
             }
             let information_elements = reader.remaining();
             let ht_capabilities = ht_peer_capabilities(information_elements);
+            let wmm = wmm_information(information_elements);
             let preamble = if capabilities.short_preamble() {
                 DsssPreamble::Short
             } else {
@@ -362,11 +377,11 @@ pub fn parse_ap_management_request<'a>(
             };
             Some(ApManagementRequest::Association {
                 peer,
-                kind,
+                asked: ApAssociationAsked { kind, wmm },
                 security: association_security_observation(information_elements, capabilities),
                 legacy_rate: shared_legacy_rate(profile, information_elements, preamble),
                 ht_capabilities,
-                qos: if ht_capabilities.is_some() || supports_wmm(information_elements) {
+                qos: if ht_capabilities.is_some() || wmm == WmmInformation::Present {
                     crate::data::PeerQos::Qos
                 } else {
                     crate::data::PeerQos::NonQos
@@ -503,7 +518,12 @@ impl<const B: usize> ApProtectedManagementFrame<'_, B> {
     }
 }
 
-fn supports_wmm(bytes: &[u8]) -> bool {
+/// Whether `bytes` hold WMM's Information element, which a request carries.
+///
+/// SOURCE: Wi-Fi Alliance WMM Specification 1.2.0, 2.2.1 (the element's OUI,
+/// type and subtype). The vendor's access point reads the same fields
+/// ([`ApAssociationResponse::write`]).
+fn wmm_information(bytes: &[u8]) -> WmmInformation {
     let mut remaining = oer_portable_wire::Reader::new(bytes);
     while let [id, length, ..] = *remaining.remaining() {
         let length = usize::from(length);
@@ -511,16 +531,16 @@ fn supports_wmm(bytes: &[u8]) -> bool {
             .checked_add(2)
             .and_then(|record_len| remaining.take(record_len).ok())
         else {
-            return false;
+            return WmmInformation::Absent;
         };
         if ElementId::new(id) == ElementId::VENDOR_SPECIFIC
             && length >= 6
-            && matches!(record, [_, _, 0x00, 0x50, 0xf2, 0x02, ..])
+            && matches!(record, [_, _, 0x00, 0x50, 0xf2, 0x02, 0x00, ..])
         {
-            return true;
+            return WmmInformation::Present;
         }
     }
-    false
+    WmmInformation::Absent
 }
 
 fn association_security_observation(
@@ -688,7 +708,7 @@ pub struct ApAssociationResponse<'a> {
     pub advertisement: &'a Advertisement,
     pub access_point: Eui48,
     pub peer: Eui48,
-    pub kind: ApAssociationKind,
+    pub asked: ApAssociationAsked,
     pub answer: ApAssociationAnswer,
     pub sequence: SequenceNumber,
     pub channel: Channel,
@@ -707,7 +727,8 @@ impl ApAssociationResponse<'_> {
     ///
     /// The elements go in the order of their frame's table, the vendor's own,
     /// WMM's, last. The ERP element is in neither table: it goes where the
-    /// vendor's access point puts it.
+    /// vendor's access point puts it. WMM's Parameter element answers the
+    /// request's Information element: a request without one gets none.
     ///
     /// SOURCE: IEEE Std 802.11-2020, 9.3.3.1 (elements go in the order
     /// specified), 9.3.3.6, Table 9-35 (Association Response) and 9.3.3.8,
@@ -717,6 +738,13 @@ impl ApAssociationResponse<'_> {
     /// it writes the ERP element at `+0x1c0`, after the Extended Supported
     /// Rates (`+0x194`) and before the HT Capabilities (`+0x1fe`) and
     /// Operation (`+0x20a`), and WMM's after them (`+0x2a2`).
+    /// SOURCE: Wi-Fi Alliance WMM Specification 1.2.0, 2.2.7 (Association
+    /// Response), 2.2.9 (Reassociation Response) and 3.1.1 (the procedure at
+    /// an access point). The vendor's does the same: the write at `+0x2a2` is
+    /// under bit 1 of the node's flags (`+0x298`), which
+    /// `libnet80211[ieee80211_hostap.o]::hostap_recv_mgmt` sets at `+0x1050`
+    /// for a request with the element of type 2 and subtype 0 (`+0xdfe` to
+    /// `+0xe0c`) and clears at `+0x10c0` for one without.
     pub fn write<const N: usize>(&self, output: &mut [u8; N]) -> Length<N> {
         const {
             if N < AP_ASSOCIATION_RESPONSE_LEN {
@@ -724,7 +752,7 @@ impl ApAssociationResponse<'_> {
             }
         }
         let header = management_header(
-            match self.kind {
+            match self.asked.kind {
                 ApAssociationKind::Association => ASSOCIATION_RESPONSE_FRAME_CONTROL,
                 ApAssociationKind::Reassociation => REASSOCIATION_RESPONSE_FRAME_CONTROL,
             },
@@ -754,6 +782,7 @@ impl ApAssociationResponse<'_> {
         };
         let rates = &self.advertisement.legacy_rates;
         let erp = [ElementId::ERP.value(), 1, self.protection.erp_information()];
+        let wmm = self.advertisement.wmm.element();
         crate::encoding::FrameParts([
             header.as_slice(),
             &self.advertisement.capabilities(self.security).to_bytes(),
@@ -777,7 +806,10 @@ impl ApAssociationResponse<'_> {
             comeback.as_ref().map_or(&[], <[u8; _]>::as_slice),
             &ht_capability_ie_for_peer(self.advertisement.ht, self.channel, self.peer_ht),
             &ht_operation_ie(self.channel, self.protection.ht),
-            &self.advertisement.wmm.element(),
+            match self.asked.wmm {
+                WmmInformation::Present => wmm.as_slice(),
+                WmmInformation::Absent => &[],
+            },
         ])
         .fit(output)
     }

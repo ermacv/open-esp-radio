@@ -70,7 +70,8 @@ fn a_wpa2_request_upgrades_to_sae_on_a_capable_transition_access_point() {
     assert_eq!(selected.as_bytes().len(), SELECTED_RSN_IE_LEN + 3);
     assert_eq!(&selected.as_bytes()[8..14], &[1, 0, 0, 0x0f, 0xac, 4]);
     assert_eq!(&selected.as_bytes()[14..20], &[1, 0, 0, 0x0f, 0xac, 8]);
-    // SPP A-MSDU capable, MFPC and, under SAE, MFPR.
+    // SPP A-MSDU capable, MFPC and, under SAE, MFPR: the vendor's, a departure
+    // from WPA3 4.0, 2.3, which has a station that takes PSK too set MFPC alone.
     assert_eq!(&selected.as_bytes()[20..22], &[0xc0, 4]);
     // The RSNXE announces hash to element.
     assert_eq!(&selected.as_bytes()[22..], &[244, 1, 0x20]);

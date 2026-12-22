@@ -104,6 +104,12 @@ pub fn matches_security(record: &ScanRecord, mode: LinkProtection) -> bool {
 /// element omits the Group Management Cipher Suite as the vendor supplicant
 /// does for the default.
 ///
+/// MFPR under SAE is a departure from Wi-Fi Alliance WPA3 Specification 4.0,
+/// 2.3 (WPA3-Personal Transition Mode), for a station that takes PSK too
+/// ([`StaSecurityPolicy::Wpa2Personal`]): there MFPC alone is set, whatever
+/// AKM is chosen. The vendor's station sets both. Only an access point that is
+/// capable is asked so, and SAE needs the protection all the same.
+///
 /// SOURCE(esp32s31): complete pinned `libnet80211.a[ieee80211_input.o]::
 /// ieee80211_parse_rsn` (AKM switch table `CSWTCH.76`, PMF flag
 /// `g_ic+0x210`); ESP-IDF `wpa_gen_wpa_ie_rsn` and `wpa_gen_rsnxe`.

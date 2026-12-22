@@ -182,6 +182,12 @@ every access point. The interface's own address is given as its data begins
 to flow (`RestedData::flows`): with no client linked a stranger's frame would
 otherwise be nobody's.
 
+**An access point forwards no EAPOL.** What a client is sent of EAPOL is the
+controller's alone: an MSDU of that EtherType from the network is refused
+(`IntakeRefusal::ForwardedEapol`), whoever it is for (Wi-Fi Alliance WPA3
+Specification 4.0, 14.9). A client's own, received, goes to the controller and
+never to the network.
+
 **An MSDU in fragments is delivered whole or not at all.** The hardware gives
 each fragment as an MPDU of its own, decrypted by itself. It passes the checks
 above, takes its packet number and is copied into its MSDU's context, so its

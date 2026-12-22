@@ -52,7 +52,7 @@ use oer_protocols_ieee80211_core_security_rsn::{
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_wire::ap::{
-    AP_ASSOCIATION_RESPONSE_LEN, ApAssociationAnswer, ApAssociationKind, ApAssociationRefusal,
+    AP_ASSOCIATION_RESPONSE_LEN, ApAssociationAnswer, ApAssociationAsked, ApAssociationRefusal,
     ApAssociationResponse, ApAssociationSecurityObservation, ApDataFrame, ApManagementRequest,
     ApManagementSubtype, ApPeerDisconnectKind, ApProtectedManagementFrame,
     parse_ap_management_request, probe,
@@ -224,7 +224,7 @@ enum Reply<T> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Say {
     Authentication(StatusCode),
-    AssociationRefused(ApAssociationKind, ApAssociationRefusal),
+    AssociationRefused(ApAssociationAsked, ApAssociationRefusal),
     Deauthentication(ReasonCode),
 }
 
@@ -850,7 +850,7 @@ impl ResponseFacts {
         &self,
         desk: &mut Desk<'_>,
         to: IndividualAddress,
-        kind: ApAssociationKind,
+        asked: ApAssociationAsked,
         answer: ApAssociationAnswer,
         sequence: SequenceNumber,
         format: ClientFormat,
@@ -859,7 +859,7 @@ impl ResponseFacts {
             advertisement: &desk.config.advertisement,
             access_point: desk.access_point(),
             peer: to.get(),
-            kind,
+            asked,
             answer,
             sequence,
             channel: self.channel.get(),
@@ -1282,7 +1282,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
             }
             ApManagementRequest::Association {
                 peer,
-                kind,
+                asked,
                 security,
                 legacy_rate,
                 ht_capabilities,
@@ -1298,7 +1298,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
                     },
                     qos,
                 });
-                door.receive_association(now, peer, kind, &security, facts, lent.random)
+                door.receive_association(now, peer, asked, &security, facts, lent.random)
             }
             ApManagementRequest::SaeAuthentication {
                 peer,
@@ -1477,12 +1477,12 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> AccessPoint<CLIENTS, EXCHANGE
             let tag = ApTxTag::Reply;
             return Some(ApStep::Act(match what {
                 Say::Authentication(status) => desk.authentication(tag, to, status),
-                Say::AssociationRefused(kind, refusal) => {
+                Say::AssociationRefused(asked, refusal) => {
                     let sequence = desk.sequence.take();
                     let length = facts.write(
                         &mut desk,
                         to,
-                        kind,
+                        asked,
                         ApAssociationAnswer::Refused(refusal),
                         sequence,
                         ClientFormat::NonHt,
@@ -1594,7 +1594,7 @@ fn client_step<const CLIENTS: usize>(step: ClientStep<'_, CLIENTS>) -> ApStep<'_
             let length = facts.write(
                 &mut desk,
                 address,
-                response.kind,
+                response.asked,
                 ApAssociationAnswer::Accepted(AssociationId::of_place(client.to_u8())),
                 SequenceNumber::ZERO,
                 response.format,
@@ -1896,7 +1896,7 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> Door<'_, CLIENTS, EXCHANGES> 
         &mut self,
         now: Instant,
         address: IndividualAddress,
-        kind: ApAssociationKind,
+        asked: ApAssociationAsked,
         security: &ApAssociationSecurityObservation<'_>,
         facts: Option<ClientFacts>,
         random: &mut R,
@@ -1934,14 +1934,14 @@ impl<const CLIENTS: usize, const EXCHANGES: usize> Door<'_, CLIENTS, EXCHANGES> 
             // (`hostap_new_assoc_sta`: the present state machine is dropped
             // and a new one starts).
             Ok((facts, start)) => {
-                place.associate(kind, facts, start, now.saturating_add(policy.association));
+                place.associate(asked, facts, start, now.saturating_add(policy.association));
                 if let Admission::Wpa3 { exchanges, .. } = &mut self.admission {
                     exchanges.associated(address);
                 }
                 ApReceived::Taken
             }
             // A refused request leaves its client as it is.
-            Err(refusal) => self.say(address, Say::AssociationRefused(kind, refusal)),
+            Err(refusal) => self.say(address, Say::AssociationRefused(asked, refusal)),
         }
     }
 

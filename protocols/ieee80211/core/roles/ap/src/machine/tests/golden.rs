@@ -3,6 +3,7 @@
 //! elements stand in their tables' order, their octets as recorded.
 
 use super::*;
+use oer_protocols_ieee80211_wire::ap::{ApAssociationKind, WmmInformation};
 
 /// A WPA2 beacon at the second beacon interval of a DTIM period of two, for
 /// the clients of the identifiers 1 and 9 and the group.
@@ -164,7 +165,10 @@ fn the_association_response_is_the_recorded_one() {
             advertisement: &ADVERTISEMENT,
             access_point: ACCESS_POINT,
             peer: PEER,
-            kind: ApAssociationKind::Reassociation,
+            asked: ApAssociationAsked {
+                kind: ApAssociationKind::Reassociation,
+                wmm: WmmInformation::Present,
+            },
             answer,
             sequence: seq(9),
             channel: channel(6, ChannelWidth::Mhz40Above).get(),
