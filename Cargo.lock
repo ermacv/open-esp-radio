@@ -1412,6 +1412,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-probes-esp32s31-ecc-facts"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-agent",
+ "oer-hil-services-ecc-facts",
+ "oer-ip-espressif-ecc-block",
+ "oer-portable-bounded",
+ "oer-portable-crypto",
+ "oer-portable-diagnostics",
+ "oer-portable-embassy-time",
+ "oer-portable-riscv",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-protocols-hil-agent",
+ "oer-soc-espressif-esp32s31-drivers-watchdog",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-platform-board",
+ "oer-soc-espressif-esp32s31-platform-runtime",
+ "oer-soc-espressif-family-drivers-usb-serial-jtag",
+ "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-interrupt-table",
+ "oer-soc-espressif-family-platform-port",
+ "oer-soc-espressif-family-platform-runtime",
+ "oer-tools-chip-render",
+ "p256",
+ "static_cell",
+]
+
+[[package]]
 name = "oer-hil-probes-esp32s31-flash-reset"
 version = "0.1.0"
 dependencies = [
@@ -1582,6 +1612,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-scenarios-ecc-facts"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "oer-hil-services-ecc-facts",
+ "oer-protocols-hil-protocol",
+ "oer-tools-hil-harness",
+ "p256",
+ "serde_json",
+]
+
+[[package]]
 name = "oer-hil-scenarios-flash-reset"
 version = "0.1.0"
 dependencies = [
@@ -1634,6 +1676,17 @@ dependencies = [
  "oer-portable-crypto",
  "oer-protocols-hil-agent",
  "oer-protocols-hil-protocol",
+ "postcard-schema",
+ "serde",
+]
+
+[[package]]
+name = "oer-hil-services-ecc-facts"
+version = "0.1.0"
+dependencies = [
+ "oer-protocols-hil-agent",
+ "oer-protocols-hil-protocol",
+ "postcard",
  "postcard-schema",
  "serde",
 ]

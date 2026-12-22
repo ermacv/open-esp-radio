@@ -1294,11 +1294,13 @@ const ROLES: &[(&str, Role)] = &[
     ("hil/images/aes", Role::HilImage),
     ("hil/services/aes", Role::HilBinding),
     ("hil/services/radio-pair", Role::HilBinding),
+    ("hil/services/ecc-facts", Role::HilBinding),
     ("hil/services/timer-facts", Role::HilBinding),
     ("hil/services/hart-extensions", Role::HilBinding),
     ("hil/services/flash-reset", Role::HilBinding),
     ("hil/scenarios/aes", Role::Tool),
     ("hil/scenarios/radio-pair", Role::Tool),
+    ("hil/scenarios/ecc-facts", Role::Tool),
     ("hil/scenarios/timer-facts", Role::Tool),
     ("hil/scenarios/hart-extensions", Role::Tool),
     ("hil/scenarios/flash-reset", Role::Tool),
@@ -2971,9 +2973,11 @@ fn external_crate_allowed(path: &str, role: Role, dependency: &str) -> bool {
         // engine alone; a host tool may take it as its reference.
         "aes" => path == "portable/aes-software" || role == Role::Tool,
         // The points of P-256 are the software curve engine's. The security
-        // core has the crate for its arithmetic modulo p and n.
+        // core has the crate for its arithmetic modulo p and n. The ECC facts
+        // probe measures it beside the accelerator.
         "p256" => {
             path == "portable/curve-software"
+                || path == "hil/probes/esp32s31-ecc-facts"
                 || path == "protocols/ieee80211/core/security/rsn"
                 || role == Role::Tool
         }
@@ -3430,11 +3434,13 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
             "{path} -> aes"
         );
     }
-    // P-256: the software curve engine, the security core and host tools; a
+    // P-256: the software curve engine, the security core, the probe that
+    // measures it and host tools; a
     // role, a driver and the operations' contract take none of it.
     for path in [
         "portable/curve-software",
         "protocols/ieee80211/core/security/rsn",
+        "hil/probes/esp32s31-ecc-facts",
         "tools/lab/fixture-helpers",
     ] {
         assert!(
@@ -3447,6 +3453,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         "protocols/ieee80211/core/roles/sta",
         "protocols/ieee80211/wire",
         "soc/espressif/esp32s31/drivers/aes",
+        "hil/probes/esp32s31-timer-facts",
         "portable/crypto",
     ] {
         assert!(
@@ -9711,12 +9718,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "generated, for good: the value form of a one-bit field (`assign_`, `retain_…_if`, `with_…_assigned`, `store_assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument",
     ),
     (
-        "ip/espressif/ecc/block/src/lib.rs",
-        "clippy::fn_params_excessive_bools",
-        1,
-        "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument",
-    ),
-    (
         "ip/espressif/timg/block/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
@@ -12396,6 +12397,10 @@ mod pac_authority {
     /// The timer facts probe: its one second claim of the system timer
     /// (`tasks/380`) names the PAC's part types.
     const TIMER_FACTS: &str = "hil/probes/esp32s31-timer-facts";
+    /// The ECC facts probe: the crypto clocks' word and the words around the
+    /// accelerator, which the root's owners lend it and over which the HAL has
+    /// no operation (`tasks/718`).
+    const ECC_FACTS: &str = "hil/probes/esp32s31-ecc-facts";
     /// The receive ring's probe: its one claim of the modem's bus clock word,
     /// opened behind the HAL to read the modem's words at rest, names the PAC's
     /// part type.
@@ -12459,7 +12464,7 @@ mod pac_authority {
                         .unwrap_or(alias);
                     let admitted = matches!(
                         owner,
-                        "soc/espressif/esp32s31/hal" | TIMER_FACTS | RX_RING | SENDER
+                        "soc/espressif/esp32s31/hal" | TIMER_FACTS | ECC_FACTS | RX_RING | SENDER
                     ) || matches!(
                         super::role(owner),
                         Some(super::Role::Ip | super::Role::ChipModels | super::Role::BlockModel)
@@ -12478,8 +12483,7 @@ mod pac_authority {
     }
 
     #[test]
-    fn only_the_hal_the_ip_blocks_the_chip_models_the_timer_facts_and_the_radio_pair_probes_may_depend_on_the_pac()
-     {
+    fn only_the_hal_the_ip_blocks_the_chip_models_and_the_named_probes_may_depend_on_the_pac() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let workspace: toml::Value =
             toml::from_str(&std::fs::read_to_string(root.join("Cargo.toml")).unwrap()).unwrap();

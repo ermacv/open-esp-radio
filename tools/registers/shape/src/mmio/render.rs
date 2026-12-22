@@ -447,6 +447,12 @@ impl Template<'_> {
         self.mask_of(|_| true)
     }
 
+    /// The fields a whole store gives a value: every one but those that are
+    /// only read, which it keeps as read.
+    pub fn stored(&self) -> u32 {
+        self.mask_of(|field| field.class != FieldClass::ReadOnly)
+    }
+
     pub fn triggers(&self) -> u32 {
         self.mask_of(|field| field.class == FieldClass::WriteTrigger)
     }
@@ -1484,7 +1490,11 @@ pub fn render_register_module(output: &mut String, template: &Template<'_>) {
 fn render_whole(output: &mut String, template: &Template<'_>, stored: &StoredWhole) {
     let mut members = String::new();
     let mut image = String::from("kept");
-    for field in &template.fields {
+    for field in template
+        .fields
+        .iter()
+        .filter(|field| field.class != FieldClass::ReadOnly)
+    {
         let member = field.method();
         line(
             &mut members,
@@ -1499,7 +1509,7 @@ fn render_whole(output: &mut String, template: &Template<'_>, stored: &StoredWho
             format_args!(" | {}", field.positioned_of(&format!("self.{member}"))),
         );
     }
-    output.push_str("/// Every named field of the register, which is stored whole:\n");
+    output.push_str("/// Every field software writes of the register, which is stored whole:\n");
     push_doc(output, &clean(&stored.reason), "");
     line(
         output,
@@ -2325,12 +2335,12 @@ fn render_owned(
         return Ok(());
     }
     if template.register.stored_whole.is_some() {
-        let kept = without(&format!("self.0.{}", call.read()), template.declared());
+        let kept = without(&format!("self.0.{}", call.read()), template.stored());
         line(
             body,
             format_args!(
-                "/// Store `{name}` whole: every named field as given, the reserved bits\n\
-                 /// as read.\n\
+                "/// Store `{name}` whole: every field software writes as given, the others\n\
+                 /// and the reserved bits as read.\n\
                  #[inline]\npub fn store_{stem}(&mut self{index}, fields: {module}::Whole) {{\n\
                  let kept = {kept};\n\
                  self.0.{};\n}}\n",

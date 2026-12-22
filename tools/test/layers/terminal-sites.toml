@@ -159,6 +159,15 @@ invalid-hart = "HW_PANIC_SOURCE: soc/espressif/esp32s31/facts/chip.toml [interru
 "hil/probes/esp32s31-peer-overdue/src/entry.rs:crate::supervise_hart1:terminal-reference:reset_fault:1" = { owner = "hil/probes/esp32s31-peer-overdue", classes = ["cancellation", "software-invariant"] }
 "hil/probes/esp32s31-peer-overdue/src/entry.rs:crate:retained-slot:retained_static:1" = { owner = "hil/probes/esp32s31-peer-overdue", classes = ["cancellation"] }
 
+# hil/probes/esp32s31-ecc-facts/src/image.rs
+"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::fail:terminal-entry:fail:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["configuration-boot"] }
+"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["rust-panic"] }
+"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["configuration-boot"] }
+"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::main:reset-method:reset:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"] }
+"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::main:reset-method:reset:2" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"] }
+"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::main:terminal-reference:reset_binding:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["configuration-boot", "unexpected-hardware", "software-invariant"] }
+"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::fail:terminal-reference:boot_failure:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["configuration-boot"] }
+
 # hil/probes/esp32s31-timer-facts/src/image.rs
 "hil/probes/esp32s31-timer-facts/src/image.rs:crate::image::fail:terminal-entry:fail:1" = { owner = "hil/probes/esp32s31-timer-facts", classes = ["configuration-boot"] }
 "hil/probes/esp32s31-timer-facts/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-timer-facts", classes = ["rust-panic"] }

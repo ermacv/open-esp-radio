@@ -918,6 +918,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_CLK_SRC_SEL"
+values = [{ name = "XTAL", value = 0, sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] }, { name = "RC_FAST", value = 1, sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] }, { name = "PLL_F240M", value = 2, sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] }, { name = "CPLL", value = 3, sources = ["TRM_S31_V02_CRYPTO_CLOCKS"] }]
 bits = "21:20"
 class = "plain"
 description = "need_des"

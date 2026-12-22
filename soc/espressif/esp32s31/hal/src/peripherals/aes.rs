@@ -131,6 +131,14 @@ pub struct AesRegisters {
     _dma: AesDmaChannel,
 }
 
+impl AesRegisters {
+    /// The crypto clocks' word, which this owner holds for every block of the
+    /// group: lent while no block is started.
+    pub fn crypto_clock(&mut self) -> &mut hp_sys_clkrst::CryptoClock {
+        &mut self.clock
+    }
+}
+
 /// The sole program owner whose interrupt part a handler holds: it may
 /// enable the AES interrupt.
 pub struct InterruptingAes {

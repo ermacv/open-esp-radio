@@ -37,11 +37,11 @@ and the policy's transactions are the model's.
 
 A register the hardware also changes states `stored-whole`, with its reason
 and sources: its one write is `store_<register>`, whose argument is a struct
-of every named field, so a store that leaves one out does not compile, and
-which keeps the reserved bits as read. The type is refused when a bit is
-neither a field nor reserved, when a store can give a field no value, when a
-one-bit field does not name both its values, and when the hardware changes
-none of its fields.
+of every field software writes, so a store that leaves one out does not
+compile, and which keeps the read-only fields and the reserved bits as read.
+The type is refused when a bit is neither a field nor reserved, when a store
+can give a field no value, when a one-bit field of the struct does not name
+both its values, and when the hardware changes none of the fields it takes.
 
 ## A unit's directory
 
