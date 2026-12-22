@@ -117,6 +117,10 @@ fn a_clients_rates_are_asked_of_that_client() {
         around.net.offer(3, WmmUserPriority::UP5, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.rates.asked, [(0, WmmUserPriority::UP5)]);
+        around.rates.asked.clear();
+        around.net.offer(4, WmmUserPriority::UP6, CLIENT_B);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(around.rates.asked, [(1, WmmUserPriority::UP6)]);
     });
 }
 

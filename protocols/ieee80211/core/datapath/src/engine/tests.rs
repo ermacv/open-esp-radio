@@ -894,6 +894,33 @@ fn a_key_change_waits_for_the_air_and_its_write_runs_the_intake() {
     });
 }
 
+/// A key's write waits for every category's chain. What was laid behind a
+/// chain that ended does not go meanwhile: it would keep the air busy, and
+/// the write waiting.
+#[test]
+fn nothing_laid_goes_while_a_keys_write_waits_for_another_categorys_chain() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
+        let _ = install_key(&mut *engine, &mut around, 1);
+        around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
+        around.net.offer(2, WmmUserPriority::UP5, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        around.net.offer(3, WmmUserPriority::UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(laid(&around).len(), 3, "3 waits behind 1");
+        let _ = remove_key(&mut *engine, &mut around);
+        around.port.set_air(BEST_EFFORT, Air::Ack);
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        assert!(key_waits(&mut *engine), "2 is on the air");
+        assert_eq!(around.port.published().len(), 2, "3 stays");
+        around.port.set_air(WmmAccessCategory::Video, Air::Ack);
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        assert_eq!(around.port.counts().keys_under_air, 0);
+    });
+}
+
 /// The station's pairwise key writes the port took, in order: whether each
 /// left a key installed.
 fn key_writes(around: &Around<'_, StationModel>) -> Vec<bool> {
