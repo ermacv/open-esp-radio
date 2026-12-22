@@ -267,7 +267,7 @@ fn the_handed_over_link_says_whether_its_management_frames_are_protected() {
     use oer_protocols_ieee80211_wire::frame::FrameProtection;
     let management = |world: &mut World<'_>| {
         let link = world.link.as_mut().expect("the link is handed over");
-        link.data_mut().expect("the plane's state").management
+        link.data.management
     };
     installed(|mint| {
         let (mut world, _, _) = connected(mint);
@@ -425,19 +425,26 @@ fn query_timeout_and_local_leave_keep_the_pairwise_key_until_protected_tx_return
                     world.command(at(50), 8, StaCommand::Disconnect).unwrap();
                     at(50)
                 };
-                // A station that leaves on its own deadline asks for its link
-                // back in the same step, before it owes the frame.
+                // Its data is held first, by a station that leaves on its own
+                // deadline in the same step.
                 let mut polled = poll!(world, now);
                 if let Some(StaAction::Link(action)) = polled {
                     world.link_action(action);
                     polled = poll!(world, now);
                 }
-                // It goes under the station's installed key, the engine's.
-                let Some(StaAction::TransmitProtected(transmit)) = polled else {
+                assert_eq!(world.link.as_ref().unwrap().carrying, Carrying::Held);
+                // It goes under the link's key, which stays for it.
+                let Some(StaAction::Transmit(transmit)) = polled else {
                     panic!("protected Deauthentication");
                 };
-                assert_eq!(transmit.number, crate::link::FrameNumber::Open);
-                transmitted(record!(world), transmit, Sealing::Pairwise);
+                assert_eq!(
+                    transmit.number,
+                    FrameNumber::Link {
+                        space: LinkSpace::Station,
+                        protected: true,
+                    }
+                );
+                transmitted(record!(world), transmit);
                 assert_eq!(world.frames.last().unwrap()[..2], [0xc0, 0x40]);
                 assert!(world.station.keys.keyed());
                 assert!(poll!(world, now).is_none());
@@ -461,36 +468,50 @@ fn query_timeout_and_local_leave_keep_the_pairwise_key_until_protected_tx_return
     }
 }
 
+/// A leave in the handshake while the pairwise key is being written: the
+/// protected Deauthentication waits for the key it goes under.
 #[test]
-fn a_protected_deauthentication_after_the_links_return_draws_the_keys_next_packet_number() {
+fn a_protected_deauthentication_waits_for_the_key_that_is_being_written() {
+    installed(|mint| {
+        let (mut world, _, m3) = associated(mint);
+        world.switches.on(Switch::HoldKeyInstalls);
+        world.receive(at(33), &m3);
+        let sent = world.frames.len();
+        world.command(at(34), 2, StaCommand::Disconnect).unwrap();
+        world.run(at(34));
+        assert_eq!(world.frames.len(), sent);
+        assert!(world.link.is_some());
+        let written = world.pending_installs.pop().unwrap();
+        world.input(at(35), written);
+        world.run(at(35));
+        assert_eq!(world.frames[sent][..2], [0xc0, 0x40]);
+        assert_released(&mut world);
+    });
+}
+
+/// It draws the next packet number of the link's key, before the link ends;
+/// then the keys go with the link.
+#[test]
+fn a_protected_deauthentication_goes_under_the_links_key_before_the_link_ends() {
     installed(|mint| {
         let (mut world, _, _) = connected(mint);
         // Data drew the link key's packet numbers up to here.
-        let data = world
-            .link
-            .as_mut()
-            .unwrap()
-            .numbers_and_key()
-            .1
-            .unwrap()
-            .allocate()
-            .unwrap()
-            .value();
+        let data = world.pairwise.as_mut().unwrap().allocate().unwrap().value();
         world.switches.on(Switch::HoldTransmissions);
         world.command(at(50), 8, StaCommand::Disconnect).unwrap();
         world.run(at(50));
-        // The link came back, and the engine's key with it: the station's
-        // protected Deauthentication drew the key's next packet number.
-        assert!(world.link.is_none());
         assert_eq!(world.frames.last().unwrap()[..2], [0xc0, 0x40]);
         assert_eq!(world.packet_numbers.last(), Some(&(data + 1)));
+        // Until the frame ends the link is there, held.
+        assert_eq!(world.link.as_ref().unwrap().carrying, Carrying::Held);
         assert!(world.station.keys.keyed());
-        // Once the frame ends, the group keys go, then the pairwise key.
+        assert_eq!(world.groups().len(), 1);
         world.switches.off(Switch::HoldTransmissions);
         world.end_transmissions(at(51));
         world.run(at(51));
-        assert!(!world.station.keys.keyed());
         assert_released(&mut world);
+        assert!(world.pairwise.is_none());
+        assert_eq!(world.groups(), []);
     });
 }
 

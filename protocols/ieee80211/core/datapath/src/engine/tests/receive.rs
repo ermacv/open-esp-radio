@@ -128,7 +128,7 @@ pub(super) fn link_protected<'id, const POOL: usize, const P: usize, const W: us
     let PeerPlace::Free(free) = data.peer(ACCESS_POINT) else {
         panic!("the access point is free");
     };
-    let _ = free.link(link, &mut around.turn());
+    let _ = free.link(link, Carrying::Carrying, &mut around.turn());
 }
 
 /// A QoS data MPDU of number 0 carrying an A-MSDU of one subframe a tag.
@@ -1344,7 +1344,7 @@ fn protecting<'e, 'id>(
     };
     let mut link = station_link(2, HOUR);
     link.data.management = oer_protocols_ieee80211_wire::frame::FrameProtection::Protected;
-    let _ = free.link(link, &mut around.turn());
+    let _ = free.link(link, Carrying::Carrying, &mut around.turn());
     (engine, around)
 }
 
@@ -1687,7 +1687,11 @@ fn a_new_link_knows_no_retry_of_the_last() {
         let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
             panic!("the peer is free");
         };
-        let _ = free.link(station_link(2, HOUR), &mut around.turn());
+        let _ = free.link(
+            station_link(2, HOUR),
+            Carrying::Carrying,
+            &mut around.turn(),
+        );
         around.port.land(&retry(data(1, IPV4, 2)), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(tags(&around), [1, 2]);
@@ -2545,7 +2549,11 @@ fn an_msdu_is_of_one_link() {
                 let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
                     panic!("the peer is free");
                 };
-                let _ = free.link(station_link(2, HOUR), &mut around.turn());
+                let _ = free.link(
+                    station_link(2, HOUR),
+                    Carrying::Carrying,
+                    &mut around.turn(),
+                );
             }
             let _ = read_all(engine, &mut around, &parts[1..]);
             assert_eq!(around.net.received.is_empty(), ended);
@@ -2662,7 +2670,11 @@ fn a_clients_msdu_in_fragments_is_its_own() {
             let PeerPlace::Free(free) = flowing.peer(Peer::new(0).unwrap()) else {
                 panic!("client A is free");
             };
-            let _ = free.link(client_link(CLIENT_A), &mut around.turn());
+            let _ = free.link(
+                client_link(CLIENT_A),
+                Carrying::Carrying,
+                &mut around.turn(),
+            );
         }
         around.port.land(&a[1], meta());
         let _ = engine.received(&mut around.turn());
@@ -2797,7 +2809,11 @@ fn a_new_link_hears_the_power_state_again() {
                 let PeerPlace::Free(free) = flowing.peer(Peer::new(0).unwrap()) else {
                     panic!("client A is free");
                 };
-                let _ = free.link(client_link(CLIENT_A), &mut around.turn());
+                let _ = free.link(
+                    client_link(CLIENT_A),
+                    Carrying::Carrying,
+                    &mut around.turn(),
+                );
             }
             around.port.land(&uplink(NULL | PM, CLIENT_A), meta());
             let _ = engine.received(&mut around.turn());
@@ -2916,7 +2932,11 @@ fn a_new_link_is_heard_as_it_is_made() {
         let PeerPlace::Free(free) = flowing.peer(Peer::new(0).unwrap()) else {
             panic!("client A is free");
         };
-        let _ = free.link(client_link(CLIENT_A), &mut around.turn());
+        let _ = free.link(
+            client_link(CLIENT_A),
+            Carrying::Carrying,
+            &mut around.turn(),
+        );
         let PeerPlace::Linked(peer) = flowing.peer(Peer::new(0).unwrap()) else {
             panic!("client A is linked again");
         };
@@ -3203,5 +3223,5 @@ fn relink<'id>(
     let PeerPlace::Free(free) = flowing.peer(Peer::new(0).unwrap()) else {
         panic!("client A is free");
     };
-    let _ = free.link(link, &mut around.turn());
+    let _ = free.link(link, Carrying::Carrying, &mut around.turn());
 }

@@ -766,7 +766,7 @@ fn a_link_s_he_ppdus_take_the_response_s_color_while_it_is_enabled() {
             world.receive(at(31), &response(elements));
             world.run(at(31));
             let link = world.link.as_mut().expect("the link is handed over");
-            link.data_mut().expect("its data plane's state").color
+            link.data.color
         })
     };
     use oer_protocols_ieee80211_contracts_port::PhyFormat;

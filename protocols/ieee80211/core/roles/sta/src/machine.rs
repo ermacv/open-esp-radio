@@ -109,6 +109,7 @@ use oer_protocols_ieee80211_core_security_rsn::{
 use oer_protocols_ieee80211_core_upper_mac::qos::AcAdmission;
 use oer_protocols_ieee80211_core_upper_mac::rate_selection::{FrameRates, RateSelection};
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
+use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use {
     crate::{
@@ -139,7 +140,8 @@ use oer_protocols_ieee80211_contracts_port::RxEvidence;
 
 use crate::epoch::{LinkEpoch, LinkEpochs};
 use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure};
-use crate::link::{FrameNumber, LinkAction, LinkHandover, LinkReturn};
+use crate::link::{FrameNumber, LinkAction, LinkHandover};
+use oer_protocols_ieee80211_core_datapath::engine::{Carrying, KeyEnd};
 use oer_protocols_ieee80211_core_datapath::numbers::{LinkSpace, TxNumbers};
 use oer_protocols_ieee80211_core_security_rsn::pmksa::{Pmksa, PmksaCache};
 
@@ -316,12 +318,11 @@ pub enum StaInput<'id, T: StaTypes, K> {
     /// The receive configuration the station set ([`StaAction::Configure`])
     /// took effect.
     Configured,
-    /// The pairwise key operation the station asked for
-    /// ([`StaAction::InstallPairwiseKey`], [`StaAction::RemovePairwiseKey`])
-    /// took effect. Every operation asked in a running link ends so; one
-    /// out at the port's stop has no end: the stop is the end of the run's
-    /// keys ([`Station::finish`]).
-    PairwiseKeyEnded,
+    /// The pairwise key is written: installed, as the station asked
+    /// ([`StaAction::InstallPairwiseKey`]), or removed, as its link's end
+    /// does ([`LinkAction::Return`]). A write out at the port's stop has no
+    /// end: the stop is the end of the run's keys ([`Station::finish`]).
+    PairwiseKeyEnded(KeyEnd),
     /// The operation of [`StaAction::Compute`] ended. It comes for every one,
     /// also after the join that asked for it, a stop or a restart.
     Computed(Completion<StationAsker>),
@@ -424,22 +425,14 @@ pub enum StaAction<'a, 'id, T: StaTypes, K> {
         /// is received above it.
         received: CcmpPacketNumber,
     },
-    /// Remove the pairwise key ([`StaInput::PairwiseKeyEnded`]).
-    RemovePairwiseKey,
     /// Remove the installed group key of `key_id`, at once.
     RemoveGroupKey {
         /// Its key ID.
         key_id: GroupKeyId,
     },
-    /// Transmit one MPDU ([`StaInput::FrameEnded`] follows).
+    /// Transmit one MPDU ([`StaInput::FrameEnded`] follows). One that goes
+    /// under the link's key says so ([`FrameNumber::Link`]).
     Transmit(StaTransmit<'a, K>),
-    /// Transmit one MPDU the station numbered itself under its pairwise
-    /// key, which is the engine's: a protected Deauthentication after the
-    /// link came back ([`StaInput::FrameEnded`] follows). It carries the
-    /// Protected bit and the CCMP header's room. A protected frame of a
-    /// handed-over link goes as [`Self::Transmit`] with its
-    /// [`FrameNumber::Link`].
-    TransmitProtected(StaTransmit<'a, K>),
     /// Start an operation of the join's SAE exchange on the curve engine
     /// ([`StaInput::Computed`] follows). One is out at a time.
     Compute(Operation<'a, StationAsker>),
@@ -1014,15 +1007,17 @@ enum AgreementChanges {
     Due,
 }
 
-/// Who holds the station's connected link ([`crate::link`]).
+/// Where the station's link with its access point is ([`crate::link`]).
 enum LinkCustody<K> {
-    /// The station: it numbers its own frames and admits its own data.
-    Station,
-    /// The link's holder: whether the station last told it the link
+    /// None: the station numbers its own frames.
+    None,
+    /// The station associated: the link is to be handed over.
+    Made(oer_protocols_ieee80211_core_datapath::plane::DataLink<K>),
+    /// The link's holder has it: whether the station last told it the link
     /// carries data, each TID's transmit window and the EDCA set it last
     /// told it.
     Lent {
-        carriage: crate::link::Carriage,
+        carrying: Carrying,
         windows: [Option<oer_protocols_ieee80211_core_datapath::plane::TxWindow>; 8],
         edca: SupportedEdca<K>,
     },
@@ -1042,7 +1037,7 @@ impl<K> Copy for LinkCustody<K> {}
 impl<K: Ieee80211Capabilities> LinkCustody<K> {
     /// Whether the link's holder numbers the link's frames.
     const fn lent(self) -> bool {
-        !matches!(self, Self::Station)
+        matches!(self, Self::Lent { .. } | Self::Returning)
     }
 }
 
@@ -1122,8 +1117,8 @@ enum PairwiseKey {
     Installing,
     /// It is installed.
     Installed,
-    /// Its removal is out.
-    Removing,
+    /// Its link ended, and its removal waits for the air.
+    Ending,
 }
 
 struct Keys {
@@ -1146,6 +1141,18 @@ impl Keys {
 
     fn clear(&self) -> bool {
         matches!(self.pairwise, PairwiseKey::None) && self.groups.is_empty()
+    }
+
+    /// The link ends, and its keys with it: the group's at once, the
+    /// pairwise key once [`StaInput::PairwiseKeyEnded`] says so.
+    fn end(&mut self) {
+        self.groups.rest();
+        self.pairwise = match self.pairwise {
+            PairwiseKey::None => PairwiseKey::None,
+            PairwiseKey::Installing | PairwiseKey::Installed | PairwiseKey::Ending => {
+                PairwiseKey::Ending
+            }
+        };
     }
 
     /// The port stopped: every key place rests empty, an operation out
@@ -1179,11 +1186,10 @@ struct NewConnection<T: StaTypes, K> {
     bssid: Bssid,
     channel: SupportedChannel<K>,
     association_id: AidField,
-    qos: bool,
+    qos: PeerQos,
     peer: Peer<T::RxMeta>,
     /// The EDCA set in force, checked where it entered.
     edca: SupportedEdca<K>,
-    qos_sequences: [SequenceCounter; 8],
     confirmation: Option<RsnStaResponseDeadline>,
 }
 impl<T: StaTypes, K> State<T, K> {
@@ -1212,7 +1218,6 @@ impl<T: StaTypes, K> State<T, K> {
             qos: handshake.qos,
             peer: handshake.peer,
             edca: handshake.edca,
-            qos_sequences: handshake.qos_sequences,
             confirmation: Some(handshake.deadline),
         };
         self.establish(new);
@@ -1257,7 +1262,6 @@ impl<T: StaTypes, K> State<T, K> {
                     supplicant: new.supplicant,
                     spp: new.spp,
                     pmk: new.pmk,
-                    qos_sequences: new.qos_sequences,
                     deadline: new.deadline,
                     step: HandshakeStep::Await,
                     management: new.management,
@@ -1290,7 +1294,6 @@ impl<T: StaTypes, K> State<T, K> {
             association_id: new.association_id,
             qos: new.qos,
             peer: new.peer,
-            qos_sequences: new.qos_sequences,
             sequence: TidSequence::Unasked,
             confirmation: new.confirmation,
             report: new
@@ -1494,14 +1497,13 @@ struct NewHandshake<T: StaTypes, K> {
     bssid: Bssid,
     channel: SupportedChannel<K>,
     association_id: AidField,
-    qos: bool,
+    qos: PeerQos,
     peer: Peer<T::RxMeta>,
     /// The EDCA set in force, checked where it entered.
     edca: SupportedEdca<K>,
     supplicant: Option<RsnStaHandshake>,
     spp: oer_protocols_ieee80211_wire::security::Spp,
     pmk: Pmk,
-    qos_sequences: [SequenceCounter; 8],
     /// The deadline of the message the station waits for.
     deadline: RsnStaResponseDeadline,
     management: Option<ManagementProtection>,
@@ -1511,14 +1513,13 @@ struct Handshake<T: StaTypes, K> {
     bssid: Bssid,
     channel: SupportedChannel<K>,
     association_id: AidField,
-    qos: bool,
+    qos: PeerQos,
     peer: Peer<T::RxMeta>,
     /// The EDCA set in force, checked where it entered.
     edca: SupportedEdca<K>,
     supplicant: Option<RsnStaHandshake>,
     spp: oer_protocols_ieee80211_wire::security::Spp,
     pmk: Pmk,
-    qos_sequences: [SequenceCounter; 8],
     /// The deadline of the message the station waits for.
     deadline: RsnStaResponseDeadline,
     step: HandshakeStep,
@@ -1551,16 +1552,16 @@ enum HandshakeStep {
 }
 
 /// The next Sequence Number of a TID the station's ADDBA Request names,
-/// while the link's holder numbers the TID ([`LinkAction::Sequence`]).
+/// which the link's holder numbers ([`LinkAction::Sequence`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TidSequence {
     /// No ADDBA Request waits for a number.
     Unasked,
     /// The station asked the holder for the TID's next number.
     Asked(WmmUserPriority),
-    /// The holder told it: the TID's space holds it, and the holder takes
-    /// no data of the TID until the request goes.
-    Fresh(WmmUserPriority),
+    /// The holder told it, and takes no data of the TID until the request
+    /// goes.
+    Fresh(WmmUserPriority, SequenceNumber),
 }
 
 /// The connected station.
@@ -1570,15 +1571,9 @@ struct Connected<T: StaTypes, K> {
     channel: SupportedChannel<K>,
     association_id: AidField,
     /// The access point's BSS is a QoS BSS (it advertised WMM).
-    qos: bool,
+    qos: PeerQos,
     /// The access point as the association made it.
     peer: Peer<T::RxMeta>,
-    /// Each TID's next Sequence Number of the association: the spaces
-    /// themselves while the station holds its link; once the link's holder
-    /// has them, as the holder last reported them after data
-    /// ([`Station::tx_traffic`]), advanced by the station's own frames of
-    /// the TID, so its ADDBA Request names the next number of the TID.
-    qos_sequences: [SequenceCounter; 8],
     /// The TID whose next Sequence Number the station asked the link's
     /// holder for its ADDBA Request.
     sequence: TidSequence,
@@ -1697,7 +1692,7 @@ fn tx_agreements<'c, T: StaTypes, K>(
 /// Whether `connected`'s association admits Block Ack agreements: a QoS
 /// association of an HT or HE format.
 fn block_ack_admission<T: StaTypes, K>(connected: &Connected<T, K>) -> BlockAckAdmission {
-    if connected.qos
+    if connected.qos == PeerQos::Qos
         && connected.peer.associated.phy.format()
             != oer_protocols_ieee80211_contracts_port::PhyFormat::NonHt
     {
@@ -1743,55 +1738,39 @@ fn data_link_up<T: StaTypes, K, A>(connected: &Connected<T, K>, absence: Option<
     connected.confirmation.is_none() && absence.is_none() && !connected.power.asleep()
 }
 
-/// The data plane's state of `connected`'s link, the station at `address`:
-/// its header template (under the pairwise key once `protection` is
-/// CCMP's), the admission
-/// its access point's EDCA set names, the retry of the transmit agreements
-/// `tx` and the access point's A-MPDU limits; no agreement is operational
-/// yet. `None` for a BSSID the station sends no data to.
-fn handover_data<T: StaTypes, K: Ieee80211Capabilities>(
-    address: OwnAddress,
-    bssid: Bssid,
-    connected: &Connected<T, K>,
-    protection: oer_protocols_ieee80211_wire::security::LinkProtection,
+/// The data plane's state of a link, all known at the association: its
+/// header template, the EDCA set in force, the retry of the transmit
+/// agreements `tx` and the access point's A-MPDU limits; no agreement is
+/// operational yet.
+fn link_data<M, K: Ieee80211Capabilities>(
+    header: oer_protocols_ieee80211_wire::station::StaDataHeaderTemplate,
+    peer: &Peer<M>,
+    edca: SupportedEdca<K>,
+    management: oer_protocols_ieee80211_wire::frame::FrameProtection,
     tx: Option<&StaTxBlockAck>,
-) -> Option<oer_protocols_ieee80211_core_datapath::plane::DataLink<K>> {
-    let header = oer_protocols_ieee80211_wire::station::StaDataHeaderTemplate::new(
-        address,
-        bssid,
-        if connected.qos {
-            oer_protocols_ieee80211_wire::data::PeerQos::Qos
-        } else {
-            oer_protocols_ieee80211_wire::data::PeerQos::NonQos
-        },
-        protection,
-    )?;
-    let parameters = oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([connected
-        .peer
-        .associated
-        .ht_ampdu_parameters]);
-    let ht = Some(oer_protocols_ieee80211_core_datapath::plane::HtLimits {
-        spacing: parameters.spacing(),
-        max_length: parameters.max_ampdu_length(),
-    });
-    Some(oer_protocols_ieee80211_core_datapath::plane::DataLink {
+) -> oer_protocols_ieee80211_core_datapath::plane::DataLink<K> {
+    let associated = &peer.associated;
+    let parameters = oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([
+        associated.ht_ampdu_parameters
+    ]);
+    oer_protocols_ieee80211_core_datapath::plane::DataLink {
         header,
-        // The set in force: the access point's contention, the standard's
-        // MSDU lifetimes.
-        edca: connected.edca,
+        // The access point's contention, the standard's MSDU lifetimes.
+        edca,
         retry: tx.map(StaTxBlockAck::retry_members),
-        ht,
+        ht: Some(oer_protocols_ieee80211_core_datapath::plane::HtLimits {
+            spacing: parameters.spacing(),
+            max_length: parameters.max_ampdu_length(),
+        }),
         windows: [None; 8],
-        protection: connected.peer.associated.protection,
-        management: management_frame_protection(connected),
-        color: connected
-            .peer
-            .associated
+        protection: associated.protection,
+        management,
+        color: associated
             .he_association
             .map_or(oer_protocols_ieee80211_wire::he::BssColor::ZERO, |he| {
                 he.color().transmit_color()
             }),
-    })
+    }
 }
 
 /// The next TID whose operational transmit agreement in `connected`'s
@@ -2194,18 +2173,39 @@ enum LeaveStep {
     Disabled,
     /// The absence's terminal proves the port returned to the home channel.
     AwaitAbsenceEnd(Option<Deauthentication>),
-    /// Remove the installed keys; their slots come back with their
-    /// removals. Then the Deauthentication, if any.
-    RemoveKeys(Option<Deauthentication>),
+    /// The link goes back to the station ([`LinkAction::Return`]), and its
+    /// keys end with it. Then the Deauthentication, if any.
+    EndLink(Option<Deauthentication>),
+    /// A protected one goes under the link's key, before the link ends.
     NeedDeauthentication(Deauthentication),
     AwaitDeauthentication,
-    /// The pairwise key remains installed through the protected terminal.
+    /// The link and its key stay through the protected terminal.
     AwaitProtectedDeauthentication,
     NeedConfigure,
     AwaitConfigured,
     NeedRelease,
     /// The lease ends with its notice, which gives the place back.
     AwaitEnd,
+}
+
+impl LeaveStep {
+    /// Whether the link has a use yet: a protected Deauthentication goes
+    /// under its key.
+    const fn uses_link(self) -> bool {
+        match self {
+            Self::AwaitAbsenceEnd(Some(deauthentication))
+            | Self::NeedDeauthentication(deauthentication) => deauthentication.protected,
+            Self::AwaitProtectedDeauthentication => true,
+            Self::AwaitAbsenceEnd(None)
+            | Self::Disabled
+            | Self::EndLink(_)
+            | Self::AwaitDeauthentication
+            | Self::NeedConfigure
+            | Self::AwaitConfigured
+            | Self::NeedRelease
+            | Self::AwaitEnd => false,
+        }
+    }
 }
 
 /// A checked management disconnect from the selected BSS.
@@ -2259,7 +2259,6 @@ enum Owed<'id, T: StaTypes, K> {
         key: Ccmp128Key,
         received: CcmpPacketNumber,
     },
-    RemovePairwise,
     RemoveGroup(GroupKeyId),
     /// A request, with the place it takes.
     Request(ChannelRequest<K>, LeasePlace<'id, T::ArbiterPath>),
@@ -2275,8 +2274,6 @@ enum Owed<'id, T: StaTypes, K> {
     SetHe(oer_protocols_ieee80211_contracts_port::StationHe),
     /// A frame in the station's buffer.
     Transmit(Encoded<K>),
-    /// A frame in the station's buffer, under the pairwise key.
-    TransmitProtected(Encoded<K>),
     /// Ask the link's holder for the TID's next Sequence Number.
     LinkSequence(WmmUserPriority),
     /// Tell the link's holder the link carries data again: an ADDBA Request
@@ -2388,7 +2385,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         self.configuration = Configuration::Idle;
         self.he = false;
         // A frame out is still the port's: only its end frees its place.
-        self.link = LinkCustody::Station;
+        self.link = LinkCustody::None;
         StationPlaceReturns::new(self.place.take(), self.absence_place.take())
     }
 
@@ -2505,7 +2502,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                     pmksa: StaPmksaCache::new(),
                     epoch: None,
                     epochs: LinkEpochs::new(),
-                    link: LinkCustody::Station,
+                    link: LinkCustody::None,
                     he: false,
                     curve: CurveUse::None,
                 },
@@ -2546,110 +2543,89 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         self.owe_link(AgreementChanges::Wait)
     }
 
-    /// The link's next change: once connected the station hands its link
-    /// over; it holds the link's data while it sleeps, is away or its keys
-    /// are not confirmed and releases it again; with `agreements` due it
-    /// adds each change of a TID's transmit agreement; once it left, it asks
-    /// for the link back.
+    /// The link's next change: once associated the station hands its link
+    /// over; it holds the link's data until its keys are confirmed, while it
+    /// sleeps and while it is away, and releases it again; with `agreements`
+    /// due it adds each change of a TID's transmit agreement; once it left,
+    /// it asks for the link back.
     fn owe_link(&mut self, agreements: AgreementChanges) -> Option<LinkAction<K>> {
-        let protection = self.profile.as_ref().map_or(
-            oer_protocols_ieee80211_wire::security::LinkProtection::Open,
-            |profile| profile.security.policy().link_protection(),
-        );
-        let connected = match &mut self.state {
-            State::Connected(connected) => Some(connected),
-            _ => None,
+        let (used, connected) = match &mut self.state {
+            State::Connected(connected) => (true, Some(connected)),
+            State::Handshake(_) => (true, None),
+            State::Leave(leave) => (leave.step.uses_link(), None),
+            _ => (false, None),
         };
-        match (self.link, connected) {
-            (LinkCustody::Station, Some(connected)) => {
+        match self.link {
+            LinkCustody::Made(data) => {
                 let epoch = self.epoch?;
-                // A protected network's station is connected once its pairwise
-                // key is installed, and the key itself is the engine's.
-                let header_protection = match connected.rsn {
-                    Some(_) => oer_protocols_ieee80211_wire::security::LinkProtection::Ccmp,
-                    None => oer_protocols_ieee80211_wire::security::LinkProtection::Open,
-                };
-                let address = self.config.address;
-                let bssid = connected.bssid;
-                let data = handover_data(
-                    address,
-                    bssid,
-                    connected,
-                    header_protection,
-                    self.config.tx_block_ack.as_ref(),
-                );
                 if let Some(tx) = self.config.tx_block_ack.as_mut() {
                     tx.mark_changed();
                 }
-                let numbers = TxNumbers::new(
-                    self.sequence,
-                    connected.qos.then_some(connected.qos_sequences),
-                );
+                let qos = data.header.peer_qos() == PeerQos::Qos;
+                let numbers = TxNumbers::new(self.sequence, qos.then_some(QOS_SEQUENCES));
                 self.link = LinkCustody::Lent {
-                    carriage: crate::link::Carriage::Held,
+                    carrying: Carrying::Held,
                     windows: [None; 8],
-                    edca: connected.edca,
+                    edca: data.edca,
                 };
-                Some(LinkAction::HandOver(LinkHandover::new(
-                    epoch, data, numbers, protection,
-                )))
+                Some(LinkAction::HandOver(LinkHandover {
+                    epoch,
+                    data,
+                    numbers,
+                }))
             }
-            (LinkCustody::Lent { .. }, None) => {
+            LinkCustody::Lent { .. } if !used => {
                 self.link = LinkCustody::Returning;
+                self.keys.end();
                 Some(LinkAction::Return)
             }
-            (
-                LinkCustody::Lent {
-                    mut carriage,
-                    mut windows,
-                    mut edca,
-                },
-                Some(connected),
-            ) => {
-                let now = if data_link_up(connected, self.absence.as_ref()) {
-                    crate::link::Carriage::Carries
-                } else {
-                    crate::link::Carriage::Held
+            LinkCustody::Lent {
+                mut carrying,
+                mut windows,
+                mut edca,
+            } => {
+                let now = match &connected {
+                    Some(connected) if data_link_up(connected, self.absence.as_ref()) => {
+                        Carrying::Carrying
+                    }
+                    _ => Carrying::Held,
                 };
-                let action = if now != carriage {
-                    carriage = now;
-                    Some(match now {
-                        crate::link::Carriage::Carries => LinkAction::Release,
-                        crate::link::Carriage::Held => LinkAction::Hold,
-                    })
-                } else if edca != connected.edca {
+                let action = match connected {
+                    _ if now != carrying => {
+                        carrying = now;
+                        Some(match now {
+                            Carrying::Carrying => LinkAction::Release,
+                            Carrying::Held => LinkAction::Hold,
+                        })
+                    }
                     // The access point announced another set: the chains
                     // the holder starts from now on contend by it.
-                    edca = connected.edca;
-                    Some(LinkAction::Edca(edca))
-                } else if agreements == AgreementChanges::Due {
-                    agreement_change(&mut self.config.tx_block_ack, connected, &mut windows)
-                } else {
-                    None
+                    Some(connected) if edca != connected.edca => {
+                        edca = connected.edca;
+                        Some(LinkAction::Edca(edca))
+                    }
+                    Some(connected) if agreements == AgreementChanges::Due => {
+                        agreement_change(&mut self.config.tx_block_ack, connected, &mut windows)
+                    }
+                    _ => None,
                 };
                 self.link = LinkCustody::Lent {
-                    carriage,
+                    carrying,
                     windows,
                     edca,
                 };
                 action
             }
-            (LinkCustody::Station | LinkCustody::Returning, _) => None,
+            LinkCustody::None | LinkCustody::Returning => None,
         }
     }
 
-    /// Take the link its holder gave back: the station numbers its own
-    /// frames again from where the link left them.
-    pub fn link_returned(&mut self, link: LinkReturn) {
-        let LinkReturn { station, tids } = link;
-        self.sequence = station;
-        if let State::Connected(connected) = &mut self.state {
-            if let Some(tids) = tids {
-                connected.qos_sequences = tids;
-            }
-            connected.sequence = TidSequence::Unasked;
-        }
-        self.link = LinkCustody::Station;
+    /// The link's holder ended it ([`LinkAction::Return`]): `next` is the
+    /// number of its own space that no frame took, which the station's
+    /// frames go on from.
+    pub fn link_returned(&mut self, next: SequenceNumber) {
+        self.sequence = SequenceCounter::new(next);
+        self.link = LinkCustody::None;
     }
 
     /// The frame `encoded` in the station's buffer, lent to its action.
@@ -2682,8 +2658,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             return;
         };
         if connected.sequence == TidSequence::Asked(tid) {
-            *tid.select_mut(&mut connected.qos_sequences) = SequenceCounter::new(next);
-            connected.sequence = TidSequence::Fresh(tid);
+            connected.sequence = TidSequence::Fresh(tid, next);
         }
     }
 
@@ -2847,7 +2822,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
     ///
     /// Internal transitions form an acyclic graph. Join completion enters
     /// Handshake/Connected; preparation failure enters Leave; Leave moves
-    /// through RemoveKeys, NeedDeauthentication and NeedConfigure, or from
+    /// through EndLink, NeedDeauthentication and NeedConfigure, or from
     /// NeedRelease to Report. The longest path is five steps: connected
     /// failure, an already ended absence, returned key slots, failed frame
     /// encoding, configuration. Every back edge requires an external
@@ -2918,7 +2893,6 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                 key,
                 received,
             },
-            Owed::RemovePairwise => StaAction::RemovePairwiseKey,
             Owed::RemoveGroup(key_id) => StaAction::RemoveGroupKey { key_id },
             Owed::Exchange(lease) => StaAction::ExchangeLease(lease),
             Owed::Request(request, place) => StaAction::RequestChannel(request, place),
@@ -2927,20 +2901,6 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             Owed::Configure(receive) => StaAction::Configure(receive),
             Owed::SetHe(he) => StaAction::SetHe(he),
             Owed::Transmit(encoded) => StaAction::Transmit(self.hand_out(encoded)),
-            // A frame of the handed-over link goes under the link's key; one
-            // the station numbered goes under its installed key. Owed only
-            // while that key is there; without it the frame does not go and
-            // its purpose's place is free again.
-            Owed::TransmitProtected(encoded) => match encoded.number {
-                FrameNumber::Link { .. } => StaAction::Transmit(self.hand_out(encoded)),
-                FrameNumber::Open if self.keys.keyed() => {
-                    StaAction::TransmitProtected(self.hand_out(encoded))
-                }
-                FrameNumber::Open => {
-                    self.out.release(encoded.tag.purpose);
-                    return None;
-                }
-            },
             Owed::LinkSequence(tid) => StaAction::Link(LinkAction::Sequence(tid)),
             Owed::LinkRelease => StaAction::Link(LinkAction::Release),
             Owed::Notify(notice) => StaAction::Notify(notice),
@@ -3047,22 +3007,12 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         }
     }
 
-    /// Data of `tid` was taken for the connected link at `now`, and the
-    /// link's holder numbers the TID's next MPDU `next`: the station's next
-    /// ADDBA Request of the TID names it. An idle TID negotiates its
-    /// transmit agreement, a live one stays active.
-    pub fn tx_traffic(
-        &mut self,
-        tid: WmmUserPriority,
-        next: SequenceNumber,
-        now: Instant,
-    ) -> StaTraffic {
+    /// Data of `tid` was taken for the connected link at `now`: an idle TID
+    /// negotiates its transmit agreement, a live one stays active.
+    pub fn tx_traffic(&mut self, tid: WmmUserPriority, now: Instant) -> StaTraffic {
         let State::Connected(connected) = &mut self.state else {
             return StaTraffic::Recorded;
         };
-        if connected.qos {
-            *tid.select_mut(&mut connected.qos_sequences) = SequenceCounter::new(next);
-        }
         if tx_agreements(&mut self.config.tx_block_ack, connected)
             .is_some_and(|tx| tx.traffic(tid, now))
         {
@@ -3333,15 +3283,14 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 }
                 return;
             }
-            StaInput::PairwiseKeyEnded => {
-                match self.keys.pairwise {
-                    // The handshake's group keys follow it. Leave waits for
-                    // an outstanding installation to end, and removes its
-                    // key there.
-                    PairwiseKey::Installing => self.keys.pairwise = PairwiseKey::Installed,
-                    PairwiseKey::Removing => self.keys.pairwise = PairwiseKey::None,
-                    PairwiseKey::None | PairwiseKey::Installed => {}
-                }
+            StaInput::PairwiseKeyEnded(end) => {
+                self.keys.pairwise = match (self.keys.pairwise, end) {
+                    // The handshake's group keys follow it.
+                    (PairwiseKey::Installing, KeyEnd::Installed) => PairwiseKey::Installed,
+                    (PairwiseKey::Ending, KeyEnd::Removed) => PairwiseKey::None,
+                    // The link ended as its key was being written.
+                    (now, _) => now,
+                };
                 return;
             }
             StaInput::Arbiter(notice) => {
@@ -3568,7 +3517,9 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             }
             // The visit's listening is over: the next channel.
             State::Scan(scan) => self.visit(scan.visit.saturating_add(1), 0, scan.access_point),
-            State::Leave(leave) if leave.step == LeaveStep::AwaitEnd => self.report(leave),
+            State::Leave(leave) if leave.step == LeaveStep::AwaitEnd => {
+                Change::Report(leave.reason)
+            }
             // A terminal may arrive while an earlier leave action is still
             // owed. Only AwaitEnd proves that deauthentication and receive
             // shutdown completed; all preceding steps retain their payload.
@@ -3579,17 +3530,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             State::Handshake(_) => leave_keyed(lost, None),
             State::Join(_) => leave_unkeyed(lost),
             _ => Change::Keep,
-        }
-    }
-
-    /// A leave reports once every key came back; until then it removes
-    /// them.
-    fn report(&mut self, leave: &mut Leave) -> Change<T, K> {
-        if self.keys.clear() {
-            Change::Report(leave.reason)
-        } else {
-            leave.step = LeaveStep::RemoveKeys(None);
-            Change::Keep
         }
     }
 
@@ -3695,7 +3635,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                             purpose: TxPurpose::Deauthentication,
                             ..
                         },
-                    ) => LeaveStep::RemoveKeys(None),
+                    ) => LeaveStep::EndLink(None),
                     (LeaveStep::AwaitConfigured, Done::Configured) => LeaveStep::NeedRelease,
                     (step, _) => step,
                 };
@@ -3754,7 +3694,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             (State::Leave(leave), TxPurpose::Deauthentication) => {
                 leave.step = match leave.step {
                     LeaveStep::AwaitDeauthentication => LeaveStep::NeedConfigure,
-                    LeaveStep::AwaitProtectedDeauthentication => LeaveStep::RemoveKeys(None),
+                    LeaveStep::AwaitProtectedDeauthentication => LeaveStep::EndLink(None),
                     step => step,
                 };
                 Change::Keep
@@ -4744,16 +4684,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         }
     }
 
-    /// The pairwise key's removal, once the link came back: its caller
-    /// removed every group key first.
-    fn pairwise_removal(&mut self) -> Option<Owed<'id, T, K>> {
-        if self.link.lent() || !self.keys.keyed() {
-            return None;
-        }
-        self.keys.pairwise = PairwiseKey::Removing;
-        Some(Owed::RemovePairwise)
-    }
-
     /// The action the leave owes.
     fn owe_leave(&mut self, leave: &mut Leave) -> ActionStep<'id, T, K> {
         let owed = match leave.step {
@@ -4761,30 +4691,23 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 leave.step = leave_key_step(deauthentication);
                 return (Change::Keep, ActionProgress::Transition);
             }
-            LeaveStep::RemoveKeys(deauthentication) => {
-                if let Some(key_id) = self.keys.groups.oldest() {
-                    Some(self.remove_group(key_id))
-                } else if let Some(owed) = self.pairwise_removal() {
-                    Some(owed)
-                } else if self.keys.clear() {
-                    // Every key is back: the next step owes the action.
-                    leave.step = match deauthentication {
-                        Some(deauthentication) => LeaveStep::NeedDeauthentication(deauthentication),
-                        None => LeaveStep::NeedConfigure,
-                    };
-                    return (Change::Keep, ActionProgress::Transition);
-                } else {
-                    None
-                }
+            LeaveStep::EndLink(deauthentication)
+                if matches!(*self.link, LinkCustody::None) && self.keys.clear() =>
+            {
+                leave.step = match deauthentication {
+                    Some(deauthentication) => LeaveStep::NeedDeauthentication(deauthentication),
+                    None => LeaveStep::NeedConfigure,
+                };
+                return (Change::Keep, ActionProgress::Transition);
             }
             LeaveStep::NeedDeauthentication(Deauthentication {
                 bssid,
                 reason_code,
                 protected,
             }) => {
-                // A protected Deauthentication goes under the station's
-                // installed key, once the link came back.
-                if protected && (self.link.lent() || !self.keys.keyed()) {
+                // A protected one goes under the link's key, once that is
+                // installed.
+                if protected && !self.keys.keyed() {
                     return (Change::Keep, ActionProgress::Wait);
                 }
                 match self.encode_management(
@@ -4799,18 +4722,17 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     },
                 ) {
                     Ok(transmit) => {
-                        if protected {
-                            leave.step = LeaveStep::AwaitProtectedDeauthentication;
-                            Some(Owed::TransmitProtected(transmit))
+                        leave.step = if protected {
+                            LeaveStep::AwaitProtectedDeauthentication
                         } else {
-                            leave.step = LeaveStep::AwaitDeauthentication;
-                            Some(Owed::Transmit(transmit))
-                        }
+                            LeaveStep::AwaitDeauthentication
+                        };
+                        Some(Owed::Transmit(transmit))
                     }
                     Err(Unsent::Out) => None,
                     Err(Unsent::Encode | Unsent::NoConnection) => {
                         leave.step = if protected {
-                            LeaveStep::RemoveKeys(None)
+                            LeaveStep::EndLink(None)
                         } else {
                             LeaveStep::NeedConfigure
                         };
@@ -4837,7 +4759,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 // No lease to give back: done.
                 held => {
                     (*self.lease) = held;
-                    return (self.report(leave), ActionProgress::Transition);
+                    return (Change::Report(leave.reason), ActionProgress::Transition);
                 }
             },
             _ => None,
@@ -4943,7 +4865,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                             }),
                         )
                     }
-                    PairwiseKey::Installing | PairwiseKey::Installed | PairwiseKey::Removing => {
+                    PairwiseKey::Installing | PairwiseKey::Installed | PairwiseKey::Ending => {
                         (HandshakeStep::Install(request, protection), None)
                     }
                 }
@@ -5148,7 +5070,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             Ok(transmit) => {
                 management.submitted(query);
                 connected.transmission = Transmission::Busy;
-                Some(Ok(Owed::TransmitProtected(transmit)))
+                Some(Ok(Owed::Transmit(transmit)))
             }
             Err(Unsent::Out) => None,
             Err(Unsent::Encode) => Some(Err(StaDisconnectReason::Encode)),
@@ -5178,13 +5100,12 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         let fresh = match connected.sequence {
             TidSequence::Unasked => None,
             TidSequence::Asked(_) => return None,
-            TidSequence::Fresh(_) if room == SendRoom::Blocked => return None,
-            TidSequence::Fresh(tid) => {
+            TidSequence::Fresh(..) if room == SendRoom::Blocked => return None,
+            TidSequence::Fresh(tid, number) => {
                 connected.sequence = TidSequence::Unasked;
-                Some(tid)
+                Some((tid, number))
             }
         };
-        let lent = self.link.lent();
         let tx = tx_agreements(&mut self.config.tx_block_ack, connected)?;
         if fresh.is_none() && !tx.may_owe(now) {
             return None;
@@ -5200,7 +5121,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             ),
         }
         let owed = match fresh {
-            Some(tid) => TxBlockAckOwed::Negotiate { tid },
+            Some((tid, _)) => TxBlockAckOwed::Negotiate { tid },
             None => tx.poll(now, room)?,
         };
         let body = match owed {
@@ -5209,14 +5130,13 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             }
             TxBlockAckOwed::Delba { tid } => Body::Delba(tid, own_delba(tid)),
             TxBlockAckOwed::Negotiate { tid } => {
-                // While the link's holder numbers the TID, it tells the
-                // TID's next number first and holds the TID's data until
-                // the request goes.
-                if lent && fresh.is_none() {
+                // The link's holder numbers the TID: it tells the TID's next
+                // number first and holds the TID's data until the request
+                // goes.
+                let Some((_, starting_sequence)) = fresh else {
                     connected.sequence = TidSequence::Asked(tid);
                     return Some(Ok(Owed::LinkSequence(tid)));
-                }
-                let starting_sequence = tid.select(&connected.qos_sequences).peek();
+                };
                 match tx.begin(tid, starting_sequence, now) {
                     Ok(request) => Body::Addba(tid, request.body),
                     Err(_) => {
@@ -5246,14 +5166,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 {
                     tx.delba_sent(*tid);
                 }
-                Some(Ok(match protection {
-                    oer_protocols_ieee80211_wire::frame::FrameProtection::Protected => {
-                        Owed::TransmitProtected(transmit)
-                    }
-                    oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected => {
-                        Owed::Transmit(transmit)
-                    }
-                }))
+                Some(Ok(Owed::Transmit(transmit)))
             }
             Err(Unsent::Out) => {
                 if let (Sending::AddbaRequest { tid }, Some(tx)) =
@@ -5328,8 +5241,13 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             return None;
         };
         let admission = AcAdmission::from_edca(connected.peer.associated.edca);
-        let qos = connected.qos.then_some(&mut connected.qos_sequences);
-        match self.encode_eapol_response(connected.bssid, qos, admission, message, purpose) {
+        match self.encode_eapol_response(
+            connected.bssid,
+            connected.qos,
+            admission,
+            message,
+            purpose,
+        ) {
             Ok(owed) => {
                 rsn.message4 = DuplicateMessage4::AwaitSent;
                 connected.transmission = Transmission::Busy;
@@ -5342,19 +5260,24 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     fn encode_eapol_response(
         &mut self,
         bssid: Bssid,
-        qos: Option<&mut [SequenceCounter; 8]>,
+        qos: PeerQos,
         admission: AcAdmission,
         response: &EapolResponse,
         purpose: TxPurpose,
     ) -> Result<Owed<'id, T, K>, EapolUnsent> {
         match response.protection {
-            EapolProtection::Open => self
-                .encode_eapol(bssid, admission, response.frame.as_bytes(), purpose)
-                .map(Owed::Transmit),
-            EapolProtection::Pairwise => self
-                .encode_protected_eapol(bssid, qos, admission, response.frame.as_bytes(), purpose)
-                .map(Owed::TransmitProtected),
+            EapolProtection::Open => {
+                self.encode_eapol(bssid, admission, response.frame.as_bytes(), purpose)
+            }
+            EapolProtection::Pairwise => self.encode_protected_eapol(
+                bssid,
+                qos,
+                admission,
+                response.frame.as_bytes(),
+                purpose,
+            ),
         }
+        .map(Owed::Transmit)
     }
 
     /// What the port is asked for next to install the group key of
@@ -5442,10 +5365,9 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         Err(error) => return Some(Err(StaDisconnectReason::InvalidEapol(error))),
                     };
                     let admission = AcAdmission::from_edca(connected.peer.associated.edca);
-                    let qos = connected.qos.then_some(&mut connected.qos_sequences);
                     match self.encode_eapol_response(
                         connected.bssid,
-                        qos,
+                        connected.qos,
                         admission,
                         &message,
                         if message_kind
@@ -6029,10 +5951,38 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     ) -> Change<T, K> {
         let bssid = join.access_point.bssid;
         let channel = join.channel;
-        let qos = !join.access_point.wmm_ie_bytes().is_empty();
+        let qos = if join.access_point.wmm_ie_bytes().is_empty() {
+            PeerQos::NonQos
+        } else {
+            PeerQos::Qos
+        };
+        // A protected network's link is protected from the first moment:
+        // open data has no way through it before its key.
+        let protection = match &key {
+            AssociationKey::Protected(_) => {
+                oer_protocols_ieee80211_wire::security::LinkProtection::Ccmp
+            }
+            AssociationKey::Open => oer_protocols_ieee80211_wire::security::LinkProtection::Open,
+        };
+        let Some(header) = oer_protocols_ieee80211_wire::station::StaDataHeaderTemplate::new(
+            self.config.address,
+            bssid,
+            qos,
+            protection,
+        ) else {
+            return leave_unkeyed(StaDisconnectReason::AssociationFailed);
+        };
+        let tx = self.config.tx_block_ack.as_ref();
         let pmk = match key {
             AssociationKey::Protected(pmk) => pmk,
             AssociationKey::Open => {
+                *self.link = LinkCustody::Made(link_data(
+                    header,
+                    &peer,
+                    edca,
+                    oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+                    tx,
+                ));
                 return Change::Establish(NewConnection {
                     bssid,
                     channel,
@@ -6040,7 +5990,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     qos,
                     peer,
                     edca,
-                    qos_sequences: QOS_SEQUENCES,
                     confirmation: None,
                 });
             }
@@ -6067,25 +6016,29 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             join.access_point.rsnxe_bytes(),
         );
         match supplicant {
-            Ok(supplicant) => Change::Handshake(NewHandshake {
-                spp: match join.rsn.security() {
-                    AssociationSecurity::Rsn(rsn) => rsn.spp,
-                    AssociationSecurity::Open => {
-                        return leave_unkeyed(StaDisconnectReason::AssociationFailed);
-                    }
-                },
-                bssid,
-                channel,
-                association_id,
-                qos,
-                peer,
-                edca,
-                supplicant: Some(supplicant),
-                pmk,
-                qos_sequences: QOS_SEQUENCES,
-                deadline,
-                management: None,
-            }),
+            Ok(supplicant) => {
+                let AssociationSecurity::Rsn(rsn) = join.rsn.security() else {
+                    return leave_unkeyed(StaDisconnectReason::AssociationFailed);
+                };
+                let management = match supplicant.group_management() {
+                    Some(_) => oer_protocols_ieee80211_wire::frame::FrameProtection::Protected,
+                    None => oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+                };
+                *self.link = LinkCustody::Made(link_data(header, &peer, edca, management, tx));
+                Change::Handshake(NewHandshake {
+                    spp: rsn.spp,
+                    bssid,
+                    channel,
+                    association_id,
+                    qos,
+                    peer,
+                    edca,
+                    supplicant: Some(supplicant),
+                    pmk,
+                    deadline,
+                    management: None,
+                })
+            }
             _ => leave_keyed(
                 StaDisconnectReason::HandshakeFailed,
                 Some(Deauthentication {
@@ -6173,43 +6126,28 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     fn encode_protected_eapol(
         &mut self,
         bssid: Bssid,
-        qos: Option<&mut [SequenceCounter; 8]>,
+        qos: PeerQos,
         admission: AcAdmission,
         eapol: &[u8],
         purpose: TxPurpose,
     ) -> Result<Encoded<K>, EapolUnsent> {
         let priority = eapol_priority(admission)?;
         let epoch = self.reserve_transmit(purpose)?;
-        let peer_qos = if qos.is_some() {
-            oer_protocols_ieee80211_wire::data::PeerQos::Qos
-        } else {
-            oer_protocols_ieee80211_wire::data::PeerQos::NonQos
-        };
-        // A TID's next number is the station's to write while it holds the
-        // link; its holder writes it once it has the link.
-        let (sequence_number, number) = match qos {
-            Some(sequences) => (
-                priority.select_mut(sequences).take(),
-                if self.link.lent() {
-                    FrameNumber::Link {
-                        space: LinkSpace::Tid(priority),
-                        protected: true,
-                    }
-                } else {
-                    FrameNumber::Open
-                },
-            ),
-            None => {
-                self.station_number(oer_protocols_ieee80211_wire::frame::FrameProtection::Protected)
-            }
+        // The link's holder writes the number of the priority's TID.
+        let number = FrameNumber::Link {
+            space: match qos {
+                PeerQos::Qos => LinkSpace::Tid(priority),
+                PeerQos::NonQos => LinkSpace::Station,
+            },
+            protected: true,
         };
         let frame = oer_protocols_ieee80211_wire::station::StaProtectedDataFrame {
             source: self.config.address,
             bssid,
             destination: bssid.get(),
-            sequence_number,
+            sequence_number: SequenceNumber::ZERO,
             user_priority: priority,
-            peer_qos,
+            peer_qos: qos,
             ccmp_header: [0; 8],
             ether_type: EtherType::EAPOL,
             payload: eapol,
@@ -6377,7 +6315,7 @@ fn leave_key_step(deauthentication: Option<Deauthentication>) -> LeaveStep {
         Some(deauthentication) if deauthentication.protected => {
             LeaveStep::NeedDeauthentication(deauthentication)
         }
-        other => LeaveStep::RemoveKeys(other),
+        other => LeaveStep::EndLink(other),
     }
 }
 fn leave_keyed<T: StaTypes, K>(

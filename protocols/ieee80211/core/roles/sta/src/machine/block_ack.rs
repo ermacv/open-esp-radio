@@ -225,26 +225,9 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             Err(Unsent::Encode) => return Err((reply, BlockAckReplyRefusal::Encode)),
             Err(Unsent::NoConnection) => return Err((reply, BlockAckReplyRefusal::LinkChanged)),
         };
-        // A protected frame the station numbered itself goes under its
-        // installed key; the handed-over link keys its own frames.
-        if protection == oer_protocols_ieee80211_wire::frame::FrameProtection::Protected
-            && !self.keys.keyed()
-            && !matches!(encoded.number, crate::link::FrameNumber::Link { .. })
-        {
-            self.out.release(encoded.tag.purpose);
-            return Err((reply, BlockAckReplyRefusal::LinkChanged));
-        }
         if let State::Connected(connected) = &mut self.state {
             connected.transmission = super::Transmission::Busy;
         }
-        let under_key = protection
-            == oer_protocols_ieee80211_wire::frame::FrameProtection::Protected
-            && matches!(encoded.number, crate::link::FrameNumber::Open);
-        let transmit = self.hand_out(encoded);
-        Ok(if under_key {
-            StaAction::TransmitProtected(transmit)
-        } else {
-            StaAction::Transmit(transmit)
-        })
+        Ok(StaAction::Transmit(self.hand_out(encoded)))
     }
 }

@@ -141,6 +141,10 @@ unprotected EAPOL frame of a protected link can be anybody's: it goes from
 the ring to the controller beside the window and the filter. An A-MSDU with
 EAPOL in it is refused whole (`AggregatedEapol`).
 
+**A link is made held or carrying** (`FreePeer::link`, `Carrying`), as its
+controller says: a protected network's is there before its keys, held, and
+only EAPOL and management frames go through it.
+
 **A link's end takes its keys down** (`LinkedPeer::unlink`): the group's at
 once, the pairwise one once nothing written under it is on the air, its
 frames refused from the asking on. A link made anew finds the places empty or

@@ -828,12 +828,13 @@ enum Data<R> {
     Flowing(R),
 }
 
-/// A link's state.
+/// Whether a link's data goes, as its controller says: at the link's making,
+/// and at each hold and release of it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Carrying {
+pub enum Carrying {
     /// Its data goes.
     Carrying,
-    /// Its data waits: the controller holds the link.
+    /// Its data waits, and what the peer sends of it is refused.
     Held,
 }
 
@@ -1445,12 +1446,13 @@ where
         &mut self,
         peer: Peer<PEERS>,
         link: EntryOf<P, F, T>,
+        carrying: Carrying,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         self.link_form(Seal(()), peer);
         *peer.slot(&mut self.entries) = Entry::Linked(Linked {
             link,
-            carrying: Carrying::Carrying,
+            carrying,
             hold: Hold::Nothing,
             accepted: RxDuplicateFilter::new(),
         });
@@ -2374,8 +2376,8 @@ where
     P::Denial: Copy,
 {
     /// Link the access point: the plane takes the link's data state, the
-    /// entry the port's link and the numbers. Its data goes while the gate
-    /// is open.
+    /// entry the port's link and the numbers. While the gate is open its data
+    /// goes from this call on, or waits, as `carrying` says.
     pub fn link<
         N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -2385,6 +2387,7 @@ where
     >(
         self,
         link: StationLink<P::Caps, P::Link<StationRole>>,
+        carrying: Carrying,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self { engine, peer } = self;
@@ -2402,7 +2405,7 @@ where
                 .plane
                 .link(data, turn.port.ampdu_capabilities());
         }
-        engine.link(peer, StationEntry { port, numbers }, turn)
+        engine.link(peer, StationEntry { port, numbers }, carrying, turn)
     }
 }
 
@@ -2426,7 +2429,8 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    /// Link the client.
+    /// Link the client; its data goes from this call on, or waits, as
+    /// `carrying` says.
     pub fn link<
         N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -2436,6 +2440,7 @@ where
     >(
         self,
         link: ClientLink<P::Link<AccessPointRole>>,
+        carrying: Carrying,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self { engine, peer } = self;
@@ -2444,7 +2449,7 @@ where
             heard: turn.now,
             told: PowerTold::Nothing,
         };
-        engine.link(peer, entry, turn)
+        engine.link(peer, entry, carrying, turn)
     }
 }
 
