@@ -198,6 +198,26 @@ fn an_answer_repeats_for_a_minute_and_is_forgotten() {
     });
 }
 
+/// A flood of one port takes that port's records alone, though another's is
+/// older: the peer of the other ends its handshake and is accepted.
+#[test]
+fn a_flood_of_one_port_leaves_the_handshakes_of_another() {
+    const FLOODED: u16 = PORT + 1;
+    bench(|b| {
+        let quiet = b.listens();
+        b.net.listen(FLOODED, LISTEN).unwrap();
+        b.knocks();
+        for from in 0..5 * PLACES as u16 {
+            let mut syn = b.knock(2000 + from);
+            syn.ports.destination = FLOODED;
+            b.hears(&syn, &[]);
+            assert_eq!(b.one().header.ports.source, FLOODED);
+        }
+        b.acknowledges(0);
+        b.takes(&quiet);
+    });
+}
+
 /// RFC 9293, 3.10.7.4 in SYN-RECEIVED, with RFC 5961, 3.2.
 #[test]
 fn a_handshake_ends_only_by_its_own_numbers() {
@@ -213,6 +233,13 @@ fn a_handshake_ends_only_by_its_own_numbers() {
         let reset = b.one();
         assert!(reset.is_reset());
         assert_eq!(reset.sequence(), b.got.wrapping_add(1));
+        // One without an acknowledgement is dropped (the fifth check).
+        let silent = Header {
+            acknowledgement: None,
+            ..b.stream(Then::More)
+        };
+        b.hears(&silent, &[]);
+        b.none();
         // A RST inside the window is a guess, one outside is nothing.
         let guess = |b: &Bench<'_, _>, past: u32| Header {
             sequence: SequenceNumber::new(b.next.wrapping_add(past)),
@@ -525,6 +552,45 @@ fn a_pair_at_rest_opens_anew_by_a_later_syn() {
         b.hears(&b.stream(Then::More), &[]);
         assert!(b.one().is_reset());
         b.quiet(REST);
+    });
+}
+
+/// The SYN that began a resting pair anew was a stranger's: the true peer's
+/// FIN, which goes again as our last word was lost, is answered as before,
+/// and never by a RST. The handshake stands beside it.
+#[test]
+fn a_forged_syn_costs_a_resting_pair_nothing() {
+    bench(|b| {
+        let listener = b.listens();
+        let id = b.enters(&listener);
+        b.net.finish(at(b.now), &id).unwrap();
+        b.one();
+        b.got = b.got.wrapping_add(1);
+        b.closes();
+        b.one();
+        b.net.take_end(id).unwrap();
+        let (used, expects) = (b.got, b.next);
+        b.next = expects.wrapping_add(7000);
+        let forged = b.knocks();
+        let (ours, theirs) = (b.got, b.next);
+        // The peer knows nothing of it.
+        (b.got, b.next) = (used, expects.wrapping_sub(1));
+        for _ in 0..2 {
+            b.hears(&b.stream(Then::End), &[]);
+            let last = b.one();
+            assert!(!last.is_reset());
+            assert_eq!((last.sequence(), last.acknowledges()), (used, expects));
+        }
+        b.hears(&b.stream(Then::More), &[]);
+        b.hears(&b.peers(Control::Reset), &[]);
+        b.none();
+        assert_eq!(b.net.accept(&listener), Ok(None));
+        // The SYN again, and its own end.
+        b.next = theirs.wrapping_sub(1);
+        assert_eq!(b.knocks(), forged);
+        b.got = ours;
+        b.acknowledges(0);
+        b.takes(&listener);
     });
 }
 

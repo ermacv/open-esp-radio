@@ -862,6 +862,12 @@ impl<
             self.halves.remove(at);
             return Ok(After::GoesOn);
         }
+        // While the pair rests too, the SYN that began it anew may be an old
+        // one or a stranger's: what is not of its handshake is the rest's to
+        // answer, so that a true peer's close still ends as one.
+        if self.waits.iter().any(|wait| wait.pair == pair) && !half.opening.concerns(fields) {
+            return Ok(After::GoesOn);
+        }
         let syn = match half.opening.arrives(arrival) {
             Ok(syn) => syn,
             Err(reaction) => {

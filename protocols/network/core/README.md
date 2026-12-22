@@ -317,7 +317,8 @@ may bring its first text.
   entry. One that turns the records over within a round trip keeps new peers out.
 - **A pair in TIME-WAIT opens anew** by a SYN past every number the peer used
   (MAY-2), and our own numbers begin past ours. It rests on until the handshake
-  ends, as the SYN may be an old one.
+  ends, as the SYN may be an old one or a stranger's, and answers what is not of the
+  handshake: a true peer's FIN that goes again is acknowledged, never reset.
 - A SYN with no route back, or whose neighbor could have no entry, is dropped.
 
 ### What goes, and when
