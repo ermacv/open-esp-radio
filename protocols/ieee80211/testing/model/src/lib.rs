@@ -62,6 +62,7 @@ use core::task::{Context, Poll};
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_port::PhyFormat;
 use oer_protocols_ieee80211_contracts_port::ReceiveRule;
+use oer_protocols_ieee80211_contracts_port::RemainingLifetime;
 use oer_protocols_ieee80211_contracts_port::Width;
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
@@ -264,8 +265,8 @@ pub struct Publication {
     pub aifsn: u8,
     /// The backoff in slots its chain started with.
     pub backoff: u16,
-    /// The time its chain's frames had left to live, in TU.
-    pub lifetime: u16,
+    /// The time its chain's frames had left to live.
+    pub lifetime: RemainingLifetime,
 }
 
 /// The link an arena is opened for.
@@ -1496,7 +1497,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
             protection,
             aifsn: contention.aifsn.get(),
             backoff: contention.backoff.get(),
-            lifetime: lifetime.time_units().get(),
+            lifetime,
             frames: list
                 .iter()
                 .take(count.get())

@@ -12,16 +12,16 @@ use oer_protocols_ieee80211_wire::he::BssColor;
 /// preamble 192 us and 8 us an octet at 1 Mb/s; 6 Mb/s OFDM 20 us preamble,
 /// 4 us symbols of 24 bits after 16 SERVICE and 6 tail bits, 6 us signal
 /// extension at 2.4 GHz.
-const ACK_AT_1M: u32 = 192 + 14 * 8;
-const ACK_AT_6M: u32 = 20 + 4 * (16 + 14 * 8 + 6_u32).div_ceil(24) + 6;
-const BLOCK_ACK_AT_6M: u32 = 20 + 4 * (16 + 32 * 8 + 6_u32).div_ceil(24) + 6;
+const ACK_AT_1M: u64 = 192 + 14 * 8;
+const ACK_AT_6M: u64 = 20 + 4 * (16 + 14 * 8 + 6_u64).div_ceil(24) + 6;
+const BLOCK_ACK_AT_6M: u64 = 20 + 4 * (16 + 32 * 8 + 6_u64).div_ceil(24) + 6;
 
 /// A 30-octet MPDU and its FCS.
-const PSDU: u32 = 30 + 4;
+const PSDU: PsduOctets = PsduOctets(30 + 4);
 
 /// The PPDU of [`PSDU`] at an OFDM rate of `bits_per_symbol`.
-const fn ppdu(bits_per_symbol: u32) -> u32 {
-    20 + 4 * (16 + 8 * PSDU + 6).div_ceil(bits_per_symbol) + 6
+const fn ppdu(bits_per_symbol: u64) -> u64 {
+    20 + 4 * (16 + 8 * PSDU.0 as u64 + 6).div_ceil(bits_per_symbol) + 6
 }
 
 const fn air(transmissions: u16, rate: PhyRate) -> Air {
@@ -44,13 +44,14 @@ fn a_response_is_its_sifs_and_its_frame_at_the_declared_rate() {
         oer_protocols_ieee80211_wire::phy::DsssPreamble::Long,
     ));
     let ofdm = legacy(LegacyRate::Ofdm54M);
-    assert_eq!(response_micros(dsss, TxResponse::Ack), Some(10 + ACK_AT_1M));
-    assert_eq!(response_micros(ofdm, TxResponse::Ack), Some(10 + ACK_AT_6M));
+    let micros = |rate, response| response_air(rate, response).map(Duration::as_micros);
+    assert_eq!(micros(dsss, TxResponse::Ack), Some(10 + ACK_AT_1M));
+    assert_eq!(micros(ofdm, TxResponse::Ack), Some(10 + ACK_AT_6M));
     assert_eq!(
-        response_micros(ofdm, TxResponse::BlockAck),
+        micros(ofdm, TxResponse::BlockAck),
         Some(10 + BLOCK_ACK_AT_6M)
     );
-    assert_eq!(response_micros(ofdm, TxResponse::None), Some(0));
+    assert_eq!(micros(ofdm, TxResponse::None), Some(0));
 }
 
 #[test]
@@ -69,10 +70,8 @@ fn a_publication_costs_its_own_ppdu_and_response_only() {
         // 24 Mb/s: 96 bits a symbol; 16 + 8000 + 6 bits take 84 symbols.
         let ppdu = 20 + 4 * 84 + 6;
         assert_eq!(
-            single_cost(&plan, 1_000, &outcome),
-            TxEstimate::Estimated(oer_portable_time::Duration::from_micros(u64::from(
-                ppdu + 10 + ACK_AT_6M
-            )))
+            single_cost(&plan, PsduOctets(1_000), &outcome),
+            TxEstimate::Estimated(Duration::from_micros(ppdu + 10 + ACK_AT_6M))
         );
     });
 }
@@ -90,10 +89,16 @@ fn a_publication_the_model_cannot_time_is_unknown() {
         };
         let outcome: SingleOutcome<(), ()> =
             TxOutcome::Ended(SingleEnd::AckTimeout(air(1, slow.get())));
-        assert_eq!(single_cost(&plan, u32::MAX, &outcome), TxEstimate::Unknown);
+        assert_eq!(
+            single_cost(&plan, PsduOctets(u32::MAX), &outcome),
+            TxEstimate::Unknown
+        );
         let aggregate: AggregateOutcome<(), ()> =
             TxOutcome::Ended(AggregateEnd::AckTimeout(air(1, slow.get())));
-        assert_eq!(aggregate_cost(u32::MAX, &aggregate), TxEstimate::Unknown);
+        assert_eq!(
+            aggregate_cost(PsduOctets(u32::MAX), &aggregate),
+            TxEstimate::Unknown
+        );
     });
 }
 
@@ -112,9 +117,7 @@ fn a_publication_that_never_reached_the_air_adds_no_cost_and_keeps_the_earlier()
             TxOutcome::Ended(SingleEnd::ContentionLimit(Some(air(1, rate.get()))));
         assert_eq!(
             single_cost(&plan, PSDU, &outcome),
-            TxEstimate::Estimated(oer_portable_time::Duration::from_micros(u64::from(
-                ppdu(96) + 10 + ACK_AT_6M
-            )))
+            TxEstimate::Estimated(Duration::from_micros(ppdu(96) + 10 + ACK_AT_6M))
         );
     });
 }
@@ -151,9 +154,9 @@ fn an_aggregate_has_what_its_txop_leaves_of_the_exchange_around_it() {
     let air = |rate, protection, units| {
         aggregate_air(rate, protection, TxopLimit::new(units)).map(Duration::as_micros)
     };
-    let block_ack = u64::from(10 + BLOCK_ACK_AT_6M);
-    let rts = u64::from(20 + 4 * (16 + 20 * 8 + 6_u32).div_ceil(24) + 6 + 10);
-    let cts = u64::from(ACK_AT_6M + 10);
+    let block_ack = 10 + BLOCK_ACK_AT_6M;
+    let rts = 20 + 4 * (16 + 20 * 8 + 6_u64).div_ceil(24) + 6 + 10;
+    let cts = ACK_AT_6M + 10;
     let rate = LegacyRate::Ofdm6M;
     for rated in [ht, he] {
         assert_eq!(air(rated, Protection::None, 47), Some(1_504 - block_ack));
@@ -208,8 +211,6 @@ fn an_aggregate_costs_each_transmission_with_its_block_ack() {
         TxOutcome::Ended(AggregateEnd::AckTimeout(air(2, rate)));
     assert_eq!(
         aggregate_cost(PSDU, &outcome),
-        TxEstimate::Estimated(oer_portable_time::Duration::from_micros(u64::from(
-            2 * (ppdu(96) + 10 + BLOCK_ACK_AT_6M)
-        )))
+        TxEstimate::Estimated(Duration::from_micros(2 * (ppdu(96) + 10 + BLOCK_ACK_AT_6M)))
     );
 }
