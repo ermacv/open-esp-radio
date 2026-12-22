@@ -1644,15 +1644,14 @@ attachment, lifecycle or retirement APIs.
 
 One narrow exception to zero-cost instrumentation exists: the network core's
 diagnostics in the product image (with Lending reception), which are
-switched on, off and reset at runtime without a rebuild. It covers the
+switched on and off and read at runtime without a rebuild. It covers the
 agreed counters only: work done through readiness walks; returns processed
-and credits restored; loans out and published but unprocessed returns at a
-`no_credit` refusal; materialised frames; and the time split of the core's
-main stages. The counters, where each is counted and the cost while off are
+and credits restored; loans out at a `no_credit` refusal; materialised frames;
+and the time split of the core's main stages. The counters, where each is counted and the cost while off are
 in [the runtime's README](../protocols/network/runtime/README.md#diagnostics).
 Only an observing image carries them: its network
-service counts through them, the network's task their one writer, and the
-image switches, resets and reads them. No image in the tree carries them;
+service counts through them, the network's task their one writer, and a task
+of the same executor switches them and takes what they counted. No image in the tree carries them;
 the one that did is at the tag `legacy-unbuilt-2026-12-08`.
 Every other network image's service has `()`, which leaves no code, so the
 remaining cost while off is the observing image's alone.

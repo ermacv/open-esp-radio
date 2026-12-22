@@ -156,12 +156,6 @@ impl<'a, B, H, const RECEIVED: usize> LentEnd<'a, B, H, RECEIVED> {
         give_back(self.returns, &mut self.loans, account)
     }
 
-    /// The buffers back with their port whose loans are not yet given back
-    /// to the account, as published now.
-    pub(crate) fn unreturned(&self) -> u32 {
-        self.returns.count()
-    }
-
     /// Whether a return waits; `cx` hears the next.
     pub(crate) fn poll(&self, cx: &mut Context<'_>) -> bool {
         self.returns.poll(cx).is_ready()

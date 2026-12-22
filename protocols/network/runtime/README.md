@@ -388,19 +388,25 @@ only these:
 | `walked` | each running place a walk of the sockets' running chains visits, ready or not (`Core::demands`); a turn whose core is idle walks nothing |
 | `told` | each end an ended chain tells (`Core::next_end`), the sockets' in the delivery and the producer's |
 | `return_batches`, `blocks_returned`, `credits_restored` | each return batch that took something (`returns_of`, in a turn or a pass of the wait), the blocks it brought home and the receive loans it gave back to the pool's account |
-| `no_credit`, `no_credit_loans`, `no_credit_unreturned` | each `NotLent::NoCredit` refusal in `NetworkOwner::take_frame`, the loans out of the account at the refusal, and the lent buffers back with their port whose loans the service had not yet taken back, read right after the refusal's frame |
+| `no_credit`, `no_credit_loans` | each `NotLent::NoCredit` refusal in `NetworkOwner::take_frame`, and the loans out of the account at the refusal |
 | `materialised` | each frame `NetworkOwner::transmit` wrote whole in the port's slot, whatever the port answers |
 | `stage_ticks` | the clock between stage ends, as spans of its own unit (`Ticks`): `Intake` (link, tick, commands), `Returns` (returns, blocks given), `Receive`, `Notices`, `Publish` (offers, frames), `Settle` (eviction, delivery, the turn's end), and `Waiting`, a pass's return servicing |
 
 Off, a turn reads no clock and updates no counter. What it still costs is
 the enable check, one `Diagnostics::on` call per turn and per pass that
-takes returns (an observing S31 image's: two atomic loads and a compare;
-every other image has `()` and pays nothing), and
+takes returns (`Counters`': a load and a compare; an image with `()` pays
+nothing), and
 at each point above a test of that answer, held in the turn's tally: six
 stage ends, one per return batch
 and per received frame, and in the core one per running place a walk
 visits, per end told, per frame built and per refusal for credit. The
 turn's tally stays on the task's stack either way.
+
+`Counters` is the implementation for a reader on the service's executor. Its `split`
+gives the service's end, with the clock the image chooses, and a `CountsReader`:
+`switch` turns the counting on and off, and `take` gives what was counted since it was
+last taken. The service hands a turn's count over before another task runs, so a taking
+has whole turns only, and it waits for nothing, a service with nothing to do included.
 
 ## The device port
 

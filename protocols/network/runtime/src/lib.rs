@@ -50,7 +50,9 @@ mod streams;
 mod watch;
 
 pub use device::DevicePort;
-pub use diagnostics::{Diagnosis, Diagnostics, Reading, STAGES, Stage, Ticks};
+pub use diagnostics::{
+    Counters, Counting, Counts, CountsReader, Diagnosis, Diagnostics, Reading, STAGES, Stage, Ticks,
+};
 pub use local::{
     Interest, LocalEnd, LocalRefused, Next, Offer, Produce, Producer, Producers, Work,
 };

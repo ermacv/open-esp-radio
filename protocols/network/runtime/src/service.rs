@@ -1168,10 +1168,6 @@ impl<
         let mut intake_full = true;
         for _ in 0..TURN_FRAMES {
             let intake = self.owner.take_frame(now, events, tally.steps());
-            // Read right after the refusal's frame, before anything else
-            // moves the loans.
-            let bound = &self.bound;
-            tally.read_unreturned(|| Self::unreturned(bound));
             match intake {
                 Intake::Empty => {
                     intake_full = false;
@@ -1259,18 +1255,6 @@ impl<
             || self.bound.iter().flatten().any(|bound| {
                 bound.waiting() || !bound.end.requests.is_empty() || !bound.end.abandon.is_empty()
             })
-    }
-
-    /// The lent buffers back with their port whose loans the service has not
-    /// yet taken back, over every lending socket.
-    fn unreturned(
-        bound: &[Option<Bound<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>>; SOCKETS],
-    ) -> u32 {
-        bound
-            .iter()
-            .flatten()
-            .filter_map(|bound| bound.lent.as_ref())
-            .fold(0_u32, |sum, lent| sum.saturating_add(lent.unreturned()))
     }
 
     /// Hand a lent datagram to its socket, or say why not: its buffer then
