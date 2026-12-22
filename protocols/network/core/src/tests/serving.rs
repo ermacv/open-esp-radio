@@ -1288,6 +1288,28 @@ fn terms_that_cannot_be_served_are_refused() {
     assert_eq!(serving.unwrap_err(), InterfaceError::Mtu(575));
 }
 
+/// A DISCOVER repeated after its lease's end offers the address again, and
+/// keeps it from others no shorter than the end alone would.
+#[test]
+fn a_late_discover_frees_no_address_sooner() {
+    let serving = Serving {
+        offer: Duration::from_secs(5),
+        ..terms()
+    };
+    serve::<1>(serving, |access| {
+        let _address = joins(access, at(0), CLIENT);
+        let offer = reply(access, secs(LEASE), &Ask::discover(CLIENT));
+        assert_eq!(offer.says(), (MessageType::Offer, leased(0), Some(LEASE)));
+        silent(
+            access,
+            secs(LEASE + KEPT - 1),
+            &Ask::discover(OTHER),
+            ServerEvent::Exhausted,
+        );
+        assert_eq!(joins(access, secs(LEASE + KEPT), OTHER), leased(0));
+    });
+}
+
 /// What a server costs an interface that has none: nothing. And what it
 /// costs one that has: the handle of its table.
 #[test]
@@ -1295,12 +1317,8 @@ fn a_core_without_a_server_is_as_large_as_it_was() {
     type Without = Core<'static, LocalNetwork<'static>, SIZE, 2, 2, 2, 2>;
     type With = Core<'static, LocalNetwork<'static>, SIZE, 2, 2, 2, 2, (), Server<'static>>;
     assert_eq!(size_of::<NoServer>(), 0);
-    std::eprintln!(
-        "core without {} with {}; place {}, table of 16 {}",
-        size_of::<Without>(),
-        size_of::<With>(),
-        size_of::<LeasePlace>(),
-        size_of::<LeaseTable<[LeasePlace; 16]>>()
-    );
     assert!(size_of::<With>() <= size_of::<Without>() + 2 * size_of::<usize>());
+    // The table is its composition's: the README's numbers.
+    assert!(size_of::<LeasePlace>() <= 300);
+    assert!(size_of::<LeaseTable<[LeasePlace; 16]>>() <= 16 * 300 + 800);
 }

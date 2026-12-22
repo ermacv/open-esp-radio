@@ -10,9 +10,9 @@
 //! time: nothing here has a timer. A lease is bound when its REQUEST is read,
 //! so a lost ACK costs a repeated REQUEST, which is answered alike.
 //!
-//! What a client may do beyond this server's reach: it has no probe of an
-//! address before an offer (RFC 2131, 2.2 and 3.1 (2), a SHOULD), and its
-//! table does not outlive a reboot (see [`Link`]).
+//! Two things it does not do: it probes no address before an offer (RFC 2131,
+//! 2.2 and 3.1 (2), a SHOULD), and its table does not outlive a reboot (see
+//! [`Link`]).
 
 use heapless::Vec;
 use oer_portable_bounded::{Index, Length};
@@ -816,7 +816,8 @@ impl LeaseTable {
         message: &DhcpMessage<'_>,
         asked: Asked,
     ) -> Result<(), ServerEvent> {
-        let index = match self.known(client) {
+        let offered = now.saturating_add(self.serving.offer);
+        let (index, until) = match self.known(client) {
             // Its lease stands as it was: a DISCOVER takes nothing of it and
             // adds nothing to it. It is told the time left, or, when it asks
             // for a time, what a REQUEST will give it.
@@ -829,21 +830,23 @@ impl LeaseTable {
                     };
                     return self.owe(serials, index, Answer::Offer(lease), asked);
                 }
-                None => index,
+                // This may be a late repeat of the DISCOVER that won the
+                // lease, so the offer keeps the address no shorter than the
+                // lease's end does.
+                None => (index, offered.max(until.saturating_add(self.serving.kept))),
             },
-            Some((index, _)) => index,
-            None => self
-                .choose(
-                    now,
-                    super::address_of(message.option(OptionCode::REQUESTED_ADDRESS)),
-                )
-                .ok_or(ServerEvent::Exhausted)?,
+            Some((index, _)) => (index, offered),
+            None => {
+                let wish = super::address_of(message.option(OptionCode::REQUESTED_ADDRESS));
+                let index = self.choose(now, wish).ok_or(ServerEvent::Exhausted)?;
+                (index, offered)
+            }
         };
         self.set(
             index,
             Lease::Offered {
                 client: Identity::of(client),
-                until: now.saturating_add(self.serving.offer),
+                until,
             },
         );
         self.owe(serials, index, Answer::Offer(self.serving.lease), asked)

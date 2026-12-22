@@ -24,8 +24,10 @@ gives an instance is what its types ask for:
 - the lanes of each socket (`SocketLanes`, `LendingLanes`), the lane that
   stops the service (`StopLane`) and the watch of its address
   (`ConfigurationWatch`);
-- the interface: its address given (`Interface::new`) or leased by the core's
-  DHCP client (`Interface::dhcp`), whose seed the image draws;
+- the interface: its address given (`Interface::new`), given and served with
+  DHCP to others from a table the composition lends (`Interface::serving`), or
+  leased by the core's DHCP client (`Interface::dhcp`), whose seed the image
+  draws;
 - the task that polls `Service::run` and then calls `Service::retire`. A
   socket lives on its network's hart.
 
