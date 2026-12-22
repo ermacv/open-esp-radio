@@ -10,7 +10,6 @@
 
 use std::{
     collections::{BTreeMap, VecDeque},
-    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
@@ -317,22 +316,14 @@ impl StandDrivers {
 
     /// Stream `console` both ways until `io.stop`.
     fn console(&self, console: BoardConsole, io: &OperationIo) -> Result<()> {
-        let mut port = console.into_port();
-        port.set_timeout(POLL).map_err(text)?;
-        let mut buffer = vec![0u8; 4096];
-        while !io.stop.load(Ordering::SeqCst) {
-            match port.read(&mut buffer) {
-                Ok(0) => {}
-                Ok(read) => io.output.write(buffer.get(..read).unwrap_or_default()),
-                Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {}
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(error) => return Err(format!("the console failed: {error}")),
-            }
-            while let Ok(bytes) = io.input.try_recv() {
-                port.write_all(&bytes).map_err(text)?;
-            }
-        }
-        Ok(())
+        let output = &io.output;
+        oer_board_device::console::duplex(
+            console.into_port(),
+            |wait| io.input.recv_timeout(wait),
+            |bytes| output.write(bytes),
+            &io.stop,
+        )
+        .map_err(|error| format!("the console failed: {error}"))
     }
 
     fn hub_port(&self, hub: &str, port: u8, off: Duration, claims: &[Claim]) -> Result<()> {
