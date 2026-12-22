@@ -462,7 +462,6 @@ fn no_address_ever_has_two_holders() {
         (Link::OthersMayServe, wait),
         (Link::WeAloneServe, wait),
     ] {
-        let (mut passed, mut held) = (0, 0);
         for seed in 0..3 {
             let wild: Vec<Box<dyn Client>> = (1..=6)
                 .map(|number| {
@@ -486,13 +485,14 @@ fn no_address_ever_has_two_holders() {
                     let mut net = Net::new(Air::Bad, seed);
                     net.flood = Some(40);
                     net.run(access, clients, 90 * 60 * 1000 / STEP);
-                    passed += net.seen.passed;
-                    held += net.seen.held;
+                    // What makes a run worth its name, asked of each: its
+                    // addresses did change hands, and were mostly held.
+                    let (passed, held) = (net.seen.passed, net.seen.held);
+                    assert!(passed > 10, "addresses hardly changed hands: {passed}");
+                    assert!(held > 50_000, "clients hardly held any: {held}");
                 });
             });
         }
-        assert!(passed > 50, "addresses hardly changed hands: {passed}");
-        assert!(held > 50_000, "clients hardly held any: {held}");
     }
 }
 
