@@ -124,11 +124,9 @@ polls it (`!Send`).
 
 ## A hart's counters (`oer::cpu`)
 
-The family's observation counters (`soc/espressif/family/entry/src/observe`) are
-outside the build; their files stay as sources, and their one reader is at
-the tag `legacy-unbuilt-2026-12-08`. What a hart counts of its own work is in `oer::cpu`, in
-every build: it hooks no poll and no frame. The entry hands
-each hart's reader to the code that runs there; each stays on its hart.
+What a hart counts of its own work is in `oer::cpu`, in every build: it hooks
+no poll and no frame. The entry hands each hart's reader to the code that runs
+there; each stays on its hart.
 
 | Reader | What |
 | --- | --- |
@@ -136,10 +134,7 @@ each hart's reader to the code that runs there; each stays on its hart.
 | `GroupPeripherals::cpu` (`group`) | hart 1's `Cpu1`, made on hart 1: `counters()` reads its cycles and retired instructions |
 | `Cpu0::idle`, `Cpu1::idle` (`cpu-load` class) | the hart's idle account: its microseconds in the executor's wait for an interrupt since boot and its wakes, read on the hart that writes it |
 
-`start_epoch()` starts a new epoch of the longest polls and the extremes.
-Each counter has one writer; a reader in thread mode on either hart takes a
-counter whole or yields and reads again. Counts wrap at 2^32: a reader
-takes differences.
+The counts run on: a reader takes a window's two ends and their difference.
 
 ## Limits
 
