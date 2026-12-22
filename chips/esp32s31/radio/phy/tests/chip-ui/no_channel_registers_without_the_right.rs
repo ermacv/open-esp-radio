@@ -15,14 +15,13 @@ pub async fn beside<'a, T>(
         + oer_portable_clock::Clock
         + WaitTally,
 {
-    let Ok(registered) =
+    let Ok(mut phy) =
         oer_chips_esp32s31_radio_phy::register(&mut *place, sensor, NoopPhyObserver).await
     else {
         return;
     };
-    let mut open = registered.open;
     let mut other = ();
     #[cfg(ui_reject)]
-    let _channel = clocked.channel_hal(&mut other, open.radio()); // ui-error: E0061
-    let _ = (&mut other, &mut *clocked, open.radio());
+    let _channel = clocked.channel_hal(&mut other, phy.radio(), sensor); // ui-error: E0308
+    let _ = (&mut other, &mut *clocked, phy.radio());
 }

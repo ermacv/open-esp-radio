@@ -8,11 +8,11 @@ use oer_chips_esp32s31_hal::{
     radio::phy::power_words::RadioPowerWords,
     system::owner::RadioAccess,
 };
-use oer_chips_esp32s31_radio_phy::PhyCalibrationSnapshot;
+use oer_chips_esp32s31_radio_phy::{PhyCalibrationSnapshot, Rf};
 use oer_hil_services_radio_pair as service;
 use service::{Item, PAGE_READINGS, Reading, Refusal, SnapshotPage, Value};
 
-use crate::radio::RfOpen;
+use crate::radio::Phy;
 use oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::UsbReceived;
 use oer_chips_esp32s31_hal::power::ChipClockWords;
 use oer_chips_esp32s31_hal::radio::phy::power_words::ModemBus;
@@ -249,20 +249,20 @@ fn power<const N: usize>(
 
 /// The snapshot after the bring-up: the cold snapshot's power words again, the
 /// temperature code, the RF PLL's frequency block and the PHY's calibration
-/// results the registered state holds now, the first two read over the
-/// PHY's registers lent from `radio`. Written into `readings`, the place
+/// results the registered state holds now, the frequency block read over the
+/// PHY's registers, which open RF lends: with RF in another state neither is
+/// readable. Written into `readings`, the place
 /// it lies in for the registration's life, emptied first: a level task's
 /// future does not carry a snapshot built and moved (tasks/676).
 pub(crate) fn up(
     readings: &mut Readings,
     reset_cause: u32,
-    open: &mut RfOpen<'_, '_, '_>,
+    phy: &mut Phy<'_, '_, '_>,
     sensor: &PoweredTemperature<'_>,
 ) {
     readings.clear();
-    let calibration = Some(open.calibration_snapshot());
     {
-        let radio = open.radio();
+        let radio = phy.radio();
         let observed = radio.observe_power();
         let platform = radio.observe_platform_clocks(&observed.1);
         cause_and_power(
@@ -273,12 +273,13 @@ pub(crate) fn up(
             platform,
         );
     }
-    let (temperature, frequency) = {
-        let mut hardware = open.hardware();
-        (
-            sensor.reader().code(),
-            oer_chips_esp32s31_hal::radio::phy::frequency::observe(&mut hardware),
-        )
+    let temperature = sensor.reader().code();
+    let (calibration, frequency) = match phy.rf() {
+        Rf::Open(mut open) => (
+            Some(open.calibration_snapshot()),
+            oer_chips_esp32s31_hal::radio::phy::frequency::observe(&mut open.hardware()),
+        ),
+        Rf::Closed(_) | Rf::Out => (None, None),
     };
     push(
         readings,

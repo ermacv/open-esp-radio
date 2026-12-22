@@ -12,7 +12,7 @@ use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_tools_test_journal::{AsWritten, JournalLog};
 
-/// The core's destructor's take-down, from RF open: the module's clock
+/// The guard's destructor's take-down, from RF open: the module's clock
 /// held before it, as the registration holds it; after it the modem's
 /// register bus clock, which the module's last release closes last, reads
 /// disabled again, and the take-down's record says its close was made.
@@ -25,10 +25,10 @@ fn the_take_down_leaves_the_module_s_clock_released() {
     ));
     let memories = RadioMemories::new(&mut log, 0);
     let timer = super::Stepping(log.time());
-    let (held, record) = with_phy_module(&log, memories, |module| {
-        let _on = module.open_clock();
+    let (held, record) = with_phy_module(&log, memories, |mut module, _sensor| {
+        let _clocked = module.clocked();
         let held = modem_bus_clock(&log);
-        let record = crate::target_port::owner::take_down_hardware::<_>(&timer, module);
+        let record = crate::target_port::owner::take_down_hardware::<_>(&timer, &mut module);
         (held, record)
     })
     .expect("each memory holds its block's window");

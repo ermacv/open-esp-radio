@@ -20,10 +20,7 @@ pub(crate) mod tracking;
 use crate::{channel::ChannelRequest, fault::PhyFault, state::PhyState};
 
 mod owner;
-pub use owner::{
-    PhyPlace, Registered, RfClosed, RfOpen, close, measure_temperature, register, select_channel,
-    switch_channel, track, wake,
-};
+pub use owner::{Phy, PhyPlace, Rf, RfClosed, RfOpen, register};
 mod domain;
 pub use domain::register_state;
 pub use registration::PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT;
@@ -53,9 +50,11 @@ pub trait PhyGrantProtectPort {
     fn protect(&mut self) -> Self::Protected<'_>;
 }
 
-impl<'o> PhyGrantProtectPort for oer_chips_esp32s31_hal::radio::coex::PhyGrantProtect<'o> {
+impl<'o, P: oer_chips_esp32s31_hal::radio::phy::registers::RadioPlacement> PhyGrantProtectPort
+    for oer_chips_esp32s31_hal::radio::coex::PhyGrantProtect<'o, P>
+{
     type Protected<'a>
-        = oer_chips_esp32s31_hal::radio::coex::ChipPhyGrantProtected<'a, 'o>
+        = oer_chips_esp32s31_hal::radio::coex::PhyGrantProtected<'a, 'o, P>
     where
         Self: 'a;
 

@@ -382,27 +382,28 @@ is lent the bus for its whole life, because the PHY's take-down writes over
 it: the module holds it and lends it inside `PhyHardware`.
 The radio domain carries no state of an upper layer: the PHY's state has its
 own owner. The PHY's place is made from its module: `RadioDomain::phy_module`
-holds the domain, the PHY's right and the bus, with no write. The hold of
-`PERIPH_PHY_MODULE`'s modem clocks is a level whose guard is the PHY's
-owner's core: `open_clock` holds them and answers `PhyClockOn`, the proof
-that the clock is on, and `close_clock` takes the proof and releases them
-(a close). The take-down is one frame of the module's,
-`PhyModule::take_down`: it holds the clocks, ends the obligations, lends
+holds the domain, the PHY's right and the bus, with no write. Whether
+`PERIPH_PHY_MODULE`'s modem clocks are held is the domain's accounting's to
+know, and no value outside the module says it: `PhyModule::clocked` holds
+them (a hold of what is held writes nothing) and lends the view `Clocked`,
+the one that lends the PHY's registers; a view let go leaves them held, and
+`Clocked::release` alone switches them off (RF's close and the take-down).
+The take-down is one frame of the module's,
+`PhyModule::take_down`: it holds the clocks, lends
 the registers to the caller's writes, then releases the calibration
 module's clocks and, last, the PHY module's; its body is lent the
 registers, not the module, so it cannot keep the clocks held or release
 them, and no caller has a release to forget. A registration's or a
-wake's calibration is a level of the module's, `PhyModule::calibrating`:
-a guard that holds the PHY calibration module's clocks against the clock's
-proof, lends the registers, and whose destructor releases them whatever
+wake's calibration is a level of that view's, `Clocked::calibrating`:
+a guard that holds the PHY calibration module's clocks, lends the registers, and whose destructor releases them whatever
 the calibration's outcome; the hold and the release are the module's own,
 no caller's. The domain, the module and
 the loans take a placement (the chip's by default): `test-support`'s
 `registers::journal::with_phy_module` places a domain over a journal
 whose clock words answer what was written, so a host test runs the
 frame and the PHY's take-down over it.
-The PHY's registers are lent by the module for one operation, against the
-proof: `hardware` gives `PhyHardware` (the register partition and its route
+The PHY's registers are lent by `Clocked` for one operation:
+`hardware` gives `PhyHardware` (the register partition and its route
 state) and `loan` gives `PhyLoan` (the same with the grant-protect request);
 at rest, while no guard holds the PHY's place, its owner reads them
 through `PhyModule::registers_at_rest`. No loan leaves a request programmed
@@ -416,7 +417,7 @@ analog configuration wrote), and the RX-DCO control field is cleared and
 left at the value a stand run found it to hold (`rx_dco::clear_control`,
 `rx_dco::leave_control`).
 The right comes back for the reunion only through that take-down. A channel operation takes the client's
-`channel_hal`, a borrow of the PHY's module (against its proof) and the MAC. Letting a loan go gives
+`channel_hal`, a borrow of the PHY's module's `Clocked` view, the sensor and the MAC. Letting a loan go gives
 nothing back, because nothing left the domain.
 
 ## Typical AES

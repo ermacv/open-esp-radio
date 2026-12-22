@@ -88,37 +88,42 @@ not own the shared RF resource and cannot independently admit PHY maintenance.
 
 ## Power lifecycle boundary
 
-RF's power follows the owner's guards: `RfOpen` while RF is open, `RfClosed`
-while it is closed and the registration stays. Both hold one core whose
-destructor is the PHY's take-down.
+The PHY's life is its guard's, `Phy`, whose destructor is the PHY's
+take-down. Within it RF's state lies in the PHY's place, and the guard lends
+the view of the state it is in: `RfOpen`, `RfClosed`, or `Rf::Out` when an
+operation failed or was let go.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Open: register (the core made from the PHY's module)
-    Open --> Closed: close (RfOpen taken, RfClosed given)
-    Closed --> Open: wake (RfClosed taken, RfOpen given)
-    Open --> [*]: the guard dropped, a transition's failure or its future let go
-    Closed --> [*]: the guard dropped
+    [*] --> Open: register (the guard made over the PHY's place)
+    Open --> Closed: close
+    Closed --> Open: wake
+    Open --> Open: a channel, a tracking pass
+    Open --> Out: an operation's failure or its future let go
+    Closed --> Out: a wake's failure or its future let go
+    Open --> [*]: the guard's end
+    Closed --> [*]: the guard's end
+    Out --> [*]: the guard's end
 ```
 
-The take-down holds the PHY's module clock again (a no-op where RF is
-open), ends the calibrations' obligations, makes the close's edges,
+The take-down holds the PHY's module clock (a no-op where RF is
+open), makes the close's edges,
 writes the PHY's own power, enable and reset fields off and
-releases the calibration's module; the PHY's module, dropped after it,
-releases its clock last, so the next registration holds them once.
+releases the calibration's module and, last, the PHY's module, so the next
+registration holds them once.
 
 RF close runs the current-vendor pre-close temperature observation and the
 complete finite `phy_close_rf` graph: it disables hardware frequency control
 and AGC, closes the RF and frontend/baseband domains
 and publishes both retained analog close images. Any failure, the
-temperature observation's among them, gives no view.
+temperature observation's among them, leaves RF out.
 
 Retained wake executes the complete current-vendor wake parent in recovered
 order without retiring the registration epoch: frontend/baseband and
 analog-I2C power, retained frequency publication, channel and TX-cap state,
 PBUS boundaries, PHY and AGC register updates, CKGEN reset, then restoration
 of hardware frequency control, BBPLL, force-TX/RX and baseband mode. Every
-started failure consumes the view.
+started failure leaves RF out.
 
 
 ### The one owner
@@ -127,39 +132,54 @@ The PHY is a guard (the rule *A level is a guard*). Its parts rest in one
 place in the owner's frame, `PhyPlace`: the HAL's `PhyModule` (the
 radio's domain, the one right the radio's split hands out,
 `PhyStateRight<P>`, which the reunion takes back, and the analog bus), the
-PHY's state and the timer. `PhyPlace::place` makes it where it lives: the
+PHY's state, the timer and RF's state. `PhyPlace::place` makes it where it lives: the
 PHY's take, which writes no register: the grant-protect request is a guard
 that lives inside a tracking pass alone, so none is programmed at the take.
 No registration resets the block.
 
-A registration borrows the place for the life of RF's guards, and that
-borrow is the guards' core (`owner::Core`, one word, over the target's
-`PhyPlace`): the core's destructor is the take-down. So the borrow is the
-proof that the PHY is down: while a guard lives the place is borrowed and a
+A registration borrows the place and gives the guard, `Phy`: that borrow,
+one word, whose destructor is the take-down. So the borrow is the
+proof that the PHY is down: while the guard lives the place is borrowed and a
 second registration does not compile (the chip-ui case
-`no_second_registration_while_a_guard_lives`); when the guard ends, its
-take-down has run, and the place is free for the next. The core is made
+`no_second_registration_while_a_guard_lives`); when it ends, its
+take-down has run, and the place is free for the next. The guard is made
 before the registration's first write, the hold of the PHY module's
-clocks (`open_clock`); the take-down runs inside the module's frame
+clocks; the take-down runs inside the module's frame
 (`PhyModule::take_down`), whose last write releases them, so the PHY's
 take-down has no release to leave out (a host case over a journal-placed
-domain holds it: `journal_tests/take_down.rs`). The proof that the clocks are held, `PhyClockOn`,
-belongs to the open state: `RfOpen` holds it, `close` gives it back to the
-module and `wake` takes a new one; the module lends the PHY's registers
-only against it, so a PHY whose clock is off cannot be written. The
+domain holds it: `journal_tests/take_down.rs`). The
 registration captures nothing as found: what it writes it writes whole,
 its state among it. So every way out of the PHY's life takes it down
-once, in the reverse of its set-up: a failure of the registration or of a
-transition, an operation's future let go, or the guard let go at the
-owner's end. No path of failure is written, and no fact is stored of how
-far a set-up came. Each guard is two words on the target: the place's
-borrow and the channel tuned last (four bytes); the clock's proof is
-empty.
+once, in the reverse of its set-up: a failed registration, its future let go,
+or the guard's end. No path of failure is written, and no fact is stored of
+how far a set-up came.
+
+RF's state lies in the place and nowhere else: open or closed, with the
+channel tuned last, or out. `Phy::rf` lends the view of the state it is in,
+and a view has that state's operations alone (the chip-ui cases
+`no_close_of_closed_rf` and `no_view_beside_a_view`). An operation takes its
+view and gives the view of the state it left RF in. Before its first write
+the place says that RF is out, and only the operation's success says
+otherwise: after a failure or a future let go `Phy::rf` answers `Rf::Out`, no
+operation is offered, and the PHY stays up until the guard's end. So a
+failed operation does not take the PHY from under a MAC that still runs: the
+MAC's stop comes first and the guard's end after it. That nothing is offered
+is a run-time answer and not a refusal of the compiler
+(`a_failed_pass_leaves_the_phy_up_and_offers_nothing`).
+
+Whether the PHY module's clocks are held is the domain's accounting's, and
+the place holds no value for it. The PHY's registers are reached through
+`PhyModule::clocked`, which holds the clocks (writing nothing where they are
+held) and lends the view; only its `release` switches them off, and only the
+close and the take-down call it. The journal tests of `journal_tests/owner.rs`
+hold, an operation a case, which clock words each writes: the registration
+and the wake hold them, the close and the guard's end release them, and no
+other operation writes one.
 
 The radio domain, `RadioDomain`, holds the shared registers, the power and
 the modem clocks' accounting; while the PHY is registered it is reached
-through the guard (`radio()`), and the PHY's registers through the open
-guard alone (`hardware()`). So nothing else holds the domain while a guard lives, and
+through the guard (`radio()`), and the PHY's registers through the view of
+open RF alone (`hardware()`). So nothing else holds the domain while a guard lives, and
 the reunion, which takes the domain's handle and the right by value, does
 not compile then. The accounting keeps which modules are held, so a hold
 of the PHY's module held already and a release of one not held change
@@ -167,7 +187,7 @@ nothing. Wi-Fi's modules (`WifiClocksOn`) are its partition's.
 
 The operations (`target_port::owner`):
 
-- `register` borrows the place and gives `RfOpen`. As ESP-IDF's calibrating first
+- `register` borrows the place and gives the guard, RF open. As ESP-IDF's calibrating first
   `esp_phy_enable`, it holds the `PHY` and `PHY_CALIBRATION` modules, runs
   over the state and releases `PHY_CALIBRATION` after calibration,
   whatever its outcome. The call is its acceptance point;
@@ -179,28 +199,26 @@ The operations (`target_port::owner`):
   are held again, `phy_wakeup_init` restores the retained registration
   without calibration and `PHY_CALIBRATION` is released, whatever its
   outcome;
-- `select_channel` and `switch_channel` take `RfOpen` and give it back
-  holding the new channel; a failure drops the core, so the PHY is down
-  and no guard is left on a channel the hardware does not hold (the
-  chip-ui case `no_guard_after_a_channel_selection`). They are lent
-  Wi-Fi's clocked client, and build the channel's registers from the guard's
-  domain and the client's MAC; the switch stops and restarts the Wi-Fi MAC
+- `select_channel` and `switch_channel` take `RfOpen` and give the next
+  on the new channel; a failure leaves RF out, so no view is left on a
+  channel the hardware does not hold (the chip-ui case
+  `no_view_after_a_channel_selection`). They are lent
+  Wi-Fi's clocked client, and build the channel's registers from the PHY's
+  module and the client's MAC; the switch stops and restarts the Wi-Fi MAC
   around the retune;
-- `track` takes `RfOpen` and gives it back with its outcome: one pass of `phy_param_track_tot`, Wi-Fi's
+- `track` takes `RfOpen` and gives the next with its outcome: one pass of `phy_param_track_tot`, Wi-Fi's
   only. As the vendor's periodic timer, it runs under the PHY lock alone
   (the guard's domain) and brackets its RF-sensitive regions with the
   grant-protect request, a guard of the HAL (`coex::PhyGrantProtected`)
   whose end releases it. The pass's instant is recorded in the state. A frequency-memory entry whose corrected capacitor code leaves 0
   to 511 is not written, and the pass's RFPLL outcome counts it
   (`entries_out_of_range`): that entry keeps the tuning it had;
-- `measure_temperature` is lent `&mut RfOpen`: a sensor read whose wait ran
-  out leaves the PHY up, and nothing of the pass has run.
+- `measure_temperature` borrows `RfOpen`: a sensor read whose wait ran
+  out leaves RF open, and nothing of the pass has run.
 
-Every other operation that can fail takes the guard by value:
-its failure gives its leaf cause, and the core it took was dropped inside
-it, so the PHY is down and the place that saw the failure is gone, by
-types.
-A guard reads the registered state (`state`, `calibration_snapshot`). A
+Every other operation that can fail gives its leaf cause and leaves RF out.
+The guard and each view read the registered state (`state`); a view gives
+its `calibration_snapshot`. A
 tracking pass is measured, decided by the application's policy on the
 measurement, and executed by `track` (`src/tracking/README.md`).
 
@@ -211,7 +229,7 @@ at their end, and the close clears it at its start and again inside
 `phy_xpd_rf_new`: the second writes are ESP-IDF's adapter's, marked
 `REDUNDANT:` at their sites. No other owner writes the word.
 
-The take-down, the core's destructor, has no wait but the bounded settles
+The take-down, the guard's destructor, has no wait but the bounded settles
 of its analog writes and no refusal. In the reverse of the set-up's order
 it holds `PHY` (so the registers are clocked), makes each edge of `phy_close_rf`, writes the
 PHY's own fields that hold power, an enable or a reset to their named off
@@ -229,28 +247,30 @@ after a registration, and otherwise once more than `TRACKING_PERIOD`
 pass. The owner asks after every registration and every wake, as the vendor
 asks at every enable, and keeps its own timer for the next instant.
 
-An operation is a plain `async fn`. Letting its future go, even before its
-first poll, drops what it holds: an operation's future holds the core, so
-the PHY is taken down. No product path lets an operation on hardware go; a
-stand run checks the take-down after one. A guard is never forgotten
-(`mem::forget`). No function of the PHY's path fails to return. The chip UI
-cases (`tests/chip-ui`) show that an operation keeps the guard for its
-length, that no second registration runs while a guard lives, that a
-guard a close took or a failed pass dropped serves no operation, that the
+An operation that waits on the timer is a plain `async fn`; the others are
+plain functions. Letting an operation's future go leaves RF out, and the PHY
+goes down with its guard; letting a registration's future go takes the PHY
+down, since the future holds the guard. No product path lets an operation on
+hardware go; a stand run checks the take-down after a registration let go. A
+guard is never forgotten (`mem::forget`). No function of the PHY's path fails
+to return. The chip UI cases (`tests/chip-ui`) show that an operation keeps
+its view for its length, that a view an operation took serves no other, that
+one view is lent at a time and a state's operations are its own, that no
+second registration runs while the guard lives, that the
 channel's registers need the PHY's right, that the reunion does not
-compile while a guard lives, and that no guard is forged.
+compile while the guard lives, and that no guard is forged.
 
 #### The invariants of the PHY's guard
 
-| # | Invariant | Rests on | After a core is forgotten (`mem::forget`) |
+| # | Invariant | Rests on | After a guard is forgotten (`mem::forget`) |
 |---|---|---|---|
 | 1 | no memory is read or written by hardware or a handler through the PHY's state | no `unsafe` in the crate; no address of the state taken; no DMA into it | holds |
-| 2 | the parts are never lost | they rest in the owner's frame; the core only borrows | holds |
-| 3 | the PHY's hardware is up exactly while a guard exists | the core is made in one piece with the first write; its destructor | **does not hold:** up, with no guard |
+| 2 | the parts are never lost | they rest in the owner's frame; the guard only borrows | holds |
+| 3 | the PHY's hardware is up exactly while a guard exists | the guard is made in one piece with the first write; its destructor | **does not hold:** up, with no guard |
 | 4 | one registration at a time | the borrow of the right and the domain | **does not hold:** a second one builds over hardware that is up |
 | 5 | the reunion only with the PHY down | the borrow | **does not hold** |
-| 6 | a registration is as the first, whatever it finds | the take: the registration's opening makes the HAL's state idle with its hardware and writes what it sets whole; not the previous take-down | holds; the take finds what the forgotten core left and makes it idle. A warm reset that kept hardware up is the same case |
-| 7 | the order of operations | every operation moves the guard | holds for what exists |
+| 6 | a registration is as the first, whatever it finds | the take: the registration's opening makes the HAL's state idle with its hardware and writes what it sets whole; not the previous take-down | holds; the take finds what the forgotten guard left and makes it idle. A warm reset that kept hardware up is the same case |
+| 7 | the order of operations | every operation moves its state's view, and RF's state lies in the place | holds for what exists |
 | 8 | the take-down is right from any point | its writes depend on no leaf; its analog writes are bounded | by reasoning; the stand samples it from RF open, from RF closed and from inside a registration let go. With the analog bus dead it rests on reasoning alone: the close's three analog-I2C writes, each two bounded polls, so no more than six settles of 20 µs; no stand means made that bus fail |
 
 `mem::forget` of a guard breaks 3 to 5 and nothing of memory. Nothing in

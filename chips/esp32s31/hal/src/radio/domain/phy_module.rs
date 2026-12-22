@@ -3,50 +3,44 @@
 //!
 //! [`RadioDomain::phy_module`] makes the module with no write: it holds the
 //! radio's domain and the PHY's right, so nothing else reaches the PHY's
-//! registers while it lives. The hold of `PERIPH_PHY_MODULE`'s modem clocks
-//! is a level inside it, whose guard is the PHY's owner's (the radio PHY
-//! crate's core): [`PhyModule::open_clock`] holds the clocks (the modem's
-//! register bus is clocked only by that hold) and gives the proof that
-//! they are on, [`PhyModule::close_clock`] takes the proof and releases
-//! them. The PHY's registers are lent only against the proof
-//! ([`PhyModule::hardware`], [`PhyModule::loan`]), so a PHY whose module
-//! clock is off cannot be written; at rest they are read through
+//! registers while it lives. Whether `PERIPH_PHY_MODULE`'s modem clocks are
+//! held is the domain's accounting's to know, and no value outside the
+//! module says it: [`PhyModule::clocked`] holds them (the modem's register
+//! bus is clocked only by that hold), a hold of what is held writing
+//! nothing, and lends [`Clocked`], the one view that lends the PHY's
+//! registers. [`Clocked::release`] takes the view and switches the clocks
+//! off; a view let go leaves them held. So a PHY whose module clock is off
+//! cannot be written; at rest it is read through
 //! [`PhyModule::registers_at_rest`].
 //!
-//! The proof is made only here:
+//! The view is made only here:
 //!
 //! ```compile_fail,E0451
-//! use oer_chips_esp32s31_hal::radio::domain::PhyClockOn;
-//! fn forge() -> PhyClockOn {
-//!     PhyClockOn { _private: () }
+//! use oer_chips_esp32s31_hal::radio::domain::{Clocked, PhyModule};
+//! fn forge<'m, 'a>(module: &'m mut PhyModule<'a>) -> Clocked<'m, 'a> {
+//!     Clocked { module }
 //! }
 //! ```
 //!
-//! and a close takes it, so nothing is lent after the close:
+//! and a release takes it, so nothing is lent after it:
 //!
 //! ```compile_fail,E0382
-//! use oer_chips_esp32s31_hal::radio::domain::{PhyClockOn, PhyModule};
-//! fn after_close(module: &mut PhyModule<'_>, on: PhyClockOn) {
-//!     module.close_clock(on);
-//!     let _registers = module.hardware(&on);
+//! use oer_chips_esp32s31_hal::radio::domain::PhyModule;
+//! fn after_release(module: &mut PhyModule<'_>) {
+//!     let mut clocked = module.clocked();
+//!     clocked.release();
+//!     let _registers = clocked.hardware();
 //! }
 //! ```
 use super::RadioDomain;
 use super::{ChipPhy, ModemClockModule, PhyHardware, PhyLoan, PhyStateRight, PhyTakeDown};
+use crate::peripherals::temperature_sensor::PoweredTemperature;
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
+use crate::system::owner::SensedHardware;
 use oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 
-/// The proof that the PHY module's modem clocks are held: made only by
-/// the module's take and by [`PhyModule::open_clock`], taken by
-/// [`PhyModule::close_clock`]. Neither `Copy` nor `Clone`.
-#[must_use = "the proof is what lends the PHY's registers"]
-pub struct PhyClockOn {
-    _private: (),
-}
-
 /// The PHY's module: the radio's domain, the PHY's right and the analog
-/// bus. Its clocks are held between [`PhyModule::open_clock`] and
-/// [`PhyModule::close_clock`], by the PHY's guard.
+/// bus.
 #[must_use = "the PHY's place is made from its module"]
 pub struct PhyModule<'a, P: RadioPlacement = ChipPlacement> {
     radio: &'a mut RadioDomain<P>,
@@ -57,7 +51,7 @@ pub struct PhyModule<'a, P: RadioPlacement = ChipPlacement> {
 impl<P: RadioPlacement> RadioDomain<P> {
     /// The PHY's module over the radio's domain, the PHY's right and the
     /// analog bus, with no write: its clocks are held only by
-    /// [`PhyModule::open_clock`].
+    /// [`PhyModule::clocked`].
     pub const fn phy_module<'a>(
         &'a mut self,
         right: &'a mut PhyStateRight<ChipPhy>,
@@ -71,90 +65,31 @@ impl<P: RadioPlacement> RadioDomain<P> {
     }
 }
 
+#[cfg(test)]
 impl<'a> PhyModule<'a> {
-    /// The PHY's registers with the powered temperature sensor beside
-    /// them, against the clock's proof.
-    pub fn sensed<'h>(
-        &'h mut self,
-        on: &PhyClockOn,
-        sensor: &'h crate::peripherals::temperature_sensor::PoweredTemperature<'_>,
-    ) -> crate::system::owner::SensedHardware<'h> {
-        crate::system::owner::SensedHardware::new(self.hardware(on), sensor.reader())
-    }
-
-    /// A module over a host test's domain, its clock taken as on without
-    /// a write: the host's domain has no registers behind it. Its drop
-    /// releases a module the accounting does not hold, which writes
-    /// nothing.
-    #[cfg(test)]
-    pub(crate) fn for_host_test(
-        radio: &'a mut RadioDomain,
-        right: &'a mut PhyStateRight<ChipPhy>,
-        bus: &'a mut AnalogBus,
-    ) -> (Self, PhyClockOn) {
-        (
-            Self {
-                radio,
-                _right: right,
-                bus,
-            },
-            PhyClockOn { _private: () },
-        )
+    /// The view over a host test's domain, its clocks taken as held without
+    /// a write: the host's domain has no registers behind it.
+    pub(crate) fn clocked_for_host_test(&mut self) -> Clocked<'_, 'a> {
+        Clocked { module: self }
     }
 }
 
 impl<'a, P: RadioPlacement> PhyModule<'a, P> {
-    /// The PHY's registers and route state lent at rest, with no proof of
+    /// The PHY's registers and route state lent at rest, with no hold of
     /// the clock: a reading of what a boot or a take-down left. Nothing
     /// holds the modem's clocks for it; the caller clocks the bus it reads.
     pub fn registers_at_rest(&mut self) -> PhyHardware<'_, P> {
         self.radio.phy_hardware(self.bus)
     }
 
-    /// RF closed, or the PHY taken down: the PHY module's clocks released
-    /// (`modem_clock_module_disable` at the last `esp_phy_disable`); only
-    /// dependencies no other module holds are switched off.
-    pub fn close_clock(&mut self, _on: PhyClockOn) {
-        self.radio.release_module(ModemClockModule::Phy);
-    }
-
-    /// The PHY module's clocks held (`modem_clock_module_enable`: a
+    /// The module with its clocks held (`modem_clock_module_enable`: a
     /// registration's or a wake's `esp_phy_enable`, or the take-down's
-    /// writes): the monotonic modem ICG maps are ORed in, then only
-    /// dependencies no other module holds are switched on; a hold of a
-    /// module held already changes nothing.
-    pub fn open_clock(&mut self) -> PhyClockOn {
+    /// writes). The first hold ORs the monotonic modem ICG maps in and
+    /// switches on the dependencies no other module holds; a hold of a
+    /// module held already writes nothing.
+    pub fn clocked(&mut self) -> Clocked<'_, 'a, P> {
         self.radio.acquire_module(ModemClockModule::Phy);
-        PhyClockOn { _private: () }
-    }
-
-    /// One registration's or wake's calibration as a level: the PHY
-    /// calibration module's modem clocks held (ESP-IDF's
-    /// `phy_module_enable`), against the proof that the PHY module's are,
-    /// for the life of the guard, which lends the PHY's registers; its
-    /// destructor releases them, whatever the calibration's outcome and
-    /// also when its future is let go. No caller holds or releases the
-    /// calibration module itself.
-    pub fn calibrating(&mut self, _on: &PhyClockOn) -> Calibrating<'_, 'a, P> {
-        self.radio.acquire_module(ModemClockModule::PhyCalibration);
-        Calibrating { module: self }
-    }
-
-    /// Release the PHY calibration module's modem clocks: the calibration
-    /// guard's end and the take-down's. A module not held changes nothing.
-    fn release_calibration_clocks(&mut self) {
-        self.radio.release_module(ModemClockModule::PhyCalibration);
-    }
-
-    /// Lend the PHY's registers and route state, against the clock's proof.
-    pub fn hardware(&mut self, _on: &PhyClockOn) -> PhyHardware<'_, P> {
-        self.radio.phy_hardware(self.bus)
-    }
-
-    /// Lend the PHY's registers with the grant-protect request, against the
-    /// clock's proof.
-    pub fn loan(&mut self, _on: &PhyClockOn) -> PhyLoan<'_, P> {
-        self.radio.phy_loan(self.bus)
+        Clocked { module: self }
     }
 
     /// The radio's domain, reached through the module: what it lends needs
@@ -163,25 +98,10 @@ impl<'a, P: RadioPlacement> PhyModule<'a, P> {
         self.radio
     }
 
-    /// The PHY's registers and route state for a channel operation, lent
-    /// against the clock's proof.
-    pub(crate) fn parts_mut(
-        &mut self,
-        _on: &PhyClockOn,
-    ) -> (
-        &mut crate::radio::phy::RadioPhyRegisters<P>,
-        &mut super::PhyRouteState,
-        &mut AnalogBus<P::I2c, P::I2cRam>,
-    ) {
-        let (registers, restore) = self.radio.phy_parts_mut();
-        (registers, restore, self.bus)
-    }
-
-    /// The PHY's take-down as one frame: the module's clocks held (a hold
-    /// of a module held already changes nothing), the PHY's registers lent to `run` for the take-down's own writes,
-    /// then the calibration module's clocks released and, last, the PHY
-    /// module's. The frame takes the clock's proof and gives it back
-    /// itself: its body is lent the registers and not the module, so it can
+    /// The PHY's take-down as one frame: the module's clocks held, the PHY's
+    /// registers lent to `run` for the take-down's own writes, then the
+    /// calibration module's clocks released and, last, the PHY module's. The
+    /// frame's body is lent the registers and not the module, so it can
     /// neither keep the clocks held nor release them, and no caller has a
     /// release to forget.
     ///
@@ -189,15 +109,15 @@ impl<'a, P: RadioPlacement> PhyModule<'a, P> {
     /// use oer_chips_esp32s31_hal::radio::domain::PhyModule;
     /// fn body_keeps_the_clock(module: &mut PhyModule<'_>) {
     ///     module.take_down(|_hardware| {
-    ///         let _on = module.open_clock();
+    ///         let _clocked = module.clocked();
     ///     });
     /// }
     /// ```
     pub fn take_down<R>(&mut self, run: impl FnOnce(&mut PhyHardware<'_, P>) -> R) -> R {
-        let on = self.open_clock();
-        let answer = run(&mut self.hardware(&on));
-        self.release_calibration_clocks();
-        self.close_clock(on);
+        let mut clocked = self.clocked();
+        let answer = run(&mut clocked.hardware());
+        clocked.release_calibration_clocks();
+        clocked.release();
         answer
     }
 
@@ -208,54 +128,127 @@ impl<'a, P: RadioPlacement> PhyModule<'a, P> {
     }
 }
 
-/// The PHY calibration module's clocks held for one registration's or
-/// wake's calibration ([`PhyModule::calibrating`]): it lends the PHY's
-/// registers, and its destructor releases the calibration module.
-#[must_use = "letting the guard go releases the calibration module's clocks"]
-pub struct Calibrating<'m, 'a, P: RadioPlacement = ChipPlacement> {
+/// The PHY's module with its clocks held: the one view that lends the PHY's
+/// registers. Letting it go leaves the clocks held; [`Self::release`]
+/// switches them off.
+pub struct Clocked<'m, 'a, P: RadioPlacement = ChipPlacement> {
     module: &'m mut PhyModule<'a, P>,
 }
 
-impl<P: RadioPlacement> Calibrating<'_, '_, P> {
-    /// The PHY's registers, against the clock's proof.
-    pub fn hardware(&mut self, on: &PhyClockOn) -> PhyHardware<'_, P> {
-        self.module.hardware(on)
+impl<'m, 'a, P: RadioPlacement> Clocked<'m, 'a, P> {
+    /// RF closed, or the PHY taken down: the PHY module's clocks released
+    /// (`modem_clock_module_disable` at the last `esp_phy_disable`); only
+    /// dependencies no other module holds are switched off.
+    pub fn release(self) {
+        self.module.radio.release_module(ModemClockModule::Phy);
+    }
+
+    /// One registration's or wake's calibration as a level: the PHY
+    /// calibration module's modem clocks held (ESP-IDF's
+    /// `phy_module_enable`), while the PHY module's are, for the life of the
+    /// guard, which lends the PHY's registers; its destructor releases them,
+    /// whatever the calibration's outcome and also when its future is let
+    /// go. No caller holds or releases the calibration module itself.
+    pub fn calibrating(&mut self) -> Calibrating<'_, 'a, P> {
+        self.module
+            .radio
+            .acquire_module(ModemClockModule::PhyCalibration);
+        Calibrating {
+            clocked: Clocked {
+                module: &mut *self.module,
+            },
+        }
+    }
+
+    /// Release the PHY calibration module's modem clocks: the calibration
+    /// guard's end and the take-down's. A module not held changes nothing.
+    fn release_calibration_clocks(&mut self) {
+        self.module
+            .radio
+            .release_module(ModemClockModule::PhyCalibration);
+    }
+
+    /// Lend the PHY's registers and route state.
+    pub fn hardware(&mut self) -> PhyHardware<'_, P> {
+        self.module.radio.phy_hardware(self.module.bus)
+    }
+
+    /// The PHY's registers and route state for the view's whole borrow.
+    pub fn into_hardware(self) -> PhyHardware<'m, P> {
+        self.module.radio.phy_hardware(self.module.bus)
+    }
+
+    /// Lend the PHY's registers with the powered temperature sensor beside
+    /// them.
+    pub fn sensed<'h>(
+        &'h mut self,
+        sensor: &'h PoweredTemperature<'_, P>,
+    ) -> SensedHardware<'h, P> {
+        SensedHardware::new(self.hardware(), sensor.reader())
+    }
+
+    /// Lend the PHY's registers with the grant-protect request.
+    pub fn loan(&mut self) -> PhyLoan<'_, P> {
+        self.module.radio.phy_loan(self.module.bus)
+    }
+
+    /// The PHY's registers and route state for a channel operation.
+    pub(crate) fn parts_mut(
+        &mut self,
+    ) -> (
+        &mut crate::radio::phy::RadioPhyRegisters<P>,
+        &mut super::PhyRouteState,
+        &mut AnalogBus<P::I2c, P::I2cRam>,
+    ) {
+        let (registers, restore) = self.module.radio.phy_parts_mut();
+        (registers, restore, self.module.bus)
     }
 }
 
-impl Calibrating<'_, '_> {
-    /// The PHY's registers with the powered temperature sensor beside
-    /// them, against the clock's proof.
+/// The PHY calibration module's clocks held for one registration's or
+/// wake's calibration ([`Clocked::calibrating`]): it lends the PHY's
+/// registers, and its destructor releases the calibration module.
+#[must_use = "letting the guard go releases the calibration module's clocks"]
+pub struct Calibrating<'m, 'a, P: RadioPlacement = ChipPlacement> {
+    clocked: Clocked<'m, 'a, P>,
+}
+
+impl<P: RadioPlacement> Calibrating<'_, '_, P> {
+    /// The PHY's registers.
+    pub fn hardware(&mut self) -> PhyHardware<'_, P> {
+        self.clocked.hardware()
+    }
+
+    /// The PHY's registers with the powered temperature sensor beside them.
     pub fn sensed<'h>(
         &'h mut self,
-        on: &PhyClockOn,
-        sensor: &'h crate::peripherals::temperature_sensor::PoweredTemperature<'_>,
-    ) -> crate::system::owner::SensedHardware<'h> {
-        self.module.sensed(on, sensor)
+        sensor: &'h PoweredTemperature<'_, P>,
+    ) -> SensedHardware<'h, P> {
+        self.clocked.sensed(sensor)
     }
 }
 
 impl<P: RadioPlacement> Drop for Calibrating<'_, '_, P> {
     /// The calibration module's release: no wait and no refusal.
     fn drop(&mut self) {
-        self.module.release_calibration_clocks();
+        self.clocked.release_calibration_clocks();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ModemClockModule, PhyModule};
+    use super::ModemClockModule;
 
-    /// A module the accounting does not hold: its close releases nothing,
+    /// A module the accounting does not hold: its release releases nothing,
     /// and it stays free.
     #[test]
-    fn a_module_not_held_closes_and_drops_without_a_write() {
+    fn a_module_not_held_is_released_without_a_write() {
         let mut radio = super::super::tests::radio_domain();
         let mut right = super::PhyStateRight::issued();
         let mut bus = super::super::tests::host_bus();
         {
-            let (mut module, on) = PhyModule::for_host_test(&mut radio, &mut right, &mut bus);
-            module.close_clock(on);
+            let mut module = radio.phy_module(&mut right, &mut bus);
+            module.clocked_for_host_test().release();
         }
         assert!(!radio.module_held(ModemClockModule::Phy));
         right.returned();
@@ -272,10 +265,11 @@ mod tests {
 
         let mut log = JournalLog::new(AsWritten);
         let memories = RadioMemories::new(&mut log, 0);
-        let (inside, after, phy) = with_phy_module(&log, memories, |module| {
-            let on = module.open_clock();
-            let calibrating = module.calibrating(&on);
+        let (inside, after, phy) = with_phy_module(&log, memories, |mut module, _sensor| {
+            let mut clocked = module.clocked();
+            let calibrating = clocked.calibrating();
             let inside = calibrating
+                .clocked
                 .module
                 .radio
                 .module_held(ModemClockModule::PhyCalibration);
@@ -306,8 +300,8 @@ mod tests {
 
         let mut log = JournalLog::new(AsWritten);
         let memories = RadioMemories::new(&mut log, 0);
-        let (before, after) = with_phy_module(&log, memories, |module| {
-            let _on = module.open_clock();
+        let (before, after) = with_phy_module(&log, memories, |mut module, _sensor| {
+            let _clocked = module.clocked();
             module
                 .radio
                 .acquire_module(ModemClockModule::PhyCalibration);
@@ -337,8 +331,8 @@ mod tests {
 
         let mut log = JournalLog::new(AsWritten);
         let memories = RadioMemories::new(&mut log, 0);
-        let (held, body) = with_phy_module(&log, memories, |module| {
-            let _on = module.open_clock();
+        let (held, body) = with_phy_module(&log, memories, |mut module, _sensor| {
+            let _clocked = module.clocked();
             let held = modem_bus_clock(&log);
             let body = module.take_down(|_hardware| modem_bus_clock(&log));
             (held, body)

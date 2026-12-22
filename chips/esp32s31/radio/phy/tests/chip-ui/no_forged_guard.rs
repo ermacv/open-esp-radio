@@ -1,8 +1,14 @@
 #![no_std]
-use oer_chips_esp32s31_radio_phy::owner::{Parts, RfOpen};
+use oer_chips_esp32s31_radio_phy::{Phy, PhyPlace, wait::WaitTally};
 
-pub fn forge<S: Parts>(parts: &mut S) {
+pub fn forge<T>(place: &mut PhyPlace<'_, T>)
+where
+    T: oer_portable_clock::Timer
+        + oer_portable_settle::SettleCounter
+        + oer_portable_clock::Clock
+        + WaitTally,
+{
     #[cfg(ui_reject)]
-    let _forged = RfOpen(parts); // ui-error: E0423
-    let _ = parts;
+    let _forged = Phy(place); // ui-error: E0423
+    let _ = place;
 }

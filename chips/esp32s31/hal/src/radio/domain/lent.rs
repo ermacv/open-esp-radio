@@ -10,10 +10,10 @@ use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
 /// from the domain.
 ///
 /// ```compile_fail,E0499
-/// use oer_chips_esp32s31_hal::radio::domain::{PhyClockOn, PhyModule};
-/// fn kept(module: &mut PhyModule<'_>, on: &PhyClockOn) {
-///     let phy = module.hardware(on);
-///     let _also = module.hardware(on);
+/// use oer_chips_esp32s31_hal::radio::domain::Clocked;
+/// fn kept(clocked: &mut Clocked<'_, '_>) {
+///     let phy = clocked.hardware();
+///     let _also = clocked.hardware();
 ///     drop(phy);
 /// }
 /// ```
@@ -54,9 +54,7 @@ impl<'a, P: RadioPlacement> PhyLoan<'a, P> {
     }
 
     /// The registers beside the grant-protect request.
-    pub fn hardware_and_grant(
-        &mut self,
-    ) -> (&mut PhyHardware<'a, P>, PhyGrantProtect<'_, P::Coex>) {
+    pub fn hardware_and_grant(&mut self) -> (&mut PhyHardware<'a, P>, PhyGrantProtect<'_, P>) {
         (
             &mut self.hardware,
             PhyGrantProtect::new(crate::radio::modem::CoexGrantTimerRegisters::new(
@@ -68,7 +66,7 @@ impl<'a, P: RadioPlacement> PhyLoan<'a, P> {
 
 impl<P: RadioPlacement> RadioDomain<P> {
     /// The PHY's registers and route state: lent by the PHY's module
-    /// against its clock's proof, or at rest to the holder of the right.
+    /// while its clocks are held, or at rest to the holder of the right.
     pub(super) fn phy_hardware<'a>(
         &'a mut self,
         bus: &'a mut oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam>,
@@ -82,7 +80,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
     }
 
     /// The PHY's registers with the grant-protect request: lent by the
-    /// PHY's module against its clock's proof.
+    /// PHY's module while its clocks are held.
     pub(super) fn phy_loan<'a>(
         &'a mut self,
         bus: &'a mut oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam>,

@@ -217,8 +217,8 @@ fn the_last_take_down_is_the_one_recorded_last() {
             close_control: Written::Missed,
         },
     ] {
-        super::PhyModule::for_host_test(&mut radio, &mut right, &mut bus)
-            .0
+        radio
+            .phy_module(&mut right, &mut bus)
             .record_take_down(record);
         assert_eq!(radio.last_phy_take_down(), Some(record));
     }
@@ -242,19 +242,25 @@ fn each_lent_view_is_over_the_domain_s_own_route_state() {
         .epoch();
     assert_eq!(radio.registration_epoch(), Some(through_rest));
     let through_hardware = {
-        let (mut module, on) = super::PhyModule::for_host_test(&mut radio, &mut right, &mut bus);
-        module.hardware(&on).begin_registration().epoch()
+        let mut module = radio.phy_module(&mut right, &mut bus);
+        module
+            .clocked_for_host_test()
+            .hardware()
+            .begin_registration()
+            .epoch()
     };
     assert_eq!(radio.registration_epoch(), Some(through_hardware));
     let through_loan = {
-        let (mut module, on) = super::PhyModule::for_host_test(&mut radio, &mut right, &mut bus);
-        let mut loan = module.loan(&on);
+        let mut module = radio.phy_module(&mut right, &mut bus);
+        let mut clocked = module.clocked_for_host_test();
+        let mut loan = clocked.loan();
         loan.hardware_mut().begin_registration().epoch()
     };
     assert_eq!(radio.registration_epoch(), Some(through_loan));
     let through_split = {
-        let (mut module, on) = super::PhyModule::for_host_test(&mut radio, &mut right, &mut bus);
-        let mut loan = module.loan(&on);
+        let mut module = radio.phy_module(&mut right, &mut bus);
+        let mut clocked = module.clocked_for_host_test();
+        let mut loan = clocked.loan();
         let (hardware, _grant) = loan.hardware_and_grant();
         hardware.begin_registration().epoch()
     };

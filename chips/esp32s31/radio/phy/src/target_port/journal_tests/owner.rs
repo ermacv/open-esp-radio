@@ -1,0 +1,600 @@
+//! The PHY's owner over a radio domain placed on a journal: each operation
+//! runs whole, over the devices' models, through the guard and the views the
+//! owner has on the chip. The channel's registers alone are lent otherwise:
+//! on the chip Wi-Fi's client lends them, and it is placed on the chip.
+
+use core::cell::Cell;
+
+use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
+use oer_chips_esp32s31_hal::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RegModemClkEn;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::modem_bus_clock;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_phy_module;
+use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
+use oer_portable_time::Instant;
+use oer_tools_test_journal::{Direction, JournalLog, Region, Unmarked};
+use std::vec::Vec;
+
+use super::{Devices, Stepping, registration::models_of, run};
+use crate::channel::{ChannelRequest, REGISTRATION_CHANNEL};
+use crate::fault::PhyFault;
+use crate::record::{PhyRecord, Transaction, WaitSite};
+use crate::target_port::owner::RfState;
+use crate::target_port::{NoopPhyObserver, Phy, PhyPlace, Rf, RfClosed, RfOpen, register};
+use crate::tracking::decision::{Branch, TrackingDecision};
+use crate::{PhyConfig, PhyState};
+
+type Placement<'l> = JournalPlacement<'l, Devices, Unmarked>;
+type Sensor<'s, 'l> = PoweredTemperature<'s, Placement<'l>>;
+type Place<'a, 'l> = PhyPlace<'a, Timer<'l>, Placement<'l>>;
+type Guard<'p, 'a, 'l> = Phy<'p, 'a, Timer<'l>, Placement<'l>>;
+type Open<'g, 'a, 'l> = RfOpen<'g, 'a, Timer<'l>, Placement<'l>>;
+type Closed<'g, 'a, 'l> = RfClosed<'g, 'a, Timer<'l>, Placement<'l>>;
+
+/// [`Stepping`], whose waits on the timer end at once or, stalled, never:
+/// what an operation let go in the middle waits on.
+struct Timer<'l> {
+    stepping: Stepping<'l>,
+    stalled: Cell<bool>,
+}
+
+impl oer_portable_clock::Clock for Timer<'_> {
+    fn now(&self) -> Instant {
+        self.stepping.now()
+    }
+}
+
+impl oer_portable_clock::Timer for Timer<'_> {
+    async fn wait_until(&self, at: Instant) {
+        if self.stalled.get() {
+            core::future::pending::<()>().await;
+        }
+        self.stepping.wait_until(at).await;
+    }
+}
+
+impl oer_portable_settle::SettleCounter for Timer<'_> {
+    fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+        self.stepping.cycles(limit)
+    }
+    fn sample(&self) -> u32 {
+        self.stepping.sample()
+    }
+}
+
+impl crate::wait::WaitTally for Timer<'_> {
+    const COUNTS: bool = false;
+    fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
+    fn polled(
+        &self,
+        _kind: crate::wait::Polled,
+        _reads: u32,
+        _ready: crate::wait::Seen,
+        _taken: u64,
+    ) {
+    }
+}
+
+/// `body` over a place at rest whose devices are `devices`, the sensor
+/// powered, with the journal.
+fn over<R>(
+    devices: Devices,
+    body: impl for<'l> FnOnce(&'l JournalLog<Devices>, &mut Place<'_, 'l>, &Sensor<'_, 'l>) -> R,
+) -> R {
+    let mut log = JournalLog::new(devices);
+    let memories = RadioMemories::new(&mut log, 0);
+    let log = &log;
+    let timer = Timer {
+        stepping: Stepping(log.time()),
+        stalled: Cell::new(false),
+    };
+    with_phy_module(log, memories, |module, mut sensor| {
+        let powered = sensor.power_on_for_registration(|| ());
+        let mut place = PhyPlace {
+            module,
+            state: PhyState::new(PhyConfig::production()),
+            timer: &timer,
+            rf: RfState::Out,
+        };
+        body(log, &mut place, &powered)
+    })
+    .expect("each memory holds its block's window")
+}
+
+/// [`over`] devices that are ready at once.
+fn ready<R>(
+    body: impl for<'l> FnOnce(&'l JournalLog<Devices>, &mut Place<'_, 'l>, &Sensor<'_, 'l>) -> R,
+) -> R {
+    over(models_of(HostScript::Idle(HostIdle::AtFirstRead)), body)
+}
+
+/// [`over`] an analog bus that never answers: every operation that
+/// reaches it fails.
+fn stuck<R>(
+    body: impl for<'l> FnOnce(&'l JournalLog<Devices>, &mut Place<'_, 'l>, &Sensor<'_, 'l>) -> R,
+) -> R {
+    over(models_of(HostScript::Idle(HostIdle::Never)), body)
+}
+
+/// The place registered, by the registration.
+fn registered<'p, 'a, 'l>(
+    place: &'p mut Place<'a, 'l>,
+    sensor: &Sensor<'_, 'l>,
+) -> Guard<'p, 'a, 'l> {
+    run(register(place, sensor, NoopPhyObserver)).expect("the registration ends")
+}
+
+/// The guard over a place as a registration leaves it, its clocks held and
+/// RF open, without the registration's run.
+fn opened<'p, 'a, 'l>(place: &'p mut Place<'a, 'l>) -> Guard<'p, 'a, 'l> {
+    let _held = place.module.clocked();
+    place.rf = RfState::Open(REGISTRATION_CHANNEL);
+    Phy(place)
+}
+
+/// RF's view, which must be open.
+fn open<'g, 'a, 'l>(phy: &'g mut Guard<'_, 'a, 'l>) -> Open<'g, 'a, 'l> {
+    match phy.rf() {
+        Rf::Open(open) => open,
+        Rf::Closed(_) | Rf::Out => panic!("RF is open"),
+    }
+}
+
+/// RF's view, which must be closed.
+fn closed<'g, 'a, 'l>(phy: &'g mut Guard<'_, 'a, 'l>) -> Closed<'g, 'a, 'l> {
+    match phy.rf() {
+        Rf::Closed(closed) => closed,
+        Rf::Open(_) | Rf::Out => panic!("RF is closed"),
+    }
+}
+
+/// Whether RF offers nothing.
+fn is_out(phy: &mut Guard<'_, '_, '_>) -> bool {
+    matches!(phy.rf(), Rf::Out)
+}
+
+/// Every branch of a pass, run.
+const EVERY: TrackingDecision = TrackingDecision {
+    rfpll: Branch::Run,
+    tx_power: Branch::Run,
+    common: Branch::Run,
+    transmit: Branch::Run,
+};
+
+/// Channel 14 at 20 MHz.
+const FOURTEEN: ChannelRequest = ChannelRequest {
+    frequency: crate::channel::CHANNEL_14,
+    width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
+};
+
+/// RF tuned to `request` by the channel's procedure.
+fn tuned<'g, 'a, 'l>(
+    open: Open<'g, 'a, 'l>,
+    sensor: &Sensor<'_, 'l>,
+    request: ChannelRequest,
+) -> Result<Open<'g, 'a, 'l>, PhyFault> {
+    open.tune_with(request, |place, request| {
+        let mut clocked = place.module.clocked();
+        crate::target_port::channel::channel::<_, _, _>(
+            place.timer,
+            &mut clocked.sensed(sensor),
+            &mut NoopPhyObserver,
+            &mut place.state,
+            crate::analog::pbus::ForceTxRxDepth::Outermost,
+            request,
+        )
+    })
+}
+
+// The clock's words, an operation a case.
+
+/// Where a write went, and what it wrote.
+type Write = (Region, u32, u32);
+
+/// The writes `log` holds from access `from` on.
+fn writes(log: &JournalLog<Devices>, from: usize) -> Vec<Write> {
+    log.accesses()
+        .into_iter()
+        .skip(from)
+        .filter(|access| access.direction == Direction::Write)
+        .map(|access| (access.region, access.offset.get(), access.value))
+        .collect()
+}
+
+/// What the module alone writes to hold its clocks, to hold and release the
+/// calibration module's inside them, and to release them.
+struct ClockWrites {
+    held: Vec<Write>,
+    calibrated: Vec<Write>,
+    released: Vec<Write>,
+}
+
+impl ClockWrites {
+    fn of_the_module() -> Self {
+        ready(|log, place, _sensor| {
+            let mut from = log.accesses().len();
+            let mut since = || {
+                let written = writes(log, from);
+                from = log.accesses().len();
+                written
+            };
+            let mut clocked = place.module.clocked();
+            let held = since();
+            drop(clocked.calibrating());
+            let calibrated = since();
+            clocked.release();
+            Self {
+                held,
+                calibrated,
+                released: since(),
+            }
+        })
+    }
+
+    /// The writes `log` holds from `from` on into any word these name.
+    fn among(&self, log: &JournalLog<Devices>, from: usize) -> Vec<Write> {
+        let named = |write: &Write| {
+            [&self.held, &self.calibrated, &self.released]
+                .into_iter()
+                .flatten()
+                .any(|(region, offset, _)| (*region, *offset) == (write.0, write.1))
+        };
+        writes(log, from).into_iter().filter(named).collect()
+    }
+
+    /// The hold with a calibration inside it: a registration's and a wake's.
+    fn begun(&self) -> Vec<Write> {
+        [self.held.clone(), self.calibrated.clone()].concat()
+    }
+}
+
+/// `operation` over a registered PHY writes none of the clock's words.
+#[track_caller]
+fn writes_no_clock(operation: impl for<'l> FnOnce(&mut Guard<'_, '_, 'l>, &Sensor<'_, 'l>)) {
+    let clock = ClockWrites::of_the_module();
+    assert!(!clock.held.is_empty() && !clock.released.is_empty());
+    ready(|log, place, sensor| {
+        let mut phy = registered(place, sensor);
+        let from = log.accesses().len();
+        operation(&mut phy, sensor);
+        assert!(log.accesses().len() > from, "the operation ran");
+        assert_eq!(clock.among(log, from), []);
+        assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Enabled));
+    });
+}
+
+#[test]
+fn the_registration_holds_the_clock_and_a_calibration_inside_it() {
+    let clock = ClockWrites::of_the_module();
+    ready(|log, place, sensor| {
+        let from = log.accesses().len();
+        let _phy = registered(place, sensor);
+        assert_eq!(clock.among(log, from), clock.begun());
+        assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Enabled));
+    });
+}
+
+#[test]
+fn a_reading_of_the_registers_writes_no_clock() {
+    writes_no_clock(|phy, _sensor| {
+        let mut open = open(phy);
+        let hardware = open.hardware();
+        let _fields = oer_chips_esp32s31_hal::radio::phy::baseband::observe_tx_dc_pwdet(&hardware);
+    });
+}
+
+#[test]
+fn a_temperature_reading_writes_no_clock() {
+    writes_no_clock(|phy, sensor| {
+        let measured = open(phy).measure_temperature(sensor, &mut NoopPhyObserver);
+        assert!(measured.is_ok());
+        let _still = open(phy);
+    });
+}
+
+#[test]
+fn a_tracking_pass_of_every_branch_writes_no_clock() {
+    writes_no_clock(|phy, sensor| {
+        let mut open = open(phy);
+        let measured = open
+            .measure_temperature(sensor, &mut NoopPhyObserver)
+            .expect("the sensor reads");
+        let tracked = open.track(sensor, NoopPhyObserver, measured.decide(EVERY));
+        assert!(tracked.is_ok());
+    });
+}
+
+#[test]
+fn a_channel_writes_no_clock() {
+    writes_no_clock(|phy, sensor| {
+        assert!(tuned(open(phy), sensor, FOURTEEN).is_ok());
+    });
+}
+
+#[test]
+fn the_close_releases_the_clock_and_the_wake_holds_it_again() {
+    let clock = ClockWrites::of_the_module();
+    ready(|log, place, sensor| {
+        let mut phy = registered(place, sensor);
+        let from = log.accesses().len();
+        assert!(open(&mut phy).close(sensor).is_ok());
+        assert_eq!(clock.among(log, from), clock.released);
+        assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Disabled));
+        let from = log.accesses().len();
+        assert!(run(closed(&mut phy).wake()).is_ok());
+        assert_eq!(clock.among(log, from), clock.begun());
+        assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Enabled));
+    });
+}
+
+#[test]
+fn the_guard_s_end_releases_the_clock_once_from_either_state() {
+    let clock = ClockWrites::of_the_module();
+    ready(|log, place, sensor| {
+        let from = log.accesses().len();
+        drop(opened(place));
+        assert_eq!(
+            clock.among(log, from),
+            [clock.held.clone(), clock.released.clone()].concat(),
+            "from RF open: the clock was held, and the take-down holds nothing more"
+        );
+        let mut phy = opened(place);
+        assert!(open(&mut phy).close(sensor).is_ok());
+        let from = log.accesses().len();
+        drop(phy);
+        assert_eq!(
+            clock.among(log, from),
+            [clock.held.clone(), clock.released.clone()].concat(),
+            "from RF closed: held for the take-down's own writes, then released"
+        );
+        assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Disabled));
+    });
+}
+
+// RF's state.
+
+/// The chip's own life: a registration, a close, a wake and the end, each
+/// view the state the last operation left.
+#[test]
+fn each_operation_gives_the_view_of_the_state_it_left() {
+    ready(|_log, place, sensor| {
+        let mut phy = registered(place, sensor);
+        let open = open(&mut phy);
+        assert_eq!(open.channel(), REGISTRATION_CHANNEL);
+        let closed = open.close(sensor).expect("the close ends");
+        assert_eq!(closed.channel(), REGISTRATION_CHANNEL);
+        let open = run(closed.wake()).expect("the wake ends");
+        assert_eq!(open.channel(), REGISTRATION_CHANNEL);
+        let _open = self::open(&mut phy);
+        drop(phy);
+        assert_eq!(place.rf, RfState::Out);
+    });
+}
+
+/// A view let go changes nothing: the next is of the same state.
+#[test]
+fn a_view_let_go_leaves_rf_s_state() {
+    ready(|log, place, sensor| {
+        let mut phy = opened(place);
+        let from = log.accesses().len();
+        let _let_go = open(&mut phy);
+        let _still = open(&mut phy);
+        assert!(open(&mut phy).close(sensor).is_ok());
+        let closed_at = log.accesses().len();
+        assert!(closed_at > from);
+        let _let_go = closed(&mut phy);
+        let _still = closed(&mut phy);
+        assert_eq!(log.accesses().len(), closed_at);
+    });
+}
+
+/// `operation` fails over a PHY whose analog bus never answers: RF offers
+/// nothing, the PHY is not taken down before the guard's end, which takes it
+/// down, and the place is free for the next guard.
+#[track_caller]
+fn fails_and_stays_up(
+    operation: impl for<'l> FnOnce(&mut Guard<'_, '_, 'l>, &Sensor<'_, 'l>) -> Result<(), PhyFault>,
+) {
+    stuck(|log, place, sensor| {
+        assert_eq!(place.radio().last_phy_take_down(), None);
+        let mut phy = opened(place);
+        assert_eq!(operation(&mut phy, sensor), Err(PhyFault));
+        assert!(is_out(&mut phy));
+        assert_eq!(phy.radio().last_phy_take_down(), None);
+        assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Enabled));
+        drop(phy);
+        assert!(place.radio().last_phy_take_down().is_some());
+        assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Disabled));
+        let mut again = opened(place);
+        assert_eq!(open(&mut again).channel(), REGISTRATION_CHANNEL);
+    });
+}
+
+#[test]
+fn a_failed_close_leaves_the_phy_up_and_offers_nothing() {
+    fails_and_stays_up(|phy, sensor| open(phy).close(sensor).map(|_closed| ()));
+}
+
+#[test]
+fn a_failed_wake_leaves_the_phy_up_and_offers_nothing() {
+    fails_and_stays_up(|phy, _sensor| {
+        phy.0.rf = RfState::Closed(REGISTRATION_CHANNEL);
+        run(closed(phy).wake()).map(|_open| ())
+    });
+}
+
+/// The type does not refuse an operation after a failed pass, and cannot: a
+/// failed PHY waits for the MAC's stop, so its guard lives on, and RF's state
+/// is told when it runs.
+#[test]
+fn a_failed_pass_leaves_the_phy_up_and_offers_nothing() {
+    fails_and_stays_up(|phy, sensor| {
+        let measured = crate::tracking::decision::Measured::new(
+            crate::tracking::temperature::Temperature::from_sensor_units(60),
+        );
+        open(phy)
+            .track(sensor, NoopPhyObserver, measured.decide(EVERY))
+            .map(|_tracked| ())
+    });
+}
+
+#[test]
+fn a_failed_channel_leaves_the_phy_up_and_offers_nothing() {
+    fails_and_stays_up(|phy, sensor| tuned(open(phy), sensor, FOURTEEN).map(|_open| ()));
+}
+
+/// The reading alone fails and RF stays open: nothing of a pass ran.
+#[test]
+fn a_failed_temperature_reading_leaves_rf_open() {
+    stuck(|_log, place, sensor| {
+        let mut phy = opened(place);
+        let mut open = open(&mut phy);
+        assert!(
+            open.measure_temperature(sensor, &mut NoopPhyObserver)
+                .is_err()
+        );
+        assert_eq!(open.channel(), REGISTRATION_CHANNEL);
+        let _still = self::open(&mut phy);
+    });
+}
+
+#[test]
+fn a_failed_registration_takes_the_phy_down_and_frees_the_place() {
+    stuck(|log, place, sensor| {
+        for _ in 0..2 {
+            assert!(run(register(place, sensor, NoopPhyObserver)).is_err());
+            assert_eq!(place.rf, RfState::Out);
+            assert!(place.radio().last_phy_take_down().is_some());
+            assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Disabled));
+        }
+    });
+}
+
+/// `future` polled once and let go.
+fn let_go(future: impl core::future::Future) {
+    let mut future = core::pin::pin!(future);
+    let mut context = core::task::Context::from_waker(core::task::Waker::noop());
+    assert!(
+        future.as_mut().poll(&mut context).is_pending(),
+        "the operation waits on its timer"
+    );
+}
+
+#[test]
+fn a_registration_let_go_takes_the_phy_down_and_frees_the_place() {
+    ready(|log, place, sensor| {
+        place.timer.stalled.set(true);
+        let_go(register(place, sensor, NoopPhyObserver));
+        assert_eq!(place.rf, RfState::Out);
+        assert!(place.radio().last_phy_take_down().is_some());
+        assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Disabled));
+        place.timer.stalled.set(false);
+        let mut phy = registered(place, sensor);
+        let _open = open(&mut phy);
+    });
+}
+
+#[test]
+fn a_wake_let_go_leaves_the_phy_up_and_offers_nothing() {
+    // The wake's one wait on its timer: a synthesizer not ready at once.
+    let devices = super::with_frequency(
+        models_of(HostScript::Idle(HostIdle::AtFirstRead)),
+        FrequencyReadiness::After(1),
+    );
+    over(devices, |log, place, sensor| {
+        let mut phy = opened(place);
+        assert!(open(&mut phy).close(sensor).is_ok());
+        phy.0.timer.stalled.set(true);
+        let_go(closed(&mut phy).wake());
+        assert!(is_out(&mut phy));
+        assert_eq!(phy.radio().last_phy_take_down(), None);
+        drop(phy);
+        assert!(place.radio().last_phy_take_down().is_some());
+        assert_eq!(modem_bus_clock(log), Some(RegModemClkEn::Disabled));
+    });
+}
+
+// What the views tell.
+
+#[test]
+fn the_last_pass_and_the_record_outlive_rf_closed_and_a_failure() {
+    let at = Instant::from_micros(7);
+    let command = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0);
+    ready(|_log, place, sensor| {
+        let mut phy = opened(place);
+        assert_eq!(*phy.state().record(), PhyRecord::CLEAN);
+        phy.0.state.mark_tracked(at);
+        phy.0
+            .state
+            .record_mut()
+            .exhausted(WaitSite::WakePbusClear, Transaction::Pbus(command));
+        assert!(open(&mut phy).close(sensor).is_ok());
+        let closed = closed(&mut phy);
+        assert_eq!(closed.state().tracked_at(), Some(at));
+        assert_eq!(closed.state().record().count(), 1);
+        let open = run(closed.wake()).expect("the wake ends");
+        assert_eq!(open.state().tracked_at(), Some(at));
+        assert_eq!(
+            open.state().record().last().map(|last| last.site),
+            Some(WaitSite::WakePbusClear)
+        );
+        let failed = open.tune_with(FOURTEEN, |_place, _request| Err(PhyFault));
+        assert!(failed.is_err());
+        assert_eq!(phy.state().record().count(), 1, "the guard tells it still");
+    });
+}
+
+#[test]
+fn the_calibration_snapshot_is_the_live_state_s() {
+    ready(|_log, place, _sensor| {
+        let mut phy = opened(place);
+        let before = open(&mut phy).calibration_snapshot();
+        // A later write to the registered state is in the next snapshot: the
+        // reading is of the state as it is, not of the registration's end.
+        phy.0
+            .state
+            .write_cold_results_for_tests(crate::calibration::cold::ColdResults::new(
+                crate::analog::i2c::PhyRfInitParameterSnapshot::new(
+                    crate::analog::i2c::RcCalibration::of(45),
+                    0,
+                ),
+                [0; 3],
+            ));
+        let open = open(&mut phy);
+        let after = open.calibration_snapshot();
+        assert_ne!(after, before);
+        assert_eq!(after, open.state().calibration_snapshot(open.channel()));
+    });
+}
+
+/// A channel tuned is the view's, and its cap and snapshot read it; the
+/// close and the wake carry it.
+#[test]
+fn a_channel_tuned_is_every_later_view_s() {
+    use crate::PhyChannelPowerCap;
+    ready(|_log, place, sensor| {
+        place.state =
+            PhyState::new(PhyConfig::production().with_channel_14_mic(crate::Channel14Mic::On));
+        let mut phy = opened(place);
+        let first = open(&mut phy);
+        assert_eq!(first.channel_power_cap(), PhyChannelPowerCap::None);
+        let number =
+            |snapshot: crate::PhyCalibrationSnapshot| snapshot.wifi.calibration_channel.number();
+        assert_eq!(number(first.calibration_snapshot()), 11);
+        let tuned = tuned(first, sensor, FOURTEEN).expect("the tuning ends");
+        assert_eq!(tuned.channel(), FOURTEEN);
+        assert_eq!(tuned.channel_power_cap(), PhyChannelPowerCap::Channel14Mic);
+        assert_eq!(number(tuned.calibration_snapshot()), 14);
+        let closed = tuned.close(sensor).expect("the close ends");
+        assert_eq!(closed.channel(), FOURTEEN);
+        assert_eq!(closed.channel_power_cap(), PhyChannelPowerCap::Channel14Mic);
+        let woken = run(closed.wake()).expect("the wake ends");
+        assert_eq!(woken.channel(), FOURTEEN);
+        assert_eq!(number(woken.calibration_snapshot()), 14);
+        assert_eq!(open(&mut phy).channel(), FOURTEEN);
+    });
+}
