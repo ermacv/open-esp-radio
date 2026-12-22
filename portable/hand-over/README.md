@@ -53,6 +53,15 @@ for one task that waits. `Latest` is the last value one side said, for one that 
 - `exchange::Exchange`: a question and its answer, two queues of depth one. Each end is
   spent while a question is in work, so nothing waits for room and nothing is refused.
 
+## Beside the forms
+
+- `RequestSlot`: one request at a time from a client to a server and its answer back,
+  in one place. The server works on the request where it lies, under a borrow that ends
+  before the answer is published; the slot stores no waker. An end let go keeps its
+  seat; both idle ends give it back.
+- `PriorityWaker`: the notify of a consumer that may preempt the one that tells it
+  ([notifications](../../docs/execution-wakes.md)).
+
 ## One layout of the cursors
 
 A queue's two cursors are plain atomic words beside its slots, with no
@@ -67,10 +76,12 @@ each have a data cache brings its own layout with that fact.
 
 ## `unsafe`
 
-The queue is this crate's one `unsafe` home: its slots are `UnsafeCell`s
+The queue and the request slot are this crate's `unsafe` homes. The queue's slots are `UnsafeCell`s
 entered by the side the cursors name, and `AffineSpscQueue` is `Sync` for
 `T: Send`. Each site carries its `// SAFETY:`. A cell is written at one
 site, for a permit (the consumer's cursor shows it read) and for a
 circulation's ticket (the brand is the queue's alone and its tickets are
-`DEPTH`). The latch, the question and the circulation forbid `unsafe`
+`DEPTH`). The request slot's one place is entered by the side its state names, and it
+is `Sync` for `T: Send`. The latch, the question, the circulation and the priority
+waker forbid `unsafe`
 (`#![forbid(unsafe_code)]` in their modules).

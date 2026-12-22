@@ -296,7 +296,7 @@ pub fn run(
         }
         eprintln!(
             "oer-image-linker: a static in a zeroed region must start as all zero bytes \
-             (`oer_portable_memory::zeroed_static!`)"
+             (`oer_portable_memory_placement::zeroed_static!`)"
         );
         return 1;
     }

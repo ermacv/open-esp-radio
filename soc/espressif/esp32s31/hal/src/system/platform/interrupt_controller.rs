@@ -92,7 +92,7 @@ const LINES: [Line; clic::ip::COUNT] = {
     }
     lines
 };
-use oer_portable_memory::{ClaimCell, zeroed::ZeroedOnce};
+use oer_portable_memory_placement::{ClaimCell, zeroed::ZeroedOnce};
 use oer_portable_riscv::clic::{Control, LevelBits};
 
 use crate::system::cores::{StopTheWorld, key};

@@ -26,7 +26,8 @@
 use core::mem::MaybeUninit;
 
 use oer_portable_bounded::{Index, Length};
-use oer_portable_memory::Occupied;
+use oer_portable_memory_dma::DmaLayout;
+use oer_portable_memory_placement::Occupied;
 
 use super::descriptor::TxDescriptor;
 use super::receive::Unplaced;
@@ -95,7 +96,7 @@ pub struct TxBuffers<const N: usize, const BYTES: usize> {
     at: [TxBuffer<BYTES>; N],
 }
 
-impl<const N: usize, const BYTES: usize> oer_portable_memory::DmaLayout for TxBuffers<N, BYTES> {
+impl<const N: usize, const BYTES: usize> DmaLayout for TxBuffers<N, BYTES> {
     type Window = DmaWindow;
 }
 

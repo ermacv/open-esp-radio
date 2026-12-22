@@ -38,7 +38,7 @@ fn hex(word: u32) -> String {
 /// the hardware's placement makes one.
 fn publish(
     task: &mut radio::Task<oer_portable_mmio::Host<'_>>,
-    next: oer_portable_memory::DmaRef<layouts::RxDescriptor>,
+    next: oer_portable_memory_dma::DmaRef<layouts::RxDescriptor>,
 ) {
     task.modify_low(|w| {
         w.set_address(next);

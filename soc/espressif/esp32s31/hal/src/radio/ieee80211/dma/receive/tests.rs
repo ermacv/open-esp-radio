@@ -13,9 +13,9 @@ use std::string::String;
 use std::vec;
 use std::vec::Vec;
 
-use oer_portable_memory::Occupied;
-use oer_portable_memory::arena::{Arena, ArenaPlace, Brand, Handle, PlacedStatic, Span};
-use oer_portable_memory::zeroed::ZeroedStatic;
+use oer_portable_memory_dma::arena::{Arena, ArenaPlace, Brand, Handle, PlacedStatic, Span};
+use oer_portable_memory_placement::Occupied;
+use oer_portable_memory_placement::zeroed::ZeroedStatic;
 use oer_portable_settle::SettleCounter;
 use oer_portable_time_virtual::VirtualCounter;
 
@@ -351,7 +351,7 @@ macro_rules! brand {
         #[allow(unsafe_code, reason = "this crate's own expansion of `arena!`")]
         mod $name {
             use super::{AtomicPtr, HostPlace, ZeroedStatic};
-            oer_portable_memory::arena! {
+            oer_portable_memory_dma::arena! {
                 pub(crate) Rx: window crate::layouts::DmaWindow, count 8, size 128, floor 64,
                     placed by host_place as HostPlace in ".dma.bss.receive_test";
             }

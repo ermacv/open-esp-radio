@@ -27,6 +27,10 @@
 //!   up by a latch; neither end refuses, by the brand of a [`Grant`].
 //! - [`WakingSpscQueue`]: the queue whose ends wait, each told by a notify.
 //! - [`exchange`]: a question and its answer over two such places.
+//! - [`RequestSlot`]: one request at a time from a client to a server and its
+//!   answer back, in one place the server works in.
+//! - [`PriorityWaker`]: the notify of a consumer that may preempt the one that
+//!   tells it.
 
 #[cfg(test)]
 extern crate std;
@@ -34,8 +38,10 @@ extern crate std;
 pub mod exchange;
 mod latch;
 pub mod one_executor;
+mod priority;
 mod question;
 mod queue;
+mod request_slot;
 mod waking;
 mod word;
 
@@ -43,6 +49,7 @@ mod word;
 pub use oer_portable_waker::AtomicWaker;
 
 pub use latch::{Latch, LatchRaise, LatchSet, LatchTake};
+pub use priority::PriorityWaker;
 pub use question::{AnswerPermit, Answerer, Ask, Asked, Asker, Question};
 pub use queue::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
@@ -50,6 +57,7 @@ pub use queue::{
     CirculationReceive, CirculationSend, CirculationTake, Ends, Grant, Ticket, Tickets, Whole,
     generation,
 };
+pub use request_slot::{InPlaceClient, InPlaceServer, RequestSlot};
 pub use waking::{
     NotifyCell, QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSendPermit,
     WakingSpscSender,

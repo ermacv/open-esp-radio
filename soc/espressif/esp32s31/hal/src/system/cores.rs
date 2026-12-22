@@ -54,7 +54,7 @@ use core::{
 };
 
 use oer_portable_diagnostics::Note;
-use oer_portable_memory::{Claim, ClaimCell, Held, HoldKey};
+use oer_portable_memory_placement::{Claim, ClaimCell, Held, HoldKey};
 use oer_portable_mmio::Placement;
 use oer_soc_espressif_family_boot::drivers::cores::{
     self as driver, CoreState, STALL_POLLS, Stopped, Unconfirmed,

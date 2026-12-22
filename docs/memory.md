@@ -61,10 +61,10 @@ generate --chip <chip> --print <dir>` writes them to read.
   and `.dma.data`: [placement rustdoc](../soc/espressif/family/platform/runtime/src/placement.rs).
 - `retained_static!` places reset-retained RTC records with a claim in
   zeroed SRAM: [placement rustdoc](../soc/espressif/family/platform/runtime/src/placement.rs)
-  and [retained storage](../portable/memory/src/retained.rs).
+  and [retained storage](../portable/memory/placement/src/retained.rs).
 - `zeroed_static!` provides an all-zero initializer for statics in regions
-  the boot clears: [zeroed storage rustdoc](../portable/memory/src/zeroed.rs)
-  in [`oer-portable-memory`](../portable/memory/src/lib.rs).
+  the boot clears: [zeroed storage rustdoc](../portable/memory/placement/src/zeroed.rs)
+  in [`oer-portable-memory-placement`](../portable/memory/placement/src/lib.rs).
 - Executor running-context storage has one slot for each facts-defined hart.
   Executor identities remain global software-source identities; each has one
   word that names the hart that claimed it. The runtime's

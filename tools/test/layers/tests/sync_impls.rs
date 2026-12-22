@@ -7,7 +7,7 @@
     clippy::expect_used,
     reason = "test code: a test may panic"
 )]
-//! Unsafe Sync/Send implementations belong to the memory core.
+//! Unsafe Sync/Send implementations belong to memory's two homes.
 use std::{
     collections::BTreeMap,
     io,
@@ -18,21 +18,25 @@ use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 // Exact lexical counts, including tests: remove or reduce an entry when its
-// implementations move to oer-portable-memory. No new exceptions belong here.
+// implementations move to one of `HOMES`. No new exceptions belong here.
+const HOMES: [&str; 2] = ["portable/memory/dma", "portable/memory/placement"];
 const EXCEPTIONS: &[(&str, usize)] = &[
     ("soc/espressif/family/platform/executor/src/task.rs", 1),
     // The waker cell's home: sharing it is the crate's whole purpose.
     ("portable/waker/src/lib.rs", 1),
-    // The hand-over's queue, moved from oer-portable-memory with its one
+    // The hand-over's queue, moved from the memory core with its one
     // implementation: its slots are shared by its two ends.
     ("portable/hand-over/src/queue.rs", 1),
-    // The level task's place, moved from oer-portable-memory to its one
+    // The request slot, moved from the memory core: its one place is entered
+    // by the side its state names.
+    ("portable/hand-over/src/request_slot.rs", 1),
+    // The level task's place, moved from the memory core to its one
     // reader: its line's entry and its owner enter it at disjoint times.
     (
         "soc/espressif/family/platform/executor/src/level/place.rs",
         1,
     ),
-    // The handler cell, moved from oer-portable-memory to the interrupt
+    // The handler cell, moved from the memory core to the interrupt
     // table: the cell hands its value to the handler's context.
     (
         "soc/espressif/family/platform/interrupt-table/src/handler_cell.rs",
@@ -122,8 +126,8 @@ fn violations(fs: &dyn FileSystem, root: &Path, exceptions: &[(&str, usize)]) ->
             .skip(1)
             .find(|directory| kind(fs, &directory.join("Cargo.toml")) == Some(Kind::File))
             .expect("each source has a package manifest");
-        if owner.strip_prefix(root).expect("package is below root") == Path::new("portable/memory")
-        {
+        let package = owner.strip_prefix(root).expect("package is below root");
+        if HOMES.iter().any(|home| package == Path::new(home)) {
             continue;
         }
         let text = read_to_string(fs, &path).expect("source is readable");
@@ -258,15 +262,17 @@ fn an_exception_does_not_allow_more_impls_or_another_file() {
 #[test]
 fn memory_ownership_does_not_extend_to_other_packages_even_in_tests() {
     for package in [
+        "portable/memory/dma",
+        "portable/memory/placement",
         "portable/memory",
-        "portable/memory-extra",
-        "portable/memory/nested",
+        "portable/memory/dma-extra",
+        "portable/memory/placement/nested",
     ] {
         for file in ["src/lib.rs", "tests/sharing.rs"] {
             let fs = fixture(package, file, "struct Cell; unsafe impl Send for Cell {}");
             assert_eq!(
                 violations(&fs, Path::new(TREE), &[]).is_empty(),
-                package == "portable/memory"
+                HOMES.contains(&package)
             );
         }
     }

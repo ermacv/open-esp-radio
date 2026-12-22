@@ -10,7 +10,7 @@
 use core::marker::PhantomData;
 
 use oer_portable_hand_over::{QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
-use oer_portable_memory::ClaimCell;
+use oer_portable_memory_placement::ClaimCell;
 use oer_portable_waker::AtomicWaker;
 use static_cell::ConstStaticCell;
 
@@ -100,10 +100,9 @@ where
     /// The group's end.
     pub fn take_second(&'static self) -> Result<End<B, A, N, S, C>, ChannelError> {
         let (receive, send) = self.second.take().map_err(|refusal| match refusal {
-            oer_portable_memory::Claim::Empty => ChannelError::NotSplit,
-            oer_portable_memory::Claim::Lent | oer_portable_memory::Claim::Kept => {
-                ChannelError::Taken
-            }
+            oer_portable_memory_placement::Claim::Empty => ChannelError::NotSplit,
+            oer_portable_memory_placement::Claim::Lent
+            | oer_portable_memory_placement::Claim::Kept => ChannelError::Taken,
         })?;
         Ok(End {
             send,

@@ -1135,7 +1135,7 @@ for writing (its setter takes the number, or a write range that holds every
 name) has `From` of its enum into the setter's type, so a writer passes a
 name without converting it to a number; a name outside the write range has
 no conversion. A
-field with a `pointer` fact takes `oer_portable_memory::DmaRef<Layout>` of its target
+field with a `pointer` fact takes `oer_portable_memory_dma::DmaRef<Layout>` of its target
 layout, or the window's `DmaWindowAddress` for a raw buffer, and stores its
 encoding (`member-offset` added, shifted, its width kept), and
 `clear_<field>()` stores its zero image, no address; a high field has

@@ -43,7 +43,7 @@ use core::num::NonZeroU16;
 
 use oer_portable_bounded::bits::U32;
 use oer_portable_bounded::{Index, Length};
-use oer_portable_memory::Occupied;
+use oer_portable_memory_placement::Occupied;
 use oer_portable_settle::SettleCounter;
 use oer_protocols_ieee80211_contracts_port::{
     AggregateEnd, AggregateOutcome, AggregatePpdu, Air as AirTaken, BlockAckReport, CHAIN_FRAMES,

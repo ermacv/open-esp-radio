@@ -136,7 +136,7 @@ fn a_wait_let_go_leaves_the_question_for_the_next() {
 
 #[test]
 fn each_end_is_woken_by_the_other_through_its_own_notify() {
-    use oer_portable_sync::PriorityWaker;
+    use crate::PriorityWaker;
     let mut exchange =
         Exchange::<u8, u8, _, _>::with_notifies(PriorityWaker::new(), AtomicWaker::new());
     let (asking, mut answering) = exchange.split();

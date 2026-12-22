@@ -1,6 +1,6 @@
 //! A request from a task of one executor to a task of an executor on another
 //! hart, and its answer: one in-place request slot
-//! ([`oer_portable_memory::RequestSlot`], which stores no waker)
+//! ([`oer_portable_hand_over::RequestSlot`], which stores no waker)
 //! and the two executors' signals, which carry only readiness.
 //!
 //! The client posts a request with its deadline into the idle slot
@@ -40,7 +40,7 @@ use core::{
 };
 
 use oer_portable_clock::Timer;
-use oer_portable_memory::{InPlaceClient, InPlaceServer, RequestSlot};
+use oer_portable_hand_over::{InPlaceClient, InPlaceServer, RequestSlot};
 use oer_portable_time::Instant;
 use oer_soc_espressif_family_platform_interrupt_table::signal::{
     self, ForeignContext, IrqSignal, SignalExecutor,

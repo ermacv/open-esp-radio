@@ -60,9 +60,9 @@ impl QueueNotify for AtomicWaker {
     }
 }
 
-impl QueueNotify for oer_portable_sync::PriorityWaker {
+impl QueueNotify for crate::PriorityWaker {
     fn register(&self, cx: &mut Context<'_>) {
-        oer_portable_sync::PriorityWaker::register(self, cx.waker());
+        crate::PriorityWaker::register(self, cx.waker());
     }
     fn notify(&self) {
         self.wake();

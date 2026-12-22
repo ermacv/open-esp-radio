@@ -11,12 +11,12 @@ description = "What the family's application entry shares across chips: the boot
 [dependencies]
 oer-portable-bounded = { path = "../../../../portable/bounded" }
 oer-portable-hand-over = { path = "../../../../portable/hand-over" }
-oer-portable-memory = { path = "../../../../portable/memory" }
+oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-portable-waker = { path = "../../../../portable/waker" }
 static_cell.workspace = true
 
 [dev-dependencies]
-oer-portable-memory = { path = "../../../../portable/memory", features = ["test-support"] }
+oer-portable-memory-placement = { path = "../../../../portable/memory/placement", features = ["test-support"] }
 
 [lints]
 workspace = true

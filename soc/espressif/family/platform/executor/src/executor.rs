@@ -1,10 +1,10 @@
 use crate::SoftwareInterrupt;
 use core::{marker::PhantomData, task::Context};
-use oer_portable_memory::signal::SignalList;
+use oer_portable_memory_placement::signal::SignalList;
 use oer_soc_espressif_family_platform_port::ExecutorPlatform;
 
 use crate::{Failure, Fault};
-use oer_portable_memory::ExecutionContext;
+use oer_portable_memory_placement::ExecutionContext;
 use oer_soc_espressif_family_platform_interrupt_table::{
     Entry, SourceNumber,
     signal::{ContextToken, ForeignTask, IrqSignal, SignalExecutor},
@@ -34,7 +34,7 @@ struct WorkPending([AtomicU8; SOFTWARE_INTERRUPT_COUNT]);
 // `u8` (its documented guarantee). Zero means a clear wake flag.
 unsafe impl bytemuck::Zeroable for WorkPending {}
 
-oer_portable_memory::zeroed_static! {
+oer_portable_memory_placement::zeroed_static! {
     /// Placement: critical SRAM, where the executor's interrupt context reads it.
     static WORK_PENDING: WorkPending = zeroed in oer_soc_espressif_family_platform_layout::section!(".critical.bss", "executor");
 }

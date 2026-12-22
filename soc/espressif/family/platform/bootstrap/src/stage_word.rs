@@ -11,7 +11,7 @@
 
 use oer_soc_espressif_family_platform_layout::boot_stage::BootStage;
 
-oer_portable_memory::__retained_static! {
+oer_portable_memory_placement::__retained_static! {
     static WORD: u32,
     in oer_soc_espressif_family_platform_layout::section!(".retained.boot_stage"),
     held in oer_soc_espressif_family_platform_layout::section!(".critical.bss", "boot_stage");

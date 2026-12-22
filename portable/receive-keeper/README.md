@@ -15,7 +15,7 @@ Its policy, unit by unit in the walk's order:
 
 Down goes one sum, `Down`: a rebound buffer with its frame's bytes, or a long
 place with the chain's. Spares and long places come up on queues of their
-own. The ends are `oer-portable-memory`'s affine SPSC ends, held in the
+own. The ends are `oer-portable-hand-over`'s affine SPSC ends, held in the
 keeper's owner's place (`Ends`); their other ends belong to the consumer.
 
 An entry keeps one order, so that nothing is taken from a queue before the

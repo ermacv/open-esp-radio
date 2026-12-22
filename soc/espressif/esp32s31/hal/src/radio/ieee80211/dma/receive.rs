@@ -30,8 +30,8 @@
 
 use core::mem::MaybeUninit;
 
-use oer_portable_memory::Occupied;
-use oer_portable_memory::arena::{Arena, Brand, BufferIndex, Handle, Quiet, Released, Span};
+use oer_portable_memory_dma::arena::{Arena, Brand, BufferIndex, Handle, Quiet, Released, Span};
+use oer_portable_memory_placement::Occupied;
 use oer_portable_settle::{Settle, SettleCounter, SettleLimit, Unsettled, settle};
 
 use oer_portable_bounded::Index;
@@ -250,7 +250,7 @@ pub struct RxRingParts<B: Brand, const BYTES: usize, const N: usize, W> {
 /// ```compile_fail,E0382
 /// use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{RxRing, Walker, WalkerStart};
-/// use oer_portable_memory::arena::Brand;
+/// use oer_portable_memory_dma::arena::Brand;
 /// fn twice<B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize, W: Walker>(
 ///     ring: &mut RxRing<B, BYTES, N, W>,
 ///     start: WalkerStart,

@@ -16,7 +16,7 @@ use core::{
     sync::atomic::{AtomicPtr, AtomicU8, Ordering},
 };
 
-use oer_portable_memory::zeroed::{Zeroable, zeroed};
+use oer_portable_memory_placement::zeroed::{Zeroable, zeroed};
 
 /// No value; the zero state.
 const EMPTY: u8 = 0;

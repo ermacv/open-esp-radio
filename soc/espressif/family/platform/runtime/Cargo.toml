@@ -15,7 +15,7 @@ bytemuck = { version = "1.25.2", default-features = false, features = ["derive"]
 oer-portable-diagnostics = { path = "../../../../../portable/diagnostics" }
 oer-soc-espressif-family-boot = { path = "../../boot" }
 oer-soc-espressif-family-platform-layout.workspace = true
-oer-portable-memory = { path = "../../../../../portable/memory" }
+oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
 oer-portable-mmio = { path = "../../../../../portable/mmio" }
 oer-portable-riscv = { path = "../../../../../portable/riscv" }
 oer-portable-time = { path = "../../../../../portable/time" }

@@ -294,7 +294,7 @@ pub fn current_hart_interrupt_stack_free_bytes() -> usize {
 }
 
 #[cfg(all(target_arch = "riscv32", oer_profile))]
-oer_portable_memory::zeroed_static! {
+oer_portable_memory_placement::zeroed_static! {
     /// Each hart's interrupted `ra` at its most recent interrupt entry,
     /// which every entry stores right after it saved the interrupted
     /// registers (`RECORD_RA` in the trap assembly). In SRAM, which the

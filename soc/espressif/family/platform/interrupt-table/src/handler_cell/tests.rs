@@ -1,7 +1,7 @@
 use core::ptr;
 
 use super::*;
-use oer_portable_memory::zeroed::ZeroedStatic;
+use oer_portable_memory_placement::zeroed::ZeroedStatic;
 
 #[test]
 fn a_cell_is_empty_until_installed() {
