@@ -1,6 +1,7 @@
 # oer-chips-esp32s31-radio-ieee80211-port
 
-The ESP32-S31 Wi-Fi port's receive side over the HAL's receive ring.
+The ESP32-S31 Wi-Fi port over the HAL: its receive side over the receive
+ring, its transmit device (`transmit`) and the MAC's run (`run`).
 
 - **The keeper** (`keep`) is a level task's future: the task of its own
   level, between the MAC handler above it and the port's task below it.
@@ -38,6 +39,21 @@ The ESP32-S31 Wi-Fi port's receive side over the HAL's receive ring.
 - **The MAC bank's enable word** is held as a guard of two states, `Masked`
   and `Unmasked`, over one core whose drop masks every source. A way out of
   any scope masks the bank.
+- **The MAC's run** (`run::MacRun`) is a place that holds the MAC's
+  registers, its clocks' proof and the power bank, open. `now` lends the view
+  of the state it is in: `Up`, which may `quiet`; `Quiet`, which may `resume`;
+  `Out`, a MAC that did not go idle.
+  - `quiet` asks the MAC to stop and waits until it is idle, 45 µs at most, so
+    that the PHY may tune. It takes the proof that no chain is out
+    (`NothingOut`), which the shut gate's view, the transmit half's answer
+    (`TxAir::nothing_out`) or queues' rights given to no device make. The
+    walker, the ring, its keeper and the banks stay as they are.
+  - `halt` ends the run from any state: the station's TBTT and TSF and the
+    access point's TSF stopped, the power bank masked, the MAC asked to stop.
+    The MAC goes to the radio's domain, whose reset of its block ends every
+    stop.
+  - The module's page lists every word a run switches on with what switches it
+    off, and what stays.
 - **The ring's state** is the keeper's to read: the port asks with its one
   permit (`oer_portable_hand_over::Question`) and takes the one answer, which
   gives the permit back.

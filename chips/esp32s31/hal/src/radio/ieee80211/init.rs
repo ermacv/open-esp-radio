@@ -113,12 +113,12 @@ pub struct MacPrepared {
 
 /// The MAC block's reset after a stop, in its two parts: the walker's edge,
 /// then the MAC's stop request and its hold, preceded it. Only
-/// [`RadioDomain::reset_stopped_wifi_mac_block`] makes it, beside the
+/// [`RadioDomain::reset_halted_wifi_mac`] makes it, beside the
 /// block's [`MacBlockReset`]. The receive ring's release takes the receive
 /// part, the transmit queues' rights the transmit part; the stop's
 /// procedure takes both.
 ///
-/// [`RadioDomain::reset_stopped_wifi_mac_block`]: crate::radio::domain::RadioDomain::reset_stopped_wifi_mac_block
+/// [`RadioDomain::reset_halted_wifi_mac`]: crate::radio::domain::RadioDomain::reset_halted_wifi_mac
 #[must_use = "the receive ring's release and the transmit queues take its parts"]
 pub struct MacStopReset {
     pub receive: RxStopReset,

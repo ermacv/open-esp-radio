@@ -32,6 +32,8 @@ use crate::ours::Counting;
 pub mod ampdu_delimiters;
 pub mod bt_tx_pwctrl;
 pub mod he_ampdu_length;
+pub mod mac_quiet;
+pub mod mac_stop;
 pub mod open_i2c;
 mod rates;
 pub mod tsens;
@@ -151,6 +153,9 @@ pub enum Start {
     RomInLibrary,
     /// A function of the library, in the same image, started the same way.
     InLibrary,
+    /// A function of the MAC library, in an image of its own: the pinned
+    /// `libpp.a` over the ROM. Nothing runs before it.
+    Mac,
 }
 
 /// The library's installer of its leaves into the ROM's function table
@@ -299,6 +304,9 @@ pub struct Pair<C: Copy + 'static> {
     /// Whether what the function answers is compared, after its other steps.
     pub answers: Answers,
     pub cases: &'static [C],
+    /// What each word reads, on both sides, until a side writes it and where
+    /// no model answers it.
+    pub fill: u32,
     /// The models a case runs over, made fresh for each side.
     pub models: fn(C) -> Devices,
     /// Our side: our procedure for a case called over the blocks of the
@@ -339,17 +347,18 @@ impl Ran {
 
 impl<C: Copy> Pair<C> {
     /// Run `case`: ours, then the vendor's from `image` (already started as
-    /// [`Self::start`] says, its installer at `installer`), each call to
+    /// [`Self::start`] says, its installer, where the start has one, at
+    /// `installer`), each call to
     /// `hold` taken as a hold. The vendor's steps are its function's alone.
     pub fn run(
         &self,
         image: &Image,
-        (installer, entry): (Address<Space>, Address<Space>),
+        (installer, entry): (Option<Address<Space>>, Address<Space>),
         hold: Option<Address<Space>>,
         case: C,
     ) -> Ran {
         let mut ours_log = JournalLog::marked((self.models)(case));
-        let memories = RadioMemories::new(&mut ours_log, 0);
+        let memories = RadioMemories::new(&mut ours_log, self.fill);
         let ended = {
             let log = &ours_log;
             let counter = Counting::new(log);
@@ -369,7 +378,7 @@ impl<C: Copy> Pair<C> {
         };
         let ours_end = ended.map(|_| ());
         let mut vendor_log = JournalLog::marked((self.models)(case));
-        let _placed: RadioMemories = RadioMemories::new(&mut vendor_log, 0);
+        let _placed: RadioMemories = RadioMemories::new(&mut vendor_log, self.fill);
         let answered: Vec<(Address<Space>, u32)> = self
             .answered
             .iter()
@@ -407,30 +416,46 @@ impl<C: Copy> Pair<C> {
                 }
             }
         }
-        let (installed, read) = run::run_after(
-            &image,
-            (installer, &[]),
-            &[],
-            (entry, |_: &Memory| (self.arguments)(case)),
-            run::Calls {
-                hold,
-                answered: &answered,
-                marked: &[],
-                span: None,
-                paired: &[],
-                overridden: &[],
-            },
-            &vendor_log,
-            &mut |_, _| {},
-        );
-        let (vendor_end, begins, left, answer) = match read {
-            Some(read) => (
-                read.run.ended,
-                read.begins,
-                Some(read.left),
-                read.run.answer,
-            ),
-            None => (installed.ended, 0, None, None),
+        let calls = run::Calls {
+            hold,
+            answered: &answered,
+            marked: &[],
+            span: None,
+            paired: &[],
+            overridden: &[],
+        };
+        let (vendor_end, begins, left, answer) = match installer {
+            Some(installer) => {
+                let (installed, read) = run::run_after(
+                    &image,
+                    (installer, &[]),
+                    &[],
+                    (entry, |_: &Memory| (self.arguments)(case)),
+                    calls,
+                    &vendor_log,
+                    &mut |_, _| {},
+                );
+                match read {
+                    Some(read) => (
+                        read.run.ended,
+                        read.begins,
+                        Some(read.left),
+                        read.run.answer,
+                    ),
+                    None => (installed.ended, 0, None, None),
+                }
+            }
+            None => {
+                let ran = run::run(
+                    &image,
+                    entry,
+                    &(self.arguments)(case),
+                    calls,
+                    &vendor_log,
+                    &mut |_, _| {},
+                );
+                (ran.ended, 0, None, ran.answer)
+            }
         };
         let mut vendor = steps(vendor_log.entries().get(begins..).unwrap_or_default());
         if let (Some(structures), Some(left)) = (&self.structures, &left) {
@@ -472,11 +497,17 @@ pub enum Paired {
     /// `rx11AXRate2AMPDULimit`'s longest HE aggregate of a rate against the
     /// longest ours makes.
     HeAmpduLength,
+    /// `hal_mac_deinit`, the MAC asked to stop around a move of the channel,
+    /// against our quiet.
+    MacQuiet,
+    /// `hal_deinit`, the words the vendor's stop takes back in the MAC's
+    /// block, against what our stop writes of them.
+    MacStop,
 }
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::TsensReadInit,
@@ -484,6 +515,8 @@ impl Paired {
         Self::BtTxPwctrl,
         Self::AmpduDelimiters,
         Self::HeAmpduLength,
+        Self::MacQuiet,
+        Self::MacStop,
     ];
 
     /// The pair's name.
@@ -496,6 +529,8 @@ impl Paired {
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.name,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.name,
             Self::HeAmpduLength => he_ampdu_length::PAIR.name,
+            Self::MacQuiet => mac_quiet::PAIR.name,
+            Self::MacStop => mac_stop::PAIR.name,
         }
     }
 
@@ -509,6 +544,8 @@ impl Paired {
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.vendor,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.vendor,
             Self::HeAmpduLength => he_ampdu_length::PAIR.vendor,
+            Self::MacQuiet => mac_quiet::PAIR.vendor,
+            Self::MacStop => mac_stop::PAIR.vendor,
         }
     }
 
@@ -522,6 +559,23 @@ impl Paired {
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.differences.len(),
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.differences.len(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.differences.len(),
+            Self::MacQuiet => mac_quiet::PAIR.differences.len(),
+            Self::MacStop => mac_stop::PAIR.differences.len(),
+        }
+    }
+
+    /// How the vendor's side of the pair starts.
+    pub const fn start(self) -> Start {
+        match self {
+            Self::TsensTempRead => tsens::PAIR.start,
+            Self::OpenI2cXpd => open_i2c::PAIR.start,
+            Self::TsensReadInit => tsens_init::PAIR.start,
+            Self::TxdcPwdet => txdc_pwdet::PAIR.start,
+            Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.start,
+            Self::AmpduDelimiters => ampdu_delimiters::PAIR.start,
+            Self::HeAmpduLength => he_ampdu_length::PAIR.start,
+            Self::MacQuiet => mac_quiet::PAIR.start,
+            Self::MacStop => mac_stop::PAIR.start,
         }
     }
 
@@ -530,7 +584,7 @@ impl Paired {
     pub fn report(
         self,
         image: &Image,
-        functions: (Address<Space>, Address<Space>),
+        functions: (Option<Address<Space>>, Address<Space>),
         hold: Option<Address<Space>>,
     ) -> (String, usize, usize) {
         match self {
@@ -557,6 +611,12 @@ impl Paired {
             Self::HeAmpduLength => report(&he_ampdu_length::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
+            Self::MacQuiet => report(&mac_quiet::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::MacStop => report(&mac_stop::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
         }
     }
 }
@@ -566,7 +626,7 @@ impl Paired {
 fn report<C: Copy>(
     pair: &Pair<C>,
     image: &Image,
-    functions: (Address<Space>, Address<Space>),
+    functions: (Option<Address<Space>>, Address<Space>),
     hold: Option<Address<Space>>,
     label: impl Fn(&C) -> String,
 ) -> (String, usize, usize) {

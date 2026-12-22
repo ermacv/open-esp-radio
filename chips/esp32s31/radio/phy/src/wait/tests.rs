@@ -14,7 +14,7 @@ mod delays {
     use crate::record::{ExhaustedWait, PhyRecord, Transaction, WaitSite};
 
     /// The site the cases' waits name.
-    const SITE: WaitSite = WaitSite::ChannelMacIdle;
+    const SITE: WaitSite = WaitSite::WakeFrequencyReady;
 
     fn poll<F: core::future::Future>(future: core::pin::Pin<&mut F>) -> Poll<F::Output> {
         future.poll(&mut Context::from_waker(Waker::noop()))

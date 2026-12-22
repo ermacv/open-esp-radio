@@ -162,7 +162,13 @@ impl<
     /// The port's start over the published ring, its walker enabled: the
     /// keeper started with it (the acceptance point), then the bank's mask
     /// published. Refuses nothing.
-    pub fn start<'e, E: BankEnable, R: KeeperRing<W, Buffer = B>, P, const LONGEST: usize>(
+    pub fn start<
+        'e,
+        E: BankEnable<Mask = MacInterruptMask>,
+        R: KeeperRing<W, Buffer = B>,
+        P,
+        const LONGEST: usize,
+    >(
         &mut self,
         at: AtRest<K, B, P, L, LONGEST, DOWN, SPARES, PLACES, W>,
         ring: R,

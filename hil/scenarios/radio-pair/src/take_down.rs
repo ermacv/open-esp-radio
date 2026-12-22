@@ -186,7 +186,7 @@ pub(crate) fn again(
 }
 
 /// The sender's frames to the receiver in one window.
-fn traffic(cx: &mut Cx<'_>) -> Result<Result<(), String>, Failure> {
+pub(crate) fn traffic(cx: &mut Cx<'_>) -> Result<Result<(), String>, Failure> {
     let posted = cx.device(SENDER)?.post(Burst {
         to: To::Receiver { length: LENGTH },
         frames: FRAMES,

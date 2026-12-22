@@ -580,8 +580,7 @@ its ASSERTs over the low DMA address bits are the proof.
 The PHY's registers are lent from the radio domain by borrow and add no
 unsafe code: `RadioDomain::phy_hardware` and `phy_loan` give `PhyHardware`
 and `PhyLoan`, short borrows of the domain's own fields; letting one go
-gives nothing back, because nothing left the domain. A channel operation's
-`RadioChannelHal` borrows the domain and the client's MAC the same way.
+gives nothing back, because nothing left the domain.
 `oer-portable-memory` holds the shared proofs for executor-crossing storage.
 `ExecutionContext` is the unsafe execution-identity contract; its `Sharing`
 marker distinguishes a globally exclusive context from each constructing

@@ -1,7 +1,6 @@
 //! The PHY's owner over a radio domain placed on a journal: each operation
 //! runs whole, over the devices' models, through the guard and the views the
-//! owner has on the chip. The channel's registers alone are lent otherwise:
-//! on the chip Wi-Fi's client lends them, and it is placed on the chip.
+//! owner has on the chip.
 
 use core::cell::Cell;
 
@@ -171,23 +170,13 @@ const FOURTEEN: ChannelRequest = ChannelRequest {
     width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
 };
 
-/// RF tuned to `request` by the channel's procedure.
+/// RF tuned to `request`.
 fn tuned<'g, 'a, 'l>(
     open: Open<'g, 'a, 'l>,
     sensor: &Sensor<'_, 'l>,
     request: ChannelRequest,
 ) -> Result<Open<'g, 'a, 'l>, PhyFault> {
-    open.tune_with(request, |place, request| {
-        let mut clocked = place.module.clocked();
-        crate::target_port::channel::channel::<_, _, _>(
-            place.timer,
-            &mut clocked.sensed(sensor),
-            &mut NoopPhyObserver,
-            &mut place.state,
-            crate::analog::pbus::ForceTxRxDepth::Outermost,
-            request,
-        )
-    })
+    open.select_channel(sensor, request, &mut NoopPhyObserver)
 }
 
 // The clock's words, an operation a case.
@@ -521,7 +510,7 @@ fn a_wake_let_go_leaves_the_phy_up_and_offers_nothing() {
 // What the views tell.
 
 #[test]
-fn the_last_pass_and_the_record_outlive_rf_closed_and_a_failure() {
+fn the_last_pass_and_the_record_outlive_rf_closed() {
     let at = Instant::from_micros(7);
     let command = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0);
     ready(|_log, place, sensor| {
@@ -542,9 +531,21 @@ fn the_last_pass_and_the_record_outlive_rf_closed_and_a_failure() {
             open.state().record().last().map(|last| last.site),
             Some(WaitSite::WakePbusClear)
         );
-        let failed = open.tune_with(FOURTEEN, |_place, _request| Err(PhyFault));
-        assert!(failed.is_err());
-        assert_eq!(phy.state().record().count(), 1, "the guard tells it still");
+    });
+}
+
+/// A failed operation takes no view of the state away: the guard tells the
+/// last pass and the record, the failure's wait added.
+#[test]
+fn the_last_pass_and_the_record_outlive_a_failure() {
+    let at = Instant::from_micros(7);
+    stuck(|_log, place, sensor| {
+        let mut phy = opened(place);
+        phy.0.state.mark_tracked(at);
+        assert!(tuned(open(&mut phy), sensor, FOURTEEN).is_err());
+        assert!(is_out(&mut phy));
+        assert_eq!(phy.state().tracked_at(), Some(at));
+        assert_eq!(phy.state().record().count(), 1);
     });
 }
 
@@ -599,5 +600,62 @@ fn a_channel_tuned_is_every_later_view_s() {
         assert_eq!(woken.channel(), FOURTEEN);
         assert_eq!(number(woken.calibration_snapshot()), 14);
         assert_eq!(open(&mut phy).channel(), FOURTEEN);
+    });
+}
+
+/// The wake tunes the synthesizer to the channel RF was closed on, not to the
+/// registration's.
+#[test]
+fn a_wake_tunes_the_channel_rf_was_closed_on() {
+    let frequency = |open: &mut Open<'_, '_, '_>| {
+        oer_chips_esp32s31_hal::radio::phy::frequency::observe(&mut open.hardware())
+    };
+    ready(|_log, place, sensor| {
+        let mut phy = registered(place, sensor);
+        let registration = frequency(&mut open(&mut phy));
+        let mut tuned = tuned(open(&mut phy), sensor, FOURTEEN).expect("the tuning ends");
+        let fourteen = frequency(&mut tuned);
+        assert_ne!(fourteen, registration);
+        let closed = tuned.close(sensor).expect("the close ends");
+        let mut woken = run(closed.wake()).expect("the wake ends");
+        assert_eq!(frequency(&mut woken), fourteen);
+    });
+}
+
+/// A tracking pass that ended is the state's last one: the next is due a
+/// period after it, not at once.
+#[test]
+fn a_pass_that_ended_is_the_last_one() {
+    ready(|_log, place, sensor| {
+        let mut phy = registered(place, sensor);
+        assert_eq!(phy.state().tracked_at(), None);
+        let mut open = open(&mut phy);
+        let measured = open
+            .measure_temperature(sensor, &mut NoopPhyObserver)
+            .expect("the sensor reads");
+        let (open, _outcome) = open
+            .track(sensor, NoopPhyObserver, measured.decide(EVERY))
+            .expect("the pass ends");
+        assert!(open.state().tracked_at().is_some());
+    });
+}
+
+/// A registration writes the state whole: nothing of the last guard's life is
+/// in it.
+#[test]
+fn a_second_registration_begins_from_a_new_state() {
+    let command = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0);
+    ready(|_log, place, sensor| {
+        let phy = registered(place, sensor);
+        let first = *phy.state().record();
+        phy.0.state.mark_tracked(Instant::from_micros(7));
+        phy.0
+            .state
+            .record_mut()
+            .exhausted(WaitSite::WakePbusClear, Transaction::Pbus(command));
+        drop(phy);
+        let phy = registered(place, sensor);
+        assert_eq!(phy.state().tracked_at(), None);
+        assert_eq!(*phy.state().record(), first);
     });
 }

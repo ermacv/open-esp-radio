@@ -104,8 +104,8 @@ proofs chain one atom to the next, each made by one HAL operation:
 | `RxRing::enable_walker` | `WalkerStart` | `WalkerEnabled` |
 | `WifiMacHal::start_receive` | `&WalkerEnabled` | |
 | `RxRing::stop_walker` | `WalkerEnabled` | `WalkerEdge` |
-| `WifiMacHal::request_stop` | `WalkerEdge` | `StopRequested` |
-| `RadioDomain::reset_stopped_wifi_mac_block` | `StopRequested` | `MacBlockReset`, `MacStopReset` (its `receive` and `transmit` parts) |
+| `HaltedMac::halt` | the MAC's registers and its clocks' proof, `WalkerEdge` | `HaltedMac` |
+| `RadioDomain::reset_halted_wifi_mac` | `HaltedMac` | `ResetMac`: what the halt took, `MacBlockReset`, `MacStopReset` (its `receive` and `transmit` parts) |
 | `RxRing::release` | the ring, `MacStopReset::receive` | `RxRingParts`, every buffer's handle |
 | `TxStopReset::split` | `MacStopReset::transmit` | one `TxReset` a queue, which takes the queue's right (`TxReset::retire`) |
 

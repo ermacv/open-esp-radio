@@ -1404,9 +1404,9 @@ This section describes what the build holds.
   reached through it.
   The domain is built once in the place its owner
   gives (`RadioHardware::split`) and the reunion empties that place. No
-  function of the PHY's path fails to return. The channel's registers are
-  the client's `RadioChannelHal`, a borrow of the domain and the MAC. There
-  is no RF-window calendar. Grant-protect requests bracket RF-sensitive work
+  function of the PHY's path fails to return. A channel is tuned over the
+  domain alone; the MAC around it is its port's (Wi-Fi's run: quiet, the
+  tune, running again). There is no RF-window calendar. Grant-protect requests bracket RF-sensitive work
   without proving an exclusive RF grant. Calibration
   matches the vendor when each field stays within the vendor's spread for
   that field, measured in the same run on the same board; the comparison

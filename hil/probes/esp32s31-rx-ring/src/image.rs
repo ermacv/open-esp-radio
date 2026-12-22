@@ -1354,6 +1354,8 @@ pub(crate) enum Answer {
     LevelRestarted(service::LevelRestarted),
     RestoreTable(service::RestoreTable),
     LastPassed(service::LastPassed),
+    Moved(service::Moved),
+    ResetWords(service::ResetWordsRead),
     Agreed(service::Agreed),
     Marked(service::Marked),
 }
@@ -1367,6 +1369,18 @@ impl From<service::Agreed> for Answer {
 impl From<service::Marked> for Answer {
     fn from(answer: service::Marked) -> Self {
         Self::Marked(answer)
+    }
+}
+
+impl From<service::Moved> for Answer {
+    fn from(answer: service::Moved) -> Self {
+        Self::Moved(answer)
+    }
+}
+
+impl From<service::ResetWordsRead> for Answer {
+    fn from(answer: service::ResetWordsRead) -> Self {
+        Self::ResetWords(answer)
     }
 }
 
@@ -1517,6 +1531,8 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::LevelRestarted(answer) => frame.write(answer),
             Self::RestoreTable(answer) => frame.write(answer),
             Self::LastPassed(answer) => frame.write(answer),
+            Self::Moved(answer) => frame.write(answer),
+            Self::ResetWords(answer) => frame.write(answer),
             Self::Agreed(answer) => frame.write(answer),
             Self::Marked(answer) => frame.write(answer),
         }
@@ -1728,6 +1744,11 @@ const CLOSE: u32 = 13;
 const WAKE: u32 = 14;
 /// A power turn's failure: the phase it names, its step the index.
 const POWER_TURN: u32 = 15;
+/// A move's failure: the phase it names. The index 0x10 and above: the MAC did
+/// not go idle, its activity in the low bits.
+const MOVE: u32 = 22;
+/// The channel a move goes away to.
+const AWAY: u8 = 1;
 /// A take-down's phase.
 const TAKE_DOWN: u32 = 16;
 
@@ -1872,6 +1893,64 @@ pub(crate) fn modem_bus_clock() -> oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysC
             >(),
         )
     }
+}
+
+/// The words around a stop: while the MAC ran, and after the reset.
+type StopWords = (service::TakenBack, service::TakenBack);
+
+/// The words of the MAC's block that `hal_deinit` takes back, as they read.
+fn taken_back(
+    words: &oer_chips_esp32s31_hal::radio::ieee80211::registers::channel::MacTakenBackWords,
+) -> service::TakenBack {
+    use oer_chips_esp32s31_hal::radio::ieee80211::registers::channel::MacTakenBackBit;
+    service::TakenBack {
+        rx_active: words.priorities.rx_active,
+        rx_ack: words.priorities.rx_ack,
+        wifi_default: words.priorities.wifi_default,
+        set: words.set.members().fold(0, |set, bit| {
+            set | match bit {
+                MacTakenBackBit::DefaultPriority => 1,
+                MacTakenBackBit::StatisticsClear => 1 << 1,
+                MacTakenBackBit::AuxBit1 => 1 << 2,
+                MacTakenBackBit::HandshakeRequest => 1 << 3,
+                MacTakenBackBit::HandshakeReady => 1 << 4,
+            }
+        }),
+    }
+}
+
+/// The channel moved away and home, the ring up: the MAC quiet around the
+/// two tunes. A quiet MAC whose tune failed, and one that did not go idle, is
+/// the stop's.
+fn moved(
+    run: &mut crate::radio::MacRun<'_>,
+    phy: &mut Phy<'_, '_, '_>,
+    sensor: &PoweredTemperature<'_>,
+    queues: &TxQueues,
+    home: Ghz2_4Channel,
+    timer: &RadioTimer<'_>,
+    cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
+) -> Result<service::Moved, Failure> {
+    use oer_chips_esp32s31_radio_ieee80211_port::run::{NothingOut, Run};
+    let away = Ghz2_4Channel::mhz20(AWAY).map_err(|_| (MOVE, 0))?;
+    let dac = FirstDac::default();
+    let Run::Up(up) = run.now() else {
+        return Err((MOVE, 1));
+    };
+    let asked = cycles.sample();
+    // The receiver starts no chain: its queues' rights are idle.
+    let quiet = up
+        .quiet(NothingOut::from(queues), &cycles)
+        .map_err(|busy| (MOVE, 0x10 | u32::from(busy.activity.number())))?;
+    let quiet_cycles = cycles.sample().wrapping_sub(asked);
+    let began = timer.now();
+    crate::radio::tune(phy, sensor, away, timer, &dac)?;
+    crate::radio::tune(phy, sensor, home, timer, &dac)?;
+    let _up = quiet.resume();
+    Ok(service::Moved::Moved {
+        quiet_cycles,
+        deaf_micros: crate::radio::micros_between(began, timer.now()),
+    })
 }
 
 /// What a power turn gives back, RF open again: the turn's times, the
@@ -2053,12 +2132,8 @@ fn settle_sar_reset(timer: &RadioTimer<'_>) {
     oer_chips_esp32s31_radio_phy::wait::short_settle(timer, SAR_I2C_RESET_SETTLE);
 }
 
-/// The owners a turn passes through: the radio, the running MAC with its
-/// clocks' proof, the walker's interrupt banks, the cold start's inputs and
-/// the registered PHY.
+/// The cold start's inputs, which every turn's start takes again.
 struct Turns<'a> {
-    access: Option<(RadioAccess, WifiClocksOn)>,
-    power_irq: &'a mut MacPowerInterruptRegisters,
     sources: &'a mut crate::radio::Sources,
     mac: MacColdStartConfig,
     channel: Ghz2_4Channel,
@@ -2118,6 +2193,10 @@ fn refuse(
         ReceiverCommand::RestoreFields(_) => {
             answer(identity, || service::RestoreTable::Refused(refusal));
         }
+        ReceiverCommand::Move(_) => answer(identity, || service::Moved::Refused(refusal)),
+        ReceiverCommand::ResetWords(_) => {
+            answer(identity, || service::ResetWordsRead::Refused(refusal));
+        }
         ReceiverCommand::LastPass(_) => answer(identity, || service::LastPassed::Refused(refusal)),
         ReceiverCommand::Marks(_) => answer(identity, || service::Marked::Refused(refusal)),
         ReceiverCommand::Agreement(_) => answer(identity, || service::Agreed::Refused(refusal)),
@@ -2158,7 +2237,6 @@ async fn worker(
     let cycles = parts.cycles;
     let book = crate::radio::WaitBook::default();
     let timer = RadioTimer::counted(waits, cycles, &book);
-    let mut platform = ();
     let mut radio_memory = MaybeUninit::uninit();
     let mut phy_memory = MaybeUninit::uninit();
     let Placed {
@@ -2167,6 +2245,7 @@ async fn worker(
         mut bus,
         mut sensor,
         rest,
+        mut power_irq,
     } = place(parts, &mut radio_memory);
     let mut fields = crate::restore::Observer::default();
     fields.boot(&mut radio, &mut right, &mut bus);
@@ -2182,7 +2261,7 @@ async fn worker(
                 timer: &timer,
                 place: &mut *phy,
                 sensor: &mut sensor,
-                platform: &mut platform,
+                power_irq: &mut power_irq,
                 inbox: &mut inbox,
                 taken_down: &mut taken_down,
                 cycles,
@@ -2206,6 +2285,7 @@ async fn worker(
                         bus,
                         sensor,
                         rest,
+                        power_irq,
                     },
                     cycles,
                 );
@@ -2228,7 +2308,8 @@ struct Session<'a, 'p, 't, 'i> {
     /// The temperature sensor's device: powered before each registration
     /// and lent powered to the PHY's operations.
     sensor: &'a mut TemperatureDevice,
-    platform: &'a mut (),
+    /// The power bank, which each run of the MAC opens.
+    power_irq: &'a mut MacPowerInterruptRegisters,
     inbox: &'i mut RadioWork,
     /// The words read after the last take-down, before this registration.
     taken_down: &'i mut Option<pair::PowerReadings>,
@@ -2254,12 +2335,12 @@ fn reunite(
         bus,
         sensor,
         rest,
+        power_irq,
     } = placed;
     let crate::radio::Rest {
         wifi,
         coex,
         mac_irq,
-        power_irq,
         seed,
         station,
         ap,
@@ -2455,7 +2536,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
         timer,
         place: phy_place,
         sensor,
-        platform,
+        power_irq,
         inbox,
         taken_down,
         cycles,
@@ -2505,7 +2586,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
     let powered = sensor.power_on_for_registration(|| settle_sar_reset(timer));
     let up = async {
         let brought = apart!(bring_up(
-            timer, phy_place, &powered, rest, platform, fields, &mut held
+            timer, phy_place, &powered, rest, fields, &mut held
         ))?;
         let Brought {
             mut phy,
@@ -2520,12 +2601,12 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
             mac,
             channel,
             mac_irq,
-            mut power_irq,
             station,
         } = brought;
         let reset =
             phy.radio()
                 .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::WIDTH);
+        let first_words = taken_back(&clocked.taken_back_words());
         // The preparation's channel is the bring-up's second; its time and
         // DAC are not reported.
         let dac = crate::radio::FirstDac::default();
@@ -2539,19 +2620,17 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
             channel,
             timer,
             &powered,
-            platform,
             &dac,
         ))?;
-        let (mut access, clocks_on) = clocked.into_running();
         let parts = RxRingParts {
             table,
             walker,
             arena,
             ring: handles,
         };
-        let (ring, enabled, queues) = begin::<_, BYTES, RING, RING_LONGEST>(
-            &mut access,
-            &mut power_irq,
+        let (run, ring, enabled, queues) = begin::<_, BYTES, RING, RING_LONGEST>(
+            clocked,
+            oer_chips_esp32s31_radio_ieee80211_port::Masked::take(power_irq),
             prepared,
             place,
             parts,
@@ -2564,8 +2643,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                 channel_micros,
                 temperature_dac,
             ),
-            access,
-            clocks_on,
+            run,
             ring,
             enabled,
             queues,
@@ -2573,14 +2651,13 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
             mac,
             channel,
             mac_irq,
-            power_irq,
             station,
+            first_words,
         ))
     };
     let (
         (mut phy, register_micros, register_polls, channel_micros, temperature_dac),
-        access,
-        clocks_on,
+        run,
         ring,
         enabled,
         queues,
@@ -2588,8 +2665,8 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
         mac,
         channel,
         mut mac_irq,
-        mut power_irq,
         station,
+        first_words,
     ) = match up.await {
         Ok(up) => up,
         Err((phase, index)) => {
@@ -2623,8 +2700,6 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
         hart,
     );
     let mut turns = Turns {
-        access: Some((access, clocks_on)),
-        power_irq: &mut power_irq,
         sources: &mut sources,
         mac,
         channel,
@@ -2633,10 +2708,14 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
     let mut record = PowerRecord::default();
     // The last turn's tracking pass: absent when it ran none.
     let mut last_pass: Option<service::TrackingPass> = None;
+    // The words `hal_deinit` takes back: after the first reset, and around the
+    // last turn's stop.
+    let mut reset_words: (service::TakenBack, Option<StopWords>) = (first_words, None);
     // The last window's marks, written by the window where they are kept.
     let mut marks = AirMarks::default();
     let mut receiving = Receiving::Up {
         running,
+        run,
         phy,
         sensor: powered,
         queues,
@@ -2662,7 +2741,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
             ReceiverCommand::RegistrationWaits(_) => answer(id, || timer.tally().registration()),
             ReceiverCommand::PhySearches(_) => answer(id, || match &receiving {
                 Receiving::Up { phy, .. } => crate::radio::searches_of(phy.state().record()),
-                Receiving::Stopped => service::Searches::Refused(Refusal::Down),
+                Receiving::Stopped { .. } => service::Searches::Refused(Refusal::Down),
             }),
             ReceiverCommand::RestoreFields(_) => answer(id, || fields.table()),
             ReceiverCommand::PowerWords(request) => match record.at(&held, request.which) {
@@ -2678,6 +2757,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                 let (state, words) = match receiving {
                     Receiving::Up {
                         running,
+                        run,
                         phy,
                         sensor,
                         queues,
@@ -2687,6 +2767,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                         (
                             Receiving::Up {
                                 running,
+                                run,
                                 phy,
                                 sensor,
                                 queues,
@@ -2695,46 +2776,48 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                             Some(words),
                         )
                     }
-                    Receiving::Stopped => (Receiving::Stopped, None),
+                    Receiving::Stopped { mac } => (Receiving::Stopped { mac }, None),
                 };
                 receiving = state;
                 let ring = words.map(|words| {
                     let (standing, controls, seats) = crate::receive::ring_report(words);
                     pair::ring_state(standing, controls, seats)
                 });
-                match turns.access.as_ref() {
-                    Some((access, _)) => answer(id, || pair::counters(access, ring)),
+                let readings = match &receiving {
+                    Receiving::Up { run, .. } => Some(run.readings()),
+                    Receiving::Stopped { mac } => mac.as_ref().map(|(access, _)| access),
+                };
+                match readings {
+                    Some(access) => answer(id, || pair::counters(access, ring)),
                     None => answer(id, || service::Counters::Refused(Refusal::Down)),
                 }
             }
             ReceiverCommand::Stop(_) => {
-                let (
-                    Receiving::Up {
-                        running,
-                        mut phy,
-                        sensor,
-                        queues,
-                        ..
-                    },
-                    Some((mut access, clocks_on)),
-                ) = (receiving, turns.access.take())
+                let (Receiving::Up {
+                    running,
+                    run,
+                    mut phy,
+                    sensor,
+                    queues,
+                    ..
+                },) = (receiving,)
                 else {
                     answer(id, || service::Stopped::Refused(Refusal::Down));
                     return Err(Down);
                 };
                 let began = EmbassyClock.now();
                 let stopped = receive.stop(running, hart).await;
-                let (_reset, transmit, _parts, _place) = stop_after_edge(
+                let gone = stop_after_edge(
                     phy.radio(),
-                    &mut access,
-                    &clocks_on,
+                    run,
+                    &stopped.bank,
                     stopped.ring.into_ring(),
                     stopped.edge,
                     cycles,
                 );
                 // No chain is on a transmit queue of the receiver: the
                 // reset's transmit part takes the four idle rights back.
-                transmit.retire(queues);
+                gone.transmit.retire(queues);
                 // The PHY is taken down after the MAC's stop, the sensor
                 // switched off after it.
                 drop(phy);
@@ -2756,16 +2839,14 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                 warm_reset(request.kind);
             }
             ReceiverCommand::TakeDown(request) => {
-                let (
-                    Receiving::Up {
-                        running,
-                        mut phy,
-                        sensor: sensor_on,
-                        queues,
-                        ..
-                    },
-                    Some((mut access, clocks_on)),
-                ) = (receiving, turns.access.take())
+                let (Receiving::Up {
+                    running,
+                    run,
+                    mut phy,
+                    sensor: sensor_on,
+                    queues,
+                    ..
+                },) = (receiving,)
                 else {
                     answer(id, || service::TakenDown::Refused(Refusal::Down));
                     return Err(Down);
@@ -2780,8 +2861,6 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                     record: keeper_record,
                     outcome: keeper_outcome,
                 } = receive.stop(running, hart).await;
-                // The bank's guard ends: its enable word is the rest's again.
-                drop(bank);
                 // What the keeper sent down before its end, given back up.
                 if crate::receive::give_back_down(&receive).is_err() {
                     answer(id, || {
@@ -2792,18 +2871,21 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                     });
                     return Err(Down);
                 }
-                let (_reset, transmit, parts, place) = stop_after_edge(
-                    phy.radio(),
-                    &mut access,
-                    &clocks_on,
-                    ring.into_ring(),
-                    edge,
-                    cycles,
-                );
+                let crate::radio::Stopped {
+                    access,
+                    clocks,
+                    reset: _,
+                    transmit,
+                    parts,
+                    place,
+                    power,
+                } = stop_after_edge(phy.radio(), run, &bank, ring.into_ring(), edge, cycles);
+                // Both banks' guards end: their enable words are free again.
+                drop((bank, power));
                 // No chain is on a transmit queue of the receiver.
                 transmit.retire(queues);
                 let domain = phy.radio();
-                let powered = WifiClocked::from_running(access, clocks_on).release_clocks(domain);
+                let powered = WifiClocked::from_running(access, clocks).release_clocks(domain);
                 let Some(coexisting) = held.coex.take() else {
                     answer(id, || {
                         service::TakenDown::Failed(service::Failure {
@@ -2876,7 +2958,6 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                             wifi,
                             coex: absent,
                             mac_irq,
-                            power_irq,
                             seed,
                             station,
                             ap,
@@ -2892,6 +2973,32 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                 }));
             }
             ReceiverCommand::Marks(request) => answer(id, || marks.page(request.page)),
+            ReceiverCommand::Move(_) => {
+                let moved = match &mut receiving {
+                    Receiving::Up {
+                        run,
+                        phy,
+                        sensor,
+                        queues,
+                        ..
+                    } => match moved(run, phy, sensor, queues, turns.channel, timer, cycles) {
+                        Ok(moved) => moved,
+                        Err((phase, index)) => {
+                            service::Moved::Failed(service::Failure { phase, index })
+                        }
+                    },
+                    Receiving::Stopped { .. } => service::Moved::Refused(Refusal::Down),
+                };
+                answer(id, || moved);
+            }
+            ReceiverCommand::ResetWords(_) => answer(id, || match reset_words {
+                (first, Some((running, reset))) => service::ResetWordsRead::Read {
+                    first,
+                    running,
+                    reset,
+                },
+                (_, None) => service::ResetWordsRead::NoTurn,
+            }),
             ReceiverCommand::LastPass(_) => answer(id, || match last_pass {
                 Some(pass) => service::LastPassed::Passed(pass),
                 None => service::LastPassed::NoPass,
@@ -2905,11 +3012,11 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                     station,
                     own,
                     timer,
-                    platform,
                     cycles,
                     held: &mut held,
                     record: &mut record,
                     last_pass: &mut last_pass,
+                    stop_words: &mut reset_words.1,
                 };
                 receiving = apart!(turn(places, id, request, sender, receiving));
             }
@@ -2924,7 +3031,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                         refuse(id, other, Refusal::StepFailed, timer.tally());
                         continue;
                     }
-                    Receiving::Stopped => {
+                    Receiving::Stopped { .. } => {
                         refuse(id, other, Refusal::Down, timer.tally());
                         continue;
                     }
@@ -2995,10 +3102,14 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                         }
                     }
                     ReceiverCommand::Agreement(request) => {
-                        let agreed = match (sender, turns.access.as_mut()) {
-                            (Some(sender), Some((access, _))) => agreement(access, sender, request),
+                        let agreed = match (sender, &mut receiving) {
+                            (Some(sender), Receiving::Up { run, .. }) => {
+                                agreement(run.access(), sender, request)
+                            }
                             (None, _) => service::Agreed::Refused(Refusal::NoSender),
-                            (_, None) => service::Agreed::Refused(Refusal::Down),
+                            (_, Receiving::Stopped { .. }) => {
+                                service::Agreed::Refused(Refusal::Down)
+                            }
                         };
                         answer(id, || agreed);
                     }
@@ -3009,6 +3120,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                         let (state, words) = match receiving {
                             Receiving::Up {
                                 running,
+                                run,
                                 phy,
                                 sensor,
                                 queues,
@@ -3019,6 +3131,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                                 (
                                     Receiving::Up {
                                         running,
+                                        run,
                                         phy,
                                         sensor,
                                         queues,
@@ -3027,7 +3140,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                                     Some(words),
                                 )
                             }
-                            Receiving::Stopped => (Receiving::Stopped, None),
+                            Receiving::Stopped { mac } => (Receiving::Stopped { mac }, None),
                         };
                         receiving = state;
                         match words {
@@ -3056,6 +3169,8 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                     | ReceiverCommand::LevelRestart(_)
                     | ReceiverCommand::RestoreFields(_)
                     | ReceiverCommand::LastPass(_)
+                    | ReceiverCommand::Move(_)
+                    | ReceiverCommand::ResetWords(_)
                     | ReceiverCommand::Marks(_) => {}
                 }
             }
@@ -3156,11 +3271,11 @@ struct TurnPlaces<'a, 't, 'x> {
     station: [u8; 6],
     own: &'a oer_chips_family_platform_executor::OwnLevel,
     timer: &'a RadioTimer<'t>,
-    platform: &'x mut (),
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
     held: &'x mut crate::radio::Held,
     record: &'x mut PowerRecord,
     last_pass: &'x mut Option<service::TrackingPass>,
+    stop_words: &'x mut Option<StopWords>,
 }
 
 /// One `Turn` command, answered: its own future, polled in a frame of its
@@ -3182,29 +3297,30 @@ async fn turn<'h, 'q, 'p, 'e>(
         station,
         own,
         timer,
-        platform,
         cycles,
         held,
         record,
         last_pass,
+        stop_words,
     } = places;
     let hart = own.hart();
     let Some(sender) = sender else {
         answer(id, || service::Turned::Refused(Refusal::NoSender));
         return receiving;
     };
-    let (running, mut phy, mut sensor, queues) = match receiving {
+    let (running, run, mut phy, mut sensor, queues) = match receiving {
         Receiving::Up {
             running,
+            run,
             phy,
             sensor,
             queues,
             steps: Steps::Open,
-        } => (running, phy, sensor, queues),
+        } => (running, run, phy, sensor, queues),
         held => {
             let refusal = match held {
                 Receiving::Up { .. } => Refusal::StepFailed,
-                Receiving::Stopped => Refusal::Down,
+                Receiving::Stopped { .. } => Refusal::Down,
             };
             answer(id, || service::Turned::Refused(refusal));
             return held;
@@ -3239,6 +3355,7 @@ async fn turn<'h, 'q, 'p, 'e>(
         Err((phase, index)) => failed!(
             Receiving::Up {
                 running,
+                run,
                 phy,
                 sensor,
                 queues,
@@ -3249,19 +3366,6 @@ async fn turn<'h, 'q, 'p, 'e>(
         ),
     };
     // T1 to T4.
-    let Some((mut access, clocks_on)) = turns.access.take() else {
-        failed!(
-            Receiving::Up {
-                running,
-                phy,
-                sensor,
-                queues,
-                steps: Steps::Failed,
-            },
-            phase::RING,
-            0x40
-        )
-    };
     let began = EmbassyClock.now();
     let crate::receive::Stopped {
         bank,
@@ -3271,20 +3375,31 @@ async fn turn<'h, 'q, 'p, 'e>(
         record: keeper_record,
         outcome: keeper_outcome,
     } = receive.stop(running, hart).await;
-    let (reset, transmit, parts, place) = stop_after_edge(
-        phy.radio(),
-        &mut access,
-        &clocks_on,
-        ring.into_ring(),
-        edge,
-        cycles,
-    );
+    let crate::radio::Stopped {
+        access,
+        clocks,
+        reset,
+        transmit,
+        parts,
+        place,
+        power,
+    } = {
+        let running = taken_back(&run.readings().taken_back_words());
+        let stopped = stop_after_edge(phy.radio(), run, &bank, ring.into_ring(), edge, cycles);
+        *stop_words = Some((running, taken_back(&stopped.access.taken_back_words())));
+        stopped
+    };
     // No chain is on a transmit queue of the receiver.
     transmit.retire(queues);
     // What the keeper sent down before its end, given back up.
     if crate::receive::give_back_down(receive).is_err() {
-        turns.access = Some((access, clocks_on));
-        failed!(Receiving::Stopped, phase::RING, 0x41)
+        failed!(
+            Receiving::Stopped {
+                mac: Some((access, clocks))
+            },
+            phase::RING,
+            0x41
+        )
     }
     let stopped = micros_since(began);
     // The ring's handles and the spares up the keeper's queue,
@@ -3301,7 +3416,7 @@ async fn turn<'h, 'q, 'p, 'e>(
             &mut *record,
             &mut phy,
             sensor,
-            WifiClocked::from_running(access, clocks_on),
+            WifiClocked::from_running(access, clocks),
             timer,
             &dac
         )) {
@@ -3311,7 +3426,7 @@ async fn turn<'h, 'q, 'p, 'e>(
                 sensor = turned.sensor;
                 (turned.rf, turned.clocked, turned.reset, turned.pass)
             }
-            Err((phase, index)) => failed!(Receiving::Stopped, phase, index),
+            Err((phase, index)) => failed!(Receiving::Stopped { mac: None }, phase, index),
         }
     } else {
         let rf = match request.kind {
@@ -3359,16 +3474,16 @@ async fn turn<'h, 'q, 'p, 'e>(
         let (rf, clocked, reset, pass) = match rf {
             Ok((powered, rf, pass)) => {
                 sensor = powered;
-                (
-                    rf,
-                    WifiClocked::from_running(access, clocks_on),
-                    reset,
-                    pass,
-                )
+                (rf, WifiClocked::from_running(access, clocks), reset, pass)
             }
             Err((phase, index)) => {
-                turns.access = Some((access, clocks_on));
-                failed!(Receiving::Stopped, phase, index)
+                failed!(
+                    Receiving::Stopped {
+                        mac: Some((access, clocks))
+                    },
+                    phase,
+                    index
+                )
             }
         };
         (rf, clocked, reset, pass)
@@ -3389,22 +3504,25 @@ async fn turn<'h, 'q, 'p, 'e>(
         turns.channel,
         timer,
         &sensor,
-        platform,
         &dac,
     ));
     let (prepared, channel_micros) = match prepared {
         Ok(prepared) => prepared,
         Err((phase, index)) => {
-            turns.access = Some(clocked.into_running());
-            failed!(Receiving::Stopped, phase, index)
+            failed!(
+                Receiving::Stopped {
+                    mac: Some(clocked.into_running())
+                },
+                phase,
+                index
+            )
         }
     };
     // The PHY's record after the turn's cold start.
     let phy_record = phy_record_of(phy.state().record());
-    let (mut access, clocks_on) = clocked.into_running();
     let parts = Parts { walker, ..parts };
-    let (ring, enabled, queues) =
-        begin::<_, BYTES, RING, RING_LONGEST>(&mut access, turns.power_irq, prepared, place, parts);
+    let (run, ring, enabled, queues) =
+        begin::<_, BYTES, RING, RING_LONGEST>(clocked, power, prepared, place, parts);
     let running = receive.start(
         at,
         crate::receive::Stamped::new(oer_chips_esp32s31_radio_ieee80211_port::HalRing::new(
@@ -3416,7 +3534,6 @@ async fn turn<'h, 'q, 'p, 'e>(
         hart,
     );
     let started = micros_since(began);
-    turns.access = Some((access, clocks_on));
     let after = {
         let mut service = Service {
             receive: &mut *receive,
@@ -3433,6 +3550,7 @@ async fn turn<'h, 'q, 'p, 'e>(
         Err((phase, index)) => failed!(
             Receiving::Up {
                 running,
+                run,
                 phy,
                 sensor,
                 queues,
@@ -3456,6 +3574,7 @@ async fn turn<'h, 'q, 'p, 'e>(
     });
     Receiving::Up {
         running,
+        run,
         phy,
         sensor,
         queues,
@@ -3468,6 +3587,8 @@ enum Receiving<'h, 'q, 'p, 'e> {
     /// The ring is up: its keeper running, the MAC bank unmasked.
     Up {
         running: crate::receive::Running<'e>,
+        /// The MAC's run.
+        run: crate::radio::MacRun<'e>,
         /// The PHY's guard: RF is open between two commands.
         phy: Phy<'h, 'q, 'p>,
         /// The temperature sensor, powered while RF is open.
@@ -3477,8 +3598,11 @@ enum Receiving<'h, 'q, 'p, 'e> {
         queues: TxQueues,
         steps: Steps,
     },
-    /// A failed turn's stop took the ring down: the radio is stopped.
-    Stopped,
+    /// A failed turn's stop took the ring down: the radio is stopped. The
+    /// MAC, its block reset, unless a failed power turn lost it.
+    Stopped {
+        mac: Option<(RadioAccess, WifiClocksOn)>,
+    },
 }
 
 /// Whether a step failed while the ring was up.

@@ -1,8 +1,5 @@
 //! Hardware ownership, capabilities, and affine lifecycle transitions.
 
-#[cfg(test)]
-use crate::{radio::domain::RadioDomain, radio::ieee80211::channel};
-
 use crate::{
     radio::ieee80211::{mac as wifi_mac, station_wake::StationWakeState},
     radio::phy::i2c::PhyAdcRate,
@@ -16,7 +13,7 @@ use crate::{
     PacMacPowerInterruptRegisters, RadioPhyRegisters, types,
 };
 
-use crate::radio::ieee80211::registers::WifiRadioRegisters;
+use crate::radio::ieee80211::registers::{Chip, MacPlacement, WifiRadioRegisters};
 use crate::radio::phy::registers::{RadioPhyParts, RadioPlacement};
 use crate::radio::phy::{baseband::ops as bb_ops, route::PhyRouteState};
 use crate::types::TxIqMismatchPolarity;
@@ -497,9 +494,38 @@ pub(crate) fn analog_bus_mut<A: SharedPhyAccess + ?Sized>(
 ///     drop((first, second));
 /// }
 /// ```
-pub struct RadioAccess {
-    pub(crate) registers: WifiRadioRegisters,
+pub struct RadioAccess<M: MacPlacement = Chip> {
+    pub(crate) registers: WifiRadioRegisters<M>,
     station_wake: StationWakeState,
+}
+
+impl<M: MacPlacement> RadioAccess<M> {
+    pub(crate) fn from_clocked(
+        registers: WifiRadioRegisters<M>,
+        station_wake: StationWakeState,
+    ) -> Self {
+        Self {
+            registers,
+            station_wake,
+        }
+    }
+
+    pub fn wifi_mac_hal(&mut self) -> wifi_mac::WifiMacHal<'_, M> {
+        wifi_mac::WifiMacHal::from_mac(&mut self.registers)
+    }
+
+    /// The words the vendor's `hal_deinit` takes back, as they read now.
+    pub fn taken_back_words(
+        &self,
+    ) -> crate::radio::ieee80211::registers::channel::MacTakenBackWords {
+        self.registers.taken_back_words()
+    }
+
+    /// Stop the station's TBTT, whether a schedule runs or not.
+    pub fn stop_station_tbtt(&mut self) {
+        self.registers.stop_station_tbtt();
+        self.station_wake = StationWakeState::default();
+    }
 }
 
 impl RadioAccess {
@@ -516,50 +542,14 @@ impl RadioAccess {
         clocked.into_running().0
     }
 
-    pub(crate) fn from_clocked(
-        registers: WifiRadioRegisters,
-        station_wake: StationWakeState,
-    ) -> Self {
-        Self {
-            registers,
-            station_wake,
-        }
-    }
-
     pub(crate) fn into_clocked_parts(self) -> (WifiRadioRegisters, StationWakeState) {
         (self.registers, self.station_wake)
-    }
-
-    pub fn wifi_mac_hal(&mut self) -> wifi_mac::WifiMacHal<'_> {
-        wifi_mac::WifiMacHal::from_mac(&mut self.registers)
     }
 
     /// Replace the station TSF through this unique owner. A live HAL borrow
     /// prevents this transaction at compile time.
     pub fn set_station_tsf(&mut self, value: u64) {
         self.wifi_mac_hal().set_station_tsf(value);
-    }
-
-    /// Borrow the channel HAL for one channel operation, with the shared
-    /// PHY borrowed from the radio domain.
-    #[cfg(test)]
-    pub fn channel_hal<'hal, P>(
-        &'hal mut self,
-        platform: &'hal mut P,
-        radio: &'hal mut RadioDomain,
-        bus: &'hal mut oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus,
-        sensor: crate::peripherals::temperature_sensor::TemperatureReader<'hal>,
-        _phy: &'hal mut crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
-    ) -> channel::RadioChannelHal<'hal, P> {
-        let (phy, restore) = radio.phy_parts_mut();
-        channel::RadioChannelHal::from_leased(
-            platform,
-            &mut self.registers,
-            phy,
-            restore,
-            bus,
-            sensor,
-        )
     }
 
     /// Read the calibrated baseband observation without exposing the PAC
@@ -689,11 +679,11 @@ impl MacInterruptEnableRegisters {
 /// The MAC interrupt bank's enable word, its events' authority given: the
 /// receive port's, which publishes the bank's mask and masks it.
 #[must_use = "dropping a radio partition permanently loses its register authority"]
-pub struct MacInterruptEnable {
-    inner: PacMacInterruptEnableRegisters,
+pub struct MacInterruptEnable<M: MacPlacement = Chip> {
+    pub(crate) inner: PacMacInterruptEnableRegisters<M>,
 }
 
-impl MacInterruptEnable {
+impl<M: MacPlacement> MacInterruptEnable<M> {
     /// Change only RX delivery enables; preserve other lanes and acknowledge nothing.
     pub fn set_mac_rx_interrupt_enable(
         &mut self,
@@ -754,8 +744,8 @@ impl MacInterruptEventRegisters {
 }
 
 /// The WDEVPWR interrupt bank (`MODEM_WIFI_PWR`).
-pub struct MacPowerInterruptRegisters {
-    pub(crate) inner: PacMacPowerInterruptRegisters,
+pub struct MacPowerInterruptRegisters<M: MacPlacement = Chip> {
+    pub(crate) inner: PacMacPowerInterruptRegisters<M>,
 }
 
 impl oer_portable_mmio::InterruptSource for MacPowerInterruptRegisters {
@@ -763,7 +753,7 @@ impl oer_portable_mmio::InterruptSource for MacPowerInterruptRegisters {
         <oer_chips_esp32s31_pac::modem_pwr::WifiMacPowerInterrupt as oer_portable_mmio::InterruptSource>::SOURCE;
 }
 
-impl MacPowerInterruptRegisters {
+impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
     /// Mask every WDEVPWR cause; nothing is acknowledged.
     pub fn mask_all_power_interrupts(&mut self) {
         self.inner.mask_all_power_interrupts();

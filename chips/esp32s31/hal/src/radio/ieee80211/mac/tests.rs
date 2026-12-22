@@ -1,114 +1,164 @@
-//! The runtime start's and stop's writes over a small port, in their order,
-//! with the cycle each was made at on a stepping counter.
+//! The MAC's quiet, its release and its halt over the journal of register
+//! accesses, the MAC's activity answered by its model.
 
 extern crate std;
 
-use core::cell::Cell;
-use std::vec::Vec;
+use oer_portable_time::Duration;
+use oer_tools_test_journal::{AsWritten, Direction, JournalLog, Unmarked, compare_runs};
 
-use oer_portable_settle::{SettleCounter, SettleLimit};
+use super::{MAC_STOP_HOLD, WifiMacHal};
+use crate::radio::ieee80211::client::{HaltedMac, ResetMac};
+use crate::radio::ieee80211::dma::receive::WalkerEdge;
+use crate::radio::ieee80211::registers::channel::model::{BusyFor, MacActivityModel};
+use crate::radio::ieee80211::registers::journal::{MacParts, with_mac, with_mac_parts};
+use crate::radio::phy::frequency::PhyChannelWidth;
+use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories};
 
-use super::{MacRuntimePort, StopRequested, open_core, request_stop, start_receive};
+type Model = MacActivityModel<AsWritten>;
+type Log = JournalLog<Model, Unmarked>;
+type Hal<'r, 'l> = WifiMacHal<'r, JournalPlacement<'l, Model, Unmarked>>;
 
-/// A counter of one cycle a microsecond that moves one at every sample.
-struct Stepping(Cell<u32>);
-
-impl SettleCounter for Stepping {
-    fn cycles(&self, limit: SettleLimit) -> u32 {
-        limit.micros()
-    }
-    fn sample(&self) -> u32 {
-        let now = self.0.get();
-        self.0.set(now + 1);
-        now
-    }
+fn busy_for(micros: u64) -> Model {
+    MacActivityModel::new(BusyFor::Time(Duration::from_micros(micros)), AsWritten)
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Write {
-    StopRequest,
-    Fence,
-    OpenCore,
-    Resume,
-    RegdmaLink,
+/// `body` over the MAC of a fresh journal, every word `fill`.
+fn over<R>(
+    log: &mut Log,
+    fill: u32,
+    body: impl for<'l> FnOnce(&'l Log, &mut Hal<'_, 'l>) -> R,
+) -> R {
+    let memories = RadioMemories::new(log, fill);
+    let log = &*log;
+    with_mac(log, memories, |registers| {
+        body(log, &mut WifiMacHal::over(registers))
+    })
+    .expect("each memory holds its block's window")
 }
 
-/// Every write with the counter's cycle at it.
-struct Port<'c> {
-    clock: &'c Stepping,
-    writes: Vec<(Write, u32)>,
+fn writes(log: &Log) -> usize {
+    log.accesses()
+        .iter()
+        .filter(|access| access.direction == Direction::Write)
+        .count()
 }
 
-impl Port<'_> {
-    fn record(&mut self, write: Write) {
-        let at = self.clock.0.get();
-        self.writes.push((write, at));
-    }
-
-    fn kinds(&self) -> Vec<Write> {
-        self.writes.iter().map(|(write, _)| *write).collect()
-    }
-}
-
-impl MacRuntimePort for Port<'_> {
-    fn request_stop(&mut self) {
-        self.record(Write::StopRequest);
-    }
-    fn fence(&mut self) {
-        self.record(Write::Fence);
-    }
-    fn open_core(&mut self) {
-        self.record(Write::OpenCore);
-    }
-    fn resume(&mut self) {
-        self.record(Write::Resume);
-    }
-    fn select_regdma_link(&mut self) {
-        self.record(Write::RegdmaLink);
-    }
-}
-
+/// A quiet writes its request alone, and is over no sooner than the
+/// vendor's two waits after it, nor later than its named bound.
 #[test]
-fn the_stop_request_is_written_fenced_then_held_for_twenty_microseconds() {
-    let clock = Stepping(Cell::new(1_000));
-    let mut port = Port {
-        clock: &clock,
-        writes: Vec::new(),
-    };
-    let StopRequested { .. } = request_stop(&mut port, &clock);
-    assert_eq!(
-        port.kinds(),
-        [Write::StopRequest, Write::Fence],
-        "the request, the fence, nothing more"
-    );
-    let requested = port.writes[0].1;
-    let returned = clock.0.get();
-    assert!(
-        returned - requested >= 20,
-        "the hold after the request: returned {} µs after it",
-        returned - requested
-    );
-    assert!(
-        returned - requested <= 24,
-        "held no longer than its length and its reads"
-    );
+fn a_quiet_asks_once_and_waits_until_the_mac_is_idle() {
+    for (busy, least) in [(0, 25), (12, 25), (20, 25), (30, 35), (39, 44)] {
+        let mut log = Log::new(busy_for(busy));
+        over(&mut log, 0, |log, mac| {
+            assert_eq!(mac.quiet(log.time()), Ok(()), "busy for {busy}");
+            assert_eq!(writes(log), 1);
+            let passed = log.time().now();
+            assert!(passed >= least, "busy for {busy}: over at {passed}");
+            // The bound, and the samples that begin the three settles.
+            assert!(passed <= 45 + 6, "busy for {busy}: over at {passed}");
+        });
+    }
 }
 
+/// The request the quiet makes is the vendor's whole one, and its release
+/// gives the word back.
 #[test]
-fn the_core_opens_with_one_write_and_the_receive_starts_with_two() {
-    let clock = Stepping(Cell::new(0));
-    let mut port = Port {
-        clock: &clock,
-        writes: Vec::new(),
-    };
-    let (super::MacCoreOpen { .. }, queues) = open_core(&mut port);
-    let crate::radio::ieee80211::tx_queue::TxQueues { .. } = queues;
-    assert_eq!(port.kinds(), [Write::OpenCore]);
-    port.writes.clear();
-    start_receive(&mut port);
-    assert_eq!(
-        port.kinds(),
-        [Write::Resume, Write::RegdmaLink],
-        "the restart's writes, nothing read"
+fn a_quiet_and_its_resume_leave_the_control_word_as_it_was() {
+    let parted = compare_runs(
+        || busy_for(0),
+        |log| {
+            over(log, 0, |log, mac| {
+                mac.quiet(log.time()).expect("the MAC goes idle");
+                mac.resume();
+            });
+            let memories = log.memories();
+            assert!(
+                memories
+                    .iter()
+                    .any(|(_, words)| words.iter().any(|word| *word != 0))
+            );
+        },
+        |log| {
+            over(log, 0, |log, mac| {
+                mac.registers.request_mac_channel_stop_without_power_save();
+                // The activity read when the hold ends: a MAC idle then is not
+                // asked again.
+                let _ = mac.registers.mac_activity();
+                mac.registers.resume_mac_channel_without_power_save();
+                mac.registers.select_wifi_no_power_save_regdma_link();
+                let _ = log;
+            });
+        },
     );
+    assert_eq!(parted, None);
+}
+
+/// A MAC that never goes idle is told, with what it read last, in the same
+/// bound; the request stands.
+#[test]
+fn a_mac_that_stays_busy_is_told_within_the_bound() {
+    let mut log = Log::new(MacActivityModel::new(BusyFor::Ever, AsWritten));
+    over(&mut log, 0, |log, mac| {
+        let busy = mac.quiet(log.time()).expect_err("the MAC stays busy");
+        assert!(!busy.activity.is_idle());
+        assert_ne!(busy.activity.number(), 0);
+        assert!(log.time().now() <= 40 + 5);
+        assert_eq!(writes(log), 1);
+    });
+}
+
+/// A halt is the walker's edge, the request and its hold, and the block's
+/// reset after them: the same as those made one by one. The activity is not
+/// read.
+#[test]
+fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
+    for busy in [BusyFor::Time(Duration::ZERO), BusyFor::Ever] {
+        let make = || MacActivityModel::new(busy, AsWritten);
+        let width = PhyChannelWidth::Mhz20;
+        let parted = compare_runs(
+            make,
+            |log| {
+                let memories = RadioMemories::new(log, 0);
+                let log = &*log;
+                with_mac_parts(log, memories, |parts: MacParts<'_, Model, Unmarked>| {
+                    let MacParts {
+                        mut radio,
+                        access,
+                        clocks,
+                        mut walker,
+                        ..
+                    } = parts;
+                    let edge = WalkerEdge::of_modelled_ring(&mut walker);
+                    let before = log.time().now();
+                    let halted = HaltedMac::halt(access, clocks, edge, log.time());
+                    assert!(
+                        log.time().now() - before >= MAC_STOP_HOLD.micros(),
+                        "the request is held"
+                    );
+                    let ResetMac { .. } = radio.reset_halted_wifi_mac(halted, width);
+                })
+                .expect("each memory holds its block's window");
+            },
+            |log| {
+                let memories = RadioMemories::new(log, 0);
+                with_mac_parts(&*log, memories, |parts: MacParts<'_, Model, Unmarked>| {
+                    let MacParts {
+                        mut radio,
+                        mut access,
+                        clocks,
+                        mut walker,
+                        ..
+                    } = parts;
+                    walker.clear_mac_rx_walker_enable();
+                    access
+                        .registers
+                        .request_mac_channel_stop_without_power_save();
+                    let ResetMac { .. } =
+                        radio.reset_halted_wifi_mac(HaltedMac { access, clocks }, width);
+                })
+                .expect("each memory holds its block's window");
+            },
+        );
+        assert_eq!(parted, None, "{busy:?}");
+    }
 }

@@ -17,13 +17,14 @@
 //! task-side [`RadioAccess`]; [`WifiClocked::from_running`] takes a stopped
 //! runtime epoch back.
 
-use crate::radio::ieee80211::channel::RadioChannelHal;
-
-use crate::radio::ieee80211::registers::{WifiRadioRegisters, WifiRxDmaRegisters};
+use crate::radio::ieee80211::registers::{
+    Chip, MacPlacement, WifiRadioRegisters, WifiRxDmaRegisters,
+};
 
 use crate::{
     radio::domain::{CoexAbsent, RadioDomain, WifiMember},
     radio::ieee80211::{
+        init::{MacBlockReset, MacStopReset},
         mac::{WifiMacColdHal, WifiMacHal},
         station_wake::StationWakeState,
     },
@@ -63,8 +64,8 @@ pub struct WifiClocked {
 /// The proof that the client was clocked and its MAC block not reset since:
 /// what the block's first reset takes (`RadioDomain::reset_wifi_mac_block`).
 /// One a clocking: `WifiPowered::enable_clocks` gives it. Every later reset is
-/// one after a stop (`reset_stopped_wifi_mac_block`), so a reset under a
-/// running MAC cannot be written.
+/// one after a stop (`reset_halted_wifi_mac`), so a reset under a running MAC
+/// cannot be written.
 ///
 /// ```compile_fail,E0451
 /// use oer_chips_esp32s31_hal::radio::ieee80211::client::MacFirstReset;
@@ -91,6 +92,14 @@ pub struct MacFirstReset {
 #[must_use = "the proof returns to its clocked Wi-Fi client"]
 pub struct WifiClocksOn {
     _private: (),
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl WifiClocksOn {
+    /// The clocks taken as on, for a run over a journal.
+    pub(crate) const fn for_journal() -> Self {
+        Self { _private: () }
+    }
 }
 
 impl WifiCold {
@@ -186,29 +195,16 @@ impl WifiClocked {
         WifiMacColdHal::from_partition(&mut self.registers.mac, rx_dma)
     }
 
+    /// The words the vendor's `hal_deinit` takes back, as they read now.
+    pub fn taken_back_words(
+        &self,
+    ) -> crate::radio::ieee80211::registers::channel::MacTakenBackWords {
+        self.registers.mac.taken_back_words()
+    }
+
     /// Borrow the runtime MAC HAL over the MAC alone.
     pub fn wifi_mac_hal(&mut self) -> WifiMacHal<'_> {
         WifiMacHal::from_mac(&mut self.registers.mac)
-    }
-
-    /// Lend one channel operation its registers: this client's MAC, the
-    /// platform and the shared PHY borrowed from the radio domain, to the
-    /// holder of the PHY's right, as `phy_hardware` and `phy_loan` are.
-    pub fn channel_hal<'hal, P>(
-        &'hal mut self,
-        platform: &'hal mut P,
-        phy: &'hal mut crate::radio::domain::Clocked<'_, '_>,
-        sensor: &'hal crate::peripherals::temperature_sensor::PoweredTemperature<'_>,
-    ) -> RadioChannelHal<'hal, P> {
-        let (phy, restore, bus) = phy.parts_mut();
-        RadioChannelHal::from_leased(
-            platform,
-            &mut self.registers.mac,
-            phy,
-            restore,
-            bus,
-            sensor.reader(),
-        )
     }
 
     /// Split the clocked client into the task-side runtime owner and the
@@ -252,6 +248,46 @@ impl WifiClocked {
             registers: self.registers,
         }
     }
+}
+
+/// The MAC's part on its way to its block's reset: the registers and the
+/// clocks' proof of a MAC whose stop request was made after the walker's edge
+/// and held. Only the radio's domain takes it
+/// ([`RadioDomain::reset_halted_wifi_mac`]) and gives [`ResetMac`] back, so
+/// the ring and the queues, whose release takes that reset, are not released
+/// while the MAC is not given away.
+#[must_use = "the radio's domain resets the halted MAC's block"]
+pub struct HaltedMac<M: MacPlacement = Chip> {
+    pub(crate) access: RadioAccess<M>,
+    pub(crate) clocks: WifiClocksOn,
+}
+
+impl<M: MacPlacement> HaltedMac<M> {
+    /// Halt the MAC after the walker's `edge`: its stop asked and held on
+    /// `counter` for [`MAC_STOP_HOLD`](crate::radio::ieee80211::mac::MAC_STOP_HOLD).
+    /// Nothing is read: a MAC that never goes idle is halted as a healthy one.
+    pub fn halt<K: oer_portable_settle::SettleCounter + ?Sized>(
+        mut access: RadioAccess<M>,
+        clocks: WifiClocksOn,
+        edge: crate::radio::ieee80211::dma::receive::WalkerEdge,
+        counter: &K,
+    ) -> Self {
+        access.wifi_mac_hal().request_stop(edge, counter);
+        Self { access, clocks }
+    }
+}
+
+/// The MAC's part back from its block's reset after a stop.
+#[must_use = "the ring and the queues are released by its proofs"]
+pub struct ResetMac<M: MacPlacement = Chip> {
+    /// The MAC's registers.
+    pub access: RadioAccess<M>,
+    /// The proof that Wi-Fi's clocks are on.
+    pub clocks: WifiClocksOn,
+    /// What the next cold preparation takes.
+    pub reset: MacBlockReset,
+    /// What the receive ring's release and the queues' retirement take.
+    pub stopped: MacStopReset,
 }
 
 #[cfg(test)]

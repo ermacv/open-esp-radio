@@ -133,6 +133,22 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         oer_portable_riscv::fence();
     }
 
+    /// Stop the station TSF scheduler.
+    ///
+    /// SOURCE: complete `libpp.a[hal_tsf.o]::hal_disable_sta_tsf`, the two
+    /// fresh-read RMWs of [`Self::enable_station_tsf`] undone in its order:
+    /// bits 31 and 27 at `0x2010_d858` cleared, then bits 22:19.
+    pub fn stop_station_tsf(&mut self) {
+        let control = &mut self.mac.wifi_mac_rtc_timer_update;
+        control.modify_sta_tsf_control(|w| {
+            w.clear_sta_tsf_enable_low().clear_sta_tsf_enable_high();
+        });
+        control.modify_sta_tsf_control(|w| {
+            w.set_sta_tsf_mode(StaTsfMode::Disabled);
+        });
+        oer_portable_riscv::fence();
+    }
+
     /// Program the station TBTT schedule and enable its interrupt.
     ///
     /// SOURCE: complete pinned `libpp[pm.o]::pm_update_next_tbtt` disables

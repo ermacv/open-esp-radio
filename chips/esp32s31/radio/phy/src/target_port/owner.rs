@@ -44,7 +44,6 @@ use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_hal::radio::domain::{
     PhyHardware, PhyModule, PhyTakeDown, RadioDomain, Written,
 };
-use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiClocked;
 use oer_chips_esp32s31_hal::radio::phy::registers::{ChipPlacement, RadioPlacement};
 
 use crate::tracking::{
@@ -53,10 +52,7 @@ use crate::tracking::{
 };
 
 use super::domain::register_state;
-use super::{
-    PhyFault, PhyObserver, PhyState, radio_lifecycle, select_phy_channel_with_hal,
-    switch_phy_channel_with_hal_and_mac_restart,
-};
+use super::{PhyFault, PhyObserver, PhyState, radio_lifecycle};
 use crate::channel::ChannelRequest;
 use crate::owner::{ChipPhy, PhyStateRight};
 use oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
@@ -320,17 +316,33 @@ where
         self.place.module.clocked().into_hardware()
     }
 
-    /// A channel tuned by `tune` over the place, which does not wait: the
-    /// view comes back on `request`; a failure leaves RF out, so no view
-    /// names a channel the hardware does not hold.
-    pub(in crate::target_port) fn tune_with(
+    /// Select the Wi-Fi channel: `phy_chip_set_chan`, over the PHY's own
+    /// registers. It touches no register of the MAC's but the PHY's own word in
+    /// its block: a MAC that runs is quiet around it, which is its port's.
+    ///
+    /// # Errors
+    ///
+    /// The channel's. RF is out, so no view names a channel the hardware does
+    /// not hold.
+    pub fn select_channel<O: PhyObserver>(
         self,
+        sensor: &PoweredTemperature<'_, P>,
         request: ChannelRequest,
-        tune: impl FnOnce(&mut PhyPlace<'a, T, P>, ChannelRequest) -> Result<(), PhyFault>,
+        observer: &mut O,
     ) -> Result<Self, PhyFault> {
         let Self { place, .. } = self;
         place.rf = RfState::Out;
-        tune(place, request)?;
+        {
+            let mut clocked = place.module.clocked();
+            super::channel::channel::<_, _, _>(
+                place.timer,
+                &mut clocked.sensed(sensor),
+                observer,
+                &mut place.state,
+                crate::analog::pbus::ForceTxRxDepth::Outermost,
+                request,
+            )?;
+        }
         place.rf = RfState::Open(request);
         Ok(Self {
             place,
@@ -469,74 +481,6 @@ where
         clocked.release();
         place.rf = RfState::Closed(channel);
         Ok(RfClosed { place, channel })
-    }
-}
-
-impl<'a, T> RfOpen<'_, 'a, T>
-where
-    T: oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
-{
-    /// Select the Wi-Fi channel: `phy_chip_set_chan`, over the channel
-    /// operation's registers, which the guard's domain and Wi-Fi's client
-    /// lend.
-    ///
-    /// # Errors
-    ///
-    /// The channel's. RF is out.
-    pub fn select_channel<Platform, O: PhyObserver>(
-        self,
-        clocked: &mut WifiClocked,
-        sensor: &PoweredTemperature<'_>,
-        platform: &mut Platform,
-        request: ChannelRequest,
-        observer: &mut O,
-    ) -> Result<Self, PhyFault> {
-        self.tune_with(request, |place, request| {
-            let mut phy = place.module.clocked();
-            let mut channel = clocked.channel_hal(platform, &mut phy, sensor);
-            select_phy_channel_with_hal::<_, _>(
-                place.timer,
-                &mut place.state,
-                request,
-                &mut channel,
-                observer,
-            )
-        })
-    }
-
-    /// Switch the Wi-Fi channel with the MAC's restart around it, over the
-    /// registers the guard's domain and Wi-Fi's client lend.
-    ///
-    /// # Errors
-    ///
-    /// The MAC's, not idle in its polls, or the channel's. RF is out.
-    pub async fn switch_channel<Platform, O: PhyObserver>(
-        self,
-        clocked: &mut WifiClocked,
-        sensor: &PoweredTemperature<'_>,
-        platform: &mut Platform,
-        request: ChannelRequest,
-        observer: &mut O,
-    ) -> Result<Self, PhyFault> {
-        let Self { place, .. } = self;
-        place.rf = RfState::Out;
-        {
-            let mut phy = place.module.clocked();
-            let mut channel = clocked.channel_hal(platform, &mut phy, sensor);
-            switch_phy_channel_with_hal_and_mac_restart::<_, _>(
-                place.timer,
-                &mut place.state,
-                request,
-                &mut channel,
-                observer,
-            )
-            .await?;
-        }
-        place.rf = RfState::Open(request);
-        Ok(Self {
-            place,
-            channel: request,
-        })
     }
 }
 

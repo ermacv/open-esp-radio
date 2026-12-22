@@ -7,7 +7,7 @@
 use crate::pair;
 use crate::radio::{
     Brought, Failure, Placed, RadioTimer, SessionParts, TaskTimer, apart, begin, bring_up, phase,
-    place, prepare, stop,
+    place, prepare, stop_after_edge,
 };
 use crate::usb;
 use core::mem::MaybeUninit;
@@ -846,7 +846,6 @@ async fn worker(
         }
     };
     let timer = RadioTimer::counted(waits, cycles, &book);
-    let mut platform = ();
     // The sender's frame number, one a frame it sends to the receiver or
     // broadcasts, so that each frame is told apart.
     let mut sequence: u16 = 0;
@@ -860,6 +859,7 @@ async fn worker(
         mut bus,
         mut sensor,
         rest,
+        mut power_irq,
     } = place(parts, &mut radio_memory);
     // The PHY's one place, in this frame: its take, before any request.
     let phy = crate::radio::Place::place(&mut phy_memory, &mut radio, &mut right, &mut bus, &timer);
@@ -879,7 +879,6 @@ async fn worker(
             phy,
             &powered,
             rest,
-            &mut platform,
             &mut unobserved,
             &mut held,
         ))?;
@@ -905,7 +904,6 @@ async fn worker(
             mac,
             channel,
             mut mac_irq,
-            mut power_irq,
             station,
         } = brought;
         // S4 to S10: the first reset, the cold preparation and the channel,
@@ -926,10 +924,8 @@ async fn worker(
             channel,
             &timer,
             &powered,
-            &mut platform,
             &dac,
         ))?;
-        let (mut access, clocks_on) = clocked.into_running();
         let parts = RxRingParts {
             table,
             walker,
@@ -937,8 +933,13 @@ async fn worker(
             ring,
         };
         mac_irq.mask_all_mac_interrupts();
-        let (ring, enabled, queues) =
-            begin::<_, BYTES, RING, SERVED>(&mut access, &mut power_irq, prepared, place, parts);
+        let (run, ring, enabled, queues) = begin::<_, BYTES, RING, SERVED>(
+            clocked,
+            oer_chips_esp32s31_radio_ieee80211_port::Masked::take(&mut power_irq),
+            prepared,
+            place,
+            parts,
+        );
         // No line routes the sender's MAC source: its mask is published
         // with the router's proof that none does.
         mac_irq.publish_mac_interrupt_mask(
@@ -955,12 +956,10 @@ async fn worker(
                 channel_micros,
                 temperature_dac,
             ),
-            access,
-            clocks_on,
+            run,
             ring,
             enabled,
             mac_irq,
-            power_irq,
             station,
             sender,
             msdu,
@@ -970,12 +969,10 @@ async fn worker(
     let (
         // The PHY's guard, RF open, stays held for the run.
         (mut phy, register_micros, register_polls, channel_micros, temperature_dac),
-        mut access,
-        clocks_on,
+        mut run,
         mut ring,
         enabled,
         mut mac_irq,
-        _power_irq,
         station,
         mut sender,
         msdu,
@@ -1011,7 +1008,7 @@ async fn worker(
         let (request, id) = inbox.next().await;
         match request {
             SenderCommand::SnapshotUp(request) => {
-                let power = transmit::queue_power(&mut access);
+                let power = transmit::queue_power(run.access());
                 answer(id, || pair::page_with(&up, &power, request.page));
             }
             SenderCommand::RegistrationWaits(_) => answer(id, || book.registration()),
@@ -1026,7 +1023,7 @@ async fn worker(
             }
             SenderCommand::ReceiveCounters(_) => answer(id, || {
                 pair::counters(
-                    &access,
+                    run.readings(),
                     Some({
                         let controls = ring.descriptor_controls();
                         pair::ring_state(
@@ -1084,7 +1081,7 @@ async fn worker(
                     }
                 };
                 let ran = apart!(frames.run(
-                    &mut access,
+                    run.access(),
                     &timer,
                     &mut sender,
                     station,
@@ -1125,7 +1122,7 @@ async fn worker(
                     bssid: peer,
                 };
                 apart!(sender.stream(
-                    &mut access,
+                    run.access(),
                     &timer,
                     (&data, &request, &mut *msdu),
                     &open_gate,
@@ -1149,7 +1146,7 @@ async fn worker(
                     continue;
                 }
                 let sent = apart!(sender.keyed(
-                    &mut access,
+                    run.access(),
                     &timer,
                     transmit::Data {
                         addresses: transmit::Addresses {
@@ -1196,7 +1193,7 @@ async fn worker(
                         service::To::Receiver { length } => {
                             sender
                                 .single(
-                                    &mut access,
+                                    run.access(),
                                     transmit::Data {
                                         addresses: transmit::Addresses {
                                             receiver: peer,
@@ -1214,7 +1211,7 @@ async fn worker(
                         service::To::ProbeRequest { length } => {
                             sender
                                 .probe_request(
-                                    &mut access,
+                                    run.access(),
                                     station,
                                     usize::from(length),
                                     next(&mut sequence),
@@ -1269,7 +1266,7 @@ async fn worker(
                 }
                 match sender
                     .single(
-                        &mut access,
+                        run.access(),
                         transmit::Data {
                             addresses: transmit::Addresses {
                                 receiver: peer,
@@ -1314,7 +1311,7 @@ async fn worker(
                         peer,
                         rounds: request.rounds,
                     },
-                    &mut access,
+                    run.access(),
                     &timer,
                     &mut cases,
                 ));
@@ -1339,7 +1336,7 @@ async fn worker(
                                 tag: stop.tag,
                                 micros,
                                 bound_millis: transmit::BOUND_MS,
-                                queue: transmit::queue_state(&mut access),
+                                queue: transmit::queue_state(run.access()),
                             })
                         });
                         // The frame may still be the hardware's: no round
@@ -1351,16 +1348,10 @@ async fn worker(
             }
             SenderCommand::Stop(_) => {
                 let began = EmbassyClock.now();
-                let (_reset, transmit_reset, _parts, _place) = stop(
-                    phy.radio(),
-                    &mut access,
-                    &mut mac_irq,
-                    &clocks_on,
-                    ring,
-                    enabled,
-                    cycles,
-                );
-                sender.retire(&mut access, &timer, transmit_reset);
+                let bank = oer_chips_esp32s31_radio_ieee80211_port::Masked::take(&mut mac_irq);
+                let edge = ring.stop_walker(enabled);
+                let mut stopped = stop_after_edge(phy.radio(), run, &bank, ring, edge, cycles);
+                sender.retire(&mut stopped.access, &timer, stopped.transmit);
                 let micros = u32::try_from(
                     EmbassyClock
                         .now()

@@ -72,7 +72,7 @@ pub mod system;
 pub mod types;
 
 pub(crate) use system::owner::phy_pac_mut;
-pub(crate) use system::owner::{phy_blocks, phy_blocks_mut, sealed};
+pub(crate) use system::owner::{phy_blocks, phy_blocks_mut};
 
 /// The memory layouts the radio hardware reads and writes in RAM, from the
 /// PAC: the protocol layers above reach them through these types only.

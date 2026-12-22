@@ -42,6 +42,7 @@ pub const PAIR: Pair<Use> = Pair {
     pointers: &[],
     answers: super::Answers::Left,
     cases: &CASES,
+    fill: 0,
     models,
     run_ours,
     answered: &CALLEES,

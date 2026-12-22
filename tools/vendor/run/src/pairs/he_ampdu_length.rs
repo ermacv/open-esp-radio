@@ -120,6 +120,7 @@ pub const PAIR: Pair<Case> = Pair {
     pointers: &[("g_he_max_apep_length_tab_ptr", "he_max_apep_length")],
     answers: Answers::Compared,
     cases: &CASES,
+    fill: 0,
     models,
     run_ours,
     answered: &[],

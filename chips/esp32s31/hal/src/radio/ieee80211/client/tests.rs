@@ -19,26 +19,3 @@ fn a_running_epoch_reunites_with_its_clocked_client() {
     let (runtime, clocks) = clocked.into_running();
     let _clocked = super::WifiClocked::from_running(runtime, clocks);
 }
-
-/// The runtime channel capability borrows the shared PHY from the radio
-/// domain and ends with it.
-#[test]
-fn the_runtime_channel_capability_borrows_the_lease() {
-    let (mut radio, partitions) =
-        RadioHardware::for_host_test().split(crate::system::root::host_place());
-    let mut right = partitions.phy;
-    let mut bus = partitions.analog;
-    let sensor = partitions.sensor;
-    let clocked = super::WifiClocked::for_host_test(WifiCold::from_partition(partitions.wifi).0);
-    let (mut runtime, _clocks) = clocked.into_running();
-    let domain = &mut radio;
-    let mut platform = ();
-    let _channel = runtime.channel_hal(
-        &mut platform,
-        domain,
-        &mut bus,
-        sensor.reader_taken_as_powered(),
-        &mut right,
-    );
-    let _mac = runtime.wifi_mac_hal();
-}

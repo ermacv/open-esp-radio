@@ -94,6 +94,10 @@ oer_protocols_hil_protocol::messages! {
     topic RestoreTable = "radio-pair/restore-table";
     endpoint LastPass = "radio-pair/last-pass" => LastPassed;
     topic LastPassed = "radio-pair/last-passed";
+    endpoint Move = "radio-pair/move" => Moved;
+    topic Moved = "radio-pair/moved";
+    endpoint ResetWords = "radio-pair/reset-words" => ResetWordsRead;
+    topic ResetWordsRead = "radio-pair/reset-words-read";
 }
 
 /// The most waits one [`LevelWait`] answers.
@@ -643,7 +647,6 @@ pub enum WaitSite {
     TrackingRfpll,
     CloseI2c,
     WakeFrequencyReady,
-    ChannelMacIdle,
     BluetoothTxDcOffset,
     BluetoothTxDcPowerDetector,
     BluetoothTxDcPowerDetectorSearch,
@@ -669,7 +672,6 @@ pub enum Transaction {
     EstimatorReady,
     SarReady,
     TxDcReady,
-    MacIdle,
     DeadlineRefused,
 }
 
@@ -1479,6 +1481,57 @@ pub struct CaseEnds {
     pub acknowledged: [u32; BEFORE],
     pub timeouts: [u32; BEFORE],
     pub other: u32,
+}
+
+/// Move the receiver's channel and move it back, with its ring up: the MAC
+/// quiet, the PHY tuned away and tuned home, the MAC running again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Move;
+
+/// The answer to [`Move`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Moved {
+    Moved {
+        /// From the MAC's stop request to its idle, the vendor's waits
+        /// included, in CPU cycles.
+        quiet_cycles: u32,
+        /// From the quiet's end to the MAC's release: the two tunes.
+        deaf_micros: u32,
+    },
+    Failed(Failure),
+    Refused(Refusal),
+}
+
+/// Ask for the words of the MAC's block that the vendor's stop takes back and
+/// ours leaves to the block's reset, as the receiver's last turn read them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ResetWords;
+
+/// The answer to [`ResetWords`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum ResetWordsRead {
+    Read {
+        /// After the bring-up's first reset, before any preparation.
+        first: TakenBack,
+        /// While the MAC ran, before the last turn's stop.
+        running: TakenBack,
+        /// After that stop's reset.
+        reset: TakenBack,
+    },
+    /// No turn has stopped the MAC since the bring-up.
+    NoTurn,
+    Refused(Refusal),
+}
+
+/// The words `hal_deinit` writes in the MAC's block, by their fields.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct TakenBack {
+    pub rx_active: u8,
+    pub rx_ack: u8,
+    pub wifi_default: u8,
+    /// The bits that read set, from bit 0: the default priority's enable,
+    /// `AUX_ENABLE` bits 0 and 1, the cold handshake's request and its ready.
+    pub set: u32,
 }
 
 /// Ask for the tracking pass the receiver's last turn ran, if it ran one.
@@ -2339,6 +2392,8 @@ oer_protocols_hil_agent::service! {
         LevelRestart(LevelRestart) => command level_restart,
         RestoreFields(RestoreFields) => command restore_fields,
         LastPass(LastPass) => command last_pass,
+        Move(Move) => command moved,
+        ResetWords(ResetWords) => command reset_words,
         Agreement(Agreement) => command agreement,
         Marks(Marks) => command marks,
     }

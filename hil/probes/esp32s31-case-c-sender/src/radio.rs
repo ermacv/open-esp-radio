@@ -15,7 +15,7 @@ use oer_chips_esp32s31_hal::{
     layouts::DmaWindow,
     radio::domain::RadioDomain,
     radio::ieee80211::{
-        client::{MacFirstReset, WifiClocked, WifiClocksOn, WifiCold},
+        client::{MacFirstReset, ResetMac, WifiClocked, WifiClocksOn, WifiCold},
         dma::receive::{RxRing, RxRingParts, WalkerEdge, WalkerEnabled},
         init::{
             MAC_COLD_HANDSHAKE_DEADLINE, MacBlockReset, MacCoexEvent, MacCoexPti, MacCoexPtiSource,
@@ -30,6 +30,7 @@ use oer_chips_esp32s31_hal::{
 };
 use oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_chips_esp32s31_platform_board as board;
+use oer_chips_esp32s31_radio_ieee80211_port::{Masked, run::PowerEvents};
 use oer_chips_esp32s31_radio_phy::{
     ChannelRequest, NoopPhyObserver, PhyChannelWidth, PhyObserver, PhyTxTargetPowerProfile, Rf,
     TableFrequency,
@@ -222,7 +223,6 @@ pub(crate) fn phy_record_of(record: &PhyRecord) -> service::PhyRecord {
                 Transaction::EstimatorReady => service::Transaction::EstimatorReady,
                 Transaction::SarReady => service::Transaction::SarReady,
                 Transaction::TxDcReady => service::Transaction::TxDcReady,
-                Transaction::MacIdle => service::Transaction::MacIdle,
                 Transaction::DeadlineRefused => service::Transaction::DeadlineRefused,
             },
         }),
@@ -347,7 +347,6 @@ const fn site_of(site: WaitSite) -> service::WaitSite {
         WaitSite::CloseI2c => S::CloseI2c,
         WaitSite::TrackingRfpll => S::TrackingRfpll,
         WaitSite::WakeFrequencyReady => S::WakeFrequencyReady,
-        WaitSite::ChannelMacIdle => S::ChannelMacIdle,
         WaitSite::BluetoothTxDcOffset => S::BluetoothTxDcOffset,
         WaitSite::BluetoothTxDcPowerDetector => S::BluetoothTxDcPowerDetector,
         WaitSite::BluetoothTxDcPowerDetectorSearch => S::BluetoothTxDcPowerDetectorSearch,
@@ -615,14 +614,11 @@ pub(crate) fn track(
     Ok(pass)
 }
 
-/// The channel's selection, by its primary number (20 MHz), over the
-/// registers the guard's domain and Wi-Fi's client lend, its temperature
-/// read's DAC told to `dac`: the selection's time in microseconds.
-fn tune(
+/// The channel's selection, by its primary number (20 MHz), its
+/// temperature read's DAC told to `dac`: the selection's time in microseconds.
+pub(crate) fn tune(
     phy: &mut Phy<'_, '_, '_>,
-    clocked: &mut WifiClocked,
     sensor: &PoweredTemperature<'_>,
-    platform: &mut (),
     channel: Ghz2_4Channel,
     timer: &RadioTimer<'_>,
     dac: &FirstDac,
@@ -630,13 +626,7 @@ fn tune(
     let mut observer = dac;
     let began = timer.now();
     let _tuned = rf_open(phy, (phase::CHANNEL, 0))?
-        .select_channel(
-            clocked,
-            sensor,
-            platform,
-            phy_channel(channel),
-            &mut observer,
-        )
+        .select_channel(sensor, phy_channel(channel), &mut observer)
         .map_err(|_| (phase::CHANNEL, 1))?;
     Ok(micros_between(began, timer.now()))
 }
@@ -683,7 +673,6 @@ pub(crate) struct Brought<'p, 'a, 't> {
     pub(crate) mac: MacColdStartConfig,
     pub(crate) channel: Ghz2_4Channel,
     pub(crate) mac_irq: MacInterruptEnable,
-    pub(crate) power_irq: MacPowerInterruptRegisters,
     pub(crate) station: [u8; 6],
 }
 
@@ -701,6 +690,8 @@ pub(crate) struct Placed<'p> {
     pub(crate) sensor: TemperatureDevice,
     /// What the bring-up takes beside them.
     pub(crate) rest: Rest,
+    /// The power bank: a run of the MAC opens it.
+    pub(crate) power_irq: MacPowerInterruptRegisters,
 }
 
 /// The session's parts the bring-up takes beside the radio and the PHY.
@@ -710,7 +701,6 @@ pub(crate) struct Rest {
         oer_chips_esp32s31_hal::radio::domain::WifiMember,
     >,
     pub(crate) mac_irq: MacInterruptEnable,
-    pub(crate) power_irq: MacPowerInterruptRegisters,
     pub(crate) seed: u32,
     pub(crate) station: [u8; 6],
     pub(crate) ap: [u8; 6],
@@ -740,11 +730,11 @@ pub(crate) fn place(parts: SessionParts, radio_memory: &mut MaybeUninit<Radio>) 
         right,
         bus,
         sensor,
+        power_irq,
         rest: Rest {
             wifi,
             coex,
             mac_irq,
-            power_irq,
             seed,
             station,
             ap,
@@ -803,7 +793,6 @@ pub(crate) async fn bring_up<'p, 'a, 't, O: BringUpObserver>(
     place: &'p mut Place<'a, 't>,
     sensor: &PoweredTemperature<'_>,
     rest: Rest,
-    platform: &mut (),
     observer: &mut O,
     held: &mut Held,
 ) -> Result<Brought<'p, 'a, 't>, Failure> {
@@ -811,7 +800,6 @@ pub(crate) async fn bring_up<'p, 'a, 't, O: BringUpObserver>(
         wifi,
         coex,
         mac_irq,
-        power_irq,
         seed,
         station,
         ap,
@@ -828,7 +816,7 @@ pub(crate) async fn bring_up<'p, 'a, 't, O: BringUpObserver>(
     let coexisting = phy.radio().enter_coex(coex);
     let (cold, walker) = WifiCold::from_partition(wifi);
     let powered = cold.power_up(phy.radio());
-    let (mut clocked, first) = powered.enable_clocks(phy.radio());
+    let (clocked, first) = powered.enable_clocks(phy.radio());
     // Written where they are held for the run, not carried back by value
     // (tasks/676).
     {
@@ -846,15 +834,7 @@ pub(crate) async fn bring_up<'p, 'a, 't, O: BringUpObserver>(
     let dac = FirstDac::default();
     let _pass = track_if_due(&mut phy, sensor, timer, &dac)?;
     let channel = CHANNEL;
-    let channel_micros = tune(
-        &mut phy,
-        &mut clocked,
-        sensor,
-        platform,
-        channel,
-        timer,
-        &dac,
-    )?;
+    let channel_micros = tune(&mut phy, sensor, channel, timer, &dac)?;
     apart!(observer.tuned(&mut phy, sensor, timer))?;
     let ceiling = Country::new(*b"DE")
         .ok()
@@ -902,7 +882,6 @@ pub(crate) async fn bring_up<'p, 'a, 't, O: BringUpObserver>(
         mac,
         channel,
         mac_irq,
-        power_irq,
         station,
     })
 }
@@ -925,7 +904,6 @@ pub(crate) async fn prepare(
     channel: Ghz2_4Channel,
     timer: &RadioTimer<'_>,
     sensor: &PoweredTemperature<'_>,
-    platform: &mut (),
     dac: &FirstDac,
 ) -> Result<(MacPrepared, u32), Failure> {
     let (_outcome, prepared) = {
@@ -934,7 +912,7 @@ pub(crate) async fn prepare(
             .await
             .map_err(|_| (phase::MAC_COLD, 0))?
     };
-    let channel_micros = tune(phy, clocked, sensor, platform, channel, timer, dac)?;
+    let channel_micros = tune(phy, sensor, channel, timer, dac)?;
     Ok((prepared, channel_micros))
 }
 
@@ -959,93 +937,99 @@ fn station_policy(access: &mut RadioAccess) {
         .configure_station_scan_policy(broadcast);
 }
 
-/// The power bank's epoch as the port's start opens it: masked, cleared,
-/// the station TBTT enabled. No line of either image routes the power
-/// source. The MAC bank's mask is its enable word's holder's: the
-/// receiver's port publishes it after its keeper's start, the sender
-/// around its start.
-fn open_epoch(power_irq: &mut MacPowerInterruptRegisters) {
-    power_irq.mask_all_power_interrupts();
-    power_irq.clear_all_power_interrupts();
-    power_irq.enable_station_tbtt_interrupt();
-}
+/// The MAC's run of either image: the port's, its power bank open while it
+/// lives. No line of either image routes the power source.
+pub(crate) type MacRun<'e> =
+    oer_chips_esp32s31_radio_ieee80211_port::run::MacRun<'e, MacPowerInterruptRegisters>;
 
-/// The receive ring's start over a prepared MAC (S7 to S10): the core
-/// opened by the preparation's proof, the cold publication, the open
-/// receive and the epoch, the walker, the MAC's receive. The ring is sized
-/// for units of `LONGEST` bytes.
-pub(crate) fn begin<'p, B, const BYTES: usize, const N: usize, const LONGEST: usize>(
-    access: &mut RadioAccess,
-    power_irq: &mut MacPowerInterruptRegisters,
-    prepared: MacPrepared,
-    place: &'p mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
-    parts: RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
-) -> (
+/// The power bank, masked.
+pub(crate) type PowerMasked<'e> = Masked<'e, MacPowerInterruptRegisters>;
+
+/// A run begun: the MAC's run, the ring in its place, its walker's start and
+/// the queues' idle rights.
+pub(crate) type Begun<'p, 'e, B, const BYTES: usize, const N: usize> = (
+    MacRun<'e>,
     Occupied<'p, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
     WalkerEnabled,
     TxQueues,
-)
+);
+
+/// The receive ring's start over a prepared MAC (S7 to S10): the core
+/// opened by the preparation's proof, the cold publication, the open
+/// receive, the power bank with the station's TBTT, the walker, the MAC's
+/// receive. The ring is sized for units of `LONGEST` bytes. The MAC bank's
+/// mask is its enable word's holder's: the receiver's port publishes it after
+/// its keeper's start, the sender around its start.
+pub(crate) fn begin<'p, 'e, B, const BYTES: usize, const N: usize, const LONGEST: usize>(
+    clocked: WifiClocked,
+    power: PowerMasked<'e>,
+    prepared: MacPrepared,
+    place: &'p mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
+    parts: RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
+) -> Begun<'p, 'e, B, BYTES, N>
 where
     B: Brand<Window = DmaWindow>,
 {
+    let (mut access, clocks) = clocked.into_running();
     let (core, queues) = access.wifi_mac_hal().open_core(prepared);
     let (mut ring, start) = RxRing::publish_cold::<LONGEST>(place, parts, core);
     access.wifi_mac_hal().configure_open_promiscuous_receive();
-    station_policy(access);
-    open_epoch(power_irq);
+    station_policy(&mut access);
+    let power = power.publish(PowerEvents::StationTbtt);
     let enabled = ring.enable_walker(start);
-    access.wifi_mac_hal().start_receive(&enabled);
-    (ring, enabled, queues)
+    let run = MacRun::start(access, clocks, power, &enabled);
+    (run, ring, enabled, queues)
 }
 
-/// What a stop gives back: the reset's proof, which the next cold
-/// preparation takes, the reset's transmit part, the ring's parts and its
-/// empty place.
-pub(crate) type Stopped<'p, B, const BYTES: usize, const N: usize> = (
-    MacBlockReset,
-    TxStopReset,
-    RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
-    &'p mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
-);
-
-/// The stop in its order (T1 to T4): the MAC bank masked, the walker's
-/// edge, then [`stop_after_edge`].
-pub(crate) fn stop<'p, B, const BYTES: usize, const N: usize>(
-    radio: &mut Radio,
-    access: &mut RadioAccess,
-    mac_irq: &mut MacInterruptEnable,
-    clocks_on: &WifiClocksOn,
-    mut ring: Occupied<'p, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
-    enabled: WalkerEnabled,
-    cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
-) -> Stopped<'p, B, BYTES, N>
-where
-    B: Brand<Window = DmaWindow>,
+/// What a stop gives back.
+pub(crate) struct Stopped<'p, 'e, B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize>
 {
-    mac_irq.mask_all_mac_interrupts();
-    let edge = ring.stop_walker(enabled);
-    stop_after_edge(radio, access, clocks_on, ring, edge, cycles)
+    /// The MAC, its block reset.
+    pub(crate) access: RadioAccess,
+    /// The proof that its clocks are on.
+    pub(crate) clocks: WifiClocksOn,
+    /// The reset's proof, which the next cold preparation takes.
+    pub(crate) reset: MacBlockReset,
+    /// The reset's transmit part, for the transmit half's retirement.
+    pub(crate) transmit: TxStopReset,
+    /// The ring's parts, every handle back.
+    pub(crate) parts: RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
+    /// The ring's place, empty.
+    pub(crate) place: &'p mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
+    /// The power bank, masked.
+    pub(crate) power: PowerMasked<'e>,
 }
 
-/// The stop after the walker's edge (T2 to T4): the stop request and its
-/// hold, the reset after a stop, the release. The reset's proof the next
-/// cold preparation takes, the reset's transmit part for the transmit
-/// half's retirement, every handle back, and the empty place.
-pub(crate) fn stop_after_edge<'p, B, const BYTES: usize, const N: usize>(
+/// The stop after the MAC bank's mask and the walker's edge: the run's halt,
+/// the block's reset by the radio's domain, the ring's release.
+pub(crate) fn stop_after_edge<'p, 'e, B, const BYTES: usize, const N: usize>(
     radio: &mut Radio,
-    access: &mut RadioAccess,
-    clocks_on: &WifiClocksOn,
+    run: MacRun<'e>,
+    bank: &Masked<'_, MacInterruptEnable>,
     ring: Occupied<'p, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
     edge: WalkerEdge,
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
-) -> Stopped<'p, B, BYTES, N>
+) -> Stopped<'p, 'e, B, BYTES, N>
 where
     B: Brand<Window = DmaWindow>,
 {
-    let requested = access.wifi_mac_hal().request_stop(edge, &cycles);
-    let (reset, stopped) = radio.reset_stopped_wifi_mac_block(clocks_on, requested, WIDTH);
+    let (halted, power) = run.halt(bank, edge, &cycles);
+    let ResetMac {
+        access,
+        clocks,
+        reset,
+        stopped,
+    } = radio.reset_halted_wifi_mac(halted, WIDTH);
     let (parts, place) = RxRing::release(ring, stopped.receive);
-    (reset, stopped.transmit, parts, place)
+    Stopped {
+        access,
+        clocks,
+        reset,
+        transmit: stopped.transmit,
+        parts,
+        place,
+        power,
+    }
 }
 
 /// The radio's private hand-over between its owner, a task of the

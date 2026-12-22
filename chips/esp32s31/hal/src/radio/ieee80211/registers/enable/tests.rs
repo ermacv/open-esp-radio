@@ -1,18 +1,27 @@
 //! Cold MAC preparation over host memory.
 
 use crate::radio::ieee80211::registers::HostWords;
+use oer_chips_esp32s31_pac::wifi_mac::core_enable_control::Bits4_7Opaque;
 
 #[test]
 fn hold_closes_the_gates_and_prepare_opens_them() {
     let mut memory = HostWords::filled(0);
     let mut owners = memory.owners();
     owners.registers.hold_mac_runtime();
-    assert!(owners.registers.mac_core_gates_closed());
+    let gates = |owners: &crate::radio::ieee80211::registers::HostOwners<'_>| {
+        owners
+            .registers
+            .mac
+            .wifi_mac_core_enable
+            .read_core_enable_control()
+            .bits_4_7_opaque_variant()
+    };
+    assert_eq!(gates(&owners), Some(Bits4_7Opaque::Disabled));
     // The cold control image keeps the no-power-save stop requested.
     let control = owners.registers.mac.wifi_mac_control.read_control();
     assert!(control.no_retention_stop_request());
     owners.registers.prepare_mac_runtime();
-    assert!(!owners.registers.mac_core_gates_closed());
+    assert_eq!(gates(&owners), Some(Bits4_7Opaque::Enabled));
 }
 
 #[test]

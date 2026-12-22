@@ -236,7 +236,7 @@ Hand-written and typed, as in the receive ring (`receive.rs`) and the
 transmit installation (`transmit.rs`): the custody of each buffer (held or lent, the arena's), the
 publication order (buffer address, then `CONTROL` with `OWNER = 1`, a fence,
 the doorbell), the proofs of the start and the stop (`WalkerStart`,
-`WalkerEnabled`, `WalkerEdge`, `StopRequested`, `MacStopReset`), the reserved
+`WalkerEnabled`, `WalkerEdge`, `HaltedMac`, `MacStopReset`), the reserved
 descriptor behind `BASE`. The HAL reaches the structures only
 through the generated types; `CLAUDE.md`'s rule against local masks extends
 to hardware-shared memory.
