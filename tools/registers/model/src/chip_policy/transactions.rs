@@ -447,6 +447,16 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
                 ),
             ));
         }
+        if part.is_some_and(|part| part.lent) {
+            return Err(self.error(
+                entity,
+                ErrorKind::Lent(
+                    "takes no transaction: each of its views' operations is one \
+                     read-modify-write of one field"
+                        .to_owned(),
+                ),
+            ));
+        }
         if writes && part.is_some_and(|part| part.read_only) {
             return Err(self.error(
                 entity,

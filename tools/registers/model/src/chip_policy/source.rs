@@ -90,6 +90,10 @@ pub struct Part {
     /// Reached by every execution context at once through `&self`.
     #[serde(default)]
     pub shared: bool,
+    /// Lent by its owner to the instances whose clock and reset fields its
+    /// words hold, each through a view of its own operations, in one context.
+    #[serde(default)]
+    pub lent: bool,
     /// The proof of a hart a `shared` part on a hart-local instance takes
     /// for each store (a type path generic over the hart, `Proof<H>`): such
     /// a part only stores its fixed images, each taking the proof.

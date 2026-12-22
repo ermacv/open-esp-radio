@@ -465,6 +465,72 @@ fn a_linked_field_s_control_takes_its_named_values() {
     assert!(!rendered.contains("pub fn assign_radio_clk_en("));
 }
 
+const GATE: &str = "values = [{ name = \"CLOSED\", value = 0x0, sources = [\"SRC_HEADER\"] }, \
+                    { name = \"OPEN\", value = 0x1, sources = [\"SRC_HEADER\"] }]\n";
+
+/// The part `Mode`, whose word holds `RADIO0`'s bus clock, lent.
+fn lent(edits: &mut Vec<(&'static str, String, String)>) {
+    let part = "name = \"Mode\"\ninstance = \"COUNTER\"\nregisters = [\"MODE\"]\n";
+    edits.push((
+        "policy.toml",
+        part.to_owned(),
+        format!("{part}lent = true\ndescription = \"Lent.\"\nsources = [\"SRC_DRIVER\"]\n"),
+    ));
+}
+
+#[test]
+fn a_lent_part_gives_each_instance_a_view_of_its_own_operations() {
+    // `ETM`'s reset beside the clock of `RADIO0`, in one word.
+    let mut owned = linked_clock(&format!(
+        "{GATE}\n[[registers.fields]]\nname = \"ETM_RST_EN\"\nbits = \"5\"\nclass = \"plain\"\n{GATE}"
+    ))
+    .to_vec();
+    lent(&mut owned);
+    owned.push((
+        "chip.toml",
+        "name = \"ETM\"\ntype = \"ETM\"\n".to_owned(),
+        "name = \"ETM\"\ntype = \"ETM\"\nresets = [\n  { role = \"block\", field = \"COUNTER.MODE.ETM_RST_EN\", sources = [\"SRC_HEADER\"] },\n]\n".to_owned(),
+    ));
+    let rust = rendered_with(&edits(&owned));
+    let between = |from: &str, to: &str| {
+        let rest = rust
+            .split_once(from)
+            .unwrap_or_else(|| panic!("{from}: {rust}"))
+            .1;
+        rest.split_once(to).expect("the end").0.to_owned()
+    };
+    let radio = between("> ModeRadio0<'_, P> {", "\n}\n\n");
+    assert!(
+        radio.contains("pub fn set_bus_clock(&self, gate: mode::RadioClkEn)")
+            && radio.contains("0x00000010>"),
+        "{radio}"
+    );
+    assert!(!radio.contains("reset"), "{radio}");
+    let etm = between("> ModeEtm<'_, P> {", "\n}\n\n");
+    assert!(
+        etm.contains("pub fn set_block_reset(&self, reset: mode::EtmRstEn)")
+            && !etm.contains("clock"),
+        "{etm}"
+    );
+    // The part has no operation of an instance, and gives the views by its
+    // own exclusive borrow.
+    assert!(!rust.contains("fn set_radio0_bus_clock") && !rust.contains("fn set_etm_block_reset"));
+    assert!(
+        rust.contains("pub fn lend(&mut self) -> ModeViews<'_, P>"),
+        "{rust}"
+    );
+    let words = between("Registers for ModeWords {", "}");
+    assert!(words.contains("sharing::Lent"), "{words}");
+}
+
+#[test]
+fn a_part_lent_to_one_instance_is_refused() {
+    let mut owned = linked_clock(GATE).to_vec();
+    lent(&mut owned);
+    let error = rejection(&edits(&owned));
+    assert!(error.reason.contains("several instances"), "{error}");
+}
+
 #[test]
 fn a_mixed_trigger_requires_safe_replay_of_every_other_lane() {
     for lane in [
