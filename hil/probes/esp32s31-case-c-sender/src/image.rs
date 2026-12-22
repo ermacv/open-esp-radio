@@ -902,36 +902,32 @@ async fn worker(
         }
     };
     let (wifi, walker) = WifiOff::from_partition(wifi);
-    let left = {
-        let life = wifi.on(&mut phy, async |on, mac| {
-            serving(
-                on,
-                mac,
-                Serving {
-                    bring,
-                    timer: &timer,
-                    book: &book,
-                    powered: &powered,
-                    identity,
-                    cold,
-                    claims,
-                    mac_irq,
-                    power_irq: &mut power_irq,
-                    walker,
-                    air: &mut air,
-                    port,
-                    gate: &mut gate,
-                    cycles,
-                    reset,
-                    register_polls,
-                    register_micros,
-                },
-            )
-            .await
-        });
-        let (_wifi, left) = apart!(life);
-        left
-    };
+    // Pinned where it is made: a life's future is never moved.
+    let (_wifi, left) = apart!(wifi.on(&mut phy, async |on, mac| {
+        apart!(serving(
+            on,
+            mac,
+            Serving {
+                bring,
+                timer: &timer,
+                book: &book,
+                powered: &powered,
+                identity,
+                cold,
+                claims,
+                mac_irq,
+                power_irq: &mut power_irq,
+                walker,
+                air: &mut air,
+                port,
+                gate: &mut gate,
+                cycles,
+                reset,
+                register_polls,
+                register_micros,
+            },
+        ))
+    }));
     // Wi-Fi is off; the PHY goes down, then the sensor.
     drop(phy);
     drop(powered);

@@ -2576,12 +2576,10 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
     // free again after the block.
     let (id, kind, keeper, sensor_on, RingHome { parts, place, at }) = {
         let last = loop {
-            let (off, left) = {
-                let life = wifi.on(&mut phy, async |on, mac| {
-                    wifi_life(on, mac, entry, &mut kept).await
-                });
-                apart!(life)
-            };
+            // Pinned where it is made: a life's future is never moved.
+            let (off, left) = apart!(wifi.on(&mut phy, async |on, mac| {
+                apart!(wifi_life(on, mac, entry, &mut kept))
+            }));
             wifi = off;
             match left {
                 // Wi-Fi is off between its two lives: the words read.
