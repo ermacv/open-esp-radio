@@ -34,9 +34,9 @@ fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
     with_local_network(|right| {
         let mut pool: Pool<'_, _, 64, 2> = pool(right);
         let terms = TcpTerms::new(Duration::from_millis(1), Duration::from_secs(1)).unwrap();
-        let storage: &mut ConnectionStorage<'_, '_, _, 64, 1, 1, 1, 1, 1, 1> =
+        let storage: &mut ConnectionStorage<'_, '_, _, 64, 1, 1, 1, 1, 1, 1, 1> =
             std::boxed::Box::leak(std::boxed::Box::new(ConnectionStorage::new()));
-        let mut table = storage.open(terms, Secret::new([1, 2]));
+        let (mut table, _) = storage.open(terms, Secret::new([1, 2]));
         let now = Instant::from_micros(0);
         let local = Ipv4Address::new([192, 0, 2, 1]);
         let remote = Remote {
@@ -117,12 +117,23 @@ fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
 #[test]
 fn a_scale_is_of_the_largest_window_there_may_be() {
     let terms = TcpTerms::new(Duration::from_millis(1), Duration::from_secs(1)).unwrap();
-    let storage: &mut ConnectionStorage<'_, '_, (), 1536, 1, 1, 128, 1, 1, 1> =
+    let storage: &mut ConnectionStorage<'_, '_, (), 1536, 1, 1, 128, 1, 1, 1, 1> =
         std::boxed::Box::leak(std::boxed::Box::new(ConnectionStorage::new()));
-    let table = storage.open(terms, Secret::new([1, 2]));
+    let (table, _) = storage.open(terms, Secret::new([1, 2]));
     for (blocks, octets) in [(1, 1536), (128, 128 * 1536), (500, 128 * 1536)] {
         let room = table.room(WindowBlocks::new(blocks).unwrap());
         // 196 608 octets need two bits more than the field has.
         assert_eq!((room.most.octets(), room.scale.shift()), (octets, 2));
+    }
+}
+
+#[test]
+fn what_is_taken_out_leaves_the_rest_in_order() {
+    for at in 0..5 {
+        let mut list: heapless::Vec<usize, 6> = (0..4).collect();
+        let taken = super::take_out(list.as_mut_view(), at);
+        assert_eq!(taken, (at < 4).then_some(at));
+        let rest: std::vec::Vec<_> = (0..4).filter(|entry| *entry != at).collect();
+        assert_eq!(list.as_slice(), rest);
     }
 }

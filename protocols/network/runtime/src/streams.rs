@@ -46,7 +46,7 @@ pub use connection::{
     Acknowledged, Connection, NotSent, Over, Reader, Room, Said, Text, Unsendable, Writer,
 };
 pub use lanes::{down_lane, up_lane};
-pub use plan::{Fits, Kept, NoSeats, Plan, Share, Waiting};
+pub use plan::{Kept, NoSeats, Plan, Share, Waiting};
 pub use seat::{Client, NotOpened, Seat, Server, ServiceGone};
 pub(crate) use seats::Words;
 pub use seats::{

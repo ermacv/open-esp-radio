@@ -229,9 +229,10 @@ how many strangers may wait for a seat, and the window of each until then; and w
 for datagrams. The numbers of a seat are its own, up to the table's `BLOCKS`, `CELLS` and
 the lanes' `READ`.
 
-`Fits::over` proves that the plan is within a table, while the storage still has its
-numbers. `Kept::of` makes the pool keep the sum, and a composition whose pool does not hold it, with
-the datagrams' number beside it, does not build. So a connection has its blocks from the
+The table's type has no numbers, so `ConnectionStorage::open` gives their proof beside it,
+`Holds`. `Kept::of` takes that and makes the pool keep the sum. A plan past what the table
+holds does not build, nor one whose sum the pool does not hold with the datagrams' number
+beside it. So a connection has its blocks from the
 start. An application that does not read, write or accept stops its own peer, and takes
 nothing of another's. `listen` refuses strangers past the plan's number, since that is said
 at run time.

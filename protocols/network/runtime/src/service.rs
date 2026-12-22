@@ -499,7 +499,7 @@ impl<
     /// `owner`'s table: they are the applications', and each has the share
     /// plan `W` gives it, whose blocks `kept` proves the pool keeps. That the
     /// plan is within the lanes is known when this compiles, as that it is
-    /// within the table was before ([`Fits`](crate::Fits)).
+    /// within the table was before ([`Kept::of`](crate::Kept::of)).
     ///
     /// The type says nothing of how many there are, so an image's networks
     /// are of one, and its code there once: with

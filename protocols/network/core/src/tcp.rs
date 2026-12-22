@@ -15,6 +15,8 @@ use oer_protocols_network_wire::transport::Ports;
 use crate::machine::Remote;
 
 pub(crate) mod connection;
+mod flight;
+mod rack;
 mod receive;
 mod reno;
 mod rto;
@@ -29,8 +31,8 @@ pub use secret::Secret;
 pub use send::{GiveRefusal, SendStore};
 pub use table::{
     Accepted, ConnectRefused, ConnectionId, ConnectionStorage, Connections, Connects, End,
-    EndRefused, ListenOptions, ListenRefused, ListenerId, NoConnections, NoTcp, Progress, Read,
-    ReadRefusal, StaleConnection, StaleListener, Stored, Streams, WriteRefusal, WriteRefused,
+    EndRefused, Holds, ListenOptions, ListenRefused, ListenerId, NoConnections, NoTcp, Progress,
+    Read, ReadRefusal, StaleConnection, StaleListener, Stored, Streams, WriteRefusal, WriteRefused,
 };
 
 /// The two ends of a connection: what names it.

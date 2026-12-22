@@ -46,6 +46,8 @@ pub struct ReceiveStore<'t, 'm, B, const SIZE: usize> {
     cells: &'t mut DequeView<Block<'m, B, SIZE>>,
     /// In their order, with a gap before each.
     islands: Vec<Island, ISLANDS>,
+    /// Within the island that grew last.
+    newest: SequenceNumber,
 }
 
 /// What became of a text whose checksum is right.
@@ -115,6 +117,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
             most: Span::ZERO,
             cells,
             islands: Vec::new(),
+            newest: first,
         }
     }
 
@@ -177,6 +180,24 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
     #[must_use]
     pub fn islands(&self) -> &[Island] {
         &self.islands
+    }
+
+    /// The same, the one that grew last first (RFC 2018, 4), and the rest in
+    /// their order.
+    pub(crate) fn newest_first(&self) -> impl Iterator<Item = Island> {
+        let newest = self.newest;
+        let grew = move |island: &&Island| {
+            island.from.to(newest) != Way::Behind && newest.to(island.to) != Way::Behind
+        };
+        let first = self
+            .islands
+            .iter()
+            .copied()
+            .find(move |island| grew(&island));
+        let rest = self.islands.iter().copied();
+        first
+            .into_iter()
+            .chain(rest.filter(move |island| Some(*island) != first))
     }
 
     /// The cells held.
@@ -372,8 +393,16 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
             .iter()
             .take_while(|held| held.from.to(joined.from) != Way::Behind)
             .count();
-        match self.islands.insert(behind, joined) {
-            Ok(()) => Entered::PastGap,
+        match self.islands.push(joined) {
+            Ok(()) => {
+                // Each from `behind` on moves one place back.
+                let mut moved = joined;
+                for place in self.islands.iter_mut().skip(behind) {
+                    core::mem::swap(place, &mut moved);
+                }
+                self.newest = joined.from;
+                Entered::PastGap
+            }
             Err(_) => Entered::Dropped(Dropped::Islands),
         }
     }

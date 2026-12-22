@@ -7,8 +7,10 @@ use oer_protocols_network_wire::tcp::{
 };
 
 use super::super::{OUR_IP, at};
-use super::bench::{Brand, IRS, OPTIONS, PATIENCE, WHOLE, WINDOW, bench, remote, text};
-use crate::{ConnectRefused, ConnectionOptions, Ending, Progress, Remote, WriteRefusal};
+use super::bench::{Brand, IRS, OPTIONS, PATIENCE, Permits, WHOLE, WINDOW, bench, remote, text};
+use crate::{
+    ConnectRefused, ConnectionOptions, Ending, ListenOptions, Progress, Remote, WriteRefusal,
+};
 use oer_protocols_network_wire::address::Ipv4Address;
 
 #[test]
@@ -26,7 +28,7 @@ fn a_syn_says_what_we_take() {
             Control::Synchronize(SynOptions {
                 segment: Some(SegmentSize::new(1460)),
                 scale: Some(WindowScale::NONE),
-                sack: false,
+                sack: true,
             })
         );
         b.none();
@@ -407,3 +409,59 @@ fn a_guessed_reset_of_a_crossing_open_is_challenged() {
         assert_eq!(b.net.progress(&id), Ok(Progress::Opening));
     });
 }
+
+/// RFC 2018, 2: a SYN,ACK permits selective acknowledgements to who permitted
+/// them, and what a peer that did not is told has none of them.
+#[test]
+fn selective_acknowledgements_are_for_who_permits_them() {
+    for permits in [Permits::Sacks, Permits::None] {
+        for opens in [Opens::We, Opens::They] {
+            bench(|b| {
+                b.selective = permits;
+                if opens == Opens::We {
+                    b.open();
+                } else {
+                    b.net.listen(LOCAL_PORT, LISTENS).unwrap();
+                    b.port = LOCAL_PORT;
+                    let syn = Header {
+                        acknowledgement: None,
+                        ..b.peers(Control::Synchronize(b.syn_options()))
+                    };
+                    b.hears(&syn, &[]);
+                    let answer = b.one();
+                    let Control::Synchronize(options) = answer.header.control else {
+                        panic!("{answer:?}");
+                    };
+                    assert_eq!(options.sack, permits == Permits::Sacks);
+                    b.next = b.next.wrapping_add(1);
+                    b.got = answer.sequence().wrapping_add(1);
+                    b.hears(&b.stream(Then::More), &[]);
+                }
+                let first = b.next;
+                b.next = first.wrapping_add(100);
+                b.says(&text(100, 50));
+                let told = b.one();
+                assert_eq!(told.acknowledges(), first);
+                let kept: &[_] = if permits == Permits::Sacks {
+                    &[(100, 150)]
+                } else {
+                    &[]
+                };
+                assert_eq!(told.keeps(first), kept);
+            });
+        }
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Opens {
+    We,
+    They,
+}
+
+const LOCAL_PORT: u16 = 8080;
+const LISTENS: ListenOptions = ListenOptions {
+    window: WHOLE,
+    waiting: 1,
+    connection: OPTIONS,
+};

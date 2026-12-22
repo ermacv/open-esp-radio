@@ -3,7 +3,7 @@ extern crate std;
 use oer_protocols_network_wire::tcp::{Header, SequenceNumber, Then};
 
 use super::super::at;
-use super::bench::{CELLS, DELAY, OPTIONS, POOL, SIZE, Seen, WINDOW, bench, remote, text};
+use super::bench::{CELLS, DELAY, OPTIONS, POOL, Permits, SIZE, Seen, WINDOW, bench, remote, text};
 use crate::{Dropped, NetEvent, Read, WindowBlocks};
 
 /// SHLD-18 and SHLD-19: one waits, the second does not.
@@ -76,6 +76,97 @@ fn a_gap_is_told_at_once_and_filled() {
     });
 }
 
+/// RFC 2018, 7: what is kept past a gap, the block of what came last first.
+/// Its cases, and every later one from the last on.
+#[test]
+fn what_is_kept_is_told_the_newest_first() {
+    /// The segment that comes, by its number, the acknowledgement and the
+    /// blocks, in segments.
+    type Row = (u32, u32, &'static [(u32, u32)]);
+    let cases: [&[Row]; 4] = [
+        // Case 1: the last four are lost.
+        &[(0, 1, &[]), (1, 2, &[]), (2, 3, &[]), (3, 4, &[])],
+        // Case 2: the first is.
+        &[
+            (1, 0, &[(1, 2)]),
+            (2, 0, &[(1, 3)]),
+            (3, 0, &[(1, 4)]),
+            (0, 4, &[]),
+        ],
+        // Case 3: every other one is, and two of them come late.
+        &[
+            (0, 1, &[]),
+            (2, 1, &[(2, 3)]),
+            (4, 1, &[(4, 5), (2, 3)]),
+            (6, 1, &[(6, 7), (2, 3), (4, 5)]),
+            (3, 1, &[(2, 5), (6, 7)]),
+            (1, 5, &[(6, 7)]),
+            (5, 7, &[]),
+        ],
+        // A fifth island is not kept, and so not told of.
+        &[
+            (1, 0, &[(1, 2)]),
+            (3, 0, &[(3, 4), (1, 2)]),
+            (5, 0, &[(5, 6), (1, 2), (3, 4)]),
+            (7, 0, &[(7, 8), (1, 2), (3, 4), (5, 6)]),
+            (9, 0, &[(7, 8), (1, 2), (3, 4), (5, 6)]),
+            // What came again is of the block that has it.
+            (3, 0, &[(3, 4), (1, 2), (5, 6), (7, 8)]),
+            (4, 0, &[(3, 6), (1, 2), (7, 8)]),
+        ],
+    ];
+    const SEGMENT: u32 = 500;
+    for rows in cases {
+        bench(|b| {
+            b.selective = Permits::Sacks;
+            let id = b.open();
+            let first = b.next;
+            for &(number, acknowledged, kept) in rows {
+                b.next = first.wrapping_add(number * SEGMENT);
+                b.says(&text((number * SEGMENT) as usize, SEGMENT as usize));
+                let told = b.pass(DELAY).remove(0).1;
+                let on = told.acknowledges().wrapping_sub(first);
+                assert_eq!(on, acknowledged * SEGMENT);
+                let blocks: std::vec::Vec<_> = kept
+                    .iter()
+                    .map(|(from, to)| (from * SEGMENT, to * SEGMENT))
+                    .collect();
+                assert_eq!(told.keeps(first), blocks, "after {number}");
+            }
+            let end = b.reads(&id).len();
+            assert_eq!(end % SEGMENT as usize, 0);
+        });
+    }
+}
+
+/// The blocks go with every segment while there is a gap, a text's too: its
+/// octets give way to them (RFC 9293, 3.7.1), and it waits for no more.
+#[test]
+fn a_text_beside_blocks_is_shorter_and_does_not_wait() {
+    bench(|b| {
+        b.selective = Permits::Sacks;
+        let id = b.open();
+        let first = b.next;
+        b.next = first.wrapping_add(100);
+        b.says(&text(100, 100));
+        b.one();
+        b.gives(&id, &text(0, 1000));
+        let sent = b.one();
+        assert_eq!(sent.text.len(), 1000);
+        // Something is under way, and what is given is one segment and more.
+        b.gives(&id, &text(1000, SIZE));
+        let sent = b.one();
+        // One block and its padding are twelve octets.
+        assert_eq!(
+            (sent.text.len(), sent.keeps(first)),
+            (1448, std::vec![(100, 200)])
+        );
+        b.next = first;
+        b.says(&text(0, 100));
+        assert_eq!(b.one().keeps(first), []);
+    });
+}
+
 /// Three acknowledgements of one number are what a sender without SACK goes
 /// on by (RFC 5681, 3.2): however many segments a turn reads past a gap, it
 /// has three, and one when the gap is filled.
@@ -100,6 +191,23 @@ fn a_gap_is_told_three_times_and_no_more() {
             assert_eq!(b.reads(&id).len(), 10 + segments * 10);
         });
     }
+}
+
+/// A peer that is told what is kept needs no copies: one a turn says it all.
+#[test]
+fn a_gap_is_told_once_with_its_blocks() {
+    bench(|b| {
+        b.selective = Permits::Sacks;
+        b.open();
+        let first = b.next;
+        b.next = first.wrapping_add(10);
+        for at in 1..=5 {
+            b.says(&text(at * 10, 10));
+        }
+        let told = b.one();
+        assert_eq!(told.acknowledges(), first);
+        assert_eq!(told.keeps(first), [(10, 60)]);
+    });
 }
 
 /// A FIN ahead of missing text counts when the text is there, though it

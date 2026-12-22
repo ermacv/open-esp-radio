@@ -190,7 +190,7 @@ fn an_end_needs_no_block() {
 fn the_next_service_waits_for_the_blocks_of_the_last() {
     with_local_network(|right| {
         let mut bench = bench(right);
-        let (peer, clock, fits) = (&mut bench.peer, bench.clock, bench.fits);
+        let (peer, clock, holds) = (&mut bench.peer, bench.clock, bench.holds);
         let [first, second, third] = bench.seats;
         let mut client = first.client();
         let remote = peer.remote();
@@ -202,7 +202,7 @@ fn the_next_service_waits_for_the_blocks_of_the_last() {
             drive(bench.service, bench.stop, clock, opens)
         };
         assert_eq!(
-            Kept::of(&mut ended.retired.pool, fits).err(),
+            Kept::<_, Shares, SEATS>::of(&mut ended.retired.pool, holds).err(),
             Some(BlocksOut)
         );
         // Without streams nothing is kept: the rest is anybody's.
@@ -217,7 +217,7 @@ fn the_next_service_waits_for_the_blocks_of_the_last() {
         drop((client, second, third));
         ended.collect();
         let mut pool = ended.retired.pool;
-        let kept = Kept::of(&mut pool, fits).unwrap();
+        let kept = Kept::<_, Shares, SEATS>::of(&mut pool, holds).unwrap();
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let interface =
@@ -248,8 +248,8 @@ fn the_next_service_waits_for_the_blocks_of_the_last() {
 #[test]
 fn blocks_kept_for_the_streams_relieve_no_pressure() {
     with_local_network(|right| {
-        let (mut owner, wire, fits) = owner_at(right, LOCAL, OUR_IP);
-        let kept = Kept::of(owner.pool(), fits).unwrap();
+        let (mut owner, wire, holds) = owner_at(right, LOCAL, OUR_IP);
+        let kept = Kept::<_, Shares, SEATS>::of(owner.pool(), holds).unwrap();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
         let policy = MemoryPolicy {
@@ -313,9 +313,9 @@ fn a_network_without_connections_is_of_the_same_type() {
         let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
         let storage: &mut NoConnections<'_, '_, _, SIZE> =
             Box::leak(Box::new(NoConnections::new()));
-        let kept = Kept::<_, NoSeats, 0>::of(&mut pool, Fits::over(storage)).unwrap();
+        let (table, holds) = storage.open(terms, Secret::new([3, 5]));
+        let kept = Kept::<_, NoSeats, 0>::of(&mut pool, holds).unwrap();
         assert_eq!(pool.free_for(Group::shared()), POOL);
-        let table = storage.open(terms, Secret::new([3, 5]));
         let owner = NetworkOwner::with_tcp(brand, interface, pool, wire.clone(), table);
         let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
         let (mut service, []): (Net<'_, _>, _) =

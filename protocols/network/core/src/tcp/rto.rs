@@ -60,6 +60,14 @@ impl Rto {
             .min(MOST)
     }
 
+    /// SRTT, once a round trip was measured.
+    pub(crate) const fn smoothed(&self) -> Option<Duration> {
+        match self.measured {
+            Measured::Nothing | Measured::LostSyn => None,
+            Measured::RoundTrip { smoothed, .. } => Some(smoothed),
+        }
+    }
+
     /// It ran out (5.5).
     pub(crate) const fn ran_out(&mut self) {
         self.doublings = self.doublings.saturating_add(1);
