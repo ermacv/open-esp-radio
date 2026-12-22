@@ -208,7 +208,8 @@ and over the book on a model device.
 
 **A slot's write answers at once.** A slot's right lies in its place
 (module `data::slots`) for the place's life: a pairwise key's
-(`KeyPlace`), a group key's (`GroupPlace`), a receive agreement's
+(`KeyPlace`), a group key's (`GroupPlace`), each with what its holder keeps
+of the installed key, a receive agreement's
 (`AgreementPlace`) and an interface's receive rule (`RulePlace`). Its state
 is read as a proof that borrows the place (`KeyNow::{Empty, Installed}`,
 `GroupNow`, `AgreementNow::{Free, Live}`, `RuleNow::{Off, Set}`), and a

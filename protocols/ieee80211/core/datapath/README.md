@@ -46,8 +46,13 @@ its own: every instant and every arena is its caller's. It holds today:
   place a client held idle (its clients' keys are its controller's until
   step 16 installs them through the engine); the interface's receive
   rule's right is held off (`ReceiveOff`), its controller asking for its
-  rule until step 16 sets it through the engine; the group slots are held
-  idle in their places the same way;
+  rule until step 16 sets it through the engine. A station's group keys lie
+  in their slots' places with their receive frontiers
+  (`LinkedPeer::group_key`, by key ID): a key goes into an empty slot while no
+  key of its ID is installed (`EmptyGroupKey::install`, from the Key RSC), and
+  is renewed by its removal (`InstalledGroupKey::remove`) and an
+  installation; two keys of different IDs receive side by side. An access
+  point's group slots are held idle;
 - `plane`: the station's data transmission over the port's transmit book;
 - `numbers`: the link's transmit numbers (`TxNumbers`: each TID's QoS
   sequence space and the station's own space, which management frames and
@@ -124,7 +129,7 @@ this order, and each refusal has its count (`RxRefusal`):
 
 | Check | Refusal | State, and its life |
 |---|---|---|
-| the port's evidence; the installed key by the frame's address, its CCMP header naming the same | `Unverified`, `NoKey` | the key's place |
+| the port's evidence; the installed key by the frame's address (the pairwise one, or the group's), its CCMP header naming the same | `Unverified`, `NoKey` | the key's place |
 | the link's hold (not for EAPOL) | `LinkHeld` | the link |
 | our own group frame, back from the access point (IEEE Std 802.11-2020, 10.3.6) | `Own` | none |
 | the duplicate filter; a look at the lane's highest packet number | `Duplicate`, `Replayed` | changes nothing |
@@ -137,9 +142,13 @@ unprotected EAPOL frame of a protected link can be anybody's: it goes from
 the ring to the controller beside the window and the filter. An A-MSDU with
 EAPOL in it is refused whole (`AggregatedEapol`).
 
-A frame says nothing of the installation it was decrypted under. The order
-of the ring does, while the last key's removal ends before the handshake of
-the next begins: this is the caller's to keep (`EmptyKey::install`).
+A frame says nothing of the installation it was decrypted under, so a key's
+removal reads what the ring held as it was removed: such a frame finds no key
+and is refused. What lands meanwhile is not waited for: a round takes one
+unit of the ring at least, and a ring holds `ReceivePolicy::ring`, so the
+removal ends after as many units or rounds, however busy the air. Then an
+empty place is the proof that no frame of an earlier key is left, and a key
+installed in it counts from its beginning.
 
 What these checks leave open, each of which loses frames and delivers none
 twice:
@@ -150,11 +159,11 @@ twice:
 - A BlockAckReq is an unprotected control frame: a forged one moves the
   window.
 
-Protected group frames are refused, `NoKey`, until the engine installs the
-group's keys, and so are the protected frames of an access point's clients
-until it installs theirs. The station's machine
+The protected frames of an access point's clients are refused, `NoKey`,
+until the engine installs their keys. The station's machine
 (`oer-protocols-ieee80211-core-roles-sta`) still keeps a replay check of its
-own, which nothing joins to the engine.
+own, and its table of group keys names operations the engine does not offer
+(a replacement in place, a selection); nothing joins the two.
 
 A station's receive agreements and their reorder are `upper-mac`'s owner
 (`RxBlockAckStorage`), held in the running data in the place of the

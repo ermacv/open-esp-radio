@@ -11,6 +11,7 @@ use oer_protocols_ieee80211_testing_model::AccessPointModel;
 use oer_protocols_ieee80211_testing_model::Programmed;
 use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator;
+use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::Tid;
@@ -1749,20 +1750,68 @@ fn what_a_removed_keys_round_leaves_is_answered() {
     }
 }
 
-/// Every client of a BSS holds its group key: a frame addressed to one
-/// station is not taken under it, whatever its number. A group frame waits
-/// for the group's keys to be the engine's.
+/// `plain`, addressed to the whole BSS, protected with packet number
+/// `number` of the group key `key_id`.
+fn to_all(plain: &[u8], number: u8, key_id: u8) -> Vec<u8> {
+    let mut frame = under(plain, number, key_id);
+    frame[4..10].fill(0xff);
+    frame
+}
+
+/// The view of the station's group key `key_id`, handed to `act`.
+fn group_key<'id, const POOL: usize>(
+    engine: &mut StationEngine<'id, POOL>,
+    around: &mut Around<'id, StationModel>,
+    key_id: u8,
+    ask: GroupAsk,
+) {
+    let mut data = station_flowing(engine);
+    let PeerPlace::Linked(mut linked) = data.peer(ACCESS_POINT) else {
+        panic!("the access point is linked");
+    };
+    match (linked.group_key(GroupKeyId::new(key_id).unwrap()), ask) {
+        (GroupKeyPlace::Empty(empty), GroupAsk::Install(received)) => empty.install(
+            &oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[key_id; 16]),
+            CcmpPacketNumber::new(received).unwrap(),
+            &mut around.port,
+        ),
+        (GroupKeyPlace::Installed(installed), GroupAsk::Remove) => {
+            let _ = installed.remove(&mut around.turn());
+        }
+        (GroupKeyPlace::Full, GroupAsk::Full) => {}
+        _ => panic!("the group key's place does not offer it"),
+    }
+}
+
+/// What a test asks of a group key's place.
+#[derive(Clone, Copy)]
+enum GroupAsk {
+    /// Install it, its highest packet number used so far as given.
+    Install(u64),
+    Remove,
+    /// It has no slot.
+    Full,
+}
+
+/// "Hole 196": every client of a BSS holds its group key, so a frame
+/// addressed to one station is not taken under it, whatever its number; the
+/// same key's group frame is.
 #[test]
 fn a_group_key_protects_no_individually_addressed_frame() {
     on_protected(|engine, mut around| {
+        group_key(engine, &mut around, 1, GroupAsk::Install(0));
         around
             .port
             .land(&under(&data(1, IPV4, 1), 9, 1), verified());
-        let mut group = under(&data(2, IPV4, 2), 9, 1);
-        group[4..10].fill(0xff);
-        around.port.land(&group, verified());
+        around
+            .port
+            .land(&to_all(&data(2, IPV4, 2), 9, 1), verified());
+        // Nor a group frame under the pairwise key's ID.
+        around
+            .port
+            .land(&to_all(&data(3, IPV4, 3), 9, 0), verified());
         let _ = engine.received(&mut around.turn());
-        assert!(around.net.received.is_empty());
+        assert_eq!(tags(&around), [2]);
         assert_eq!(
             refusals(&mut *engine),
             RxRefusals {
@@ -1771,6 +1820,168 @@ fn a_group_key_protects_no_individually_addressed_frame() {
             }
         );
     });
+}
+
+/// A group key's frames count from what the access point said it used, each
+/// key by itself and beside the pairwise key: an old one and one sent twice
+/// are refused.
+#[test]
+fn each_group_key_counts_from_its_receive_sequence() {
+    on_protected(|engine, mut around| {
+        group_key(engine, &mut around, 1, GroupAsk::Install(20));
+        group_key(engine, &mut around, 2, GroupAsk::Install(5));
+        let frames = [
+            to_all(&data(1, IPV4, 1), 20, 1),
+            to_all(&data(2, IPV4, 2), 21, 1),
+            to_all(&data(3, IPV4, 3), 6, 2),
+            to_all(&data(4, IPV4, 4), 21, 1),
+            ciphered(&data(5, IPV4, 5), 1),
+            to_all(&data(6, IPV4, 6), 22, 1),
+        ];
+        for frame in frames {
+            around.port.land(&frame, verified());
+        }
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [2, 3, 5, 6]);
+        assert_eq!(
+            refusals(&mut *engine),
+            RxRefusals {
+                replayed: 2,
+                ..RxRefusals::default()
+            }
+        );
+    });
+}
+
+/// The place of a group key says what may be done: a slot holds one key, an
+/// ID one key, and with every slot taken another ID has none until one is
+/// removed.
+#[test]
+fn a_group_key_has_one_slot_of_the_interfaces() {
+    on_protected(|engine, mut around| {
+        group_key(engine, &mut around, 1, GroupAsk::Install(0));
+        group_key(engine, &mut around, 2, GroupAsk::Install(0));
+        group_key(engine, &mut around, 3, GroupAsk::Full);
+        group_key(engine, &mut around, 1, GroupAsk::Remove);
+        group_key(engine, &mut around, 3, GroupAsk::Install(0));
+        let written: Vec<(u8, bool)> = around
+            .port
+            .record()
+            .iter()
+            .filter_map(|programmed| match *programmed {
+                Programmed::Group(VifRole::Station, slot, installed) => Some((slot, installed)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(written, [(0, true), (1, true), (0, false), (0, true)]);
+        around
+            .port
+            .land(&to_all(&data(1, IPV4, 1), 1, 1), verified());
+        around
+            .port
+            .land(&to_all(&data(2, IPV4, 2), 1, 2), verified());
+        around
+            .port
+            .land(&to_all(&data(3, IPV4, 3), 1, 3), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [2, 3]);
+        assert_eq!(refusals(&mut *engine).no_key, 1);
+    });
+}
+
+/// The units a ring of the model holds and a round of two takes at a time.
+const OLD: u8 = oer_protocols_ieee80211_testing_model::MODEL_RING as u8;
+
+/// A key renewed under its own ID takes nothing of the old one's frames:
+/// they are read from the ring at the removal and refused, and the first
+/// number of the new key is fresh. Nothing in such a frame tells it from
+/// the new key's.
+#[test]
+fn a_group_key_renewed_under_its_id_counts_none_of_the_old_ones_frames() {
+    on_protected(|engine, mut around| {
+        group_key(engine, &mut around, 1, GroupAsk::Install(0));
+        around.port.set_frontier(2);
+        for number in 0..OLD {
+            let old = to_all(&data(u16::from(number), IPV4, 1), 200 + number, 1);
+            around.port.land(&old, verified());
+        }
+        group_key(engine, &mut around, 1, GroupAsk::Remove);
+        assert_eq!(around.port.ring_len(), 0);
+        group_key(engine, &mut around, 1, GroupAsk::Install(0));
+        around
+            .port
+            .land(&to_all(&data(100, IPV4, 7), 1, 1), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [7]);
+        assert_eq!(refusals(&mut *engine).no_key, u16::from(OLD));
+    });
+}
+
+/// The same of a ring that does not empty: for each unit taken another
+/// lands. The removal reads what the ring held as it began and waits for no
+/// silence, for a pairwise key as for a group's.
+#[test]
+fn a_removal_ends_under_a_ring_that_does_not_empty() {
+    const TRAFFIC: usize = 1000;
+    for pairwise in [false, true] {
+        for frontier in [1, 3, usize::MAX] {
+            on_protected(|engine, mut around| {
+                group_key(engine, &mut around, 1, GroupAsk::Install(0));
+                around.port.set_frontier(frontier);
+                let old = |number: u8| {
+                    let plain = data(u16::from(number), IPV4, 1);
+                    if pairwise {
+                        ciphered(&plain, 200 + number)
+                    } else {
+                        to_all(&plain, 200 + number, 1)
+                    }
+                };
+                for number in 0..OLD {
+                    around.port.land(&old(number), verified());
+                }
+                // Another BSS's frames.
+                let mut foreign = data(1, IPV4, 9);
+                foreign[10..16].copy_from_slice(&SOURCE);
+                around.port.set_traffic(&foreign, TRAFFIC);
+                if pairwise {
+                    let _ = remove_key(&mut *engine, &mut around);
+                    assert_eq!(around.told.keys.last(), Some(&KeyEnd::Removed));
+                } else {
+                    group_key(engine, &mut around, 1, GroupAsk::Remove);
+                }
+                assert_eq!(refusals(&mut *engine).no_key, u16::from(OLD));
+                assert_eq!(
+                    around.port.ring_len(),
+                    usize::from(OLD),
+                    "the ring is as full as it was"
+                );
+                let read = TRAFFIC - around.port.traffic_left();
+                assert!(
+                    read < usize::from(OLD) + MODEL_PLACES,
+                    "{read} units were read for a ring of {OLD}"
+                );
+            });
+        }
+    }
+}
+
+/// A round takes a unit of the ring at least, whether it staged one or the
+/// port dropped it: a removal ends after as many rounds as the ring holds
+/// units, or as many units, or at an empty ring.
+#[test]
+fn a_backlog_ends_in_as_many_rounds_as_the_ring_holds_units() {
+    let rounds = |staged: usize, ring: Ring| {
+        core::iter::successors(Some(Backlog::of(RingUnits::constant::<10>())), |backlog| {
+            backlog.after(staged, ring)
+        })
+        .take(100)
+        .count()
+    };
+    assert_eq!(rounds(0, Ring::Holds), 10);
+    assert_eq!(rounds(1, Ring::Holds), 10);
+    assert_eq!(rounds(3, Ring::Holds), 4);
+    assert_eq!(rounds(64, Ring::Holds), 1);
+    assert_eq!(rounds(0, Ring::Empty), 1);
 }
 
 /// The access point sends a station's group frame to the whole BSS, the

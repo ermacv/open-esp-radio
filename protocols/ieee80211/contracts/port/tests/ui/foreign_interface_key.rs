@@ -17,7 +17,7 @@ pub fn install<'id, P: ControlCommands<'id>>(
     #[cfg(not(ui_reject))]
     let mut place = GroupPlace::<'id, AccessPoint>::new(access_point);
     if let GroupNow::Empty(empty) = place.now() {
-        let _ = empty.install(port, key_id, &key);
+        let _ = empty.install(port, key_id, &key, ());
     }
     let _ = station;
 }

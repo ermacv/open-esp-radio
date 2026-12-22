@@ -303,7 +303,7 @@ fn install_group<'id, P: ControlCommands<'id>, I: InterfaceRole>(
         panic!("the group key's place is empty");
     };
     let key_id = oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(1).unwrap();
-    let _ = empty.install(port, key_id, &key_of(byte));
+    let _ = empty.install(port, key_id, &key_of(byte), ());
 }
 
 /// Remove the group key `place` holds.
@@ -314,7 +314,7 @@ fn remove_group<'id, P: ControlCommands<'id>, I: InterfaceRole>(
     let GroupNow::Installed(live) = place.now() else {
         panic!("the group key is installed");
     };
-    let _ = live.remove(port);
+    let _ = live.remove(port, |()| {});
 }
 
 /// Set the rule `rule` with the own `address` in the rule's place, off.
@@ -1070,7 +1070,7 @@ pub fn a_stop_takes_every_place_in_any_state<'id, H, const G: usize, const A: us
         stop(harness, &mut rights, running);
         let stopped = rights.stopped.as_ref().expect("the radio is stopped");
         key.rest(stopped, |()| {});
-        group.rest(stopped);
+        group.rest(stopped, |()| {});
         agreement.rest(stopped, |()| ());
         receiving.rest(stopped);
         rights.gate.rest(stopped);

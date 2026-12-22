@@ -200,35 +200,36 @@ pub enum GroupIs {
     Installed,
 }
 
-enum GroupState<'id, I> {
+enum GroupState<'id, I, L> {
     Empty(GroupSlot<'id, I>),
-    Installed(InstalledGroup<'id, I>),
+    Installed(InstalledGroup<'id, I>, L),
 }
 
-/// A group key's place of the interface `I`: empty, or its key installed.
-pub struct GroupPlace<'id, I> {
-    state: GroupState<'id, I>,
+/// A group key's place of the interface `I`: empty, or its key installed,
+/// with `L`, what the holder keeps of the installed key.
+pub struct GroupPlace<'id, I, L = ()> {
+    state: GroupState<'id, I, L>,
 }
 
 /// The proof of a group key's place's state, borrowing the place.
-pub enum GroupNow<'p, 'id, I> {
+pub enum GroupNow<'p, 'id, I, L> {
     /// Empty.
-    Empty(EmptyGroup<'p, 'id, I>),
+    Empty(EmptyGroup<'p, 'id, I, L>),
     /// A key is installed.
-    Installed(LiveGroup<'p, 'id, I>),
+    Installed(LiveGroup<'p, 'id, I, L>),
 }
 
 /// An empty group key's place.
-pub struct EmptyGroup<'p, 'id, I> {
-    place: &'p mut GroupPlace<'id, I>,
+pub struct EmptyGroup<'p, 'id, I, L> {
+    place: &'p mut GroupPlace<'id, I, L>,
 }
 
 /// A group key's place with its key installed.
-pub struct LiveGroup<'p, 'id, I> {
-    place: &'p mut GroupPlace<'id, I>,
+pub struct LiveGroup<'p, 'id, I, L> {
+    place: &'p mut GroupPlace<'id, I, L>,
 }
 
-impl<'id, I> GroupPlace<'id, I> {
+impl<'id, I, L> GroupPlace<'id, I, L> {
     /// The place of `slot`, empty.
     pub const fn new(slot: GroupSlot<'id, I>) -> Self {
         Self {
@@ -240,7 +241,7 @@ impl<'id, I> GroupPlace<'id, I> {
     pub const fn index(&self) -> u8 {
         match &self.state {
             GroupState::Empty(slot) => slot.index,
-            GroupState::Installed(installed) => installed.index,
+            GroupState::Installed(installed, _) => installed.index,
         }
     }
 
@@ -248,23 +249,45 @@ impl<'id, I> GroupPlace<'id, I> {
     pub const fn is(&self) -> GroupIs {
         match self.state {
             GroupState::Empty(_) => GroupIs::Empty,
-            GroupState::Installed(_) => GroupIs::Installed,
+            GroupState::Installed(..) => GroupIs::Installed,
+        }
+    }
+
+    /// What the holder keeps of the installed key; none when the place is
+    /// empty.
+    pub const fn live(&self) -> Option<&L> {
+        match &self.state {
+            GroupState::Installed(_, live) => Some(live),
+            GroupState::Empty(_) => None,
+        }
+    }
+
+    /// The same, lent.
+    pub const fn live_mut(&mut self) -> Option<&mut L> {
+        match &mut self.state {
+            GroupState::Installed(_, live) => Some(live),
+            GroupState::Empty(_) => None,
         }
     }
 
     /// The proof of the place's state.
-    pub const fn now(&mut self) -> GroupNow<'_, 'id, I> {
+    pub const fn now(&mut self) -> GroupNow<'_, 'id, I, L> {
         match self.state {
             GroupState::Empty(_) => GroupNow::Empty(EmptyGroup { place: self }),
-            GroupState::Installed(_) => GroupNow::Installed(LiveGroup { place: self }),
+            GroupState::Installed(..) => GroupNow::Installed(LiveGroup { place: self }),
         }
     }
 
     /// The radio stopped: its reset cleared the hardware's entry, so the
-    /// place is empty. It cannot refuse.
-    pub fn rest(&mut self, _stopped: &Stopped<'id>) {
+    /// place is empty; what the holder kept of a key installed goes to
+    /// `ended`. It cannot refuse.
+    pub fn rest(&mut self, _stopped: &Stopped<'id>, ended: impl FnOnce(&mut L)) {
+        let at = self.index();
+        if let GroupState::Installed(_, live) = &mut self.state {
+            ended(live);
+        }
         // RIGHTS: the place's right is re-made empty from its index.
-        self.state = GroupState::Empty(group_slot(self.index()));
+        self.state = GroupState::Empty(group_slot(at));
     }
 
     /// The empty slot, for the data's stop that gives its rights back.
@@ -275,62 +298,77 @@ impl<'id, I> GroupPlace<'id, I> {
     pub fn into_slot(self) -> Result<GroupSlot<'id, I>, Self> {
         match self.state {
             GroupState::Empty(slot) => Ok(slot),
-            installed @ GroupState::Installed(_) => Err(Self { state: installed }),
+            installed @ GroupState::Installed(..) => Err(Self { state: installed }),
         }
     }
 }
 
-impl<'p, 'id, I: InterfaceRole> EmptyGroup<'p, 'id, I> {
-    /// Install `key` under `key_id`.
+impl<'p, 'id, I: InterfaceRole, L> EmptyGroup<'p, 'id, I, L> {
+    /// Install `key` under `key_id`; `live` is what the holder keeps of it
+    /// while it is installed.
     pub fn install<P: ControlCommands<'id>>(
         self,
         port: &mut P,
         key_id: GroupKeyId,
         key: &Ccmp128Key,
-    ) -> LiveGroup<'p, 'id, I> {
+        live: L,
+    ) -> LiveGroup<'p, 'id, I, L> {
         let place = self.place;
         // RIGHTS: an empty view is made of an empty place only; its slot is
         // lent to the port's write and the installed key written over it.
         if let GroupState::Empty(slot) = &place.state {
             let at = slot.index;
             port.install_group(Sealed::new(), slot, key_id, key);
-            place.state = GroupState::Installed(installed_group(at));
+            place.state = GroupState::Installed(installed_group(at), live);
         }
         LiveGroup { place }
     }
 }
 
-impl<'p, 'id, I: InterfaceRole> LiveGroup<'p, 'id, I> {
-    /// Replace the installed key by `key` under `key_id`: the place stays
-    /// installed.
+impl<'p, 'id, I: InterfaceRole, L> LiveGroup<'p, 'id, I, L> {
+    /// What the holder keeps of the installed key.
+    pub const fn live(&mut self) -> Option<&mut L> {
+        self.place.live_mut()
+    }
+
+    /// Replace the installed key by `key` under `key_id`, and what the
+    /// holder keeps of it by `live`: the place stays installed.
     pub fn replace<P: ControlCommands<'id>>(
         &mut self,
         port: &mut P,
         key_id: GroupKeyId,
         key: &Ccmp128Key,
+        live: L,
     ) {
-        if let GroupState::Installed(installed) = &self.place.state {
+        if let GroupState::Installed(installed, kept) = &mut self.place.state {
             port.replace_group(Sealed::new(), installed, key_id, key);
+            *kept = live;
         }
     }
 
     /// Make the installed key the one received under its ID: the place
     /// stays installed.
     pub fn select<P: ControlCommands<'id>>(&mut self, port: &mut P) {
-        if let GroupState::Installed(installed) = &self.place.state {
+        if let GroupState::Installed(installed, _) = &self.place.state {
             port.select_group(Sealed::new(), installed);
         }
     }
 
-    /// Remove the installed key.
-    pub fn remove<P: ControlCommands<'id>>(self, port: &mut P) -> EmptyGroup<'p, 'id, I> {
+    /// Remove the installed key; what the holder kept of it goes to
+    /// `ended`.
+    pub fn remove<P: ControlCommands<'id>>(
+        self,
+        port: &mut P,
+        ended: impl FnOnce(&mut L),
+    ) -> EmptyGroup<'p, 'id, I, L> {
         let place = self.place;
         // RIGHTS: an installed view is made of an installed place only; the
         // key is lent to the port's write and the empty slot written over
         // it.
-        if let GroupState::Installed(installed) = &place.state {
+        if let GroupState::Installed(installed, live) = &mut place.state {
             let at = installed.index;
             port.remove_group(Sealed::new(), installed);
+            ended(live);
             place.state = GroupState::Empty(group_slot(at));
         }
         EmptyGroup { place }

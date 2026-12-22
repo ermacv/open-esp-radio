@@ -678,6 +678,9 @@ pub struct ModelPort<'id, L: Layout, const PLACES: usize = MODEL_PLACES, R = ()>
     held: Rc<Cell<usize>>,
     /// The most units one service of the ring stages.
     frontier: usize,
+    /// The traffic behind the ring: the MPDU that lands as one is taken,
+    /// and how many more do.
+    traffic: (Vec<u8>, usize),
     returns: Rc<Cell<u64>>,
     /// The frames the next aggregate's BlockAck acknowledges.
     acknowledge: Option<FrameSet>,
@@ -727,6 +730,7 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
             places: (0..PLACES).map(|_| None).collect(),
             held: Rc::new(Cell::new(0)),
             frontier: PLACES,
+            traffic: (Vec::new(), 0),
             returns: Rc::new(Cell::new(0)),
             acknowledge: None,
             published: Vec::new(),
@@ -756,6 +760,18 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
     /// whose service is bounded.
     pub fn set_frontier(&mut self, frontier: usize) {
         self.frontier = frontier;
+    }
+
+    /// From now on an MPDU of `bytes`, without the hardware's evidence,
+    /// lands for each the port takes from its ring, `count` in all: a ring
+    /// that does not empty.
+    pub fn set_traffic(&mut self, bytes: &[u8], count: usize) {
+        self.traffic = (bytes.to_vec(), count);
+    }
+
+    /// The MPDUs of the ring's traffic that did not land yet.
+    pub const fn traffic_left(&self) -> usize {
+        self.traffic.1
     }
 
     /// The places that hold a unit, in order.
@@ -1857,6 +1873,11 @@ impl<'id, L: Served, const PLACES: usize, R> ReceivePort<'id> for ModelPort<'id,
             let Some((bytes, meta)) = self.ring.pop_front() else {
                 break;
             };
+            if let (bytes, left @ 1..) = &mut self.traffic {
+                *left = left.saturating_sub(1);
+                let landed = (bytes.clone(), RxMeta::unavailable(meta.channel));
+                self.ring.push_back(landed);
+            }
             self.counts.decodes = self.counts.decodes.saturating_add(1);
             let Some(head) = RxHead::of(&bytes) else {
                 self.counts.dropped = self.counts.dropped.saturating_add(1);

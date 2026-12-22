@@ -54,6 +54,7 @@ pub(super) const AP_LIFETIME: Duration = Duration::from_millis(200);
 pub(super) const POLICY: ReceivePolicy = ReceivePolicy {
     late: LATE,
     gap: Duration::from_millis(100),
+    ring: RingUnits::constant::<{ oer_protocols_ieee80211_testing_model::MODEL_RING as u8 }>(),
 };
 pub(super) const STATION: [u8; 6] = [2, 0, 0, 0, 0, 1];
 pub(super) const ACCESS_POINT_ADDRESS: [u8; 6] = [2, 0, 0, 0, 0, 2];

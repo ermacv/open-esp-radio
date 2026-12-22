@@ -38,7 +38,9 @@
 //!   inside [`FlowingData::gate`], which makes the intake's pass after it;
 //!   its closing ends in the port ([`Told::gate_closed`]);
 //! - [`KeyPlace`]: [`EmptyKey::install`], [`InstalledKey::remove`]: a key goes
-//!   into an empty place alone. A key, a receive agreement and
+//!   into an empty place alone;
+//! - [`GroupKeyPlace`], a group key's by its key ID:
+//!   [`EmptyGroupKey::install`], [`InstalledGroupKey::remove`]. A key, a receive agreement and
 //!   the receive rule are written through the port at once, in the
 //!   engine's step; a key only while nothing protected is on the air,
 //!   which the engine waits for itself: its intake stands until the write
@@ -65,19 +67,21 @@
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
+use core::num::{NonZeroU8, NonZeroUsize};
 use oer_portable_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 
 use oer_portable_events::{EventSink, report};
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint as AccessPointRole, AgreementSlot, BackoffSource, ByCategory, Contention, GateIs,
-    GateNow, GroupPlace, GroupSlot, HardwareIs, Ieee80211Capabilities, InterfaceLayout,
-    InterfaceRights, InterfaceRole, Joins, KeyIs, KeyNow, KeyPlace as PortKeyPlace, LinkCommands,
-    MpduLength, PLACES, PairwiseSlot, PortRate, PortSink, Ppdu, Publish, Published, RadioLayout,
-    ReceiveOff, Received, RemainingLifetime, RetryPlan, RulePlace, RxHeader, RxMetadata, Signal,
-    Station as StationRole, Stopped, SupportedEdca, TbttEvent, TransmitGate, TxFacts, TxResponse,
-    TxTypes, UnitHandle, WindowExponent, Withdrawn as PortWithdrawn,
+    AccessPoint as AccessPointRole, AgreementSlot, BackoffSource, ByCategory, Contention,
+    ControlCommands, EmptyGroup, GateIs, GateNow, GroupNow, GroupPlace, GroupSlot, HardwareIs,
+    Ieee80211Capabilities, InterfaceLayout, InterfaceRights, InterfaceRole, Joins, KeyIs, KeyNow,
+    KeyPlace as PortKeyPlace, LinkCommands, MpduLength, PLACES, PairwiseSlot, PortRate, PortSink,
+    Ppdu, Publish, Published, RadioLayout, ReceiveOff, Received, RemainingLifetime, RetryPlan,
+    RulePlace, RxHeader, RxMetadata, Signal, Station as StationRole, Stopped, SupportedEdca,
+    TbttEvent, TransmitGate, TxFacts, TxResponse, TxTypes, UnitHandle, WindowExponent,
+    Withdrawn as PortWithdrawn,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_installation::Rest;
@@ -90,7 +94,7 @@ use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
 use oer_protocols_ieee80211_core_upper_mac::duplicate::RxDuplicateFilter;
 use oer_protocols_ieee80211_wire::address::Bssid;
 use oer_protocols_ieee80211_wire::block_ack::frame::{ADDBA_ACTION_BODY_LEN, BlockAckAction};
-use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
+use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::data::{
     DataInterfaceRole, LLC_SNAP_HEADER_LEN, MsduHeader, PeerQos, plan_data_encapsulation,
 };
@@ -486,6 +490,14 @@ enum KeyWrite<T> {
     Removal,
 }
 
+/// What the engine keeps of an installed group key, in the key's place.
+pub struct GroupKey {
+    /// The key ID its frames name.
+    key_id: GroupKeyId,
+    /// The highest packet number taken as received, a lane a TID.
+    receive: CcmpRxReplayState,
+}
+
 /// The station key's air, as the intake reads it.
 enum KeyAir<'a, T> {
     /// No write waits: the intake goes, protected with the link's transmit
@@ -559,18 +571,8 @@ impl<'id, T> KeyPlaces<'id> for StationKey<'id, T> {
             KeyWrite::Removal => "removing",
         };
         let mut name = std::format!("{write} {:?}", self.place.is());
-        // The lanes that took a number: the rest are as they began.
         if let Some(key) = self.place.live() {
-            for lane in (0..16)
-                .filter_map(Tid::new)
-                .map(CcmpReplayLane::Tid)
-                .chain([CcmpReplayLane::NonQos])
-            {
-                let highest = key.receive.highest(lane);
-                if highest != CcmpPacketNumber::ZERO {
-                    name.push_str(&std::format!(" {lane:?}:{}", highest.value()));
-                }
-            }
+            name.push_str(&taken_lanes(&key.receive));
         }
         name
     }
@@ -707,10 +709,10 @@ struct Places<
     gate: TransmitGate<'id>,
     /// The pairwise key places, with the write that waits for the air.
     keys: F::Keys<'id, T, PEERS>,
-    /// The group key places, empty: the engine holds them idle, its
-    /// controller installs the group keys (step 16 does it through the
-    /// engine).
-    groups: [GroupPlace<'id, F::Role>; GROUPS],
+    /// The group key places: a station's hold the keys it receives group
+    /// frames with, at most one of a key ID; an access point's stay empty
+    /// until step 16 installs its keys through the engine.
+    groups: [GroupPlace<'id, F::Role, GroupKey>; GROUPS],
     /// The receive agreements and the reorder: a station's, which phase B
     /// alone admits; an access point's banks stay free.
     agreements: Agreements<'id, F::Role, P::Caps, AGREEMENTS, WINDOW>,
@@ -851,6 +853,54 @@ pub struct ReceivePolicy {
     /// How long a receive agreement's reorder holds a hole open before it
     /// gives the missing frames up.
     pub gap: Duration,
+    /// The most units the port's ring holds, which the composition builds
+    /// it of: what a key's removal reads at most.
+    pub ring: RingUnits,
+}
+
+/// How many received units a port's ring holds at most, one at least.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RingUnits(NonZeroU8);
+
+impl RingUnits {
+    /// A ring of `UNITS`.
+    pub const fn constant<const UNITS: u8>() -> Self {
+        Self(
+            const {
+                match NonZeroU8::new(UNITS) {
+                    Some(units) => units,
+                    None => panic!("a ring holds a unit at least"),
+                }
+            },
+        )
+    }
+}
+
+/// The units of one moment that may still lie in the port's ring, one at
+/// least: a bound, since the ring says no more than whether it is empty.
+///
+/// A round takes one unit of the ring at least, staged or dropped by the
+/// port, since a place is free at each round's close (the pressure rule
+/// keeps one); and the ring gives its units in the order they came. So after
+/// as many units as it holds, or as many rounds, nothing of that moment is
+/// in it, however busy the air.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Backlog(NonZeroUsize);
+
+impl Backlog {
+    /// Of this moment: what a ring holds at most.
+    fn of(ring: RingUnits) -> Self {
+        Self(NonZeroUsize::from(ring.0))
+    }
+
+    /// What is left after a round that staged `staged` units and left the
+    /// ring as `ring` says; `None` when nothing is.
+    fn after(self, staged: usize, ring: Ring) -> Option<Self> {
+        match ring {
+            Ring::Empty => None,
+            Ring::Holds => NonZeroUsize::new(self.0.get().saturating_sub(staged.max(1))).map(Self),
+        }
+    }
 }
 
 /// The engine of one interface: `PEERS` peers, a pool of `POOL` MSDUs of
@@ -876,6 +926,8 @@ pub struct Engine<
 > {
     /// The MSDUs a section takes at most.
     budget: u8,
+    /// The most units the port's ring holds.
+    ring: RingUnits,
     /// The links made and the keys removed: what receive agreements belong
     /// to. A key's removal ends them as a link's end does, since what they
     /// retain was received under it.
@@ -1002,7 +1054,7 @@ pub trait Sections<
         _seal: Seal,
         flow: Flow,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest;
+    ) -> Rounded;
 
     /// Take the next number of `peer`'s link's own space.
     fn own_number(&mut self, _seal: Seal, peer: Peer<PEERS>) -> Option<SequenceNumber>;
@@ -1081,10 +1133,12 @@ impl<
     fn assemble<'s>(
         slot: &'s mut MaybeUninit<Self>,
         budget: u8,
+        ring: RingUnits,
         places: Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, WINDOW>,
     ) -> &'s mut Self {
         slot.write(Self {
             budget: if budget == 0 { 1 } else { budget },
+            ring,
             receiving: 0,
             places,
             data: Data::Stopped,
@@ -1379,15 +1433,37 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         match self.data {
-            Data::Flowing => self.receive_round(Seal(()), Flow::Flowing, turn),
+            Data::Flowing => self.receive_round(Seal(()), Flow::Flowing, turn).rest,
             Data::Stopped => Rest::Wake(None),
         }
     }
 
+    /// A key was removed: read what the ring held then, so that no frame
+    /// decrypted under it is left to be counted under the next one of its
+    /// name. Such a frame finds no key and is refused.
+    ///
+    /// What lands meanwhile is not waited for ([`Backlog`]).
+    ///
+    /// Longest run: `ring` units and one round's staging places more. A
+    /// role removes a key at a leave, and a group key at its renewal.
+    fn read_out<N: Network<M, P::Lent>, R, E, C: Told<'id>, D: BackoffSource>(
+        &mut self,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Rest {
+        let mut backlog = Backlog::of(self.ring);
+        loop {
+            let round = self.receive_round(Seal(()), Flow::Flowing, turn);
+            match backlog.after(round.staged, round.ring) {
+                Some(left) => backlog = left,
+                None => return round.rest,
+            }
+        }
+    }
+
     /// The places' waits: the gate's closing polled, the key that waits
-    /// written once the air is quiet, what ended told. A removed key's round
-    /// gives back what the reorder retained under it, before its end is
-    /// told: what the round leaves is answered.
+    /// written once the air is quiet, what ended told. A key's removal is
+    /// told once nothing received under it is left, in the reorder or in the
+    /// ring ([`Self::read_out`]).
     fn advance_places<
         N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -1413,7 +1489,7 @@ where
             let rest = match end {
                 KeyEnd::Removed => {
                     self.receiving = self.receiving.wrapping_add(1);
-                    self.receive_flowing(turn)
+                    self.read_out(turn)
                 }
                 KeyEnd::Installed => Rest::Wake(None),
             };
@@ -1584,6 +1660,30 @@ pub enum KeyPlace<'a, E> {
     Writing(WritingKey<'a, E>),
 }
 
+/// What the station's group key of one key ID is now.
+pub enum GroupKeyPlace<'a, 'id, E> {
+    /// None is installed, and a slot is empty: one may be.
+    Empty(EmptyGroupKey<'a, 'id>),
+    /// None is installed, and every slot holds a key of another ID: one of
+    /// them is removed first.
+    Full,
+    /// It is installed.
+    Installed(InstalledGroupKey<'a, E>),
+}
+
+/// The handle of a group key that is not installed: the contract's proof of
+/// an empty slot.
+pub struct EmptyGroupKey<'a, 'id> {
+    slot: EmptyGroup<'a, 'id, StationRole, GroupKey>,
+    key_id: GroupKeyId,
+}
+
+/// The handle of an installed group key.
+pub struct InstalledGroupKey<'a, E> {
+    engine: &'a mut E,
+    key_id: GroupKeyId,
+}
+
 /// The empty key place's handle.
 pub struct EmptyKey<'a, E>(&'a mut E);
 
@@ -1684,7 +1784,7 @@ where
         }
         // What waited for the network and what the reorder retains go back;
         // the ring's units stay the port's, for its stop.
-        let _: Rest = engine.receive_round(Seal(()), Flow::Stopping, turn);
+        let _: Rounded = engine.receive_round(Seal(()), Flow::Stopping, turn);
         // With no link, what the network still offers goes back, up to
         // `POOL` takes; what it offers past them stays its own.
         let mut drawn = 0;
@@ -2093,7 +2193,7 @@ where
         let places = &mut engine.places;
         places.keys.rest(stopped);
         for group in &mut places.groups {
-            group.rest(stopped);
+            group.rest(stopped, |_key| {});
         }
         places.agreements.rest(stopped);
         places.rule.rest(stopped);
@@ -2222,6 +2322,30 @@ where
         }
     }
 
+    /// The group key of `key_id`: at most one is installed of an ID, so a
+    /// frame's CCMP header names its key.
+    pub fn group_key(&mut self, key_id: GroupKeyId) -> GroupKeyPlace<'_, 'id, station!()> {
+        let engine = &mut *self.engine;
+        let installed = |group: &GroupPlace<'id, StationRole, GroupKey>| {
+            group.live().is_some_and(|key| key.key_id == key_id)
+        };
+        if engine.places.groups.iter().any(installed) {
+            return GroupKeyPlace::Installed(InstalledGroupKey { engine, key_id });
+        }
+        let empty = engine
+            .places
+            .groups
+            .iter_mut()
+            .find_map(|group| match group.now() {
+                GroupNow::Empty(slot) => Some(slot),
+                GroupNow::Installed(_) => None,
+            });
+        match empty {
+            Some(slot) => GroupKeyPlace::Empty(EmptyGroupKey { slot, key_id }),
+            None => GroupKeyPlace::Full,
+        }
+    }
+
     /// The BlockAckReq owed for `tid`, to its window's head: the plane's
     /// window holds the debt.
     pub fn bar_owed(&mut self, tid: WmmUserPriority) -> Option<SequenceNumber> {
@@ -2257,13 +2381,9 @@ where
     /// on the air it is written; then what the arenas hold unpublished goes
     /// home and the key is the link's ([`Told::key_ended`]).
     ///
-    /// Its frames are counted from the first. A frame says nothing of the
-    /// installation it was decrypted under, so the caller keeps an order:
-    /// the last key's removal ended ([`KeyEnd::Removed`]) before the
-    /// handshake that made `key` began. The ring gives its frames in the
-    /// order they came, so whatever was decrypted under the last key was
-    /// read before the handshake's own. No role renews a pairwise key
-    /// inside a link.
+    /// Its frames are counted from the first. The place was empty, and what
+    /// a removed key left in the ring was read at its removal: no frame of
+    /// another installation is counted under this one.
     pub fn install<
         N: Network<M, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -2309,7 +2429,8 @@ where
     /// is on the air the key is removed; then what the arenas hold
     /// unpublished goes home, the link's receive agreements end, what they
     /// retained goes back undelivered, and the slot is empty
-    /// ([`Told::key_ended`] with [`KeyEnd::Removed`]). Protected data finds
+    /// ([`Told::key_ended`] with [`KeyEnd::Removed`]). What the ring held of
+    /// the key is read before that, and refused: protected data finds
     /// no key from then on and is refused, sent or received.
     pub fn remove<
         N: Network<M, P::Lent>,
@@ -2327,6 +2448,74 @@ where
         }
         let places = engine.advance_places(turn);
         earliest(places, engine.intake(turn))
+    }
+}
+
+impl<'id> EmptyGroupKey<'_, 'id> {
+    /// Install `key` through `port` at once: group frames of its ID are
+    /// taken from now on, each packet number above `received`, the highest
+    /// the access point says it used (the Key RSC of the message that
+    /// carried the key: IEEE Std 802.11-2020, 12.7.2).
+    ///
+    /// The slot was empty and no key of the ID was installed: what a
+    /// removed one left in the ring was read at its removal.
+    pub fn install<P: ControlCommands<'id>>(
+        self,
+        key: &Ccmp128Key,
+        received: CcmpPacketNumber,
+        port: &mut P,
+    ) {
+        let Self { slot, key_id } = self;
+        let live = GroupKey {
+            key_id,
+            receive: CcmpRxReplayState::new(received),
+        };
+        slot.install(port, key_id, key, live);
+    }
+}
+
+impl<
+    'a,
+    'id,
+    P: EnginePort<'id, 1, BYTES, FRAMES>,
+    T: TxKey,
+    const POOL: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const WINDOW: usize,
+> InstalledGroupKey<'a, station!()>
+where
+    P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>
+        + ControlCommands<'id>,
+    P::Ack: Copy,
+    P::BlockAck: Copy,
+    P::Denial: Copy,
+{
+    /// Remove the key at once, and read what the ring held under it: when
+    /// this returns no frame of it is left, and another key of its ID may be
+    /// installed. Its group frames still in the ring are lost.
+    pub fn remove<
+        N: Network<M, P::Lent>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+    >(
+        self,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Rest {
+        let Self { engine, key_id } = self;
+        for group in &mut engine.places.groups {
+            if group.live().is_some_and(|key| key.key_id == key_id)
+                && let GroupNow::Installed(live) = group.now()
+            {
+                live.remove(turn.port, |_key| {});
+            }
+        }
+        engine.read_out(turn)
     }
 }
 
@@ -2420,7 +2609,7 @@ where
         action: BlockAckAction,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let rest = self.engine.station_round(Flow::Flowing, Some(action), turn);
+        let Rounded { rest, .. } = self.engine.station_round(Flow::Flowing, Some(action), turn);
         // A wait the round ended (the air quiet for a key) advances.
         earliest(rest, self.engine.advance_places(turn))
     }
@@ -2491,7 +2680,7 @@ where
             gate,
             policy,
         );
-        Self::assemble(slot, budget, places)
+        Self::assemble(slot, budget, policy.ring, places)
     }
 }
 
@@ -2520,12 +2709,13 @@ where
         flow: Flow,
         verified: Option<BlockAckAction>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
+    ) -> Rounded {
         let Places {
             form: StationPlaces { plane, .. },
             receive,
             agreements,
             keys,
+            groups,
             ..
         } = &mut self.places;
         // The access point's frames to the station or to a group, while it
@@ -2567,10 +2757,9 @@ where
                         management,
                         carrying,
                     },
-                    checks: Checks {
-                        key: keys.received(),
-                        accepted,
-                    },
+                    pairwise: keys.received(),
+                    groups,
+                    accepted,
                 })
             }
             _ => None,
@@ -2592,13 +2781,15 @@ where
 
 /// The one sender a linked station hears, its access point: its frames to
 /// the station or to a group.
-struct FromAccessPoint<'a> {
+struct FromAccessPoint<'a, 'id, const GROUPS: usize> {
     bssid: Eui48,
     peer: RxPeer<1>,
-    checks: Checks<'a>,
+    pairwise: Option<&'a mut CcmpRxReplayState>,
+    groups: &'a mut [GroupPlace<'id, StationRole, GroupKey>; GROUPS],
+    accepted: &'a mut RxDuplicateFilter,
 }
 
-impl Senders<1> for Option<FromAccessPoint<'_>> {
+impl<const GROUPS: usize> Senders<1> for Option<FromAccessPoint<'_, '_, GROUPS>> {
     fn of(&self, header: &RxHeader) -> Option<RxPeer<1>> {
         let from = self.as_ref()?;
         let to_us =
@@ -2606,12 +2797,23 @@ impl Senders<1> for Option<FromAccessPoint<'_>> {
         (header.transmitter == from.bssid && to_us).then_some(from.peer)
     }
 
-    fn checks(&mut self, _peer: Peer<1>) -> Option<Checks<'_>> {
-        let Checks { key, accepted } = &mut self.as_mut()?.checks;
-        Some(Checks {
-            key: key.as_deref_mut(),
+    fn checks(&mut self, _peer: Peer<1>, under: Option<KeyName>) -> Option<Checks<'_>> {
+        let FromAccessPoint {
+            pairwise,
+            groups,
             accepted,
-        })
+            ..
+        } = self.as_mut()?;
+        let key = match under {
+            None => None,
+            Some(KeyName::Pairwise) => pairwise.as_deref_mut(),
+            Some(KeyName::Group(key_id)) => groups
+                .iter_mut()
+                .filter_map(GroupPlace::live_mut)
+                .find(|key| key.key_id == key_id)
+                .map(|key| &mut key.receive),
+        };
+        Some(Checks { key, accepted })
     }
 }
 
@@ -2639,7 +2841,7 @@ impl<L, const PEERS: usize> Senders<PEERS> for Clients<'_, L, PEERS> {
 
     /// A client's key is not the engine's yet: its protected frames are
     /// refused, no key.
-    fn checks(&mut self, peer: Peer<PEERS>) -> Option<Checks<'_>> {
+    fn checks(&mut self, peer: Peer<PEERS>, _under: Option<KeyName>) -> Option<Checks<'_>> {
         match peer.slot(self.0) {
             Entry::Linked(linked) => Some(Checks {
                 key: None,
@@ -2727,6 +2929,7 @@ where
             queues,
             budget,
             receiving: _,
+            ring: _,
             _fits: _,
         } = self
         else {
@@ -2976,7 +3179,7 @@ where
         _seal: Seal,
         flow: Flow,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
+    ) -> Rounded {
         self.station_round(flow, None, turn)
     }
 
@@ -3343,7 +3546,7 @@ where
         _seal: Seal,
         flow: Flow,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
+    ) -> Rounded {
         let running = &mut self.places;
         // A client's frames to the access point.
         running.receive.round(
@@ -3461,7 +3664,7 @@ where
             gate,
             policy,
         );
-        Self::assemble(slot, budget, places)
+        Self::assemble(slot, budget, policy.ring, places)
     }
 
     /// Lay `frame`, a client's MSDU of `record`'s TID, by copy into the
@@ -3635,6 +3838,27 @@ where
     }
 }
 
+/// The lanes of `receive` that took a number, for the search's key: the
+/// rest are as they began.
+#[cfg(test)]
+fn taken_lanes(receive: &CcmpRxReplayState) -> std::string::String {
+    (0..16)
+        .filter_map(Tid::new)
+        .map(CcmpReplayLane::Tid)
+        .chain([CcmpReplayLane::NonQos])
+        .map(|lane| (lane, receive.highest(lane)))
+        .filter(|(_, highest)| *highest != CcmpPacketNumber::ZERO)
+        .map(|(lane, highest)| std::format!(" {lane:?}:{}", highest.value()))
+        .collect()
+}
+
+#[cfg(test)]
+impl GroupKey {
+    fn key(&self) -> std::string::String {
+        std::format!("{:?}{}", self.key_id, taken_lanes(&self.receive))
+    }
+}
+
 /// What a search reads of a form's running part and of a link.
 #[cfg(test)]
 pub trait Keyed {
@@ -3703,10 +3927,15 @@ where
         let running =
             |name: &str, running: &Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, WINDOW>| {
                 std::format!(
-                    "{name}|{}|{:?} {}|{}",
+                    "{name}|{}|{:?} {} {:?}|{}",
                     running.receive.key(running.agreements.deadline()),
                     running.gate.is(),
                     running.keys.describe(),
+                    running
+                        .groups
+                        .iter()
+                        .map(|group| group.live().map(GroupKey::key))
+                        .collect::<std::vec::Vec<_>>(),
                     running.form.key()
                 )
             };
@@ -3742,7 +3971,9 @@ where
 
 mod receive;
 pub use receive::{AMSDU_MSDUS, CopyPermit, EthernetSpan, LendPermit, Room, RxRefusal, RxRefusals};
-use receive::{Checks, Flow, Links, Receive, Reorder, Reordering, RxPeer, Senders};
+use receive::{
+    Checks, Flow, KeyName, Links, Receive, Reorder, Reordering, Ring, Rounded, RxPeer, Senders,
+};
 
 #[cfg(test)]
 mod tests;
