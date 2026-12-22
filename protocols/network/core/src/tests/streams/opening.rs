@@ -7,7 +7,7 @@ use oer_protocols_network_wire::tcp::{
 };
 
 use super::super::{OUR_IP, at};
-use super::bench::{Brand, IRS, OPTIONS, PATIENCE, Permits, WHOLE, WINDOW, bench, remote, text};
+use super::bench::{Here, IRS, OPTIONS, PATIENCE, Permits, WHOLE, WINDOW, bench, remote, text};
 use crate::{
     ConnectRefused, ConnectionOptions, Ending, ListenOptions, Progress, Remote, WriteRefusal,
 };
@@ -340,7 +340,7 @@ impl<B: core::fmt::Debug> super::bench::Bench<'_, B> {
 /// Each open has a port of its own, though one ended just before.
 #[test]
 fn no_two_opens_have_one_pair() {
-    bench(|b: &mut super::bench::Bench<'_, Brand<'_>>| {
+    bench(|b: &mut super::bench::Bench<'_, Here<'_>>| {
         let mut ports = Vec::new();
         for _ in 0..50 {
             let id = b.connects();

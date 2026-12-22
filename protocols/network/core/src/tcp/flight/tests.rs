@@ -59,6 +59,11 @@ impl Reference {
         assert_eq!(flight.first_lost(), run);
         let last = self.segments().last().map(|&(from, to)| range(from, to));
         assert_eq!(flight.last(), last);
+        for at in self.una..=self.octets.len() {
+            let begins = self.segments().into_iter().find(|&(from, _)| from == at);
+            let octets = begins.map(|(from, to)| span(to - from));
+            assert_eq!(flight.begins_at(number(at)), octets);
+        }
     }
 }
 
@@ -73,7 +78,7 @@ fn range(from: usize, to: usize) -> Range {
 /// and wrong: the records say what became of every octet.
 #[test]
 fn the_records_are_the_stream() {
-    let mut met = [0; 6];
+    let mut met = [0; 7];
     for seed in 0..400 {
         let mut chance = Chance(seed);
         let mut places = Flight::<12>::new();
@@ -183,6 +188,34 @@ fn the_records_are_the_stream() {
                             }
                             met[3] += 1;
                         }
+                    }
+                }
+                5 if chance.below(4) == 0 => {
+                    let most = 1 + chance.below(9);
+                    flight.lose_larger(span(most));
+                    for (from, end) in truth.stands(Stands::UnderWay) {
+                        if end - from > most {
+                            for octet in &mut truth.octets[from..end] {
+                                octet.1 = Stands::Lost;
+                            }
+                            met[6] += 1;
+                        }
+                    }
+                    // Lost ones that border are one.
+                    let octets = &truth.octets;
+                    let una = truth.una;
+                    truth.ends.retain(|&end| {
+                        end <= una
+                            || octets.get(end).is_none_or(|next| {
+                                next.1 != Stands::Lost || octets[end - 1].1 != Stands::Lost
+                            })
+                    });
+                    for (from, end) in truth.stands(Stands::Lost) {
+                        let all = &mut truth.octets[from..end];
+                        let sent = all.iter().map(|octet| octet.0).max().unwrap();
+                        let again = all.iter().any(|octet| octet.2 == Times::Again);
+                        let times = if again { Times::Again } else { Times::Once };
+                        all.fill((sent, Stands::Lost, times));
                     }
                 }
                 5 if chance.below(6) == 0 => {

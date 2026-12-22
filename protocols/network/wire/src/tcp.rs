@@ -80,6 +80,40 @@ octet_code! { "oer_protocols_network_wire::tcp";
 }
 
 oer_portable_wire::bitfield! {
+    /// What an ICMP message quotes of a segment at least: its first eight
+    /// octets (RFC 792).
+    /// SOURCE: RFC 9293, 3.1, Figure 1 (TCP Header Format).
+    struct Front[8] (big) {
+        source, with_source: {u16} = 48..64;
+        destination, with_destination: {u16} = 32..48;
+        sequence, with_sequence: {u32} = 0..32;
+    }
+}
+
+/// Which segment an ICMP message is about.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct QuotedSegment {
+    pub ports: Ports,
+    pub sequence: SequenceNumber,
+}
+
+impl QuotedSegment {
+    /// The front of the segment `quoted` begins with, or `None` if it is cut
+    /// before that.
+    #[must_use]
+    pub fn parse(quoted: &[u8]) -> Option<Self> {
+        let front = Front::from_bytes(*quoted.first_chunk()?);
+        Some(Self {
+            ports: Ports {
+                source: front.source(),
+                destination: front.destination(),
+            },
+            sequence: SequenceNumber::new(front.sequence()),
+        })
+    }
+}
+
+oer_portable_wire::bitfield! {
     /// The value of the Maximum Segment Size option.
     /// SOURCE: RFC 9293, 3.2 (Maximum Segment Size Option).
     struct MssValue[2] (big) {

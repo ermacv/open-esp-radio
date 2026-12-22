@@ -672,7 +672,10 @@ fn the_neighbor_counter_moves_on_every_release_of_protection() {
         let block = filled(stack.pool(), b"x");
         let command = stack.send(at(1), &channel, peer(), block).unwrap();
         let queued = stack.queued().next().unwrap();
-        assert!(stack.evict(queued, Eviction::MemoryPressure));
+        assert_eq!(
+            stack.evict(queued, Eviction::MemoryPressure),
+            Evicted::TakenBack
+        );
         moved(stack, "an eviction");
         let _ = stack.take_result(command);
         // A close.

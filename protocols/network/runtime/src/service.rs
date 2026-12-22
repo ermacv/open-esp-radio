@@ -11,9 +11,9 @@ use oer_portable_events::{EventSink, report};
 use oer_portable_memory::{WakingSpscQueue, WakingSpscReceiver};
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_network_core::{
-    Broken, CommandId, CommandState, Connects, Count, Ends, Eviction, Group, GroupsFull, Intake,
-    LentDatagram, LoansRefused, NetEvent, NetworkOwner, NoServer, NoTcp, OpenRefused, Outcome,
-    Payload, Pool, Retired, Serves, SocketId, Streams, Unsent,
+    Broken, CommandId, CommandState, Connects, Count, Ends, Evicted, Eviction, Group, GroupsFull,
+    Intake, LentDatagram, LoansRefused, NetEvent, NetworkOwner, NoServer, NoTcp, OpenRefused,
+    Outcome, Payload, Pool, Retired, Serves, SocketId, Streams, Unsent,
 };
 use oer_protocols_network_port::{FramePort, FrameSource};
 use oer_protocols_network_wire::ip::Dscp;
@@ -1421,7 +1421,7 @@ impl<
             self.pressure_at = Some(due);
             return false;
         }
-        self.owner.evict(oldest, Eviction::MemoryPressure)
+        self.owner.evict(oldest, Eviction::MemoryPressure) == Evicted::TakenBack
     }
 
     // Each socket's commands, rare beside the frames: apart from the turn's

@@ -266,9 +266,11 @@ table, `Connections`. They are a parameter of the core, `X`: `NoTcp`, the defaul
 empty, so a core without them holds nothing of TCP.
 
 The composition owns the memory, a `ConnectionStorage`, whose type has every number:
-places, blocks, cells and the rest. `ConnectionStorage::open` checks nothing at run
-time, as its numbers were checked when it was built, and lends the table over it, with
-`Holds`, the proof of its numbers. The table's type has none of them, so tables of any sizes share one copy of the code. An
+places, blocks, cells and the rest, checked when it is built. `claim_with_tcp` gives it
+to a brand together with the pool's blocks, by the brand's one right: so a brand has one
+table, as it has one pool, through every core that takes them. It gives back the table
+and `Holds`, the proof of its numbers. The table's type has none of them, so tables of
+any sizes share one copy of the code. An
 image whose networks differ in having TCP gives them one type too: the one without has
 the table of `NoConnections`, a storage of no place, which takes 128 octets on a 32-bit
 chip. With `NoTcp` there it would have the core and the service twice.
@@ -411,13 +413,47 @@ Not here:
 - the telling of a segment that came twice (RFC 2883). A peer's is read;
 - the undoing of a reduction that was for nothing (F-RTO, RFC 5682; Eifel, RFC 4015).
 
+### A word from the way
+
+A router or a host may say by ICMP that a segment of ours did not arrive (RFC 9293,
+3.9.2.2). Anyone can write such a message, so it counts only if the number it quotes is
+where a segment begins that is not acknowledged: with 16 records, 16 numbers of 2^32,
+where RFC 5927, 4.1 asks for any number under way. Every other is counted
+(`IcmpDrop::Stray`). Handshakes nobody accepted and pairs at rest hear none.
+
+| The word | An opening | An open connection |
+| --- | --- | --- |
+| the port or the protocol is not there | it ends `Refused` | remembered |
+| any other way of not arriving | remembered (MUST-56) | remembered |
+| the packet is too large and may not be cut | nothing | segments become smaller |
+| a Source Quench | nothing (MUST-55) | nothing |
+
+**Remembered** says how a silence ends that lasts too long: `Unreachable` and not
+`TimedOut`, unless the peer was heard since.
+
+**The segment follows the way's MTU** (RFC 1191), for this connection and its life. All
+that went and was larger goes again at once, cut anew: that is no loss, so the window
+begins at one segment and slow start brings it back to where it was.
+
+- **A word counts if it says less than is known**, so a burst of them is one step.
+- A router that does not say how much its next hop takes means 576 octets. No word makes
+  a text smaller than 48 octets.
+- **A way that drops large packets and says nothing** is found by the timer: after three
+  timeouts, seven seconds, of a segment larger than any that arrived. The next are as
+  large as the largest that did, or 536 octets. A way that took a segment of that size
+  and is silent is down, and its segments stay as they were.
+
+Not here: a way that becomes narrow after it took full segments, and says nothing: such a
+connection ends by its own time. A larger MTU is not looked for again within a
+connection, and none is remembered for the next.
+
 ### Who may keep a connection waiting
 
 | Who | How long |
 | --- | --- |
-| a peer that does not answer our open | three minutes (MUST-23): `TimedOut` |
+| a peer that does not answer our open | three minutes (MUST-23): `TimedOut`, or `Unreachable` if the way said so |
 | a peer that does not end its own | 63 seconds: the record is forgotten |
-| a peer that acknowledges nothing | `user_timeout`: `TimedOut`. At the third repeat of a segment `Delivery` says `Delayed` |
+| a peer that acknowledges nothing | `user_timeout`: `TimedOut`, or `Unreachable` if the way said so. At the third repeat of a segment `Delivery` says `Delayed` |
 | a peer that answers and keeps its window closed | `closed_window`: for ever (MUST-37), or `Stalled` |
 | a neighbor that never answers | an opening ends `Unreachable`. An open connection asks again until its own time is over |
 | a link that is down, an address that is gone | as a silent peer. Another address ends its connections at once: `AddressLost` (MUST-45) |
@@ -471,6 +507,8 @@ Each is signed at its site with its reason.
 - The answer to a SYN is repeated for 63 seconds, not for three minutes
   (MUST-23): its peer repeats its own.
 - A segment with a bad option is dropped, and nothing is reset (MUST-7).
+- No ICMP message ends an open connection, where SHLD-26 has a hard error do it (RFC
+  5927, 5.2).
 - A probe's wait for a delayed acknowledgement, 200 ms, and the 300 s a least round
   trip is believed for are numbers RFC 8985 leaves open; they are Linux 6.12's.
 - A round trip of a repeated segment says nothing while none is known (RFC 8985, 6.2,
@@ -523,7 +561,8 @@ counted (`NetEvent::Icmp`) and never answered.
 
 A brand is made by its scope, `with_local_network`, which gives the one right to
 claim it (`NetworkClaim`, neither `Copy` nor `Clone`). `claim` takes that right and
-cannot refuse: it gives one pool and the right to one core. Blocks are values lent
+cannot refuse: it gives one pool and the right to one core, and `claim_with_tcp` one
+table of connections too. Blocks are values lent
 from that pool, and they and every handle carry the brand, invariantly, so another
 network's value does not compile. A brand lives as long as its scope. A block
 always has its place in its pool. A socket has `CREDITS` command places and a place of its own for its

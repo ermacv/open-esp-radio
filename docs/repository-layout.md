@@ -108,12 +108,11 @@ at the tag `legacy-unbuilt-2026-12-08`; the old path's own backend, station, rad
 system and client are at `legacy-wifi-2026-11-20`.
 The host replay of the PHY's searches for a minimum over recorded curves
 (`tools/analysis/search-replay`) is at `legacy-search-replay-2026-12-22`.
+The application entry's observation counters (`soc/espressif/family/entry/src/observe`)
+are at `legacy-observe-2026-12-22`.
 
 Inside built packages, files stay as sources outside their
 crate's module tree:
-- the family application's observation counters
-  (`soc/espressif/family/entry/src/observe{.rs,/}`), whose one reader is at the tag
-  `legacy-unbuilt-2026-12-08`;
 - what no step of the current work reads: the wire's ESP-NOW formats
   (`extensions/espressif{.rs,/}`), NDP Announcement (`ndpa{.rs,/}`) and
   Trigger frames with HE control (`trigger{.rs,/}`), and the upper MAC's
