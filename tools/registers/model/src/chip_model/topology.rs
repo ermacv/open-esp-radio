@@ -1,6 +1,7 @@
 //! Resolve the symbols that name the chip's facts (its harts, the CLIC's
 //! lines and control bits) before validation.
-use super::{Error, ErrorKind, RootFile, TypeFile};
+use super::{Error, ErrorKind, RootFile};
+use oer_tools_registers_shape::mmio::{self, check_name, parse_bits};
 use std::path::Path;
 
 /// What the register model takes from the chip's facts
@@ -102,7 +103,7 @@ pub(super) fn resolve(
 ) -> Result<String, Error> {
     let mut doc = text
         .parse::<toml_edit::DocumentMut>()
-        .map_err(|e| Error::new(path, "", ErrorKind::Parse(e.to_string())))?;
+        .map_err(|e| Error::new(path, "", mmio::ErrorKind::Parse(e.to_string())))?;
     fn value(v: &mut toml_edit::Value, geometry: Option<Geometry>) -> Result<(), String> {
         let facts = |geometry: Option<Geometry>| {
             geometry.ok_or_else(|| "a symbol of the chip's facts needs the chip's facts".to_owned())
@@ -187,11 +188,10 @@ pub(super) fn resolve(
                 })
                 .and_then(|field| field.get("bits").and_then(toml_edit::Item::as_str))
                 .ok_or_else(|| format!("reset field {name} is no field of the register"))?;
-            let (low, width) =
-                super::block_type::parse_bits(bits).map_err(|error| error.to_string())?;
+            let (low, width) = parse_bits(bits).map_err(|error| error.to_string())?;
             let low = u32::from(low.to_u8());
             let mask = 1_u32
-                .checked_shl(super::block_type::bits(width))
+                .checked_shl(mmio::bits(width))
                 .map_or(u32::MAX, |bit| bit - 1);
             let fact = geometry.symbol(symbol)?;
             if fact & !mask != 0 {
@@ -234,7 +234,7 @@ pub(super) fn resolve(
         }
         Ok(())
     }
-    item(doc.as_item_mut(), geometry).map_err(|e| Error::new(path, "", ErrorKind::Dim(e)))?;
+    item(doc.as_item_mut(), geometry).map_err(|e| Error::new(path, "", mmio::ErrorKind::Dim(e)))?;
     Ok(doc.to_string())
 }
 
@@ -254,8 +254,7 @@ pub(super) fn instances(root: &mut RootFile, path: &Path) -> Result<(), Error> {
                 ),
             ));
         }
-        super::block_type::check_name(&instance.name, true)
-            .map_err(|e| Error::new(path, &instance.name, e))?;
+        check_name(&instance.name, true).map_err(|e| Error::new(path, &instance.name, e))?;
         if dim.count == 0
             || dim.count > u32::from(u8::MAX)
             || dim.first.checked_add(dim.count - 1).is_none()
@@ -264,7 +263,7 @@ pub(super) fn instances(root: &mut RootFile, path: &Path) -> Result<(), Error> {
             return Err(Error::new(
                 path,
                 &instance.name,
-                ErrorKind::Dim("an instance family has a positive count and stride".into()),
+                mmio::ErrorKind::Dim("an instance family has a positive count and stride".into()),
             ));
         }
         for index in 0..dim.count {
@@ -279,7 +278,7 @@ pub(super) fn instances(root: &mut RootFile, path: &Path) -> Result<(), Error> {
                     Error::new(
                         path,
                         &instance.name,
-                        ErrorKind::Dim("instance address overflow".into()),
+                        mmio::ErrorKind::Dim("instance address overflow".into()),
                     )
                 })?;
             element.dim = None;
@@ -287,84 +286,6 @@ pub(super) fn instances(root: &mut RootFile, path: &Path) -> Result<(), Error> {
         }
     }
     root.instances = expanded;
-    Ok(())
-}
-
-pub(super) fn fields(file: &mut TypeFile, path: &Path) -> Result<(), Error> {
-    if file
-        .groups
-        .iter()
-        .any(|g| g.registers.iter().any(|r| !r.element_resets.is_empty()))
-    {
-        return Err(Error::new(
-            path,
-            "element-resets",
-            ErrorKind::Dim("per-element resets belong to top-level register families".into()),
-        ));
-    }
-    for register in file
-        .registers
-        .iter_mut()
-        .chain(file.groups.iter_mut().flat_map(|g| g.registers.iter_mut()))
-    {
-        let mut expanded = Vec::new();
-        for field in std::mem::take(&mut register.fields) {
-            let Some(dim) = field.dim else {
-                expanded.push(field);
-                continue;
-            };
-            super::block_type::check_name(&field.name, true)
-                .map_err(|e| Error::new(path, &field.name, e))?;
-            if !matches!(
-                field.class,
-                super::source::FieldClass::Plain | super::source::FieldClass::ReadOnly
-            ) || !field.values.is_empty()
-                || field.pointer.is_some()
-                || field.write_range.is_some()
-                || field.value_range.is_some()
-            {
-                return Err(Error::new(
-                    path,
-                    &field.name,
-                    ErrorKind::Dim("field families admit plain or read-only native lanes".into()),
-                ));
-            }
-            let (low, width) = super::block_type::parse_bits(&field.bits)
-                .map_err(|e| Error::new(path, &field.name, e))?;
-            if dim.count == 0 || dim.count > 32 || dim.stride == 0 {
-                return Err(Error::new(
-                    path,
-                    &field.name,
-                    ErrorKind::Dim("a field family has 1..=32 nonoverlapping elements".into()),
-                ));
-            }
-            for index in 0..dim.count {
-                let low = i64::from(low.to_u32()) + i64::from(index) * i64::from(dim.stride);
-                if low < 0 || low + i64::from(super::block_type::bits(width)) > 32 {
-                    return Err(Error::new(
-                        path,
-                        &field.name,
-                        ErrorKind::Dim("field family lies outside its word".into()),
-                    ));
-                }
-                let mut element = field.clone();
-                element.name = field.name.replace("%s", &index.to_string());
-                element.bits = format!(
-                    "{}:{low}",
-                    low + i64::from(super::block_type::bits(width)) - 1
-                );
-                element.dim = None;
-                element.family = Some(super::source::FieldFamily {
-                    name: field.name.clone(),
-                    index,
-                    count: dim.count,
-                    stride: dim.stride,
-                });
-                expanded.push(element);
-            }
-        }
-        register.fields = expanded;
-    }
     Ok(())
 }
 

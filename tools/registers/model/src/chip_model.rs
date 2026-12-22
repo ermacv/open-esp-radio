@@ -18,9 +18,16 @@ use std::{
 
 use oer_tools_os_durable::FileSystem;
 
-use crate::{MemoryLayout, RegisterEvidenceSet, ReviewAnnotation, analog::AnalogAddress};
+use oer_tools_registers_shape::{
+    mmio::{
+        self, BlockType, Context, DMA_REGION, Definitions, ExpansionBudget, FieldClass, Register,
+        Reset, Space, Value, bits, check_dictionary, check_flags, check_name, parse_bits,
+    },
+    review::ReviewAnnotation,
+};
 
-mod block_type;
+use crate::{MemoryLayout, RegisterEvidenceSet, analog::AnalogAddress};
+
 mod controls;
 mod error;
 mod facts;
@@ -28,19 +35,13 @@ mod source;
 mod topology;
 pub use topology::{Facts, FactsDevice, FactsMemory, Geometry};
 
-pub use block_type::{BlockType, Element};
-use block_type::{Context, ExpansionBudget, check_name};
-pub(crate) use block_type::{ONE_BIT, bits, parse_bits};
 pub use controls::{ControlKind, ExpandedControl, ExpandedGateGroup, ResolvedField};
+use error::refused;
 pub use error::{Error, ErrorKind};
 pub use source::{
-    AddressView, AnalogInstance, AnalogSpace, ClockSource, Command, CommandPortInstance,
-    CommandPortSpace, Control, Definitions, Dictionary, Dim, Extent, Field, FieldClass, Flag,
-    FlagSet, GateGroup, Group, Instance, Integer, Interrupt, InterruptOutput, InterruptPair,
-    InterruptSources, LayoutPlacement, Mux, OpaqueReview, Pointer, PointerEncoding, ROOT_SCHEMA,
-    RamRegion, RamRegionRow, ReadSafe, RegionOrigin, Register, Reserved, Reset, ReviewOverride,
-    RootFile, SharedControl, Sourced, Space, TYPE_SCHEMA, TypeFile, TypeHeader, TypeReview,
-    UnboundInterrupt, Value, ValueRange, View, Window, WriteRange,
+    AddressView, AnalogInstance, AnalogSpace, ClockSource, CommandPortInstance, CommandPortSpace,
+    Control, Extent, GateGroup, Instance, Interrupt, InterruptSources, LayoutPlacement, Mux,
+    ROOT_SCHEMA, RamRegion, RamRegionRow, RegionOrigin, RootFile, SharedControl, UnboundInterrupt,
 };
 
 /// Where an expanded register is.
@@ -141,20 +142,21 @@ impl ChipModel {
             .map(str::to_owned)
             .collect::<BTreeSet<_>>();
         let text = crate::read_text(fs, path)
-            .map_err(|error| Error::new(path, "", ErrorKind::Read(error)))?;
+            .map_err(|error| Error::new(path, "", mmio::ErrorKind::Read(error)))?;
         let harts = facts.geometry;
         let resolved = topology::resolve(&text, harts, path)?;
         let mut root: RootFile = toml_edit::de::from_str(&resolved)
-            .map_err(|error| Error::new(path, "", ErrorKind::Parse(error.to_string())))?;
+            .map_err(|error| Error::new(path, "", mmio::ErrorKind::Parse(error.to_string())))?;
         let context = Context {
             path,
             evidence: &ids,
         };
         let chip = root.chip.clone();
         if root.schema != ROOT_SCHEMA {
-            return Err(context.error(
+            return Err(refused(
+                context,
                 &chip,
-                ErrorKind::Schema {
+                mmio::ErrorKind::Schema {
                     expected: ROOT_SCHEMA,
                     found: root.schema,
                 },
@@ -165,9 +167,12 @@ impl ChipModel {
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
         {
-            return Err(context.error(
+            return Err(refused(
+                context,
                 &chip,
-                ErrorKind::InvalidName(format!("chip {chip:?} is not lowercase alphanumeric")),
+                mmio::ErrorKind::InvalidName(format!(
+                    "chip {chip:?} is not lowercase alphanumeric"
+                )),
             ));
         }
         let base = path.parent().unwrap_or(Path::new("."));
@@ -193,7 +198,7 @@ impl ChipModel {
         let command_ports = check_command_ports(context, &root, facts, &mut names)?;
         place_layouts(context, &root, &regions, &mut layouts)?;
         crate::layouts::validate_layout_set(&layouts)
-            .map_err(|error| context.error("", ErrorKind::Layouts(Box::new(error))))?;
+            .map_err(|error| refused(context, "", ErrorKind::Layouts(Box::new(error))))?;
         facts::check(context, &types, &layouts, &ram_regions)?;
         let mut budget = ExpansionBudget::default();
         let registers = expand(context, &root, &types, &mut budget)?;
@@ -285,12 +290,12 @@ impl ChipModel {
                 block.templates.iter().flat_map(move |(key, register)| {
                     register.fields.iter().filter_map(move |field| {
                         let pointer = field.pointer.as_ref()?;
-                        (pointer.placement == crate::layouts::DMA_REGION
-                            && pointer.encoding.low_bits)
-                            .then(|| DmaLowBits {
+                        (pointer.placement == DMA_REGION && pointer.encoding.low_bits).then(|| {
+                            DmaLowBits {
                                 bits: bits(pointer.encoding.width),
                                 field: format!("{}.{key}.{}", block.name(), field.name),
-                            })
+                            }
+                        })
                     })
                 })
             })
@@ -345,10 +350,18 @@ fn safe_include(
     seen: &mut BTreeSet<String>,
 ) -> Result<(), Error> {
     if crate::validate_relative_fragment(include).is_err() {
-        return Err(context.error(include, ErrorKind::UnsafePath(include.to_owned())));
+        return Err(refused(
+            context,
+            include,
+            ErrorKind::UnsafePath(include.to_owned()),
+        ));
     }
     if !seen.insert(include.to_owned()) {
-        return Err(context.error(include, ErrorKind::DuplicateInclude(include.to_owned())));
+        return Err(refused(
+            context,
+            include,
+            ErrorKind::DuplicateInclude(include.to_owned()),
+        ));
     }
     Ok(())
 }
@@ -367,17 +380,18 @@ fn load_definitions(
     safe_include(context, include, &mut BTreeSet::new())?;
     let path = base.join(include);
     let text = crate::read_text(fs, &path)
-        .map_err(|error| Error::new(&path, "", ErrorKind::Read(error)))?;
+        .map_err(|error| Error::new(&path, "", mmio::ErrorKind::Read(error)))?;
     let definitions: Definitions = toml_edit::de::from_str(&text)
-        .map_err(|error| Error::new(&path, "", ErrorKind::Parse(error.to_string())))?;
+        .map_err(|error| Error::new(&path, "", mmio::ErrorKind::Parse(error.to_string())))?;
     let context = Context {
         path: &path,
         ..context
     };
     if definitions.schema != DEFINITIONS_SCHEMA {
-        return Err(context.error(
+        return Err(refused(
+            context,
             "",
-            ErrorKind::Schema {
+            mmio::ErrorKind::Schema {
                 expected: DEFINITIONS_SCHEMA,
                 found: definitions.schema,
             },
@@ -385,18 +399,23 @@ fn load_definitions(
     }
     let mut names = BTreeSet::new();
     for dictionary in &definitions.dictionaries {
-        block_type::check_dictionary(context, &dictionary.name, dictionary)?;
+        check_dictionary(context, &dictionary.name, dictionary)?;
         if !names.insert(dictionary.name.clone()) {
-            return Err(context.error(
+            return Err(refused(
+                context,
                 &dictionary.name,
-                ErrorKind::Duplicate(dictionary.name.clone()),
+                mmio::ErrorKind::Duplicate(dictionary.name.clone()),
             ));
         }
     }
     for flags in &definitions.flags {
-        block_type::check_flags(context, &flags.name, flags)?;
+        check_flags(context, &flags.name, flags)?;
         if !names.insert(flags.name.clone()) || !names.insert(flags.flag.clone()) {
-            return Err(context.error(&flags.name, ErrorKind::Duplicate(flags.name.clone())));
+            return Err(refused(
+                context,
+                &flags.name,
+                mmio::ErrorKind::Duplicate(flags.name.clone()),
+            ));
         }
     }
     Ok(definitions)
@@ -418,20 +437,17 @@ fn load_types(
     let mut budget = ExpansionBudget::default();
     for include in includes {
         safe_include(context, include, &mut seen)?;
-        let block_type = BlockType::load(
-            fs,
-            &base.join(include),
-            context.evidence,
-            &mut budget,
-            harts,
-            definitions,
-        )?;
+        let path = base.join(include);
+        let text = crate::read_text(fs, &path)
+            .map_err(|error| Error::new(&path, "", mmio::ErrorKind::Read(error)))?;
+        let text = topology::resolve(&text, harts, &path)?;
+        let block_type = BlockType::read(&path, &text, context.evidence, &mut budget, definitions)?;
         let name = block_type.name().to_owned();
         if types.contains_key(&name) {
             return Err(Error::new(
                 &block_type.path,
                 &name,
-                ErrorKind::Duplicate(format!("type {name}")),
+                mmio::ErrorKind::Duplicate(format!("type {name}")),
             ));
         }
         types.insert(name, block_type);
@@ -454,10 +470,11 @@ fn load_layouts(
         return Ok(Vec::new());
     }
     let layouts = crate::layouts::parse_layouts(fs, base, includes, &mut BTreeMap::new())
-        .map_err(|error| context.error("", ErrorKind::Layouts(Box::new(error))))?;
+        .map_err(|error| refused(context, "", ErrorKind::Layouts(Box::new(error))))?;
     for layout in &layouts {
         if !layout.placement.is_empty() {
-            return Err(context.error(
+            return Err(refused(
+                context,
                 &layout.name,
                 ErrorKind::Placement(
                     "the layout file places itself; the root's layout-placements place it"
@@ -479,7 +496,7 @@ fn load_layouts(
 /// (`memory`), whose bounds the facts give in the CPU's view and whose
 /// kind is `dma` (a RAM region is memory the hardware reads), and nothing
 /// else; or states `view`, `base`, `size` and its `sources`, a bus's view
-/// naming an instance. The DMA window ([`crate::layouts::DMA_REGION`]) is
+/// naming an instance. The DMA window ([`DMA_REGION`]) is
 /// the facts' alone.
 fn resolve_ram_regions(
     context: Context<'_>,
@@ -488,16 +505,20 @@ fn resolve_ram_regions(
 ) -> Result<Vec<RamRegion>, Error> {
     let mut out: Vec<RamRegion> = Vec::new();
     for row in &root.ram_regions {
-        let fail = |reason: String| context.error(&row.name, ErrorKind::RamRegion(reason));
+        let fail = |reason: String| refused(context, &row.name, ErrorKind::RamRegion(reason));
         if row.name.is_empty()
             || !row
                 .name
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         {
-            return Err(context.error(
+            return Err(refused(
+                context,
                 &row.name,
-                ErrorKind::InvalidName(format!("RAM region {:?} is not lowercase-kebab", row.name)),
+                mmio::ErrorKind::InvalidName(format!(
+                    "RAM region {:?} is not lowercase-kebab",
+                    row.name
+                )),
             ));
         }
         let region = match (row.memory, &row.view, row.base, row.size) {
@@ -526,10 +547,10 @@ fn resolve_ram_regions(
                 }
             }
             (None, Some(view), Some(base), Some(size)) => {
-                if row.name == crate::layouts::DMA_REGION {
+                if row.name == DMA_REGION {
                     return Err(fail(format!(
                         "states its bounds; the {} is a place of the chip's facts (`memory = \"internal-sram\"`)",
-                        crate::layouts::DMA_REGION
+                        DMA_REGION
                     )));
                 }
                 if let AddressView::Bus(bus) = view
@@ -566,9 +587,10 @@ fn resolve_ram_regions(
             ));
         }
         if out.iter().any(|other| other.name == region.name) {
-            return Err(context.error(
+            return Err(refused(
+                context,
                 &row.name,
-                ErrorKind::Duplicate(format!("RAM region {}", row.name)),
+                mmio::ErrorKind::Duplicate(format!("RAM region {}", row.name)),
             ));
         }
         out.push(region);
@@ -590,13 +612,12 @@ fn check_instances(
 ) -> Result<(), Error> {
     let mut ranges = Vec::new();
     for instance in &root.instances {
-        let fail = |kind| context.error(&instance.name, kind);
-        check_name(&instance.name, false).map_err(fail)?;
+        let fail = |kind: ErrorKind| refused(context, &instance.name, kind);
+        check_name(&instance.name, false).map_err(|kind| fail(kind.into()))?;
         if !names.insert(instance.name.clone()) {
-            return Err(fail(ErrorKind::Duplicate(format!(
-                "instance {}",
-                instance.name
-            ))));
+            return Err(fail(
+                mmio::ErrorKind::Duplicate(format!("instance {}", instance.name)).into(),
+            ));
         }
         let block_type = types
             .get(&instance.block_type)
@@ -666,7 +687,11 @@ fn check_instances(
         if let [first, second] = pair
             && first.1 > second.0
         {
-            return Err(context.error(&second.2, ErrorKind::AddressOverlap(first.2.clone())));
+            return Err(refused(
+                context,
+                &second.2,
+                ErrorKind::AddressOverlap(first.2.clone()),
+            ));
         }
     }
     Ok(())
@@ -684,7 +709,8 @@ fn check_interrupts(
     let count = root.interrupt_sources.count;
     context.sources("interrupt-sources", &root.interrupt_sources.sources)?;
     if count > u32::from(u16::MAX) + 1 {
-        return Err(context.error(
+        return Err(refused(
+            context,
             "interrupt-sources",
             ErrorKind::InterruptCoverage("count exceeds the u16 source number space".to_owned()),
         ));
@@ -699,22 +725,31 @@ fn check_interrupts(
                 .map(|irq| (&irq.name, irq.source)),
         )
     {
-        check_name(name, false).map_err(|kind| context.error(name, kind))?;
+        check_name(name, false).map_err(|kind| refused(context, name, kind))?;
         if !names.insert(name.as_str()) {
-            return Err(context.error(name, ErrorKind::Duplicate(format!("interrupt {name}"))));
+            return Err(refused(
+                context,
+                name,
+                mmio::ErrorKind::Duplicate(format!("interrupt {name}")),
+            ));
         }
         if !numbers.insert(source) {
-            return Err(context.error(name, ErrorKind::DuplicateSourceNumber(source)));
+            return Err(refused(
+                context,
+                name,
+                ErrorKind::DuplicateSourceNumber(source),
+            ));
         }
         if u32::from(source) >= count {
-            return Err(context.error(
+            return Err(refused(
+                context,
                 name,
                 ErrorKind::InterruptCoverage(format!("source {source} is outside 0..{count}")),
             ));
         }
     }
     for interrupt in &root.interrupts {
-        let fail = |kind| context.error(&interrupt.name, kind);
+        let fail = |kind: ErrorKind| refused(context, &interrupt.name, kind);
         let block_type = root
             .instances
             .iter()
@@ -747,7 +782,8 @@ fn check_interrupts(
     }
     for interrupt in &root.unbound_interrupts {
         if interrupt.reason.trim().is_empty() {
-            return Err(context.error(
+            return Err(refused(
+                context,
                 &interrupt.name,
                 ErrorKind::InterruptCoverage("unbound source needs a nonblank reason".to_owned()),
             ));
@@ -758,7 +794,8 @@ fn check_interrupts(
         // The count was checked against the source number space above.
         let source = source as u16;
         if !numbers.contains(&source) {
-            return Err(context.error(
+            return Err(refused(
+                context,
                 "interrupt-sources",
                 ErrorKind::MissingInterruptSource(source),
             ));
@@ -778,13 +815,12 @@ fn check_analog(
     let mut codes = BTreeSet::new();
     let mut routes = BTreeSet::new();
     for instance in &root.analog_i2c.instances {
-        let fail = |kind| context.error(&instance.name, kind);
-        check_name(&instance.name, false).map_err(fail)?;
+        let fail = |kind: ErrorKind| refused(context, &instance.name, kind);
+        check_name(&instance.name, false).map_err(|kind| fail(kind.into()))?;
         if !names.insert(instance.name.clone()) {
-            return Err(fail(ErrorKind::Duplicate(format!(
-                "instance {}",
-                instance.name
-            ))));
+            return Err(fail(
+                mmio::ErrorKind::Duplicate(format!("instance {}", instance.name)).into(),
+            ));
         }
         let block_type = types
             .get(&instance.block_type)
@@ -811,7 +847,8 @@ fn check_analog(
                 || route.read_select.count_ones() > 1
                 || !matches!(route.read_mask_bits, 24 | 32)
             {
-                return Err(context.error(
+                return Err(refused(
+                context,
                     &entity,
                     ErrorKind::Route(
                         "needs a profile name, host 0 or 1, a one-hot or zero read-select and 24 or 32 read-mask bits"
@@ -820,7 +857,8 @@ fn check_analog(
                 ));
             }
             if !routes.insert((route.profile.clone(), route.request_code)) {
-                return Err(context.error(
+                return Err(refused(
+                    context,
                     &entity,
                     ErrorKind::Route(format!(
                         "profile {} routes request code {:#04x} twice",
@@ -845,13 +883,12 @@ fn check_command_ports(
 ) -> Result<Vec<CommandPort>, Error> {
     let mut ports = Vec::new();
     for instance in &root.command_port.instances {
-        let fail = |kind| context.error(&instance.name, kind);
-        check_name(&instance.name, false).map_err(fail)?;
+        let fail = |kind: ErrorKind| refused(context, &instance.name, kind);
+        check_name(&instance.name, false).map_err(|kind| fail(kind.into()))?;
         if !names.insert(instance.name.clone()) {
-            return Err(fail(ErrorKind::Duplicate(format!(
-                "instance {}",
-                instance.name
-            ))));
+            return Err(fail(
+                mmio::ErrorKind::Duplicate(format!("instance {}", instance.name)).into(),
+            ));
         }
         if !root.instances.iter().any(|mmio| mmio.name == instance.port) {
             return Err(fail(ErrorKind::UnknownInstance(instance.port.clone())));
@@ -860,10 +897,9 @@ fn check_command_ports(
             .iter()
             .any(|port: &CommandPort| port.port == instance.port)
         {
-            return Err(fail(ErrorKind::Duplicate(format!(
-                "command port {}",
-                instance.port
-            ))));
+            return Err(fail(
+                mmio::ErrorKind::Duplicate(format!("command port {}", instance.port)).into(),
+            ));
         }
         context.sources(&instance.name, &instance.sources)?;
         ports.push(CommandPort {
@@ -883,7 +919,8 @@ fn check_command_ports(
         .iter()
         .find(|device| !ports.iter().any(|port| port.port == device.port))
     {
-        return Err(context.error(
+        return Err(refused(
+            context,
             &device.port,
             ErrorKind::CommandPort(format!(
                 "the facts attach a device to {}, which is no command port",
@@ -904,11 +941,13 @@ fn place_layouts(
 ) -> Result<(), Error> {
     let mut placed = BTreeSet::new();
     for placement in &root.layout_placements {
-        let fail = |reason: String| context.error(&placement.layout, ErrorKind::Placement(reason));
+        let fail =
+            |reason: String| refused(context, &placement.layout, ErrorKind::Placement(reason));
         if !placed.insert(placement.layout.as_str()) {
-            return Err(context.error(
+            return Err(refused(
+                context,
                 &placement.layout,
-                ErrorKind::Duplicate(format!("placement of {}", placement.layout)),
+                mmio::ErrorKind::Duplicate(format!("placement of {}", placement.layout)),
             ));
         }
         let distinct = placement.regions.iter().collect::<BTreeSet<_>>();
@@ -934,7 +973,7 @@ fn place_layouts(
         layout.placement = placement.regions.clone();
     }
     for layout in layouts.iter() {
-        let fail = |reason: String| context.error(&layout.name, ErrorKind::Placement(reason));
+        let fail = |reason: String| refused(context, &layout.name, ErrorKind::Placement(reason));
         for field in layout.units.iter().flat_map(|unit| &unit.fields) {
             if let Some(region) = field
                 .placement
@@ -980,9 +1019,9 @@ fn expand(
     for (instance, name, _) in placed.clone() {
         let block_type = types
             .get(name)
-            .ok_or_else(|| context.error(instance, ErrorKind::UnknownType(name.clone())))?;
+            .ok_or_else(|| refused(context, instance, ErrorKind::UnknownType(name.clone())))?;
         for element in &block_type.elements {
-            let fail = |kind| context.error(instance, kind);
+            let fail = |kind: ErrorKind| refused(context, instance, kind);
             let register = block_type
                 .templates
                 .get(&element.key)
@@ -991,7 +1030,7 @@ fn expand(
                 let review = block_type
                     .reviews
                     .get(key)
-                    .ok_or_else(|| fail(ErrorKind::ReviewIncomplete("review")))?;
+                    .ok_or_else(|| fail(mmio::ErrorKind::ReviewIncomplete("review").into()))?;
                 Ok(review.sources.iter().fold(0u64, |sum, source| {
                     sum.saturating_add(source.len() as u64)
                         .saturating_add(std::mem::size_of::<String>() as u64)
@@ -1022,14 +1061,18 @@ fn expand(
         count += block_type.elements.len();
     }
     out.try_reserve_exact(count)
-        .map_err(|error| context.error(&root.chip, ErrorKind::Allocation(error)))?;
+        .map_err(|error| refused(context, &root.chip, mmio::ErrorKind::Allocation(error)))?;
     for (instance, block_type, placed) in placed {
-        let block_type = types
-            .get(block_type)
-            .ok_or_else(|| context.error(instance, ErrorKind::UnknownType(block_type.clone())))?;
+        let block_type = types.get(block_type).ok_or_else(|| {
+            refused(
+                context,
+                instance,
+                ErrorKind::UnknownType(block_type.clone()),
+            )
+        })?;
         for element in &block_type.elements {
             let identity = format!("{instance}.{}", element.name);
-            let fail = |kind| context.error(&identity, kind);
+            let fail = |kind: ErrorKind| refused(context, &identity, kind);
             let location = match placed {
                 Placed::Mmio(base) => Location::Mmio {
                     address: base + u64::from(element.offset.get()),
@@ -1037,9 +1080,12 @@ fn expand(
                 Placed::Analog(block) => Location::AnalogI2c(AnalogAddress {
                     block,
                     index: u8::try_from(element.offset.get()).map_err(|_| {
-                        fail(ErrorKind::RegisterGeometry(
-                            "analog byte index is above 0xff".to_owned(),
-                        ))
+                        fail(
+                            mmio::ErrorKind::RegisterGeometry(
+                                "analog byte index is above 0xff".to_owned(),
+                            )
+                            .into(),
+                        )
                     })?,
                 }),
             };
@@ -1055,11 +1101,11 @@ fn expand(
                         entity: identity.to_owned(),
                         ..review.clone()
                     })
-                    .ok_or_else(|| fail(ErrorKind::ReviewIncomplete("review")))
+                    .ok_or_else(|| fail(mmio::ErrorKind::ReviewIncomplete("review").into()))
             };
             let mut fields = Vec::with_capacity(register.fields.len());
             for field in &register.fields {
-                let (low, width) = parse_bits(&field.bits).map_err(fail)?;
+                let (low, width) = parse_bits(&field.bits).map_err(|kind| fail(kind.into()))?;
                 let field_identity = format!("{identity}.{}", field.name);
                 fields.push(ExpandedField {
                     review: review(&format!("{}.{}", element.key, field.name), &field_identity)?,
@@ -1076,9 +1122,10 @@ fn expand(
                 register.reset
             } else {
                 let dim = register.dim.ok_or_else(|| {
-                    fail(ErrorKind::Dim(
-                        "element resets need an indexed register".into(),
-                    ))
+                    fail(
+                        mmio::ErrorKind::Dim("element resets need an indexed register".into())
+                            .into(),
+                    )
                 })?;
                 let ordinal = (0..dim.count)
                     .position(|i| {
@@ -1088,7 +1135,9 @@ fn expand(
                             == element.name
                     })
                     .ok_or_else(|| {
-                        fail(ErrorKind::Dim("reset element has no family index".into()))
+                        fail(
+                            mmio::ErrorKind::Dim("reset element has no family index".into()).into(),
+                        )
                     })?;
                 Some(
                     register
@@ -1096,7 +1145,7 @@ fn expand(
                         .get(ordinal)
                         .copied()
                         .ok_or_else(|| {
-                            fail(ErrorKind::Dim("reset list omits an element".into()))
+                            fail(mmio::ErrorKind::Dim("reset list omits an element".into()).into())
                         })?,
                 )
             };

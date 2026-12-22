@@ -3,10 +3,13 @@
 use oer_portable_bounded::{Index, Length};
 use std::collections::{BTreeMap, BTreeSet};
 
+use oer_tools_registers_shape::mmio::{
+    self, Context, ExpansionBudget, FieldClass, ONE_BIT, bits, check_name,
+};
+
 use super::{
-    ExpandedRegister, FieldClass, Location, RootFile,
-    block_type::{Context, ExpansionBudget, check_name},
-    error::{Error, ErrorKind},
+    ExpandedRegister, Location, RootFile,
+    error::{Error, ErrorKind, refused},
 };
 
 /// The kind of a fixed instance control.
@@ -82,9 +85,13 @@ pub(super) fn expand(
         .flatten()
         .collect::<BTreeMap<_, _>>();
     let resolve = |entity: &str, identity: &str, kind: ControlKind| {
-        let (field, address) = fields
-            .get(identity)
-            .ok_or_else(|| context.error(entity, ErrorKind::UnknownField(identity.to_owned())))?;
+        let (field, address) = fields.get(identity).ok_or_else(|| {
+            refused(
+                context,
+                entity,
+                ErrorKind::UnknownField(identity.to_owned()),
+            )
+        })?;
         let valid_class = match kind {
             ControlKind::Reset => matches!(
                 field.class,
@@ -92,8 +99,9 @@ pub(super) fn expand(
             ),
             ControlKind::Clock | ControlKind::Mux => field.class == FieldClass::Plain,
         };
-        if !valid_class || (kind != ControlKind::Mux && field.width != super::block_type::ONE_BIT) {
-            return Err(context.error(
+        if !valid_class || (kind != ControlKind::Mux && field.width != ONE_BIT) {
+            return Err(refused(
+                context,
                 entity,
                 ErrorKind::ControlField {
                     field: identity.to_owned(),
@@ -115,7 +123,7 @@ pub(super) fn expand(
     let mut links = Vec::new();
     links
         .try_reserve_exact(count)
-        .map_err(|error| context.error(&root.chip, ErrorKind::Allocation(error)))?;
+        .map_err(|error| refused(context, &root.chip, mmio::ErrorKind::Allocation(error)))?;
     let mut users: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     let mut field_kinds: BTreeMap<&str, ControlKind> = BTreeMap::new();
     let mut mux_inputs = BTreeMap::new();
@@ -159,20 +167,23 @@ pub(super) fn expand(
                         .bytes()
                         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
             }) {
-                return Err(context.error(
+                return Err(refused(
+                    context,
                     &entity,
                     ErrorKind::Control("role must be lowercase-kebab".to_owned()),
                 ));
             }
             if !roles.insert((kind, role)) {
-                return Err(context.error(
+                return Err(refused(
+                    context,
                     &entity,
                     ErrorKind::Control("each kind/role occurs once per instance".to_owned()),
                 ));
             }
             context.sources(&entity, sources)?;
             if identity.split('.').next() == Some(instance.name.as_str()) {
-                return Err(context.error(
+                return Err(refused(
+                    context,
                     &entity,
                     ErrorKind::Control(format!(
                         "{identity} belongs to this instance; in-block controls belong to the block type"
@@ -183,7 +194,8 @@ pub(super) fn expand(
             if let Some(previous) = field_kinds.insert(identity, kind)
                 && previous != kind
             {
-                return Err(context.error(
+                return Err(refused(
+                    context,
                     &entity,
                     ErrorKind::Control(format!(
                         "{identity} is used as both {} and {}",
@@ -195,27 +207,26 @@ pub(super) fn expand(
             let mut decoded = BTreeMap::new();
             if let Some(inputs) = inputs {
                 if inputs.is_empty() {
-                    return Err(context.error(
+                    return Err(refused(
+                        context,
                         &entity,
                         ErrorKind::Control("mux needs at least one sourced input".to_owned()),
                     ));
                 }
-                let limit = 1u64
-                    .checked_shl(super::block_type::bits(field.width))
-                    .ok_or_else(|| {
-                        context.error(
-                            &entity,
-                            ErrorKind::Control(
-                                "mux field width exceeds the encoding space".to_owned(),
-                            ),
-                        )
-                    })?;
+                let limit = 1u64.checked_shl(bits(field.width)).ok_or_else(|| {
+                    refused(
+                        context,
+                        &entity,
+                        ErrorKind::Control("mux field width exceeds the encoding space".to_owned()),
+                    )
+                })?;
                 for (encoding, clock) in inputs {
                     let number = encoding.parse::<u32>().ok().filter(|number| {
                         number.to_string() == *encoding && u64::from(*number) < limit
                     });
                     let number = number.ok_or_else(|| {
-                        context.error(
+                        refused(
+                context,
                             &entity,
                             ErrorKind::Control(format!(
                                 "mux input {encoding:?} is not a canonical decimal encoding within the field"
@@ -223,7 +234,8 @@ pub(super) fn expand(
                         )
                     })?;
                     if !clocks.contains_key(clock.as_str()) {
-                        return Err(context.error(
+                        return Err(refused(
+                            context,
                             &entity,
                             ErrorKind::ClockSource(format!("unknown mux input {clock}")),
                         ));
@@ -233,7 +245,8 @@ pub(super) fn expand(
                 if let Some(previous) = mux_inputs.insert(identity, inputs)
                     && previous != inputs
                 {
-                    return Err(context.error(
+                    return Err(refused(
+                        context,
                         &entity,
                         ErrorKind::Control(
                             "users of one mux must state the same input map".to_owned(),
@@ -257,19 +270,21 @@ pub(super) fn expand(
     let mut groups = Vec::new();
     groups
         .try_reserve_exact(root.gate_groups.len())
-        .map_err(|error| context.error(&root.chip, ErrorKind::Allocation(error)))?;
+        .map_err(|error| refused(context, &root.chip, mmio::ErrorKind::Allocation(error)))?;
     for group in &root.gate_groups {
-        check_name(&group.name, false).map_err(|kind| context.error(&group.name, kind))?;
+        check_name(&group.name, false).map_err(|kind| refused(context, &group.name, kind))?;
         if !names.insert(&group.name) {
-            return Err(context.error(
+            return Err(refused(
+                context,
                 &group.name,
-                ErrorKind::Duplicate(format!("gate group {}", group.name)),
+                mmio::ErrorKind::Duplicate(format!("gate group {}", group.name)),
             ));
         }
         context.sources(&group.name, &group.sources)?;
         let distinct = group.fields.iter().collect::<BTreeSet<_>>();
         if group.fields.is_empty() || distinct.len() != group.fields.len() {
-            return Err(context.error(
+            return Err(refused(
+                context,
                 &group.name,
                 ErrorKind::GateGroup("needs nonempty, distinct gate fields".to_owned()),
             ));
@@ -277,13 +292,14 @@ pub(super) fn expand(
         let mut resolved = Vec::new();
         resolved
             .try_reserve_exact(group.fields.len())
-            .map_err(|error| context.error(&group.name, ErrorKind::Allocation(error)))?;
+            .map_err(|error| refused(context, &group.name, mmio::ErrorKind::Allocation(error)))?;
         for identity in &group.fields {
             let field = resolve(&group.name, identity, ControlKind::Clock)?;
             if let Some(previous) = field_kinds.insert(identity, ControlKind::Clock)
                 && previous != ControlKind::Clock
             {
-                return Err(context.error(
+                return Err(refused(
+                    context,
                     &group.name,
                     ErrorKind::GateGroup(format!(
                         "{identity} is used as both {} and {}",
@@ -389,8 +405,9 @@ fn check_shared(
     let mut names = BTreeSet::new();
     let mut fields = BTreeSet::new();
     for shared in &root.shared_controls {
-        let fail = |reason: String| context.error(&shared.name, ErrorKind::SharedControl(reason));
-        check_name(&shared.name, false).map_err(|kind| context.error(&shared.name, kind))?;
+        let fail =
+            |reason: String| refused(context, &shared.name, ErrorKind::SharedControl(reason));
+        check_name(&shared.name, false).map_err(|kind| refused(context, &shared.name, kind))?;
         context.sources(&shared.name, &shared.sources)?;
         if !names.insert(&shared.name) || !fields.insert(shared.field.as_str()) {
             return Err(fail("name and field must be unique".to_owned()));
@@ -407,7 +424,8 @@ fn check_shared(
         }
         for instance in &listed {
             if !root.instances.iter().any(|known| known.name == *instance) {
-                return Err(context.error(
+                return Err(refused(
+                    context,
                     &shared.name,
                     ErrorKind::UnknownInstance((*instance).to_owned()),
                 ));
@@ -422,7 +440,8 @@ fn check_shared(
     }
     for (field, instances) in users {
         if instances.len() >= 2 && !fields.contains(field) {
-            return Err(context.error(
+            return Err(refused(
+                context,
                 *field,
                 ErrorKind::SharedControl(
                     "field has multiple instance users but no shared-controls entry".to_owned(),
@@ -439,16 +458,18 @@ fn check_clock_sources<'a>(
 ) -> Result<BTreeMap<&'a str, &'a super::ClockSource>, Error> {
     let mut clocks = BTreeMap::new();
     for clock in &root.clock_sources {
-        check_name(&clock.name, false).map_err(|kind| context.error(&clock.name, kind))?;
+        check_name(&clock.name, false).map_err(|kind| refused(context, &clock.name, kind))?;
         context.sources(&clock.name, &clock.sources)?;
         if clocks.insert(clock.name.as_str(), clock).is_some() {
-            return Err(context.error(
+            return Err(refused(
+                context,
                 &clock.name,
-                ErrorKind::Duplicate(format!("clock source {}", clock.name)),
+                mmio::ErrorKind::Duplicate(format!("clock source {}", clock.name)),
             ));
         }
         if clock.frequency_hz == Some(0) {
-            return Err(context.error(
+            return Err(refused(
+                context,
                 &clock.name,
                 ErrorKind::ClockSource("frequency must be positive when known".to_owned()),
             ));
@@ -463,13 +484,15 @@ fn check_clock_sources<'a>(
                 break;
             }
             let ancestor = clocks.get(name).ok_or_else(|| {
-                context.error(
+                refused(
+                    context,
                     &clock.name,
                     ErrorKind::ClockSource(format!("unknown parent {name}")),
                 )
             })?;
             if !seen.insert(name) {
-                return Err(context.error(
+                return Err(refused(
+                    context,
                     &clock.name,
                     ErrorKind::ClockSource("parent cycle".to_owned()),
                 ));

@@ -2,8 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::block_type::{Context, bits, mask, parse_bits};
-use super::{BlockType, Error, ErrorKind, Field, FieldClass, MemoryLayout, RamRegion};
+use oer_tools_registers_shape::mmio::{
+    self, BlockType, Context, Field, FieldClass, bits, mask, parse_bits,
+};
+
+use super::{Error, MemoryLayout, RamRegion, refused};
 
 pub(super) fn check(
     context: Context<'_>,
@@ -44,7 +47,7 @@ fn check_carries(
     layouts: &[MemoryLayout],
 ) -> Result<(), Error> {
     let entity = format!("{}.{key}.{}", block.name(), field.name);
-    let fail = |reason: String| context.error(&entity, ErrorKind::Carries(reason));
+    let fail = |reason: String| refused(context, &entity, mmio::ErrorKind::Carries(reason));
     if !matches!(
         field.class,
         FieldClass::Plain | FieldClass::WriteOnly | FieldClass::ReadOnly
@@ -104,7 +107,7 @@ fn check_pointer<'b>(
         return Ok(());
     };
     let entity = format!("{}.{key}.{}", block.name(), field.name);
-    let fail = |reason: String| context.error(&entity, ErrorKind::Pointer(reason));
+    let fail = |reason: String| refused(context, &entity, mmio::ErrorKind::Pointer(reason));
     context.sources(&entity, &pointer.sources)?;
     if !matches!(
         field.class,
@@ -118,7 +121,7 @@ fn check_pointer<'b>(
             "requires a plain, write-only or read-only field without a value domain".into(),
         ));
     }
-    let (_, width) = parse_bits(&field.bits).map_err(|kind| context.error(&entity, kind))?;
+    let (_, width) = parse_bits(&field.bits).map_err(|kind| refused(context, &entity, kind))?;
     let encoding = &pointer.encoding;
     // The shift is a bit of the 32 (its reading refused any other).
     let shift = encoding.shift.to_u32();
@@ -186,7 +189,7 @@ fn check_pointer<'b>(
             })
             .ok_or_else(|| fail(format!("high-field {reference} is no field of this type")))?;
         let (_, high_width) =
-            parse_bits(&high.bits).map_err(|kind| context.error(&entity, kind))?;
+            parse_bits(&high.bits).map_err(|kind| refused(context, &entity, kind))?;
         if bits(high_width) != 32 - bits(width)
             || high.pointer.is_some()
             || (field.class.written() && high.class != FieldClass::Plain)
@@ -218,7 +221,8 @@ fn check_pairs(context: Context<'_>, block: &BlockType) -> Result<(), Error> {
     let mut seen = BTreeSet::new();
     for pair in &block.file.interrupt_pairs {
         let entity = format!("{}.{} -> {}", block.name(), pair.status, pair.clear);
-        let fail = |reason: String| context.error(&entity, ErrorKind::InterruptPair(reason));
+        let fail =
+            |reason: String| refused(context, &entity, mmio::ErrorKind::InterruptPair(reason));
         context.sources(&entity, &pair.sources)?;
         if !seen.insert(&pair.status) {
             return Err(fail(
@@ -236,7 +240,7 @@ fn check_pairs(context: Context<'_>, block: &BlockType) -> Result<(), Error> {
         let bits = |fields: &[Field]| -> Result<u64, Error> {
             fields.iter().try_fold(0, |bits, field| {
                 let (low, width) =
-                    parse_bits(&field.bits).map_err(|kind| context.error(&entity, kind))?;
+                    parse_bits(&field.bits).map_err(|kind| refused(context, &entity, kind))?;
                 Ok(bits | mask(low, width))
             })
         };

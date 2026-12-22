@@ -4,21 +4,27 @@
 
 use oer_portable_address_space::Offset;
 use oer_portable_bounded::{Index, Length};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt::Write as _,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::names::push_doc;
-use super::{Error, names};
-use crate::chip_model::{BlockType, Field, FieldClass, ONE_BIT, RamRegion, Register, bits};
+use super::{
+    BlockType, Definitions, Dictionary, Field, FieldClass, Integer, ONE_BIT, Register, bits,
+    parse_bits,
+    source::{Arithmetic, DMA_REGION, VendorNarrowing},
+};
+use crate::{
+    Error,
+    bits::ones,
+    line,
+    names::{self, push_doc},
+    text,
+};
 
 /// The width of a whole word.
 const WORD: Length<32> = Length::constant::<32>();
 
 /// What a bit of a command register is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Role {
+pub enum Role {
     /// Started by writing one; the hardware clears it when done.
     Command,
     /// Written with each start, by the start's argument.
@@ -28,21 +34,21 @@ pub(super) enum Role {
 }
 
 /// The named values of a field.
-pub(super) struct Values {
-    pub(super) name: String,
-    pub(super) variants: Vec<(String, u32, Option<String>)>,
+pub struct Values {
+    pub name: String,
+    pub variants: Vec<(String, u32, Option<String>)>,
     /// Every value of the field's width is named.
-    pub(super) complete: bool,
+    pub complete: bool,
     /// The values are a dictionary of the type's, shared by its fields:
     /// the enum is the type module's, not the field's.
-    pub(super) shared: bool,
+    pub shared: bool,
     /// The dictionary is the chip's: the enum is the root's `dictionaries`.
-    pub(super) chip: bool,
+    pub chip: bool,
 }
 
 /// The type a field's writer takes.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum Setter {
+pub enum Setter {
     /// `bool`, `u8`, `u16`, `u32` or `oer_portable_bounded::bits::U32<WIDTH>`.
     Native,
     /// The field's value enumeration: its only writable values.
@@ -57,66 +63,32 @@ pub(super) enum Setter {
 }
 
 /// A layout range a field carries.
-pub(super) struct Carried {
+#[derive(Clone, Debug)]
+pub struct Carried {
     /// The accessors' stem after the field's: the range's name.
-    stem: String,
+    pub stem: String,
     /// The range's Rust type, as the register module sees `layouts`.
-    ty: String,
+    pub ty: String,
     /// The bits the range's fields reach, unshifted.
-    reach: u32,
+    pub reach: u32,
     /// The range's word type: narrower than the register's `u32`, its value
     /// is widened before it is cut and narrowed when it is read.
-    word: &'static str,
-}
-
-/// The ranges `field` carries, each with the bits its fields reach.
-fn carried(field: &Field, layouts: &[crate::layouts::MemoryLayout]) -> Vec<Carried> {
-    field
-        .carries
-        .iter()
-        .filter_map(|carried| {
-            let (layout, unit) = carried.split_once('.')?;
-            let range = layouts
-                .iter()
-                .find(|candidate| candidate.name == layout)?
-                .units
-                .iter()
-                .find(|candidate| candidate.name == unit)?;
-            let reach = range.fields.iter().fold(0_u32, |reach, carried_field| {
-                reach
-                    | u32::MAX
-                        .checked_shr(32_u32.saturating_sub(carried_field.width))
-                        .unwrap_or(0)
-                        .checked_shl(carried_field.low)
-                        .unwrap_or(0)
-            });
-            Some(Carried {
-                stem: names::snake(unit),
-                ty: format!(
-                    "{}{}",
-                    crate::layouts::camel(layout),
-                    crate::layouts::camel(unit)
-                ),
-                reach,
-                word: crate::layouts::storage(8 * range.size),
-            })
-        })
-        .collect()
+    pub word: &'static str,
 }
 
 /// What the hardware reads in an address field (`pointer` facts): the
 /// layout it points to, the member offset and the encoding.
-pub(super) struct PointerPlan {
+pub struct PointerPlan {
     /// The target layout's Rust type, if the pointer has one.
-    pub(super) target: Option<String>,
-    pub(super) member_offset: u32,
-    pub(super) shift: Index<32>,
+    pub target: Option<String>,
+    pub member_offset: u32,
+    pub shift: Index<32>,
 }
 
 /// What a read-modify-write or a command start writes into a field it does
 /// not set itself.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum Replay {
+pub enum Replay {
     /// The value read: writing it back changes nothing.
     Keep,
     /// Zero: no action (a trigger, a write-one-to-clear or set-only lane).
@@ -126,42 +98,42 @@ pub(super) enum Replay {
     Refuse,
 }
 
-pub(super) struct FieldPlan<'m> {
-    pub(super) field: &'m Field,
+pub struct FieldPlan<'m> {
+    pub field: &'m Field,
     /// The snake-case stem: the model's name without the block prefix.
-    pub(super) stem: String,
+    pub stem: String,
     indexed_stem: Option<String>,
-    pub(super) low: Index<32>,
-    pub(super) width: Length<32>,
-    pub(super) class: FieldClass,
-    pub(super) role: Option<Role>,
+    pub low: Index<32>,
+    pub width: Length<32>,
+    pub class: FieldClass,
+    pub role: Option<Role>,
     /// The hardware reads the field as an address: a typed setter.
-    pub(super) pointer: Option<PointerPlan>,
+    pub pointer: Option<PointerPlan>,
     /// The field supplies the fixed high bits of a pointer's address: its
     /// one value is the placement's prefix.
-    pub(super) prefix: Option<u32>,
+    pub prefix: Option<u32>,
     /// A doorbell: set by its trigger alone, written back as read.
-    pub(super) doorbell: bool,
+    pub doorbell: bool,
     /// The one permitted value is zero: zero in every write, no accessor.
-    pub(super) zero: bool,
-    pub(super) values: Option<Values>,
+    pub zero: bool,
+    pub values: Option<Values>,
     /// A write range narrower than the field's width.
-    pub(super) range: Option<(u32, u32)>,
-    pub(super) setter: Setter,
+    pub range: Option<(u32, u32)>,
+    pub setter: Setter,
     /// The layout ranges the field carries.
-    pub(super) carries: Vec<Carried>,
+    pub carries: Vec<Carried>,
     /// The policy's vendor narrowings of the field, each a setter of its
     /// own on the writer.
-    pub(super) narrowings: Vec<&'m crate::chip_policy::VendorNarrowing>,
+    pub narrowings: Vec<&'m VendorNarrowing>,
 }
 
 impl FieldPlan<'_> {
-    pub(super) fn mask(&self) -> u32 {
-        (u32::MAX >> (32 - bits(self.width))) << self.low.to_u32()
+    pub fn mask(&self) -> u32 {
+        self.ones().wrapping_shl(self.low.to_u32())
     }
 
     fn ones(&self) -> u32 {
-        u32::MAX >> (32 - bits(self.width))
+        ones(bits(self.width))
     }
 
     fn family_stem(&self) -> String {
@@ -172,17 +144,17 @@ impl FieldPlan<'_> {
     fn family_first(&self) -> bool {
         self.field.family.as_ref().is_none_or(|f| f.index == 0)
     }
-    pub(super) fn method(&self) -> String {
+    pub fn method(&self) -> String {
         names::ident(&self.family_stem())
     }
 
     /// A reader returns the field.
-    pub(super) fn getter(&self) -> bool {
+    pub fn getter(&self) -> bool {
         self.class.readable() && !self.zero
     }
 
     /// A writer of the whole register (`W`) sets the field.
-    pub(super) fn setter(&self) -> bool {
+    pub fn setter(&self) -> bool {
         matches!(self.class, FieldClass::Plain | FieldClass::WriteOnly)
             && !self.zero
             && self.role.is_none()
@@ -192,7 +164,7 @@ impl FieldPlan<'_> {
     /// A data port's whole-word store sets the field: a `plain` or
     /// `write-only` field, or the `hardware-written` field the hardware also
     /// fills, which no other writer sets.
-    pub(super) fn port_setter(&self) -> bool {
+    pub fn port_setter(&self) -> bool {
         matches!(
             self.class,
             FieldClass::Plain | FieldClass::WriteOnly | FieldClass::HardwareWritten
@@ -203,7 +175,7 @@ impl FieldPlan<'_> {
 
     /// Zero is a value a write may give the field: no write range above
     /// it, no value list without it, and no address it would forge.
-    pub(super) fn zero_admitted(&self) -> bool {
+    pub fn zero_admitted(&self) -> bool {
         self.pointer.is_none()
             && self.prefix.is_none_or(|prefix| prefix == 0)
             && self.range.is_none_or(|(min, _)| min == 0)
@@ -215,7 +187,7 @@ impl FieldPlan<'_> {
     }
 
     /// What a write of the word that does not set this field gives it.
-    pub(super) fn replay(&self) -> Replay {
+    pub fn replay(&self) -> Replay {
         match self.class {
             FieldClass::Plain | FieldClass::ReadOnly | FieldClass::DebugOnly => Replay::Keep,
             FieldClass::SelfClearing if self.doorbell => Replay::Keep,
@@ -228,7 +200,7 @@ impl FieldPlan<'_> {
         }
     }
 
-    pub(super) fn native(&self) -> String {
+    pub fn native(&self) -> String {
         match bits(self.width) {
             1 => "bool".to_owned(),
             8 => "u8".to_owned(),
@@ -248,7 +220,7 @@ impl FieldPlan<'_> {
 
     /// The parameter type a writer takes, as seen from the type module
     /// (`module` is the register module's name) or from the register module.
-    pub(super) fn write_type(&self, module: Option<&str>) -> String {
+    pub fn write_type(&self, module: Option<&str>) -> String {
         let qualify = |name: &str| match module {
             Some(module) => format!("{module}::{name}"),
             None => name.to_owned(),
@@ -272,7 +244,7 @@ impl FieldPlan<'_> {
     /// The field's value enum, as seen from the type module (`module` is the
     /// register module's name) or from the register module: a dictionary
     /// of the type's lives in the type module's `dictionaries`.
-    pub(super) fn value_type(&self, module: Option<&str>) -> String {
+    pub fn value_type(&self, module: Option<&str>) -> String {
         let Some(values) = &self.values else {
             return self.native();
         };
@@ -288,7 +260,7 @@ impl FieldPlan<'_> {
 
     /// The chip's flag set the field holds, as seen from the type module
     /// or from the register module.
-    pub(super) fn flags_type(&self, module: Option<&str>) -> String {
+    pub fn flags_type(&self, module: Option<&str>) -> String {
         let name = self
             .field
             .flags
@@ -302,7 +274,7 @@ impl FieldPlan<'_> {
     }
 
     /// The field's bits of the writer's argument `var`, unshifted.
-    pub(super) fn write_bits_of(&self, var: &str) -> String {
+    pub fn write_bits_of(&self, var: &str) -> String {
         match (self.setter, &self.pointer) {
             (Setter::Pointer, Some(_)) => format!("{}.get()", self.number_of(var)),
             (Setter::Enum, _) => format!("{var}.bits().get()"),
@@ -350,7 +322,7 @@ impl FieldPlan<'_> {
 
     /// `word` with the writer's argument `var` placed in the field, every
     /// other bit kept.
-    pub(super) fn placed_of(&self, var: &str, word: &str) -> String {
+    pub fn placed_of(&self, var: &str, word: &str) -> String {
         if bits(self.width) == 32 {
             return self.positioned_of(var);
         }
@@ -362,13 +334,13 @@ impl FieldPlan<'_> {
     }
 
     /// The writer's `value` in its register position.
-    pub(super) fn positioned(&self) -> String {
+    pub fn positioned(&self) -> String {
         self.positioned_of("value")
     }
 
     /// The writer's argument `var` in its register position, every other
     /// bit zero.
-    pub(super) fn positioned_of(&self, var: &str) -> String {
+    pub fn positioned_of(&self, var: &str) -> String {
         // A field of the whole word is the word: its raw value, no cut.
         if bits(self.width) == 32 {
             return match (self.setter, &self.pointer) {
@@ -391,14 +363,14 @@ impl FieldPlan<'_> {
 
     /// The field's value in `bits`, the register image, as its reader type:
     /// cut by its start and width into the number of its width.
-    pub(super) fn read_expression(&self, bits: &str) -> String {
+    pub fn read_expression(&self, bits: &str) -> String {
         if self.width == ONE_BIT {
             return format!(
                 "oer_portable_bounded::bits::U32::<1>::field::<{}>({bits}).get() != 0",
                 self.low.to_u32()
             );
         }
-        match crate::chip_model::bits(self.width) {
+        match super::bits(self.width) {
             32 => bits.to_owned(),
             8 => format!(
                 "{BITS}U8::<8>::field_u32::<{}>({bits}).get()",
@@ -410,7 +382,7 @@ impl FieldPlan<'_> {
             ),
             _ => format!(
                 "oer_portable_bounded::bits::U32::<{}>::field::<{}>({bits})",
-                crate::chip_model::bits(self.width),
+                super::bits(self.width),
                 self.low.to_u32()
             ),
         }
@@ -419,44 +391,44 @@ impl FieldPlan<'_> {
 
 /// One element of a template: a register, a `dim` element or a group
 /// element's register.
-pub(super) struct Elem {
+pub struct Elem {
     /// The model's element name below the instance (`CH4_EVENT`, `T1.CONFIG`).
-    pub(super) name: String,
+    pub name: String,
     /// The snake-case stem of a per-element accessor.
-    pub(super) stem: String,
+    pub stem: String,
     /// From the block's base.
-    pub(super) offset: Offset,
+    pub offset: Offset,
 }
 
 /// One register template of a type and the accessors its fields' classes
 /// give.
-pub(super) struct Template<'m> {
-    pub(super) key: String,
+pub struct Template<'m> {
+    pub key: String,
     /// The register module's snake-case stem.
-    pub(super) stem: String,
-    pub(super) register: &'m Register,
-    pub(super) width: Length<32>,
-    pub(super) elements: Vec<Elem>,
+    pub stem: String,
+    pub register: &'m Register,
+    pub width: Length<32>,
+    pub elements: Vec<Elem>,
     /// `(offset, stride, count)` when the elements are one evenly spaced
     /// array, indexed by `oer_portable_bounded::Index<count>`.
-    pub(super) array: Option<(Offset, Offset, u64)>,
-    pub(super) fields: Vec<FieldPlan<'m>>,
-    pub(super) fifo: bool,
-    pub(super) port: bool,
-    pub(super) command: bool,
-    pub(super) reserved: u32,
+    pub array: Option<(Offset, Offset, u64)>,
+    pub fields: Vec<FieldPlan<'m>>,
+    pub fifo: bool,
+    pub port: bool,
+    pub command: bool,
+    pub reserved: u32,
     /// The reset value of the reserved bits: a write from zero stores it.
-    pub(super) reserved_reset: u32,
+    pub reserved_reset: u32,
     /// The policy names it a record word: its read value gives the word.
-    pub(super) record: bool,
+    pub record: bool,
 }
 
 impl Template<'_> {
-    pub(super) fn module(&self) -> String {
+    pub fn module(&self) -> String {
         names::ident(&self.stem)
     }
 
-    pub(super) fn templated(&self) -> bool {
+    pub fn templated(&self) -> bool {
         self.key.contains("%s")
     }
 
@@ -471,11 +443,11 @@ impl Template<'_> {
             .fold(0, |mask, field| mask | field.mask())
     }
 
-    pub(super) fn declared(&self) -> u32 {
+    pub fn declared(&self) -> u32 {
         self.mask_of(|_| true)
     }
 
-    pub(super) fn triggers(&self) -> u32 {
+    pub fn triggers(&self) -> u32 {
         self.mask_of(|field| field.class == FieldClass::WriteTrigger)
     }
 
@@ -493,22 +465,22 @@ impl Template<'_> {
 
     /// The bits every write but a field's own writes zero to: triggers,
     /// command bits and zero-only fields.
-    pub(super) fn write_zero(&self) -> u32 {
+    pub fn write_zero(&self) -> u32 {
         self.triggers() | self.busy() | self.zeros()
     }
 
     /// A read changes nothing and the register has an API at all.
-    pub(super) fn api(&self) -> bool {
+    pub fn api(&self) -> bool {
         self.register.read_side_effect.is_none() && !self.has(FieldClass::ReadClears)
     }
 
     /// A read has a value and changes nothing.
-    pub(super) fn readable(&self) -> bool {
+    pub fn readable(&self) -> bool {
         self.api() && !self.fifo && self.fields.iter().any(FieldPlan::getter)
     }
 
     /// Only write-one-to-clear fields: sampled and acknowledged.
-    pub(super) fn w1c(&self) -> bool {
+    pub fn w1c(&self) -> bool {
         !self.fields.is_empty()
             && self
                 .fields
@@ -519,7 +491,7 @@ impl Template<'_> {
     /// Writing back what was read replays nothing: no command, port,
     /// unreadable write lane or bit the hardware sets or clears but a
     /// doorbell, which the vendor writes back as read.
-    pub(super) fn modifiable(&self) -> bool {
+    pub fn modifiable(&self) -> bool {
         self.readable()
             && !self.command
             && !self.port
@@ -536,7 +508,7 @@ impl Template<'_> {
     }
 
     /// A `W` has something to set: a field's value or a high field's prefix.
-    pub(super) fn has_setters(&self) -> bool {
+    pub fn has_setters(&self) -> bool {
         self.fields
             .iter()
             .any(|field| field.setter() || field.prefix.is_some())
@@ -547,7 +519,7 @@ impl Template<'_> {
     /// replay and whose other fields a write from zero may leave zero
     /// (plain, read-only, trigger and write-one-to-clear ones). A word with
     /// an `unknown` or `debug-only` lane has no writer from zero.
-    pub(super) fn written_from_zero(&self) -> bool {
+    pub fn written_from_zero(&self) -> bool {
         let unwritable = self
             .fields
             .iter()
@@ -577,7 +549,7 @@ impl Template<'_> {
 
     /// The fields a write from zero takes as arguments: setters whose zero
     /// no write may give them.
-    pub(super) fn required(&self) -> Vec<&FieldPlan<'_>> {
+    pub fn required(&self) -> Vec<&FieldPlan<'_>> {
         self.fields
             .iter()
             .filter(|field| field.setter() && !field.zero_admitted())
@@ -586,7 +558,7 @@ impl Template<'_> {
 
     /// The image a write from zero starts from: the reserved bits at their
     /// reset value and each high field's prefix.
-    pub(super) fn zero_image(&self) -> u32 {
+    pub fn zero_image(&self) -> u32 {
         self.fields
             .iter()
             .filter_map(|field| field.prefix.map(|prefix| prefix << field.low.to_u32()))
@@ -594,7 +566,7 @@ impl Template<'_> {
     }
 
     /// The write-trigger fields a write may set: not zero-only.
-    pub(super) fn settable_triggers(&self) -> impl Iterator<Item = &FieldPlan<'_>> {
+    pub fn settable_triggers(&self) -> impl Iterator<Item = &FieldPlan<'_>> {
         self.fields
             .iter()
             .filter(|field| field.class == FieldClass::WriteTrigger && !field.zero)
@@ -602,7 +574,7 @@ impl Template<'_> {
 
     /// A word whose every writable field is a write trigger, at least two of
     /// them settable: one write may set several together (`T`).
-    pub(super) fn trigger_set(&self) -> bool {
+    pub fn trigger_set(&self) -> bool {
         self.api()
             && !self.fifo
             && !self.port
@@ -615,12 +587,12 @@ impl Template<'_> {
     }
 
     /// The bits of the doorbells.
-    pub(super) fn doorbells(&self) -> u32 {
+    pub fn doorbells(&self) -> u32 {
         self.mask_of(|field| field.doorbell)
     }
 
     /// Changed through `W` by a read-modify-write.
-    pub(super) fn modified(&self) -> bool {
+    pub fn modified(&self) -> bool {
         self.modifiable() && self.has_setters()
     }
 
@@ -651,7 +623,7 @@ impl Template<'_> {
     /// The bits a write that sets none of them gives zero, and the fields
     /// whose value it can neither keep nor zero: a read-modify-write's or a
     /// command start's view of the word.
-    pub(super) fn replayed(&self) -> (u32, Vec<&FieldPlan<'_>>) {
+    pub fn replayed(&self) -> (u32, Vec<&FieldPlan<'_>>) {
         let mut zero = self.write_zero();
         let mut refused = Vec::new();
         for field in &self.fields {
@@ -668,31 +640,31 @@ impl Template<'_> {
     }
 
     /// The narrow (8- or 16-bit) word an owner cannot reach yet.
-    pub(super) fn narrow(&self) -> bool {
+    pub fn narrow(&self) -> bool {
         bits(self.width) != 32
     }
 }
 
 /// One block type of the chip and its register templates.
-pub(super) struct TypePlan<'m> {
-    pub(super) name: &'m str,
-    pub(super) module: String,
-    pub(super) block: &'m BlockType,
-    pub(super) templates: Vec<Template<'m>>,
+pub struct TypePlan<'m> {
+    pub name: &'m str,
+    pub module: String,
+    pub block: &'m BlockType,
+    pub templates: Vec<Template<'m>>,
 }
 
 impl<'m> TypePlan<'m> {
-    /// Plan the type `block`; `regions` are the root's RAM regions, which
-    /// give a pointer's high field its prefix, and `layouts` its layouts,
-    /// which give a carried range its reach.
-    pub(super) fn new(
+    /// Plan the type `block`; `regions` are the RAM regions its pointers name,
+    /// which give a pointer's high field its prefix, and `ranges` the layouts'
+    /// ranges its fields carry, by the name a field gives them.
+    pub fn new(
         block: &'m BlockType,
-        regions: &[RamRegion],
-        layouts: &[crate::layouts::MemoryLayout],
-        narrowings: &[(&str, &str, &'m crate::chip_policy::VendorNarrowing)],
+        regions: &[Region<'_>],
+        ranges: &BTreeMap<String, Carried>,
+        narrowings: &[(&str, &str, &'m VendorNarrowing)],
     ) -> Result<Self, Error> {
         let name = block.name();
-        let prefix = names::block_prefix(block);
+        let prefix = name_prefix(block);
         // The fixed value of each high field: its pointers' placement
         // prefix (the model's loader checked they agree).
         let mut prefixes = BTreeMap::new();
@@ -812,7 +784,11 @@ impl<'m> TypePlan<'m> {
                         "a window or a vendor narrowing is on a field written by its own native setter",
                     ));
                 }
-                plan.carries = carried(field, layouts);
+                plan.carries = field
+                    .carries
+                    .iter()
+                    .filter_map(|range| ranges.get(range).cloned())
+                    .collect();
                 plan.doorbell = block
                     .file
                     .doorbells
@@ -939,7 +915,7 @@ impl<'m> TypePlan<'m> {
     }
 
     /// The template and element at `offset` from the block's base.
-    pub(super) fn element(&self, offset: Offset) -> Option<(&Template<'m>, &Elem)> {
+    pub fn element(&self, offset: Offset) -> Option<(&Template<'m>, &Elem)> {
         self.templates.iter().find_map(|template| {
             template
                 .elements
@@ -979,8 +955,8 @@ fn field_plan<'m>(
     role: Option<Role>,
 ) -> Result<FieldPlan<'m>, Error> {
     let entity = format!("{register}.{}", field.name);
-    let (low, width) = crate::chip_model::parse_bits(&field.bits)
-        .map_err(|error| Error::new(&entity, format!("{error:?}")))?;
+    let (low, width) =
+        parse_bits(&field.bits).map_err(|error| Error::new(&entity, format!("{error:?}")))?;
     let stem = names::snake(names::strip(&field.name, prefix));
     if !names::valid(&stem) {
         return Err(Error::new(
@@ -988,7 +964,7 @@ fn field_plan<'m>(
             format!("its stem {stem:?} is no identifier"),
         ));
     }
-    let ones = u32::MAX >> (32 - bits(width));
+    let ones = ones(bits(width));
     let range = field
         .write_range
         .map(|range| (range.min, range.max))
@@ -1050,7 +1026,7 @@ fn field_plan<'m>(
     if field
         .pointer
         .as_ref()
-        .is_some_and(|pointer| pointer.placement != crate::layouts::DMA_REGION)
+        .is_some_and(|pointer| pointer.placement != DMA_REGION)
     {
         return Err(Error::new(
             &entity,
@@ -1058,7 +1034,7 @@ fn field_plan<'m>(
         ));
     }
     let pointer = field.pointer.as_ref().map(|pointer| PointerPlan {
-        target: pointer.points_to.as_deref().map(crate::layouts::camel),
+        target: pointer.points_to.as_deref().map(names::layout),
         member_offset: pointer.member_offset,
         shift: pointer.encoding.shift,
     });
@@ -1114,57 +1090,65 @@ fn field_plan<'m>(
 /// leaves the field unacknowledged, `retain_x_if(keep)` keeps it when the
 /// caller's value says so. Keeping it unconditionally changes nothing, so
 /// no such method is generated.
-pub(super) fn render_retain(output: &mut String, field: &FieldPlan<'_>) {
-    let _ = writeln!(
+pub fn render_retain(output: &mut String, field: &FieldPlan<'_>) {
+    line(
         output,
-        "/// The snapshot without `{0}`: it is then not acknowledged.\n\
+        format_args!(
+            "/// The snapshot without `{0}`: it is then not acknowledged.\n\
          pub const fn drop_{1}(self) -> Self {{ Self({2}) }}\n\n\
          /// The snapshot without `{0}` unless `keep`: it is then not acknowledged.\n\
          pub const fn retain_{1}_if(self, keep: bool) -> Self {{\n\
          if keep {{ self }} else {{ Self({2}) }}\n}}\n",
-        field.field.name,
-        field.stem,
-        without("self.0", field.mask())
+            field.field.name,
+            field.stem,
+            without("self.0", field.mask())
+        ),
     );
 }
 
 /// The register modules of one type: masks, offsets, value types and the
 /// `R`, `W` and `Snapshot` images.
-pub(super) fn render_register_module(output: &mut String, template: &Template<'_>) {
+pub fn render_register_module(output: &mut String, template: &Template<'_>) {
     let module = template.module();
-    let _ = writeln!(output, "/// The `{}` register.", template.key);
+    line(output, format_args!("/// The `{}` register.", template.key));
     if let Some(description) = &template.register.description {
         output.push_str("///\n");
         push_doc(output, &clean(description), "");
     }
-    let _ = writeln!(
+    line(
         output,
-        "pub mod {module} {{\n\
+        format_args!(
+            "pub mod {module} {{\n\
          /// The bits of the register's declared fields.\n\
          pub const FIELDS: u32 = 0x{:08x};\n\
          /// The register's width in bits.\n\
          pub const WIDTH: u32 = {};\n",
-        template.declared(),
-        bits(template.width)
+            template.declared(),
+            bits(template.width)
+        ),
     );
     match (template.array, template.elements.as_slice()) {
         (Some((offset, stride, count)), _) => {
-            let _ = writeln!(
+            line(
                 output,
-                "/// The first element's byte offset in its block.\n\
+                format_args!(
+                    "/// The first element's byte offset in its block.\n\
                  pub const OFFSET: usize = 0x{offset:x};\n\
                  /// The byte distance between two elements.\n\
                  pub const STRIDE: usize = 0x{stride:x};\n\
                  /// The element count.\n\
                  pub const COUNT: usize = {count};\n"
+                ),
             );
         }
         (None, [element]) => {
-            let _ = writeln!(
+            line(
                 output,
-                "/// The register's byte offset in its block.\n\
+                format_args!(
+                    "/// The register's byte offset in its block.\n\
                  pub const OFFSET: usize = 0x{:x};\n",
-                element.offset
+                    element.offset
+                ),
             );
         }
         (None, _) => {}
@@ -1202,25 +1186,30 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
         ),
     ] {
         if mask != 0 {
-            let _ = writeln!(output, "/// {doc}\npub const {name}: u32 = 0x{mask:08x};\n");
+            line(
+                output,
+                format_args!("/// {doc}\npub const {name}: u32 = 0x{mask:08x};\n"),
+            );
         }
     }
     for field in &template.fields {
         let constant = field.stem.to_ascii_uppercase();
-        let _ = writeln!(
+        line(
             output,
-            "/// Width of `{}` in bits.\npub const {constant}_WIDTH: u32 = {};\n\
+            format_args!(
+                "/// Width of `{}` in bits.\npub const {constant}_WIDTH: u32 = {};\n\
              /// Lowest bit of `{}` in the register's word.\npub const {constant}_START: u32 = {};\n\
              /// Greatest unsigned image of `{}`.\npub const {constant}_MAX: u32 = 0x{:x};\n\
              /// Positioned bits of `{}`.\npub const {constant}_MASK: u32 = 0x{:x};\n",
-            field.field.name,
-            bits(field.width),
-            field.field.name,
-            field.low.to_u32(),
-            field.field.name,
-            field.ones(),
-            field.field.name,
-            field.mask()
+                field.field.name,
+                bits(field.width),
+                field.field.name,
+                field.low.to_u32(),
+                field.field.name,
+                field.ones(),
+                field.field.name,
+                field.mask()
+            ),
         );
         if let Some(values) = field.values.as_ref().filter(|values| !values.shared) {
             render_values(
@@ -1287,16 +1276,18 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
         }
         for field in &template.fields {
             if let Some(prefix) = field.prefix {
-                let _ = writeln!(
+                line(
                     output,
-                    "/// Set `{}` to the fixed high address bits of its pointers'\n\
+                    format_args!(
+                        "/// Set `{}` to the fixed high address bits of its pointers'\n\
                      /// placement, `0x{prefix:x}`: its one value.\n\
                      #[inline]\npub fn set_{}_prefix(&mut self) -> &mut Self {{\n\
                      self.0 = {BITS}U32::<{}>::constant::<0x{prefix:x}>().place::<{}>(self.0);\nself\n}}\n",
-                    field.field.name,
-                    field.stem,
-                    bits(field.width),
-                    field.low.to_u32(),
+                        field.field.name,
+                        field.stem,
+                        bits(field.width),
+                        field.low.to_u32(),
+                    ),
                 );
             }
         }
@@ -1312,24 +1303,28 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
                 let stem = field.family_stem();
                 let ones = field.ones();
                 if field.write_type(None) == "bool" {
-                    let _ = writeln!(
+                    line(
                         output,
-                        "/// Set one indexed field to one, preserving every other lane.\n#[inline]\npub fn set_{stem}(&mut self, index: oer_portable_bounded::Index<{count}>) -> &mut Self {{\nlet shift = {low}u32.wrapping_add(index.to_u32().wrapping_mul({stride}u32));\nself.0 |= 1u32.wrapping_shl(shift);\nself\n}}\n\n\
+                        format_args!(
+                            "/// Set one indexed field to one, preserving every other lane.\n#[inline]\npub fn set_{stem}(&mut self, index: oer_portable_bounded::Index<{count}>) -> &mut Self {{\nlet shift = {low}u32.wrapping_add(index.to_u32().wrapping_mul({stride}u32));\nself.0 |= 1u32.wrapping_shl(shift);\nself\n}}\n\n\
                          /// Clear one indexed field to zero, preserving every other lane.\n#[inline]\npub fn clear_{stem}(&mut self, index: oer_portable_bounded::Index<{count}>) -> &mut Self {{\nlet shift = {low}u32.wrapping_add(index.to_u32().wrapping_mul({stride}u32));\nself.0 &= !1u32.wrapping_shl(shift);\nself\n}}\n\n\
                          /// Write one indexed field with a value the caller holds, preserving every other lane.\n#[inline]\npub fn assign_{stem}(&mut self, index: oer_portable_bounded::Index<{count}>, value: bool) -> &mut Self {{\nlet shift = {low}u32.wrapping_add(index.to_u32().wrapping_mul({stride}u32));\nlet mask = 1u32.wrapping_shl(shift);\nself.0 = (self.0 & !mask) | ({bits}).wrapping_shl(shift);\nself\n}}",
-                        count = family.count,
-                        low = field.low.to_u32(),
-                        stride = family.stride as u32,
+                            count = family.count,
+                            low = field.low.to_u32(),
+                            stride = family.stride.cast_unsigned(),
+                        ),
                     );
                     continue;
                 }
-                let _ = writeln!(
+                line(
                     output,
-                    "/// Set one indexed field, preserving every other lane.\n#[inline]\npub fn set_{stem}(&mut self, index: oer_portable_bounded::Index<{}>, value: {}) -> &mut Self {{\nlet shift = {}u32.wrapping_add(index.to_u32().wrapping_mul({}u32));\nlet mask = {ones}u32.wrapping_shl(shift);\nself.0 = (self.0 & !mask) | ({bits}).wrapping_shl(shift);\nself\n}}",
-                    family.count,
-                    field.write_type(None),
-                    field.low.to_u32(),
-                    family.stride as u32
+                    format_args!(
+                        "/// Set one indexed field, preserving every other lane.\n#[inline]\npub fn set_{stem}(&mut self, index: oer_portable_bounded::Index<{}>, value: {}) -> &mut Self {{\nlet shift = {}u32.wrapping_add(index.to_u32().wrapping_mul({}u32));\nlet mask = {ones}u32.wrapping_shl(shift);\nself.0 = (self.0 & !mask) | ({bits}).wrapping_shl(shift);\nself\n}}",
+                        family.count,
+                        field.write_type(None),
+                        field.low.to_u32(),
+                        family.stride.cast_unsigned()
+                    ),
                 );
                 continue;
             }
@@ -1337,12 +1332,14 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
             if field.write_type(None) == "bool" {
                 render_bit_setters(output, field);
             } else {
-                let _ = writeln!(
+                line(
                     output,
-                    "/// Set `{}`.\n#[inline]\npub fn set_{}(&mut self, value: {}) -> &mut Self {{\n{assignment}\nself\n}}\n",
-                    field.field.name,
-                    field.stem,
-                    field.write_type(None),
+                    format_args!(
+                        "/// Set `{}`.\n#[inline]\npub fn set_{}(&mut self, value: {}) -> &mut Self {{\n{assignment}\nself\n}}\n",
+                        field.field.name,
+                        field.stem,
+                        field.write_type(None),
+                    ),
                 );
             }
             for Carried { stem, ty, word, .. } in &field.carries {
@@ -1356,13 +1353,15 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
                     bits(field.width),
                     field.low.to_u32()
                 );
-                let _ = writeln!(
+                line(
                     output,
-                    "/// Set `{}` to a `{ty}` word cut to the field's width: the\n\
+                    format_args!(
+                        "/// Set `{}` to a `{ty}` word cut to the field's width: the\n\
                      /// word's bits above it are not written, and every other lane is kept.\n\
                      #[inline]\npub fn set_{}_{stem}(&mut self, value: super::super::layouts::{ty}) -> &mut Self {{\n\
                      self.0 = {placed};\nself\n}}\n",
-                    field.field.name, field.stem,
+                        field.field.name, field.stem,
+                    ),
                 );
             }
             if let Some(window) = &field.field.window {
@@ -1370,11 +1369,7 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
                     output,
                     field,
                     &format!("set_{}_window", field.stem),
-                    (
-                        window.quantity,
-                        window.from,
-                        crate::chip_policy::Arithmetic::LowBits,
-                    ),
+                    (window.quantity, window.from, Arithmetic::LowBits),
                     "The hardware takes no other bit of the quantity.",
                     &window.sources,
                 );
@@ -1392,12 +1387,14 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
             // A pointer takes a typed reference or the zero image, the null
             // reference; never an integer.
             if field.setter == Setter::Pointer {
-                let _ = writeln!(
+                line(
                     output,
-                    "/// Set `{}` to the zero image: no address.\n#[inline]\npub fn clear_{}(&mut self) -> &mut Self {{\nself.0 = {};\nself\n}}\n",
-                    field.field.name,
-                    field.stem,
-                    without("self.0", field.mask()),
+                    format_args!(
+                        "/// Set `{}` to the zero image: no address.\n#[inline]\npub fn clear_{}(&mut self) -> &mut Self {{\nself.0 = {};\nself\n}}\n",
+                        field.field.name,
+                        field.stem,
+                        without("self.0", field.mask()),
+                    ),
                 );
             }
         }
@@ -1411,22 +1408,26 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
         );
         for field in template.settable_triggers() {
             if field.width == ONE_BIT {
-                let _ = writeln!(
+                line(
                     output,
-                    "/// Set the write-trigger field `{}`.\n#[inline]\npub fn {}(&mut self) -> &mut Self {{\n\
+                    format_args!(
+                        "/// Set the write-trigger field `{}`.\n#[inline]\npub fn {}(&mut self) -> &mut Self {{\n\
                      self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<{}>(self.0);\nself\n}}\n",
-                    field.field.name,
-                    field.method(),
-                    field.low.to_u32(),
+                        field.field.name,
+                        field.method(),
+                        field.low.to_u32(),
+                    ),
                 );
             } else {
-                let _ = writeln!(
+                line(
                     output,
-                    "/// Set the write-trigger field `{}` to `value`.\n#[inline]\npub fn {}(&mut self, value: {}) -> &mut Self {{\nself.0 = {};\nself\n}}\n",
-                    field.field.name,
-                    field.method(),
-                    field.write_type(None),
-                    field.placed_of("value", "self.0"),
+                    format_args!(
+                        "/// Set the write-trigger field `{}` to `value`.\n#[inline]\npub fn {}(&mut self, value: {}) -> &mut Self {{\nself.0 = {};\nself\n}}\n",
+                        field.field.name,
+                        field.method(),
+                        field.write_type(None),
+                        field.placed_of("value", "self.0"),
+                    ),
                 );
             }
         }
@@ -1441,18 +1442,20 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
 fn render_bit_setters(output: &mut String, field: &FieldPlan<'_>) {
     // The bit is placed by its geometry: `place` clears the field and ORs
     // the value in, every other lane kept.
-    let _ = writeln!(
+    line(
         output,
-        "/// Set `{0}` to one.\n#[inline]\npub fn set_{1}(&mut self) -> &mut Self {{\n\
+        format_args!(
+            "/// Set `{0}` to one.\n#[inline]\npub fn set_{1}(&mut self) -> &mut Self {{\n\
          self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<{2}>(self.0);\nself\n}}\n\n\
          /// Clear `{0}` to zero.\n#[inline]\npub fn clear_{1}(&mut self) -> &mut Self {{\n\
          self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<{2}>(self.0);\nself\n}}\n\n\
          /// Write `{0}` with a value the caller holds: one if `value`, zero otherwise.\n#[inline]\npub fn assign_{1}(&mut self, value: bool) -> &mut Self {{\n\
          let bit = if value {{ oer_portable_bounded::bits::U32::<1>::constant::<1>() }} else {{ oer_portable_bounded::bits::U32::<1>::ZERO }};\n\
          self.0 = bit.place::<{2}>(self.0);\nself\n}}\n",
-        field.field.name,
-        field.stem,
-        field.low.to_u32(),
+            field.field.name,
+            field.stem,
+            field.low.to_u32(),
+        ),
     );
 }
 
@@ -1464,15 +1467,10 @@ fn render_narrowed(
     output: &mut String,
     field: &FieldPlan<'_>,
     method: &str,
-    (value, from, arithmetic): (
-        crate::chip_model::Integer,
-        u32,
-        crate::chip_policy::Arithmetic,
-    ),
+    (value, from, arithmetic): (Integer, u32, Arithmetic),
     why: &str,
     sources: &[String],
 ) {
-    use crate::{chip_model::Integer, chip_policy::Arithmetic};
     let ty = value.name();
     // The number (shifted to the field for the low bits, clamped for the
     // saturation) as an unsigned word of at most 32 bits.
@@ -1480,10 +1478,13 @@ fn render_narrowed(
         Arithmetic::LowBits => (
             String::new(),
             from,
-            format!("bits {from}..{} of the `{ty}`", from + bits(field.width)),
+            format!(
+                "bits {from}..{} of the `{ty}`",
+                from.saturating_add(bits(field.width))
+            ),
         ),
         Arithmetic::SymmetricSaturation => {
-            let limit = (1_u64 << (bits(field.width) - 1)) - 1;
+            let limit = ones(bits(field.width).saturating_sub(1));
             (
                 format!(
                     "#[expect(\n    clippy::manual_clamp,\n    reason = \"`Ord::clamp` asserts its bounds at run time; this form has no panic path\"\n)]\nlet value = if value < -{limit}_{ty} {{\n-{limit}_{ty}\n}} else if value > {limit}_{ty} {{\n{limit}_{ty}\n}} else {{\nvalue\n}};\n"
@@ -1516,14 +1517,16 @@ fn render_narrowed(
     } else {
         format!("self.0 = {number}.place::<{}>(self.0);", field.low.to_u32())
     };
-    let _ = writeln!(
+    line(
         output,
-        "/// Set `{}` to {summary}: {}\n///\n/// SOURCE: {}.\n\
+        format_args!(
+            "/// Set `{}` to {summary}: {}\n///\n/// SOURCE: {}.\n\
          #[inline]\npub fn {method}(&mut self, value: {ty}) -> &mut Self {{\n{prelude}\
          {assignment}\nself\n}}\n",
-        field.field.name,
-        clean(why),
-        sources.join(", "),
+            field.field.name,
+            clean(why),
+            sources.join(", "),
+        ),
     );
 }
 
@@ -1538,8 +1541,8 @@ fn render_carried_getters(output: &mut String, field: &FieldPlan<'_>) {
     {
         // The field cut at its start up to the reach's highest bit, the
         // reach's gaps below it cleared, into the range's word.
-        let top = u32::BITS - reach.leading_zeros();
-        let gaps = !reach & (u32::MAX >> (u32::BITS - top));
+        let top = u32::BITS.saturating_sub(reach.leading_zeros());
+        let gaps = !reach & ones(top);
         let low = field.low.to_u32();
         let cut = format!("{BITS}U32::<{top}>::field::<{low}>(self.0)");
         let read = match (*word, gaps) {
@@ -1556,13 +1559,15 @@ fn render_carried_getters(output: &mut String, field: &FieldPlan<'_>) {
                 without(&format!("{cut}.get()"), gaps)
             ),
         };
-        let _ = writeln!(
+        line(
             output,
-            "/// `{}` read as a `{ty}` word: only the bits the range's fields\n\
+            format_args!(
+                "/// `{}` read as a `{ty}` word: only the bits the range's fields\n\
              /// reach, so a wider field's other bits stay out of it.\n#[inline]\n\
              pub const fn {}_{stem}(self) -> super::super::layouts::{ty} {{\n\
              super::super::layouts::{ty}({read})\n}}\n",
-            field.field.name, field.stem,
+                field.field.name, field.stem,
+            ),
         );
     }
 }
@@ -1579,21 +1584,26 @@ fn render_getter(output: &mut String, field: &FieldPlan<'_>, receiver: &str) {
             32 => "bits".into(),
             _ => "oer_portable_bounded::bits::U32::field::<0>(bits)".to_string(),
         };
-        let _ = writeln!(
+        line(
             output,
-            "/// Read one indexed field.\n#[inline]\npub const fn {}({receiver}, index: oer_portable_bounded::Index<{}>) -> {} {{\nlet shift = {}u32.wrapping_add(index.to_u32().wrapping_mul({}u32));\nlet bits = self.0.wrapping_shr(shift);\n{expression}\n}}",
-            field.method(),
-            family.count,
-            field.native(),
-            field.low.to_u32(),
-            family.stride as u32
+            format_args!(
+                "/// Read one indexed field.\n#[inline]\npub const fn {}({receiver}, index: oer_portable_bounded::Index<{}>) -> {} {{\nlet shift = {}u32.wrapping_add(index.to_u32().wrapping_mul({}u32));\nlet bits = self.0.wrapping_shr(shift);\n{expression}\n}}",
+                field.method(),
+                family.count,
+                field.native(),
+                field.low.to_u32(),
+                family.stride.cast_unsigned()
+            ),
         );
         return;
     }
     match &field.field.description {
         Some(description) => push_doc(output, &clean(description), ""),
         None => {
-            let _ = writeln!(output, "/// The `{}` field.", field.field.name);
+            line(
+                output,
+                format_args!("/// The `{}` field.", field.field.name),
+            );
         }
     }
     let shifted = format!(
@@ -1603,12 +1613,14 @@ fn render_getter(output: &mut String, field: &FieldPlan<'_>, receiver: &str) {
     );
     // A field holding a flag set reads as the set, every bit as read.
     if field.setter == Setter::Flags {
-        let _ = writeln!(
+        line(
             output,
-            "#[inline]\npub const fn {}({receiver}) -> {} {{\n{}::from_field({shifted})\n}}\n",
-            field.method(),
-            field.flags_type(None),
-            field.flags_type(None),
+            format_args!(
+                "#[inline]\npub const fn {}({receiver}) -> {} {{\n{}::from_field({shifted})\n}}\n",
+                field.method(),
+                field.flags_type(None),
+                field.flags_type(None),
+            ),
         );
         return;
     }
@@ -1616,22 +1628,26 @@ fn render_getter(output: &mut String, field: &FieldPlan<'_>, receiver: &str) {
     // few named values reads as its number, and as a name if it is one.
     match &field.values {
         Some(values) if values.complete => {
-            let _ = writeln!(
+            line(
                 output,
-                "#[inline]\npub const fn {}({receiver}) -> {} {{\n{}::from_field({})\n}}\n",
-                field.method(),
-                field.value_type(None),
-                field.value_type(None),
-                shifted
+                format_args!(
+                    "#[inline]\npub const fn {}({receiver}) -> {} {{\n{}::from_field({})\n}}\n",
+                    field.method(),
+                    field.value_type(None),
+                    field.value_type(None),
+                    shifted
+                ),
             );
         }
         partial => {
-            let _ = writeln!(
+            line(
                 output,
-                "#[inline]\npub const fn {}({receiver}) -> {} {{\n{}\n}}\n",
-                field.method(),
-                field.native(),
-                field.read_expression("self.0")
+                format_args!(
+                    "#[inline]\npub const fn {}({receiver}) -> {} {{\n{}\n}}\n",
+                    field.method(),
+                    field.native(),
+                    field.read_expression("self.0")
+                ),
             );
             if partial.is_some() {
                 let body = format!(
@@ -1640,12 +1656,14 @@ fn render_getter(output: &mut String, field: &FieldPlan<'_>, receiver: &str) {
                     bits(field.width),
                     field.low.to_u32()
                 );
-                let _ = writeln!(
+                line(
                     output,
-                    "/// The `{}` field as its declared value, if it is one.\n#[inline]\npub const fn {}_variant({receiver}) -> Option<{}> {{\n{body}\n}}\n",
-                    field.field.name,
-                    field.stem,
-                    field.value_type(None),
+                    format_args!(
+                        "/// The `{}` field as its declared value, if it is one.\n#[inline]\npub const fn {}_variant({receiver}) -> Option<{}> {{\n{body}\n}}\n",
+                        field.field.name,
+                        field.stem,
+                        field.value_type(None),
+                    ),
                 );
             }
         }
@@ -1671,11 +1689,13 @@ fn render_values(
     } else {
         ""
     };
-    let _ = writeln!(
+    line(
         output,
-        "/// The declared values of {label}.\n\
+        format_args!(
+            "/// The declared values of {label}.\n\
          #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]\n\
          {repr}pub enum {name} {{"
+        ),
     );
     let mut unique = BTreeMap::new();
     for (variant, value, description) in &values.variants {
@@ -1685,20 +1705,24 @@ fn render_values(
         if let Some(description) = description {
             push_doc(output, &clean(description), "");
         }
-        let _ = writeln!(output, "{variant} = 0x{value:x},");
+        line(output, format_args!("{variant} = 0x{value:x},"));
     }
-    let width = u32::BITS - ones.leading_zeros();
-    let _ = writeln!(
+    let width = u32::BITS.saturating_sub(ones.leading_zeros());
+    line(
         output,
-        "}}\n\nimpl {name} {{\n/// The value as the number of its field's width.\n#[inline]\n\
+        format_args!(
+            "}}\n\nimpl {name} {{\n/// The value as the number of its field's width.\n#[inline]\n\
          pub const fn bits(self) -> oer_portable_bounded::bits::U32<{width}> {{\n{}\n}}\n",
-        constant_match(values, "self")
+            constant_match(values, "self")
+        ),
     );
     if let Some(low) = low.map(Index::to_u32) {
         let positioned = format!("self.bits().place::<{low}>(0)");
-        let _ = writeln!(
+        line(
             output,
-            "/// The value positioned in its register.\n#[inline]\npub const fn register_bits(self) -> u32 {{ {positioned} }}\n"
+            format_args!(
+                "/// The value positioned in its register.\n#[inline]\npub const fn register_bits(self) -> u32 {{ {positioned} }}\n"
+            ),
         );
     }
     let mut canonical = BTreeMap::new();
@@ -1708,9 +1732,11 @@ fn render_values(
             if let Some(description) = description {
                 push_doc(output, &clean(description), "");
             }
-            let _ = writeln!(
+            line(
                 output,
-                "/// Context-specific name for the same field image.\n#[expect(non_upper_case_globals, reason = \"a context's name of the model's value\")]\npub const {variant}: Self = Self::{first};"
+                format_args!(
+                    "/// Context-specific name for the same field image.\n#[expect(non_upper_case_globals, reason = \"a context's name of the model's value\")]\npub const {variant}: Self = Self::{first};"
+                ),
             );
         } else {
             canonical.insert(*value, variant);
@@ -1724,32 +1750,36 @@ fn render_values(
             .iter()
             .map(|(variant, value, _)| format!("0x{value:x} => Self::{variant},"))
             .collect::<String>();
-        let _ = writeln!(
+        line(
             output,
-            "/// The value of the field in the low bits of `bits`; the field has\n\
+            format_args!(
+                "/// The value of the field in the low bits of `bits`; the field has\n\
              /// exactly the declared values.\n\
              #[inline]\npub const fn from_field(bits: u32) -> Self {{\n\
              match {BITS}U32::<{}>::field::<0>(bits).get() {{\n{arms}_ => Self::{},\n}}\n}}\n",
-            ones.trailing_ones(),
-            last.0
+                ones.trailing_ones(),
+                last.0
+            ),
         );
     } else {
         let arms = variants
             .iter()
             .map(|(variant, value, _)| format!("0x{value:x} => Some(Self::{variant}),"))
             .collect::<String>();
-        let _ = writeln!(
+        line(
             output,
-            "/// The declared value `bits`, if it is one.\n\
+            format_args!(
+                "/// The declared value `bits`, if it is one.\n\
              #[inline]\npub const fn from_bits(bits: oer_portable_bounded::bits::U32<{width}>) -> Option<Self> {{\n\
              match bits.get() {{\n{arms}_ => None,\n}}\n}}\n"
+            ),
         );
     }
     output.push_str("}\n\n");
 }
 
 /// The type's dictionaries, one enum each, in its `dictionaries` module.
-pub(super) fn render_dictionaries(output: &mut String, block: &BlockType) -> Result<(), Error> {
+pub fn render_dictionaries(output: &mut String, block: &BlockType) -> Result<(), Error> {
     let dictionaries = &block.file.dictionaries;
     if dictionaries.is_empty() {
         return Ok(());
@@ -1764,9 +1794,9 @@ pub(super) fn render_dictionaries(output: &mut String, block: &BlockType) -> Res
 
 /// The chip's shared dictionaries and flag sets, in the root's
 /// `dictionaries`: the fields of several types name them.
-pub(super) fn render_chip_definitions(
+pub fn render_chip_definitions(
     output: &mut String,
-    definitions: &crate::chip_model::Definitions,
+    definitions: &Definitions,
 ) -> Result<(), Error> {
     if definitions.dictionaries.is_empty() && definitions.flags.is_empty() {
         return Ok(());
@@ -1779,46 +1809,56 @@ pub(super) fn render_chip_definitions(
         let set = names::camel(&flags.name);
         let flag = names::camel(&flags.flag);
         push_doc(output, &clean(&flags.description), "");
-        let _ = writeln!(
+        line(
             output,
-            "///\n/// One flag of [`{set}`].\n#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]\npub enum {flag} {{"
+            format_args!(
+                "///\n/// One flag of [`{set}`].\n#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]\npub enum {flag} {{"
+            ),
         );
         for bit in &flags.bits {
             if let Some(description) = &bit.description {
                 push_doc(output, &clean(description), "");
             }
-            let _ = writeln!(
+            line(
                 output,
-                "/// SOURCE: {}.\n{},",
-                bit.sources.join(", "),
-                names::camel(&bit.name)
+                format_args!(
+                    "/// SOURCE: {}.\n{},",
+                    bit.sources.join(", "),
+                    names::camel(&bit.name)
+                ),
             );
         }
         output.push_str("}\n\n");
-        let _ = writeln!(
+        line(
             output,
-            "impl {flag} {{\n/// The flag's bit in the set.\nconst fn mask(self) -> u32 {{\nmatch self {{"
+            format_args!(
+                "impl {flag} {{\n/// The flag's bit in the set.\nconst fn mask(self) -> u32 {{\nmatch self {{"
+            ),
         );
         for bit in &flags.bits {
-            let _ = writeln!(
+            line(
                 output,
-                "Self::{} => 0x{:x},",
-                names::camel(&bit.name),
-                1_u32 << bit.bit.to_u32()
+                format_args!(
+                    "Self::{} => 0x{:x},",
+                    names::camel(&bit.name),
+                    1_u32 << bit.bit.to_u32()
+                ),
             );
         }
         output.push_str("}\n}\n}\n\n");
         push_doc(output, &clean(&flags.description), "");
-        let _ = writeln!(
+        line(
             output,
-            "///\n/// A set of [`{flag}`]s: a union of flags is its only combination,\n/// and the bits no flag names are kept as read.\n///\n/// SOURCE: {}.\n#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]\npub struct {set}(u32);\n\n\
+            format_args!(
+                "///\n/// A set of [`{flag}`]s: a union of flags is its only combination,\n/// and the bits no flag names are kept as read.\n///\n/// SOURCE: {}.\n#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]\npub struct {set}(u32);\n\n\
              impl {set} {{\n/// No flag.\npub const EMPTY: Self = Self(0);\n\n\
              /// The set with `flag` too.\n#[must_use]\npub const fn with(self, flag: {flag}) -> Self {{\nSelf(self.0 | flag.mask())\n}}\n\n\
              /// The flags of either set.\n#[must_use]\npub const fn union(self, other: Self) -> Self {{\nSelf(self.0 | other.0)\n}}\n\n\
              /// Whether the set holds `flag`.\npub const fn contains(self, flag: {flag}) -> bool {{\nself.0 & flag.mask() != 0\n}}\n\n\
              /// The set a field's bits read as.\npub(crate) const fn from_field(bits: u32) -> Self {{\nSelf(bits)\n}}\n\n\
              /// The set's bits, for its field's setter.\npub(crate) const fn field_bits(self) -> u32 {{\nself.0\n}}\n}}\n",
-            flags.sources.join(", ")
+                flags.sources.join(", ")
+            ),
         );
     }
     output.push_str("}\n\n");
@@ -1829,7 +1869,7 @@ pub(super) fn render_chip_definitions(
 fn render_dictionary_enums(
     output: &mut String,
     owner: &str,
-    dictionaries: &[crate::chip_model::Dictionary],
+    dictionaries: &[Dictionary],
 ) -> Result<(), Error> {
     for dictionary in dictionaries {
         let entity = format!("{owner}.{}", dictionary.name);
@@ -1858,16 +1898,15 @@ fn render_dictionary_enums(
             chip: false,
         };
         push_doc(output, &clean(&dictionary.description), "");
-        let _ = writeln!(
+        line(
             output,
-            "///\n/// SOURCE: {}.",
-            dictionary.sources.join(", ")
+            format_args!("///\n/// SOURCE: {}.", dictionary.sources.join(", ")),
         );
         render_values(
             output,
             &format!("the `{}` dictionary", dictionary.name),
             &values,
-            u32::MAX >> (32 - width),
+            ones(width),
             None,
         );
         // An open dictionary's fields stay open for writing: their native
@@ -1882,10 +1921,12 @@ fn render_dictionary_enums(
                     constant_match(&values, "value"),
                 ),
             };
-            let _ = writeln!(
+            line(
                 output,
-                "impl From<{name}> for {target} {{\n#[inline]\nfn from(value: {name}) -> Self {{\n{body}\n}}\n}}\n",
-                name = values.name,
+                format_args!(
+                    "impl From<{name}> for {target} {{\n#[inline]\nfn from(value: {name}) -> Self {{\n{body}\n}}\n}}\n",
+                    name = values.name,
+                ),
             );
         }
     }
@@ -1924,12 +1965,14 @@ fn render_open_from(output: &mut String, field: &FieldPlan<'_>) {
         }
         _ => return,
     };
-    let _ = writeln!(
+    line(
         output,
-        "/// A named value of the `{}` field, written as the field's value.\n\
+        format_args!(
+            "/// A named value of the `{}` field, written as the field's value.\n\
          impl From<{name}> for {target} {{\n\
          #[inline]\nfn from(value: {name}) -> Self {{\n{body}\n}}\n}}\n",
-        field.field.name
+            field.field.name
+        ),
     );
 }
 
@@ -1958,9 +2001,10 @@ fn render_range(output: &mut String, field: &FieldPlan<'_>, min: u32, max: u32) 
     } else {
         format!("value >= 0x{min:x} && value <= 0x{max:x}")
     };
-    let _ = writeln!(
+    line(
         output,
-        "/// A value the `{0}` field may be written: `0x{min:x}..=0x{max:x}`.\n\
+        format_args!(
+            "/// A value the `{0}` field may be written: `0x{min:x}..=0x{max:x}`.\n\
          #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]\n\
          pub struct {name}(u32);\n\n\
          impl {name} {{\n\
@@ -1977,14 +2021,15 @@ fn render_range(output: &mut String, field: &FieldPlan<'_>, min: u32, max: u32) 
          Self(V)\n}}\n\n\
          /// The value.\n\
          #[inline]\npub const fn get(self) -> u32 {{\nself.0\n}}\n}}\n",
-        field.field.name
+            field.field.name
+        ),
     );
 }
 
 /// How an owner's method names a word: one element, or every element of
 /// an array by an `oer_portable_bounded::Index`.
 #[derive(Clone, Copy)]
-pub(super) enum Call {
+pub enum Call {
     Fixed(Offset),
     Indexed {
         offset: Offset,
@@ -2012,7 +2057,7 @@ impl Call {
         }
     }
 
-    pub(super) fn read(self) -> String {
+    pub fn read(self) -> String {
         match self {
             Self::Fixed(offset) => format!("read::<0x{offset:x}>()"),
             Self::Indexed {
@@ -2029,7 +2074,7 @@ impl Call {
         }
     }
 
-    pub(super) fn write(self, value: &str) -> String {
+    pub fn write(self, value: &str) -> String {
         match self {
             Self::Fixed(offset) => format!("write::<0x{offset:x}>({value})"),
             Self::Indexed {
@@ -2049,7 +2094,7 @@ impl Call {
     }
 
     /// The same word as a byte register's access, for a narrow template.
-    pub(super) fn of(self, template: &Template<'_>) -> Self {
+    pub fn of(self, template: &Template<'_>) -> Self {
         match (self, template.narrow()) {
             (Self::Fixed(offset), true) => Self::FixedByte(offset),
             (
@@ -2071,7 +2116,7 @@ impl Call {
 
 /// What an owner may do with a word it reaches.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum Mode {
+pub enum Mode {
     /// It holds the word: every accessor of the word's classes.
     Owned,
     /// It observes the word or gave up its writes: reads only.
@@ -2083,7 +2128,7 @@ pub(super) enum Mode {
 
 /// The accessor methods of one word or array an owner reaches. `stem`
 /// names them; the register module is `template`'s.
-pub(super) fn render_methods(
+pub fn render_methods(
     body: &mut String,
     template: &Template<'_>,
     stem: &str,
@@ -2104,37 +2149,43 @@ pub(super) fn render_methods(
         return Ok(());
     }
     if template.readable() {
-        let _ = writeln!(
+        line(
             body,
-            "/// Read `{name}`.\n#[inline]\npub fn read_{stem}(&self{index}) -> {module}::R {{\n{module}::R(self.0.{})\n}}\n",
-            call.read()
+            format_args!(
+                "/// Read `{name}`.\n#[inline]\npub fn read_{stem}(&self{index}) -> {module}::R {{\n{module}::R(self.0.{})\n}}\n",
+                call.read()
+            ),
         );
         for field in template
             .fields
             .iter()
             .filter(|field| field.role == Some(Role::Command))
         {
-            let _ = writeln!(
+            line(
                 body,
-                "/// Whether the command `{}` of `{name}` still runs: the hardware\n\
+                format_args!(
+                    "/// Whether the command `{}` of `{name}` still runs: the hardware\n\
                  /// clears the field when the command is done.\n\
                  #[inline]\npub fn {stem}_{}_busy(&self{index}) -> bool {{\n\
                  {}\n}}\n",
-                field.field.name,
-                field.stem,
-                field.read_expression(&format!("self.0.{}", call.read())),
+                    field.field.name,
+                    field.stem,
+                    field.read_expression(&format!("self.0.{}", call.read())),
+                ),
             );
         }
         for field in template.fields.iter().filter(|field| field.doorbell) {
-            let _ = writeln!(
+            line(
                 body,
-                "/// Whether the doorbell `{}` of `{name}` still waits: the hardware\n\
+                format_args!(
+                    "/// Whether the doorbell `{}` of `{name}` still waits: the hardware\n\
                  /// clears it when it accepts the request.\n\
                  #[inline]\npub fn {stem}_{}_pending(&self{index}) -> bool {{\n\
                  {}\n}}\n",
-                field.field.name,
-                field.stem,
-                field.read_expression(&format!("self.0.{}", call.read())),
+                    field.field.name,
+                    field.stem,
+                    field.read_expression(&format!("self.0.{}", call.read())),
+                ),
             );
         }
     }
@@ -2178,9 +2229,10 @@ fn render_owned(
                 call.write("kept | snapshot.0")
             )
         };
-        let _ = writeln!(
+        line(
             body,
-            "/// Sample `{name}` once, keeping its declared fields, to acknowledge.\n\
+            format_args!(
+                "/// Sample `{name}` once, keeping its declared fields, to acknowledge.\n\
              #[inline]\npub fn sample_{stem}(&self{index}) -> {module}::Snapshot {{\n\
              {module}::Snapshot({})\n}}\n\n\
              /// Acknowledge exactly the sampled set: one to each bit the snapshot\n\
@@ -2188,7 +2240,8 @@ fn render_owned(
              /// value read now.\n\
              #[inline]\npub fn acknowledge_{stem}(&mut self{index}, snapshot: {module}::Snapshot) {{\n\
              {acknowledgement}\n}}\n",
-            only(&format!("self.0.{}", call.read()), template.declared()),
+                only(&format!("self.0.{}", call.read()), template.declared()),
+            ),
         );
         return Ok(());
     }
@@ -2212,15 +2265,17 @@ fn render_owned(
                     "a data word of one bit has no `bool` store: it needs the pair and the value form",
                 ));
             }
-            let _ = writeln!(
+            line(
                 body,
-                "/// Store the data word `{name}` whole: its one field `{}`, zero in every\n\
+                format_args!(
+                    "/// Store the data word `{name}` whole: its one field `{}`, zero in every\n\
                  /// other bit; the hardware also writes it, so it is never modified.\n\
                  #[inline]\npub fn write_{stem}(&mut self{index}, value: {}) {{\n\
                  self.0.{};\n}}\n",
-                field.field.name,
-                field.write_type(Some(&module)),
-                call.write(&field.positioned())
+                    field.field.name,
+                    field.write_type(Some(&module)),
+                    call.write(&field.positioned())
+                ),
             );
         }
         return Ok(());
@@ -2262,22 +2317,24 @@ fn render_owned(
             } else {
                 format!("0x{:08x} | {bits}", template.zero_image())
             };
-            let _ = writeln!(
+            line(
                 body,
-                "/// Write to the write-trigger field `{}` of `{name}`, starting its\n\
+                format_args!(
+                    "/// Write to the write-trigger field `{}` of `{name}`, starting its\n\
                  /// hardware action once; {}.\n\
                  #[inline]\npub fn trigger_{stem}_{}(&mut self{index}{parameter}) {{\n\
                  self.0.{};\n}}\n",
-                field.field.name,
-                if template.mixed_trigger() {
-                    "ordinary fields and unassigned bits keep the value read, write-one-to-clear and other trigger lanes are zero"
-                } else if template.modifiable() {
-                    "every other field keeps the value read, every other trigger is zero"
-                } else {
-                    "every other bit is zero or its fixed value"
-                },
-                field.stem,
-                call.write(&image)
+                    field.field.name,
+                    if template.mixed_trigger() {
+                        "ordinary fields and unassigned bits keep the value read, write-one-to-clear and other trigger lanes are zero"
+                    } else if template.modifiable() {
+                        "every other field keeps the value read, every other trigger is zero"
+                    } else {
+                        "every other bit is zero or its fixed value"
+                    },
+                    field.stem,
+                    call.write(&image)
+                ),
             );
         }
     }
@@ -2287,45 +2344,53 @@ fn render_owned(
         } else {
             format!("0x{:08x} | triggers.0", template.zero_image())
         };
-        let _ = writeln!(
+        line(
             body,
-            "/// Write to the write-trigger fields of `{name}` the change sets, in one\n\
+            format_args!(
+                "/// Write to the write-trigger fields of `{name}` the change sets, in one\n\
              /// write, starting each one's hardware action once; every other bit is\n\
              /// zero or its fixed value.\n\
              #[inline]\npub fn trigger_{stem}(&mut self{index}, change: impl FnOnce(&mut {module}::T)) {{\n\
              let mut triggers = {module}::T(0);\n\
              change(&mut triggers);\n\
              self.0.{};\n}}\n",
-            call.write(&image)
+                call.write(&image)
+            ),
         );
     }
     if template.modifiable() {
         for field in template.fields.iter().filter(|field| field.doorbell) {
-            let _ = writeln!(
+            line(
                 body,
-                "/// Ring the doorbell `{}` of `{name}`: one there, every other field\n\
+                format_args!(
+                    "/// Ring the doorbell `{}` of `{name}`: one there, every other field\n\
                  /// keeps the value read, every trigger is zero. The hardware clears it\n\
                  /// when it accepts the request.\n\
                  #[inline]\npub fn trigger_{stem}_{}(&mut self{index}) {{\n\
                  self.0.{};\n}}\n",
-                field.field.name,
-                field.stem,
-                call.write(&with_ones(&modify_read, field.mask()))
+                    field.field.name,
+                    field.stem,
+                    call.write(&with_ones(&modify_read, field.mask()))
+                ),
             );
         }
     }
     if template.modified() {
-        let _ = writeln!(
+        line(
             body,
-            "/// Read `{name}`, change fields and write it back; every other bit keeps\n\
+            format_args!(
+                "/// Read `{name}`, change fields and write it back; every other bit keeps\n\
              /// the value read, every write-trigger field is zero.\n\
              #[inline]\npub fn modify_{stem}(&mut self{index}, change: impl FnOnce(&mut {module}::W)) {{\n\
              let mut value = {module}::W({modify_read});\n\
              change(&mut value);\n\
              self.0.{};\n}}\n",
-            call.write("value.0")
+                call.write("value.0")
+            ),
         );
-    } else if from_zero {
+        return Ok(());
+    }
+    if from_zero {
         let mut parameters = String::new();
         let mut terms = Vec::new();
         if template.zero_image() != 0 || required.is_empty() {
@@ -2333,10 +2398,9 @@ fn render_owned(
         }
         for field in &required {
             let parameter = field.method();
-            let _ = write!(
-                parameters,
-                ", {parameter}: {}",
-                field.write_type(Some(&module))
+            text(
+                &mut parameters,
+                format_args!(", {parameter}: {}", field.write_type(Some(&module))),
             );
             terms.push(field.positioned_of(&parameter));
         }
@@ -2344,28 +2408,30 @@ fn render_owned(
             [single] => unparenthesized(single),
             _ => terms.join(" | "),
         };
-        let _ = writeln!(
+        line(
             body,
-            "/// Write `{name}` from zero: {}the fields set, the reserved bits at\n\
+            format_args!(
+                "/// Write `{name}` from zero: {}the fields set, the reserved bits at\n\
              /// their reset value, every high field at its prefix, zero in every\n\
              /// other bit.\n\
              #[inline]\npub fn write_{stem}(&mut self{index}{parameters}, change: impl FnOnce(&mut {module}::W)) {{\n\
              let mut value = {module}::W({image});\n\
              change(&mut value);\n\
              self.0.{};\n}}\n",
-            if required.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "the fields no write may leave zero ({}) as given, ",
-                    required
-                        .iter()
-                        .map(|field| format!("`{}`", field.field.name))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            },
-            call.write("value.0")
+                if required.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "the fields no write may leave zero ({}) as given, ",
+                        required
+                            .iter()
+                            .map(|field| format!("`{}`", field.field.name))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                },
+                call.write("value.0")
+            ),
         );
     }
     Ok(())
@@ -2417,9 +2483,10 @@ fn render_command(
         .iter()
         .filter(|field| field.role == Some(Role::Command))
     {
-        let _ = writeln!(
+        line(
             body,
-            "/// Start the command `{}` of `{name}`: one write sets it and each\n\
+            format_args!(
+                "/// Start the command `{}` of `{name}`: one write sets it and each\n\
              /// qualifier as given; every other field keeps the value read, every\n\
              /// other self-clearing bit, trigger and write-one-to-clear lane is\n\
              /// zero. It refuses, writing nothing, while any self-clearing bit of\n\
@@ -2430,14 +2497,15 @@ fn render_command(
              if running != 0 {{\n\
              return Err(oer_portable_mmio::CommandBusy {{ running }});\n}}\n\
              self.0.{};\nOk(())\n}}\n",
-            field.field.name,
-            field.stem,
-            call.read(),
-            call.write(&format!(
-                "{}{qualified}",
-                with_ones(&without("value", zero), field.mask())
-            )),
-            busy = only("value", template.busy()),
+                field.field.name,
+                field.stem,
+                call.read(),
+                call.write(&format!(
+                    "{}{qualified}",
+                    with_ones(&without("value", zero), field.mask())
+                )),
+                busy = only("value", template.busy()),
+            ),
         );
     }
     Ok(())
@@ -2498,13 +2566,15 @@ fn render_shared(
                     field.positioned(),
                 )
             };
-            let _ = writeln!(
+            line(
                 body,
-                "/// Strobe the write-trigger field `{}` of `{name}` alone: its value\n\
+                format_args!(
+                    "/// Strobe the write-trigger field `{}` of `{name}` alone: its value\n\
                  /// there, zero in every other bit, nothing read back.\n\
                  #[inline]\npub fn trigger_{stem}_{}(&self{parameter}) {{\n\
                  self.0.write_shared::<0x{offset:x}>({bits});\n}}\n",
-                field.field.name, field.stem,
+                    field.field.name, field.stem,
+                ),
             );
         }
         if let [field] = template.fields.as_slice()
@@ -2517,9 +2587,10 @@ fn render_shared(
                 ));
             }
             if field.write_type(Some(&module)) == "bool" {
-                let _ = writeln!(
+                line(
                     body,
-                    "/// Store `{name}` whole: its one field `{0}` one, zero in every other\n\
+                    format_args!(
+                        "/// Store `{name}` whole: its one field `{0}` one, zero in every other\n\
                      /// bit, nothing read back.\n\
                      #[inline]\npub fn store_set_{stem}(&self) {{\n\
                      self.0.write_shared::<0x{offset:x}>(0x{1:08x});\n}}\n\n\
@@ -2530,20 +2601,23 @@ fn render_shared(
                      /// every other bit, nothing read back.\n\
                      #[inline]\npub fn store_assign_{stem}(&self, value: bool) {{\n\
                      self.0.write_shared::<0x{offset:x}>({2});\n}}\n",
-                    field.field.name,
-                    field.mask(),
-                    field.positioned()
+                        field.field.name,
+                        field.mask(),
+                        field.positioned()
+                    ),
                 );
             } else {
-                let _ = writeln!(
+                line(
                     body,
-                    "/// Store `{name}` whole: its one field `{}`, zero in every other bit,\n\
+                    format_args!(
+                        "/// Store `{name}` whole: its one field `{}`, zero in every other bit,\n\
                      /// nothing read back.\n\
                      #[inline]\npub fn store_{stem}(&self, value: {}) {{\n\
                      self.0.write_shared::<0x{offset:x}>({});\n}}\n",
-                    field.field.name,
-                    field.write_type(Some(&module)),
-                    field.positioned()
+                        field.field.name,
+                        field.write_type(Some(&module)),
+                        field.positioned()
+                    ),
                 );
             }
         }
@@ -2564,28 +2638,32 @@ fn render_fifo(body: &mut String, template: &Template<'_>, stem: &str, call: Cal
             whole if whole == "value" => read,
             extracted => format!("let value = {read};\n{extracted}"),
         };
-        let _ = writeln!(
+        line(
             body,
-            "/// Take the next element out of the FIFO port `{name}`.\n\
+            format_args!(
+                "/// Take the next element out of the FIFO port `{name}`.\n\
              #[inline]\npub fn pop_{stem}(&mut self{index}) -> {} {{\n{element}\n}}\n",
-            field.native(),
+                field.native(),
+            ),
         );
     }
     if field.setter() {
-        let _ = writeln!(
+        line(
             body,
-            "/// Put one element into the FIFO port `{name}`; every other bit is zero.\n\
+            format_args!(
+                "/// Put one element into the FIFO port `{name}`; every other bit is zero.\n\
              #[inline]\npub fn push_{stem}(&mut self{index}, value: {}) {{\n\
              self.0.{};\n}}\n",
-            field.write_type(Some(&module)),
-            call.write(&field.positioned())
+                field.write_type(Some(&module)),
+                call.write(&field.positioned())
+            ),
         );
     }
 }
 
 /// The trigger of each of an owner's fields of a word several owners
 /// split by field: its bits alone, zero in every other.
-pub(super) fn render_split_triggers(
+pub fn render_split_triggers(
     body: &mut String,
     template: &Template<'_>,
     stem: &str,
@@ -2613,14 +2691,16 @@ pub(super) fn render_split_triggers(
         } else {
             format!("write::<0x{offset:x}>({bits})")
         };
-        let _ = writeln!(
+        line(
             body,
-            "/// Write to the write-trigger field `{}` of the split word `{name}`,\n\
+            format_args!(
+                "/// Write to the write-trigger field `{}` of the split word `{name}`,\n\
              /// starting its hardware action once; zero in every other bit, which\n\
              /// leaves the other holders' fields alone.\n\
              #[inline]\npub fn trigger_{stem}_{}(&mut self{parameter}) {{\n\
              self.0.{write};\n}}\n",
-            field.field.name, field.stem,
+                field.field.name, field.stem,
+            ),
         );
     }
 }
@@ -2635,11 +2715,11 @@ fn unparenthesized(expression: &str) -> String {
     };
     let mut depth = 0_i32;
     for character in inner.chars() {
-        depth += match character {
+        depth = depth.saturating_add(match character {
             '(' => 1,
             ')' => -1,
             _ => 0,
-        };
+        });
         if depth < 0 {
             return expression.to_owned();
         }
@@ -2649,21 +2729,21 @@ fn unparenthesized(expression: &str) -> String {
 
 /// The contiguous runs of set bits of `mask`, lowest first: each its low
 /// bit and its width.
-pub(super) fn runs(mask: u32) -> Vec<(u32, u32)> {
+pub fn runs(mask: u32) -> Vec<(u32, u32)> {
     let mut runs = Vec::new();
     let mut rest = mask;
     while rest != 0 {
         let low = rest.trailing_zeros();
         let width = (rest >> low).trailing_ones();
         runs.push((low, width));
-        rest &= !(u32::MAX >> (32 - width) << low);
+        rest &= !ones(width).wrapping_shl(low);
     }
     runs
 }
 
 /// `expression` without the bits of `mask`, as an expression: each run of
 /// the mask cleared by its geometry.
-pub(super) fn without(expression: &str, mask: u32) -> String {
+pub fn without(expression: &str, mask: u32) -> String {
     if mask == u32::MAX {
         return "0".to_owned();
     }
@@ -2676,7 +2756,7 @@ pub(super) fn without(expression: &str, mask: u32) -> String {
 
 /// `expression` with every bit of `mask` set, as an expression: each run of
 /// the mask placed as ones by its geometry.
-pub(super) fn with_ones(expression: &str, mask: u32) -> String {
+pub fn with_ones(expression: &str, mask: u32) -> String {
     runs(mask)
         .into_iter()
         .fold(expression.to_owned(), |word, (low, width)| {
@@ -2685,12 +2765,12 @@ pub(super) fn with_ones(expression: &str, mask: u32) -> String {
 }
 
 /// The bits of `mask` alone of `expression`, every other bit zero.
-pub(super) fn only(expression: &str, mask: u32) -> String {
+pub fn only(expression: &str, mask: u32) -> String {
     without(expression, !mask)
 }
 
 /// Description text as doc lines: each line trimmed, blank ones dropped.
-pub(super) fn clean(description: &str) -> String {
+pub fn clean(description: &str) -> String {
     description
         .lines()
         .map(str::trim)
@@ -2701,4 +2781,24 @@ pub(super) fn clean(description: &str) -> String {
 
 /// The path of the bounded numbers every geometry the generator writes goes
 /// through.
-pub(super) const BITS: &str = "oer_portable_bounded::bits::";
+pub const BITS: &str = "oer_portable_bounded::bits::";
+
+/// A RAM region a pointer names: its name and its first address.
+#[derive(Clone, Copy, Debug)]
+pub struct Region<'a> {
+    pub name: &'a str,
+    pub base: u64,
+}
+
+/// The vendor prefix of a block type's names: the prefix of its top-level
+/// registers and groups.
+pub fn name_prefix(block: &BlockType) -> String {
+    names::prefix(
+        block
+            .file
+            .registers
+            .iter()
+            .map(|register| register.name.as_str())
+            .chain(block.file.groups.iter().map(|group| group.name.as_str())),
+    )
+}

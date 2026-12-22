@@ -1040,7 +1040,9 @@ names the file and the entity.
 `oer-portable-mmio` and without `unsafe`; `chip_render::dma_window(model)` renders
 the images' linker fragment. The PAC is the exact model: field accessors by
 class, value domains, typed pointers, ownership parts, layouts and the
-analog-I2C dictionary, and no logic.
+analog-I2C dictionary, and no logic. A register's module and the accessors
+of one word are the shape's render (`oer_tools_registers_shape::mmio`); the
+model adds the instances, the owners and the policy's items.
 
 ### Field accessors
 
@@ -1275,7 +1277,7 @@ type.
 
 | Crate | Reads | Depends on |
 | --- | --- | --- |
-| `oer-tools-registers-shape` | a device's directory (`facts/type.toml`, `facts/sources.toml`); byte registers by index, their fields and dictionaries, a device's commands, its mapped access, its chip select's times and its speed rows; their render | `portable/bounded`, `tools/os/durable`: no chip, no `tools/chip` crate |
+| `oer-tools-registers-shape` | a block type's text, its symbols resolved; a device's directory (`facts/type.toml`, `facts/sources.toml`); byte registers by index, their fields and dictionaries, a device's commands, its mapped access, its chip select's times and its speed rows; their render | `portable/bounded`, `portable/address-space`, `tools/os/durable`, `tools/registers/contracts`: no chip, no `tools/chip` crate |
 | `oer-tools-registers-model` | a chip's register model and facts, and the devices its facts name, through the shape | the shape, `tools/chip/*` |
 | a device's crate recipe (`devices/<device>/build.rs`) | its own directory | the shape alone |
 

@@ -26,16 +26,19 @@
 use oer_portable_address_space::Offset;
 use std::fmt::Write as _;
 
-use super::{
+use oer_tools_registers_shape::{
     Error,
-    block::{FieldPlan, Template, TypePlan},
-    names,
-    owners::Owner,
+    mmio::{
+        FieldClass, ONE_BIT, bits,
+        render::{FieldPlan, Template, TypePlan, render_retain, without},
+    },
+    names::{self, push_doc},
 };
+
+use super::owners::Owner;
 use crate::{
-    chip_model::{ChipModel, FieldClass, Location, ONE_BIT, bits},
+    chip_model::{ChipModel, Location},
     chip_policy::ChipPolicy,
-    chip_render::names::push_doc,
 };
 
 /// How the owner reaches one element.
@@ -396,7 +399,7 @@ pub(super) fn render(
             // The fixed W1C set does not come from a status sample. Read
             // only to preserve undeclared bits, as affine ack does.
             let read = target.read(entity, owner)?;
-            format!("{} | {constant}", super::block::without(&read, declared))
+            format!("{} | {constant}", without(&read, declared))
         } else if configuration {
             let mask = target
                 .template
@@ -410,7 +413,7 @@ pub(super) fn render(
                 })
                 .fold(0, |mask, field| mask | field.mask());
             let read = target.read(entity, owner)?;
-            format!("{} | {constant}", super::block::without(&read, mask))
+            format!("{} | {constant}", without(&read, mask))
         } else {
             constant
         };
@@ -432,12 +435,7 @@ pub(super) fn render(
                 let _ = writeln!(masking, "{cleared};");
             } else {
                 let read = enable.read(entity, owner)?;
-                let cleared = enable.write(
-                    entity,
-                    owner,
-                    &super::block::without("bits", zero),
-                    u32::MAX,
-                )?;
+                let cleared = enable.write(entity, owner, &without("bits", zero), u32::MAX)?;
                 let _ = writeln!(masking, "let bits = {read};\n{cleared};");
             }
         }
@@ -683,7 +681,7 @@ fn render_pointer_or(
     let kept = if zero == 0 {
         read
     } else {
-        super::block::without(&read, zero)
+        without(&read, zero)
     };
     let write = target.write(
         entity,
@@ -812,7 +810,7 @@ fn render_snapshot(
             field.native(),
             field.read_expression("self.0"),
         );
-        super::block::render_retain(output, field);
+        render_retain(output, field);
     }
     output.push_str("}\n\n");
     let mut consumed_parameter = String::new();
@@ -877,7 +875,7 @@ fn render_snapshot(
         (
             format!(
                 "let kept = {};\n",
-                super::block::without(&clear.read(entity, owner)?, clear.template.declared())
+                without(&clear.read(entity, owner)?, clear.template.declared())
             ),
             "kept | ".to_owned(),
         )

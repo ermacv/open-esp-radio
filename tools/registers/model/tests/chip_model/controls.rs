@@ -572,14 +572,14 @@ rejects_control!(
     "root.toml",
     "name = \"UNBOUND_1\"",
     "name = \"UNBOUND_0\"",
-    ErrorKind::Duplicate(_)
+    ErrorKind::Type(mmio::ErrorKind::Duplicate(_))
 );
 rejects_control!(
     unbound_bound_name_overlap,
     "root.toml",
     "name = \"UNBOUND_0\"",
     "name = \"TG0_T0\"",
-    ErrorKind::Duplicate(_)
+    ErrorKind::Type(mmio::ErrorKind::Duplicate(_))
 );
 rejects_control!(
     unbound_blank_reason,
@@ -621,28 +621,28 @@ rejects_control!(
     "root.toml",
     "field = \"CR.CONTROL_1.GATE\", sources = [\"SRC_HEADER\"]",
     "field = \"CR.CONTROL_1.GATE\", sources = []",
-    ErrorKind::InvalidSources
+    ErrorKind::Type(mmio::ErrorKind::InvalidSources)
 );
 rejects_control!(
     root_rejects_power_domains,
     "root.toml",
     "chip = \"testchip\"",
     "chip = \"testchip\"\npower-domains = []",
-    ErrorKind::Parse(_)
+    ErrorKind::Type(mmio::ErrorKind::Parse(_))
 );
 rejects_control!(
     instance_rejects_parents,
     "root.toml",
     "name = \"TIMG0\"",
     "name = \"TIMG0\"\nparents = [\"MODEM_SUBSYSTEM\"]",
-    ErrorKind::Parse(_)
+    ErrorKind::Type(mmio::ErrorKind::Parse(_))
 );
 rejects_control!(
     instance_rejects_ordering,
     "root.toml",
     "name = \"TIMG0\"",
     "name = \"TIMG0\"\nsequence = []",
-    ErrorKind::Parse(_)
+    ErrorKind::Type(mmio::ErrorKind::Parse(_))
 );
 
 rejects_control!(
@@ -664,35 +664,35 @@ rejects_control!(
     "root.toml",
     "name = \"COMMON_GATE\"",
     "name = \"common-gate\"",
-    ErrorKind::InvalidName(_)
+    ErrorKind::Type(mmio::ErrorKind::InvalidName(_))
 );
 rejects_control!(
     group_invalid_name,
     "root.toml",
     "name = \"VENDOR_PAIR\"",
     "name = \"vendor-pair\"",
-    ErrorKind::InvalidName(_)
+    ErrorKind::Type(mmio::ErrorKind::InvalidName(_))
 );
 rejects_control!(
     group_duplicate_name,
     "root.toml",
     "[[clock-sources]]",
     "[[gate-groups]]\nname = \"VENDOR_PAIR\"\nfields = [\"CR.CONTROL_1.GATE\"]\nsources = [\"SRC_HEADER\"]\n\n[[clock-sources]]",
-    ErrorKind::Duplicate(_)
+    ErrorKind::Type(mmio::ErrorKind::Duplicate(_))
 );
 rejects_control!(
     clock_duplicate_name,
     "root.toml",
     "name = \"DIVIDED\"",
     "name = \"OSC\"",
-    ErrorKind::Duplicate(_)
+    ErrorKind::Type(mmio::ErrorKind::Duplicate(_))
 );
 rejects_control!(
     clock_invalid_name,
     "root.toml",
     "name = \"OSC\"",
     "name = \"osc\"",
-    ErrorKind::InvalidName(_)
+    ErrorKind::Type(mmio::ErrorKind::InvalidName(_))
 );
 rejects_control!(
     invalid_role,
@@ -766,7 +766,7 @@ rejects_control!(
     "root.toml",
     "interrupt-sources = { count = 30, sources = [\"SRC_HEADER\"] }",
     "",
-    ErrorKind::Parse(_)
+    ErrorKind::Type(mmio::ErrorKind::Parse(_))
 );
 
 #[test]
@@ -815,9 +815,18 @@ fn all_relation_source_lists_are_checked() -> TestResult {
             )?;
             let error = fixture.rejection()?;
             if expected_unknown {
-                assert!(matches!(error.kind, ErrorKind::UnknownSource(_)), "{error}");
+                assert!(
+                    matches!(
+                        error.kind,
+                        ErrorKind::Type(mmio::ErrorKind::UnknownSource(_))
+                    ),
+                    "{error}"
+                );
             } else {
-                assert!(matches!(error.kind, ErrorKind::InvalidSources), "{error}");
+                assert!(
+                    matches!(error.kind, ErrorKind::Type(mmio::ErrorKind::InvalidSources)),
+                    "{error}"
+                );
             }
             assert_eq!(error.entity, entity);
         }
@@ -900,7 +909,10 @@ fn controls_and_registers_share_the_chip_record_budget() -> TestResult {
         fixture.edit("root.toml", original, &format!("{list} = [{entries}]"))?;
         let error = fixture.rejection()?;
         assert!(
-            matches!(error.kind, ErrorKind::ExpansionLimit(_)),
+            matches!(
+                error.kind,
+                ErrorKind::Type(mmio::ErrorKind::ExpansionLimit(_))
+            ),
             "{error}"
         );
         assert_eq!(error.entity, "TIMG0");
@@ -927,7 +939,10 @@ fn copied_instance_names_share_the_chip_text_budget() -> TestResult {
     )?;
     let error = fixture.rejection()?;
     assert!(
-        matches!(error.kind, ErrorKind::ExpansionLimit(_)),
+        matches!(
+            error.kind,
+            ErrorKind::Type(mmio::ErrorKind::ExpansionLimit(_))
+        ),
         "{error}"
     );
     assert_eq!(error.entity, name);
@@ -965,7 +980,10 @@ fn root_relation_collections_are_bounded_before_validation() -> TestResult {
         fixture.edit("root.toml", from, &to)?;
         let error = fixture.rejection()?;
         assert!(
-            matches!(error.kind, ErrorKind::ExpansionLimit(_)),
+            matches!(
+                error.kind,
+                ErrorKind::Type(mmio::ErrorKind::ExpansionLimit(_))
+            ),
             "{error}"
         );
     }

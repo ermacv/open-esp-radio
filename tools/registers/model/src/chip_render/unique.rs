@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use syn::{Fields, ImplItem, Item, Type, UseTree};
 
-use super::Error;
+use oer_tools_registers_shape::Error;
 
 /// Refuse `rust` when two of its items collide.
 pub(super) fn check(rust: &str) -> Result<(), Error> {

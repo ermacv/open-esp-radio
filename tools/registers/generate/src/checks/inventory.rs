@@ -72,7 +72,7 @@ pub struct DeclaredWord {
 pub fn declared_words(registers: &[DeclaredRegister]) -> BTreeMap<u32, DeclaredWord> {
     let mut words: BTreeMap<u32, DeclaredWord> = BTreeMap::new();
     let mut reset_conflicts = BTreeMap::<u32, u32>::new();
-    let opaque = |name: &str| name.ends_with(oer_tools_registers_model::OPAQUE_SUFFIX);
+    let opaque = |name: &str| name.ends_with(oer_tools_registers_shape::review::OPAQUE_SUFFIX);
     for register in registers {
         let Ok(address) = u32::try_from(register.address) else {
             continue;

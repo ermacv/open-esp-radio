@@ -17,12 +17,10 @@ use std::{
 
 use crate::{
     RegisterEvidenceSet,
-    chip_model::{
-        ChipModel, ExpandedField, ExpandedRegister, Field, FieldClass, Location, Register, Value,
-        WriteRange, bits,
-    },
+    chip_model::{ChipModel, ExpandedField, ExpandedRegister, Location},
 };
 use oer_portable_bounded::Length;
+use oer_tools_registers_shape::mmio::{Field, FieldClass, Register, Value, WriteRange, bits};
 
 mod error;
 mod ownership;
@@ -31,10 +29,9 @@ mod transactions;
 
 pub use error::{Error, ErrorKind};
 pub use source::{
-    Arithmetic, Elements, FieldOrModify, FixedRegisterImage, FixedRegisterSequence,
-    InterruptSnapshot, POLICY_SCHEMA, Part, Partition, PartitionImageRead, PolicyFile, RecordWord,
-    SequenceStep, Triggers, Unclaimed, VendorNarrowing, WholeWordBits, ZeroBasedFieldWrite,
-    ZeroRegisterWrite,
+    Elements, FieldOrModify, FixedRegisterImage, FixedRegisterSequence, InterruptSnapshot,
+    POLICY_SCHEMA, Part, Partition, PartitionImageRead, PolicyFile, RecordWord, SequenceStep,
+    Triggers, Unclaimed, WholeWordBits, ZeroBasedFieldWrite, ZeroRegisterWrite,
 };
 
 /// One part: its partition's position in the file and its own in the

@@ -8,7 +8,9 @@ use super::{
     Context, Error, ErrorKind, Holder, Index, InterruptSnapshot, PartId, PolicyFile, SequenceStep,
     Target, WholeWordBits, Word, field_mask, lower_snake, ownership::Coverage, stored,
 };
-use crate::chip_model::{ExpandedField, FieldClass, ONE_BIT, bits};
+use oer_tools_registers_shape::mmio::{Arithmetic, FieldClass, ONE_BIT, bits};
+
+use crate::chip_model::ExpandedField;
 
 /// The values a transaction may give one field.
 #[derive(Clone, Copy)]
@@ -1222,14 +1224,14 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
             let (target, field) = self.field(entity, &narrowing.field)?;
             let (width, number) = (bits(field.width), narrowing.value.width());
             let fits = match narrowing.arithmetic {
-                crate::chip_policy::Arithmetic::LowBits => {
+                Arithmetic::LowBits => {
                     narrowing
                         .from
                         .checked_add(width)
                         .is_some_and(|top| top <= number)
                         && (narrowing.from > 0 || width < number)
                 }
-                crate::chip_policy::Arithmetic::SymmetricSaturation => {
+                Arithmetic::SymmetricSaturation => {
                     narrowing.value.signed() && narrowing.from == 0 && (2..=number).contains(&width)
                 }
             };

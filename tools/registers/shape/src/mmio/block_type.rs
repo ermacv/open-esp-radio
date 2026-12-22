@@ -13,26 +13,29 @@ use oer_tools_registers_contracts::NameOrigin;
 use super::{
     Error, ErrorKind,
     source::{
-        Command, DeclaredValues, Definitions, Dictionary, Field, FieldClass, FlagSet, Group,
-        Register, ReviewOverride, Space, TYPE_SCHEMA, TypeFile, Window,
+        Command, DeclaredValues, Definitions, Dictionary, Field, FieldClass, FieldFamily, FlagSet,
+        Group, Register, ReviewOverride, Space, TYPE_SCHEMA, TypeFile, Window,
     },
 };
-use crate::{Position, ReviewAnnotation, opaque_position_name};
+use crate::review::{
+    OPAQUE_SUFFIX, Position, ReviewAnnotation, opaque_position_name,
+    review_annotation_is_assertion, validate_naming,
+};
 
 /// Where a check runs: the file and the evidence catalogs' source IDs.
 #[derive(Clone, Copy)]
-pub(super) struct Context<'a> {
-    pub(super) path: &'a Path,
-    pub(super) evidence: &'a BTreeSet<String>,
+pub struct Context<'a> {
+    pub path: &'a Path,
+    pub evidence: &'a BTreeSet<String>,
 }
 
 impl Context<'_> {
-    pub(super) fn error(&self, entity: impl Into<String>, kind: ErrorKind) -> Error {
+    pub fn error(&self, entity: impl Into<String>, kind: ErrorKind) -> Error {
         Error::new(self.path, entity, kind)
     }
 
     /// Sources are nonempty, distinct, nonblank and defined in a catalog.
-    pub(super) fn sources(&self, entity: &str, sources: &[String]) -> Result<(), Error> {
+    pub fn sources(&self, entity: &str, sources: &[String]) -> Result<(), Error> {
         let mut seen = BTreeSet::new();
         if sources.is_empty()
             || sources
@@ -54,13 +57,13 @@ impl Context<'_> {
 /// Bound both record overhead and owned text before materializing repetitions.
 /// Separate budgets cover all included types and all expanded chip relations.
 #[derive(Default)]
-pub(super) struct ExpansionBudget {
+pub struct ExpansionBudget {
     records: u64,
     text: u64,
 }
 
 impl ExpansionBudget {
-    pub(super) fn include(
+    pub fn include(
         &mut self,
         context: Context<'_>,
         entity: &str,
@@ -86,7 +89,7 @@ impl ExpansionBudget {
 
 /// A name: `UPPER_SNAKE` from a letter, with exactly one `%s` where
 /// `indexed`, and none otherwise.
-pub(super) fn check_name(name: &str, indexed: bool) -> Result<(), ErrorKind> {
+pub fn check_name(name: &str, indexed: bool) -> Result<(), ErrorKind> {
     let placeholders = name.matches("%s").count();
     if placeholders != usize::from(indexed) {
         return Err(ErrorKind::InvalidName(if indexed {
@@ -110,17 +113,17 @@ pub(super) fn check_name(name: &str, indexed: bool) -> Result<(), ErrorKind> {
 }
 
 /// `"n"` or `"high:low"` as (low, width): the shape's reading
-/// (`oer_tools_registers_shape::bits::parse`), its refusal a model error.
-pub(crate) fn parse_bits(bits: &str) -> Result<(Index<32>, Length<32>), ErrorKind> {
-    oer_tools_registers_shape::bits::parse(bits).map_err(|reason| ErrorKind::FieldBits {
+/// (`crate::bits::parse`), its refusal a model error.
+pub fn parse_bits(bits: &str) -> Result<(Index<32>, Length<32>), ErrorKind> {
+    crate::bits::parse(bits).map_err(|reason| ErrorKind::FieldBits {
         bits: bits.to_owned(),
         reason: reason.to_owned(),
     })
 }
 
 /// The bits of a field `width` wide from bit `low`.
-pub(super) fn mask(low: Index<32>, width: Length<32>) -> u64 {
-    ((1u64 << width.to_u8()) - 1) << low.to_u32()
+pub fn mask(low: Index<32>, width: Length<32>) -> u64 {
+    u64::from(crate::bits::ones(bits(width))).wrapping_shl(low.to_u32())
 }
 
 fn fits(value: u32, width: Length<32>) -> bool {
@@ -128,15 +131,15 @@ fn fits(value: u32, width: Length<32>) -> bool {
 }
 
 /// A width of one bit.
-pub(crate) const ONE_BIT: Length<32> = Length::constant::<1>();
+pub const ONE_BIT: Length<32> = Length::constant::<1>();
 
 /// A width's bits as a number, for arithmetic and the generated text.
-pub(crate) fn bits(width: Length<32>) -> u32 {
-    oer_tools_registers_shape::bits::count(width)
+pub fn bits(width: Length<32>) -> u32 {
+    crate::bits::count(width)
 }
 
 /// A register width's bytes.
-pub(crate) fn bytes(width: Length<32>) -> u32 {
+pub fn bytes(width: Length<32>) -> u32 {
     bits(width) / 8
 }
 
@@ -186,23 +189,24 @@ impl BlockType {
         self.file.header.space
     }
 
-    /// Read and check one type file.
-    pub(super) fn load(
-        fs: &dyn oer_tools_os_durable::FileSystem,
+    /// Check the type file at `path`, whose text is `text`: every number
+    /// in it a number, no symbol of a chip's facts left.
+    ///
+    /// # Errors
+    ///
+    /// The rule it breaks.
+    pub fn read(
         path: &Path,
+        text: &str,
         evidence: &BTreeSet<String>,
         budget: &mut ExpansionBudget,
-        harts: Option<super::topology::Geometry>,
         definitions: &Definitions,
     ) -> Result<Self, Error> {
-        let text = crate::read_text(fs, path)
-            .map_err(|error| Error::new(path, "", ErrorKind::Read(error)))?;
-        let text = super::topology::resolve(&text, harts, path)?;
-        let mut file: TypeFile = toml_edit::de::from_str(&text)
+        let mut file: TypeFile = toml_edit::de::from_str(text)
             .map_err(|error| Error::new(path, "", ErrorKind::Parse(error.to_string())))?;
         let context = Context { path, evidence };
         resolve_dictionaries(context, &mut file, definitions)?;
-        super::topology::fields(&mut file, path)?;
+        fields(&mut file, path)?;
         Self::check(context, path.to_owned(), file, budget)
     }
 
@@ -299,6 +303,81 @@ impl BlockType {
             reviews,
         })
     }
+}
+
+/// Every field family as its elements, each a field of its own.
+fn fields(file: &mut TypeFile, path: &Path) -> Result<(), Error> {
+    if file
+        .groups
+        .iter()
+        .any(|g| g.registers.iter().any(|r| !r.element_resets.is_empty()))
+    {
+        return Err(Error::new(
+            path,
+            "element-resets",
+            ErrorKind::Dim("per-element resets belong to top-level register families".into()),
+        ));
+    }
+    for register in file
+        .registers
+        .iter_mut()
+        .chain(file.groups.iter_mut().flat_map(|g| g.registers.iter_mut()))
+    {
+        let mut expanded = Vec::new();
+        for field in std::mem::take(&mut register.fields) {
+            let Some(dim) = field.dim else {
+                expanded.push(field);
+                continue;
+            };
+            check_name(&field.name, true).map_err(|e| Error::new(path, &field.name, e))?;
+            if !matches!(field.class, FieldClass::Plain | FieldClass::ReadOnly)
+                || !field.values.is_empty()
+                || field.pointer.is_some()
+                || field.write_range.is_some()
+                || field.value_range.is_some()
+            {
+                return Err(Error::new(
+                    path,
+                    &field.name,
+                    ErrorKind::Dim("field families admit plain or read-only native lanes".into()),
+                ));
+            }
+            let (low, width) =
+                parse_bits(&field.bits).map_err(|e| Error::new(path, &field.name, e))?;
+            if dim.count == 0 || dim.count > 32 || dim.stride == 0 {
+                return Err(Error::new(
+                    path,
+                    &field.name,
+                    ErrorKind::Dim("a field family has 1..=32 nonoverlapping elements".into()),
+                ));
+            }
+            for index in 0..dim.count {
+                let low = i64::from(low.to_u32())
+                    .saturating_add(i64::from(index).saturating_mul(i64::from(dim.stride)));
+                let end = low.saturating_add(i64::from(bits(width)));
+                if low < 0 || end > 32 {
+                    return Err(Error::new(
+                        path,
+                        &field.name,
+                        ErrorKind::Dim("field family lies outside its word".into()),
+                    ));
+                }
+                let mut element = field.clone();
+                element.name = field.name.replace("%s", &index.to_string());
+                element.bits = format!("{}:{low}", end.saturating_sub(1));
+                element.dim = None;
+                element.family = Some(FieldFamily {
+                    name: field.name.clone(),
+                    index,
+                    count: dim.count,
+                    stride: dim.stride,
+                });
+                expanded.push(element);
+            }
+        }
+        register.fields = expanded;
+    }
+    Ok(())
 }
 
 /// Check the type's dictionaries and give every field its values: its own
@@ -418,7 +497,7 @@ fn resolve_dictionaries(
 
 /// A dictionary's own rules: a name, a description, sources, a width of 1
 /// to 32 bits and distinct named values that fit it.
-pub(super) fn check_dictionary(
+pub fn check_dictionary(
     context: Context<'_>,
     entity: &str,
     dictionary: &Dictionary,
@@ -450,11 +529,7 @@ pub(super) fn check_dictionary(
 
 /// A flag set's own rules: names for the set and its flag, a description,
 /// sources, a width of 1 to 32 bits and distinct named bits inside it.
-pub(super) fn check_flags(
-    context: Context<'_>,
-    entity: &str,
-    flags: &FlagSet,
-) -> Result<(), Error> {
+pub fn check_flags(context: Context<'_>, entity: &str, flags: &FlagSet) -> Result<(), Error> {
     let fail = |kind| context.error(entity, kind);
     check_name(&flags.name, false).map_err(fail)?;
     check_name(&flags.flag, false).map_err(fail)?;
@@ -518,7 +593,7 @@ fn check_register(
     }
     if let Some(dim) = register.dim
         && (dim.count == 0
-            || dim.first.checked_add(dim.count - 1).is_none()
+            || dim.first.checked_add(dim.count.saturating_sub(1)).is_none()
             || dim.stride < size
             || !dim.stride.is_multiple_of(size))
     {
@@ -547,7 +622,7 @@ fn check_register(
             return Err(fail(ErrorKind::Duplicate(format!("field {}", field.name))));
         }
         let (low, field_width) = parse_bits(&field.bits).map_err(fail)?;
-        if low.to_u32() + bits(field_width) > bits(width) {
+        if low.to_u32().saturating_add(bits(field_width)) > bits(width) {
             return Err(fail(ErrorKind::FieldBits {
                 bits: field.bits.clone(),
                 reason: format!("outside the {}-bit register", bits(width)),
@@ -588,7 +663,7 @@ fn check_register(
     }
 
     for reset in register.reset.iter().chain(&register.element_resets) {
-        let reset_mask = reset.mask.unwrap_or(u32::MAX >> (32 - bits(width)));
+        let reset_mask = reset.mask.unwrap_or(crate::bits::ones(bits(width)));
         if !fits(reset.value, width) || !fits(reset_mask, width) || reset.value & !reset_mask != 0 {
             return Err(fail(ErrorKind::Reset(format!(
                 "value {:#x} and mask {reset_mask:#x} must fit the register, the value within the mask",
@@ -851,9 +926,10 @@ fn check_group(
         }
         let repeat = register
             .dim
-            .map_or(0, |dim| u64::from(dim.count - 1) * u64::from(dim.stride));
-        let end =
-            u64::from(register.offset) + repeat + u64::from(bytes(register_width(space, register)));
+            .map_or(0, |dim| repeated(dim.count, dim.stride));
+        let end = u64::from(register.offset)
+            .saturating_add(repeat)
+            .saturating_add(u64::from(bytes(register_width(space, register))));
         span = span.max(end);
     }
     if u64::from(group.stride) < span {
@@ -863,6 +939,11 @@ fn check_group(
         ))));
     }
     Ok(())
+}
+
+/// The bytes from a repetition's first element to its last one's start.
+fn repeated(count: u32, stride: u32) -> u64 {
+    u64::from(count.saturating_sub(1)).saturating_mul(u64::from(stride))
 }
 
 /// Check the last byte and total expansion cost without iterating repetitions.
@@ -888,15 +969,12 @@ fn preflight_elements(
         let (base, group_repeat, groups) = group.map_or((0, 0, 1), |group| {
             (
                 u64::from(group.offset),
-                u64::from(group.count - 1) * u64::from(group.stride),
+                repeated(group.count, group.stride),
                 u64::from(group.count),
             )
         });
         let (repeat, registers) = register.dim.map_or((0, 1), |dim| {
-            (
-                u64::from(dim.count - 1) * u64::from(dim.stride),
-                u64::from(dim.count),
-            )
+            (repeated(dim.count, dim.stride), u64::from(dim.count))
         });
         let end = base
             .checked_add(group_repeat)
@@ -922,10 +1000,11 @@ fn preflight_elements(
             context,
             &entity,
             elements,
-            1 + register.fields.len() as u64,
+            (register.fields.len() as u64).saturating_add(1),
             text,
         )?;
-        count += elements as usize; // The record budget fits usize on host targets.
+        // The record budget fits `usize` on host targets.
+        count = count.saturating_add(usize::try_from(elements).map_err(|_| fail())?);
         Ok(())
     };
     for register in &file.registers {
@@ -1323,11 +1402,11 @@ fn review_entities(
             Space::Mmio => {
                 opaque_position_name(Position::Register { offset }, register.dim.is_some())
             }
-            Space::ByteRegisters => format!("BYTE_{offset:02X}{}", crate::OPAQUE_SUFFIX),
+            Space::ByteRegisters => format!("BYTE_{offset:02X}{}", OPAQUE_SUFFIX),
         };
         out.push(ReviewEntity {
             key: key.clone(),
-            opaque: register.name.ends_with(crate::OPAQUE_SUFFIX),
+            opaque: register.name.ends_with(OPAQUE_SUFFIX),
             position,
         });
         for field in &register.fields {
@@ -1336,7 +1415,7 @@ fn review_entities(
             });
             out.push(ReviewEntity {
                 key: format!("{key}.{}", field.name),
-                opaque: field.name.ends_with(crate::OPAQUE_SUFFIX),
+                opaque: field.name.ends_with(OPAQUE_SUFFIX),
                 position: opaque_position_name(Position::Field { offset: low, width }, false),
             });
         }
@@ -1431,11 +1510,11 @@ fn resolve_reviews(
             ),
         };
         context.sources(&path, &annotation.sources)?;
-        if !crate::review_annotation_is_assertion(&annotation) {
+        if !review_annotation_is_assertion(&annotation) {
             return Err(fail(ErrorKind::ReviewHint));
         }
-        crate::validate_naming(&path, Some(&annotation), &entity.position)
-            .map_err(|error| fail(ErrorKind::Naming(error.to_string())))?;
+        validate_naming(&path, Some(&annotation), &entity.position)
+            .map_err(|error| fail(ErrorKind::Naming(error)))?;
         resolved.insert(entity.key, annotation);
     }
     Ok(resolved)

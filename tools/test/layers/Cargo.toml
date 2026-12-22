@@ -21,6 +21,7 @@ oer-tools-os-process = { path = "../../os/process", features = ["test-support"] 
 oer-tools-registers-generate = { path = "../../registers/generate" }
 oer-tools-registers-contracts = { path = "../../registers/contracts" }
 oer-tools-registers-model = { path = "../../registers/model" }
+oer-tools-registers-shape = { path = "../../registers/shape" }
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 syn = { workspace = true, features = ["full", "visit"] }
 toml = { workspace = true }

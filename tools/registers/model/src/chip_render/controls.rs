@@ -13,13 +13,17 @@ use oer_portable_address_space::Offset;
 use oer_portable_bounded::Index;
 use std::{collections::BTreeSet, fmt::Write as _};
 
-use super::{
+use oer_tools_registers_shape::{
     Error,
-    block::{Mode, Setter, TypePlan},
+    mmio::{
+        FieldClass, ONE_BIT,
+        render::{Mode, Setter, TypePlan},
+    },
     names,
-    owners::Owner,
 };
-use crate::chip_model::{ChipModel, ControlKind, ExpandedControl, FieldClass, ONE_BIT};
+
+use super::owners::Owner;
+use crate::chip_model::{ChipModel, ControlKind, ExpandedControl};
 
 /// One generated control: its method, the field it sets and its sources.
 struct Control<'m> {
