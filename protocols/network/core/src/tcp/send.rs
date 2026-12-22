@@ -6,16 +6,15 @@
 //! acknowledgement may end anywhere: a block goes home when all of it is
 //! acknowledged, and until then stays whole.
 
-use heapless::Deque;
+use heapless::deque::DequeView;
 use oer_protocols_network_wire::checksum::Checksum;
 use oer_protocols_network_wire::tcp::{SequenceNumber, Span, Way};
 
 use crate::block::{Block, Pool};
-use crate::tcp::store_span;
 
 /// One block of the stream.
 #[derive(Debug)]
-struct Piece<'m, B, const SIZE: usize> {
+pub(crate) struct Given<'m, B, const SIZE: usize> {
     /// The number past its last octet. It follows from the blocks before it;
     /// it is kept so that the block of a number is found by halving, with no
     /// look into each block's own memory.
@@ -23,14 +22,15 @@ struct Piece<'m, B, const SIZE: usize> {
     block: Block<'m, B, SIZE>,
 }
 
-/// The octets given and not acknowledged, in at most `BLOCKS` blocks.
+/// The octets given and not acknowledged, in as many blocks as there are
+/// places for.
 #[derive(Debug)]
-pub struct SendStore<'m, B, const SIZE: usize, const BLOCKS: usize> {
+pub struct SendStore<'t, 'm, B, const SIZE: usize> {
     /// The first octet not acknowledged: SND.UNA, past our SYN.
     start: SequenceNumber,
     /// No block of it is empty, and all but the first lie wholly past
     /// `start`.
-    pieces: Deque<Piece<'m, B, SIZE>, BLOCKS>,
+    pieces: &'t mut DequeView<Given<'m, B, SIZE>>,
 }
 
 /// A block the store does not take, and why.
@@ -53,18 +53,13 @@ pub enum GiveRefusal {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NotHeld;
 
-impl<'m, B, const SIZE: usize, const BLOCKS: usize> SendStore<'m, B, SIZE, BLOCKS> {
-    /// An empty store in its place, before [`Self::begin`].
+impl<'t, 'm, B, const SIZE: usize> SendStore<'t, 'm, B, SIZE> {
+    /// An empty store over places for its blocks, before [`Self::begin`].
     #[must_use]
-    pub const fn new() -> Self {
-        const {
-            if store_span(SIZE, BLOCKS).is_none() {
-                panic!("a store holds some octets, and less than 2^30");
-            }
-        };
+    pub(crate) const fn new(pieces: &'t mut DequeView<Given<'m, B, SIZE>>) -> Self {
         Self {
             start: SequenceNumber::new(0),
-            pieces: Deque::new(),
+            pieces,
         }
     }
 
@@ -101,8 +96,8 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> SendStore<'m, B, SIZE, BLOCK
 
     /// The blocks held.
     #[must_use]
-    pub const fn blocks(&self) -> usize {
-        self.pieces.len()
+    pub fn blocks(&self) -> usize {
+        self.pieces.storage_len()
     }
 
     /// Take `block` behind the others: its octets are the stream's next.
@@ -117,8 +112,8 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> SendStore<'m, B, SIZE, BLOCK
         }
         let end = self.end().plus(Span::up_to(octets));
         self.pieces
-            .push_back(Piece { end, block })
-            .map_err(|Piece { block, .. }| GiveRefused {
+            .push_back(Given { end, block })
+            .map_err(|Given { block, .. }| GiveRefused {
                 block,
                 reason: GiveRefusal::Full,
             })
@@ -141,7 +136,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> SendStore<'m, B, SIZE, BLOCK
         if asked > left {
             return Err(NotHeld);
         }
-        let passed = |piece: &Piece<'m, B, SIZE>| ahead(piece.end, at).is_ok();
+        let passed = |piece: &Given<'m, B, SIZE>| ahead(piece.end, at).is_ok();
         let (older, newer) = self.pieces.as_slices();
         // One of the two halves holds it: the older, if its last block ends
         // past `at`.
@@ -194,12 +189,6 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> SendStore<'m, B, SIZE, BLOCK
     /// Whether `at` is the first octet not acknowledged or past it.
     fn ahead(&self, at: SequenceNumber) -> Result<(), NotHeld> {
         ahead(self.start, at).map(|_| ())
-    }
-}
-
-impl<B, const SIZE: usize, const BLOCKS: usize> Default for SendStore<'_, B, SIZE, BLOCKS> {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

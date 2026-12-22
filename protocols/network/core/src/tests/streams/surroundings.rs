@@ -13,14 +13,13 @@ use oer_protocols_network_wire::transport::Ports;
 use super::super::dhcp::{answered, asked};
 use super::super::{LOCAL, OUR_IP, Port, PortFault, at, best_effort, interface, unproduced};
 use super::bench::{
-    Bench, IRS, Neighbor, OPTIONS, POOL, SIZE, Table, WHOLE, bench, bench_on, frame, remote, terms,
-    text,
+    Bench, IRS, Neighbor, OPTIONS, POOL, SIZE, WHOLE, bench, bench_on, frame, remote, table, text,
 };
 use super::listening::{LISTEN, PORT};
 use crate::{
-    BlockPlace, ConnectRefused, ConnectionOptions, Connections, EndRefused, Ending, Interface,
-    NetworkOwner, Progress, ReadRefusal, Secret, SendRefusal, StaleConnection, StaleListener,
-    WriteRefusal, claim, with_local_network,
+    BlockPlace, ConnectRefused, ConnectionOptions, EndRefused, Ending, Interface, NetworkOwner,
+    Progress, ReadRefusal, SendRefusal, StaleConnection, StaleListener, WriteRefusal, claim,
+    with_local_network,
 };
 
 /// Only what opens ends with its neighbor; an open connection asks again
@@ -32,13 +31,13 @@ fn a_neighbor_that_never_answers_ends_an_opening_alone() {
             [const { BlockPlace::<SIZE>::new() }; POOL],
         ));
         let (pool, brand) = claim(right, storage);
-        let mut table: Table<_> = Connections::new(terms(), Secret::new([3, 5]));
+        let table = table();
         let mut net: super::bench::Net<'_, _> = NetworkOwner::with_tcp(
             brand,
             interface(OUR_IP, 24, None),
             pool,
             Port::default(),
-            &mut table,
+            table,
         );
         let id = net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
         for second in 0..4 {
@@ -183,13 +182,13 @@ fn a_retired_core_ends_its_connections() {
             [const { BlockPlace::<SIZE>::new() }; POOL],
         ));
         let (pool, brand) = claim(right, storage);
-        let mut table: Table<_> = Connections::new(terms(), Secret::new([3, 5]));
+        let table = table();
         let mut net: super::bench::Net<'_, _> = NetworkOwner::with_tcp(
             brand,
             interface(OUR_IP, 24, None),
             pool,
             Port::default(),
-            &mut table,
+            table,
         );
         let id = net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
         let listener = net.listen(PORT, LISTEN).unwrap();
@@ -276,24 +275,24 @@ fn a_handle_of_another_table_is_stale_everywhere() {
             [const { BlockPlace::<SIZE>::new() }; POOL],
         ));
         let (pool, brand) = claim(right, storage);
-        let mut table: Table<_> = Connections::new(terms(), Secret::new([3, 5]));
+        let table = table();
         let mut net: super::bench::Net<'_, _> = NetworkOwner::with_tcp(
             brand,
             interface(OUR_IP, 24, None),
             pool,
             Port::default(),
-            &mut table,
+            table,
         );
         let first = net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
         let second = net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
         let retired = net.retire();
-        let mut other: Table<_> = Connections::new(terms(), Secret::new([3, 5]));
+        let other = super::bench::table();
         let mut net: super::bench::Net<'_, _> = NetworkOwner::with_tcp(
             retired.brand,
             interface(OUR_IP, 24, None),
             retired.pool,
             Port::default(),
-            &mut other,
+            other,
         );
         net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
         assert_eq!(net.progress(&first), Err(StaleConnection));
@@ -318,9 +317,9 @@ fn a_retired_core_says_no_close_of_what_was_not_read() {
                 [const { BlockPlace::<SIZE>::new() }; POOL],
             ));
             let (pool, brand) = claim(right, storage);
-            let mut table: Table<_> = Connections::new(terms(), Secret::new([3, 5]));
+            let table = table();
             let interface = interface(OUR_IP, 24, None);
-            let net = NetworkOwner::with_tcp(brand, interface, pool, Port::default(), &mut table);
+            let net = NetworkOwner::with_tcp(brand, interface, pool, Port::default(), table);
             let mut b = Bench::over(net);
             b.meets();
             let id = b.open();

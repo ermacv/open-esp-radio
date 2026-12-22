@@ -19,9 +19,12 @@ use oer_protocols_network_wire::tcp::{
     WindowField, WindowScale,
 };
 
-use crate::block::{Group, Pool};
+use heapless::deque::DequeView;
+
+use crate::block::{Block, Group, Pool};
 use crate::tcp::reno::SynWent;
 use crate::tcp::rto::Rto;
+use crate::tcp::send::Given;
 use crate::tcp::sending::{Closed, Fin, Piece, R1, Rest, Said, Sending, Settled};
 use crate::tcp::{
     BadChecksum, ConnectionOptions, Dropped, Ending, Entered, Pair, ReceiveStore, SendStore, span,
@@ -49,8 +52,7 @@ pub(crate) struct Opening {
     began: Instant,
     /// ISS.
     number: SequenceNumber,
-    /// The octets its window may ever have.
-    most: Span,
+    room: Room,
     rto: Rto,
     syn: Syn,
     heard: Heard,
@@ -253,29 +255,35 @@ enum Verdict {
 
 /// The memory of one connection's two streams.
 #[derive(Debug)]
-pub(crate) struct Stores<'m, B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize> {
-    pub(crate) send: SendStore<'m, B, SIZE, BLOCKS>,
-    pub(crate) receive: ReceiveStore<'m, B, SIZE, CELLS>,
+pub(crate) struct Stores<'t, 'm, B, const SIZE: usize> {
+    pub(crate) send: SendStore<'t, 'm, B, SIZE>,
+    pub(crate) receive: ReceiveStore<'t, 'm, B, SIZE>,
     /// Octets the peer acknowledged, since the open.
     pub(crate) acknowledged: u64,
 }
 
-impl<'m, B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>
-    Stores<'m, B, SIZE, BLOCKS, CELLS>
-{
-    pub(crate) const fn new() -> Self {
+impl<'t, 'm, B, const SIZE: usize> Stores<'t, 'm, B, SIZE> {
+    /// Over the places for the blocks given and for the window's.
+    pub(crate) const fn new(
+        given: &'t mut DequeView<Given<'m, B, SIZE>>,
+        cells: &'t mut DequeView<Block<'m, B, SIZE>>,
+    ) -> Self {
         Self {
-            send: SendStore::new(),
-            receive: ReceiveStore::new(),
+            send: SendStore::new(given),
+            receive: ReceiveStore::new(cells),
             acknowledged: 0,
         }
     }
+}
 
-    /// The scale our windows need.
-    fn scale() -> WindowScale {
-        let most = ReceiveStore::<'m, B, SIZE, CELLS>::CAPACITY.octets();
-        WindowScale::covering(Window::at_most(most))
-    }
+/// How large a window an opening's connection may have.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Room {
+    /// In octets, for as long as its holder asks for no more.
+    pub(crate) most: Span,
+    /// What the largest of the table's windows needs: a SYN settles it for the
+    /// connection's life.
+    pub(crate) scale: WindowScale,
 }
 
 /// The window our SYN says of one that may have `most` octets: it is never
@@ -286,16 +294,15 @@ fn syn_window(most: Span) -> Window {
 }
 
 impl State {
-    /// An active open, whose SYN is owed. Its window has `most` octets at
-    /// most.
-    pub(crate) const fn open(now: Instant, number: SequenceNumber, most: Span) -> Self {
-        Self::Opening(Opening::new(now, number, most, Heard::Nothing))
+    /// An active open, whose SYN is owed.
+    pub(crate) const fn open(now: Instant, number: SequenceNumber, room: Room) -> Self {
+        Self::Opening(Opening::new(now, number, room, Heard::Nothing))
     }
 
     /// What goes now.
-    pub(crate) fn cut<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
+    pub(crate) fn cut<B, const SIZE: usize>(
         &self,
-        stores: &Stores<'_, B, SIZE, BLOCKS, CELLS>,
+        stores: &Stores<'_, '_, B, SIZE>,
         options: &ConnectionOptions,
     ) -> Option<Cut> {
         match self {
@@ -315,16 +322,16 @@ impl State {
     }
 
     /// The header of `cut`, which [`Self::cut`] gave.
-    pub(crate) fn header<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
+    pub(crate) fn header<B, const SIZE: usize>(
         &self,
         cut: Cut,
         pair: &Pair,
         segment_size: u16,
-        stores: &Stores<'_, B, SIZE, BLOCKS, CELLS>,
+        stores: &Stores<'_, '_, B, SIZE>,
     ) -> Header {
         let ports = pair.ports();
         match self {
-            Self::Opening(opening) => opening.header::<B, SIZE, BLOCKS, CELLS>(pair, segment_size),
+            Self::Opening(opening) => opening.header(pair, segment_size),
             Self::Open(open) => {
                 let (sequence, then) = match cut {
                     Cut::Piece(piece) => (piece.at, piece.then),
@@ -346,11 +353,11 @@ impl State {
     }
 
     /// The port took `cut`.
-    pub(crate) fn went<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
+    pub(crate) fn went<B, const SIZE: usize>(
         &mut self,
         now: Instant,
         cut: Cut,
-        stores: &Stores<'_, B, SIZE, BLOCKS, CELLS>,
+        stores: &Stores<'_, '_, B, SIZE>,
         options: &ConnectionOptions,
     ) {
         match self {
@@ -373,17 +380,10 @@ impl State {
     ///
     /// # Errors
     /// [`BadChecksum`]: nothing changed.
-    pub(crate) fn arrives<
-        'm,
-        B,
-        const SIZE: usize,
-        const BLOCKS: usize,
-        const CELLS: usize,
-        const N: usize,
-    >(
+    pub(crate) fn arrives<'t, 'm, B, const SIZE: usize, const N: usize>(
         &mut self,
         arrival: &Arrival<'_>,
-        stores: &mut Stores<'m, B, SIZE, BLOCKS, CELLS>,
+        stores: &mut Stores<'t, 'm, B, SIZE>,
         options: &ConnectionOptions,
         pool: &mut Pool<'m, B, SIZE, N>,
     ) -> Result<Reaction, BadChecksum> {
@@ -413,10 +413,10 @@ impl State {
     ///
     /// # Errors
     /// The connection ended.
-    pub(crate) fn tick<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
+    pub(crate) fn tick<B, const SIZE: usize>(
         &mut self,
         now: Instant,
-        stores: &mut Stores<'_, B, SIZE, BLOCKS, CELLS>,
+        stores: &mut Stores<'_, '_, B, SIZE>,
         options: &ConnectionOptions,
         segment_size: u16,
         free: usize,
@@ -459,9 +459,9 @@ impl State {
 
     /// Whether anything of ours is still to be acknowledged or to go: what
     /// needs its next hop.
-    pub(crate) fn works<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
+    pub(crate) fn works<B, const SIZE: usize>(
         &self,
-        stores: &Stores<'_, B, SIZE, BLOCKS, CELLS>,
+        stores: &Stores<'_, '_, B, SIZE>,
         options: &ConnectionOptions,
     ) -> Works {
         let under_way = match self {
@@ -506,11 +506,11 @@ impl PeerSyn {
 }
 
 impl Opening {
-    const fn new(now: Instant, number: SequenceNumber, most: Span, heard: Heard) -> Self {
+    const fn new(now: Instant, number: SequenceNumber, room: Room, heard: Heard) -> Self {
         Self {
             began: now,
             number,
-            most,
+            room,
             rto: Rto::new(),
             syn: Syn::New,
             heard,
@@ -522,10 +522,10 @@ impl Opening {
     pub(crate) const fn answering(
         now: Instant,
         number: SequenceNumber,
-        most: Span,
+        room: Room,
         syn: PeerSyn,
     ) -> Self {
-        Self::new(now, number, most, Heard::Syn(syn))
+        Self::new(now, number, room, Heard::Syn(syn))
     }
 
     /// Whether a segment with `fields` is this handshake's to read: its peer's
@@ -559,11 +559,7 @@ impl Opening {
         }
     }
 
-    pub(crate) fn header<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
-        &self,
-        pair: &Pair,
-        segment_size: u16,
-    ) -> Header {
+    pub(crate) fn header(&self, pair: &Pair, segment_size: u16) -> Header {
         let (acknowledgement, scales) = match self.heard {
             Heard::Nothing => (None, true),
             Heard::Syn(syn) => (
@@ -575,7 +571,7 @@ impl Opening {
             ports: pair.ports(),
             sequence: self.number,
             acknowledgement,
-            window: syn_window(self.most).field(WindowScale::NONE),
+            window: syn_window(self.room.most).field(WindowScale::NONE),
             // Neither ECN (SHLD-8) nor timestamps (SHLD-4, by RFC
             // 6191) are offered: departures from RFC 9293, 3.8.2 and
             // 3.6.1. Timestamps would take 12 octets of each segment,
@@ -585,7 +581,7 @@ impl Opening {
             // header take part in it.
             control: Control::Synchronize(SynOptions {
                 segment: Some(SegmentSize::new(segment_size)),
-                scale: scales.then(Stores::<'_, B, SIZE, BLOCKS, CELLS>::scale),
+                scale: scales.then_some(self.room.scale),
                 sack: false,
             }),
         }
@@ -648,7 +644,7 @@ impl Opening {
                 if within(
                     syn.number.plus(Span::ONE),
                     fields.sequence,
-                    syn_window(self.most).span(),
+                    syn_window(self.room.most).span(),
                 ) && self.challenged.again(arrival.now) =>
             {
                 Err(Reaction::Tells {
@@ -693,18 +689,11 @@ impl Opening {
     }
 
     /// The handshake ended with `syn`: both halves are open.
-    pub(crate) fn settles<
-        'm,
-        B,
-        const SIZE: usize,
-        const BLOCKS: usize,
-        const CELLS: usize,
-        const N: usize,
-    >(
+    pub(crate) fn settles<'t, 'm, B, const SIZE: usize, const N: usize>(
         &self,
         arrival: &Arrival<'_>,
         syn: PeerSyn,
-        stores: &mut Stores<'m, B, SIZE, BLOCKS, CELLS>,
+        stores: &mut Stores<'t, 'm, B, SIZE>,
         pool: &mut Pool<'m, B, SIZE, N>,
     ) -> Open {
         let now = arrival.now;
@@ -731,7 +720,7 @@ impl Opening {
         .min(arrival.segment_size);
         // RFC 7323, 2.3: both or neither.
         let (scale, peer_scale) = match syn.options.scale {
-            Some(peer) => (Stores::<'m, B, SIZE, BLOCKS, CELLS>::scale(), peer),
+            Some(peer) => (self.room.scale, peer),
             None => (WindowScale::NONE, WindowScale::NONE),
         };
         let expects = syn.number.plus(Span::ONE);
@@ -741,8 +730,8 @@ impl Opening {
             Control::Synchronize(_) => (Owed::ONCE, syn.number),
             Control::Reset | Control::Stream { .. } => (Owed::Nothing, expects),
         };
-        stores.receive.begin(expects, self.most, pool);
-        let promised = syn_window(self.most).span();
+        stores.receive.begin(expects, self.room.most, pool);
+        let promised = syn_window(self.room.most).span();
         let room = stores.receive.room(pool.free_for(Group::streams()));
         stores.receive.open(promised.max(room));
         Open {
@@ -790,9 +779,9 @@ impl Open {
     }
 
     /// RCV.NXT, the peer's FIN with it.
-    const fn expects<B, const SIZE: usize, const CELLS: usize>(
+    const fn expects<B, const SIZE: usize>(
         &self,
-        store: &ReceiveStore<'_, B, SIZE, CELLS>,
+        store: &ReceiveStore<'_, '_, B, SIZE>,
     ) -> SequenceNumber {
         match self.theirs {
             Theirs::Open | Theirs::Ending(_) => store.next(),
@@ -825,10 +814,10 @@ impl Open {
     }
 
     /// The application gives no more.
-    pub(crate) fn finish<B, const SIZE: usize, const BLOCKS: usize>(
+    pub(crate) fn finish<B, const SIZE: usize>(
         &mut self,
         now: Instant,
-        store: &SendStore<'_, B, SIZE, BLOCKS>,
+        store: &SendStore<'_, '_, B, SIZE>,
         options: &ConnectionOptions,
     ) {
         let closed = match self.theirs {
@@ -844,10 +833,10 @@ impl Open {
     }
 
     /// The application gave a block.
-    pub(crate) fn gave<B, const SIZE: usize, const BLOCKS: usize>(
+    pub(crate) fn gave<B, const SIZE: usize>(
         &mut self,
         now: Instant,
-        store: &SendStore<'_, B, SIZE, BLOCKS>,
+        store: &SendStore<'_, '_, B, SIZE>,
         options: &ConnectionOptions,
     ) {
         if let Ours::Sending(sending) = &mut self.ours {
@@ -857,9 +846,9 @@ impl Open {
 
     /// Announce more, once the reader or the pool made room worth telling:
     /// RFC 9293, 3.8.6.2.2 with Fr = 1/2.
-    pub(crate) fn widen<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
+    pub(crate) fn widen<B, const SIZE: usize>(
         &mut self,
-        stores: &mut Stores<'_, B, SIZE, BLOCKS, CELLS>,
+        stores: &mut Stores<'_, '_, B, SIZE>,
         segment_size: u16,
         free: usize,
     ) {
@@ -878,10 +867,10 @@ impl Open {
     /// RFC 9293, 3.10.7.4, the first five steps, with RFC 5961: what
     /// `segment` is to this connection. It changes nothing, as its checksum
     /// is not known yet.
-    fn judge<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
+    fn judge<B, const SIZE: usize>(
         &self,
         segment: &Segment<'_>,
-        stores: &Stores<'_, B, SIZE, BLOCKS, CELLS>,
+        stores: &Stores<'_, '_, B, SIZE>,
     ) -> Verdict {
         let fields = &segment.fields;
         let expects = self.expects(&stores.receive);
@@ -925,17 +914,10 @@ impl Open {
         Verdict::Take(number)
     }
 
-    fn arrives<
-        'm,
-        B,
-        const SIZE: usize,
-        const BLOCKS: usize,
-        const CELLS: usize,
-        const N: usize,
-    >(
+    fn arrives<'t, 'm, B, const SIZE: usize, const N: usize>(
         &mut self,
         arrival: &Arrival<'_>,
-        stores: &mut Stores<'m, B, SIZE, BLOCKS, CELLS>,
+        stores: &mut Stores<'t, 'm, B, SIZE>,
         options: &ConnectionOptions,
         pool: &mut Pool<'m, B, SIZE, N>,
     ) -> Result<Reaction, BadChecksum> {
@@ -1023,18 +1005,11 @@ impl Open {
 
     /// The acknowledgement and the window of an acceptable segment. What the
     /// connection became, if it ended.
-    fn acknowledged<
-        'm,
-        B,
-        const SIZE: usize,
-        const BLOCKS: usize,
-        const CELLS: usize,
-        const N: usize,
-    >(
+    fn acknowledged<'t, 'm, B, const SIZE: usize, const N: usize>(
         &mut self,
         number: SequenceNumber,
         arrival: &Arrival<'_>,
-        stores: &mut Stores<'m, B, SIZE, BLOCKS, CELLS>,
+        stores: &mut Stores<'t, 'm, B, SIZE>,
         options: &ConnectionOptions,
         pool: &mut Pool<'m, B, SIZE, N>,
     ) -> Option<Reaction> {
@@ -1086,12 +1061,12 @@ impl Open {
     /// each second segment: MUST-58 and MUST-59 have every segment that waits
     /// read first, and an aggregate of thirty-two would take the air for
     /// sixteen answers.
-    fn owes_for<B, const SIZE: usize, const CELLS: usize>(
+    fn owes_for<B, const SIZE: usize>(
         &mut self,
         entered: Entered,
         before: Before,
         arrival: &Arrival<'_>,
-        store: &ReceiveStore<'_, B, SIZE, CELLS>,
+        store: &ReceiveStore<'_, '_, B, SIZE>,
     ) {
         if arrival.segment.text.is_empty() {
             return;

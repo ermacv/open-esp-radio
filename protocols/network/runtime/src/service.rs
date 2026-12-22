@@ -27,7 +27,7 @@ use crate::socket::{
     Socket, SocketLanes, drain_requests, lanes, lending_lanes,
 };
 use crate::streams::{
-    Kept, LateSeats, Listen, Listens, Plan, Seat, Seating, Seats, StreamLanes, Words,
+    Kept, LateSeats, Listen, Listens, Plan, Seat, SeatStorage, Seating, Seats, Words,
 };
 use crate::watch::{ConfigurationWatch, WatchRefused, Watched};
 
@@ -471,7 +471,6 @@ impl<
     P: FramePort + FrameSource,
     S: Serves,
     X: Connects<'m, B, SIZE>,
-    const SEATS: usize,
     const UP: usize,
     const DOWN: usize,
     const READ: usize,
@@ -493,15 +492,21 @@ impl<
         (),
         S,
         X,
-        Seats<'a, 'm, B, SIZE, SEATS, UP, DOWN, READ>,
+        Seats<'a, 'm, B, SIZE, UP, DOWN, READ>,
     >
 {
-    /// As [`Self::new`], with a seat for each of `lanes`, whose connections
-    /// lie in `owner`'s table: the seats are the applications', and each has
-    /// the share plan `W` gives it, whose blocks `kept` proves the pool keeps.
-    /// That the plan is within the table and the lanes is known when this
-    /// compiles.
-    pub fn with_streams<W: Plan<SEATS>>(
+    /// As [`Self::new`], with the seats of `seats`, whose connections lie in
+    /// `owner`'s table: they are the applications', and each has the share
+    /// plan `W` gives it, whose blocks `kept` proves the pool keeps. That the
+    /// plan is within the lanes is known when this compiles, as that it is
+    /// within the table was before ([`Fits`](crate::Fits)).
+    ///
+    /// The type says nothing of how many there are, so an image's networks
+    /// are of one, and its code there once: with
+    /// [`NoSeats`](crate::NoSeats) over
+    /// [`NoConnections`](oer_protocols_network_core::NoConnections) one is
+    /// without TCP.
+    pub fn with_streams<W: Plan<SEATS>, const SEATS: usize>(
         owner: NetworkOwner<
             'm,
             B,
@@ -519,11 +524,11 @@ impl<
         memory: MemoryPolicy,
         stop: WakingSpscReceiver<'a, (), 1>,
         kept: Kept<B, W, SEATS>,
-        lanes: [&'a mut StreamLanes<'a, 'm, B, SIZE, UP, DOWN, READ>; SEATS],
+        seats: &'a mut SeatStorage<'a, 'm, B, SIZE, SEATS, UP, DOWN, READ>,
     ) -> (Self, [Seat<'a, 'm, B, SIZE, UP, DOWN, READ>; SEATS]) {
         // The proof is used up: the blocks it kept are these seats'.
         let Kept { .. } = kept;
-        let (seats, given) = Seats::new::<W, X>(lanes);
+        let (seats, given) = Seats::new::<W, SEATS>(seats);
         (Self::build(owner, memory, stop, (), seats), given)
     }
 

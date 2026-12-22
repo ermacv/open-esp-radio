@@ -27,9 +27,9 @@ use std::rc::Rc;
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_core::{
-    BlockPlace, ClosedWindow, Coalesce, ConnectionOptions, Connections, End, Ending, Interface,
-    ListenOptions, NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms, WindowBlocks,
-    claim, with_local_network,
+    BlockPlace, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, End, Ending,
+    Interface, ListenOptions, NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms,
+    WindowBlocks, claim, with_local_network,
 };
 use oer_protocols_network_port::{FrameMeta, FramePort, Slot, Unpublished};
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -194,13 +194,14 @@ fn run(case: Case, seed: u64) -> (End, u64) {
         let mut storage = [const { BlockPlace::<SIZE>::new() }; POOL];
         let (pool, brand) = claim(right, &mut storage);
         let terms = TcpTerms::new(Duration::from_millis(40), Duration::from_millis(60_000));
-        let mut table: Connections<'_, _, SIZE, 1, 8, 8, 1, 2, 1> =
-            Connections::new(terms.unwrap(), Secret::new([seed, 9]));
+        let storage: &mut ConnectionStorage<'_, '_, _, SIZE, 1, 8, 8, 1, 2, 1> =
+            Box::leak(Box::new(ConnectionStorage::new()));
+        let table = storage.open(terms.unwrap(), Secret::new([seed, 9]));
         let interface: Interface<NoServer> =
             Interface::new(Eui48::new(OURS), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
         let went = Rc::new(RefCell::new(Vec::new()));
         let mut net: NetworkOwner<'_, _, SIZE, 1, 1, 1, 2, POOL, _, (), _, _> =
-            NetworkOwner::with_tcp(brand, interface, pool, Port(Rc::clone(&went)), &mut table);
+            NetworkOwner::with_tcp(brand, interface, pool, Port(Rc::clone(&went)), table);
 
         let mut chance = Chance(seed);
         let mut wire = Wire::default();

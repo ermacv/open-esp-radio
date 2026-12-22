@@ -65,9 +65,10 @@ pub use socket::{
     Refused, Sent, Socket, SocketClosed, SocketLanes,
 };
 pub use streams::{
-    Acknowledged, Client, Connection, Kept, LateSeat, LateSeats, Listen, Listens, NoListener,
-    NotListening, NotOpened, NotSent, Over, Plan, Reader, Room, Said, Seat, Seating, Seats, Server,
-    ServiceGone, Share, StreamLanes, Text, Unsendable, Waiting, Writer, down_lane, up_lane,
+    Acknowledged, Client, Connection, Fits, Kept, LateSeats, Listen, Listens, NoListener, NoSeats,
+    NotListening, NotOpened, NotSent, Over, Plan, Reader, Room, Said, Seat, SeatStorage, Seating,
+    Seats, SeatsLeft, Server, ServiceGone, Share, Text, Unsendable, Waiting, Writer, down_lane,
+    up_lane,
 };
 pub use watch::{ConfigurationWatch, WatchRefused, Watched};
 
