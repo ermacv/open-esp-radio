@@ -261,8 +261,8 @@ fn the_owners_reset_failure_after_the_edge_is_never_not_started() {
 /// Where the made-up sysfs lies.
 const DEVICES: &str = "/sys/bus/usb/devices";
 
-fn attached(location: &str, mac: &str) -> oer_tools_lab_board::boards::Attached {
-    oer_tools_lab_board::boards::Attached {
+fn attached(location: &str, mac: &str) -> oer_board_device::boards::Attached {
+    oer_board_device::boards::Attached {
         location: location.to_owned(),
         mac: mac.to_owned(),
         tty: None,
@@ -429,7 +429,7 @@ fn a_stand_file_that_cannot_be_looked_at_refuses_the_resources() {
 
 #[test]
 fn an_examination_names_each_hart_s_registers_or_why_it_was_not_read() {
-    use oer_tools_lab_board::openocd::{HartState, HartView};
+    use oer_board_device::openocd::{HartState, HartView};
     let examination = oer_tools_lab_board::stand::BoardExamination {
         harts: vec![
             HartView {

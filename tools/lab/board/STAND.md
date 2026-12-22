@@ -1,24 +1,18 @@
-# HIL board I/O
+# A board of the stand
 
-`oer-tools-lab-board` is everything the host does to a board of the stand. It
+`oer-tools-lab-board` is what the stand adds to a board plugged into this
+computer ([`board/`](../../../board/README.md)): its hub port, that port's
+power, and the stand file's board with every operation on it. It
 encodes nothing (the image pipeline, `oer-tools-image-build`, builds every bundle),
 leases nothing and journals nothing; the LAB service (`oer-tools-lab-service`),
 its one caller, puts them together for its clients.
 
 | Module | Owns |
 | --- | --- |
-| `ports` | The attached USB serial ports, a board's port by its MAC (its `/dev/serial/by-id` link) and the MAC behind a port |
-| `port` | `Port`, the one opener of a serial line: by path with `Settings` (line rate, read timeout, modem lines `Kept` or `Released`, how long a busy open is retried); reads, writes, RTS/DTR, clearing input and the descriptor, no protocol. The console, resets, the flash writer, the DUT link's captures and the peer consoles open through it |
-| `flash` | The one flash writer: an image bundle's segments through one espflash library connection for the chip its profile names, retries of a failed serial link, unchanged segments skipped after an MD5 comparison, the OTA selection last |
 | `Board` | A board of the stand file, for any chip: its console without a reset, its receipt, its hub power and a reset through it (`power_reset`); no chip profile is read |
 | `ProfiledBoard` | A `Board` whose chip has a profile (`Board::profiled`): a write of a bundle over USB (`flash`), `start` as the bundle's `start`, the ROM's `start-after-write`, says, its reset ladder's rungs, `reset(path)` through RTS, JTAG, download entry or power, a console opened by a reset and the proof of power loss; a board off USB is put into the ROM's download mode before a write |
-| `reset` | The USB Serial/JTAG openers and resets: the rungs of a board's reset ladder, which the LAB service takes after a lease and `cargo stand board reset` names |
-| `openocd` | The one OpenOCD: located in the ESP-IDF tools of the shared cache; reset, register and word reads without a reset |
-| `boards` | The Espressif USB Serial/JTAG boards attached to the host, from sysfs: each one's USB location, MAC and tty |
 | `hub` | The hub port that powers a board, found from its USB location and `uhubctl`'s status, and whether the board's place and the stand file's hub policy let it be switched off |
 | `power` | Hub port power through `uhubctl`: on, cycles and the proof of power loss; what powers a board (no `power` in its ladder, its port, or why the port is unknown); its report's parser is `oer_tools_lab_model::hubs`, which refuses a report at its first line that is neither a hub's header nor a port |
-| `console` | The one serial line reader, bounded reads and the ROM's reset line |
-| `host` | What this host could not be read (`Unreadable`: a path of sysfs, `/dev` or the ESP-IDF tools, or the serial ports' enumeration) with its next step; absence is an answer only where it is the fact asked |
 
 A board's start policy belongs to its chip profile: `reset` (the writer's
 hard reset starts the image, esp32s31) or `power-on` (the writer leaves the
@@ -30,14 +24,10 @@ silent). A board whose ladder lists `power` on a hub port that is not found
 sysfs unreadable) is refused there with the cause: its image stays written
 and not started.
 
-A read of the host that fails is a refusal, never "nothing there": a sysfs
-that cannot be read lists no board as absent and switches no port, an
-enumeration of the serial ports that fails is no board off USB (so no
-download entry by power), and a console that cannot be opened is no empty
-console. The two second ways that stay are taken only on an absence: a
-board without a `/dev/serial/by-id` link is reached by its enumerated
-port, and a reset whose own read held no ROM line has its console read
-again once its port is back. A board's restart takes the first rung of its
+A read of the host that fails is a refusal here too: a sysfs that cannot be
+read switches no port, and an enumeration of the serial ports that fails is no
+board off USB, so no download entry by power. A reset whose own read held no
+ROM line has its console read again once its port is back. A board's restart takes the first rung of its
 ladder and only it: a ladder without a reset is refused, and a rung that
 fails is the failure by its name (`RestartFailed`), carrying the rung's own
 error, which says whether the board was touched; no other is tried.

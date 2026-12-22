@@ -69,7 +69,11 @@ fn a_watch_that_cannot_be_read_powers_the_port_on_again_and_is_the_fault() {
             switched.borrow_mut().push(action.to_owned());
             Ok(())
         },
-        || Err(crate::host::Unreadable::Ports("no udev".to_owned())),
+        || {
+            Err(oer_board_device::host::Unreadable::Ports(
+                "no udev".to_owned(),
+            ))
+        },
     )
     .unwrap_err()
     .to_string();

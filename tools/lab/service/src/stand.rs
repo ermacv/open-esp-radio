@@ -46,7 +46,7 @@ pub struct StandDrivers {
     /// The file system the stand file, the receipts and the inventory's
     /// sysfs are read in and the device cache is written in. A board's
     /// recorded chip is read, and its ports enumerated, on the host
-    /// (`oer_tools_lab_board::devices`).
+    /// (`oer_board_device::devices`).
     fs: Arc<dyn oer_tools_os_durable::FileSystem>,
     /// The repository the service was built from: the chip profiles.
     root: PathBuf,
@@ -152,8 +152,8 @@ impl StandDrivers {
     }
 
     /// The user's receipts, in the drivers' file system.
-    fn store(&self) -> Result<oer_tools_lab_board::image::Store> {
-        oer_tools_lab_board::image::Store::open(Arc::clone(&self.fs)).map_err(text)
+    fn store(&self) -> Result<oer_board_device::image::Store> {
+        oer_board_device::image::Store::open(Arc::clone(&self.fs)).map_err(text)
     }
 
     fn stand(&self) -> Result<Stand> {
@@ -183,7 +183,7 @@ impl StandDrivers {
         // A board that is re-enumerating returns within this wait; one that
         // does not is an error, never a stand-in path a reset would open.
         let port =
-            oer_tools_lab_board::discovery::wait_for(&entry.device_id().map_err(text)?, REATTACH)
+            oer_board_device::discovery::wait_for(&entry.device_id().map_err(text)?, REATTACH)
                 .map_err(text)?
                 .ok_or_else(|| format!("board `{}` is not attached", entry.id))?;
         Ok((
@@ -240,20 +240,20 @@ impl StandDrivers {
         let chips = oer_tools_chip_profile::Profile::all(&oer_tools_os_durable::Host, &self.root)
             .map_err(text)?;
         let mut found = Vec::new();
-        for device in oer_tools_lab_board::devices().map_err(text)? {
+        for device in oer_board_device::devices().map_err(text)? {
             let mac = device.mac.to_string();
             let _turn = self.owner(&mac).take(stop)?;
             let chip = match device.chip.clone() {
                 Some(chip) => chip,
                 None => {
-                    let name = oer_tools_lab_board::flash::detect(&device.port).map_err(text)?;
+                    let name = oer_board_device::flash::detect(&device.port).map_err(text)?;
                     let profile = chips
                         .iter()
                         .find(|profile| profile.facts.espflash_chip == name)
                         .ok_or_else(|| {
                             format!("board {mac} is an {name}, which no chip profile names")
                         })?;
-                    oer_tools_lab_board::device::remember_chip(
+                    oer_board_device::device::remember_chip(
                         self.fs.as_ref(),
                         &device.mac,
                         &profile.facts.id,
@@ -297,7 +297,7 @@ impl StandDrivers {
         board: &ProfiledBoard,
         owner: &str,
         image: &ImageIdentity,
-        receipt: &oer_tools_lab_board::image::Receipt,
+        receipt: &oer_board_device::image::Receipt,
     ) -> Result<()> {
         let application = receipt
             .segment("application")
@@ -366,8 +366,8 @@ fn settling(stand: &Stand, mac: &str) -> Result<Option<ResetPath>> {
 }
 
 /// What `board`'s flash holds, as its receipt says; the journal is history.
-fn carried(store: &oer_tools_lab_board::image::Store, board: &Board) -> Result<String> {
-    use oer_tools_lab_board::image::State;
+fn carried(store: &oer_board_device::image::Store, board: &Board) -> Result<String> {
+    use oer_board_device::image::State;
     Ok(match store.state(board.mac()).map_err(text)? {
         Some(State::Started { receipt }) => format!(
             "{} (bundle {}), written by {}",
@@ -414,9 +414,9 @@ impl Drivers for StandDrivers {
         let stand = self.stand().ok();
         // A sysfs that could not be read refuses the inventory: no board is
         // listed as absent on it.
-        let devices = Path::new(oer_tools_lab_board::hub::SYSFS_USB_DEVICES);
+        let devices = Path::new(oer_board_device::boards::SYSFS_USB_DEVICES);
         let boards =
-            oer_tools_lab_board::boards::attached_in(self.fs.as_ref(), devices).map_err(text)?;
+            oer_board_device::boards::attached_in(self.fs.as_ref(), devices).map_err(text)?;
         // Read once: a report that could not be read or parsed is every
         // board's cause.
         let report = oer_tools_lab_board::power::hubs(self.parent).map_err(text);
@@ -448,7 +448,7 @@ impl Drivers for StandDrivers {
     }
 
     fn attached(&self) -> Result<Vec<(String, String)>> {
-        Ok(oer_tools_lab_board::discovery::attached()
+        Ok(oer_board_device::discovery::attached()
             .map_err(text)?
             .into_iter()
             .filter_map(|port| Some((port.port, port.mac?.to_string())))
@@ -604,7 +604,7 @@ impl Drivers for StandDrivers {
             }
             Operation::Describe { board } => {
                 let (board, _) = self.described(board, claims)?;
-                let port = oer_tools_lab_board::discovery::port_of(board.mac())
+                let port = oer_board_device::discovery::port_of(board.mac())
                     .map_err(text)?
                     .map_or_else(|| "no port".to_owned(), |port| port.display().to_string());
                 let image = carried(&self.store()?, &board)?;
@@ -688,16 +688,16 @@ fn into_console<S: IntoConsole>(steps: &mut S) -> Result<serde_json::Value> {
 struct BoardIntoConsole<'a> {
     stand: &'a StandDrivers,
     board: &'a ProfiledBoard,
-    store: &'a oer_tools_lab_board::image::Store,
+    store: &'a oer_board_device::image::Store,
     bundle: &'a oer_tools_image_bundle::ImageBundle,
     image: &'a ImageIdentity,
     owner: &'a str,
     io: &'a OperationIo,
-    started: Option<oer_tools_lab_board::image::Receipt>,
+    started: Option<oer_board_device::image::Receipt>,
 }
 
 impl<'a> IntoConsole for BoardIntoConsole<'a> {
-    type Written = oer_tools_lab_board::image::Written<'a>;
+    type Written = oer_board_device::image::Written<'a>;
     type Console = BoardConsole;
 
     fn write(&mut self) -> Result<Self::Written> {
@@ -766,7 +766,7 @@ fn inventory(
     stand: Option<&Stand>,
     report: std::result::Result<&[oer_tools_lab_model::hubs::HubStatus], &str>,
     devices: &Path,
-    boards: &[oer_tools_lab_board::boards::Attached],
+    boards: &[oer_board_device::boards::Attached],
 ) -> Vec<oer_tools_lab_client::protocol::AttachedBoard> {
     boards
         .iter()
@@ -808,7 +808,7 @@ mod tests;
 fn examination_json(
     examination: &oer_tools_lab_board::stand::BoardExamination,
 ) -> serde_json::Value {
-    use oer_tools_lab_board::openocd::HartState;
+    use oer_board_device::openocd::HartState;
     let harts = examination
         .harts
         .iter()

@@ -2,7 +2,7 @@
 //! MAC: the `/dev/serial/by-id` link udev names after the board, which
 //! survives a power cycle that gives it another `/dev/ttyACM*`.
 
-pub use oer_tools_lab_model::device_id::DeviceId;
+use oer_board_identity::DeviceId;
 
 use std::{
     path::{Path, PathBuf},

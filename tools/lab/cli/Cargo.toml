@@ -10,6 +10,7 @@ description = "The client commands of cargo stand: the shared stand's queue, lea
 
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
+oer-board-identity = { path = "../../../board/identity" }
 oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-tools-chip-facts = { path = "../../chip/facts" }
 oer-tools-repository-command-tree = { path = "../../repository/command-tree" }

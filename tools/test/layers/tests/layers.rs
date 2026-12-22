@@ -1446,7 +1446,7 @@ fn role(path: &str) -> Option<Role> {
         // `device`, by the path and never by the package's name.
         (Some("devices"), Some(_)) if parts.next() == Some("device") => Role::Device,
         (Some("examples"), _) | (Some("hil"), Some("probes")) => Role::Image,
-        (Some("tools" | "analysis"), _) => Role::Tool,
+        (Some("tools" | "analysis" | "board"), _) => Role::Tool,
         _ => return None,
     })
 }
@@ -3821,8 +3821,8 @@ fn product_reaches_a_tool(from: &Member, to: &Member) -> bool {
     role(&to.path) == Some(Role::Tool) && role(&from.path) != Some(Role::Tool)
 }
 
-/// Nothing depends on an image or on a host program (a package of `tools/` or
-/// `analysis/` with a binary target) through a normal dependency.
+/// Nothing depends on an image or on a host program (a package of a root of
+/// the developer's machine with a binary target) through a normal dependency.
 const NO_EDGE_ON_AN_IMAGE_OR_PROGRAM: &[Deviation] = &[];
 
 /// `soc/espressif/family` depends on no chip, through a normal or a build
@@ -3990,7 +3990,9 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
 
 /// Whether `path` lies in a root of the developer's machine alone.
 fn on_the_developers_machine(path: &str) -> bool {
-    path.starts_with("tools/") || path.starts_with("analysis/")
+    ["tools/", "analysis/", "board/"]
+        .iter()
+        .any(|root| path.starts_with(root))
 }
 
 /// Whether a package under `analysis/` may depend on the workspace package at
@@ -3999,16 +4001,18 @@ fn analysis_may_take(path: &str) -> bool {
     path.starts_with("analysis/") || path.starts_with("portable/")
 }
 
-/// The edges, normal, build and dev, by which a package under
-/// `analysis` takes a workspace package it may not.
-fn analysis_breaches(
+/// The edges, normal, build and dev, by which a package under `root` takes a
+/// workspace package `may_take` refuses it.
+fn root_breaches(
+    root: &str,
+    may_take: fn(&str) -> bool,
     packages: &BTreeMap<String, toml::Value>,
     workspace: &toml::Value,
     paths: &BTreeMap<String, String>,
 ) -> BTreeSet<String> {
     packages
         .iter()
-        .filter(|(path, _)| path.starts_with("analysis/"))
+        .filter(|(path, _)| path.starts_with(root))
         .flat_map(|(from, manifest)| {
             ["dependencies", "build-dependencies", "dev-dependencies"]
                 .into_iter()
@@ -4016,7 +4020,7 @@ fn analysis_breaches(
                     disallowed_workspace_dependencies(
                         &scoped_dependencies(manifest, workspace, table),
                         paths,
-                        |_, path| analysis_may_take(path),
+                        |_, path| may_take(path),
                     )
                     .into_iter()
                     .map(move |breach| format!("{from} [{table}]: {breach}"))
@@ -4033,7 +4037,9 @@ fn the_analyzer_takes_only_the_analyzer_and_portable() {
     let root = root();
     let workspace = read_toml(&root.join("Cargo.toml"));
     let packages = packages(&root);
-    let found = analysis_breaches(
+    let found = root_breaches(
+        "analysis/",
+        analysis_may_take,
         &packages,
         &workspace["workspace"],
         &workspace_package_paths(),
@@ -4070,7 +4076,9 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
         toml::from_str(&format!("[{table}]\n{entries}")).expect("manifest")
     };
     let of = |path: &str, manifest: toml::Value| {
-        analysis_breaches(
+        root_breaches(
+            "analysis/",
+            analysis_may_take,
             &BTreeMap::from([(path.to_owned(), manifest)]),
             &workspace,
             &paths,
@@ -4114,6 +4122,33 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
         )
         .is_empty()
     );
+}
+
+/// Whether a package under `board/` may depend on the workspace package at
+/// `path`: anything of the host's but the laboratory.
+fn board_may_take(path: &str) -> bool {
+    path.starts_with("portable/")
+        || (on_the_developers_machine(path) && !path.starts_with("tools/lab/"))
+}
+
+/// Who has a board and no laboratory needs nothing of `tools/lab/`: no package
+/// of `board/` takes it, by any edge.
+#[test]
+fn a_board_needs_no_laboratory() {
+    let root = root();
+    let workspace = read_toml(&root.join("Cargo.toml"));
+    let found = root_breaches(
+        "board/",
+        board_may_take,
+        &packages(&root),
+        &workspace["workspace"],
+        &workspace_package_paths(),
+    );
+    assert!(found.is_empty(), "{found:?}");
+    assert!(board_may_take("tools/image/bundle") && board_may_take("board/identity"));
+    for refused in ["tools/lab/model", "soc/espressif/esp32s31/hal", "oer"] {
+        assert!(!board_may_take(refused), "{refused}");
+    }
 }
 
 #[test]
@@ -5398,7 +5433,15 @@ const FIRMWARE_SOURCES_INCLUDED: &[Deviation] = &[];
 fn no_package_outside_firmware_includes_an_image_source() {
     let root = root();
     let mut found = BTreeSet::new();
-    for directory in ["protocols", "portable", "soc", "tools", "analysis", "oer"] {
+    for directory in [
+        "protocols",
+        "portable",
+        "soc",
+        "tools",
+        "analysis",
+        "board",
+        "oer",
+    ] {
         firmware_inclusions(&Host, &root, &root.join(directory), &mut found)
             .expect("the sources are readable");
     }
@@ -10839,6 +10882,42 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_UNOWNED_ROWS,
     ),
     (
+        "board/device/src/lib.rs",
+        "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "board/device/src/lib.rs",
+        "clippy::arithmetic_side_effects",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "board/device/src/lib.rs",
+        "clippy::expect_used",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "board/device/src/lib.rs",
+        "clippy::indexing_slicing",
+        1,
+        "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "board/device/src/lib.rs",
+        "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "board/device/src/lib.rs",
+        "let_underscore_drop",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
         "analysis/blobray-analysis/src/lib.rs",
         "clippy::cast_lossless",
         1,
@@ -11818,37 +11897,13 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/lab/board/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/board/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
         "tools/lab/board/src/lib.rs",
-        "clippy::expect_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/lab/board/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/lab/board/src/lib.rs",
         "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/board/src/lib.rs",
-        "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),

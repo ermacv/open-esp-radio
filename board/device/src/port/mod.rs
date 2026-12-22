@@ -1,4 +1,4 @@
-//! A board's serial port: the one opener of every serial line the stand
+//! A board's serial port: the one opener of every serial line the host
 //! uses, for consoles, resets, flash writes, the DUT session and peer
 //! consoles.
 //!

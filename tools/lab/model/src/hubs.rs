@@ -20,7 +20,7 @@ pub struct PortStatus {
     pub connected: bool,
     /// The attached device's `vid:pid` and, when its description ends in
     /// one, its MAC (an Espressif USB Serial/JTAG port's serial number).
-    pub device: Option<(String, Option<crate::device_id::DeviceId>)>,
+    pub device: Option<(String, Option<oer_board_identity::DeviceId>)>,
 }
 
 /// A line of `uhubctl`'s report that is neither of the two shapes it
@@ -126,7 +126,7 @@ pub fn parse(report: &str) -> Result<Vec<HubStatus>, UnreadLine> {
             let serial = device
                 .split_whitespace()
                 .last()
-                .and_then(|last| crate::device_id::DeviceId::parse(last).ok());
+                .and_then(|last| oer_board_identity::DeviceId::parse(last).ok());
             Some((id, serial))
         });
         hub.ports.push(PortStatus {

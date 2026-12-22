@@ -4,7 +4,7 @@
 with a `bundle.json` manifest, the runtime ELF, the encoded flash contents and
 the gate reports. The crate holds the format only. `oer-tools-image-build` fills and
 publishes a bundle, `oer-tools-image-checks` examines the ELF files of one, and a
-flash writer (`oer-tools-lab-board`) reads one; none of the readers needs the build
+flash writer (`oer-board-device`) reads one; none of the readers needs the build
 pipeline or its analysis layers.
 
 An `ImageBundle` is one directory with a `bundle.json` and these files:

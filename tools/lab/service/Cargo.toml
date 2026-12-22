@@ -13,6 +13,8 @@ oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-tools-image-bundle = { path = "../../image/bundle" }
 oer-tools-lab-arbiter = { path = "../arbiter" }
 oer-tools-lab-client = { path = "../client" }
+oer-board-device = { path = "../../../board/device" }
+oer-board-identity = { path = "../../../board/identity" }
 oer-tools-lab-board = { path = "../board" }
 oer-tools-lab-model = { path = "../model" }
 oer-tools-lab-records = { path = "../records" }

@@ -1,7 +1,8 @@
 # Tools
 
 What runs on the developer's machine, by domain; the analyzer of binaries is a
-root of its own, [`analysis/`](../analysis/blobray-README.md). A domain holds
+root of its own, [`analysis/`](../analysis/blobray-README.md), and so are the operations on one
+attached board, [`board/`](../board/README.md). A domain holds
 its libraries and its program; the layout and its rules are
 [docs/repository-layout.md](../docs/repository-layout.md).
 
@@ -19,8 +20,8 @@ tools/
   registers/  the register model and its generation; cli/ is `cargo registers`
   image/      the image pipeline: bundle format, build, checks, stack analysis, ESP-IDF; cli/ is `cargo fw`,
               linker/ the image linker rustc runs
-  lab/        the stand: board/ the boards (their USB place, hub port, power, consoles,
-              writes), router/ the lab router and its SSH, leases, fixtures, records/ the
+  lab/        the stand: board/ what it adds to a board (its hub port, power, ladder of
+              resets), router/ the lab router and its SSH, leases, fixtures, records/ the
               records the stand's programs exchange and store; cli/ is `cargo stand`,
               fixture/ the Linux fixture contract (a library), fixture-helpers/ the
               Linux helper programs, linux-net/ their provider
@@ -87,7 +88,7 @@ advisory database is fetched into `$CARGO_HOME/advisory-dbs`, the default
 | Inspect the image artifact format | [Image bundle](image/bundle/README.md) |
 | Audit a source-only PHY archive | [PHY archive audit](vendor/cli/PHY_ARCHIVE.md) |
 | Fetch pinned vendor inputs | [Pins library](pins/artifacts/README.md), `cargo pins` |
-| Share the stand: queue, leases, boards | [Arbiter](lab/arbiter/README.md), [board I/O](lab/board/STAND.md), `cargo stand --help` |
+| Share the stand: queue, leases, boards | [Arbiter](lab/arbiter/README.md), [a board of the stand](lab/board/STAND.md), `cargo stand --help` |
 | Read or change a record of the stand (a claim, a journal event, the status, a router operation) | [Lab records](lab/records/README.md) |
 | Run a HIL scenario | [`cargo hil`](hil/cli/README.md), [scenarios](../hil/README.md) |
 | Install Linux fixture software | [Fixture contract](lab/fixture/README.md) |

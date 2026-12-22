@@ -35,7 +35,7 @@
 //!
 //! The crate holds only the format: building a bundle is `oer-tools-image-build`,
 //! checking its ELF files is `oer-tools-image-checks`, and a flash writer
-//! (`oer-tools-lab-board`) reads a bundle without either.
+//! (`oer-board-device`) reads a bundle without either.
 
 use std::{
     collections::{BTreeMap, BTreeSet},

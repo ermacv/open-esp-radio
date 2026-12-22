@@ -1452,6 +1452,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-board-device"
+version = "0.1.0"
+dependencies = [
+ "espflash",
+ "oer-board-identity",
+ "oer-tools-chip-facts",
+ "oer-tools-image-bundle",
+ "oer-tools-os-durable",
+ "oer-tools-os-process",
+ "oer-tools-os-serial",
+ "serde",
+ "serde_json",
+ "serialport",
+]
+
+[[package]]
+name = "oer-board-identity"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "oer-devices-ap-octal-psram-device"
 version = "0.1.0"
 dependencies = [
@@ -3487,6 +3511,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "jiff",
+ "oer-board-identity",
  "oer-portable-diagnostics",
  "oer-portable-trace",
  "oer-tools-chip-profile",
@@ -3590,6 +3615,7 @@ dependencies = [
 name = "oer-tools-lab-arbiter"
 version = "0.1.0"
 dependencies = [
+ "oer-board-identity",
  "oer-tools-lab-model",
  "oer-tools-lab-records",
  "oer-tools-os-durable",
@@ -3602,7 +3628,8 @@ dependencies = [
 name = "oer-tools-lab-board"
 version = "0.1.0"
 dependencies = [
- "espflash",
+ "oer-board-device",
+ "oer-board-identity",
  "oer-soc-espressif-family-platform-layout",
  "oer-tools-chip-facts",
  "oer-tools-chip-profile",
@@ -3610,12 +3637,9 @@ dependencies = [
  "oer-tools-lab-model",
  "oer-tools-os-durable",
  "oer-tools-os-process",
- "oer-tools-os-serial",
  "oer-tools-registers-model",
  "oer-tools-vendor-boot-chain",
  "serde",
- "serde_json",
- "serialport",
 ]
 
 [[package]]
@@ -3623,6 +3647,7 @@ name = "oer-tools-lab-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "oer-board-identity",
  "oer-tools-chip-facts",
  "oer-tools-chip-profile",
  "oer-tools-lab-arbiter",
@@ -3684,11 +3709,11 @@ name = "oer-tools-lab-model"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "oer-board-identity",
  "oer-tools-chip-facts",
  "oer-tools-chip-profile",
  "oer-tools-os-durable",
  "serde",
- "serde_json",
  "toml",
  "toml_edit",
 ]
@@ -3722,6 +3747,8 @@ dependencies = [
 name = "oer-tools-lab-service"
 version = "0.1.0"
 dependencies = [
+ "oer-board-device",
+ "oer-board-identity",
  "oer-soc-espressif-family-platform-layout",
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",

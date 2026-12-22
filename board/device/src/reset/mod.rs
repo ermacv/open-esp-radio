@@ -1,14 +1,9 @@
-//! A board's resets: the USB Serial/JTAG openers and reset sequences, the
-//! rungs of the board's reset ladder.
-//!
-//! The rungs are the board's stand-file `reset` steps in their order: an RTS
-//! pulse on its USB Serial/JTAG port, a system reset through its builtin
-//! USB-JTAG with OpenOCD, and its hub port's power. After them, a board that
-//! resets by power can be put into the ROM's download mode: its port is
-//! powered off and on and, as soon as its USB returns, reset into download
-//! through the USB Serial/JTAG, before a flashed image that switches the
-//! USB Serial/JTAG off runs. A ROM in download mode serves the USB
-//! Serial/JTAG, so the stand can load firmware into the board.
+//! A board's resets over its USB Serial/JTAG: the openers of its port and the
+//! reset sequences on its lines, into the flashed image and into the ROM's
+//! download mode. A ROM in download mode serves the USB Serial/JTAG, so the
+//! host can load firmware into the board. A reset through JTAG is
+//! `crate::openocd`'s; which of them a board takes in which order, and a
+//! reset by its power, are a stand's.
 
 use std::{path::Path, thread, time::Duration};
 
@@ -21,7 +16,7 @@ const APPLICATION_RESET: Duration = Duration::from_millis(200);
 /// DTR, so the lines never pass through the reset-with-boot-strap state
 /// ([`Lines::Released`]).
 ///
-/// This and [`reset_into_application`] are the only ways stand tools open a
+/// This and [`reset_into_application`] are the only ways a tool opens a
 /// board's console, for one command or for a long interactive session alike.
 pub fn open_without_reset(port: &Path) -> std::io::Result<Port> {
     Port::open(port, Settings::CONSOLE)
@@ -43,7 +38,7 @@ pub fn reset_into_application(port: &Path) -> std::io::Result<Port> {
 /// Reset the board at `port` into its ROM's download mode through its USB
 /// Serial/JTAG and return its open console: espflash's `usb-reset` into
 /// download, DTR holding the boot strap across RTS's edge. The ROM serves the
-/// USB Serial/JTAG in that mode, so the stand can load firmware even when the
+/// USB Serial/JTAG in that mode, so the host can load firmware even when the
 /// flashed image switches the USB Serial/JTAG off once it runs.
 pub fn reset_into_download(port: &Path) -> std::io::Result<Port> {
     let mut serial = Port::open(port, Settings::CONSOLE.lines(Lines::Kept))?;

@@ -3,7 +3,6 @@
 //! ports report it as their USB serial number. Every devices-layer API keys
 //! a board by a `DeviceId`, and [`DeviceId::parse`] is the only way to make
 //! one, so two spellings of a MAC never name two boards.
-#![forbid(unsafe_code)]
 
 use serde::{Deserialize, Serialize};
 

@@ -6,22 +6,20 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Board discovery, serial consoles, resets, OpenOCD and receipted image writes under a device lock"
+description = "A board of the stand: its hub port, its power, its ladder of resets and every operation the service runs on it"
 
 [dependencies]
-espflash = { version = "4.7.0", default-features = false, features = ["serialport"] }
 oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-tools-chip-facts = { path = "../../chip/facts" }
 oer-tools-vendor-boot-chain = { path = "../../vendor/boot-chain" }
 oer-soc-espressif-family-platform-layout = { path = "../../../soc/espressif/family/platform/layout" }
+oer-board-device = { path = "../../../board/device" }
+oer-board-identity = { path = "../../../board/identity" }
 oer-tools-lab-model = { path = "../model" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-image-bundle = { path = "../../image/bundle" }
 oer-tools-os-process = { path = "../../os/process" }
 serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
-serialport = { workspace = true }
-oer-tools-os-serial = { path = "../../os/serial" }
 oer-tools-registers-model = { path = "../../registers/model" }
 
 [dev-dependencies]
