@@ -5,6 +5,12 @@ const PSK: [u8; 22] = [
     0x30, 20, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 2, 0, 0,
 ];
 
+/// SAE with MFPC and MFPR, no PMKID and BIP-CMAC-128.
+const SAE: [u8; 28] = [
+    0x30, 26, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 8, 0xc0, 0, 0,
+    0, 0, 0x0f, 0xac, 6,
+];
+
 const fn request<'a>(rsn_ie: ElementOccurrence<'a>) -> ApAssociationSecurityObservation<'a> {
     ApAssociationSecurityObservation {
         capability: CapabilityInformation::from_bytes([0x11, 0]),
@@ -29,7 +35,13 @@ fn wpa2(rsn_ie: &[u8]) -> bool {
 #[test]
 fn the_personal_profile_advertises_its_recorded_element() {
     assert_eq!(AP_WPA2_PERSONAL_RSN_ELEMENT, PSK);
-    for policy in [ApSecurityPolicy::Open, ApSecurityPolicy::Wpa2Personal] {
+    assert_eq!(AP_WPA3_PERSONAL_RSN_ELEMENT, SAE);
+    assert_eq!(AP_SAE_H2E_RSNX_ELEMENT, [244, 1, 0x20]);
+    for policy in [
+        ApSecurityPolicy::Open,
+        ApSecurityPolicy::Wpa2Personal,
+        ApSecurityPolicy::Wpa3Personal,
+    ] {
         assert_eq!(
             policy.advertisement().link_protection(),
             policy.link_protection()
@@ -82,6 +94,59 @@ fn wpa2_refuses_what_it_does_not_offer() {
         rsnxe: ElementOccurrence::Repeated,
         ..good
     }));
+}
+
+#[test]
+fn wpa3_admits_sae_that_protects_its_management_and_nothing_else() {
+    let mut capable = SAE;
+    capable[20] = 0x80;
+    let rsnxe = [244, 1, 0x20];
+    for element in [SAE, capable] {
+        let admitted = admit_sae(&ApAssociationSecurityObservation {
+            rsnxe: ElementOccurrence::Once(&rsnxe),
+            ..request(ElementOccurrence::Once(&element))
+        })
+        .unwrap();
+        assert_eq!(admitted.ies.as_bytes(), [&element[..], &rsnxe].concat());
+        assert!(admitted.sae_h2e);
+    }
+    for (rsnxe, h2e) in [
+        (ElementOccurrence::Absent, false),
+        (ElementOccurrence::Once(&[244, 1, 0]), false),
+        (ElementOccurrence::Once(&[244, 0]), false),
+        (ElementOccurrence::Once(&[244, 2, 0x21, 0]), true),
+    ] {
+        let request = ApAssociationSecurityObservation {
+            rsnxe,
+            ..request(ElementOccurrence::Once(&SAE))
+        };
+        assert_eq!(admit_sae(&request).map(|sae| sae.sae_h2e).ok(), Some(h2e));
+    }
+    // PSK, SAE beside PSK without protected management, SPP required, a cut
+    // element and no Privacy.
+    let mixed = [
+        0x30, 24, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 2, 0, 0, 0x0f, 0xac, 2, 0, 0x0f,
+        0xac, 8, 0, 0,
+    ];
+    let mut spp = SAE;
+    spp[21] = 0x0c;
+    for refused in [&PSK[..], &mixed, &spp, &SAE[..27]] {
+        assert_eq!(
+            admit_sae(&request(ElementOccurrence::Once(refused))).err(),
+            Some(NotOffered)
+        );
+    }
+    let mut mixed = mixed;
+    mixed[24] = 0x80;
+    assert!(admit_sae(&request(ElementOccurrence::Once(&mixed))).is_ok());
+    assert_eq!(
+        admit_sae(&ApAssociationSecurityObservation {
+            capability: CapabilityInformation::from_bytes([1, 0]),
+            ..request(ElementOccurrence::Once(&SAE))
+        })
+        .err(),
+        Some(NotOffered)
+    );
 }
 
 #[test]

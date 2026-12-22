@@ -13,6 +13,7 @@ use oer_protocols_ieee80211_wire::sae::{
 use super::super::token::tests::{Curve, derive};
 use super::super::{SaeCommit, SaeCommitSecret, SaePassword, SaePasswordElement, SaePasswordToken};
 use super::*;
+use oer_portable_crypto::random::RandomRefused;
 
 const SSID: &[u8] = b"byteme";
 const PASSWORD: &[u8] = b"mekmitasdigoat";
@@ -21,6 +22,7 @@ const PLACES: usize = 2;
 const POLICY: SaePolicy = SaePolicy {
     open: 2,
     kept: Duration::from_secs(15),
+    token_period: SaeTokenPeriod::new(Duration::from_secs(60)).unwrap(),
 };
 const METHODS: [SaePwe; 2] = [SaePwe::HashToElement, SaePwe::HuntingAndPecking];
 
@@ -70,6 +72,7 @@ const REPEATED: [&str; 4] = ["check", "multiply", "add", "multiply"];
 struct Bench {
     responder: SaeResponder<PLACES>,
     credential: SaeCredential,
+    tokens: SaeTokenKey,
     curve: Curve,
     random: Random,
     now: u64,
@@ -83,6 +86,7 @@ impl Bench {
                 password: SaePassword::new(password).unwrap(),
                 token: derive(SSID, password, None, &mut Curve::new(None)).unwrap(),
             },
+            tokens: SaeTokenKey::draw(&mut Random::Next(0x10)).unwrap(),
             curve: Curve::new(None),
             random: Random::Next(0x20),
             now: 0,
@@ -95,14 +99,14 @@ impl Bench {
         transaction: AuthenticationTransaction,
         status: StatusCode,
         body: &[u8],
-    ) -> SaeReceived {
+    ) -> SaeReceived<'_> {
         self.responder.receive(
             at(self.now),
             address(peer),
             transaction,
             status,
             body,
-            &mut self.random,
+            &self.tokens,
         )
     }
 
@@ -128,10 +132,15 @@ impl Bench {
             method_status(station.method),
             body,
         );
-        words(&received)
+        words(received)
     }
 
-    fn confirm(&mut self, station: &Station, body: &[u8]) -> SaeReceived {
+    /// Hear a Confirm of `station`, which has a place when it verifies.
+    fn confirm_word(&mut self, station: &Station, body: &[u8]) -> String {
+        words(self.confirm(station, body))
+    }
+
+    fn confirm(&mut self, station: &Station, body: &[u8]) -> SaeReceived<'_> {
         self.receive(
             station.address,
             AuthenticationTransaction::SAE_CONFIRM,
@@ -203,7 +212,7 @@ impl Bench {
                 Exchange::Abandoned => "abandoned",
                 Exchange::Committed { .. } => "committed",
                 Exchange::Accepted { .. } => "accepted",
-                Exchange::Failed(_) => "failed",
+                Exchange::Refused(..) => "refused",
             })
     }
 
@@ -214,9 +223,11 @@ impl Bench {
         let ours = self.responder.reply().expect("our Commit is owed");
         assert_eq!(ours.status, method_status(station.method));
         let keys = station.keys(ours.body.as_bytes());
-        let SaeReceived::Accepted(accepted) = self.confirm(station, &keys.own_confirm(1)) else {
+        let SaeReceived::Proven(proven) = self.confirm(station, &keys.own_confirm(1)) else {
             panic!("the station's Confirm verifies");
         };
+        assert_eq!(proven.peer(), address(station.address));
+        let accepted = proven.admitted();
         assert_eq!(accepted.peer, address(station.address));
         assert_eq!(accepted.method, station.method);
         assert_eq!(accepted.pmk.as_bytes(), keys.pmk().as_bytes());
@@ -235,10 +246,13 @@ fn method_status(method: SaePwe) -> StatusCode {
     }
 }
 
-fn words(received: &SaeReceived) -> String {
+fn words(received: SaeReceived<'_>) -> String {
     match received {
         SaeReceived::Taken => "taken".to_string(),
-        SaeReceived::Accepted(_) => "accepted".to_string(),
+        SaeReceived::Proven(proven) => {
+            proven.admitted();
+            "accepted".to_string()
+        }
         SaeReceived::Dropped(drop) => format!("{drop:?}"),
     }
 }
@@ -412,8 +426,8 @@ fn a_repeated_commit_is_answered_by_the_same_one_and_only_the_keys_are_computed(
                     assert_eq!(bench.curve.asked, REPEATED);
                     assert_eq!(bench.responder.reply(), Some(ours));
                     let keys = station.keys(ours.body.as_bytes());
-                    let received = bench.confirm(&station, &keys.own_confirm(1));
-                    assert_eq!(words(&received), "accepted");
+                    let received = bench.confirm_word(&station, &keys.own_confirm(1));
+                    assert_eq!(received, "accepted");
                 }
                 Some(stop) => {
                     assert_eq!(bench.curve.asked, REPEATED[..=stop]);
@@ -443,7 +457,7 @@ fn an_exchange_given_up_leaves_its_place_to_the_operation_that_is_out() {
         let other = Station::new(2, SaePwe::HashToElement, PASSWORD);
         let third = Station::new(3, SaePwe::HashToElement, PASSWORD);
         for given_up in 0..sequence(method).len() {
-            for by_association in [true, false] {
+            {
                 let mut bench = Bench::new(PASSWORD);
                 bench.commit(&station);
                 for _ in 0..given_up {
@@ -453,11 +467,10 @@ fn an_exchange_given_up_leaves_its_place_to_the_operation_that_is_out() {
                 let operation = bench.responder.operation(&bench.credential).unwrap();
                 let completion = bench.curve.run(operation);
                 assert!(bench.responder.computing());
-                if by_association {
-                    bench.responder.associated(address(station.address));
-                } else {
-                    bench.responder.stop();
-                }
+                // Its client's association gives nothing of it up.
+                bench.responder.associated(address(station.address));
+                assert_eq!(bench.places(), ["computing", "free"]);
+                bench.responder.stop();
                 assert_eq!(bench.places(), ["abandoned", "free"]);
                 assert!(bench.responder.computing(), "a network that stops waits");
                 // Another station waits in the other place, and a third one
@@ -490,14 +503,6 @@ fn a_stop_frees_every_exchange_that_has_nothing_on_its_way() {
     assert_eq!(bench.places(), ["free", "free"]);
     assert!(!bench.responder.computing());
     assert_eq!(bench.replies(), "");
-    // Nor is a token of the run before one of the next.
-    let others = [3, 4, 5].map(|last| Station::new(last, SaePwe::HashToElement, PASSWORD));
-    for station in &others {
-        bench.commit(station);
-    }
-    let proof = token(&mut bench, SaePwe::HashToElement);
-    bench.responder.stop();
-    assert_eq!(bench.commit_with(&others[2], Some(&proof)), "Token");
     // An operation that is owed and not handed out is nobody's either.
     bench.commit(&first);
     assert!(bench.step());
@@ -636,8 +641,8 @@ fn the_groups_a_station_was_refused_before_are_the_keyseed_s_salt() {
             station.commit.values(),
             theirs,
         );
-        let received = bench.confirm(&station, &keys.own_confirm(1));
-        assert_eq!(words(&received), "accepted", "{groups:?}");
+        let received = bench.confirm_word(&station, &keys.own_confirm(1));
+        assert_eq!(received, "accepted", "{groups:?}");
         // Under zeros it would be another key.
         let other = station.keys(ours.body.as_bytes());
         assert_ne!(other.pmk().as_bytes(), keys.pmk().as_bytes());
@@ -649,29 +654,29 @@ fn a_confirm_counts_only_for_the_keys_that_are_there() {
     let mut bench = Bench::new(PASSWORD);
     let station = Station::new(1, SaePwe::HashToElement, PASSWORD);
     let nothing = [0; SAE_CONFIRM_LEN];
-    assert_eq!(words(&bench.confirm(&station, &nothing)), "State");
+    assert_eq!(bench.confirm_word(&station, &nothing), "State");
     bench.commit(&station);
-    assert_eq!(words(&bench.confirm(&station, &nothing)), "State");
+    assert_eq!(bench.confirm_word(&station, &nothing), "State");
     bench.step();
-    assert_eq!(words(&bench.confirm(&station, &nothing)), "State");
+    assert_eq!(bench.confirm_word(&station, &nothing), "State");
     bench.compute();
     let ours = bench.responder.reply().unwrap();
     // A wrong one and a cut one change nothing.
-    assert_eq!(words(&bench.confirm(&station, &nothing)), "taken");
+    assert_eq!(bench.confirm_word(&station, &nothing), "taken");
     assert_eq!(bench.replies(), "1: confirm 15");
-    assert_eq!(words(&bench.confirm(&station, &nothing[..9])), "taken");
+    assert_eq!(bench.confirm_word(&station, &nothing[..9]), "taken");
     assert_eq!(bench.replies(), "1: confirm 1");
     assert_eq!(bench.responder.counts().wrong_confirms, 1);
     assert_eq!(bench.places(), ["committed", "free"]);
     let keys = station.keys(ours.body.as_bytes());
     assert_eq!(
-        words(&bench.confirm(&station, &keys.own_confirm(7))),
+        bench.confirm_word(&station, &keys.own_confirm(7)),
         "accepted"
     );
     let first = bench.responder.reply().unwrap();
     // Ours answers any later one, unchecked, and accepts nobody again.
     for later in [keys.own_confirm(8), nothing] {
-        assert_eq!(words(&bench.confirm(&station, &later)), "taken");
+        assert_eq!(bench.confirm_word(&station, &later), "taken");
         assert_eq!(bench.responder.reply(), Some(first));
     }
     assert_eq!(bench.responder.counts().wrong_confirms, 1);
@@ -687,10 +692,7 @@ fn a_station_with_another_password_fails_at_its_confirm() {
         bench.compute();
         let ours = bench.responder.reply().unwrap();
         let keys = station.keys(ours.body.as_bytes());
-        assert_eq!(
-            words(&bench.confirm(&station, &keys.own_confirm(1))),
-            "taken"
-        );
+        assert_eq!(bench.confirm_word(&station, &keys.own_confirm(1)), "taken");
         assert_eq!(bench.replies(), "1: confirm 15");
         assert_eq!(
             bench.responder.counts(),
@@ -723,7 +725,7 @@ fn a_reflected_commit_and_a_repeated_accepted_scalar_begin_nothing() {
         "Reflected"
     );
     let keys = station.keys(ours.body.as_bytes());
-    bench.confirm(&station, &keys.own_confirm(1));
+    bench.confirm_word(&station, &keys.own_confirm(1));
     bench.replies();
     assert_eq!(bench.commit(&station), "taken");
     assert_eq!(bench.replies(), "1: commit 1");
@@ -735,7 +737,7 @@ fn a_reflected_commit_and_a_repeated_accepted_scalar_begin_nothing() {
         StatusCode::UNSPECIFIED_FAILURE,
         &[],
     );
-    assert_eq!(words(&refused), "NotServed");
+    assert_eq!(words(refused), "NotServed");
 }
 
 /// The token a station was given in the reply that is owed.
@@ -770,8 +772,22 @@ fn a_flood_needs_tokens_and_takes_only_places_that_wait_for_a_confirm() {
         // Nobody awaits a Confirm: no place, whatever the token.
         assert_eq!(bench.commit_with(&stations[2], Some(&proof)), "taken");
         assert_eq!(bench.replies(), "3: commit 17");
-        // It served once.
-        assert_eq!(bench.commit_with(&stations[2], Some(&proof)), "Token");
+        // It is good again, in its period and the next one.
+        let period = 60_000_000;
+        for (now, expected) in [
+            (0, "taken"),
+            (2 * period - 1, "taken"),
+            (2 * period, "Token"),
+        ] {
+            let before = core::mem::replace(&mut bench.now, now);
+            assert_eq!(
+                bench.commit_with(&stations[2], Some(&proof)),
+                expected,
+                "{now}"
+            );
+            bench.replies();
+            bench.now = before;
+        }
         // The present stations need none: a repeat takes its own place.
         assert_eq!(bench.commit(&stations[1]), "taken");
         bench.compute();
@@ -796,20 +812,73 @@ fn a_flood_needs_tokens_and_takes_only_places_that_wait_for_a_confirm() {
         assert_eq!(bench.curve.asked, sequence(method));
         let ours = bench.responder.reply().unwrap();
         let keys = stations[2].keys(ours.body.as_bytes());
-        let received = bench.confirm(&stations[2], &keys.own_confirm(1));
-        assert_eq!(words(&received), "accepted");
+        let received = bench.confirm_word(&stations[2], &keys.own_confirm(1));
+        assert_eq!(received, "accepted");
     }
 }
 
+/// Below the policy's number of open exchanges and without a free place a
+/// Commit needs a token too: an accepted exchange is not open, and it keeps
+/// its place.
 #[test]
-fn a_token_needs_a_key_and_a_reply_its_place() {
+fn without_a_free_place_a_commit_below_the_threshold_needs_a_token() {
+    let mut bench = Bench::new(PASSWORD);
+    let stations = [1, 2, 3].map(|last| Station::new(last, SaePwe::HashToElement, PASSWORD));
+    bench.authenticate(&stations[0]);
+    bench.commit(&stations[1]);
+    bench.compute();
+    bench.replies();
+    assert_eq!(bench.places(), ["accepted", "committed"]);
+    assert_eq!(bench.commit(&stations[2]), "taken");
+    assert_eq!(bench.replies(), "3: commit 76");
+    assert_eq!(bench.places(), ["accepted", "committed"]);
+}
+
+/// The station knows the password, and the access point has no place for it:
+/// its Confirm is refused, and its exchange is over.
+#[test]
+fn a_proven_station_without_a_place_is_told_so_and_one_let_go_asks_again() {
+    let mut bench = Bench::new(PASSWORD);
+    let station = Station::new(1, SaePwe::HashToElement, PASSWORD);
+    bench.commit(&station);
+    bench.compute();
+    let ours = bench.responder.reply().unwrap();
+    let confirm = station.keys(ours.body.as_bytes()).own_confirm(1);
+    let SaeReceived::Proven(proven) = bench.confirm(&station, &confirm) else {
+        panic!("the station's Confirm verifies");
+    };
+    drop(proven);
+    assert_eq!(bench.replies(), "");
+    assert_eq!(bench.places(), ["committed", "free"]);
+    let SaeReceived::Proven(proven) = bench.confirm(&station, &confirm) else {
+        panic!("the station's Confirm verifies again");
+    };
+    proven.no_place();
+    assert_eq!(bench.replies(), "1: confirm 17");
+    assert_eq!(bench.places(), ["free", "free"]);
+}
+
+/// An operation that outlives its network says nothing to the next one.
+#[test]
+fn an_operation_without_a_network_frees_its_place() {
+    let mut bench = Bench::new(PASSWORD);
+    bench.commit(&Station::new(1, SaePwe::HashToElement, PASSWORD));
+    let operation = bench.responder.operation(&bench.credential).unwrap();
+    let completion = bench.curve.run(operation);
+    bench.responder.stop();
+    assert_eq!(bench.places(), ["abandoned", "free"]);
+    bench.responder.discarded(completion);
+    assert_eq!(bench.places(), ["free", "free"]);
+    assert!(!bench.responder.computing());
+    assert_eq!(bench.responder.counts(), SaeCounts::default());
+}
+
+#[test]
+fn a_refusal_needs_its_place_and_our_commit_random_numbers() {
     let mut bench = Bench::new(PASSWORD);
     let stations = [1, 2, 3, 4].map(|last| Station::new(last, SaePwe::HashToElement, PASSWORD));
     bench.commit(&stations[0]);
     bench.commit(&stations[1]);
-    bench.random = Random::Spent;
-    assert_eq!(bench.commit(&stations[2]), "NoRandom");
-    bench.random = Random::Next(0x20);
     assert_eq!(bench.commit(&stations[2]), "taken");
     assert_eq!(bench.commit(&stations[3]), "ReplyBusy");
     assert_eq!(bench.replies(), "3: commit 76");
@@ -817,7 +886,13 @@ fn a_token_needs_a_key_and_a_reply_its_place() {
     bench.random = Random::Spent;
     bench.compute();
     assert_eq!(bench.replies(), "1: commit 1, 2: commit 1");
-    assert_eq!(bench.responder.counts(), SaeCounts::default());
+    assert_eq!(
+        bench.responder.counts(),
+        SaeCounts {
+            no_random: 2,
+            ..SaeCounts::default()
+        }
+    );
 }
 
 #[test]
@@ -834,7 +909,7 @@ fn an_exchange_that_does_not_go_on_ends_in_time() {
     let ours = bench.responder.reply().unwrap();
     let keys = station.keys(ours.body.as_bytes());
     bench.now = 5_000;
-    bench.confirm(&station, &keys.own_confirm(1));
+    bench.confirm_word(&station, &keys.own_confirm(1));
     assert_eq!(bench.responder.deadline(), Some(at(5_000 + kept)));
     bench.responder.settle(at(4_999 + kept));
     assert_eq!(bench.places(), ["accepted", "free"]);
@@ -922,13 +997,12 @@ fn received_sae_never_panics_full() {
 fn the_sizes_of_an_exchange() {
     use core::mem::size_of;
     std::println!(
-        "exchange {}, computing {}, committed keys {}, own commit {}, responder of 4 {}, tokens {}",
+        "exchange {}, computing {}, committed keys {}, own commit {}, responder of 4 {}",
         size_of::<Exchange>(),
         size_of::<Computing>(),
         size_of::<SaeKeys>(),
         size_of::<OwnCommit>(),
         size_of::<SaeResponder<4>>(),
-        size_of::<SaeComebackTokens>(),
     );
     assert!(size_of::<Exchange>() <= size_of::<Computing>() + 16);
 }

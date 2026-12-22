@@ -252,8 +252,6 @@ Module map:
   the TIM's decision;
 - `station`: the application's vocabulary (lifecycle stages, fault reasons,
   reconnect policy);
-- `sa_query`: the SA Query procedure of an association under management
-  frame protection;
 - `link_monitor`: beacon-loss decisions;
 - the station's SAE PMKSA cache, `oer_protocols_ieee80211_core_security_rsn::pmksa::PmksaCache` keyed
   by BSSID and SSID, owned by the station across connections;

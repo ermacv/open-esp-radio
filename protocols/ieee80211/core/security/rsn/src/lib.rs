@@ -86,6 +86,7 @@ mod mac;
 pub mod management_ccmp;
 pub mod nonce;
 pub mod pmksa;
+pub mod sa_query;
 pub mod sae;
 pub mod state;
 pub mod supplicant;

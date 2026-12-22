@@ -30,8 +30,6 @@ modification notice:
 
 - chips/family/radio/modem-clock (Apache-2.0):
   components/esp_hw_support/modem/modem_clock.c
-- protocols/ieee80211/core/security/rsn/src/sae/responder.rs (crate Apache-2.0):
-  components/wpa_supplicant/esp_supplicant/src/esp_wpa3.c
 
 Facts only (register sequences, values, call order) in the ESP32-S31 HAL and
 PAC, cited by SOURCE lines and evidence identifiers.
@@ -140,9 +138,6 @@ Partly ported and modified:
 
 - protocols/ieee80211/core/security/rsn/src/sae.rs: src/common/sae.c and
   dragonfly.c
-- protocols/ieee80211/core/security/rsn/src/authenticator/sae.rs:
-  src/ap/ieee802_11.c (handle_auth_sae, sae_sm_step), src/ap/ap_config.h,
-  src/common/sae.c
 - protocols/ieee80211/core/security/rsn/src/pmksa.rs: src/ap/pmksa_cache_auth.c
   and src/ap/wpa_auth.c (the authenticator's cache), src/rsn_supp/pmksa_cache.c
   and src/rsn_supp/wpa.c (the supplicant's)

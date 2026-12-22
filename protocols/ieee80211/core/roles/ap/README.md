@@ -2,22 +2,26 @@
 
 `oer-protocols-ieee80211-core-roles-ap`: the access point's control plane as
 one sans-IO machine, `machine::AccessPoint`. It decides who is a client, in
-which state and with which keys, for an Open or a WPA2-Personal network. No
-other crate uses it yet.
+which state and with which keys, for an Open, a WPA2-Personal or a
+WPA3-Personal network. No other crate uses it yet.
 
 The machine is built once in its place, with a place for each of `CLIENTS`
-clients, and serves any number of runs there. It carries no data, holds no
-port token and touches no clock. What came is handed in (`receive`,
-`frame_ended`, `pairwise_key_ended`, `group_key_ended`, `power`, `stranger`,
-the commands); then `poll_action` is carried out until it answers `None`.
+clients and of `EXCHANGES` SAE exchanges at a time, and serves any number of
+runs there. It carries no data, holds no port token and touches no clock. What
+came is handed in (`receive`, `frame_ended`, `pairwise_key_ended`,
+`group_key_ended`, `computed`, `power`, `polled`, `stranger`, the commands);
+then `poll_action` is carried out until it answers `None`.
 What needs an answer at once is an `ApAsk`, resumed by its `answer`: for whom
 an MSDU waits, the group key's last packet number, when a client was last
 heard.
 
 | Module | Holds |
 | --- | --- |
-| `machine` | The network and its run, the admission of clients, the replies and the frames |
+| `machine` | The inputs, the steps, the replies and the frames |
+| `machine::run` | The network's security, its run and the run's keys |
+| `machine::admission` | The place of a newcomer, and the association a client may begin |
 | `client` | One client: a sum by state, what moves it, and what it owes as a view of the state that owes it |
+| `client::protection` | An authorized client's protected management frames and the SA Query of each side |
 | `profile` | The network: its name, security, channel, beacon and number of clients |
 | `policy` | The application's numbers |
 | `security_policy` | What a network offers in its RSN element and whom it admits |
@@ -31,11 +35,11 @@ table, run through the public calls.
 | State | What exists in it |
 | --- | --- |
 | Free | nothing |
-| Authenticated | the address, its response, a deadline to associate |
+| Authenticated | the address, what it proved (nothing, or the password by SAE), its response, a deadline to associate |
 | Associating | the request's facts, the start (open, or the handshake), and how far the former link, its key and the response are |
-| Handshaking | the handshake and where its present message stands; the pairwise key is written between Message 2 and Message 3 |
-| Authorized | the key's place, what the link's holder and the application were told, when its silence is asked after |
-| Leaving | the cause and what is left: the link's end, the frames that tell it, the key's removal |
+| Handshaking | the handshake and where its present message stands; the pairwise key is written between Message 2 and Message 3; from Message 2 on, a WPA3 client's receiver of protected management frames |
+| Authorized | the key's place, what the link's holder and the application were told, when its silence is asked after; a WPA3 client's receiver and its SA Query |
+| Leaving | the cause and what is left: the frames that tell it, the link's end, the key's removal |
 | Left | an associated client of which nothing is left but its notice |
 
 - A poll settles every place first: `Place::settle` does what time and the
@@ -55,10 +59,10 @@ table, run through the public calls.
   meets another client and no generation is counted.
 - A link is made held when the association is accepted, passes the
   handshake's EAPOL, and carries data from Message 4 on.
-- A client holds no copy of the network's PMK: its handshake says whose key a
-  step needs, and the profile lends it.
-- A run's group key is drawn at its start and installed before anybody is
-  admitted. Message 3 carries the number the installed key handed out last,
+- No client holds a PMK: a step of its handshake is lent the network's, or on
+  a WPA3 network that of the client's last SAE exchange, from the PMKSA cache.
+- A run's group keys are drawn at its start, and the GTK is installed before
+  anybody is admitted. Message 3 carries the number the installed key handed out last,
   asked when the message is built.
 - Frames before a link and after it are numbered by the machine, the others
   by the holder of the link's numbers (`ApFrameNumber`).
@@ -66,7 +70,39 @@ table, run through the public calls.
   time; what comes meanwhile is dropped, and its sender asks again.
 - `stop` ends every client by its frames and takes the keys off; `finish`
   ends a run whose port stopped, erases its secrets in place and owes the
-  port nothing.
+  port nothing. An operation of the curve engine on its way is waited for by
+  `stop`, as a frame is, and not by `finish`: it is not the port's.
+
+## A WPA3 network
+
+**A client is admitted by SAE and removed only by itself or by the access
+point.**
+
+- SAE alone, with management frame protection required, both methods of the
+  password element, CCMP and BIP-CMAC-128. The profile carries the password and
+  its token for the network's name, derived once by the composition.
+- The exchanges are `oer-protocols-ieee80211-core-security-rsn`'s
+  (`sae::responder`). They compute on a curve engine outside the machine:
+  `ApAction::Compute` is started, and `computed` brings its completion.
+- A station whose Confirm verified has a place, or is refused by its Confirm
+  with status 17. Its PMK stays in the PMKSA cache of the run, ten of them.
+  With more clients than that proving themselves at once, one whose PMK was
+  dropped before its association is told 53 and proves itself again.
+- Open System is answered: a client that names a PMKID of the cache resumes it.
+  Without one its association is refused with status 53.
+- A client's Deauthentication, Disassociation and SA Query are opened under its
+  pairwise key from Message 2 on. An open one changes nothing from then on, nor
+  does a replay.
+- What tells such a client that it leaves goes under its key and is numbered by
+  its link, so the link ends after the last of these frames.
+- An association request comes open and in anybody's name. An authorized
+  client is asked first by an SA Query, and the request is told status 30 and
+  when to come back. An answer keeps the client. Without one the next request
+  within `association` goes through, unless the client was heard under its key
+  meanwhile. The Request waits for a client that sleeps: its bit is set in the
+  TIM, and `polled` or its waking lets it go.
+- The access point sends no group-addressed management frame: the IGTK, which
+  each client gets in its Message 3, protects none yet.
 
 ## Departures from the vendor
 
@@ -78,7 +114,12 @@ Each is signed at its site with the vendor's `SOURCE:`
   anybody can forge.
 - A client that only authenticated gives its place to a newcomer when the
   network is full, the oldest first; the vendor refuses the newcomer. An
-  associated client never gives way.
+  associated client never gives way, and one that proved itself by SAE gives
+  way only to another one by SAE.
+- An SA Query without an answer ends no association; the vendor disassociates
+  the client.
+- A client that announces hash to element and proved itself by hunting and
+  pecking is refused with status 1; the vendor's open part has no such check.
 
 ## The application's numbers
 
@@ -90,13 +131,15 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 | `handshake_first` | 1 s; hostapd 100 ms | ESP-IDF `components/wpa_supplicant/src/ap/wpa_auth.c`, `wpa_send_eapol`; hostapd `src/ap/wpa_auth.c`, `eapol_key_timeout_first` |
 | `handshake_later` | 1 s; hostapd the same | the same functions |
 | `handshake_repeats` | 3 (four transmissions) | the same file of ESP-IDF, `dot11RSNAConfigPairwiseUpdateCount` |
+| `sae` | tokens from 2 open exchanges on, an exchange kept 15 s, a token's key 60 s | ESP-IDF `components/wpa_supplicant/src/ap/ap_config.h`, `SAE_ANTI_CLOGGING_THRESHOLD`; the node's 15 s above; `src/ap/comeback_token.c` |
+| `sa_query` | 200 ms, 1 024 ms, 10 Requests | `libnet80211.a[ieee80211_hostap.o]::ap_try_sa_query_process` |
 | `inactivity` | 300 s | `hostap_handle_timer_process` +0xec..0x150 |
 
 ## Limits
 
-- WPA3 is not offered: the network has no variant for it. A management frame
-  that says it is protected is dropped.
-- The group key is not renewed while a run lasts, a client that leaves
+- WPA2 clients' management frames are not protected: a management frame of
+  theirs that says it is protected is dropped.
+- The group keys are not renewed while a run lasts, a client that leaves
   included.
 - The beacon's ERP and HT protection do not follow the members; an
   association response's do (`AccessPoint::bss_protection`). Overlapping

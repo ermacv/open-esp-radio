@@ -45,6 +45,17 @@ pub struct SaeCredential {
     pub token: SaeNetworkToken,
 }
 
+impl SaeCredential {
+    /// A second zeroizing owner of the same credential, for the network that
+    /// serves it.
+    pub fn duplicate(&self) -> Self {
+        Self {
+            password: self.password.duplicate(),
+            token: self.token.duplicate(),
+        }
+    }
+}
+
 /// Why a computation ended without its result.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SaeFailure {

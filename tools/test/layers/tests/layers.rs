@@ -7204,11 +7204,6 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
         1,
         BY_CONTROLLER,
     ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/sa_query.rs",
-        1,
-        BY_CONTROLLER,
-    ),
 ];
 /// S5: results dropped or replaced (a statement `.ok();`, an
 /// `unwrap_or_default()`, an `unwrap_or_else(|_| …)`), by file with their
@@ -7549,14 +7544,14 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
 /// of a slice of bytes named otherwise. The list only shrinks.
 const RAW_BYTES: &[(&str, usize, &str)] = &[
     (
-        "protocols/ieee80211/core/roles/sta/src/machine/management.rs",
-        1,
-        BY_CONTROLLER,
-    ),
-    (
         "protocols/ieee80211/core/security/rsn/src/crypto.rs",
         4,
         "a door in its home: the octet string of a number and back, RFC 8017 4.1 (I2OSP) and 4.2 (OS2IP) (tasks/403)",
+    ),
+    (
+        "protocols/ieee80211/core/security/rsn/src/sa_query.rs",
+        1,
+        "correct: four random octets are one number, reduced to an identifier; no format",
     ),
     (
         "protocols/network/wire/src/checksum.rs",
@@ -9109,14 +9104,6 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
         BY_CONTROLLER,
     ),
     (
-        "protocols/ieee80211/core/roles/sta/src/sa_query.rs::ActiveSaQuery.next_retry",
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/sa_query.rs::StationSaQuery.active",
-        BY_CONTROLLER,
-    ),
-    (
         "protocols/ieee80211/core/upper-mac/src/block_ack/banks.rs::Header.association",
         BY_CONTROLLER,
     ),
@@ -10438,6 +10425,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::too_many_arguments",
         1,
         "the unit, its need, link and place, the port's places, the clock and the room",
+    ),
+    (
+        "protocols/ieee80211/core/roles/ap/src/machine.rs",
+        "clippy::large_enum_variant",
+        1,
+        "the machine is built once in its place, which is sized for the network it serves",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/ftm.rs",

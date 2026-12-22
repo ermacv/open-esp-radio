@@ -29,8 +29,9 @@ use oer_protocols_ieee80211_wire::security::Pmkid;
 /// Entries the vendor's supplicant and authenticator PMKSA caches hold.
 pub const PMKSA_CAPACITY: usize = 10;
 
-/// One cached security association with the peer `P`. `C` is what else
-/// selects it: the SSID for a station, nothing for an access point.
+/// One cached security association with the peer `P`, made in the context
+/// `C`: a station's is the SSID, which selects it too; an access point's is
+/// what else its admission asks of it.
 pub struct Pmksa<P, C = ()> {
     peer: P,
     context: C,
@@ -47,6 +48,11 @@ impl<P, C> Pmksa<P, C> {
             pmk,
             pmkid,
         }
+    }
+
+    /// What it was made in.
+    pub const fn context(&self) -> &C {
+        &self.context
     }
 
     /// The SAE-derived pairwise master key borrowed for this association.
@@ -81,6 +87,14 @@ impl<P: Copy + Eq, C> PmksaCache<P, C> {
             .find(|entry| entry.peer == peer && entry.pmkid == pmkid)
     }
 
+    /// The association with `peer`, by whatever PMKID: a peer has one.
+    pub fn of(&self, peer: P) -> Option<&Pmksa<P, C>> {
+        self.entries
+            .iter()
+            .flatten()
+            .find(|entry| entry.peer == peer)
+    }
+
     /// The association to resume with `peer` in `context`. An entry of the
     /// same peer in another context is flushed, as the vendor supplicant
     /// flushes a cached SAE association whose SSID changed.
@@ -111,6 +125,13 @@ impl<P: Copy + Eq, C> PmksaCache<P, C> {
         Self::forget(oldest, rest.iter_mut());
         let [.., newest] = &mut self.entries;
         *newest = Some(entry);
+    }
+
+    /// Forget every association; their PMKs erase.
+    pub fn clear(&mut self) {
+        for entry in &mut self.entries {
+            *entry = None;
+        }
     }
 
     /// Forget the association with `peer`, keeping the others in order.

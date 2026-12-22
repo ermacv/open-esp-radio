@@ -477,7 +477,16 @@ pub fn parse_association_response(
             wmm_parameters = parse_wmm_parameter_element(element).or(wmm_parameters);
         }
         if id == ElementId::TIMEOUT_INTERVAL
-            && let [_, _, TIMEOUT_INTERVAL_ASSOCIATION_COMEBACK, a, b, c, d, ..] = *element
+            && let [
+                _,
+                _,
+                crate::management::TIMEOUT_INTERVAL_ASSOCIATION_COMEBACK,
+                a,
+                b,
+                c,
+                d,
+                ..,
+            ] = *element
         {
             let comeback =
                 crate::management::TimeoutIntervalValue::from_bytes([a, b, c, d]).value();
@@ -498,9 +507,6 @@ pub fn parse_association_response(
         association_comeback,
     })
 }
-
-/// Timeout Interval type of the association comeback time.
-const TIMEOUT_INTERVAL_ASSOCIATION_COMEBACK: u8 = 3;
 
 fn copy_rates(access_point: &ScanRecord, output: &mut [u8]) {
     let rates = access_point

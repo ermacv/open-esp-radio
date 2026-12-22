@@ -38,7 +38,7 @@
 
 use oer_portable_bounded::Index;
 use oer_portable_crypto::curve::{Completion, Operation};
-use oer_portable_crypto::random::{RandomRefused, RandomSource};
+use oer_portable_crypto::random::RandomSource;
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_wire::management::AuthenticationTransaction;
@@ -48,7 +48,7 @@ use oer_protocols_ieee80211_wire::sae::access_point::{
 use oer_protocols_ieee80211_wire::security::SaePwe;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
-use super::comeback::SaeComebackTokens;
+use super::anti_clogging::{SaeTokenKey, SaeTokenPeriod, SaeTokenRefused};
 use super::computation::{
     Claimed, ElementPart, KeysPart, OwnCommit, OwnPart, PeerCommit, Progress, SaeCredential,
     SaeFailure,
@@ -70,6 +70,8 @@ pub struct SaePolicy {
     /// How long an exchange awaits its Confirm, and how long an accepted one
     /// answers a repeated Confirm. The vendor keeps a station's node 15 s.
     pub kept: Duration,
+    /// A token is good in its period and in the next one.
+    pub token_period: SaeTokenPeriod,
 }
 
 /// What a step is lent: the network's credential and the random source.
@@ -169,8 +171,19 @@ enum Exchange {
         say: Say,
         until: Instant,
     },
-    /// It failed: the station is told status 1, and the place is free.
-    Failed(IndividualAddress),
+    /// It ended without a client: the station is told why, and the place is
+    /// free.
+    Refused(IndividualAddress, Refused),
+}
+
+/// Why an exchange that was admitted ended without a client.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Refused {
+    /// Something was not computed: status 1 to its Commit.
+    Failed,
+    /// Its Confirm verified, and the access point has no place for the
+    /// station: status 17 to its Confirm.
+    NoPlace,
 }
 
 impl Exchange {
@@ -180,7 +193,7 @@ impl Exchange {
             Self::Checking(Admitted { peer, .. }, _)
             | Self::Committed { peer, .. }
             | Self::Accepted { peer, .. }
-            | Self::Failed(peer) => Some(*peer),
+            | Self::Refused(peer, _) => Some(*peer),
             Self::Computing(computing, _) => Some(computing.peer()),
         }
     }
@@ -192,7 +205,7 @@ impl Exchange {
             Self::Checking(..) | Self::Computing(..) | Self::Abandoned | Self::Committed { .. } => {
                 true
             }
-            Self::Free | Self::Accepted { .. } | Self::Failed(_) => false,
+            Self::Free | Self::Accepted { .. } | Self::Refused(..) => false,
         }
     }
 
@@ -207,7 +220,7 @@ impl Exchange {
             | Self::Free
             | Self::Committed { .. }
             | Self::Accepted { .. }
-            | Self::Failed(_) => Self::Free,
+            | Self::Refused(..) => Self::Free,
         };
     }
 }
@@ -222,6 +235,21 @@ pub struct SaeReply {
 }
 
 impl SaeReply {
+    /// The refusal of the frame `transaction`, which says no more than its
+    /// status.
+    const fn refusal_of(
+        peer: IndividualAddress,
+        transaction: AuthenticationTransaction,
+        status: StatusCode,
+    ) -> Self {
+        Self {
+            peer,
+            transaction,
+            status,
+            body: SaeBody::EMPTY,
+        }
+    }
+
     /// The refusal of a Commit.
     const fn refusal(peer: IndividualAddress, status: StatusCode, body: SaeBody) -> Self {
         Self {
@@ -240,6 +268,18 @@ enum Refusal {
     Owed(SaeReply),
 }
 
+impl Refusal {
+    fn owe<'r>(&mut self, reply: SaeReply) -> SaeReceived<'r> {
+        match self {
+            Self::Owed(_) => SaeReceived::Dropped(SaeDrop::ReplyBusy),
+            Self::None => {
+                *self = Self::Owed(reply);
+                SaeReceived::Taken
+            }
+        }
+    }
+}
+
 /// What ended exchanges, counted from the responder's making. Neither a stop
 /// nor a wrong point says anything of a password.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -250,9 +290,56 @@ pub struct SaeCounts {
     pub bad_points: u32,
     /// The station's Confirm did not verify: another password, most often.
     pub wrong_confirms: u32,
+    /// The random source gave nothing for our Commit: a fault of ours, not
+    /// of the station.
+    pub no_random: u32,
 }
 
-/// A station proved that it knows the password.
+/// A station's Confirm verified: it knows the password. Its answer is the
+/// owner's, who has a place for it or not. Let go, it answers nothing: the
+/// station repeats its Confirm.
+#[must_use = "admit the station, or say that it has no place"]
+pub struct SaeProven<'r> {
+    accepted: SaeAccepted,
+    exchange: &'r mut Exchange,
+    scalar: [u8; SAE_PRIME_LEN],
+    confirm: [u8; SAE_CONFIRM_LEN],
+    until: Instant,
+}
+
+impl SaeProven<'_> {
+    /// The station.
+    pub const fn peer(&self) -> IndividualAddress {
+        self.accepted.peer
+    }
+
+    /// The station is authenticated: our Confirm is owed.
+    pub fn admitted(self) -> SaeAccepted {
+        let Self {
+            accepted,
+            exchange,
+            scalar,
+            confirm,
+            until,
+        } = self;
+        *exchange = Exchange::Accepted {
+            peer: accepted.peer,
+            scalar,
+            confirm,
+            say: Say::Owed,
+            until,
+        };
+        accepted
+    }
+
+    /// There is no place for the station: its exchange ends with status 17,
+    /// and its keys are erased.
+    pub fn no_place(self) {
+        *self.exchange = Exchange::Refused(self.accepted.peer, Refused::NoPlace);
+    }
+}
+
+/// What an authenticated station and the access point share now.
 pub struct SaeAccepted {
     pub peer: IndividualAddress,
     pub method: SaePwe,
@@ -261,12 +348,11 @@ pub struct SaeAccepted {
 }
 
 /// What became of a received frame.
-pub enum SaeReceived {
+pub enum SaeReceived<'r> {
     /// It changed the exchanges, or a reply to it is owed.
     Taken,
-    /// Its Confirm verified: the station is authenticated, and our Confirm
-    /// is owed.
-    Accepted(SaeAccepted),
+    /// Its Confirm verified.
+    Proven(SaeProven<'r>),
     Dropped(SaeDrop),
 }
 
@@ -284,8 +370,6 @@ pub enum SaeDrop {
     State,
     /// A reply to another station is owed; the sender asks again.
     ReplyBusy,
-    /// The random source gave no key for a token.
-    NoRandom,
 }
 
 /// The exchanges of one access point.
@@ -293,7 +377,6 @@ pub struct SaeResponder<const EXCHANGES: usize> {
     local: IndividualAddress,
     policy: SaePolicy,
     exchanges: [Exchange; EXCHANGES],
-    tokens: SaeComebackTokens,
     refusal: Refusal,
     counts: SaeCounts,
     asker: ResponderAsker,
@@ -311,12 +394,12 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
             local,
             policy,
             exchanges: [const { Exchange::Free }; EXCHANGES],
-            tokens: SaeComebackTokens::new(),
             refusal: Refusal::None,
             counts: SaeCounts {
                 engine_stops: 0,
                 bad_points: 0,
                 wrong_confirms: 0,
+                no_random: 0,
             },
             asker: ResponderAsker(()),
         }
@@ -327,22 +410,23 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
         self.counts
     }
 
-    /// Take one received SAE Authentication frame of `peer`.
-    pub fn receive<R: RandomSource>(
+    /// Take one received SAE Authentication frame of `peer`, with the key of
+    /// the run's tokens.
+    pub fn receive(
         &mut self,
         now: Instant,
         peer: IndividualAddress,
         transaction: AuthenticationTransaction,
         status: StatusCode,
         body: &[u8],
-        random: &mut R,
-    ) -> SaeReceived {
+        tokens: &SaeTokenKey,
+    ) -> SaeReceived<'_> {
         match (transaction, status) {
             (AuthenticationTransaction::SAE_COMMIT, StatusCode::SUCCESS) => {
-                self.receive_commit(now, peer, SaePwe::HuntingAndPecking, body, random)
+                self.receive_commit(now, peer, SaePwe::HuntingAndPecking, body, tokens)
             }
             (AuthenticationTransaction::SAE_COMMIT, StatusCode::SAE_HASH_TO_ELEMENT) => {
-                self.receive_commit(now, peer, SaePwe::HashToElement, body, random)
+                self.receive_commit(now, peer, SaePwe::HashToElement, body, tokens)
             }
             (AuthenticationTransaction::SAE_CONFIRM, StatusCode::SUCCESS) => {
                 self.receive_confirm(now, peer, body)
@@ -357,38 +441,28 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
             .find(|place| place.entry(&self.exchanges).peer() == Some(peer))
     }
 
-    fn refuse(&mut self, reply: SaeReply) -> SaeReceived {
-        match self.refusal {
-            Refusal::Owed(_) => SaeReceived::Dropped(SaeDrop::ReplyBusy),
-            Refusal::None => {
-                self.refusal = Refusal::Owed(reply);
-                SaeReceived::Taken
-            }
-        }
-    }
-
-    fn receive_commit<R: RandomSource>(
+    fn receive_commit(
         &mut self,
         now: Instant,
         peer: IndividualAddress,
         method: SaePwe,
         body: &[u8],
-        random: &mut R,
-    ) -> SaeReceived {
+        tokens: &SaeTokenKey,
+    ) -> SaeReceived<'_> {
         let unspecified = SaeReply::refusal(peer, StatusCode::UNSPECIFIED_FAILURE, SaeBody::EMPTY);
         let received = match SaeReceivedCommit::parse(body, method) {
             Ok(received) => received,
             Err(SaeCommitRefusal::UnsupportedGroup(group)) => {
-                return self.refuse(SaeReply::refusal(
+                return self.refusal.owe(SaeReply::refusal(
                     peer,
                     StatusCode::UNSUPPORTED_FINITE_CYCLIC_GROUP,
                     SaeBody::unsupported_group(group),
                 ));
             }
-            Err(SaeCommitRefusal::Unspecified) => return self.refuse(unspecified),
+            Err(SaeCommitRefusal::Unspecified) => return self.refusal.owe(unspecified),
         };
         let Some(commit) = Claimed::new(received.values, received.rejected_groups) else {
-            return self.refuse(unspecified);
+            return self.refusal.owe(unspecified);
         };
         let present = self.place_of(peer);
         // Whether the station needs no token: it was answered already, or its
@@ -406,7 +480,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
                 return SaeReceived::Dropped(SaeDrop::Reflected);
             }
             Some(Exchange::Accepted { scalar, .. }) if *scalar == received.values.scalar => {
-                return self.refuse(unspecified);
+                return self.refusal.owe(unspecified);
             }
             Some(Exchange::Checking(_, Turn::Out)) => {
                 return SaeReceived::Dropped(SaeDrop::State);
@@ -414,17 +488,18 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
             Some(Exchange::Checking(_, Turn::Since(_)) | Exchange::Committed { .. }) => true,
             Some(
                 Exchange::Accepted { .. }
-                | Exchange::Failed(_)
+                | Exchange::Refused(..)
                 | Exchange::Free
                 | Exchange::Abandoned,
             )
             | None => false,
         };
+        let period = self.policy.token_period;
         let proven = match received.token {
-            Some(token) if !self.tokens.check(peer.get(), token) => {
-                return SaeReceived::Dropped(SaeDrop::Token);
-            }
-            Some(_) => true,
+            Some(token) => match tokens.check(peer.get(), token, now, period) {
+                Ok(()) => true,
+                Err(SaeTokenRefused) => return SaeReceived::Dropped(SaeDrop::Token),
+            },
             None => false,
         };
         let vacant = present.or_else(|| {
@@ -438,17 +513,15 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
             .filter(|exchange| exchange.open())
             .count();
         if !known && !proven && (open >= usize::from(self.policy.open) || vacant.is_none()) {
-            return match self.tokens.issue(peer.get(), now, random) {
-                Ok(token) => self.refuse(SaeReply::refusal(
-                    peer,
-                    StatusCode::ANTI_CLOGGING_TOKEN_REQUIRED,
-                    SaeBody::token(&token, method),
-                )),
-                Err(RandomRefused) => SaeReceived::Dropped(SaeDrop::NoRandom),
-            };
+            let token = tokens.issue(peer.get(), now, period);
+            return self.refusal.owe(SaeReply::refusal(
+                peer,
+                StatusCode::ANTI_CLOGGING_TOKEN_REQUIRED,
+                SaeBody::token(&token, method),
+            ));
         }
         let Some(place) = vacant.or_else(|| self.giving_way()) else {
-            return self.refuse(SaeReply::refusal(
+            return self.refusal.owe(SaeReply::refusal(
                 peer,
                 StatusCode::DENIED_NO_MORE_STAS,
                 SaeBody::EMPTY,
@@ -470,7 +543,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
             | Exchange::Abandoned
             | Exchange::Committed { .. }
             | Exchange::Accepted { .. }
-            | Exchange::Failed(_) => None,
+            | Exchange::Refused(..) => None,
         };
         *exchange = Exchange::Checking(
             Admitted {
@@ -504,7 +577,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
                 | Exchange::Computing(..)
                 | Exchange::Abandoned
                 | Exchange::Accepted { .. }
-                | Exchange::Failed(_) => None,
+                | Exchange::Refused(..) => None,
             })
             .min_by_key(|(until, _)| *until)
             .map(|(_, place)| place)
@@ -515,39 +588,40 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
         now: Instant,
         peer: IndividualAddress,
         body: &[u8],
-    ) -> SaeReceived {
+    ) -> SaeReceived<'_> {
         let Some(place) = self.place_of(peer) else {
             return SaeReceived::Dropped(SaeDrop::State);
         };
-        let exchange = place.slot(&mut self.exchanges);
-        let refused = |status| SaeReply {
-            transaction: AuthenticationTransaction::SAE_CONFIRM,
-            ..SaeReply::refusal(peer, status, SaeBody::EMPTY)
-        };
+        let Self {
+            policy,
+            exchanges,
+            refusal,
+            counts,
+            ..
+        } = self;
+        let exchange = place.slot(exchanges);
+        let refused =
+            |status| SaeReply::refusal_of(peer, AuthenticationTransaction::SAE_CONFIRM, status);
         match exchange {
             Exchange::Committed { method, keys, .. } => match keys.verify_peer_confirm(body) {
-                Ok(_) => {
-                    let accepted = SaeAccepted {
+                Ok(_) => SaeReceived::Proven(SaeProven {
+                    accepted: SaeAccepted {
                         peer,
                         method: *method,
                         pmk: keys.pmk().duplicate(),
                         pmkid: keys.pmkid(),
-                    };
-                    *exchange = Exchange::Accepted {
-                        peer,
-                        scalar: keys.peer.scalar,
-                        confirm: keys.own_confirm(SEND_CONFIRM),
-                        say: Say::Owed,
-                        until: now.saturating_add(self.policy.kept),
-                    };
-                    SaeReceived::Accepted(accepted)
-                }
+                    },
+                    scalar: keys.peer.scalar,
+                    confirm: keys.own_confirm(SEND_CONFIRM),
+                    until: now.saturating_add(policy.kept),
+                    exchange,
+                }),
                 Err(SaeError::ConfirmMismatch) => {
-                    self.counts.wrong_confirms = self.counts.wrong_confirms.saturating_add(1);
-                    self.refuse(refused(StatusCode::CHALLENGE_FAILURE))
+                    counts.wrong_confirms = counts.wrong_confirms.saturating_add(1);
+                    refusal.owe(refused(StatusCode::CHALLENGE_FAILURE))
                 }
                 // A body that is no Confirm.
-                Err(_) => self.refuse(refused(StatusCode::UNSPECIFIED_FAILURE)),
+                Err(_) => refusal.owe(refused(StatusCode::UNSPECIFIED_FAILURE)),
             },
             // DEPARTURE: the Confirm that was sent answers every later one,
             // which is not checked and changes nothing: a station repeats its
@@ -568,7 +642,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
             | Exchange::Checking(..)
             | Exchange::Computing(..)
             | Exchange::Abandoned
-            | Exchange::Failed(_) => SaeReceived::Dropped(SaeDrop::State),
+            | Exchange::Refused(..) => SaeReceived::Dropped(SaeDrop::State),
         }
     }
 
@@ -596,7 +670,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
                 | Exchange::Checking(..)
                 | Exchange::Computing(..)
                 | Exchange::Abandoned
-                | Exchange::Failed(_) => None,
+                | Exchange::Refused(..) => None,
             })
             .min()
     }
@@ -606,13 +680,22 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
     pub fn reply(&mut self) -> Option<SaeReply> {
         for exchange in &mut self.exchanges {
             match exchange {
-                &mut Exchange::Failed(peer) => {
+                &mut Exchange::Refused(peer, why) => {
                     *exchange = Exchange::Free;
-                    return Some(SaeReply::refusal(
-                        peer,
-                        StatusCode::UNSPECIFIED_FAILURE,
-                        SaeBody::EMPTY,
-                    ));
+                    let (transaction, status) = match why {
+                        Refused::Failed => (
+                            AuthenticationTransaction::SAE_COMMIT,
+                            StatusCode::UNSPECIFIED_FAILURE,
+                        ),
+                        // SOURCE: pinned `libnet80211.a[ieee80211_hostap.o]::
+                        // hostap_auth_open` +0x94..0xd4: 17 to an address
+                        // the access point has no place for.
+                        Refused::NoPlace => (
+                            AuthenticationTransaction::SAE_CONFIRM,
+                            StatusCode::DENIED_NO_MORE_STAS,
+                        ),
+                    };
+                    return Some(SaeReply::refusal_of(peer, transaction, status));
                 }
                 Exchange::Computing(
                     Computing::Keys {
@@ -704,7 +787,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
                 | Exchange::Abandoned
                 | Exchange::Committed { .. }
                 | Exchange::Accepted { .. }
-                | Exchange::Failed(_) => None,
+                | Exchange::Refused(..) => None,
             })
             .min()
     }
@@ -744,7 +827,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
             | Exchange::Abandoned
             | Exchange::Committed { .. }
             | Exchange::Accepted { .. }
-            | Exchange::Failed(_) => None,
+            | Exchange::Refused(..) => None,
         })
     }
 
@@ -777,21 +860,38 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
                 Ok(next) => next,
                 Err(failure) => {
                     self.counts.count(failure);
-                    peer.map_or(Exchange::Free, Exchange::Failed)
+                    peer.map_or(Exchange::Free, |peer| {
+                        Exchange::Refused(peer, Refused::Failed)
+                    })
                 }
             };
             return;
         }
     }
 
-    /// The client `peer` is associated: its exchange is over.
-    pub fn associated(&mut self, peer: IndividualAddress) {
-        if let Some(place) = self.place_of(peer) {
-            place.slot(&mut self.exchanges).give_up();
+    /// The operation on its way ended, and no network is there that lends a
+    /// credential: it was of an exchange that was given up, whose place is
+    /// free now.
+    pub fn discarded(&mut self, _completion: Completion<ResponderAsker>) {
+        for exchange in &mut self.exchanges {
+            if matches!(exchange, Exchange::Abandoned) {
+                *exchange = Exchange::Free;
+            }
         }
     }
 
-    /// Give every exchange up, with the replies that are owed and the tokens.
+    /// The client `peer` is associated: it heard our Confirm, and its accepted
+    /// exchange is over. Another one that it began since goes on.
+    pub fn associated(&mut self, peer: IndividualAddress) {
+        if let Some(place) = self.place_of(peer) {
+            let exchange = place.slot(&mut self.exchanges);
+            if matches!(exchange, Exchange::Accepted { .. }) {
+                *exchange = Exchange::Free;
+            }
+        }
+    }
+
+    /// Give every exchange up, with the replies that are owed.
     /// An operation on its way keeps its place until its completion
     /// ([`Self::computing`]).
     pub fn stop(&mut self) {
@@ -799,7 +899,6 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
             exchange.give_up();
         }
         self.refusal = Refusal::None;
-        self.tokens = SaeComebackTokens::new();
     }
 }
 
@@ -812,7 +911,8 @@ impl SaeCounts {
             SaeFailure::PointOffCurve | SaeFailure::InfiniteSecret => {
                 self.bad_points = self.bad_points.saturating_add(1);
             }
-            SaeFailure::NoPasswordElement | SaeFailure::NoRandom | SaeFailure::AnotherAnswer => {}
+            SaeFailure::NoRandom => self.no_random = self.no_random.saturating_add(1),
+            SaeFailure::NoPasswordElement | SaeFailure::AnotherAnswer => {}
         }
     }
 }

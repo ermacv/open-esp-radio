@@ -40,8 +40,8 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 use crate::Pmk;
 use crate::kdf::kdf_sha256;
 
+pub mod anti_clogging;
 mod arithmetic;
-pub mod comeback;
 pub mod computation;
 pub mod responder;
 pub mod token;
@@ -153,6 +153,13 @@ impl SaePassword {
 
     pub fn as_bytes(&self) -> &[u8] {
         self.bytes.as_slice()
+    }
+
+    /// A second zeroizing owner of the same password.
+    fn duplicate(&self) -> Self {
+        Self {
+            bytes: self.bytes.clone(),
+        }
     }
 }
 

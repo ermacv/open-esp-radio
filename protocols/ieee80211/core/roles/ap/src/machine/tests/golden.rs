@@ -184,6 +184,7 @@ fn the_association_response_is_the_recorded_one() {
     assert_eq!(written(LinkProtection::Open, accepted), open);
     let mut refused = ACCEPTED;
     refused[26..30].copy_from_slice(&[18, 0, 0, 0]);
-    let answer = ApAssociationAnswer::Refused(StatusCode::DENIED_RATES);
+    let answer =
+        ApAssociationAnswer::Refused(ApAssociationRefusal::Status(StatusCode::DENIED_RATES));
     assert_eq!(written(LinkProtection::Ccmp, answer), refused);
 }

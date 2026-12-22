@@ -24,8 +24,8 @@ fn from_access_point(frame_control: crate::frame::FrameControlFields, body: &[u8
 /// The access point's SAE Commit and Confirm, as the AP encoder writes them.
 fn sae_seeds() -> Vec<Vec<u8>> {
     [
-        (1, 126, &[0x13, 0, 0xaa, 0xbb][..]),
-        (2, 0, &[1, 0, 0xcc][..]),
+        (1, 126, ([0x13, 0, 0xaa, 0xbb], 4)),
+        (2, 0, ([1, 0, 0xcc, 0], 3)),
     ]
     .into_iter()
     .map(|(transaction, status, body)| {
@@ -36,10 +36,10 @@ fn sae_seeds() -> Vec<Vec<u8>> {
             Eui48::new(LOCAL),
             crate::management::AuthenticationTransaction::new(transaction),
             crate::status::StatusCode::new(status),
-            body,
+            (&body.0, oer_portable_bounded::Length::new(body.1).unwrap()),
             seq(2),
         )
-        .unwrap();
+        .get();
         frame[..length].to_vec()
     })
     .collect()

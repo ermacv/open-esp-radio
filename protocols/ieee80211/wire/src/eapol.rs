@@ -6,7 +6,10 @@
 use crate::bip::KeyIdField;
 use crate::ccmp::GroupKeyId;
 use crate::element::ElementId;
-use crate::security::rsn::RSN_OUI;
+use crate::security::{
+    Pmkid,
+    rsn::{RSN_OUI, RSN_PMKID_LEN},
+};
 use oer_protocols_ieee802_wire::Eui48;
 
 oer_portable_wire::bitfield! {
@@ -151,6 +154,8 @@ oer_portable_wire::octet_code! { "oer_protocols_ieee80211_wire::eapol";
     KdeDataType {
         /// The GTK KDE.
         GTK = 1,
+        /// The PMKID KDE.
+        PMKID = 4,
         /// The IGTK KDE.
         IGTK = 9,
     }
@@ -655,6 +660,24 @@ pub const GTK_KDE_LEN: usize = KDE_HEADER_LEN + 2 + 16;
 ///
 /// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-42 (IGTK KDE format).
 pub const IGTK_KDE_LEN: usize = KDE_HEADER_LEN + 2 + 6 + 16;
+
+/// Length of a PMKID KDE: header and PMKID.
+///
+/// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-39 (PMKID KDE format).
+pub const PMKID_KDE_LEN: usize = KDE_HEADER_LEN + RSN_PMKID_LEN;
+
+/// The complete PMKID KDE, which Message 1 names its PMK by.
+pub fn pmkid_kde(pmkid: &Pmkid) -> [u8; PMKID_KDE_LEN] {
+    const HEADER: [u8; KDE_HEADER_LEN] = match kde_header(KdeDataType::PMKID, RSN_PMKID_LEN) {
+        Some(header) => header,
+        None => panic!("PMKID KDE geometry"),
+    };
+    let mut kde = [0; PMKID_KDE_LEN];
+    for (target, source) in kde.iter_mut().zip(HEADER.iter().chain(pmkid.octets())) {
+        *target = *source;
+    }
+    kde
+}
 
 /// A GTK KDE's data: its Key ID and Tx octet and the GTK.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

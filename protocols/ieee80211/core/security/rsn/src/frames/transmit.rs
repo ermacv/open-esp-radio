@@ -5,12 +5,13 @@ use super::{
     RSN_GTK_LEN, RSN_MIC_LEN, RSN_TX_EAPOL_CAPACITY, RsnFrameError, RsnInterface,
     RsnKeyConfirmationKey,
 };
-use crate::AkmKeys;
+use crate::{AkmKeys, authenticator::RsnApSuite};
 use oer_portable_bounded::Length;
 use oer_portable_crypto::block::Aes128Engine;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::eapol::{
     EapolEncodeError, EapolKeyBuffer, EapolKeyFields, EapolKeyFixedFields, EapolProtocolVersion,
+    PMKID_KDE_LEN, pmkid_kde,
 };
 
 /// The Key Length field these EAPOL-Key frames carry: `RSN_GTK_LEN`
@@ -52,29 +53,41 @@ impl<const N: usize> RsnTxFrame<N> {
         )
     }
 
-    /// Message 1 of a nonce the caller proved nonzero. It cannot refuse:
-    /// a Message 1 carries no Key Data, and its room in `N` is checked when
-    /// `N` is chosen.
+    /// Message 1 of a nonce the caller proved nonzero. An SAE association's
+    /// names its PMK by the PMKID KDE. It cannot refuse: its room in `N` is
+    /// checked when `N` is chosen.
     pub(crate) fn authenticator_message1(
-        akm: Akm,
+        suite: RsnApSuite,
         peer: Eui48,
         replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
         authenticator_nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
     ) -> Self {
+        let fields = EapolKeyFixedFields {
+            protocol_version: EapolProtocolVersion::V2004,
+            key_information: KeyInformation::EMPTY
+                .with_descriptor_version(suite.akm().key_descriptor_version())
+                .with_pairwise(true)
+                .with_ack(true),
+            key_length: GTK_KEY_LENGTH,
+            replay_counter,
+            nonce: authenticator_nonce,
+            key_rsc: [0; 8],
+        };
         Self {
             interface: RsnInterface::AccessPoint,
             peer,
-            packet: EapolKeyBuffer::encode_without_key_data(&EapolKeyFixedFields {
-                protocol_version: EapolProtocolVersion::V2004,
-                key_information: KeyInformation::EMPTY
-                    .with_descriptor_version(akm.key_descriptor_version())
-                    .with_pairwise(true)
-                    .with_ack(true),
-                key_length: GTK_KEY_LENGTH,
-                replay_counter,
-                nonce: authenticator_nonce,
-                key_rsc: [0; 8],
-            }),
+            packet: match suite {
+                RsnApSuite::Psk => EapolKeyBuffer::encode_without_key_data(&fields),
+                // SOURCE: ESP-IDF `4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d`
+                // `components/wpa_supplicant/src/ap/wpa_auth.c`
+                // (`SM_STATE(WPA_PTK, PTKSTART)`: the PMKID KDE of an SAE
+                // association, and none of a PSK's).
+                RsnApSuite::Sae(pmkid) => EapolKeyBuffer::encode_with_bounded_key_data(
+                    &fields,
+                    &pmkid_kde(&pmkid),
+                    Length::constant::<PMKID_KDE_LEN>(),
+                ),
+            },
         }
     }
 
