@@ -5,7 +5,7 @@
 
 use super::super::probe::Probe;
 use super::*;
-use crate::{Diagnosis, STAGES, Stage, Ticks};
+use crate::{Counters, Counting, Diagnosis, Reading, STAGES, Stage, Ticks};
 
 /// What a script decided: every frame the port took, every result, and every
 /// step the sink heard, turns marked.
@@ -187,5 +187,75 @@ fn diagnostics_switched_on_count_from_the_next_turn() {
             total.told, 8,
             "the eight ends told while on, not the first's"
         );
+    });
+}
+
+/// The reader's own work through [`Counters`]: nothing before it says on,
+/// each count in one taking and no other, whole turns in each, and nothing
+/// after it says off.
+#[test]
+fn a_reader_on_the_executor_takes_each_count_once() {
+    with_local_network(|right| {
+        let reads = core::cell::Cell::new(0);
+        let mut counters = Counters::new();
+        let (counts, reader) = counters.split(|| {
+            reads.set(reads.get() + 1);
+            Reading::new(reads.get())
+        });
+        let PlanBench {
+            service,
+            mut sockets,
+            wire,
+            policy,
+            stop,
+            clock,
+        } = plan_bench_diagnosed(right, counts);
+        let mut events = TurnMarks(policy.clone());
+        let turns = |from: usize, to: usize| {
+            let turns = policy.0.borrow()[from..to]
+                .iter()
+                .filter(|step| **step == Step::Turn)
+                .count();
+            u32::try_from(turns).unwrap()
+        };
+        let heard = || policy.0.borrow().len();
+        let drive = async {
+            let observers = queue_four_each(&mut sockets, &wire).await;
+            assert_eq!(reader.take(), Diagnosis::NONE, "off until told");
+            assert_eq!(reads.get(), 0);
+
+            reader.switch(Counting::On);
+            let on = heard();
+            open_port(&wire, Room::Free);
+            for observer in observers {
+                assert_eq!(result_of(observer).await, Sent::Ended(Outcome::Accepted));
+            }
+            settle().await;
+            let (first, taken) = (reader.take(), heard());
+            assert_eq!((first.told, first.turns), (8, turns(on, taken)));
+            assert_eq!(reader.take(), Diagnosis::NONE, "taken once");
+
+            let _more = plan_send(&mut sockets[0], b"more").await;
+            settle().await;
+            // Off: what was counted waits for its taking.
+            reader.switch(Counting::Off);
+            let off = heard();
+            let _late = plan_send(&mut sockets[0], b"late").await;
+            settle().await;
+            let second = reader.take();
+            assert_eq!((second.told, second.turns), (1, turns(taken, off)));
+
+            // Six stages a turn, one tick of this clock each.
+            let ticks = |of: &Diagnosis| of.stage_ticks.iter().map(|t| t.count()).sum::<u64>();
+            assert_eq!(ticks(&first), 6 * u64::from(first.turns));
+            assert_eq!(reads.get(), 7 * u64::from(first.turns + second.turns));
+            stop.try_send(()).ok().unwrap();
+        };
+        let serve = async {
+            let mut service = service;
+            let _cause = service.run(clock, &mut events).await;
+            service.retire()
+        };
+        let _ended = run_tasks(clock, serve, drive);
     });
 }

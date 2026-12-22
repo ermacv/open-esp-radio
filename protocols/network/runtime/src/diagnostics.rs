@@ -16,6 +16,10 @@ use core::marker::PhantomData;
 
 use oer_protocols_network_core::Count;
 
+pub use counters::{Counters, Counting, Counts, CountsReader};
+
+mod counters;
+
 /// A reading of the diagnostics' own clock. Its unit is the clock's, which
 /// its image chooses (a hart's cycles, for one): it is no instant of the
 /// service's clock and none of a second.
@@ -133,12 +137,9 @@ pub struct Diagnosis {
     pub blocks_returned: u32,
     pub credits_restored: u32,
     /// Lending refusals for want of credit (`NotLent::NoCredit`), and summed
-    /// over them the receive loans out of the pool's account at the
-    /// refusal, and the lent buffers back with their port whose loans the
-    /// service had not yet taken back, read right after the refusal's frame.
+    /// over them the receive loans out of the pool's account at the refusal.
     pub no_credit: u32,
     pub no_credit_loans: u32,
-    pub no_credit_unreturned: u32,
     /// Frames the core built whole in the port's slot.
     pub materialised: u32,
     /// The diagnostics' clock spent in each [`Stage`].
@@ -146,6 +147,20 @@ pub struct Diagnosis {
 }
 
 impl Diagnosis {
+    /// Nothing counted.
+    pub const NONE: Self = Self {
+        turns: 0,
+        walked: 0,
+        told: 0,
+        return_batches: 0,
+        blocks_returned: 0,
+        credits_restored: 0,
+        no_credit: 0,
+        no_credit_loans: 0,
+        materialised: 0,
+        stage_ticks: [Ticks::new(0); STAGES],
+    };
+
     /// Add `other`'s counts to these, each wrapping.
     pub fn accumulate(&mut self, other: &Self) {
         let Self {
@@ -157,7 +172,6 @@ impl Diagnosis {
             credits_restored,
             no_credit,
             no_credit_loans,
-            no_credit_unreturned,
             materialised,
             stage_ticks,
         } = self;
@@ -170,7 +184,6 @@ impl Diagnosis {
             (credits_restored, other.credits_restored),
             (no_credit, other.no_credit),
             (no_credit_loans, other.no_credit_loans),
-            (no_credit_unreturned, other.no_credit_unreturned),
             (materialised, other.materialised),
         ] {
             *count = count.wrapping_add(more);
@@ -190,13 +203,6 @@ impl Diagnosis {
     }
 }
 
-/// Whether a tally counts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Counting {
-    Off,
-    On,
-}
-
 /// What the core counts of a turn or a pass, while it is on.
 pub(crate) struct Steps<D> {
     on: bool,
@@ -205,8 +211,6 @@ pub(crate) struct Steps<D> {
     materialised: Cell<u32>,
     no_credit: Cell<u32>,
     loans: Cell<u32>,
-    /// Refusals for want of credit whose unreturned loans are not yet read.
-    unread: Cell<u32>,
     diagnostics: PhantomData<fn() -> D>,
 }
 
@@ -236,7 +240,6 @@ impl<D: Diagnostics> Count for Steps<D> {
 
     fn no_credit(&self, loans: usize) {
         bump(&self.no_credit, 1);
-        bump(&self.unread, 1);
         bump(&self.loans, u32::try_from(loans).unwrap_or(u32::MAX));
     }
 }
@@ -259,22 +262,9 @@ impl<D: Diagnostics> Tally<D> {
                 materialised: Cell::new(0),
                 no_credit: Cell::new(0),
                 loans: Cell::new(0),
-                unread: Cell::new(0),
                 diagnostics: PhantomData,
             },
-            counts: Diagnosis {
-                turns: 0,
-                walked: 0,
-                told: 0,
-                return_batches: 0,
-                blocks_returned: 0,
-                credits_restored: 0,
-                no_credit: 0,
-                no_credit_loans: 0,
-                no_credit_unreturned: 0,
-                materialised: 0,
-                stage_ticks: [Ticks::new(0); STAGES],
-            },
+            counts: Diagnosis::NONE,
             last,
         }
     }
@@ -320,21 +310,6 @@ impl<D: Diagnostics> Tally<D> {
     pub(crate) fn note(&mut self, note: impl FnOnce(&mut Diagnosis)) {
         if self.on() {
             note(&mut self.counts);
-        }
-    }
-
-    /// The refusals for want of credit since the last read, with the lent
-    /// buffers back but not yet taken back that `unreturned` reads, once for
-    /// all of them.
-    #[inline(always)]
-    pub(crate) fn read_unreturned(&mut self, unreturned: impl FnOnce() -> u32) {
-        if self.on() {
-            let unread = self.steps.unread.replace(0);
-            if unread != 0 {
-                let more = unreturned().saturating_mul(unread);
-                self.counts.no_credit_unreturned =
-                    self.counts.no_credit_unreturned.wrapping_add(more);
-            }
         }
     }
 

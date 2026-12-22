@@ -9908,12 +9908,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the one home of a table's read by its index: reduced below the table's length",
     ),
     (
-        "soc/espressif/family/entry/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_PUMP,
-    ),
-    (
         "soc/espressif/family/boot/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,

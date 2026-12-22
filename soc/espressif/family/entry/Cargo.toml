@@ -6,7 +6,7 @@ rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
 publish = false
-description = "What the family's application entry shares across chips: the boot's identity, the typed channel between task groups and the network core's switchable diagnostics"
+description = "What the family's application entry shares across chips: the boot's identity and the typed channel between task groups"
 
 [dependencies]
 oer-portable-bounded = { path = "../../../../portable/bounded" }
