@@ -25,7 +25,6 @@ const _: () = {
 pub struct RsnTxFrame<const N: usize = RSN_TX_EAPOL_CAPACITY> {
     interface: RsnInterface,
     peer: Eui48,
-    pub(crate) retransmission: bool,
     packet: EapolKeyBuffer<N>,
 }
 
@@ -64,7 +63,6 @@ impl<const N: usize> RsnTxFrame<N> {
         Self {
             interface: RsnInterface::AccessPoint,
             peer,
-            retransmission: false,
             packet: EapolKeyBuffer::encode_without_key_data(&EapolKeyFixedFields {
                 protocol_version: EapolProtocolVersion::V2004,
                 key_information: KeyInformation::EMPTY
@@ -209,7 +207,6 @@ impl<const N: usize> RsnTxFrame<N> {
         Self {
             interface: RsnInterface::Station,
             peer,
-            retransmission: false,
             packet,
         }
     }
@@ -281,7 +278,6 @@ impl<const N: usize> RsnTxFrame<N> {
         Ok(Self {
             interface,
             peer,
-            retransmission: false,
             packet,
         })
     }
@@ -292,13 +288,6 @@ impl<const N: usize> RsnTxFrame<N> {
 
     pub const fn peer(&self) -> Eui48 {
         self.peer
-    }
-
-    /// Semantic retry classification supplied by the WPA state transition.
-    /// EAPOL-Key does not carry a standalone retransmission flag, so keeping
-    /// this metadata prevents the TX-complete owner from guessing from bytes.
-    pub const fn retransmission(&self) -> bool {
-        self.retransmission
     }
 
     pub fn as_bytes(&self) -> &[u8] {
@@ -343,11 +332,6 @@ impl<const N: usize> RsnTxFrame<N> {
         let mic = akm.mic(kck, engine, [self.as_bytes()])?;
         self.set_mic(&mic);
         Ok(())
-    }
-
-    pub(crate) const fn mark_retransmission(mut self) -> Self {
-        self.retransmission = true;
-        self
     }
 
     fn set_mic(&mut self, mic: &[u8; RSN_MIC_LEN]) {

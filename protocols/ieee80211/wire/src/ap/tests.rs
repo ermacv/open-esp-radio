@@ -308,8 +308,7 @@ fn association_response_owns_status_aid_and_ht_channel_capability() {
     write_ht_association_response(
         &TEST_ADVERTISEMENT,
         &mut body,
-        crate::status::StatusCode::DENIED_NO_MORE_STAS,
-        crate::management::AssociationId::new(0x0123),
+        ApAssociationAnswer::Refused(crate::status::StatusCode::DENIED_NO_MORE_STAS),
         ht20,
         None,
         ApBssProtection::default(),
@@ -320,8 +319,7 @@ fn association_response_owns_status_aid_and_ht_channel_capability() {
     write_ht_association_response(
         &TEST_ADVERTISEMENT,
         &mut body,
-        crate::status::StatusCode::SUCCESS,
-        crate::management::AssociationId::new(1),
+        ApAssociationAnswer::Accepted(AssociationId::new(1).unwrap()),
         ht20,
         None,
         ApBssProtection::default(),
@@ -337,8 +335,7 @@ fn association_response_owns_status_aid_and_ht_channel_capability() {
     write_ht_association_response(
         &TEST_ADVERTISEMENT,
         &mut body,
-        crate::status::StatusCode::SUCCESS,
-        crate::management::AssociationId::new(1),
+        ApAssociationAnswer::Accepted(AssociationId::new(1).unwrap()),
         ht20,
         Some(peer_ht),
         ApBssProtection::default(),
@@ -350,25 +347,12 @@ fn association_response_owns_status_aid_and_ht_channel_capability() {
         "association response must carry the vendor-negotiated peer spacing"
     );
 
-    assert_eq!(
-        write_ht_association_response(
-            &TEST_ADVERTISEMENT,
-            &mut body,
-            crate::status::StatusCode::SUCCESS,
-            None,
-            ht20,
-            None,
-            ApBssProtection::default(),
-        ),
-        Err(ApAssociationResponseError::MissingAssociationId)
-    );
     let ht40 =
         crate::channel::Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz40Below).unwrap();
     write_ht_association_response(
         &TEST_ADVERTISEMENT,
         &mut body,
-        crate::status::StatusCode::SUCCESS,
-        crate::management::AssociationId::new(1),
+        ApAssociationAnswer::Accepted(AssociationId::new(1).unwrap()),
         ht40,
         None,
         ApBssProtection::default(),
@@ -423,34 +407,6 @@ fn peer_disconnect_frames_own_subtype_reason_and_sequence() {
     .unwrap();
     assert_eq!(&output[..2], &0x00c0_u16.to_le_bytes());
     assert_eq!(&output[24..26], &2_u16.to_le_bytes());
-}
-
-#[test]
-fn tim_bitmap_update_matches_aid_bit_selection() {
-    use crate::beacon::TimVirtualBitmap;
-    use crate::management::AssociationId;
-
-    let mut bitmap = TimVirtualBitmap::<2>::try_new().unwrap();
-    bitmap
-        .set(
-            AssociationId::new(7).unwrap(),
-            crate::station_beacon::BufferedTraffic::Buffered,
-        )
-        .unwrap();
-    bitmap
-        .set(
-            AssociationId::new(8).unwrap(),
-            crate::station_beacon::BufferedTraffic::Buffered,
-        )
-        .unwrap();
-    bitmap
-        .set(
-            AssociationId::new(15).unwrap(),
-            crate::station_beacon::BufferedTraffic::Buffered,
-        )
-        .unwrap();
-    assert_eq!(bitmap.partial().bitmap_offset(), 0);
-    assert_eq!(bitmap.partial().octets(), &[0x80, 0x81]);
 }
 
 #[test]
@@ -610,6 +566,7 @@ fn association_retains_the_highest_common_advertised_legacy_rate() {
         parse_ap_management_request(&TEST_ADVERTISEMENT, &association, Eui48::new(access_point)),
         Some(ApManagementRequest::Association {
             peer: Eui48::new(peer),
+            kind: ApAssociationKind::Association,
             security: ApAssociationSecurityObservation {
                 capability: crate::management::CapabilityInformation::from_bytes([
                     association[24],
@@ -710,8 +667,8 @@ fn complete_response_encoders_own_addresses_sequence_and_status() {
         &mut association,
         Eui48::new(access_point),
         Eui48::new(peer),
-        crate::status::StatusCode::SUCCESS,
-        crate::management::AssociationId::new(1),
+        ApAssociationKind::Association,
+        ApAssociationAnswer::Accepted(AssociationId::new(1).unwrap()),
         seq(8),
         crate::channel::Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz20).unwrap(),
         None,
@@ -734,8 +691,7 @@ fn a_5_ghz_association_response_carries_no_erp_element() {
         let length = write_ht_association_response(
             &TEST_ADVERTISEMENT,
             &mut body,
-            crate::status::StatusCode::SUCCESS,
-            crate::management::AssociationId::new(1),
+            ApAssociationAnswer::Accepted(AssociationId::new(1).unwrap()),
             channel,
             None,
             ApBssProtection::default(),
@@ -1022,8 +978,7 @@ fn the_largest_association_id_is_written_and_read_whole() {
     write_ht_association_response(
         &TEST_ADVERTISEMENT,
         &mut body,
-        crate::status::StatusCode::SUCCESS,
-        crate::management::AssociationId::new(2007),
+        ApAssociationAnswer::Accepted(AssociationId::new(2007).unwrap()),
         crate::channel::Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz20).unwrap(),
         None,
         ApBssProtection::default(),
@@ -1221,5 +1176,63 @@ fn wmm_and_legacy_wpa_are_vendor_elements_of_their_type() {
     ] {
         assert_eq!(supports_wmm(bytes), is_wmm, "{bytes:?}");
         assert_eq!(wpa(bytes), is_wpa, "{bytes:?}");
+    }
+}
+
+#[test]
+fn a_reassociation_request_is_an_association_after_its_current_access_point() {
+    let access_point = [2, 0, 0, 0, 0, 1];
+    let peer = [2, 0, 0, 0, 0, 2];
+    let elements = [1, 4, 0x82, 0x84, 0x8b, 0x96];
+    let request = |subtype: u8, current: &[u8]| {
+        let mut frame = std::vec![subtype << 4, 0, 0, 0];
+        for address in [access_point, peer, access_point] {
+            frame.extend_from_slice(&address);
+        }
+        frame.extend_from_slice(&[0, 0, 0x21, 0x04, 10, 0]);
+        frame.extend_from_slice(current);
+        frame.extend_from_slice(&elements);
+        frame
+    };
+    let parse = |frame: &[u8]| match parse_ap_management_request(
+        &TEST_ADVERTISEMENT,
+        frame,
+        Eui48::new(access_point),
+    ) {
+        Some(ApManagementRequest::Association {
+            kind,
+            maximum_legacy_rate_500kbps,
+            ..
+        }) => Some((kind, maximum_legacy_rate_500kbps)),
+        _ => None,
+    };
+    let first = parse(&request(0, &[]));
+    let again = parse(&request(2, &[2, 0, 0, 0, 0, 9]));
+    assert_eq!(first, Some((ApAssociationKind::Association, 22)));
+    assert_eq!(again, Some((ApAssociationKind::Reassociation, 22)));
+    // Cut inside the current access point's address, it is no request.
+    assert_eq!(parse(&request(2, &[2, 0, 0, 0, 0, 9])[..33]), None);
+
+    let mut response = [0; AP_ASSOCIATION_RESPONSE_LEN];
+    for (kind, control) in [
+        (ApAssociationKind::Association, 0x10),
+        (ApAssociationKind::Reassociation, 0x30),
+    ] {
+        write_ht_association_response_frame_for_security(
+            &TEST_ADVERTISEMENT,
+            &mut response,
+            Eui48::new(access_point),
+            Eui48::new(peer),
+            kind,
+            ApAssociationAnswer::Refused(StatusCode::INVALID_PMKID),
+            seq(8),
+            crate::channel::Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz20).unwrap(),
+            None,
+            test_elements::WPA2_PERSONAL,
+            ApBssProtection::default(),
+        )
+        .unwrap();
+        assert_eq!(response[..2], [control, 0]);
+        assert_eq!(response[26..30], [53, 0, 0, 0]);
     }
 }

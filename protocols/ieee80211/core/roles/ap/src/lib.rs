@@ -1,13 +1,6 @@
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "the radio's controller and the roles"
-)]
-#![expect(
-    clippy::let_underscore_must_use,
-    reason = "the radio's controller and the roles"
-)]
 #![no_std]
 #![forbid(unsafe_code)]
+#![deny(clippy::wildcard_enum_match_arm)]
 #![cfg_attr(
     test,
     allow(
@@ -16,51 +9,27 @@
         clippy::unreachable,
         clippy::arithmetic_side_effects,
         clippy::unwrap_in_result,
+        clippy::wildcard_enum_match_arm,
         reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 
-//! Executor- and chip-independent access-point protocol owner.
+//! Executor- and chip-independent access-point control plane.
 //!
-//! This crate implements a bounded Open, WPA2-Personal or WPA3-Personal peer
-//! table, including management protection policy, replay and response effects. Frame
-//! codecs remain in `oer-protocols-ieee80211-wire`; MMIO, DMA, IRQ, hardware key
-//! slots and Embassy deadlines remain in chip/runtime crates. Replay and key
-//! ownership exist only in RSN epochs. Management protection decisions take
-//! integrity evidence as values; lower-MAC key slots and TX remain outside.
-//!
-//! EAPOL publication returns [`ApEapolTransmit`], which owns its affine
-//! [`ApEapolTxContext`]. The caller retains that context through TX and returns
-//! it on completion, including an unsent publication. Message 2 or Message 4
-//! may arrive before the previous TX terminal; that older context cannot arm
-//! the newer message's retry window or refresh a reassociated peer.
-//!
-//! The peer table stays in caller-owned storage. Its exclusive
-//! [`AccessPointPeers`] guard moves into a service and returns by value at
-//! retirement. Both retirement and drop clear per-peer secrets, PMKSA and
-//! management replay state while preserving the identity generation frontier.
+//! [`machine::AccessPoint`] is one sans-IO machine: who is a client, in which
+//! state and with which keys, for an Open or a WPA2-Personal network. It
+//! takes frames, ends, commands and time as values and gives actions as
+//! values. Frame codecs are `oer-protocols-ieee80211-wire`'s, the four-way
+//! handshake is `oer-protocols-ieee80211-core-security-rsn`'s; the data, its
+//! numbers and its queues are the data engine's.
 
 #[cfg(test)]
 extern crate std;
 
 pub mod beacon;
-pub mod engine;
-pub mod limits;
+mod client;
+pub mod machine;
+pub mod policy;
+pub mod profile;
 pub mod security_policy;
-pub mod service;
 pub mod tbtt;
-
-pub use service::{
-    AP_MAX_CLIENTS, AP_TX_BLOCK_ACK_NEGOTIATION_TIMEOUT, AP_TX_BLOCK_ACK_TID,
-    AP_TX_BLOCK_ACK_WINDOW, AP_WPA2_FIRST_RETRY_INTERVAL, AP_WPA2_RETRY_ATTEMPTS,
-    AP_WPA2_SUBSEQUENT_RETRY_INTERVAL, AccessPointClientLimit, AccessPointClientLimitError,
-    AccessPointInactiveTimeout, AccessPointInactiveTimeoutError, AccessPointPeerStorage,
-    AccessPointPeers, AccessPointService, AccessPointServiceStatus, ApAssociationCapabilities,
-    ApAssociationIdentity, ApBufferedGroupRelease, ApBufferedUnicastRelease, ApDownlinkAdmission,
-    ApDownlinkDisposition, ApEapolTransmit, ApEapolTxCompletion, ApEapolTxContext,
-    ApGroupKeyInstallation, ApGroupManagementError, ApGroupTransmitKey, ApManagementAction,
-    ApManagementProtection, ApManagementRejection, ApManagementRx, ApManagementRxProtection,
-    ApMlmeAction, ApPeerBinding, ApPeerClose, ApPeerCloseKind, ApPeerPhase, ApPeerPowerState,
-    ApPeerStatus, ApPowerSaveAction, ApServiceError, ApServiceRefused, ApWpa2Error, ApWpa2Progress,
-    ApWpa2RetryProgress, BufferedEnd, BufferedRelease,
-};

@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Owned cryptographic operation contracts and the mode algorithms over synchronous AES-128 engines"
+description = "Owned cryptographic operation contracts, the mode algorithms over synchronous AES-128 engines and the random source's contract"
 
 [features]
 default = []

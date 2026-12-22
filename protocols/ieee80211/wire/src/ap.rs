@@ -48,7 +48,6 @@ const MANAGEMENT_HEADER_LEN: usize = 24;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApAssociationResponseError {
     LengthOverflow,
-    MissingAssociationId,
     OutputTooSmall { required: usize },
 }
 
@@ -411,8 +410,10 @@ pub enum ApManagementRequest<'a> {
         status: StatusCode,
         body: &'a [u8],
     },
+    /// An Association or a Reassociation Request.
     Association {
         peer: Eui48,
+        kind: ApAssociationKind,
         security: ApAssociationSecurityObservation<'a>,
         /// Highest legacy rate shared with the B/G ERP rate set advertised
         /// by this AP, in 500-kbit/s units. Zero means no common rate.
@@ -444,6 +445,23 @@ pub enum ApManagementRequest<'a> {
         peer: Eui48,
         query: crate::management_protection::SaQuery,
     },
+}
+
+/// Which request asked for an association, which its response's subtype
+/// repeats (IEEE Std 802.11-2020, 9.3.3.5 to 9.3.3.8).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ApAssociationKind {
+    Association,
+    Reassociation,
+}
+
+/// What an access point answers an association's request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ApAssociationAnswer {
+    /// The association is accepted under this identifier.
+    Accepted(AssociationId),
+    /// It is refused with this status, which is not success.
+    Refused(StatusCode),
 }
 
 /// Exact on-air security facts from one Association Request.
@@ -588,15 +606,26 @@ pub fn parse_ap_management_request<'a>(
                 _ => None,
             }
         }
-        ManagementSubtype::AssociationRequest => {
+        ManagementSubtype::AssociationRequest | ManagementSubtype::ReassociationRequest => {
+            let kind = if subtype == ManagementSubtype::ReassociationRequest {
+                ApAssociationKind::Reassociation
+            } else {
+                ApAssociationKind::Association
+            };
             let mut reader = oer_portable_wire::Reader::new(management_body);
             let capabilities =
                 crate::management::CapabilityInformation::from_bytes(reader.read().ok()?);
             let _listen_interval: [u8; 2] = reader.read().ok()?;
+            if kind == ApAssociationKind::Reassociation {
+                // The access point the client is associated with now, which
+                // no decision reads (IEEE Std 802.11-2020, 9.3.3.7).
+                let _current: [u8; 6] = reader.read().ok()?;
+            }
             let information_elements = reader.remaining();
             let ht_capabilities = ht_peer_capabilities(information_elements);
             Some(ApManagementRequest::Association {
                 peer,
+                kind,
                 security: association_security_observation(information_elements, capabilities),
                 maximum_legacy_rate_500kbps: maximum_ap_legacy_rate(profile, information_elements),
                 ht_capabilities,
@@ -904,8 +933,8 @@ pub fn write_ht_association_response_frame_for_security(
     output: &mut [u8],
     access_point: Eui48,
     peer: Eui48,
-    status: StatusCode,
-    association_id: Option<AssociationId>,
+    kind: ApAssociationKind,
+    answer: ApAssociationAnswer,
     management_sequence: SequenceNumber,
     channel: Channel,
     peer_ht: Option<HtPeerCapabilities>,
@@ -924,7 +953,10 @@ pub fn write_ht_association_response_frame_for_security(
         });
     };
     *header = management_header(
-        ASSOCIATION_RESPONSE_FRAME_CONTROL,
+        match kind {
+            ApAssociationKind::Association => ASSOCIATION_RESPONSE_FRAME_CONTROL,
+            ApAssociationKind::Reassociation => REASSOCIATION_RESPONSE_FRAME_CONTROL,
+        },
         access_point,
         peer,
         management_sequence,
@@ -934,15 +966,8 @@ pub fn write_ht_association_response_frame_for_security(
             required: AP_ASSOCIATION_RESPONSE_LEN,
         });
     };
-    let body_len = write_ht_association_response(
-        profile,
-        body,
-        status,
-        association_id,
-        channel,
-        peer_ht,
-        protection,
-    )?;
+    let body_len =
+        write_ht_association_response(profile, body, answer, channel, peer_ht, protection)?;
     if security.link_protection() == LinkProtection::Open {
         crate::encoding::write_array::<0, _, _>(
             body,
@@ -980,6 +1005,9 @@ pub fn write_ap_peer_disconnect(
 /// Association Response, management subtype 1 (IEEE Std 802.11-2020, 9.2.4.1.3, Table 9-1).
 const ASSOCIATION_RESPONSE_FRAME_CONTROL: FrameControlFields =
     FrameControlFields::from_bytes([0x10, 0x00]);
+/// Reassociation Response, management subtype 3 (IEEE Std 802.11-2020, 9.2.4.1.3, Table 9-1).
+const REASSOCIATION_RESPONSE_FRAME_CONTROL: FrameControlFields =
+    FrameControlFields::from_bytes([0x30, 0x00]);
 /// Authentication, management subtype 11 (IEEE Std 802.11-2020, 9.2.4.1.3, Table 9-1).
 const AUTHENTICATION_FRAME_CONTROL: FrameControlFields =
     FrameControlFields::from_bytes([0xb0, 0x00]);
@@ -1008,20 +1036,18 @@ fn management_header(
 pub fn write_ht_association_response(
     profile: &Advertisement,
     body: &mut [u8; AP_ASSOCIATION_RESPONSE_BODY_LEN],
-    status: StatusCode,
-    association_id: Option<AssociationId>,
+    answer: ApAssociationAnswer,
     channel: Channel,
     peer_ht: Option<HtPeerCapabilities>,
     protection: ApBssProtection,
 ) -> Result<usize, ApAssociationResponseError> {
     // The AID field: the association ID with both marker bits set, or zero
     // when the association is refused (IEEE Std 802.11-2020, 9.4.1.8).
-    let encoded_association_id = if status == StatusCode::SUCCESS {
-        association_id
-            .ok_or(ApAssociationResponseError::MissingAssociationId)?
-            .field()
-    } else {
-        AidField::from_bytes([0; 2])
+    let (status, encoded_association_id) = match answer {
+        ApAssociationAnswer::Accepted(association_id) => {
+            (StatusCode::SUCCESS, association_id.field())
+        }
+        ApAssociationAnswer::Refused(status) => (status, AidField::from_bytes([0; 2])),
     };
     let ht_capability = ht_capability_ie_for_peer(profile.ht, channel, peer_ht);
     let ht_operation = ht_operation_ie(channel, protection.ht);

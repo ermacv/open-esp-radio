@@ -1,6 +1,5 @@
-//! The facts both four-way handshakes share: nonces, the PTK's context,
-//! the authenticator's transmissions and the reasons a peer's EAPOL-Key
-//! frame is refused.
+//! The facts both four-way handshakes share: nonces, the PTK's context and
+//! the reasons a peer's EAPOL-Key frame is refused.
 
 use crate::Akm;
 use crate::AkmKeys;
@@ -31,21 +30,6 @@ pub struct PtkContext {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RsnTxMessage {
-    PairwiseMessage1,
-    PairwiseMessage2,
-    PairwiseMessage3,
-    PairwiseMessage4,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RsnTransmit {
-    pub message: RsnTxMessage,
-    pub replay_counter: oer_protocols_ieee80211_wire::eapol::ReplayCounter,
-    pub retransmission: bool,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RsnStateError {
     InvalidFrame(oer_protocols_ieee80211_wire::eapol::EapolParseError),
     WrongInterface,
@@ -55,7 +39,6 @@ pub enum RsnStateError {
     UnexpectedMessage,
     StaleReplayCounter,
     ReplayCounterMismatch,
-    ReplayCounterExhausted,
     ZeroNonce,
     AuthenticatorNonceMismatch,
     InvalidKeyLength,

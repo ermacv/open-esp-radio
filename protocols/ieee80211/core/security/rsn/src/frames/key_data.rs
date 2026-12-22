@@ -7,6 +7,7 @@ use super::{
     RsnFrameError, Zeroize, ZeroizeOnDrop,
 };
 use oer_portable_crypto::Aes128Key;
+use oer_portable_crypto::random::{RandomRefused, RandomSource};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
@@ -16,6 +17,7 @@ use oer_protocols_ieee80211_wire::eapol::{
 };
 use oer_protocols_ieee80211_wire::element::ElementId;
 use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
+use zeroize::Zeroizing;
 
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct RsnGtk {
@@ -34,6 +36,21 @@ impl RsnGtk {
             tx,
             key: Ccmp128Key::new(key),
         }
+    }
+
+    /// A fresh GTK of `random`; what the draw passed through is erased.
+    ///
+    /// # Errors
+    ///
+    /// The source refused the draw.
+    pub fn draw<R: RandomSource>(
+        key_id: GroupKeyId,
+        tx: GtkTx,
+        random: &mut R,
+    ) -> Result<Self, RandomRefused> {
+        let mut octets = Zeroizing::new([0; RSN_GTK_LEN]);
+        random.fill(octets.as_mut_slice())?;
+        Ok(Self::new(key_id, tx, &octets))
     }
 
     pub const fn key_id(&self) -> GroupKeyId {

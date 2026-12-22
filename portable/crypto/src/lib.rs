@@ -26,6 +26,9 @@
 //! of their algorithm, over a block engine that may stop
 //! ([`block::BlockEngine`]); a key unwrap answers its plaintext as a slice
 //! of the buffer, and a refusal clears what it must.
+//!
+//! [`random`] is the other capability a step is lent: a source of random
+//! octets whose draw may be refused.
 
 #[cfg(test)]
 extern crate std;
@@ -36,6 +39,7 @@ pub mod cmac;
 mod compare;
 #[cfg(any(test, feature = "test-support"))]
 pub mod conformance;
+pub mod random;
 pub mod rfc3394;
 #[cfg(test)]
 mod test_engine;

@@ -211,6 +211,19 @@ impl AssociationId {
         }
     }
 
+    /// The identifier of an access point's client place `place`: the
+    /// place's number and one, 1 to 256.
+    pub const fn of_place(place: u8) -> Self {
+        const {
+            if u8::MAX as u16 + 1 > Self::MAX {
+                panic!("every place's identifier is one");
+            }
+        }
+        // A byte and one, 1 to 256: the field's fourteen bits hold it whole.
+        let value = (place as u16).saturating_add(1);
+        Self(oer_portable_bounded::bits::U16::field::<0>(value))
+    }
+
     /// The identifier `field` carries, whatever its marker bits.
     pub const fn from_field(field: AidField) -> Option<Self> {
         Self::new(field.aid().get())

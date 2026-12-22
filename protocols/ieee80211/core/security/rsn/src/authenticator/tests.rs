@@ -15,7 +15,8 @@ const ANONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
     oer_protocols_ieee80211_wire::eapol::Nonce::new([0x11; 32]);
 const SNONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
     oer_protocols_ieee80211_wire::eapol::Nonce::new([0x22; 32]);
-const REPLAY: u64 = 9;
+/// The counter of a handshake's first message.
+const REPLAY: u64 = 1;
 const STATION_RSN: [u8; 22] = [
     0x30, 20, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 2, 0x0c, 0,
 ];
@@ -37,28 +38,6 @@ fn ptk() -> Ptk {
             supplicant_nonce: SNONCE,
         },
     )
-}
-
-/// A handshake whose association named `association_rsn`, with its
-/// Message 1.
-fn handshake(association_rsn: &[u8]) -> RsnApHandshake {
-    let start = RsnApStart::new(
-        Akm::Psk,
-        Eui48::new(AP),
-        Eui48::new(PEER),
-        ANONCE,
-        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(REPLAY),
-        pmk().bind_association_security_ies(association_rsn),
-    )
-    .unwrap();
-    let (handshake, message1, transmit) = RsnApHandshake::start::<512>(start);
-    assert_eq!(
-        message1.key_frame().unwrap().message(),
-        EapolKeyMessage::PairwiseMessage1
-    );
-    assert_eq!(transmit.replay_counter.get(), REPLAY);
-    assert_eq!(handshake.latest(), Some(transmit));
-    handshake
 }
 
 fn message2_at(rsn: &[u8], ptk: &Ptk, replay: u64) -> OwnedEapolFrame<512> {
@@ -121,21 +100,81 @@ fn material(key_data: &RsnPlainKeyData, packet_number: u64) -> Message3Material<
     }
 }
 
+/// A handshake whose association named `association_rsn`, before its
+/// Message 1.
+fn started(association_rsn: &[u8]) -> RsnApHandshake {
+    RsnApHandshake::new(
+        Akm::Psk,
+        Eui48::new(AP),
+        Eui48::new(PEER),
+        ANONCE,
+        pmk().bind_association_security_ies(association_rsn),
+    )
+    .unwrap()
+}
+
+/// Build the handshake's Message 1: its replay counter.
+fn send_message1(handshake: &mut RsnApHandshake) -> u64 {
+    let RsnApMessage::Message1(message1) = handshake.message() else {
+        panic!("Message 1 is the message of an unkeyed handshake");
+    };
+    let frame = message1.build::<512>().unwrap();
+    let key = frame.key_frame().unwrap();
+    assert_eq!(key.message(), EapolKeyMessage::PairwiseMessage1);
+    assert_eq!(key.nonce(), ANONCE);
+    key.replay_counter().get()
+}
+
+/// The message of a keyed handshake.
+fn keyed_message(handshake: &mut RsnApHandshake) -> Message3<'_> {
+    match handshake.message() {
+        RsnApMessage::Message3(message3) => message3,
+        RsnApMessage::Message1(_) => panic!("Message 3 is the message of a keyed handshake"),
+    }
+}
+
+/// Build the handshake's Message 3 in `N` octets on `engine`.
+fn build_message3<const N: usize, E: Aes128Engine>(
+    handshake: &mut RsnApHandshake,
+    packet_number: u64,
+    engine: &mut E,
+) -> Result<RsnTxFrame<N>, RsnApUnbuilt<E::Stop>> {
+    let key_data = key_data();
+    keyed_message(handshake).build(&material(&key_data, packet_number), engine)
+}
+
+/// Build Message 3: its replay counter.
+fn send_message3(handshake: &mut RsnApHandshake) -> u64 {
+    build_message3::<512, _>(handshake, 0, &mut SoftwareAes128)
+        .unwrap()
+        .key_frame()
+        .unwrap()
+        .replay_counter()
+        .get()
+}
+
+fn receive(
+    handshake: &mut RsnApHandshake,
+    frame: &OwnedEapolFrame<512>,
+) -> Result<RsnApEapol, RsnApError<core::convert::Infallible>> {
+    handshake.on_eapol(&pmk(), frame, &mut SoftwareAes128)
+}
+
+/// A handshake whose Message 1 was built.
+fn handshake(association_rsn: &[u8]) -> RsnApHandshake {
+    let mut handshake = started(association_rsn);
+    assert_eq!(send_message1(&mut handshake), REPLAY);
+    handshake
+}
+
 /// A handshake whose first Message 3 (counter `REPLAY + 1`) was built.
 fn awaiting_message4() -> RsnApHandshake {
     let mut handshake = handshake(&STATION_RSN);
-    let key_data = key_data();
-    let RsnApEapol::Message3(..) = handshake
-        .on_eapol(
-            &pmk(),
-            message2(&STATION_RSN, &ptk()),
-            material(&key_data, 0),
-            &mut SoftwareAes128,
-        )
-        .unwrap()
-    else {
-        panic!("a verified Message 2 builds Message 3");
-    };
+    assert_eq!(
+        receive(&mut handshake, &message2(&STATION_RSN, &ptk())),
+        Ok(RsnApEapol::Keyed)
+    );
+    assert_eq!(send_message3(&mut handshake), REPLAY + 1);
     handshake
 }
 
@@ -148,154 +187,96 @@ fn forged(frame: &OwnedEapolFrame<512>) -> OwnedEapolFrame<512> {
     OwnedEapolFrame::try_copy(RsnInterface::AccessPoint, Eui48::new(PEER), &bytes[..len]).unwrap()
 }
 
+const STALE: Result<RsnApEapol, RsnApError<core::convert::Infallible>> =
+    Err(RsnApError::Rejected(RsnStateError::ReplayCounterMismatch));
+
 #[test]
-fn a_verified_message2_builds_message3_and_message4_authorizes() {
+fn a_verified_message2_keys_and_message3_carries_the_numbers_of_its_own_moment() {
     let mut handshake = handshake(&STATION_RSN);
     let ptk = ptk();
-    let key_data = key_data();
     assert!(handshake.ptk().is_none());
-    assert_eq!(handshake.authorization(), Err(RsnApAwaiting::Message2));
-    let RsnApEapol::Message3(message3, transmit) = handshake
-        .on_eapol(
-            &pmk(),
-            message2(&STATION_RSN, &ptk),
-            material(&key_data, 0x0605_0403_0201),
-            &mut SoftwareAes128,
-        )
-        .unwrap()
-    else {
-        panic!("a verified Message 2 builds Message 3");
-    };
-    assert!(handshake.ptk().is_some());
-    assert_eq!(handshake.authorization(), Err(RsnApAwaiting::Message4));
-    assert_eq!(handshake.latest(), Some(transmit));
-    let key_frame = message3.key_frame().unwrap();
-    assert_eq!(key_frame.message(), EapolKeyMessage::PairwiseMessage3);
-    assert_eq!(key_frame.replay_counter().get(), REPLAY + 1);
-    assert_eq!(transmit.replay_counter.get(), REPLAY + 1);
-    assert!(!transmit.retransmission);
-    assert_eq!(key_frame.key_receive_sequence(), &[1, 2, 3, 4, 5, 6, 0, 0]);
-    assert!(key_frame.check_mic(&ptk, &mut SoftwareAes128).is_ok());
-    let plain = crate::test_unwrap_bytes(ptk.kek(), key_frame.key_data()).unwrap();
-    assert!(parse_gtk_key_data(plain.as_slice(), &AP_RSN, &[], None).is_ok());
-
-    // A retransmission takes the next counter and the GTK's packet number
-    // at its own time, with the same key data under the same PTK.
-    let RsnApRetransmit::Message3(again, again_transmit) = handshake
-        .retransmit::<512, _, _>(material(&key_data, 0x0605_0403_0209), &mut SoftwareAes128)
-        .unwrap()
-    else {
-        panic!("Message 3 is retransmitted while Message 4 is awaited");
-    };
-    assert!(again_transmit.retransmission);
-    assert!(again.retransmission());
-    let again_frame = again.key_frame().unwrap();
-    assert_eq!(again_frame.replay_counter().get(), REPLAY + 2);
-    assert_eq!(again_transmit.replay_counter.get(), REPLAY + 2);
-    assert_eq!(handshake.latest(), Some(again_transmit));
     assert_eq!(
-        again_frame.key_receive_sequence(),
-        &[9, 2, 3, 4, 5, 6, 0, 0]
+        receive(&mut handshake, &message2(&STATION_RSN, &ptk)),
+        Ok(RsnApEapol::Keyed)
     );
-    assert!(again_frame.check_mic(&ptk, &mut SoftwareAes128).is_ok());
-    let again_plain = crate::test_unwrap_bytes(ptk.kek(), again_frame.key_data()).unwrap();
-    assert_eq!(again_plain.as_slice(), plain.as_slice());
-
-    // Message 4 of the first Message 3 is still awaited after the retry;
-    // the retry's own Message 4 then arrives after completion.
-    assert!(matches!(
-        handshake
-            .on_eapol(
-                &pmk(),
-                signed_message4(REPLAY + 1),
-                material(&key_data, 0),
-                &mut SoftwareAes128
-            )
-            .unwrap(),
-        RsnApEapol::Authorized
-    ));
-    assert!(handshake.authorization().is_ok());
     assert_eq!(
         handshake.ptk().map(|ptk| ptk.temporal_key().as_bytes()),
         Some(ptk.temporal_key().as_bytes())
     );
-    assert_eq!(handshake.latest(), None);
-    assert!(matches!(
-        handshake
-            .on_eapol(
-                &pmk(),
-                signed_message4(REPLAY + 2),
-                material(&key_data, 0),
-                &mut SoftwareAes128
-            )
-            .unwrap(),
-        RsnApEapol::None
-    ));
-    assert!(matches!(
-        handshake
-            .retransmit::<512, _, _>(material(&key_data, 0), &mut SoftwareAes128)
-            .unwrap(),
-        RsnApRetransmit::Authorized
-    ));
+    let mut plain = std::vec::Vec::new();
+    // The first and the repeat: one build, each under the next counter and
+    // with the group's packet number it is given.
+    for (counter, number, sequence) in [
+        (REPLAY + 1, 0x0605_0403_0201, [1, 2, 3, 4, 5, 6, 0, 0]),
+        (REPLAY + 2, 0x0605_0403_0209, [9, 2, 3, 4, 5, 6, 0, 0]),
+    ] {
+        let message3 =
+            build_message3::<512, _>(&mut handshake, number, &mut SoftwareAes128).unwrap();
+        let key = message3.key_frame().unwrap();
+        assert_eq!(key.message(), EapolKeyMessage::PairwiseMessage3);
+        assert_eq!(key.replay_counter().get(), counter);
+        assert_eq!(key.key_receive_sequence(), &sequence);
+        assert!(key.check_mic(&ptk, &mut SoftwareAes128).is_ok());
+        plain.push(crate::test_unwrap_bytes(ptk.kek(), key.key_data()).unwrap());
+    }
+    assert!(parse_gtk_key_data(plain[0].as_slice(), &AP_RSN, &[], None).is_ok());
+    assert_eq!(plain[0], plain[1]);
+    // Message 4 of the first Message 3 is still awaited after the repeat.
+    assert_eq!(
+        receive(&mut handshake, &signed_message4(REPLAY + 1)),
+        Ok(RsnApEapol::Authorized)
+    );
+}
+
+#[test]
+fn an_answer_to_a_message_that_was_never_built_is_stale() {
+    let mut handshake = started(&STATION_RSN);
+    for counter in 0..3 {
+        assert_eq!(
+            receive(&mut handshake, &message2_at(&STATION_RSN, &ptk(), counter)),
+            STALE
+        );
+    }
+    assert_eq!(send_message1(&mut handshake), REPLAY);
+    assert_eq!(
+        receive(&mut handshake, &message2(&STATION_RSN, &ptk())),
+        Ok(RsnApEapol::Keyed)
+    );
+    // Message 3 is not built yet: no Message 4 authorizes.
+    for counter in 0..3 {
+        assert_eq!(receive(&mut handshake, &signed_message4(counter)), STALE);
+    }
 }
 
 #[test]
 fn a_verified_message2_with_other_security_ies_ends_the_handshake() {
     let mut handshake = handshake(&STATION_RSN);
-    let key_data = key_data();
-    assert!(matches!(
-        handshake
-            .on_eapol(
-                &pmk(),
-                message2(&AP_RSN, &ptk()),
-                material(&key_data, 0),
-                &mut SoftwareAes128
-            )
-            .unwrap(),
-        RsnApEapol::End(RsnApEnd::SecurityIesMismatch)
-    ));
+    assert_eq!(
+        receive(&mut handshake, &message2(&AP_RSN, &ptk())),
+        Ok(RsnApEapol::SecurityIesMismatch)
+    );
+    assert!(handshake.ptk().is_none());
 }
 
-/// A wrap the engine refuses ends the handshake; under PSK the MICs are
-/// HMAC-SHA1 and take no engine, so only the wrap meets the refusal.
+/// Under PSK the MICs are HMAC-SHA1 and take no engine, so only the wrap
+/// meets the engine's stop: Message 3 may be built again.
 #[test]
-fn a_refused_wrap_ends_the_handshake() {
-    let mut handshake = handshake(&STATION_RSN);
-    let key_data = key_data();
+fn a_stopped_engine_builds_no_message3_and_the_next_build_does() {
+    let mut handshake = awaiting_message4();
     assert!(matches!(
-        handshake
-            .on_eapol(
-                &pmk(),
-                message2(&STATION_RSN, &ptk()),
-                material(&key_data, 0),
-                &mut crate::test_engine::Refusing
-            )
-            .unwrap(),
-        RsnApEapol::End(RsnApEnd::KeyWrap(KeyWrapError::Engine(_)))
+        build_message3::<512, _>(&mut handshake, 0, &mut crate::test_engine::Refusing),
+        Err(RsnApUnbuilt::Engine(_))
     ));
-    // A retransmission's refused wrap is its error; the handshake goes on.
-    let mut waiting = awaiting_message4();
-    assert!(matches!(
-        waiting.retransmit::<512, _, _>(material(&key_data, 0), &mut crate::test_engine::Refusing),
-        Err(RsnApError::KeyWrap(KeyWrapError::Engine(_)))
-    ));
-    assert!(matches!(
-        waiting
-            .on_eapol(
-                &pmk(),
-                signed_message4(REPLAY + 1),
-                material(&key_data, 0),
-                &mut SoftwareAes128
-            )
-            .unwrap(),
-        RsnApEapol::Authorized
-    ));
+    assert_eq!(send_message3(&mut handshake), REPLAY + 3);
+    assert_eq!(
+        receive(&mut handshake, &signed_message4(REPLAY + 1)),
+        Ok(RsnApEapol::Authorized)
+    );
 }
 
 #[test]
-fn a_message2_under_another_pmk_builds_no_message3() {
+fn a_message2_under_another_pmk_keys_nothing() {
     let mut handshake = handshake(&STATION_RSN);
-    let key_data = key_data();
     let other = Pmk::from_bytes([0x44; 32]).derive_ptk(
         Akm::Psk,
         PtkContext {
@@ -305,376 +286,120 @@ fn a_message2_under_another_pmk_builds_no_message3() {
             supplicant_nonce: SNONCE,
         },
     );
-    assert!(matches!(
-        handshake.on_eapol(
-            &pmk(),
-            message2(&STATION_RSN, &other),
-            material(&key_data, 0),
-            &mut SoftwareAes128
-        ),
+    assert_eq!(
+        receive(&mut handshake, &message2(&STATION_RSN, &other)),
         Ok(RsnApEapol::None)
-    ));
+    );
     assert!(handshake.ptk().is_none());
 }
 
 #[test]
-fn message4_before_message3_is_refused_and_a_retry_is_message1() {
+fn message4_before_message2_is_refused_and_message1_stays_the_message() {
     let mut handshake = handshake(&STATION_RSN);
-    let key_data = key_data();
-    assert!(matches!(
-        handshake.on_eapol(
-            &pmk(),
-            signed_message4(REPLAY),
-            material(&key_data, 0),
-            &mut SoftwareAes128
-        ),
+    assert_eq!(
+        receive(&mut handshake, &signed_message4(REPLAY)),
         Err(RsnApError::Rejected(RsnStateError::UnexpectedMessage))
-    ));
-    // The refusal spent no counter: Message 1 is still awaited under its own.
-    assert_eq!(
-        handshake.latest().map(|t| t.replay_counter.get()),
-        Some(REPLAY)
     );
-    let RsnApRetransmit::Message1(retry, transmit) = handshake
-        .retransmit::<512, _, _>(material(&key_data, 0), &mut SoftwareAes128)
-        .unwrap()
-    else {
-        panic!("Message 1 is retransmitted while Message 2 is awaited");
-    };
-    assert!(transmit.retransmission);
-    assert!(retry.retransmission());
+    assert_eq!(send_message1(&mut handshake), REPLAY + 1);
+    // Both built Message 1 are awaited, a later counter is not.
     assert_eq!(
-        retry.key_frame().unwrap().replay_counter().get(),
-        REPLAY + 1
-    );
-    assert_eq!(retry.key_frame().unwrap().nonce(), ANONCE);
-    assert_eq!(handshake.latest(), Some(transmit));
-}
-
-#[test]
-fn an_earlier_message1_stays_awaited_after_a_retransmission() {
-    let mut handshake = handshake(&STATION_RSN);
-    let key_data = key_data();
-    handshake
-        .retransmit::<512, _, _>(material(&key_data, 0), &mut SoftwareAes128)
-        .unwrap();
-    let ptk = ptk();
-    // A counter that was never sent is refused as stale input.
-    assert!(matches!(
-        handshake.on_eapol(
-            &pmk(),
-            message2_at(&STATION_RSN, &ptk, REPLAY + 2),
-            material(&key_data, 0),
-            &mut SoftwareAes128
+        receive(
+            &mut handshake,
+            &message2_at(&STATION_RSN, &ptk(), REPLAY + 2)
         ),
-        Err(RsnApError::Rejected(RsnStateError::ReplayCounterMismatch))
-    ));
-    // Message 2 answering the first Message 1 builds Message 3.
-    let RsnApEapol::Message3(message3, _) = handshake
-        .on_eapol(
-            &pmk(),
-            message2(&STATION_RSN, &ptk),
-            material(&key_data, 0),
-            &mut SoftwareAes128,
-        )
-        .unwrap()
-    else {
-        panic!("Message 2 answering an awaited Message 1 builds Message 3");
-    };
-    assert_eq!(
-        message3.key_frame().unwrap().replay_counter().get(),
-        REPLAY + 2
+        STALE
     );
-    // A repeat of the verified Message 2 builds nothing; another SNonce is
-    // refused.
-    assert!(matches!(
-        handshake.on_eapol(
-            &pmk(),
-            message2(&STATION_RSN, &ptk),
-            material(&key_data, 0),
-            &mut SoftwareAes128
-        ),
-        Ok(RsnApEapol::None)
-    ));
+    assert_eq!(
+        receive(&mut handshake, &message2(&STATION_RSN, &ptk())),
+        Ok(RsnApEapol::Keyed)
+    );
+    assert_eq!(send_message3(&mut handshake), REPLAY + 2);
 }
 
 #[test]
 fn a_message3_that_failed_to_build_is_not_awaited_and_its_counter_stays_spent() {
     let mut handshake = awaiting_message4();
-    let key_data = key_data();
     // 128 octets hold Message 1 but not Message 3.
     assert_eq!(
-        handshake
-            .retransmit::<128, _, _>(material(&key_data, 0), &mut SoftwareAes128)
-            .err(),
-        Some(RsnApError::Frame(RsnFrameError::CapacityExceeded))
+        build_message3::<128, _>(&mut handshake, 0, &mut SoftwareAes128).err(),
+        Some(RsnApUnbuilt::KeyData)
     );
+    assert_eq!(receive(&mut handshake, &signed_message4(REPLAY + 2)), STALE);
+    // The next one takes a newer counter; the failed one is never reused.
+    assert_eq!(send_message3(&mut handshake), REPLAY + 3);
+    assert_eq!(receive(&mut handshake, &signed_message4(REPLAY + 2)), STALE);
     assert_eq!(
-        handshake.latest().map(|t| t.replay_counter.get()),
-        Some(REPLAY + 1)
+        receive(&mut handshake, &signed_message4(REPLAY + 3)),
+        Ok(RsnApEapol::Authorized)
     );
-    assert!(matches!(
-        handshake.on_eapol(
-            &pmk(),
-            signed_message4(REPLAY + 2),
-            material(&key_data, 0),
-            &mut SoftwareAes128
-        ),
-        Err(RsnApError::Rejected(RsnStateError::ReplayCounterMismatch))
-    ));
-    // The next retry takes a newer counter; the failed one is never reused.
-    let RsnApRetransmit::Message3(retry, transmit) = handshake
-        .retransmit::<512, _, _>(material(&key_data, 0), &mut SoftwareAes128)
-        .unwrap()
-    else {
-        panic!("Message 3 is retransmitted");
-    };
-    assert_eq!(transmit.replay_counter.get(), REPLAY + 3);
-    assert_eq!(
-        retry.key_frame().unwrap().replay_counter().get(),
-        REPLAY + 3
-    );
-    assert!(matches!(
-        handshake.on_eapol(
-            &pmk(),
-            signed_message4(REPLAY + 2),
-            material(&key_data, 0),
-            &mut SoftwareAes128
-        ),
-        Err(RsnApError::Rejected(RsnStateError::ReplayCounterMismatch))
-    ));
-    assert!(matches!(
-        handshake
-            .on_eapol(
-                &pmk(),
-                signed_message4(REPLAY + 3),
-                material(&key_data, 0),
-                &mut SoftwareAes128
-            )
-            .unwrap(),
-        RsnApEapol::Authorized
-    ));
-}
-
-/// A first Message 3 that fails to build leaves the handshake awaiting
-/// Message 2 with its counter spent: the next Message 2, answering a
-/// retransmitted Message 1, builds it under a newer counter.
-#[test]
-fn a_first_message3_that_failed_to_build_awaits_message2_again() {
-    let key_data = key_data();
-    let ptk = ptk();
-    let mut small = handshake(&STATION_RSN);
-    let small_frame = message2(&STATION_RSN, &ptk);
-    // Message 3 is built in Message 2's frame capacity: 128 octets do not
-    // hold it.
-    let narrow = OwnedEapolFrame::<128>::try_copy(
-        RsnInterface::AccessPoint,
-        Eui48::new(PEER),
-        small_frame.as_bytes(),
-    )
-    .unwrap();
-    assert_eq!(
-        small
-            .on_eapol(&pmk(), narrow, material(&key_data, 0), &mut SoftwareAes128)
-            .err(),
-        Some(RsnApError::Frame(RsnFrameError::CapacityExceeded))
-    );
-    assert!(small.ptk().is_none());
-    assert_eq!(small.latest().map(|t| t.replay_counter.get()), Some(REPLAY));
-    let RsnApRetransmit::Message1(_, retry) = small
-        .retransmit::<512, _, _>(material(&key_data, 0), &mut SoftwareAes128)
-        .unwrap()
-    else {
-        panic!("Message 1 is retransmitted while Message 2 is awaited");
-    };
-    assert_eq!(retry.replay_counter.get(), REPLAY + 2);
-    let RsnApEapol::Message3(_, transmit) = small
-        .on_eapol(
-            &pmk(),
-            message2_at(&STATION_RSN, &ptk, REPLAY + 2),
-            material(&key_data, 0),
-            &mut SoftwareAes128,
-        )
-        .unwrap()
-    else {
-        panic!("Message 2 of the retransmitted Message 1 builds Message 3");
-    };
-    assert_eq!(transmit.replay_counter.get(), REPLAY + 3);
 }
 
 #[test]
-fn failed_message3_builds_do_not_evict_the_only_built_message3() {
+fn forged_and_foreign_frames_change_nothing() {
     let mut handshake = awaiting_message4();
-    let key_data = key_data();
-    for _ in 0..RSN_AP_REPLAY_WINDOW + 2 {
+    assert_eq!(
+        receive(&mut handshake, &forged(&signed_message4(REPLAY + 1))),
+        Ok(RsnApEapol::None)
+    );
+    let genuine = signed_message4(REPLAY + 1);
+    for (interface, peer, error) in [
+        (RsnInterface::Station, PEER, RsnStateError::WrongInterface),
+        (RsnInterface::AccessPoint, AP, RsnStateError::WrongPeer),
+    ] {
+        let foreign =
+            OwnedEapolFrame::<512>::try_copy(interface, Eui48::new(peer), genuine.as_bytes())
+                .unwrap();
         assert_eq!(
-            handshake
-                .retransmit::<128, _, _>(material(&key_data, 0), &mut SoftwareAes128)
-                .err(),
-            Some(RsnApError::Frame(RsnFrameError::CapacityExceeded))
+            receive(&mut handshake, &foreign),
+            Err(RsnApError::Rejected(error))
         );
     }
-    assert!(matches!(
-        handshake
-            .on_eapol(
-                &pmk(),
-                signed_message4(REPLAY + 1),
-                material(&key_data, 0),
-                &mut SoftwareAes128
-            )
-            .unwrap(),
-        RsnApEapol::Authorized
-    ));
-}
-
-/// The window holds the latest `RSN_AP_REPLAY_WINDOW` built Message 1:
-/// an answer to an older one is refused.
-#[test]
-fn the_window_holds_only_the_latest_built_message1() {
-    let mut handshake = handshake(&STATION_RSN);
-    let key_data = key_data();
-    for _ in 0..RSN_AP_REPLAY_WINDOW {
-        handshake
-            .retransmit::<512, _, _>(material(&key_data, 0), &mut SoftwareAes128)
-            .unwrap();
-    }
-    let ptk = ptk();
-    assert!(matches!(
-        handshake.on_eapol(
-            &pmk(),
-            message2(&STATION_RSN, &ptk),
-            material(&key_data, 0),
-            &mut SoftwareAes128
-        ),
-        Err(RsnApError::Rejected(RsnStateError::ReplayCounterMismatch))
-    ));
-    assert!(matches!(
-        handshake
-            .on_eapol(
-                &pmk(),
-                message2_at(&STATION_RSN, &ptk, REPLAY + 1),
-                material(&key_data, 0),
-                &mut SoftwareAes128
-            )
-            .unwrap(),
-        RsnApEapol::Message3(..)
-    ));
-}
-
-#[test]
-fn a_forged_message2_builds_no_message3_and_the_real_one_still_does() {
-    let mut handshake = handshake(&STATION_RSN);
-    let key_data = key_data();
-    let genuine = message2(&STATION_RSN, &ptk());
-    assert!(matches!(
-        handshake.on_eapol(
-            &pmk(),
-            forged(&genuine),
-            material(&key_data, 0),
-            &mut SoftwareAes128
-        ),
-        Ok(RsnApEapol::None)
-    ));
-    assert!(handshake.ptk().is_none());
     assert_eq!(
-        handshake.latest().map(|t| t.replay_counter.get()),
-        Some(REPLAY)
-    );
-    assert!(matches!(
-        handshake.on_eapol(&pmk(), genuine, material(&key_data, 0), &mut SoftwareAes128),
-        Ok(RsnApEapol::Message3(..))
-    ));
-}
-
-#[test]
-fn a_forged_message4_authorizes_nobody_and_the_real_one_still_does() {
-    let mut handshake = awaiting_message4();
-    let key_data = key_data();
-    let genuine = signed_message4(REPLAY + 1);
-    assert!(matches!(
-        handshake.on_eapol(
-            &pmk(),
-            forged(&genuine),
-            material(&key_data, 0),
-            &mut SoftwareAes128
-        ),
-        Ok(RsnApEapol::None)
-    ));
-    assert_eq!(handshake.authorization(), Err(RsnApAwaiting::Message4));
-    assert!(matches!(
-        handshake.on_eapol(&pmk(), genuine, material(&key_data, 0), &mut SoftwareAes128),
+        receive(&mut handshake, &genuine),
         Ok(RsnApEapol::Authorized)
-    ));
-    assert!(handshake.authorization().is_ok());
+    );
 }
 
-/// Input of another interface or peer, a zero nonce and an exhausted
-/// counter are refused before any state changes.
 #[test]
-fn foreign_input_and_exhausted_counters_are_refused() {
-    let key_data = key_data();
+fn a_forged_message2_is_ignored_and_the_genuine_one_keys() {
     let mut handshake = handshake(&STATION_RSN);
-    let frame = message2(&STATION_RSN, &ptk());
-    let other_peer = OwnedEapolFrame::<512>::try_copy(
-        RsnInterface::AccessPoint,
-        Eui48::new(AP),
-        frame.as_bytes(),
-    )
-    .unwrap();
-    assert!(matches!(
-        handshake.on_eapol(
-            &pmk(),
-            other_peer,
-            material(&key_data, 0),
-            &mut SoftwareAes128
-        ),
-        Err(RsnApError::Rejected(RsnStateError::WrongPeer))
-    ));
-    let station =
-        OwnedEapolFrame::<512>::try_copy(RsnInterface::Station, Eui48::new(PEER), frame.as_bytes())
-            .unwrap();
-    assert!(matches!(
-        handshake.on_eapol(&pmk(), station, material(&key_data, 0), &mut SoftwareAes128),
-        Err(RsnApError::Rejected(RsnStateError::WrongInterface))
-    ));
-    let binding = || pmk().bind_association_security_ies(&STATION_RSN);
-    assert!(matches!(
-        RsnApStart::new(
+    let genuine = message2(&STATION_RSN, &ptk());
+    assert_eq!(
+        receive(&mut handshake, &forged(&genuine)),
+        Ok(RsnApEapol::None)
+    );
+    assert_eq!(receive(&mut handshake, &genuine), Ok(RsnApEapol::Keyed));
+}
+
+#[test]
+fn a_zero_nonce_starts_no_handshake() {
+    assert_eq!(
+        RsnApHandshake::new(
             Akm::Psk,
             Eui48::new(AP),
             Eui48::new(PEER),
-            oer_protocols_ieee80211_wire::eapol::Nonce::new([0; 32]),
-            oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(REPLAY),
-            binding()
-        ),
-        Err(RsnStateError::ZeroNonce)
-    ));
-    assert!(matches!(
-        RsnApStart::new(
-            Akm::Psk,
-            Eui48::new(AP),
-            Eui48::new(PEER),
-            ANONCE,
-            oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(u64::MAX),
-            binding()
-        ),
-        Err(RsnStateError::ReplayCounterExhausted)
-    ));
-    // The counter before the last leaves none for a retransmitted Message 1.
-    let start = RsnApStart::new(
-        Akm::Psk,
-        Eui48::new(AP),
-        Eui48::new(PEER),
-        ANONCE,
-        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(u64::MAX - 1),
-        binding(),
-    )
-    .unwrap();
-    let (mut last, ..) = RsnApHandshake::start::<512>(start);
-    assert!(matches!(
-        last.retransmit::<512, _, _>(material(&key_data, 0), &mut SoftwareAes128),
-        Err(RsnApError::ReplayCounterExhausted)
-    ));
+            Nonce::ZERO,
+            pmk().bind_association_security_ies(&STATION_RSN),
+        )
+        .err(),
+        Some(RsnStateError::ZeroNonce)
+    );
+}
+
+#[test]
+fn a_spent_replay_counter_builds_nothing_more() {
+    let mut unkeyed = started(&STATION_RSN);
+    unkeyed.last_counter = ReplayCounter::new(u64::MAX);
+    let RsnApMessage::Message1(message1) = unkeyed.message() else {
+        panic!("Message 1 is the message of an unkeyed handshake");
+    };
+    assert!(message1.build::<512>().is_none());
+    let mut keyed = awaiting_message4();
+    keyed.last_counter = ReplayCounter::new(u64::MAX);
+    assert_eq!(
+        build_message3::<512, _>(&mut keyed, 0, &mut SoftwareAes128).err(),
+        Some(RsnApUnbuilt::ReplayCounterSpent)
+    );
 }
 
 /// The window holds the latest `RSN_AP_REPLAY_WINDOW` built Message 3:
@@ -682,105 +407,48 @@ fn foreign_input_and_exhausted_counters_are_refused() {
 #[test]
 fn the_window_holds_only_the_latest_built_message3() {
     let mut handshake = awaiting_message4();
-    let key_data = key_data();
     for _ in 0..RSN_AP_REPLAY_WINDOW {
-        handshake
-            .retransmit::<512, _, _>(material(&key_data, 0), &mut SoftwareAes128)
-            .unwrap();
+        send_message3(&mut handshake);
     }
-    assert!(matches!(
-        handshake.on_eapol(
-            &pmk(),
-            signed_message4(REPLAY + 1),
-            material(&key_data, 0),
-            &mut SoftwareAes128
-        ),
-        Err(RsnApError::Rejected(RsnStateError::ReplayCounterMismatch))
-    ));
-    assert!(matches!(
-        handshake
-            .on_eapol(
-                &pmk(),
-                signed_message4(REPLAY + 2),
-                material(&key_data, 0),
-                &mut SoftwareAes128
-            )
-            .unwrap(),
-        RsnApEapol::Authorized
-    ));
+    assert_eq!(receive(&mut handshake, &signed_message4(REPLAY + 1)), STALE);
+    assert_eq!(
+        receive(&mut handshake, &signed_message4(REPLAY + 2)),
+        Ok(RsnApEapol::Authorized)
+    );
 }
 
-/// Every built Message 1 of a full window stays awaited: the original and
-/// each retransmission, whichever the station answers.
+/// Every built Message 1 of a full window stays awaited: the first and each
+/// repeat, whichever the station answers.
 #[test]
 fn every_built_message1_of_a_full_window_is_awaited() {
-    let key_data = key_data();
-    let ptk = ptk();
     for answered in 0..RSN_AP_REPLAY_WINDOW as u64 {
         let mut handshake = handshake(&STATION_RSN);
         for _ in 1..RSN_AP_REPLAY_WINDOW {
-            handshake
-                .retransmit::<512, _, _>(material(&key_data, 0), &mut SoftwareAes128)
-                .unwrap();
+            send_message1(&mut handshake);
         }
-        assert!(
-            matches!(
-                handshake
-                    .on_eapol(
-                        &pmk(),
-                        message2_at(&STATION_RSN, &ptk, REPLAY + answered),
-                        material(&key_data, 0),
-                        &mut SoftwareAes128
-                    )
-                    .unwrap(),
-                RsnApEapol::Message3(..)
+        assert_eq!(
+            receive(
+                &mut handshake,
+                &message2_at(&STATION_RSN, &ptk(), REPLAY + answered)
             ),
+            Ok(RsnApEapol::Keyed),
             "the Message 1 under counter {} is awaited",
             REPLAY + answered
         );
     }
 }
 
-/// While Message 4 is awaited, a repeat of the verified Message 2 is
-/// ignored, and a Message 2 with another SNonce is refused as peer input:
-/// neither builds Message 3 again.
+/// A repeat of the verified Message 2 changes neither the PTK nor Message
+/// 3's window.
 #[test]
-fn a_second_message2_is_ignored_with_its_snonce_and_refused_with_another() {
+fn a_second_message2_changes_nothing() {
     let mut handshake = awaiting_message4();
-    let key_data = key_data();
-    assert!(matches!(
-        handshake.on_eapol(
-            &pmk(),
-            message2(&STATION_RSN, &ptk()),
-            material(&key_data, 0),
-            &mut SoftwareAes128
-        ),
-        Ok(RsnApEapol::None)
-    ));
-    let rsn = OwnedRsnIe::<64>::try_copy(&STATION_RSN).unwrap();
-    let other = RsnTxFrame::<512>::message2(
-        Akm::Psk,
-        Eui48::new(AP),
-        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(REPLAY),
-        oer_protocols_ieee80211_wire::eapol::Nonce::new([0x23; 32]),
-        &rsn,
-    )
-    .unwrap()
-    .authenticate(&ptk(), &mut SoftwareAes128)
-    .unwrap();
-    let other = OwnedEapolFrame::<512>::try_copy(
-        RsnInterface::AccessPoint,
-        Eui48::new(PEER),
-        other.as_bytes(),
-    )
-    .unwrap();
-    assert!(matches!(
-        handshake.on_eapol(&pmk(), other, material(&key_data, 0), &mut SoftwareAes128),
-        Err(RsnApError::Rejected(RsnStateError::UnexpectedMessage))
-    ));
-    // Message 3's window is as it was.
     assert_eq!(
-        handshake.latest().map(|t| t.replay_counter.get()),
-        Some(REPLAY + 1)
+        receive(&mut handshake, &message2(&STATION_RSN, &ptk())),
+        Ok(RsnApEapol::None)
+    );
+    assert_eq!(
+        receive(&mut handshake, &signed_message4(REPLAY + 1)),
+        Ok(RsnApEapol::Authorized)
     );
 }

@@ -1,7 +1,8 @@
-//! A separate, boot-seeded CSPRNG owner for supplicant nonces on P1.
+//! A separate, boot-seeded CSPRNG owner for handshake nonces and keys.
 
 use chacha20::{ChaCha20, KeyIvInit};
 use cipher::StreamCipher;
+use oer_portable_crypto::random::{RandomRefused, RandomSource};
 use zeroize::Zeroizing;
 
 /// A ChaCha20 stream seeded once with 256 bits from the composition's sole
@@ -32,6 +33,17 @@ impl SNonceSource {
     }
 }
 
+/// The stream as a step's random source: a spent counter refuses the draw.
+impl RandomSource for SNonceSource {
+    fn fill(&mut self, octets: &mut [u8]) -> Result<(), RandomRefused> {
+        // The stream is combined into its destination, so that starts at zero.
+        octets.fill(0);
+        self.0
+            .try_apply_keystream(octets)
+            .map_err(|_| RandomRefused)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(
@@ -59,6 +71,21 @@ mod tests {
         assert_ne!(first, oer_protocols_ieee80211_wire::eapol::Nonce::ZERO);
         fn wipes_on_drop<T: zeroize::ZeroizeOnDrop>() {}
         wipes_on_drop::<ChaCha20>();
+    }
+
+    #[test]
+    fn a_draw_is_the_stream_whatever_its_destination_held() {
+        let source = || {
+            SNonceSource::from_entropy(|seed| {
+                seed.fill(0x42);
+                Ok::<(), ()>(())
+            })
+            .unwrap()
+        };
+        let nonce = source().next_nonce().unwrap();
+        let mut octets = [0xa5; 32];
+        source().fill(&mut octets).unwrap();
+        assert_eq!(&octets, nonce.octets());
     }
 
     #[test]

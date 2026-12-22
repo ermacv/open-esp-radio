@@ -38,6 +38,11 @@ compare tags in constant time and erase their chaining values on every exit.
 The host tests check them against RustCrypto's `ccm` and `cmac`, RFC 4493's
 examples and a refusal at every block.
 
+`random::RandomSource` is the source of random octets, lent to a step beside
+the engine. A draw may be refused (`RandomRefused`, which carries nothing),
+and the refusal is an outcome of the operation that needed it, never a dummy
+value. `random::draw` gives an array of fresh octets.
+
 With `test-support`, `conformance::key_unwrap_rfc3394` runs an engine through
 the RFC 3394 §4.1 vector, a changed ciphertext, two invalid lengths and an
 unwrap after a refusal, each through `rfc3394::unwrap`.

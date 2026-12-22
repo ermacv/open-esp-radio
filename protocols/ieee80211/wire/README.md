@@ -45,9 +45,8 @@ in-place moves admit both ranges before changing any byte.
   malformed later subframe surfaces only after earlier ones were yielded.
 - **`ccmp.rs::ccmp_header`** is a public, unvalidated header builder with
   only test callers.
-- **AP side** (`ap.rs::parse_ap_management_request`): Reassociation Request
-  is not parsed, and the Listen Interval is read and dropped (see the AP
-  crate's known defects).
+- **Listen Interval** is read and dropped (`ap.rs::parse_ap_management_request`):
+  an access point cannot bound what it keeps for a sleeping client by it.
 
 Channels hold a one-byte index into a const table of admitted geometries;
 frequency accessors and `RadioChannel::span` are total table reads. PHY rates

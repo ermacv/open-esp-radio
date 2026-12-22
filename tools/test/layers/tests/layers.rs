@@ -7491,11 +7491,6 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
         BY_EXCEPTION_PATH,
     ),
     ("oer/src/print.rs", 1, BY_PUMP),
-    (
-        "protocols/ieee80211/core/roles/ap/src/engine.rs",
-        1,
-        BY_CONTROLLER,
-    ),
 ];
 /// S8b: byte conversions and indexing of bytes by name in the protocol
 /// packages, the `wire` crates among them, by file with their count: an
@@ -8901,42 +8896,6 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "protocols/ieee80211/core/roles/ap/src/beacon.rs::ApBeacon.channel_switch",
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/roles/ap/src/beacon.rs::ApBeacon.next_publication",
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/roles/ap/src/engine.rs::ApEngine.probe_after",
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/roles/ap/src/engine.rs::ApEngine.tsf_epoch",
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/roles/ap/src/service.rs::ApAssociationCapabilities.ht",
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/roles/ap/src/service.rs::ApPeer.ht",
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/roles/ap/src/service.rs::ApPeer.pmk",
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/roles/ap/src/service.rs::ApPeer.pmkid",
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/roles/ap/src/service.rs::ApPeer.wpa2_retry_alarm",
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/roles/ap/src/service.rs::ApPeerStatus.ht",
         BY_CONTROLLER,
     ),
     (
@@ -10411,30 +10370,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::too_many_arguments",
         1,
         "the unit, its need, link and place, the port's places, the clock and the room",
-    ),
-    (
-        "protocols/ieee80211/core/roles/ap/src/beacon.rs",
-        "clippy::too_many_arguments",
-        2,
-        "each beacon field is an independent 802.11 input the caller owns",
-    ),
-    (
-        "protocols/ieee80211/core/roles/ap/src/engine.rs",
-        "clippy::large_enum_variant",
-        2,
-        "the next message moves once, by value, to its transmission / the retransmission moves once, by value, to its transmission",
-    ),
-    (
-        "protocols/ieee80211/core/roles/ap/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_CONTROLLER,
-    ),
-    (
-        "protocols/ieee80211/core/roles/ap/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        BY_CONTROLLER,
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/ftm.rs",

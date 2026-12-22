@@ -217,7 +217,6 @@ fn resolves_m1_through_typed_install_and_authenticated_m4() {
     let key = message2.key_frame().unwrap();
     assert_eq!(key.replay_counter().get(), 1);
     assert_eq!(key.key_data(), &RSN);
-    assert!(!message2.retransmission());
     assert!(key.check_mic(&expected_ptk, &mut SoftwareAes128).is_ok());
 
     let plain = message3_plain();
@@ -303,7 +302,6 @@ fn connected_exact_duplicate_message3_retransmits_authenticated_m4() {
         crate::EapolKeyMessage::PairwiseMessage4
     );
     assert_eq!(message4.key_frame().unwrap().replay_counter().get(), 2);
-    assert!(message4.retransmission());
     assert!(
         message4
             .key_frame()
@@ -1177,7 +1175,6 @@ fn a_repeated_message1_rebuilds_message2_and_a_newer_one_restarts() {
     else {
         panic!("a repeated Message 1 builds Message 2 again")
     };
-    assert!(again.retransmission());
     assert_eq!(again.as_bytes(), first.as_bytes());
     assert!(matches!(
         process(&mut handshake, message1(4, ANONCE), &pmk),
@@ -1189,7 +1186,6 @@ fn a_repeated_message1_rebuilds_message2_and_a_newer_one_restarts() {
     else {
         panic!("a newer Message 1 restarts")
     };
-    assert!(!restart.retransmission());
     let newer_ptk = pmk.derive_ptk(
         crate::Akm::Psk,
         PtkContext {
@@ -1394,15 +1390,26 @@ fn a_message1_with_another_anonce_under_the_same_counter_restarts() {
         process(&mut handshake, message1(ANONCE), &pmk),
         Ok(RsnStaEapol::Transmit(_))
     ));
-    let RsnStaEapol::Transmit(restart) = process(
-        &mut handshake,
-        message1(oer_protocols_ieee80211_wire::eapol::Nonce::new([0x44; 32])),
-        &pmk,
-    )
-    .unwrap() else {
+    let newer_nonce = oer_protocols_ieee80211_wire::eapol::Nonce::new([0x44; 32]);
+    let RsnStaEapol::Transmit(restart) =
+        process(&mut handshake, message1(newer_nonce), &pmk).unwrap()
+    else {
         panic!("another ANonce restarts")
     };
-    assert!(!restart.retransmission());
+    let newer_ptk = pmk.derive_ptk(
+        crate::Akm::Psk,
+        PtkContext {
+            authenticator_nonce: newer_nonce,
+            ..context()
+        },
+    );
+    assert!(
+        restart
+            .key_frame()
+            .unwrap()
+            .check_mic(&newer_ptk, &mut SoftwareAes128)
+            .is_ok()
+    );
 }
 
 /// After a completed Message 3 and no Group Message 1, a Group Message 1

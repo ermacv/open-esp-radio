@@ -1,43 +1,32 @@
-//! The security an access point offers: its link and management protection
-//! and the RSN elements it advertises.
+//! The security an access point offers, the RSN element it advertises and
+//! the association requests it admits.
 
-#[cfg(doc)]
-use oer_protocols_ieee80211_wire::security::spp::SppScope;
+use oer_protocols_ieee80211_core_security_rsn::{
+    element::validate_rsn_element, frames::OwnedAssociationSecurityIes,
+};
+use oer_protocols_ieee80211_wire::ap::ApAssociationSecurityObservation;
+use oer_protocols_ieee80211_wire::scan::{ElementList, ElementOccurrence, ElementPresence};
 use oer_protocols_ieee80211_wire::security::{
-    BssSecurityElements, LinkProtection, ManagementProtection, SppCapability,
+    BssSecurityElements, LinkProtection, SppCapability,
     rsn::{
-        AkmSuite, CipherSuite, RSN_GROUP_MANAGEMENT_ELEMENT_LEN, RSN_SINGLE_SUITE_ELEMENT_LEN,
-        RSNXE_ONE_OCTET_LEN, RsnCapabilities, RsnExtendedCapabilities,
-        rsn_group_management_element, rsn_single_suite_element, rsnx_element,
+        Akm, AkmSuite, CipherSuite, RSN_SINGLE_SUITE_ELEMENT_LEN, RsnCapabilities,
+        rsn_single_suite_element,
     },
 };
 
 /// The security an access point offers.
 ///
 /// WPA2-Personal keeps the reviewed PSK profile without management frame
-/// protection. WPA3-Personal follows the vendor's softAP: SAE only, with
-/// management frame protection required, BIP-CMAC-128 as the group
-/// management cipher of a CCMP BSS, and both SAE password element methods,
-/// which it advertises through the H2E bit of its RSNXE. Each variant owns
-/// the exact RSN element the beacon, the probe response and EAPOL Message 3
-/// carry.
-///
-/// SOURCE: ESP-IDF `7b9cc1ac79f865983f59bb8ff3ff43eb74ff1dbe`
-/// `components/wpa_supplicant/esp_supplicant/src/esp_hostap.c`
-/// (`hostap_init`: `WIFI_AUTH_WPA3_PSK` selects `WPA_KEY_MGMT_SAE`, PMF
-/// required, `WPA_CIPHER_AES_128_CMAC` for CCMP) and
-/// `src/ap/wpa_auth_ie.c` (`wpa_own_rsn_capab`, `rsne_write_data`,
-/// `wpa_write_rsnxe`); `docs/en/api-guides/wifi-security.rst` ("For WPA3
-/// SoftAP, PMF Required is mandatory").
+/// protection. WPA3-Personal is not offered until this crate serves SAE.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApSecurityPolicy {
     Open,
     Wpa2Personal,
-    Wpa3Personal,
 }
 
 /// RSN element of the WPA2-Personal access point: CCMP group and pairwise
-/// ciphers, PSK, no capabilities.
+/// ciphers, PSK, no capabilities. It advertises no SPP A-MSDU, so a client
+/// that requires it is refused and a merely capable one takes ordinary CCMP.
 pub const AP_WPA2_PERSONAL_RSN_ELEMENT: [u8; RSN_SINGLE_SUITE_ELEMENT_LEN] =
     rsn_single_suite_element(
         CipherSuite::CCMP_128,
@@ -46,45 +35,26 @@ pub const AP_WPA2_PERSONAL_RSN_ELEMENT: [u8; RSN_SINGLE_SUITE_ELEMENT_LEN] =
         RsnCapabilities::NONE,
     );
 
-/// RSN element of the WPA3-Personal access point: CCMP group and pairwise
-/// ciphers, SAE, MFPC and MFPR, no PMKID and BIP-CMAC-128.
-pub const AP_WPA3_PERSONAL_RSN_ELEMENT: [u8; RSN_GROUP_MANAGEMENT_ELEMENT_LEN] =
-    rsn_group_management_element(
-        CipherSuite::CCMP_128,
-        CipherSuite::CCMP_128,
-        AkmSuite::SAE,
-        RsnCapabilities::NONE.with_mfpc(true).with_mfpr(true),
-        CipherSuite::BIP_CMAC_128,
-    );
+/// What an admitted association request negotiates.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum AdmittedSecurity {
+    Open,
+    /// PSK over CCMP; the request's exact RSN elements, which Message 2
+    /// repeats.
+    Psk(OwnedAssociationSecurityIes),
+}
 
-/// RSNXE of an access point offering SAE hash-to-element.
-pub const AP_SAE_H2E_RSNX_ELEMENT: [u8; RSNXE_ONE_OCTET_LEN] =
-    rsnx_element(RsnExtendedCapabilities::from_bytes([0]).with_sae_h2e(true));
+/// The request asks for a security this access point does not offer, or
+/// says it in elements that are none.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct NotOffered;
 
 impl ApSecurityPolicy {
-    /// The current AP RSN profiles do not advertise SPP. A required peer is
-    /// refused; a merely capable peer negotiates ordinary CCMP.
-    ///
-    /// The backend's [`SppScope`] determines whether a future AP profile
-    /// can admit different SPP modes on different associations.
-    pub const fn spp_capability(self) -> SppCapability {
-        SppCapability::NotCapable
-    }
-
     /// The data protection of the BSS.
     pub const fn link_protection(self) -> LinkProtection {
         match self {
             Self::Open => LinkProtection::Open,
-            Self::Wpa2Personal | Self::Wpa3Personal => LinkProtection::Ccmp,
-        }
-    }
-
-    /// The access point's management frame protection: WPA3-Personal
-    /// requires it, WPA2-Personal keeps the reviewed profile without it.
-    pub const fn management_protection(self) -> ManagementProtection {
-        match self {
-            Self::Open | Self::Wpa2Personal => ManagementProtection::Disabled,
-            Self::Wpa3Personal => ManagementProtection::Required,
+            Self::Wpa2Personal => LinkProtection::Ccmp,
         }
     }
 
@@ -97,12 +67,62 @@ impl ApSecurityPolicy {
                 rsne: &AP_WPA2_PERSONAL_RSN_ELEMENT,
                 rsnxe: &[],
             },
-            Self::Wpa3Personal => BssSecurityElements {
-                rsne: &AP_WPA3_PERSONAL_RSN_ELEMENT,
-                rsnxe: &AP_SAE_H2E_RSNX_ELEMENT,
-            },
         }
     }
+
+    /// The security `request` negotiates with this BSS.
+    ///
+    /// An Open BSS admits only a request without Privacy, RSN element or
+    /// RSNXE: a request that is able to protect is not silently downgraded.
+    /// WPA2-Personal admits PSK without required management frame protection
+    /// and without a PMKID, as it caches none.
+    pub(crate) fn admit(
+        self,
+        request: ApAssociationSecurityObservation<'_>,
+    ) -> Result<AdmittedSecurity, NotOffered> {
+        if request.information_elements == ElementList::Truncated
+            || request.legacy_wpa == ElementPresence::Present
+        {
+            return Err(NotOffered);
+        }
+        match self {
+            Self::Open => (!request.privacy()
+                && request.rsn_ie == ElementOccurrence::Absent
+                && request.rsnxe == ElementOccurrence::Absent)
+                .then_some(AdmittedSecurity::Open)
+                .ok_or(NotOffered),
+            Self::Wpa2Personal => admit_psk(request).map(AdmittedSecurity::Psk),
+        }
+    }
+}
+
+fn admit_psk(
+    request: ApAssociationSecurityObservation<'_>,
+) -> Result<OwnedAssociationSecurityIes, NotOffered> {
+    let (true, ElementOccurrence::Once(rsn_ie)) = (request.privacy(), request.rsn_ie) else {
+        return Err(NotOffered);
+    };
+    let rsnxe = match request.rsnxe {
+        ElementOccurrence::Absent => &[][..],
+        ElementOccurrence::Once(rsnxe) => rsnxe,
+        ElementOccurrence::Repeated => return Err(NotOffered),
+    };
+    let rsn = validate_rsn_element(rsn_ie).map_err(|_| NotOffered)?;
+    // The BSS announces no SPP: a client that requires it, or contradicts
+    // itself about it, has no mode here.
+    if !matches!(
+        SppCapability::from_rsn(rsn.capabilities()),
+        Ok(SppCapability::NotCapable | SppCapability::Capable)
+    ) {
+        return Err(NotOffered);
+    }
+    if rsn.management_frame_protection().required()
+        || rsn.pmkid_count() != 0
+        || rsn.lists_akm(Akm::Psk) != Ok(true)
+    {
+        return Err(NotOffered);
+    }
+    OwnedAssociationSecurityIes::try_copy(rsn.owned(), rsnxe).map_err(|_| NotOffered)
 }
 
 #[cfg(test)]

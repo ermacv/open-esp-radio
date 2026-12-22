@@ -576,9 +576,7 @@ impl RsnConnectedSupplicant {
             )
             .authenticate_with_confirmation_key(&self.key_confirmation, engine)
             .map_err(RsnConnectedSupplicantError::Engine)?;
-            return Ok(RsnConnectedAction::Retransmit(
-                response.mark_retransmission(),
-            ));
+            return Ok(RsnConnectedAction::Retransmit(response));
         }
         if key.replay_counter() <= self.replay_counter() {
             return Err(RsnConnectedSupplicantError::StaleReplayCounter);
@@ -929,7 +927,7 @@ impl RsnStaHandshake {
                 if replay == *message1_replay && nonce == *authenticator_nonce {
                     // A repeat of the accepted Message 1: Message 2 again.
                     let frame = message2(self.facts(replay), ptk, engine)?;
-                    return Ok(RsnStaEapol::Transmit(frame.mark_retransmission()));
+                    return Ok(RsnStaEapol::Transmit(frame));
                 }
                 if replay < *message1_replay {
                     return Err(RsnStaError::Rejected(RsnStateError::StaleReplayCounter));
