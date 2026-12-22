@@ -65,6 +65,8 @@ pub(crate) struct Dut<'a> {
     /// What the device was found in after a boot that said no Hello, not
     /// taken by the runner yet.
     records: Vec<serde_json::Value>,
+    /// The profile of each case, when the run asks for it.
+    profile: Option<crate::profile::Profile<'a>>,
 }
 
 /// How long a device that answered a console opened anew is given to
@@ -92,6 +94,27 @@ impl<'a> Dut<'a> {
             reconnect,
             images: &[],
             records: Vec::new(),
+            profile: None,
+        }
+    }
+
+    /// The device, each of whose cases is profiled.
+    pub(crate) fn with_profile(self, profile: Option<crate::profile::Profile<'a>>) -> Self {
+        Self { profile, ..self }
+    }
+
+    /// Start the profile of the case that begins on `boot`.
+    pub(crate) fn begin_profile(&mut self, boot: &Boot) {
+        if let (Some(profile), Some(link)) = (&mut self.profile, &self.link) {
+            profile.begin(link, boot);
+        }
+    }
+
+    /// End it, on the boot it began on.
+    pub(crate) fn end_profile(&mut self, boot: &Boot) -> Option<crate::profile::Report> {
+        match (&mut self.profile, &self.link) {
+            (Some(profile), Some(link)) if profile.is_open() => Some(profile.end(link, boot)),
+            _ => None,
         }
     }
 
@@ -251,6 +274,18 @@ pub(crate) trait Device {
     fn reopen_console(&mut self) -> Result<(Boot, usize), Reopening>;
     /// What the image the device runs was built with.
     fn built(&self) -> &oer_tools_image_bundle::BuildChoice;
+    /// End the case's profile, for a case that judges it.
+    fn profile(&mut self, boot: &Boot) -> Option<crate::profile::Report>;
+    /// Take what the case's profile has, between two waits of the case.
+    fn collect(&mut self, boot: &Boot) -> Collected;
+}
+
+/// Whether the case that runs is profiled.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Collected {
+    Profiled,
+    /// No profile runs: a wait needs no slices.
+    Nothing,
 }
 
 impl Device for Dut<'_> {
@@ -260,6 +295,20 @@ impl Device for Dut<'_> {
 
     fn built(&self) -> &oer_tools_image_bundle::BuildChoice {
         &self.built
+    }
+
+    fn profile(&mut self, boot: &Boot) -> Option<crate::profile::Report> {
+        self.end_profile(boot)
+    }
+
+    fn collect(&mut self, boot: &Boot) -> Collected {
+        match (&mut self.profile, &self.link) {
+            (Some(profile), Some(link)) => match profile.collect(link, boot) {
+                Some(_) => Collected::Profiled,
+                None => Collected::Nothing,
+            },
+            _ => Collected::Nothing,
+        }
     }
 
     fn reset(&mut self) -> Result<Boot, String> {

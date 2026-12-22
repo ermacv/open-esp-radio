@@ -16,7 +16,10 @@ oer-protocols-hil-agent = { path = "../../protocols/hil/agent", default-features
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer-soc-espressif-esp32s31-platform-runtime = { path = "../../soc/espressif/esp32s31/platform/runtime" }
 oer-soc-espressif-family-platform-runtime = { path = "../../soc/espressif/family/platform/runtime" }
+oer-soc-espressif-family-platform-interrupt-table = { path = "../../soc/espressif/family/platform/interrupt-table" }
+oer-hil-services-profile = { path = "../services/profile" }
 oer-portable-riscv = { path = "../../portable/riscv" }
+oer-portable-time = { path = "../../portable/time" }
 embedded-io-async = "0.7.0"
 
 [lints]

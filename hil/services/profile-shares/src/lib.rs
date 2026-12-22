@@ -1,0 +1,46 @@
+#![no_std]
+#![forbid(unsafe_code)]
+//! The service of the profile's own check (`tasks/729`): the image spends known
+//! shares of its hart's time in two functions, one of them at an interrupt's
+//! level, and waits for the rest. What a profile of it has to say is known
+//! before it runs.
+
+use postcard_schema::Schema;
+use serde::{Deserialize, Serialize};
+
+/// One turn: the first function, then the second, then the wait.
+pub const TURN_MICROS: u32 = 50_000;
+/// Of a turn in `thread_spins`, on the task's own level.
+pub const THREAD_MICROS: u32 = 30_000;
+/// Of a turn in `handler_spins`, called by an interrupt's handler.
+pub const HANDLER_MICROS: u32 = 10_000;
+
+oer_protocols_hil_protocol::messages! {
+    endpoint Spin = "profile-shares/spin" => Spun;
+    topic Spun = "profile-shares/spun";
+}
+
+/// Spend `turns` turns.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Spin {
+    pub turns: u16,
+}
+
+/// They are over.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Spun {
+    /// The hart's cycles of the whole.
+    pub cycles: u64,
+    /// The hart's cycles of one microsecond.
+    pub cycles_a_micro: u32,
+    /// The rounds of `thread_spins`' loop in all turns: what interrupts took of
+    /// its time is missing from them.
+    pub rounds: u32,
+}
+
+oer_protocols_hil_agent::service! {
+    /// The one request: a command, during which the profile is taken.
+    pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
+        Spin(Spin) => command spin,
+    }
+}

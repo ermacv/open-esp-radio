@@ -266,6 +266,11 @@ fn run_cases(
                 ),
             ))
         } else {
+            for (dut, boot) in duts.iter_mut().zip(&boots) {
+                dut.begin_profile(boot);
+            }
+            // A profile is of the boot its case began on.
+            let began = boots.clone();
             let mut devices = duts
                 .iter_mut()
                 .zip(roles)
@@ -295,6 +300,26 @@ fn run_cases(
                 }
                 if let Some(slot) = lost.get_mut(index) {
                     *slot = device.unconfirmed;
+                }
+            }
+            for ((dut, role), boot) in duts.iter_mut().zip(roles).zip(&began) {
+                if let Some(report) = dut.end_profile(boot) {
+                    let text = match report {
+                        Ok(table) => table.to_string(),
+                        Err(why) => format!("no table: {why}\n"),
+                    };
+                    let _ = writeln!(
+                        out,
+                        "profile of {}, {}:\n{}",
+                        case.name,
+                        device_name(roles, role),
+                        text
+                    );
+                    measurements.push(Measurement {
+                        case: case.name,
+                        name: format!("{}/profile", role.name),
+                        value: text.lines().collect::<Vec<_>>().into(),
+                    });
                 }
             }
             verdict

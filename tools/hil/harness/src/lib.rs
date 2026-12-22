@@ -74,12 +74,14 @@ mod examine;
 mod fakes;
 mod finish;
 mod keys;
+mod profile;
 mod run;
 mod source;
 mod stand;
 
 pub use build::{Build, Group};
 pub use finish::Cleanup;
+pub use oer_analysis_profile::{Permille, Table};
 pub use oer_tools_image_bundle::BuildChoice;
 pub use run::{Outcome, Verdict};
 
@@ -132,6 +134,9 @@ pub struct Scenario {
     /// alone), shared when they turn a radio on, exclusive when they
     /// measure it.
     pub(crate) air: Option<oer_tools_lab_records::claims::Mode>,
+    /// The period of its profile in microseconds, where its cases judge it:
+    /// it has one whether the run asks for it or not.
+    profile: Option<u32>,
 }
 
 impl Scenario {
@@ -147,6 +152,7 @@ impl Scenario {
             name,
             devices: Devices::One(Role::new("dut", image, services)),
             air: None,
+            profile: None,
         }
     }
 
@@ -157,6 +163,16 @@ impl Scenario {
             name,
             devices: Devices::Roles(roles),
             air: None,
+            profile: None,
+        }
+    }
+
+    /// The scenario, each of whose cases is profiled by a tick every
+    /// `period_micros`, for cases that judge it ([`Cx::profile`]).
+    pub const fn profiled(self, period_micros: u32) -> Self {
+        Self {
+            profile: Some(period_micros),
+            ..self
         }
     }
 
@@ -309,6 +325,11 @@ impl<'a> Cx<'a> {
         self.only_mut()?.call(request, timeout)
     }
 
+    /// [`DeviceCx::profile`] on the device.
+    pub fn profile(&mut self) -> Result<Table, Failure> {
+        self.only_mut()?.profile()
+    }
+
     /// [`DeviceCx::reset`] on the device.
     pub fn reset(&mut self) -> Result<&Boot, Failure> {
         self.only_mut()?.reset()
@@ -372,16 +393,52 @@ impl<'a> DeviceCx<'a> {
         if let Some(request_id) = self.unconfirmed {
             return Err(CallError::Unconfirmed { request_id });
         }
-        let Some(link) = self.dut.link() else {
-            return Err(CallError::Link(oer_tools_hil_link::LinkError::Transport(
-                format!("the device under test `{}` has no link", self.role),
-            )));
-        };
-        let result = link.call(&self.boot, request, timeout);
+        let posted = self.linked()?.post(&self.boot, request)?;
+        let result = self.answered(posted, timeout);
         if let Err(CallError::Unconfirmed { request_id }) = result {
             self.unconfirmed = Some(request_id);
         }
         result
+    }
+
+    /// The response to `posted` within `timeout`; the case's profile, when it
+    /// has one, is taken between the waits.
+    fn answered<E: Endpoint>(
+        &mut self,
+        mut posted: Posted<E>,
+        timeout: Duration,
+    ) -> Result<E::Response, CallError> {
+        let mut left = timeout;
+        while left > profile::SLICE && self.dut.collect(&self.boot) == dut::Collected::Profiled {
+            match self.linked()?.poll(&self.boot, posted, profile::SLICE) {
+                Ok(result) => return result,
+                Err(waiting) => posted = waiting,
+            }
+            left = left.saturating_sub(profile::SLICE);
+        }
+        self.linked()?.wait(&self.boot, posted, left)
+    }
+
+    /// End the profile of the case so far, print it and give it, for a case
+    /// that judges it; nothing of the case after it is profiled. Without one the case is
+    /// incomplete: the run's `--profile` or the scenario's own period
+    /// ([`Scenario::profiled`]) asks for it.
+    pub fn profile(&mut self) -> Result<Table, Failure> {
+        self.dut
+            .profile(&self.boot)
+            .unwrap_or_else(|| Err("the case has no profile".to_owned()))
+            .inspect(|table| println!("{table}"))
+            .map_err(Failure::Incomplete)
+    }
+
+    /// The link, for a request.
+    fn linked(&self) -> Result<&Link, CallError> {
+        self.dut.link().ok_or_else(|| {
+            CallError::Link(oer_tools_hil_link::LinkError::Transport(format!(
+                "the device under test `{}` has no link",
+                self.role
+            )))
+        })
     }
 
     /// [`DeviceCx::request`] with its errors as the case's failure: a
@@ -417,8 +474,7 @@ impl<'a> DeviceCx<'a> {
         posted: Posted<E>,
         timeout: Duration,
     ) -> Result<E::Response, Failure> {
-        let link = self.link()?;
-        let result = link.wait(&self.boot, posted, timeout);
+        let result = self.answered(posted, timeout);
         if !matches!(result, Err(CallError::Unconfirmed { .. })) {
             self.unconfirmed = None;
         }
@@ -506,6 +562,16 @@ struct Arguments {
     /// or repeated; a bare `<feature>` for a scenario of one device.
     #[arg(long, value_delimiter = ',')]
     features: Vec<String>,
+    /// Print which functions each device's hart was in during each case, by a
+    /// tick every so many microseconds. The image serves `profile/sampler`.
+    #[arg(
+        long,
+        value_name = "MICROS",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "250"
+    )]
+    profile: Option<u32>,
 }
 
 /// Run the cases of `scenario`'s `groups` that are for this run's build on
@@ -559,6 +625,7 @@ fn scenario_main(
         }
     };
     let mut out = std::io::stdout();
+    let profiled = arguments.profile.or(scenario.profile);
     let mut ran = None;
     let choice = stand::Choice {
         features,
@@ -575,11 +642,23 @@ fn scenario_main(
                 .map(stand::SessionDevice::take_link)
                 .collect::<Vec<_>>();
             let (run, links) = {
+                let root = session.root().to_owned();
                 let devices: &[stand::SessionDevice] = session.devices();
+                // The code of each device, whose functions a profile names.
+                let codes = devices
+                    .iter()
+                    .map(|device| {
+                        profiled?;
+                        profile::code(&root, device.chip(), device.elfs())
+                            .inspect_err(|error| eprintln!("hil: no profile: {error}"))
+                            .ok()
+                    })
+                    .collect::<Vec<_>>();
                 let mut duts = devices
                     .iter()
                     .zip(links)
-                    .map(|(device, link)| {
+                    .zip(&codes)
+                    .map(|((device, link), code)| {
                         dut::Dut::new(
                             link,
                             device.board(),
@@ -588,6 +667,11 @@ fn scenario_main(
                             dut::RECONNECT,
                         )
                         .with_images(device.images())
+                        .with_profile(
+                            profiled
+                                .zip(code.as_ref())
+                                .map(|(period, code)| profile::Profile::new(period, code)),
+                        )
                     })
                     .collect::<Vec<_>>();
                 let run = run::cases(

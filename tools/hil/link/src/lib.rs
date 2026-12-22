@@ -387,6 +387,27 @@ impl Link {
         result
     }
 
+    /// Wait up to `slice` for the response to `posted`, for a caller that has
+    /// work between its waits; without one the request stays posted.
+    ///
+    /// # Errors
+    /// No response yet: the posted request, whose last wait is
+    /// [`Link::wait`]'s. Inside, as [`Link::call`].
+    pub fn poll<E: Endpoint>(
+        &self,
+        boot: &Boot,
+        posted: Posted<E>,
+        slice: Duration,
+    ) -> Result<Result<E::Response, CallError>, Posted<E>> {
+        let request_id = posted.request_id;
+        let result = self.answer::<E>(boot, request_id, slice);
+        if matches!(result, Err(CallError::Unconfirmed { .. })) {
+            return Err(posted);
+        }
+        self.shared.lock().forget(request_id);
+        Ok(result)
+    }
+
     fn answer<E: Endpoint>(
         &self,
         boot: &Boot,
