@@ -12,16 +12,37 @@ fn packed<const WORD: usize, const LANE: usize>() -> PartialRuPowerSlot {
     }
 }
 
+/// The table is asked once for each entry, in their order, and holds both
+/// bytes of each answer at it.
 #[test]
-fn table_retains_both_bytes_and_vendor_rate_remap() {
-    let entries = core::array::from_fn(|rate| MacTxPowerPair {
-        primary: rate as i8,
-        alternate: -(rate as i8),
-    });
-    let table = MacTxPowerTable::new(entries);
-    assert_eq!(table.primary::<25>(), 25);
-    assert_eq!(table.primary::<26>(), 16);
-    assert_eq!(table.primary::<52>(), 42);
+fn a_queried_table_holds_each_entrys_answer() {
+    use crate::radio::ieee80211::init::{MacTxPowerSource, query_tx_power_table};
+    struct Numbered(i8);
+    impl MacTxPowerSource for Numbered {
+        fn mac_tx_power_pair(&mut self, entry: MacTxPowerEntry) -> MacTxPowerPair {
+            assert_eq!(entry.index().get(), usize::from(self.0.unsigned_abs()));
+            self.0 += 1;
+            MacTxPowerPair {
+                primary: self.0,
+                alternate: -self.0,
+            }
+        }
+    }
+    let mut source = Numbered(0);
+    let table = query_tx_power_table(&mut source);
+    assert_eq!(
+        usize::from(source.0.unsigned_abs()),
+        MAC_TX_POWER_ENTRY_COUNT
+    );
+    for (entry, number) in MacTxPowerEntry::every().into_iter().zip(1_i8..) {
+        assert_eq!(
+            table.at(entry),
+            MacTxPowerPair {
+                primary: number,
+                alternate: -number,
+            }
+        );
+    }
 }
 
 /// Each format's rate has its own entry, whatever its five-bit code is: HT
@@ -64,6 +85,13 @@ fn a_rate_reads_its_own_entry_and_not_its_codes() {
     assert_eq!(he(MacHeMcs::Mcs0), 16);
     assert_eq!(he(MacHeMcs::Mcs6), 22);
     assert_eq!(he(MacHeMcs::Mcs9), 25);
+    // Every non-HT rate's entry is at its code.
+    for code in 0..32 {
+        let code = oer_portable_bounded::bits::U32::<5>::new(code).expect("five bits");
+        if let Some(rate) = MacLegacyRate::from_code(code) {
+            assert_eq!(u32::from(legacy(rate).primary.unsigned_abs()), code.get());
+        }
+    }
     assert_eq!(legacy(MacLegacyRate::Dsss1M).primary, 0);
     assert_eq!(
         legacy(MacLegacyRate::Cck11M(MacDsssPreamble::Short)).primary,

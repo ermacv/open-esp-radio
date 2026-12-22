@@ -26,7 +26,7 @@ use oer_chips_esp32s31_hal::{
         tx_queue::{TxQueues, TxStopReset},
     },
     system::owner::{MacInterruptEnable, MacPowerInterruptRegisters, RadioAccess},
-    types::MacTxPowerPair,
+    types::{MacTxPowerEntry, MacTxPowerPair},
 };
 use oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_chips_esp32s31_platform_board as board;
@@ -425,16 +425,17 @@ impl MacSlowClockCalibrationSource for Sources {
 }
 
 impl MacTxPowerSource for Sources {
-    fn mac_tx_power_pair(&mut self, rate: u8) -> MacTxPowerPair {
+    fn mac_tx_power_pair(&mut self, entry: MacTxPowerEntry) -> MacTxPowerPair {
         // The MAC's per-rate table is built once, at the MAC's cold start,
         // before any channel is tuned, and no image tunes channel 14 with
         // its option on: no channel's cap applies. A caller that switches to
         // channel 14 with the option on rebuilds the table with the PHY's
         // `channel_power_cap`, as the vendor's `ieee80211_update_channel`
         // calls `hal_init_tx_pwr` after each switch.
-        let pair = self
-            .tx_power
-            .pair(rate, oer_chips_esp32s31_radio_phy::PhyChannelPowerCap::None);
+        let pair = self.tx_power.pair(
+            entry,
+            oer_chips_esp32s31_radio_phy::PhyChannelPowerCap::None,
+        );
         MacTxPowerPair {
             primary: pair.primary,
             alternate: pair.alternate,

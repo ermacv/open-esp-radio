@@ -1,7 +1,7 @@
 //! Ownership boundary for bounded complete `hal_he_init` transactions.
 
 use crate::radio::ieee80211::mac::WifiMacColdHal;
-use crate::types::{MAC_TX_POWER_RATE_COUNT, MacTxPowerPair, MacTxPowerTable};
+use crate::types::{MacTxPowerEntry, MacTxPowerPair, MacTxPowerTable};
 
 pub trait MacColdHeHardware {
     fn initialize_he_prefix(&mut self);
@@ -16,30 +16,11 @@ pub trait MacColdHeHardware {
 /// the MAC owns the resulting fixed table and never borrows PHY calibration
 /// state.
 pub trait MacTxPowerSource {
-    fn mac_tx_power_pair(&mut self, rate: u8) -> MacTxPowerPair;
+    fn mac_tx_power_pair(&mut self, entry: MacTxPowerEntry) -> MacTxPowerPair;
 }
 
 pub fn query_tx_power_table(source: &mut impl MacTxPowerSource) -> MacTxPowerTable {
-    let mut entries = [MacTxPowerPair::ZERO; MAC_TX_POWER_RATE_COUNT];
-    for (rate, entry) in entries.iter_mut().enumerate() {
-        *entry = source.mac_tx_power_pair(rate as u8);
-    }
-    MacTxPowerTable::new(entries)
-}
-
-/// Preserve the unconditional PHY-query traversal in `dbg_read_tx_power`.
-///
-/// SOURCE: complete pinned `libpp.a[hal_debug.o]` body recorded as
-/// `BLOB_LIBPP_DBG_READ_TX_POWER`. Its results are discarded. The rev0 ROM
-/// implementation also reasserts the same WORD_7428_OPAQUE fields already
-/// owned by open PHY initialization; those redundant RMWs are not part of this
-/// PHY-data query boundary.
-pub fn run_tx_power_diagnostic_queries(source: &mut impl MacTxPowerSource) {
-    for rate in 0..26 {
-        if rate != 4 {
-            let _ = source.mac_tx_power_pair(rate);
-        }
-    }
+    MacTxPowerTable::new(MacTxPowerEntry::every().map(|entry| source.mac_tx_power_pair(entry)))
 }
 
 impl MacColdHeHardware for WifiMacColdHal<'_> {

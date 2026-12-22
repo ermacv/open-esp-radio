@@ -7,6 +7,11 @@ fn target_profile(
     PhyTxTargetPowerProfile::new(maximum, targets)
 }
 
+/// The MAC table's entry `AT`.
+fn entry<const AT: usize>() -> MacTxPowerEntry {
+    Index::<MAC_TX_POWER_ENTRY_COUNT>::constant::<AT>().read(&MacTxPowerEntry::every())
+}
+
 #[test]
 fn target_profile_matches_every_recovered_rate_mapping_class() {
     let profile = target_profile(
@@ -14,73 +19,46 @@ fn target_profile_matches_every_recovered_rate_mapping_class() {
         core::array::from_fn(|index| 8 + i8::try_from(index).unwrap() * 4),
     );
     assert_eq!(
-        profile.pair(0, PhyChannelPowerCap::None),
+        profile.pair(entry::<0>(), PhyChannelPowerCap::None),
         PhyTxTargetPowerPair {
             primary: 2,
             alternate: 2,
         }
     );
     assert_eq!(
-        profile.pair(2, PhyChannelPowerCap::None),
+        profile.pair(entry::<2>(), PhyChannelPowerCap::None),
         PhyTxTargetPowerPair {
             primary: 3,
             alternate: 3,
         }
     );
     assert_eq!(
-        profile.pair(8, PhyChannelPowerCap::None),
+        profile.pair(entry::<8>(), PhyChannelPowerCap::None),
         PhyTxTargetPowerPair {
             primary: 7,
             alternate: 7,
         }
     );
     assert_eq!(
-        profile.pair(16, PhyChannelPowerCap::None),
+        profile.pair(entry::<16>(), PhyChannelPowerCap::None),
         PhyTxTargetPowerPair {
             primary: 8,
             alternate: 16,
         }
     );
     assert_eq!(
-        profile.pair(22, PhyChannelPowerCap::None),
+        profile.pair(entry::<22>(), PhyChannelPowerCap::None),
         PhyTxTargetPowerPair {
             primary: 11,
             alternate: 19,
         }
     );
     assert_eq!(
-        profile.pair(24, PhyChannelPowerCap::None),
+        profile.pair(entry::<24>(), PhyChannelPowerCap::None),
         PhyTxTargetPowerPair {
             primary: 12,
             alternate: 12,
         }
-    );
-    assert_eq!(
-        profile.pair(31, PhyChannelPowerCap::None),
-        PhyTxTargetPowerPair {
-            primary: 19,
-            alternate: 19,
-        }
-    );
-    assert_eq!(
-        profile.pair(41, PhyChannelPowerCap::None),
-        profile.pair(0, PhyChannelPowerCap::None)
-    );
-    assert_eq!(
-        profile.pair(42, PhyChannelPowerCap::None),
-        profile.pair(0, PhyChannelPowerCap::None)
-    );
-    assert_eq!(
-        profile.pair(32, PhyChannelPowerCap::None),
-        PhyTxTargetPowerPair::ZERO
-    );
-    assert_eq!(
-        profile.pair(40, PhyChannelPowerCap::None),
-        PhyTxTargetPowerPair::ZERO
-    );
-    assert_eq!(
-        profile.pair(43, PhyChannelPowerCap::None),
-        PhyTxTargetPowerPair::ZERO
     );
 }
 
@@ -90,22 +68,25 @@ fn target_profile_is_bounded_by_the_calibrated_maximum_and_the_ceiling() {
     targets[0] = 120;
     assert_eq!(
         target_profile(100, targets)
-            .pair(0, PhyChannelPowerCap::None)
+            .pair(entry::<0>(), PhyChannelPowerCap::None)
             .primary,
         25
     );
     assert_eq!(
         target_profile(80, targets)
-            .pair(0, PhyChannelPowerCap::None)
+            .pair(entry::<0>(), PhyChannelPowerCap::None)
             .primary,
         20
     );
     let ceiled = target_profile(100, targets).with_maximum_quarter_dbm(60);
-    assert_eq!(ceiled.pair(0, PhyChannelPowerCap::None).primary, 15);
+    assert_eq!(
+        ceiled.pair(entry::<0>(), PhyChannelPowerCap::None).primary,
+        15
+    );
     targets[0] = -12;
     assert_eq!(
         target_profile(100, targets)
-            .pair(0, PhyChannelPowerCap::None)
+            .pair(entry::<0>(), PhyChannelPowerCap::None)
             .primary,
         -3
     );
@@ -116,7 +97,7 @@ fn runtime_quarter_dbm_limit_matches_vendor_mac_power_code() {
     let targets = [80_i8; PHY_TX_TARGET_POWER_COUNT];
     let profile = target_profile(84, targets).with_maximum_quarter_dbm(20);
     assert_eq!(
-        profile.pair(0, PhyChannelPowerCap::None),
+        profile.pair(entry::<0>(), PhyChannelPowerCap::None),
         PhyTxTargetPowerPair {
             primary: 5,
             alternate: 5,
@@ -130,7 +111,7 @@ fn a_profile_pairs_its_target_below_its_maximum() {
     targets[0] = 44;
     let profile = PhyTxTargetPowerProfile::new(80, targets);
     assert_eq!(
-        profile.pair(0, PhyChannelPowerCap::None),
+        profile.pair(entry::<0>(), PhyChannelPowerCap::None),
         PhyTxTargetPowerPair {
             primary: 11,
             alternate: 11,
@@ -180,43 +161,32 @@ fn the_shift_is_held_within_forty() {
     }
 }
 
-/// Every rate code: each element's target read through its slot, the
-/// mapping written out by class, and every code past 42 zero.
+/// Every entry of the MAC's table: its two targets, the mapping written out
+/// by class.
 #[test]
-fn every_rate_reads_the_target_its_class_names() {
+fn every_entry_reads_the_targets_its_class_names() {
     let profile = target_profile(
         127,
         core::array::from_fn(|index| i8::try_from(index).unwrap() * 4),
     );
-    let expected = |rate: u8| -> Option<(i8, i8)> {
-        let index: i8 = match rate {
-            0..=7 => i8::try_from((rate >> 1) & 1).unwrap(),
-            8 | 12 => 5,
-            9 | 13 => 4,
-            10 | 14 => 3,
-            11 | 15 => 2,
-            16..=23 => i8::try_from((rate >> 1) & 7).unwrap() + 6,
-            24..=31 => i8::try_from(rate).unwrap() - 14,
-            41 | 42 => 0,
-            _ => return None,
-        };
-        let alternate = if (6..=9).contains(&index) {
-            index + 8
-        } else {
-            index
-        };
-        Some((index, alternate))
-    };
-    for rate in 0..=u8::MAX {
-        let pair = profile.pair(rate, PhyChannelPowerCap::None);
-        match expected(rate) {
-            Some((primary, alternate)) => assert_eq!(
-                pair,
-                PhyTxTargetPowerPair { primary, alternate },
-                "rate {rate}"
-            ),
-            None => assert_eq!(pair, PhyTxTargetPowerPair::ZERO, "rate {rate}"),
-        }
+    // The non-HT rates of codes 0 to 7 (4 is no rate's), then 8 to 15, then
+    // MCS 0 to 7, whose alternates lie apart, then MCS 8 and 9.
+    let expected = [
+        [0, 0, 1, 1, 0, 0, 1, 1].map(|slot| (slot, slot)).as_slice(),
+        [5, 4, 3, 2, 5, 4, 3, 2].map(|slot| (slot, slot)).as_slice(),
+        [6, 6, 7, 7, 8, 8, 9, 9]
+            .map(|slot| (slot, slot + 8))
+            .as_slice(),
+        [(10, 10), (11, 11)].as_slice(),
+    ]
+    .concat();
+    assert_eq!(expected.len(), MAC_TX_POWER_ENTRY_COUNT);
+    for (entry, (primary, alternate)) in MacTxPowerEntry::every().into_iter().zip(expected) {
+        assert_eq!(
+            profile.pair(entry, PhyChannelPowerCap::None),
+            PhyTxTargetPowerPair { primary, alternate },
+            "{entry:?}"
+        );
     }
 }
 
@@ -227,14 +197,21 @@ fn every_rate_reads_the_target_its_class_names() {
 fn the_channel_s_cap_bounds_every_target_under_the_maximum() {
     let targets = [0x50; PHY_TX_TARGET_POWER_COUNT];
     let profile = target_profile(0x54, targets);
-    assert_eq!(profile.pair(0, PhyChannelPowerCap::None).primary, 0x50 >> 2);
     assert_eq!(
-        profile.pair(0, PhyChannelPowerCap::Channel14Mic).primary,
+        profile.pair(entry::<0>(), PhyChannelPowerCap::None).primary,
+        0x50 >> 2
+    );
+    assert_eq!(
+        profile
+            .pair(entry::<0>(), PhyChannelPowerCap::Channel14Mic)
+            .primary,
         0x30 >> 2
     );
     let lower = target_profile(0x20, targets);
     assert_eq!(
-        lower.pair(0, PhyChannelPowerCap::Channel14Mic).primary,
+        lower
+            .pair(entry::<0>(), PhyChannelPowerCap::Channel14Mic)
+            .primary,
         0x20 >> 2
     );
 }

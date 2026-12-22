@@ -5,7 +5,7 @@ extern crate std;
 
 use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::TxMic;
 use oer_chips_esp32s31_hal::radio::ieee80211::registers::{
-    MAC_TX_POWER_RATE_COUNT, MacAifsn, MacBackoff, MacKeyEntryIndex, MacTxKey, MacTxPtiCount,
+    MAC_TX_POWER_ENTRY_COUNT, MacAifsn, MacBackoff, MacKeyEntryIndex, MacTxKey, MacTxPtiCount,
     MacTxTimeout,
 };
 use oer_chips_esp32s31_hal::types::{MacInterface, MacPti};
@@ -72,7 +72,7 @@ const THREE: MacTxDescriptorCount =
 /// its alternate that and fifty.
 fn powers() -> MacTxPowerTable {
     let mut at = 0_i8;
-    MacTxPowerTable::new([(); MAC_TX_POWER_RATE_COUNT].map(|()| {
+    MacTxPowerTable::new([(); MAC_TX_POWER_ENTRY_COUNT].map(|()| {
         let pair = MacTxPowerPair {
             primary: at,
             alternate: at + 50,

@@ -16,6 +16,7 @@ use crate::{
     fault::PhyFault,
     tx::calibration::{PhyTxCalibrationParameters, phy_tx_power_db},
 };
+use oer_chips_esp32s31_hal::types::{MAC_TX_POWER_ENTRY_COUNT, MacTxPowerEntry};
 use oer_portable_bounded::Index;
 
 /// Number of signed quarter-unit targets consumed by the rev0 rate mapping.
@@ -29,13 +30,6 @@ pub const PHY_TX_TARGET_POWER_COUNT: usize = 18;
 pub struct PhyTxTargetPowerPair {
     pub primary: i8,
     pub alternate: i8,
-}
-
-impl PhyTxTargetPowerPair {
-    pub const ZERO: Self = Self {
-        primary: 0,
-        alternate: 0,
-    };
 }
 
 /// The cap the tuned channel puts on every rate's target, beside the
@@ -145,17 +139,15 @@ impl PhyTxTargetPowerProfile {
         self
     }
 
-    /// Produce the two calibrated indices returned by the ROM root for a
-    /// rate, every target under the application's maximum and `cap`, the
-    /// tuned channel's.
+    /// Produce the two calibrated indices the ROM root returns for the MAC's
+    /// table `entry`, every target under the application's maximum and `cap`,
+    /// the tuned channel's.
     ///
-    /// Codes 32..=40 map beyond the recovered 18-byte target array and are
-    /// reserved by the current MAC tables. They fail closed to zero instead of
-    /// indexing outside owned state as the ROM routine can.
-    pub fn pair(&self, rate: u8, cap: PhyChannelPowerCap) -> PhyTxTargetPowerPair {
-        let Some(slots) = RATE_TARGETS.get(usize::from(rate)).copied().flatten() else {
-            return PhyTxTargetPowerPair::ZERO;
-        };
+    /// The ROM takes a rate byte, of which 32 to 40 map past the recovered 18
+    /// targets and index outside them. An entry is one of 0 to 25, and each
+    /// has its target.
+    pub fn pair(&self, entry: MacTxPowerEntry, cap: PhyChannelPowerCap) -> PhyTxTargetPowerPair {
+        let slots = entry.index().read(&ENTRY_TARGETS);
         // The calibrated maximum, lowered by the regulatory ceiling
         // (`with_maximum_quarter_dbm`) and by the channel's cap, bounds every
         // signed target.
@@ -268,62 +260,51 @@ impl TargetSlot {
     }
 }
 
-/// A rate's two target slots: the primary and its alternate.
+/// An entry's two target slots: the primary and its alternate.
 #[derive(Clone, Copy)]
 struct TargetSlots {
     primary: TargetSlot,
     alternate: TargetSlot,
 }
 
-/// Every MAC rate code up to the last mapped one (42), each with its slots
-/// or `None` for the reserved codes; built in a const item, so a mapping
-/// past the targets fails the build.
-const RATE_TARGETS: [Option<TargetSlots>; 43] = {
-    let mut table = [None; 43];
-    // Each rate's place in turn, walked as a slice.
-    let mut rest: &mut [Option<TargetSlots>] = &mut table;
-    let mut rate = 0;
+/// Each entry of the MAC's power table with its slots; built in a const item,
+/// so a mapping past the targets fails the build.
+const ENTRY_TARGETS: [TargetSlots; MAC_TX_POWER_ENTRY_COUNT] = {
+    let mut table = [TargetSlots {
+        primary: TargetSlot::T0,
+        alternate: TargetSlot::T0,
+    }; MAC_TX_POWER_ENTRY_COUNT];
+    // Each entry's place in turn, walked as a slice.
+    let mut rest: &mut [TargetSlots] = &mut table;
+    let mut entry = 0;
     while let [place, later @ ..] = rest {
-        if let Some(index) = rate_to_target_index(rate) {
-            // The alternate of indices 6..=9 is the target eight further
-            // on, as the profile's `pair` read it before this table.
-            let alternate = if index >= 6 && index <= 9 {
-                index + 8
-            } else {
-                index
-            };
-            *place = match (TargetSlot::of(index), TargetSlot::of(alternate)) {
-                (Some(primary), Some(alternate)) => Some(TargetSlots { primary, alternate }),
-                _ => panic!("a rate maps past the recovered targets"),
-            };
-        }
-        rate += 1;
+        // SOURCE: `ROM_REV0_PHY_GET_MAX_PWR`, `phy_rate_to_index`.
+        let index = match entry {
+            0..=7 => (entry >> 1) & 1,
+            8 | 12 => 5,
+            9 | 13 => 4,
+            10 | 14 => 3,
+            11 | 15 => 2,
+            16..=23 => ((entry >> 1) & 7) + 6,
+            24 | 25 => entry - 14,
+            _ => panic!("the power table has 26 entries"),
+        };
+        // The alternate of indices 6..=9 is the target eight further
+        // on, as the profile's `pair` read it before this table.
+        let alternate = if index >= 6 && index <= 9 {
+            index + 8
+        } else {
+            index
+        };
+        *place = match (TargetSlot::of(index), TargetSlot::of(alternate)) {
+            (Some(primary), Some(alternate)) => TargetSlots { primary, alternate },
+            _ => panic!("an entry maps past the recovered targets"),
+        };
+        entry += 1;
         rest = later;
     }
     table
 };
-
-const fn rate_to_target_index(rate: u8) -> Option<usize> {
-    let index = match rate {
-        0..=7 => ((rate >> 1) & 1) as usize,
-        8 => 5,
-        9 => 4,
-        10 => 3,
-        11 => 2,
-        12 => 5,
-        13 => 4,
-        14 => 3,
-        15 => 2,
-        // Three bits plus six, and a rate of at least 24 less 14: no wrap.
-        // The ROM shifts the rate as a signed byte; below 128 that shift is
-        // the unsigned one.
-        16..=23 => (((rate >> 1) & 7).wrapping_add(6)) as usize,
-        24..=31 => rate.wrapping_sub(14) as usize,
-        41 | 42 => 0,
-        _ => return None,
-    };
-    Some(index)
-}
 
 const TX_CAP_ADDRESS: Address = analog_i2c::txrf::tx_capacitor_low::ADDRESS;
 /// The channels the power control's points are measured on: 1, 6, 11.

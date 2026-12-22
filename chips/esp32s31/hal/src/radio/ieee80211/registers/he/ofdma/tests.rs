@@ -128,19 +128,18 @@ fn a_trigger_queue_links_its_lengths_and_publishes_validity_last() {
         }
     );
     let registers = &owners.registers;
-    let second = registers.he_tx_mpdu_length_link(65).expect("an entry");
-    assert_eq!((second.mpdu_length, second.next_link), (200, 66));
-    let last = registers.he_tx_mpdu_length_link(66).expect("an entry");
+    let links = &registers.mac.wifi_mac_he_init_suffix;
+    let second = links.read_he_scratch(element(65));
     assert_eq!(
-        (last.mpdu_length, last.next_link),
+        (second.mpdu_length().get(), second.next_link().get()),
+        (200, 66)
+    );
+    let last = links.read_he_scratch(element(66));
+    assert_eq!(
+        (last.mpdu_length().get(), last.next_link()),
         (
             300,
-            u8::try_from(
-                oer_chips_esp32s31_pac::wifi_mac::he_scratch::NextLink::End
-                    .bits()
-                    .get()
-            )
-            .expect("a seven-bit link")
+            oer_chips_esp32s31_pac::wifi_mac::he_scratch::NextLink::End.bits()
         )
     );
     // Logical queue one is CONF1 element six.

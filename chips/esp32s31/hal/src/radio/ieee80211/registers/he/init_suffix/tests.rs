@@ -1,6 +1,5 @@
 //! The HE init suffix and its sibling leaves over host memory.
 
-use super::MacHeTxMpduLengthLink;
 use crate::radio::ieee80211::registers::{HostWords, element};
 
 /// Run the suffix over memory filled with `fill`; return the Wi-Fi memory
@@ -76,15 +75,13 @@ fn the_suffix_from_ones_clears_the_link_table_cts_and_translation() {
     let mut words = run(u32::MAX);
     let owners = words.owners();
     let registers = &owners.registers;
-    for index in 0..oer_chips_esp32s31_pac::wifi_mac::he_scratch::COUNT {
-        let index = u8::try_from(index).expect("a link index fits a byte");
-        assert_eq!(
-            registers.he_tx_mpdu_length_link(index),
-            Some(MacHeTxMpduLengthLink {
-                mpdu_length: 0,
-                next_link: 0,
-            })
-        );
+    let links = &registers.mac.wifi_mac_he_init_suffix;
+    for index in oer_portable_bounded::Index::<
+        { oer_chips_esp32s31_pac::wifi_mac::he_scratch::COUNT },
+    >::every()
+    {
+        let link = links.read_he_scratch(index);
+        assert_eq!((link.mpdu_length().get(), link.next_link().get()), (0, 0));
     }
 
     for physical in 0..4 {
@@ -138,14 +135,6 @@ fn every_link_word_is_stored_whole() {
         zero_words >= oer_chips_esp32s31_pac::wifi_mac::he_scratch::COUNT,
         "{zero_words} whole zero words"
     );
-}
-
-#[test]
-fn the_link_table_read_is_bounded() {
-    let mut words = HostWords::filled(0);
-    let owners = words.owners();
-    assert!(owners.registers.he_tx_mpdu_length_link(119).is_some());
-    assert_eq!(owners.registers.he_tx_mpdu_length_link(120), None);
 }
 
 #[test]
