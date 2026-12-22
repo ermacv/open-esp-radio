@@ -260,6 +260,26 @@ fn query_requests_are_protected_and_replays_cannot_create_another_response() {
     });
 }
 
+/// The link the station hands over says whether the association protects
+/// its management frames: by it the data engine leaves a Block Ack Action
+/// to the station to verify.
+#[test]
+fn the_handed_over_link_says_whether_its_management_frames_are_protected() {
+    use oer_protocols_ieee80211_wire::frame::FrameProtection;
+    let management = |world: &mut World<'_>| {
+        let link = world.link.as_mut().expect("the link is handed over");
+        link.data_mut().expect("the plane's state").management
+    };
+    installed(|mint| {
+        let (mut world, _, _) = connected(mint);
+        assert_eq!(management(&mut world), FrameProtection::Protected);
+    });
+    installed(|mint| {
+        let (mut world, _) = super::wpa2_connected::<2>(mint);
+        assert_eq!(management(&mut world), FrameProtection::Unprotected);
+    });
+}
+
 #[test]
 fn addba_on_a_pmf_link_requires_authentication_and_responds_with_protection_once() {
     use oer_portable_clock::Clock;

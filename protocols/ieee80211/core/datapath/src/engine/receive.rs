@@ -49,7 +49,10 @@ use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     RxAgreements, RxBlockAckRefused, RxDisposition, RxView,
 };
 use oer_protocols_ieee80211_wire::address::Bssid;
-use oer_protocols_ieee80211_wire::block_ack::frame::{BlockAckAction, parse_block_ack_action};
+use oer_protocols_ieee80211_wire::block_ack::frame::{
+    BlockAckAction, DelbaInitiator, parse_block_ack_action,
+};
+use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use pressure::{Decision, Link, Need, Pressure, Taken};
 
 /// The Action subtype of a management frame.
@@ -181,6 +184,8 @@ pub(super) struct RxPeer<const PEERS: usize> {
     pub(super) peer: Peer<PEERS>,
     /// Whether its data is protected.
     pub(super) protection: LinkProtection,
+    /// Whether its individually addressed robust management frames are.
+    pub(super) management: FrameProtection,
     /// Whether its data goes, or the controller holds the link.
     pub(super) carrying: Carrying,
 }
@@ -205,6 +210,9 @@ pub(super) struct Links<
     const WINDOW: usize,
 > {
     pub(super) flow: Flow,
+    /// A Block Ack Action of the link the controller verified, for the
+    /// agreements.
+    pub(super) verified: Option<BlockAckAction>,
     pub(super) peer_of: F,
     pub(super) reorder: Reordering<'a, 'id, K, BANKS, WINDOW>,
 }
@@ -319,6 +327,7 @@ impl<'id> Receive<'id> {
     {
         let Links {
             flow,
+            verified,
             peer_of,
             reorder: mut reordering,
         } = links;
@@ -353,6 +362,9 @@ impl<'id> Receive<'id> {
                 agreements.tick(round.link(), now, &mut ());
             } else {
                 // Neither ended nor flowing: the agreements stay as they are.
+            }
+            if let Some(action) = verified {
+                offer(&mut round, reorder, action, told, now);
             }
         }
         // What waits goes first, from its head, as the core decides with
@@ -393,33 +405,8 @@ impl<'id> Receive<'id> {
                     Route::Controller(peer) => told.frame(peer, &view),
                     Route::Refuse(reason) => self.refusals.count(reason),
                     Route::Agreements(action) => {
-                        if let Some(reorder) = &mut reorder
-                            && let (Some(bssid), Some(association)) = (reorder.bssid, reorder.link)
-                        {
-                            let mut agreements = reorder.agreements.view();
-                            // A new association ends the agreements of the
-                            // last: the frames they retained go back first,
-                            // undelivered.
-                            if agreements.association() != Some(association) {
-                                for handle in agreements.held() {
-                                    round.release(handle);
-                                }
-                            }
-                            let answer = agreements.offer(
-                                round.link(),
-                                now,
-                                association,
-                                bssid,
-                                action,
-                                reorder.admitted,
-                                &mut (),
-                            );
-                            // Unanswered (no reply place or bank yet): the
-                            // peer asks again.
-                            let (Ok(()) | Err(RxBlockAckRefused::Capacity(_))) = answer;
-                            if agreements.next_reply().is_some() {
-                                told.reply_owed();
-                            }
+                        if let Some(reorder) = &mut reorder {
+                            offer(&mut round, reorder, action, told, now);
                         }
                     }
                     Route::Control | Route::Network | Route::Eapol => {
@@ -748,10 +735,70 @@ enum Route<const PEERS: usize> {
     /// agreement's window first, and the controller reads it when the
     /// reorder releases it (at once without an agreement).
     Eapol,
-    /// A Block Ack Action of the linked peer: the agreements take it.
+    /// An open Block Ack Action of a receive agreement, of a linked peer
+    /// whose management frames are not protected: the agreements take it.
     Agreements(BlockAckAction),
     /// Refused, counted, back.
     Refuse(RxRefusal),
+}
+
+/// Whether `action` is of an agreement this end receives under: the peer
+/// asks for it as its originator, or ends it so. An ADDBA Response and a
+/// recipient's DELBA are of a transmit agreement, which the controller
+/// negotiates.
+const fn receives(action: BlockAckAction) -> bool {
+    match action {
+        BlockAckAction::AddbaRequest { .. }
+        | BlockAckAction::Delba {
+            initiator: DelbaInitiator::Originator,
+            ..
+        } => true,
+        BlockAckAction::AddbaResponse { .. }
+        | BlockAckAction::Delba {
+            initiator: DelbaInitiator::Recipient,
+            ..
+        } => false,
+    }
+}
+
+/// Offer `action` of the station's link to its receive agreements, in
+/// `round`; a link that is none takes nothing.
+fn offer<'id, P, C, K, const BANKS: usize, const WINDOW: usize>(
+    round: &mut Round<'_, 'id, P>,
+    reorder: &mut Reorder<'_, 'id, K, BANKS, WINDOW>,
+    action: BlockAckAction,
+    told: &mut C,
+    now: Instant,
+) where
+    P: DataPlanePort<'id, Caps = K>,
+    C: Told<'id>,
+    K: Ieee80211Capabilities,
+{
+    let (Some(bssid), Some(association)) = (reorder.bssid, reorder.link) else {
+        return;
+    };
+    let mut agreements = reorder.agreements.view();
+    // A new association ends the agreements of the last: the frames they
+    // retained go back first, undelivered.
+    if agreements.association() != Some(association) {
+        for handle in agreements.held() {
+            round.release(handle);
+        }
+    }
+    let answer = agreements.offer(
+        round.link(),
+        now,
+        association,
+        bssid,
+        action,
+        reorder.admitted,
+        &mut (),
+    );
+    // Unanswered (no reply place or bank yet): the peer asks again.
+    let (Ok(()) | Err(RxBlockAckRefused::Capacity(_))) = answer;
+    if agreements.next_reply().is_some() {
+        told.reply_owed();
+    }
 }
 
 /// The route of a staged unit.
@@ -764,14 +811,19 @@ fn route<M: RxMetadata, const PEERS: usize>(
     };
     let from = peer_of(header);
     if header.control.is_management_frame() {
-        // A Block Ack Action of the linked peer is the agreements'.
-        if from.is_some()
+        // Of a link that protects its management frames every Action is the
+        // controller's, which verifies it: a protected frame's body begins
+        // with its CCMP header, whose octets name no category, and an open
+        // one proves nothing.
+        if from.is_some_and(|from| from.management == FrameProtection::Unprotected)
+            && !header.control.protected()
             && header.control.management_subtype()
                 == oer_protocols_ieee80211_wire::frame::ManagementSubtype::Action
             && let Some(action) = view
                 .bytes
                 .get(usize::from(header.body)..)
                 .and_then(parse_block_ack_action)
+            && receives(action)
         {
             return Route::Agreements(action);
         }

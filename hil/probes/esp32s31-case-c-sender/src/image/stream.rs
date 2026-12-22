@@ -337,6 +337,7 @@ fn linked(to: &Addresses, request: &service::Stream) -> Result<Linked, service::
                     max_length: 65_535,
                 }),
                 windows: [None; 8],
+                management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
                 protection: BssProtection {
                     he_txop_rts_threshold: match request.bss.threshold {
                         service::RtsThreshold::Off => None,

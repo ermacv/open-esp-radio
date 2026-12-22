@@ -86,11 +86,11 @@ use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     RX_BLOCK_ACK_WINDOW, ReplyPlace, RxAgreements, RxBlockAckStorage, RxBlockAckTypes,
 };
 use oer_protocols_ieee80211_wire::address::Bssid;
-use oer_protocols_ieee80211_wire::block_ack::frame::ADDBA_ACTION_BODY_LEN;
+use oer_protocols_ieee80211_wire::block_ack::frame::{ADDBA_ACTION_BODY_LEN, BlockAckAction};
 use oer_protocols_ieee80211_wire::data::{
     DataInterfaceRole, LLC_SNAP_HEADER_LEN, MsduHeader, PeerQos, plan_data_encapsulation,
 };
-use oer_protocols_ieee80211_wire::frame::{MacHeader, QosAckPolicy};
+use oer_protocols_ieee80211_wire::frame::{FrameProtection, MacHeader, QosAckPolicy};
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::{LinkProtection, Spp};
@@ -243,7 +243,9 @@ pub trait Told<'id> {
 
     /// A received management frame or EAPOL of `peer` (`None`: of no linked
     /// peer), read in place inside the round: it goes back to the ring
-    /// after the call.
+    /// after the call. A Block Ack Action among them is verified by the
+    /// controller, which hands a receive agreement's back
+    /// (`LinkedPeer::verified_action`).
     fn frame<M: RxMetadata, const PEERS: usize>(
         &mut self,
         peer: Option<Peer<PEERS>>,
@@ -2314,6 +2316,29 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
+    /// A Block Ack Action of the access point the controller took from a
+    /// protected frame ([`Told::frame`]) and verified: the agreements take
+    /// it in one receive round, in which what it released is delivered. The
+    /// engine has no key of management frames, so on a link that protects
+    /// them ([`DataLink::management`](crate::plane::DataLink::management))
+    /// this is an Action's one way to the agreements.
+    pub fn verified_action<
+        N: Network<M, P::Lent>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+    >(
+        &mut self,
+        action: BlockAckAction,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Rest {
+        let rest = self.engine.station_round(Flow::Flowing, Some(action), turn);
+        // A wait the round ended (the air quiet for a key) advances.
+        self.engine.advance_places(turn);
+        rest
+    }
+
     /// The TID's transmit agreement ended.
     pub fn tx_agreement_ended<
         N: Network<M, P::Lent>,
@@ -2381,6 +2406,91 @@ where
             policy,
         );
         Self::assemble(slot, budget, places)
+    }
+}
+
+impl<
+    'id,
+    P: EnginePort<'id, 1, BYTES, FRAMES>,
+    T: TxKey,
+    const POOL: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const WINDOW: usize,
+> station!()
+where
+    P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>,
+    P::Ack: Copy,
+    P::BlockAck: Copy,
+    P::Denial: Copy,
+{
+    /// One receive round of the station's, a Block Ack Action the controller
+    /// `verified` offered to the agreements first.
+    fn station_round<N: Network<M, P::Lent>, R, E, C: Told<'id>, D: BackoffSource>(
+        &mut self,
+        flow: Flow,
+        verified: Option<BlockAckAction>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) -> Rest {
+        let Places {
+            form: StationPlaces { plane, .. },
+            receive,
+            agreements,
+            ..
+        } = &mut self.places;
+        // The access point's frames to the station or to a group, while it
+        // is linked.
+        let link = plane.current().map(|link| {
+            (
+                link.header.bssid(),
+                link.header.source(),
+                link.header.protection(),
+                link.header.peer_qos(),
+                link.management,
+            )
+        });
+        let carrying = match &self.entries {
+            [Entry::Linked(linked)] => Some(linked.carrying),
+            [Entry::Free] => None,
+        };
+        // A QoS link admits receive agreements; without a link, or a BSSID
+        // that is no individual address, the agreements end.
+        let bssid = link.and_then(|(bssid, ..)| Bssid::new(IndividualAddress::new(bssid)?));
+        let reorder = Reorder {
+            agreements,
+            local: link.map_or([0; 6], |(_, own, ..)| own.octets()),
+            bssid,
+            admitted: match link {
+                Some((.., PeerQos::Qos, _)) => RxAgreements::Admitted,
+                _ => RxAgreements::Declined,
+            },
+            link: carrying.and(bssid).map(|_| self.links),
+        };
+        receive.round(
+            turn.port,
+            turn.network,
+            turn.told,
+            turn.now,
+            Links {
+                flow,
+                verified,
+                peer_of: |header: &RxHeader| {
+                    let (bssid, own, protection, _, management) = link?;
+                    let to_us =
+                        header.receiver == own || IndividualAddress::new(header.receiver).is_none();
+                    (header.transmitter == bssid && to_us).then_some(RxPeer {
+                        peer: ACCESS_POINT,
+                        protection,
+                        management,
+                        carrying: carrying?,
+                    })
+                },
+                reorder: Reordering::Station(reorder),
+            },
+        )
     }
 }
 
@@ -2711,59 +2821,7 @@ where
         flow: Flow,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        let Places {
-            form: StationPlaces { plane, .. },
-            receive,
-            agreements,
-            ..
-        } = &mut self.places;
-        // The access point's frames to the station or to a group, while it
-        // is linked.
-        let link = plane.current().map(|link| {
-            (
-                link.header.bssid(),
-                link.header.source(),
-                link.header.protection(),
-                link.header.peer_qos(),
-            )
-        });
-        let carrying = match &self.entries {
-            [Entry::Linked(linked)] => Some(linked.carrying),
-            [Entry::Free] => None,
-        };
-        // A QoS link admits receive agreements; without a link, or a BSSID
-        // that is no individual address, the agreements end.
-        let bssid = link.and_then(|(bssid, ..)| Bssid::new(IndividualAddress::new(bssid)?));
-        let reorder = Reorder {
-            agreements,
-            local: link.map_or([0; 6], |(_, own, ..)| own.octets()),
-            bssid,
-            admitted: match link {
-                Some((.., PeerQos::Qos)) => RxAgreements::Admitted,
-                _ => RxAgreements::Declined,
-            },
-            link: carrying.and(bssid).map(|_| self.links),
-        };
-        receive.round(
-            turn.port,
-            turn.network,
-            turn.told,
-            turn.now,
-            Links {
-                flow,
-                peer_of: |header: &RxHeader| {
-                    let (bssid, own, protection, _) = link?;
-                    let to_us =
-                        header.receiver == own || IndividualAddress::new(header.receiver).is_none();
-                    (header.transmitter == bssid && to_us).then_some(RxPeer {
-                        peer: ACCESS_POINT,
-                        protection,
-                        carrying: carrying?,
-                    })
-                },
-                reorder: Reordering::Station(reorder),
-            },
-        )
+        self.station_round(flow, None, turn)
     }
 
     fn own_number(&mut self, _seal: Seal, _peer: Peer<1>) -> Option<SequenceNumber> {
@@ -3140,6 +3198,7 @@ where
             turn.now,
             Links {
                 flow,
+                verified: None,
                 peer_of: |header: &RxHeader| {
                     Peer::<PEERS>::every().find_map(|peer| match peer.entry(entries) {
                         Entry::Linked(linked)
@@ -3149,6 +3208,7 @@ where
                             Some(RxPeer {
                                 peer,
                                 protection: LinkProtection::Open,
+                                management: FrameProtection::Unprotected,
                                 carrying: linked.carrying,
                             })
                         }

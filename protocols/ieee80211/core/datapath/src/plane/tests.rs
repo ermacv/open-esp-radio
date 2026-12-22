@@ -91,6 +91,7 @@ fn link(protection: LinkProtection) -> DataLink<ModelCaps> {
         }),
         windows: [None; 8],
         protection: Default::default(),
+        management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
         color: BssColor::ZERO,
     }
 }

@@ -81,6 +81,7 @@ use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::{
     ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpHeader, CcmpKeyId},
     data::PeerQos,
+    frame::FrameProtection,
     security::LinkProtection,
     sequence::SequenceNumber,
     station::{StaDataHeaderFields, StaDataHeaderTemplate},
@@ -219,6 +220,10 @@ pub struct DataLink<K> {
     /// follow its HE TXOP Duration RTS Threshold
     /// ([`ProtectionPolicy::every_he_txop_protection`](oer_protocols_ieee80211_core_upper_mac::ProtectionPolicy::every_he_txop_protection)).
     pub protection: oer_protocols_ieee80211_core_upper_mac::protection::BssProtection,
+    /// Whether the association protects its individually addressed robust
+    /// management frames: then a received Block Ack Action is the
+    /// controller's to verify.
+    pub management: FrameProtection,
     /// The color the link's HE PPDUs carry: the access point's BSS's while
     /// it uses one, else [`BssColor::ZERO`].
     pub color: BssColor,
@@ -238,6 +243,7 @@ impl<K> PartialEq for DataLink<K> {
             && self.ht == other.ht
             && self.windows == other.windows
             && self.protection == other.protection
+            && self.management == other.management
             && self.color == other.color
     }
 }
