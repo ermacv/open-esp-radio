@@ -40,14 +40,16 @@ the awaiting task, in microseconds (`cargo hil run ecc-facts --case driver`,
 
 | | From the reference | From the crystal |
 |---|---|---|
-| product | 7 513 | 44 746 |
-| check | 74 | 162 |
-| sum | 636 | 3 427 |
-| map | 7 322 | 12 492 |
-| decompression | 6 623 | 11 470 |
+| product | 7 517 | 44 749 |
+| check | 71 | 162 |
+| sum | 642 | 3 434 |
+| map | 8 132 | 13 307 |
+| decompression | 7 402 | 12 272 |
 
-A turn of a procedure holds its task for some 0.2 ms from the reference and
-0.35 ms from the crystal, the map's time over its turns.
+A turn of a procedure holds its task for some 0.22 ms from the reference and
+0.36 ms from the crystal, the map's time over its turns. The block's own part
+of a map is 1.0 ms from the reference; the rest is the hart's: the numbers'
+loads and conversions and the field's arithmetic on octets.
 
 ## Tests
 
