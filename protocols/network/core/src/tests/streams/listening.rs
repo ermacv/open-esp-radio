@@ -11,12 +11,12 @@ use oer_protocols_network_wire::tcp::{
 use super::super::dhcp::{answered, asked};
 use super::super::{LOCAL, OUR_IP, at, best_effort, interface, unproduced};
 use super::bench::{
-    Bench, DELAY, IRS, Neighbor, OPTIONS, PLACES, POOL, REST, Seen, WINDOW, bench, bench_on, frame,
-    frame_from, remote, text,
+    Bench, DELAY, IRS, Neighbor, OPTIONS, PLACES, POOL, REST, SIZE, Seen, WHOLE, WINDOW, bench,
+    bench_on, frame, frame_from, remote, text,
 };
 use crate::{
     ConnectRefused, ConnectionId, Ending, Interface, ListenOptions, ListenRefused, ListenerId,
-    NetEvent, Read,
+    NetEvent, Read, WindowBlocks,
 };
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -25,6 +25,7 @@ use oer_protocols_network_wire::dhcp::MessageType;
 pub const PORT: u16 = 8080;
 pub const LISTEN: ListenOptions = ListenOptions {
     waiting: 8,
+    window: WHOLE,
     connection: OPTIONS,
 };
 
@@ -55,7 +56,11 @@ impl<B: core::fmt::Debug> Bench<'_, B> {
     }
 
     fn takes(&mut self, listener: &ListenerId<B>) -> ConnectionId<B> {
-        let accepted = self.net.accept(listener).unwrap().expect("one waits");
+        let accepted = self
+            .net
+            .accept(listener, WHOLE)
+            .unwrap()
+            .expect("one waits");
         assert_eq!(accepted.remote.address, remote().address);
         accepted.connection
     }
@@ -73,7 +78,7 @@ impl<B: core::fmt::Debug> Bench<'_, B> {
 fn a_stranger_is_answered_and_accepted() {
     bench(|b| {
         let listener = b.listens();
-        assert_eq!(b.net.accept(&listener), Ok(None));
+        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
         let answer = b.knocks();
         assert_eq!(answer.acknowledges(), IRS.wrapping_add(1));
         assert_eq!(answer.header.ports.source, PORT);
@@ -86,12 +91,16 @@ fn a_stranger_is_answered_and_accepted() {
                 sack: false,
             })
         );
-        assert_eq!(b.net.accept(&listener), Ok(None), "the handshake is open");
+        assert_eq!(
+            b.net.accept(&listener, WHOLE),
+            Ok(None),
+            "the handshake is open"
+        );
         assert_eq!(b.free(), POOL);
         b.acknowledges(0);
         b.none();
         let id = b.takes(&listener);
-        assert_eq!(b.net.accept(&listener), Ok(None), "it is given once");
+        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None), "it is given once");
         b.says(b"question");
         assert_eq!(b.reads(&id), b"question");
         b.gives(&id, b"answer");
@@ -175,7 +184,7 @@ fn a_repeated_syn_is_answered_again_and_another_begins_anew() {
         assert_ne!(anew.sequence(), first.sequence());
         b.acknowledges(0);
         b.takes(&listener);
-        assert_eq!(b.net.accept(&listener), Ok(None));
+        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
     });
 }
 
@@ -194,7 +203,27 @@ fn an_answer_repeats_for_a_minute_and_is_forgotten() {
         assert_eq!(b.net.poll_deadline(), None);
         b.acknowledges(0);
         assert!(b.one().is_reset());
-        assert_eq!(b.net.accept(&listener), Ok(None));
+        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
+    });
+}
+
+/// A flood of one port takes that port's records alone, though another's is
+/// older: the peer of the other ends its handshake and is accepted.
+#[test]
+fn a_flood_of_one_port_leaves_the_handshakes_of_another() {
+    const FLOODED: u16 = PORT + 1;
+    bench(|b| {
+        let quiet = b.listens();
+        b.net.listen(FLOODED, LISTEN).unwrap();
+        b.knocks();
+        for from in 0..5 * PLACES as u16 {
+            let mut syn = b.knock(2000 + from);
+            syn.ports.destination = FLOODED;
+            b.hears(&syn, &[]);
+            assert_eq!(b.one().header.ports.source, FLOODED);
+        }
+        b.acknowledges(0);
+        b.takes(&quiet);
     });
 }
 
@@ -213,6 +242,13 @@ fn a_handshake_ends_only_by_its_own_numbers() {
         let reset = b.one();
         assert!(reset.is_reset());
         assert_eq!(reset.sequence(), b.got.wrapping_add(1));
+        // One without an acknowledgement is dropped (the fifth check).
+        let silent = Header {
+            acknowledgement: None,
+            ..b.stream(Then::More)
+        };
+        b.hears(&silent, &[]);
+        b.none();
         // A RST inside the window is a guess, one outside is nothing.
         let guess = |b: &Bench<'_, _>, past: u32| Header {
             sequence: SequenceNumber::new(b.next.wrapping_add(past)),
@@ -229,13 +265,13 @@ fn a_handshake_ends_only_by_its_own_numbers() {
         b.events.0.clear();
         b.net.input(at(b.now), &octets, &mut b.events);
         assert_eq!(b.events.0, [NetEvent::Checksum]);
-        assert_eq!(b.net.accept(&listener), Ok(None));
+        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
         // The exact number ends it: the peer gave up.
         b.hears(&guess(b, 0), &[]);
         b.none();
         b.acknowledges(0);
         assert!(b.one().is_reset());
-        assert_eq!(b.net.accept(&listener), Ok(None));
+        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
     });
 }
 
@@ -258,7 +294,7 @@ fn a_flood_takes_nothing_but_the_records() {
         // One place is free, so one record stands: forty-nine gave way.
         assert_eq!(b.events.0, [NetEvent::OpeningDropped; 49]);
         assert_eq!(b.free(), POOL);
-        assert_eq!(b.net.accept(&listener), Ok(None));
+        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
         (b.next, b.got) = standing;
         b.says(b"still here");
         assert_eq!(b.reads(&id), b"still here");
@@ -283,7 +319,7 @@ fn the_oldest_handshake_gives_way() {
             last.ports.source = from;
             b.hears(&last, &[]);
             assert_eq!(b.all().iter().any(Seen::is_reset), !ends);
-            let accepted = b.net.accept(&listener).unwrap();
+            let accepted = b.net.accept(&listener, WHOLE).unwrap();
             assert_eq!(
                 accepted.map(|accepted| accepted.remote.port),
                 ends.then_some(from)
@@ -320,6 +356,7 @@ fn a_listener_has_so_many_waiting_and_no_more() {
         b.port = PORT;
         let options = ListenOptions {
             waiting: 1,
+            window: WHOLE,
             ..LISTEN
         };
         let listener = b.net.listen(PORT, options).unwrap();
@@ -365,7 +402,7 @@ fn our_own_open_goes_before_a_strangers() {
         b.acknowledges(0);
         b.takes(&listener);
         assert_eq!(
-            b.net.connect(at(b.now), remote(), OPTIONS),
+            b.net.connect(at(b.now), remote(), OPTIONS, WHOLE),
             Err(ConnectRefused::NoPlace)
         );
     });
@@ -425,10 +462,10 @@ fn a_connection_nobody_took_ends_unseen() {
         assert!(b.free() < POOL);
         b.next = b.next.wrapping_add(6);
         b.hears(&b.peers(Control::Reset), &[]);
-        assert_eq!(b.net.accept(&listener), Ok(None));
+        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
         assert_eq!(b.free(), POOL);
         for _ in 0..PLACES {
-            b.net.connect(at(b.now), remote(), OPTIONS).unwrap();
+            b.net.connect(at(b.now), remote(), OPTIONS, WHOLE).unwrap();
         }
     });
 }
@@ -451,7 +488,7 @@ fn connections_are_given_in_their_order() {
             numbers.push(from);
         }
         for from in numbers {
-            let accepted = b.net.accept(&listener).unwrap().unwrap();
+            let accepted = b.net.accept(&listener, WHOLE).unwrap().unwrap();
             assert_eq!(accepted.remote.port, from);
         }
     });
@@ -466,7 +503,11 @@ fn a_port_is_listened_on_once() {
         let beside = b.net.listen(PORT + 1, LISTEN).unwrap();
         b.knocks();
         b.acknowledges(0);
-        assert_eq!(b.net.accept(&beside), Ok(None), "it came to the other port");
+        assert_eq!(
+            b.net.accept(&beside, WHOLE),
+            Ok(None),
+            "it came to the other port"
+        );
         assert_eq!(
             b.net.listen(PORT + 2, LISTEN),
             Err(ListenRefused::NoListener)
@@ -528,6 +569,47 @@ fn a_pair_at_rest_opens_anew_by_a_later_syn() {
     });
 }
 
+/// The SYN that began a resting pair anew was a stranger's: the true peer's
+/// FIN, which goes again as our last word was lost, is answered as before,
+/// and never by a RST. The handshake stands beside it.
+#[test]
+fn a_forged_syn_costs_a_resting_pair_nothing() {
+    bench(|b| {
+        let listener = b.listens();
+        let id = b.enters(&listener);
+        b.net.finish(at(b.now), &id).unwrap();
+        b.one();
+        b.got = b.got.wrapping_add(1);
+        b.closes();
+        b.one();
+        b.net.take_end(id).unwrap();
+        let (used, expects) = (b.got, b.next);
+        b.next = expects.wrapping_add(7000);
+        let forged = b.knocks();
+        let (ours, theirs) = (b.got, b.next);
+        // The peer knows nothing of it.
+        (b.got, b.next) = (used, expects.wrapping_sub(1));
+        for _ in 0..2 {
+            b.hears(&b.stream(Then::End), &[]);
+            let last = b.one();
+            assert!(!last.is_reset());
+            assert_eq!((last.sequence(), last.acknowledges()), (used, expects));
+        }
+        b.hears(&b.stream(Then::More), &[]);
+        b.hears(&b.peers(Control::Reset), &[]);
+        b.none();
+        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
+        // The SYN again, later: the same handshake answers, not a second one
+        // with a number of its own; and its own end.
+        b.now += 100;
+        b.next = theirs.wrapping_sub(1);
+        assert_eq!(b.knocks(), forged);
+        b.got = ours;
+        b.acknowledges(0);
+        b.takes(&listener);
+    });
+}
+
 /// Whose answers would find no route is not answered, and no record is kept.
 #[test]
 fn a_stranger_without_a_way_back_is_not_answered() {
@@ -553,7 +635,7 @@ fn a_stranger_without_room_for_its_neighbor_is_not_answered() {
         };
         b.listens();
         b.neighbor = Neighbor::Silent;
-        let id = b.net.connect(at(0), to(10), OPTIONS).unwrap();
+        let id = b.net.connect(at(0), to(10), OPTIONS, WHOLE).unwrap();
         let socket = b.net.open(5000, best_effort()).unwrap();
         let mut block = b.net.pool().take().unwrap();
         block.fill(b"waits").unwrap();
@@ -606,6 +688,62 @@ fn a_listener_outlives_its_address() {
         b.net.input(at(b.now), &refusal, &mut b.events);
         b.leases(2, MessageType::Ack, [192, 0, 2, 77]);
         b.quiet(5000);
-        assert_eq!(b.net.accept(&listener), Ok(None));
+        assert_eq!(b.net.accept(&listener, WHOLE), Ok(None));
+    });
+}
+
+/// A stranger's window is the listener's number until it is accepted, and its
+/// holder's from there: the peer hears of the difference at once. What was
+/// announced never shrinks.
+#[test]
+fn a_window_grows_when_a_connection_is_accepted() {
+    bench(|b| {
+        let one = WindowBlocks::new(1).unwrap();
+        let options = ListenOptions {
+            window: one,
+            ..LISTEN
+        };
+        b.port = PORT;
+        let listener = b.net.listen(PORT, options).unwrap();
+        let answer = b.knocks();
+        assert_eq!(usize::from(answer.header.window.get()), SIZE);
+        b.acknowledges(0);
+        // It holds one block, however much a peer sends.
+        b.says(&text(0, 1460));
+        b.hears(&b.stream(Then::Push), &text(1460, 1460));
+        b.all();
+        assert_eq!(b.free(), POOL - 1);
+        let accepted = b.net.accept(&listener, WHOLE).unwrap().unwrap();
+        // At once, not when the core's time comes next.
+        assert!(b.net.poll_demand(at(b.now)).is_some());
+        let told = b.one();
+        let end = b.next.wrapping_sub(1460).wrapping_add(WINDOW as u32);
+        assert_eq!(
+            told.acknowledges()
+                .wrapping_add(u32::from(told.header.window.get())),
+            end
+        );
+        // The rest of the first cell came before.
+        b.next = told.acknowledges();
+        b.says(&text(SIZE, 1460));
+        assert_eq!(b.reads(&accepted.connection), text(0, SIZE + 1460));
+        // A number that is less changes nothing.
+        b.got = b.iss.wrapping_add(1);
+        b.net
+            .abort(at(b.now), accepted.connection, &mut ())
+            .unwrap();
+        b.all();
+        b.next = b.next.wrapping_add(10_000);
+        let listener = {
+            b.net.unlisten(at(b.now), listener, &mut ()).unwrap();
+            b.listens()
+        };
+        b.knocks();
+        b.acknowledges(0);
+        b.net.accept(&listener, one).unwrap().unwrap();
+        b.none();
+        b.says(&text(0, 1460));
+        b.says(&text(1460, 1460));
+        assert_eq!(b.one().acknowledges(), b.next);
     });
 }

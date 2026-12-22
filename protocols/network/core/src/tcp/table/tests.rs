@@ -2,14 +2,16 @@ use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::Dscp;
-use oer_protocols_network_wire::tcp::{Control, Header, SequenceNumber, SynOptions, WindowField};
+use oer_protocols_network_wire::tcp::{
+    Control, Header, SequenceNumber, Span, SynOptions, WindowField,
+};
 
 use super::sealed::Connects;
 use super::{Connections, Half, Last, ListenOptions, Listening, Opening, PeerSyn, Resting, Wanted};
 use crate::machine::Remote;
 use crate::serial::Serials;
 use crate::tcp::tests::pool;
-use crate::tcp::{ClosedWindow, Coalesce, ConnectionOptions, Pair, Secret, TcpTerms};
+use crate::tcp::{ClosedWindow, Coalesce, ConnectionOptions, Pair, Secret, TcpTerms, WindowBlocks};
 use crate::{Pool, with_local_network};
 
 fn third_syn(pair: Pair) -> Header {
@@ -57,6 +59,7 @@ fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
             remote,
             hop: remote.address,
             options,
+            window: WindowBlocks::new(1).unwrap(),
         };
         let mut held = &mut table;
         held.open(now, 0, wanted, Serials::new().next(), &mut pool)
@@ -78,6 +81,7 @@ fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
             opening: Opening::answering(
                 now,
                 SequenceNumber::new(0),
+                Span::ONE,
                 PeerSyn::of(&third_syn(third), SynOptions::default()),
             ),
         };
@@ -92,6 +96,7 @@ fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
                 port: fourth.port,
                 options: ListenOptions {
                     waiting: 1,
+                    window: WindowBlocks::new(1).unwrap(),
                     connection: options,
                 },
             })

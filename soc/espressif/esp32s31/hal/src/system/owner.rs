@@ -472,8 +472,8 @@ pub(crate) fn analog_bus_mut<A: SharedPhyAccess + ?Sized>(
 
 /// Opaque task-side owner of the running Wi-Fi MAC partition.
 ///
-/// A clocked Wi-Fi client becomes this owner after cold MAC setup
-/// ([`WifiClocked::into_running`](crate::radio::ieee80211::client::WifiClocked::into_running)). It holds the Wi-Fi MAC registers only:
+/// A prepared MAC becomes this owner as its core opens
+/// ([`PreparedMac::open_core`](crate::radio::ieee80211::client::PreparedMac::open_core)). It holds the Wi-Fi MAC registers only:
 /// the Wi-Fi hot path needs no radio domain, and every operation that
 /// touches shared radio registers borrows them from the radio domain. It can move
 /// between lifecycle owners and the driver, but exposes no PAC owner,
@@ -514,6 +514,12 @@ impl<M: MacPlacement> RadioAccess<M> {
         }
     }
 
+    /// The registers alone: the station's schedule is the run's, and ends with
+    /// it.
+    pub(crate) fn into_registers(self) -> WifiRadioRegisters<M> {
+        self.registers
+    }
+
     pub fn wifi_mac_hal(&mut self) -> wifi_mac::WifiMacHal<'_, M> {
         wifi_mac::WifiMacHal::from_mac(&mut self.registers)
     }
@@ -540,14 +546,8 @@ impl RadioAccess {
     pub fn claim_for_host_test() -> Self {
         let (_shared, partitions) = crate::system::root::RadioHardware::for_host_test()
             .split(crate::system::root::host_place());
-        let clocked = crate::radio::ieee80211::client::WifiClocked::for_host_test(
-            crate::radio::ieee80211::client::WifiCold::from_partition(partitions.wifi).0,
-        );
-        clocked.into_running().0
-    }
-
-    pub(crate) fn into_clocked_parts(self) -> (WifiRadioRegisters, StationWakeState) {
-        (self.registers, self.station_wake)
+        let (mac, _rx_dma) = partitions.wifi.into_parts();
+        Self::from_clocked(WifiRadioRegisters::new(mac), StationWakeState::default())
     }
 
     /// Replace the station TSF through this unique owner. A live HAL borrow

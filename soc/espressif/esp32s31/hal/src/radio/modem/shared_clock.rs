@@ -34,9 +34,8 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     /// slow-oscillator, fast-oscillator, 32-kHz crystal, main-crystal order,
     /// the one source is selected (the 32-kHz crystal also selects the
     /// crystal as the modem 32-kHz source) and the divider is written, each
-    /// as its own field write. The Wi-Fi power clock gate shares its word
-    /// with ESP-HAL's reference-counted gates; `esp_hal::init` sets it and
-    /// nothing clears it.
+    /// as its own field write. The Wi-Fi power gate is not here: Wi-Fi's
+    /// power-up opens it first (`PlatformClocks::open_wifi_power`).
     #[doc(hidden)]
     pub fn select_wifi_low_power_clock(&mut self, source: WifiLowPowerClockSource) {
         let registers = &mut self.peripherals.modem_lpcon_power;

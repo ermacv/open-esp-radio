@@ -338,29 +338,58 @@ pub(super) struct Sender<'p, 'id> {
     changes: Changes,
 }
 
-/// The transmit half over the opening's queue rights: the place claimed,
-/// the power table the PHY's profile gives (the one the MAC's cold start
-/// wrote), every buffer's bytes copied. The device's place is `air`, the
-/// caller's.
-pub(super) fn prepare<'p, 'id>(
-    sources: &mut Sources,
-    queues: TxQueues,
-    radio: ProbeRadio<'id>,
-    air: &'p mut MaybeUninit<Air<'id>>,
-) -> Result<Sender<'p, 'id>, Failure> {
+/// The transmit half's memory and its power table, claimed before the MAC
+/// starts, so that nothing after the start can fail.
+pub(super) struct Claimed {
+    installation: Occupied<'static, Installation>,
+    book: &'static mut MaybeUninit<TxBook>,
+    powers: &'static MacTxPowerTable,
+    laid: &'static mut Laid,
+}
+
+/// Claim the transmit half's places and the power table the PHY's profile
+/// gives (the one the MAC's cold start writes); every buffer's bytes copied.
+pub(super) fn claim(sources: &mut Sources) -> Result<Claimed, Failure> {
     let place = TX_PLACE.take().ok_or((tx_phase::PLACE, 1))?;
     let into = INSTALLATION_PLACE
         .try_init(MaybeUninit::uninit())
         .ok_or((tx_phase::PLACE, 2))?;
     let installation =
         Installation::claim::<ChipDma>(into, place).map_err(|_| (tx_phase::PLACE, 3))?;
-    let air = Air::build(air, queues);
-    let into = BOOK_PLACE
+    let book = BOOK_PLACE
         .try_init(MaybeUninit::uninit())
         .ok_or((tx_phase::PLACE, 5))?;
+    let powers = POWERS
+        .try_init(query_tx_power_table(sources))
+        .ok_or((tx_phase::PLACE, 6))?;
+    let laid = LAID.try_take().ok_or((tx_phase::PLACE, 7))?;
+    laid.take(&installation);
+    Ok(Claimed {
+        installation,
+        book,
+        powers,
+        laid,
+    })
+}
+
+/// The transmit half over the opening's queue rights. The device's place is
+/// `air`, the caller's.
+pub(super) fn begin<'p, 'id>(
+    claimed: Claimed,
+    queues: TxQueues,
+    radio: ProbeRadio<'id>,
+    air: &'p mut MaybeUninit<Air<'id>>,
+) -> Sender<'p, 'id> {
+    let Claimed {
+        installation,
+        book,
+        powers,
+        laid,
+    } = claimed;
+    let air = Air::build(air, queues);
     let queue = Index::FIRST;
     let book = Book::place(
-        into,
+        book,
         ByCategory {
             best_effort: queue,
             background: queue,
@@ -368,12 +397,7 @@ pub(super) fn prepare<'p, 'id>(
             voice: queue,
         },
     );
-    let powers = POWERS
-        .try_init(query_tx_power_table(sources))
-        .ok_or((tx_phase::PLACE, 6))?;
-    let laid = LAID.try_take().ok_or((tx_phase::PLACE, 7))?;
-    laid.take(&installation);
-    Ok(Sender {
+    Sender {
         radio,
         installation,
         air,
@@ -382,7 +406,7 @@ pub(super) fn prepare<'p, 'id>(
         laid,
         raised: Raised::default(),
         changes: Changes::default(),
-    })
+    }
 }
 
 impl<'id> Sender<'_, 'id> {

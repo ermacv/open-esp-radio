@@ -144,7 +144,7 @@ fn once(
                 },
                 burst_bound(AFTER),
             )?;
-            put("sent", serde_json::to_value(sent).unwrap_or_default());
+            put("sent", serde_json::to_value(&sent).unwrap_or_default());
             (Some(out), sent, window(cx, WINDOW_MS)?)
         }
         Frames::Through => {
@@ -157,7 +157,7 @@ fn once(
             let given = window(cx, THROUGH_MS)?;
             put("given", serde_json::to_value(&given).unwrap_or_default());
             let sent: Bursted = cx.device(SENDER)?.wait(posted, burst_bound(THROUGH))?;
-            put("sent", serde_json::to_value(sent).unwrap_or_default());
+            put("sent", serde_json::to_value(&sent).unwrap_or_default());
             (None, sent, given)
         }
     };

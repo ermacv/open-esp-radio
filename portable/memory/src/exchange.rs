@@ -5,9 +5,10 @@
 //! alone: requests one way, answers the other. It splits once into the
 //! asking end ([`Asking`]) and the answering end ([`Answering`]), each held
 //! by its one task. The answering end gives each request with its
-//! [`Reply`], the permit of the answer's place: answering consumes it, and it
-//! borrows the answering end, so no next request is taken before it is
-//! answered or dropped. The asker hands a request while none is in work
+//! [`Reply`], which is that end while it owes the answer: answering consumes
+//! it and gives the end back, so no next request is taken before it is
+//! answered or dropped. One value crosses into whatever answers later, and
+//! the next request is asked of what the answer gave back. The asker hands a request while none is in work
 //! and takes its answer before it hands the next, so the answer's place is
 //! free whenever a reply exists: answering neither waits nor fails.
 //!
@@ -26,9 +27,7 @@
 
 use oer_portable_waker::AtomicWaker;
 
-use crate::{
-    QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSendPermit, WakingSpscSender,
-};
+use crate::{QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
 
 /// What came back for a request.
 #[derive(Debug, Eq, PartialEq)]
@@ -155,7 +154,7 @@ pub struct Answering<'a, Q, A, N = AtomicWaker, M = AtomicWaker> {
     debt: Debt,
 }
 
-impl<Q, A, N: QueueNotify, M: QueueNotify> Answering<'_, Q, A, N, M> {
+impl<'q, Q, A, N: QueueNotify, M: QueueNotify> Answering<'q, Q, A, N, M> {
     /// The next request and its [`Reply`], once the asker hands one. The
     /// reply borrows this end: no next request before it is consumed.
     ///
@@ -179,11 +178,11 @@ impl<Q, A, N: QueueNotify, M: QueueNotify> Answering<'_, Q, A, N, M> {
     ///
     /// ```compile_fail,E0451
     /// use oer_portable_memory::Reply;
-    /// fn forged() -> Reply<'static, u8> {
-    ///     Reply { place: todo!(), debt: todo!() }
+    /// fn forged() -> Reply<'static, 'static, u8, u8> {
+    ///     Reply { end: todo!() }
     /// }
     /// ```
-    pub async fn next(&mut self) -> (Q, Reply<'_, A, M>) {
+    pub async fn next(&mut self) -> (Q, Reply<'_, 'q, Q, A, N, M>) {
         if let Debt::Owed = self.debt {
             // The asker waits for this answer before it hands another
             // request, so the place is free.
@@ -199,34 +198,32 @@ impl<Q, A, N: QueueNotify, M: QueueNotify> Answering<'_, Q, A, N, M> {
         // Owed from the moment the request is taken: a call dropped while it
         // waits for the place leaves the debt for the next call to pay.
         self.debt = Debt::Owed;
-        let place = self.answers.ready().await;
-        (
-            request,
-            Reply {
-                place,
-                debt: &mut self.debt,
-            },
-        )
+        // Waited for here, so that answering does not: the place stays free
+        // while the reply holds this end, its one sender.
+        drop(self.answers.ready().await);
+        (request, Reply { end: self })
     }
 }
 
-/// The permit of one request's answer: consumed by answering. Dropped
+/// The answering end while it owes the answer of one request. Dropped
 /// without an answer, it leaves the request owed, and the next request pays
 /// it as unanswered ([`Answering::next`]).
 #[must_use = "answer the request; a dropped reply is paid as unanswered at the next request"]
-pub struct Reply<'a, A, M = AtomicWaker> {
-    /// The answer's place, reserved; `M` wakes the asker.
-    place: WakingSpscSendPermit<'a, Answered<A>, 1, M>,
-    /// The answering end's record of what it owes, paid by the answer.
-    debt: &'a mut Debt,
+pub struct Reply<'e, 'q, Q, A, N = AtomicWaker, M = N> {
+    end: &'e mut Answering<'q, Q, A, N, M>,
 }
 
-impl<A, M: QueueNotify> Reply<'_, A, M> {
-    /// Answers the request.
-    pub fn answer(self, answer: A) {
-        let Self { place, debt } = self;
-        place.send(Answered::Given(answer));
-        *debt = Debt::Paid;
+impl<'e, 'q, Q, A, N: QueueNotify, M: QueueNotify> Reply<'e, 'q, Q, A, N, M> {
+    /// Answers the request, and gives the end back for the next one. A task
+    /// that keeps the end itself lets it go.
+    pub fn answer(self, answer: A) -> &'e mut Answering<'q, Q, A, N, M> {
+        let Self { end } = self;
+        // The place is free ([`Answering::next`] waited for it). Were it not,
+        // the request stays owed, and the next call pays it as unanswered.
+        if end.answers.try_send(Answered::Given(answer)).is_ok() {
+            end.debt = Debt::Paid;
+        }
+        end
     }
 }
 

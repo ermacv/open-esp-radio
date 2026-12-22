@@ -73,6 +73,43 @@ fn nobody_is_heard_before_the_group_key_is_written() {
     assert_eq!(bench.hear(&request), "0: authentication 0");
 }
 
+/// Whatever the data engine tells of a client has its input here, as the
+/// engine says it: nothing is told to nobody.
+#[test]
+fn what_the_engine_hears_of_a_client_the_machine_takes() {
+    use oer_protocols_ieee80211_core_datapath::engine::{ClientEvent, Peer};
+    fn tell(bench: &mut Bench<'_>, event: ClientEvent<CLIENTS>) -> Option<ApPolled> {
+        let of = |peer: Peer<CLIENTS>| place(usize::from(peer.to_u8()));
+        match event {
+            ClientEvent::Power(peer, said) => bench.ap.power(of(peer), said),
+            ClientEvent::Polled(peer, association) => {
+                return Some(bench.ap.polled(of(peer), association));
+            }
+            ClientEvent::Stranger(address) => {
+                assert_eq!(bench.ap.stranger(address), ApReceived::Taken);
+            }
+        }
+        None
+    }
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
+    let mut client = Client::new(1);
+    bench.admit(&mut client, 0);
+    let peer = Peer::new(0).unwrap();
+    let said = ClientEvent::Power(peer, StaPowerManagement::PowerSave);
+    assert_eq!(tell(&mut bench, said), None);
+    assert_eq!(bench.steps(), "group Held, 0: link Held");
+    let id = AssociationId::of_place(0);
+    let polled = tell(&mut bench, ClientEvent::Polled(peer, id));
+    assert_eq!(polled, Some(ApPolled::Holder));
+    let said = ClientEvent::Power(peer, StaPowerManagement::Active);
+    assert_eq!(tell(&mut bench, said), None);
+    assert_eq!(bench.steps(), "group Carrying, 0: link Carrying");
+    let stranger = Client::new(2).individual();
+    assert_eq!(tell(&mut bench, ClientEvent::Stranger(stranger)), None);
+    assert_eq!(bench.steps(), "reply: deauthentication 6");
+}
+
 #[test]
 fn a_lost_association_response_goes_again_and_message1_follows_its_acknowledgement() {
     let mut slot = MaybeUninit::uninit();
@@ -433,7 +470,7 @@ fn run(bench: &mut Bench<'_>) -> Vec<String> {
     bench.ap.group_key_ended();
     steps.push(bench.steps());
     bench.admit(&mut client, 0);
-    bench.ap.power(place(0), PowerState::Asleep);
+    bench.ap.power(place(0), StaPowerManagement::PowerSave);
     steps.push(bench.steps());
     bench.ap.stop().unwrap();
     assert_eq!(bench.ap.stop(), Err(ApNotServing));

@@ -134,7 +134,8 @@ mod serial;
 mod tcp;
 
 pub use block::{
-    Block, BlockPlace, BlockTooShort, Claimed, CoreBrand, GROUPS, Group, GroupsFull, Pool, claim,
+    Block, BlockPlace, BlockTooShort, BlocksOut, Claimed, CoreBrand, GROUPS, Group, GroupsFull,
+    Pool, claim,
 };
 pub use brand::{Brand, LocalNetwork, NetworkClaim, with_local_network};
 pub use dhcp::server::{
@@ -157,7 +158,7 @@ pub use tcp::{
     Accepted, ClosedWindow, Coalesce, ConnectRefused, ConnectionId, ConnectionOptions, Connections,
     Connects, Delivery, Dropped, End, EndRefused, Ending, ListenOptions, ListenRefused, ListenerId,
     NoTcp, Progress, Read, ReadRefusal, ReceivedText, Secret, StaleConnection, StaleListener,
-    Streams, TcpTerms, TcpTermsRefused, WriteRefusal, WriteRefused,
+    Stored, Streams, TcpTerms, TcpTermsRefused, WindowBlocks, WriteRefusal, WriteRefused,
 };
 
 #[cfg(test)]

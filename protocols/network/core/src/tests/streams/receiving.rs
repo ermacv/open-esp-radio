@@ -3,8 +3,8 @@ extern crate std;
 use oer_protocols_network_wire::tcp::{Header, SequenceNumber, Then};
 
 use super::super::at;
-use super::bench::{CELLS, DELAY, POOL, SIZE, Seen, WINDOW, bench, text};
-use crate::{Dropped, NetEvent, Read};
+use super::bench::{CELLS, DELAY, OPTIONS, POOL, SIZE, Seen, WINDOW, bench, remote, text};
+use crate::{Dropped, NetEvent, Read, WindowBlocks};
 
 /// SHLD-18 and SHLD-19: one waits, the second does not.
 #[test]
@@ -355,5 +355,64 @@ fn a_repeat_that_goes_on_to_the_end_counts() {
         assert_eq!(b.one().acknowledges(), b.next.wrapping_add(4));
         assert_eq!(b.reads(&id), b"abcdef");
         assert!(matches!(b.net.read(&id), Ok(Read::Finished)));
+    });
+}
+
+/// Each connection has its own number of a window's blocks, of the table's:
+/// a peer that sends past it finds no memory of ours taken.
+#[test]
+fn a_connection_has_the_window_its_holder_gave() {
+    for (blocks, window) in [(1, SIZE), (2, 2 * SIZE), (CELLS + 1, WINDOW)] {
+        bench(|b| {
+            let blocks = WindowBlocks::new(blocks).unwrap();
+            let id = b.net.connect(at(b.now), remote(), OPTIONS, blocks).unwrap();
+            assert_eq!(usize::from(b.syn().header.window.get()), window);
+            b.accepts(b.syn_options());
+            // It has all it may have, and tells of no more.
+            b.quiet(1000);
+            for piece in 0..2 * WINDOW / 1024 {
+                b.hears(&b.stream(Then::More), &text(piece * 1024, 1024));
+                b.next = b.next.wrapping_add(1024);
+            }
+            b.all();
+            assert_eq!(b.free(), POOL - window / SIZE);
+            assert_eq!(b.reads(&id), text(0, window));
+        });
+    }
+}
+
+/// The blocks kept for the streams are there when every other is taken: for
+/// what comes, and for the copy a reader needs of a cell with a gap in it.
+#[test]
+fn a_window_that_was_announced_is_memory_that_is_there() {
+    bench(|b| {
+        b.net.pool().keep(3).unwrap();
+        let two = WindowBlocks::new(2).unwrap();
+        let id = b.net.connect(at(b.now), remote(), OPTIONS, two).unwrap();
+        b.syn();
+        b.accepts(b.syn_options());
+        let mut others = std::vec::Vec::new();
+        while let Some(block) = b.net.pool().take() {
+            others.push(block);
+        }
+        assert_eq!(b.free(), 3);
+        // A gap in the first cell, and the second cell full.
+        b.says(&text(0, 100));
+        b.next = b.next.wrapping_add(100);
+        let rest = text(200, 2 * SIZE - 200);
+        for piece in rest.chunks(1000) {
+            b.hears(&b.stream(Then::More), piece);
+            b.next = b.next.wrapping_add(u32::try_from(piece.len()).unwrap());
+        }
+        b.all();
+        assert_eq!(b.free(), 1);
+        let Read::Text(first) = b.net.read(&id).unwrap() else {
+            panic!("a text before the gap");
+        };
+        assert_eq!((first.octets(), b.free()), (&text(0, 100)[..], 0));
+        b.net.pool().give(first.into_block());
+        for block in others {
+            b.net.pool().give(block);
+        }
     });
 }

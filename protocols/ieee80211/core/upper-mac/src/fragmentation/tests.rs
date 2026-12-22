@@ -145,6 +145,28 @@ fn a_fragment_that_does_not_follow_ends_its_msdu() {
     );
 }
 
+/// A part the air lost is missed by its own number alone where nothing is
+/// protected: what came after it ends the MSDU, and no shorter one is made.
+#[test]
+fn an_open_msdu_with_a_part_missing_is_nothing() {
+    let whole = msdu(&[1, 2, 3, 4]);
+    let open = |fragment: Fragment<'static>| Fragment {
+        number: None,
+        ..fragment
+    };
+    let bytes: &'static [u8] = std::boxed::Box::leak(whole.into_boxed_slice());
+    let mut memory = [const { FragmentContext::new() }; 1];
+    let mut fragments = Fragments::new(&mut memory, WITHIN);
+    assert_eq!(
+        fragments.join(&open(part(A, 7, 0, &bytes[..9])), at(1)),
+        Ok(Joined::Begun)
+    );
+    assert_eq!(
+        fragments.join(&last(open(part(A, 7, 2, &bytes[10..]))), at(1)),
+        Err(FragmentRefused::DoesNotFollow)
+    );
+}
+
 /// Another transmitter's fragment, or another TID's, goes on with nothing of
 /// this lane, and leaves it as it is.
 #[test]
@@ -280,6 +302,23 @@ fn what_is_forgotten_goes_on_with_nothing() {
         Err(FragmentRefused::Orphan)
     );
     let joined = fragments.join(&last(part(B, 7, 1, tail)), at(1)).unwrap();
+    assert_eq!(read(&mut fragments, joined), [5; 4]);
+}
+
+/// A whole MSDU is its reader's, whatever becomes of its transmitter: its
+/// context is not given to the next one while its name is out.
+#[test]
+fn what_is_whole_stays_its_readers() {
+    let mut memory = [const { FragmentContext::new() }; 1];
+    let mut fragments = Fragments::new(&mut memory, WITHIN);
+    let joined = fragments
+        .join(&last(part(A, 7, 0, &msdu(&[5; 4]))), at(1))
+        .unwrap();
+    fragments.forget(A);
+    assert_eq!(
+        fragments.join(&part(B, 1, 0, &msdu(&[6; 4])), at(1)),
+        Err(FragmentRefused::NoContext)
+    );
     assert_eq!(read(&mut fragments, joined), [5; 4]);
 }
 

@@ -100,11 +100,10 @@ borrow (`Network::room`, `Network::lent`), else copied into the network's
 storage while it has room for a copy (`Network::copied`; an A-MSDU's
 MSDUs are copied, at most `AMSDU_MSDUS`), else it waits, taken, behind
 what already waits, in the order of the moment each began to wait. A
-newcomer from the ring keeps a place (lent or waiting) only while a place
-stays free after it, the one the control plane passes through: at the
-last place it is copied, when nothing waits and the network can copy it,
-or refused for no place to wait; a unit the reorder lets go waits, or is
-lent, in the place it already holds. A unit that waited `late` (a policy
+unit keeps a place (lent or waiting) only while a place stays free beside
+all that are taken, the one the control plane passes through: in the last
+place it is copied, when nothing waits and the network can copy it, or
+refused for no place to wait. A unit that waited `late` (a policy
 value the composition gives `Engine::place` beside its budget) from its own
 moment is refused at the head, every late head in one round; a waiting
 unit of a held link is refused when it reaches the head. Data that does not
@@ -159,12 +158,31 @@ removal ends after as many units or rounds, however busy the air. Then an
 empty place is the proof that no frame of an earlier key is left, and a key
 installed in it counts from its beginning.
 
+**What an access point is told of its clients** (`Told::client`,
+`ClientEvent`), read from the ring before a frame's own way:
+
+- a client's power state, by the Power Management bit of its data frames,
+  Nulls and management frames that end an exchange (no more fragments follow;
+  IEEE Std 802.11-2020, 11.2.3): the first after its link is made, then each
+  change, never each frame;
+- a PS-Poll, with the identifier it names;
+- a data frame or a PS-Poll of an address that has no link.
+
+When a client was last heard is asked, not told (`LinkedPeer::last_heard`):
+any of these frames, or the link's making. None of this is authenticated:
+CCMP does not cover the Power Management bit, and a Null and a PS-Poll are not
+protected, so whoever sends in a client's name can put it to sleep, as at
+every access point. The interface's own address is given as its data begins
+to flow (`RestedData::flows`): with no client linked a stranger's frame would
+otherwise be nobody's.
+
 **An MSDU in fragments is delivered whole or not at all.** The hardware gives
 each fragment as an MPDU of its own, decrypted by itself. It passes the checks
 above, takes its packet number and is copied into its MSDU's context, so its
 unit goes back at the round's close. The contexts are the composition's memory
 (`FragmentContext`, given to each form's `place`; none, and no MSDU in
-fragments is taken) and their rules `upper-mac`'s `fragmentation`: one
+fragments is taken; the standard asks for three, `LEAST_CONTEXTS`, and fewer
+is a departure of the composition) and their rules `upper-mac`'s `fragmentation`: one
 transmitter and TID, one Sequence Number, parts in order, all protected or
 none, each packet number the last one's next. The engine adds that they are of
 one key and one link: what a peer began goes on with nothing after its link's
@@ -190,32 +208,51 @@ until the engine installs their keys. The station's machine
 own, and its table of group keys names operations the engine does not offer
 (a replacement in place, a selection); nothing joins the two.
 
-A station's receive agreements and their reorder are `upper-mac`'s owner
-(`RxBlockAckStorage`), held in the running data in the place of the
-agreements' slots, its frames the units' handles. An open ADDBA Request
-or originator's DELBA of the access point is the agreements', read in the
-round, on a link that does not protect its management frames. On one that
-does (`DataLink::management`, which the station's handover says) every
-Action goes to the controller, which verifies it and hands it back
-(`LinkedPeer::verified_action`): an open one there proves nothing, and a
-protected one is not parsed, since its body begins with its CCMP header. An
+**The receive agreements of all peers are one store of the interface**,
+`upper-mac`'s `RxBlockAckStorage`: a station's one peer is its access point,
+an access point's are its clients. An agreement names its peer and its TID
+(`RxLane`), and orders their frames alone. Its banks are the port's slots, a
+count of the composition's, and `ReceivePolicy::agreements` says how many of
+them one peer may have; a request past that, or with no bank free, is
+declined, and its peer sends without aggregation. Each agreement is granted
+the whole window: the units all of them retain are one pool, the port's
+staging places with what is lent and what waits.
+
+An open ADDBA Request or originator's DELBA of a linked peer is the
+agreements', read in the round, on a link that does not protect its
+management frames. On one that does (`DataLink::management`, which the
+station's handover says) every Action goes to the controller, which verifies
+it and hands it back (`LinkedPeer::verified_action`): an open one there
+proves nothing, and a protected one is not parsed, since its body begins with
+its CCMP header. An access point's links protect nothing here until the
+engine installs their keys, so an open Action of any client is taken. An
 ADDBA Response and a recipient's DELBA are of a transmit agreement and are
-the controller's on every link. An
-agreement is added and ended through its place's write, which answers at
-once (the data goes on); a request with other parameters ends the old
-agreement and adds the new one in one step, with no DELBA. Its
-response is told owed once it runs (`Told::reply_owed`): the
-controller sends what the linked peer's `rx_reply` holds and says
-`sent`. A data unit under an agreement goes through the reorder: a frame
-of a hole is retained while a place stays free beyond it (the retained,
-the lent and the waiting with it leave one of the port's `STAGING`
-places), else it is refused; what the reorder releases goes behind what
-waits, and is refused while the controller holds the link. A
-BlockAckReq moves the window; the gap's timer (`ReceivePolicy::gap`)
-gives a hole up at `due`. A link's end and the data's stop end its
-agreements: what the reorder retains goes back undelivered, and the stop
-ends the agreements by their places' writes before the key and the gate. An
-access point's receive agreements are phase D's: its banks stay free.
+the controller's on every link.
+
+An agreement is added and ended through its place's write, which answers at
+once (the data goes on); a request under another dialog ends the old
+agreement and adds the new one in one step, with no DELBA. **Every request is
+answered**: a reply has a place for each peer and TID, where an ADDBA Response
+or a DELBA lies until it is sent, and a newer request of the TID is answered
+in place of what was owed before. The controller is told of each as it comes
+to be owed (`Told::reply_owed`, with the peer), sends what that linked
+peer's `rx_reply` holds and says `sent`.
+
+A data unit under an agreement goes through the reorder, which retains it
+behind a hole. A BlockAckReq of the peer moves the window; the gap's timer
+(`ReceivePolicy::gap`) gives a hole up at `due`. **A unit retained in the last
+place makes the oldest hole of all peers' agreements give way**: that window
+moves past it, what waited behind it goes in its order, and the first of it is
+the unit in the last place. So one peer's losses never stop another's data,
+and a hole costs no more than its own missing frame while the network can
+copy. What the reorder releases goes behind what waits, and is refused while
+the controller holds the link.
+
+A link's end, and the removal of the key its frames came under, end the
+peer's agreements at once, each by its place's write, and what they retained
+goes back undelivered; nothing of it is owed. The data's stop writes no end:
+what the reorder retains goes back, and the agreements' places rest free at
+the radio's stop.
 
 The station's data transmission over the port's transmit book
 (`TxPort`, bound as `EngineTx`: the port's capabilities and its book of

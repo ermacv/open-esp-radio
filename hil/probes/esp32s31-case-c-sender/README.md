@@ -17,9 +17,11 @@ under CCMP in software instead.
 The probe holds the radio domain itself and brings Wi-Fi up by the public
 operations of the PHY crate and the HAL, in the radio system's order
 (`src/radio.rs`, shared with the receiver):
-- the PHY's registration, coexistence, power;
-- the clocks (which give the block's first reset its proof,
-  `MacFirstReset`), the PHY client and the tracking due;
+- the PHY's registration;
+- Wi-Fi on over it, its power and clocks, as one guard for the whole run
+  (`WifiOff::on`): its body has the MAC and gives it back at rest, so every way
+  out after the MAC's start goes through the one stop;
+- the tracking due;
 - RX enable and channel 13 at 20 MHz; with the feature `ht40`, channels 9
   and 13 at 40 MHz, the primary 9.
 

@@ -22,7 +22,7 @@ use crate::tcp::table::{NoTcp, Streams};
 use crate::tcp::{
     Accepted, ConnectRefused, ConnectionId, ConnectionOptions, Connects, End, EndRefused,
     ListenOptions, ListenRefused, ListenerId, Progress, Read, ReadRefusal, StaleConnection,
-    StaleListener, WriteRefused,
+    StaleListener, Stored, WindowBlocks, WriteRefused,
 };
 
 /// What a retired core hands on, each to its own owner.
@@ -49,6 +49,30 @@ pub struct Retired<
     pub server: Option<S>,
     /// Its connections' table, with an end for each, or [`NoTcp`].
     pub tcp: X,
+}
+
+impl<
+    'm,
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const BLOCKS: usize,
+    P,
+    T,
+    S,
+    X: Connects<'m, B, SIZE>,
+> Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S, X>
+{
+    /// The end of a connection of the core, which the retirement gave it if
+    /// nothing else had: [`Ending::Retired`](crate::Ending::Retired). A peer's
+    /// close is said only if all before it was read.
+    ///
+    /// # Errors
+    /// [`EndRefused`].
+    pub fn take_end(&mut self, id: ConnectionId<B>) -> Result<End, EndRefused<B>> {
+        self.tcp.take_end(id, &mut self.pool)
+    }
 }
 
 /// A frame the port took: its ticket, and the declared work it ended, with
@@ -687,8 +711,10 @@ impl<
         now: Instant,
         remote: Remote,
         options: ConnectionOptions,
+        window: WindowBlocks,
     ) -> Result<ConnectionId<B>, ConnectRefused> {
-        self.core.connect(now, remote, options, &mut self.pool)
+        self.core
+            .connect(now, remote, options, window, &mut self.pool)
     }
 
     /// See [`Core::listen`].
@@ -707,8 +733,12 @@ impl<
     ///
     /// # Errors
     /// [`StaleListener`].
-    pub fn accept(&mut self, id: &ListenerId<B>) -> Result<Option<Accepted<B>>, StaleListener> {
-        self.core.accept(id)
+    pub fn accept(
+        &mut self,
+        id: &ListenerId<B>,
+        window: WindowBlocks,
+    ) -> Result<Option<Accepted<B>>, StaleListener> {
+        self.core.accept(id, window, &self.pool)
     }
 
     /// See [`Core::unlisten`].
@@ -772,6 +802,14 @@ impl<
     /// [`StaleConnection`].
     pub fn progress(&self, id: &ConnectionId<B>) -> Result<Progress, StaleConnection> {
         self.core.progress(id)
+    }
+
+    /// See [`Core::stored`].
+    ///
+    /// # Errors
+    /// [`StaleConnection`].
+    pub fn stored(&self, id: &ConnectionId<B>) -> Result<Stored, StaleConnection> {
+        self.core.stored(id)
     }
 
     /// See [`Core::take_end`].

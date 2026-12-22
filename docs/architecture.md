@@ -286,7 +286,7 @@ reassociation is a new link epoch, which the core's DHCP client follows.
 Stop wakes independently of queue capacity. The HIL network vocabulary
 serializes the core's configuration without constructing a network. Neither
 the neutral device nor the configuration exposes a Wi-Fi core type. The core
-carries TCP; the runtime has no socket for it.
+carries TCP, and the runtime gives an application a seat for each connection.
 `oer-portable-cooperate` holds only hardware-atom admission and its bounds.
 Drivers own hardware and wait; adapters bind executors.
 
@@ -1315,8 +1315,8 @@ keeps which modules are held and derives each dependency's edge from that,
 and its `execution` orders the upstream-source and device edges; none can
 refuse, and a second hold of a module or a release of one not held changes
 nothing. The PHY's right (`PhyStateRight`) is the authority over the PHY's
-and calibration's holds, Wi-Fi's partition over Wi-Fi's. The
-family `oer-soc-espressif-family-radio-power` keeps the registration's epoch and Wi-Fi's
+and calibration's holds; Wi-Fi's level, a guard over the registered PHY, holds
+Wi-Fi's (`WifiOff::on`). The family `oer-soc-espressif-family-radio-power` keeps the registration's epoch and Wi-Fi's
 low-power clock choice. The S31 HAL binding retains
 affine public proofs and clock guards and lends its register atoms to those
 drivers. The PHY's registers are lent from the domain for the length of one
@@ -1392,18 +1392,22 @@ This section describes what the build holds.
   the PHY's state and the timer) rest in one place in the owner's frame,
   made once (the PHY's take, the one reset of its block); a registration
   borrows the place, makes the core from that borrow (whose destructor is
-  the take-down) before its first write and gives `RfOpen`, so the borrow
+  the take-down) before its first write and gives the guard, so the borrow
   is the proof that the PHY is down and a second registration while a
-  guard lives does not compile; the close takes `RfOpen` and
-  gives `RfClosed`, the wake the reverse, and the channel and a tracking
-  pass take `RfOpen` and give it back. An operation's failure or its
-  future let go drops the core and takes the PHY down; so does the guard let go at the
-  owner's end. The take-down ends the calibrations' obligations, makes the
+  guard lives does not compile. RF's state lies in the place, and the guard
+  lends the view of it: the close, the channel and a tracking pass are open RF's,
+  the wake closed RF's. An operation that fails, or whose future is let go,
+  leaves RF out: the guard then offers nothing of RF, and the PHY goes down
+  as the guard ends. The take-down ends the calibrations' obligations, makes the
   close's edges, writes the PHY's own power, enable and
   reset fields off and releases the PHY's modules; what its bounded
   writes did is the
   domain's record of the last take-down. While a guard lives the domain is
   reached through it.
+  Wi-Fi's power and clocks are a guard over the PHY's
+  (`radio::ieee80211::client`): they are on for the length of a body, which is
+  given the MAC's part and gives it back at rest, and every way out takes them
+  down before the PHY.
   The domain is built once in the place its owner
   gives (`RadioHardware::split`) and the reunion empties that place. No
   function of the PHY's path fails to return. A channel is tuned over the

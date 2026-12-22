@@ -1,8 +1,9 @@
 # Modem clock accounting
 
-`oer-soc-espressif-family-radio-modem-clock` is the accounting of ESP-IDF's
-`components/esp_hw_support/modem/modem_clock.c`, which every chip shares.
-Radio modules (Wi-Fi, the PHY, its calibration, ...) request fixed sets of
+`oer-soc-espressif-family-radio-modem-clock` keeps which radio modules hold the
+modem's clocks and derives each clock's edges from that, for every chip of the
+family. From ESP-IDF (`components/esp_hw_support/modem/modem_clock.c`) it takes
+facts alone: which module needs which clock, and the clocks' order. Radio modules (Wi-Fi, the PHY, its calibration, ...) request fixed sets of
 modem clock dependencies. `ModemClocks` keeps which modules are held, a place
 for each, and derives every dependency's edge from that: a module's acquire
 has the edges of the dependencies it lists that no other held module lists,

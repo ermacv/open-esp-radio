@@ -130,3 +130,63 @@ fn an_answered_request_owes_nothing_and_the_next_one_is_answered_too() {
     assert!(poll(pin!(answering.next())).is_pending());
     assert!(asking.take().is_none());
 }
+
+/// One value goes into the place that answers later, and the next request is
+/// asked of what the answer gave back; the second request's reply leaves it as
+/// what it ended with, and is answered in the next.
+#[test]
+fn an_answer_given_in_a_later_body_gives_the_end_for_the_next_request() {
+    type End<'e, 'q> = Reply<'e, 'q, u8, u16>;
+    async fn body<'e, 'q>(reply: End<'e, 'q>, answer: u16) -> (u8, End<'e, 'q>) {
+        reply.answer(answer).next().await
+    }
+    let mut exchange = Exchange::<u8, u16>::new();
+    let (asking, mut answering) = exchange.split();
+    assert_eq!(asking.hand(1), Ok(()));
+    let Poll::Ready((request, mut reply)) = poll(pin!(answering.next())) else {
+        panic!("the request is handed");
+    };
+    assert_eq!(request, 1);
+    for request in [2, 3] {
+        let answer = u16::from(request) * 10;
+        let mut life = pin!(body(reply, answer));
+        assert!(poll(life.as_mut()).is_pending(), "no request yet");
+        assert_eq!(asking.take(), Some(Answered::Given(answer)));
+        assert_eq!(asking.hand(request), Ok(()));
+        let Poll::Ready((taken, owed)) = poll(life.as_mut()) else {
+            panic!("the next request is handed");
+        };
+        assert_eq!(taken, request);
+        assert!(asking.take().is_none(), "nothing before its answer");
+        reply = owed;
+    }
+    reply.answer(40);
+    assert_eq!(asking.take(), Some(Answered::Given(40)));
+}
+
+/// A reply exists only while the answer's place is free: a request handed
+/// before the last answer was taken waits for that, and its own answer is
+/// given, never refused.
+#[test]
+fn a_reply_waits_until_the_last_answer_was_taken() {
+    let mut exchange = Exchange::<u8, u16>::new();
+    let (asking, mut answering) = exchange.split();
+    assert_eq!(asking.hand(1), Ok(()));
+    let Poll::Ready((_, reply)) = poll(pin!(answering.next())) else {
+        panic!("the request is handed");
+    };
+    let answering = reply.answer(10);
+    assert_eq!(asking.hand(2), Ok(()));
+    let mut next = pin!(answering.next());
+    assert!(
+        poll(next.as_mut()).is_pending(),
+        "the place holds an answer"
+    );
+    assert_eq!(asking.take(), Some(Answered::Given(10)));
+    let Poll::Ready((request, reply)) = poll(next.as_mut()) else {
+        panic!("the place is free");
+    };
+    assert_eq!(request, 2);
+    reply.answer(20);
+    assert_eq!(asking.take(), Some(Answered::Given(20)));
+}

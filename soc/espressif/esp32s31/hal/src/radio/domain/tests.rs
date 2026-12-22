@@ -20,7 +20,7 @@ fn registration_epoch_persists_in_the_domain() {
         let domain = &mut radio;
         assert_eq!(domain.registration_epoch(), None);
         // Protocol transactions and PHY operations borrow the same owner.
-        let _shared = domain.registers_mut().radio_phy();
+        let _shared = domain.registers().radio_phy();
         domain.begin_registration_for_host_test().epoch()
     };
     let domain = &mut radio;

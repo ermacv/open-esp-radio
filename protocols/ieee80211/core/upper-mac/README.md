@@ -15,7 +15,7 @@ decisions leave as values, and nothing waits.
 | `rate_control` | The first rate of a peer's MPDUs and A-MPDUs, one controller per peer (a station's access point, each station of an access point), learning from each exchange, starting from the `LinkMetric` (signal over the noise floor, required) of the frame that made the link | `RatePeer`, `MpduOutcome`, `BlockAckTally` |
 | `rate_selection` | The retry plan of each frame an interface sends, by what it is for (`FrameRates`: probe, control, data), learning from each terminal and from the association with its peer; `RateSelection` is the seam a service drives, over the port's receive metadata and ACK evidence | `RatePeer`, `SingleOutcome` |
 | `protection` | RTS/CTS or CTS-to-self and the control-frame rate for each PPDU, as the port's `Protection`, with the BSS facts it reads (`BssProtection`, `BasicRates`) | `BssProtection`, dot11RTSThreshold, an `HeTxopRtsBudget` |
-| `block_ack` | What a `BlockAckReport` acknowledges, under both starting-sequence conventions; agreement negotiation, an association's receive agreements and their reordering | `BlockAckReport`, received ADDBA, DELBA and BlockAckReq frames |
+| `block_ack` | What a `BlockAckReport` acknowledges, under both starting-sequence conventions; agreement negotiation, the receive agreements of an interface's peers and their reordering | `BlockAckReport`, received ADDBA, DELBA and BlockAckReq frames |
 | `management` | The attempt budget of a management frame: seven for unicast (dot11ShortRetryLimit), one for broadcast | a legacy rate |
 | `phy_mode` | The PHY of one association, its format and width (`PhyMode`), and the decision a join takes before its request (`NegotiatedPhy`), whose elements it carries | `AssociationCapabilities` |
 
@@ -71,16 +71,16 @@ The crate uses the canonical strict lint block.
 
 `block_ack` owns session negotiation, the originator window and the receive
 agreements: `recipient` negotiates one agreement (ADDBA parameters, typed
-refusals, inactivity and the reorder gap) and `banks` owns an association's
-agreements, their retained frames and the replies they owe. `banks` parses
-ADDBA, DELBA and the Compressed BlockAckReq and selects the QoS Data it
-reorders with the wire codecs from a frame's view, given beside its owner
-(`RxView`: its `RxHead` and bytes, read in place; the owner is a type
-parameter the agreements know nothing of, and nothing of the view is kept);
-it calls the port only through the caller's `RxBlockAckPort` (install an
-agreement, end one, return a frame), which the runtime implements over its
-data port. A credit stays free to close a reorder
-gap, and a management Action whose reply would find no place waits retained. `ccmp` owns transmit PN allocation and receive replay frontiers for every
+refusals, inactivity and the reorder gap) and `banks` owns the agreements of
+one interface's peers, their retained frames and the replies they owe. An
+agreement names its peer and TID (`RxLane`). `banks` reads no frame: its
+caller says whose a frame is and which number it has, beside its owner, a type
+parameter the agreements know nothing of. It writes through the port's link
+writes lent to a call (`LinkCommands`). Every agreement is granted the whole
+window, a frame retained in the caller's last place (`RetainRoom::Full`) makes
+the oldest hole give way, one peer has at most a share of the banks
+(`BankShare`), and a reply has a place for each peer and TID, so none is
+dropped. `ccmp` owns transmit PN allocation and receive replay frontiers for every
 CCMP user: one strictly increasing `CcmpReplayFrontier` per lane, key or
 peer, borrowed by an admission candidate until commit, for the station's
 data, and the access point's and the RSN receiver's protected management
@@ -89,7 +89,8 @@ frames; key material, headers and PN values are wire vocabulary.
 receive duplicate history, asked before a frame's checks and told once they
 passed, `fragmentation` the MSDUs that come in fragments, a context each of its owner's
 memory (which fragments make one MSDU, and what a new one does when every
-context is taken), and `receive` the replay commit boundary. `ccmp`'s
+context is taken; the standard asks for `LEAST_CONTEXTS`, three, and fewer is
+the composition's departure), and `receive` the replay commit boundary. `ccmp`'s
 `CcmpPacketNumberStep` is how far a key's transmit PN advances per MPDU.
 `qos` classifies outgoing Ethernet frames into user priorities and access
 categories and downgrades an access category under admission control.
@@ -149,10 +150,10 @@ selection stays here and passes its exact control-frame rate to the port.
 
 - **Low:** `ccmp.rs` has `impl Default for CcmpRxReplayState`.
 
-The receive BA view's `receive`, `offer`, `tick` and `clear` take the
-caller's `&mut impl EventSink<RxBlockAckEvent>` and report containment
-evidence, reorder decisions with their held, released and missing counts, and
-agreement start and stop; the view and its placed backing hold no sink. With
-`()` no event is built and no metadata is read for one. The caller owns all
+The receive agreements' `receive`, `block_ack_request`, `offer`, `tick` and
+`end` take the caller's `&mut impl EventSink<RxBlockAckEvent>` and report the
+requests, reorder decisions with their held, released and missing counts, and
+agreement start and stop; the store holds no sink. With `()` no event is
+built. The caller owns all
 resulting diagnostic counters. No event changes an agreement, receive
 disposition, gap deadline or frame owner.

@@ -740,7 +740,7 @@ fn bar(starting: u16) -> Vec<u8> {
 }
 
 /// The tags of the data the network got, in order.
-fn tags(around: &Around<'_, StationModel>) -> Vec<u8> {
+fn tags<L: Records>(around: &Around<'_, L>) -> Vec<u8> {
     around
         .net
         .received
@@ -766,7 +766,7 @@ fn agreed<'id>(
     let _ = engine.received(&mut around.turn());
     assert!(around.told.frames.is_empty(), "the agreements took it");
     let _ = engine.round(&mut around.turn());
-    assert_eq!(around.told.replies, 1, "its response is owed once added");
+    assert_eq!(around.told.replies, [0], "its response is owed once added");
     linked(engine, |peer| {
         let reply = peer.rx_reply().expect("the response is owed");
         assert_eq!(reply.body()[1], 1, "an ADDBA Response");
@@ -785,7 +785,7 @@ fn an_addba_request_adds_its_agreement_at_once_and_owes_its_response() {
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&addba(100), meta());
         let _ = engine.received(&mut around.turn());
-        assert_eq!(around.told.replies, 1, "the response is owed at once");
+        assert_eq!(around.told.replies, [0], "the response is owed at once");
         assert_eq!(
             agreement_writes(&around),
             [(0, true)],
@@ -797,12 +797,15 @@ fn an_addba_request_adds_its_agreement_at_once_and_owes_its_response() {
 /// The station's agreement writes the port took, in order: a slot and
 /// whether it runs.
 fn agreement_writes(around: &Around<'_, StationModel>) -> Vec<(u8, bool)> {
-    around
-        .port
-        .record()
+    writes_of(around.port.record(), VifRole::Station)
+}
+
+/// The agreement writes of `role` in `record`.
+fn writes_of(record: &[Programmed], role: VifRole) -> Vec<(u8, bool)> {
+    record
         .iter()
         .filter_map(|programmed| match *programmed {
-            Programmed::Agreement(VifRole::Station, slot, running) => Some((slot, running)),
+            Programmed::Agreement(of, slot, running) if of == role => Some((slot, running)),
             _ => None,
         })
         .collect()
@@ -881,6 +884,11 @@ fn a_block_ack_request_releases_what_it_moves_past() {
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
         around.port.land(&qos_data(101, 1), meta());
+        let mut to_all = bar(103);
+        to_all[4..10].fill(0xff);
+        around.port.land(&to_all, meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [], "a group's request is no agreement's");
         around.port.land(&bar(102), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(tags(&around), [1]);
@@ -888,29 +896,97 @@ fn a_block_ack_request_releases_what_it_moves_past() {
     });
 }
 
-/// The reorder keeps a place free for the frame that closes its hole: with
-/// one unit lent, six may be retained in eight places; the seventh is
-/// refused, and the hole's frame is still taken and releases what was held,
-/// in order.
+/// One unit lent and six retained in eight places: the last place is left
+/// for the frame that closes the hole, which releases what was held, in
+/// order.
 #[test]
 fn the_reorder_keeps_a_place_for_the_frame_that_closes_its_hole() {
+    on_last_place(|engine, mut around| {
+        around.port.land(&qos_data(101, 101), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), (100..108).collect::<Vec<_>>());
+        assert_eq!(refusals(engine), RxRefusals::default());
+    });
+}
+
+/// An agreement orders what is addressed to the station: a group frame of
+/// its TID has a number of its own, passes, and moves no window.
+#[test]
+fn a_group_frame_is_no_agreements() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         agreed(&mut *engine, &mut around, 100);
-        around.port.land(&qos_data(100, 100), meta());
+        let mut group = qos_data(900, 1);
+        group[4..10].fill(0xff);
+        for frame in [group, qos_data(100, 2)] {
+            around.port.land(&frame, meta());
+            let _ = engine.received(&mut around.turn());
+        }
+        assert_eq!(tags(&around), [1, 2]);
+    });
+}
+
+/// Another frame past the hole is kept in the last place, and the hole gives
+/// way: all of it goes in order, the first by copy, so that the place is free
+/// again, and the hole's own frame comes too late.
+#[test]
+fn a_frame_in_the_last_place_makes_the_hole_give_way() {
+    on_last_place(|engine, mut around| {
+        around.port.land(&qos_data(108, 108), meta());
         let _ = engine.received(&mut around.turn());
-        assert_eq!(around.net.lent.len(), 1);
-        for sequence in 102..109 {
+        let went: Vec<u8> = [100].into_iter().chain(102..109).collect();
+        assert_eq!(tags(&around), went);
+        assert!(matches!(around.net.received[1], Got::Copied(_)), "102");
+        assert_eq!(refusals(engine), RxRefusals::default());
+        around.port.land(&qos_data(101, 101), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), went);
+        assert_eq!(refusals(engine).reorder, 1);
+    });
+}
+
+/// The same with a network that takes nothing: the first of what was let go
+/// is refused for no place to wait, the rest waits in its places, and one
+/// place is free.
+#[test]
+fn a_hole_that_gives_way_to_a_full_network_costs_one_frame() {
+    on_last_place(|engine, mut around| {
+        around.net.lend_limit = 1;
+        around.net.copy_room = 0;
+        around.port.land(&qos_data(108, 108), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(
+            refusals(engine),
+            RxRefusals {
+                no_place_to_wait: 1,
+                ..RxRefusals::default()
+            }
+        );
+        assert_eq!(around.port.places_held(), 7, "100 lent; 103 to 108 wait");
+        around.net.lent.clear();
+        let _ = engine.returned(&mut around.turn());
+        assert_eq!(lent_tag(&around), 103);
+    });
+}
+
+/// A station with 100 lent and 102 to 107 retained behind 101: one of its
+/// eight places is free.
+fn on_last_place(
+    act: impl for<'e, 'id> FnOnce(&'e mut StationEngine<'id, 8>, Around<'id, StationModel>),
+) {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        agreed(&mut *engine, &mut around, 100);
+        for sequence in [100, 102, 103, 104, 105, 106, 107] {
             around
                 .port
                 .land(&qos_data(sequence, sequence as u8), meta());
             let _ = engine.received(&mut around.turn());
         }
-        assert_eq!(refusals(&mut *engine).reorder, 1, "108 found no place");
-        around.port.land(&qos_data(101, 101), meta());
-        let _ = engine.received(&mut around.turn());
-        assert_eq!(&tags(&around)[..3], [100, 101, 102]);
+        assert_eq!(around.port.places_held(), 7);
+        act(engine, around);
     });
 }
 
@@ -996,8 +1072,8 @@ fn a_stop_ends_the_agreements_and_their_places_rest_free() {
                 };
                 data.rest(stopped, port, seen);
             });
-        assert_eq!(engine.places.agreements.view().retained(), 0);
-        assert!(engine.places.agreements.view().association().is_none());
+        assert_eq!(engine.places.agreements.retained(), 0);
+        assert!(engine.places.agreements.is_free());
         let DataPlace::Rested(data) = engine.data() else {
             panic!("the data is stopped");
         };
@@ -1050,7 +1126,11 @@ fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds
         around.port.land(&addba(200), meta());
         let _ = engine.received(&mut around.turn());
         let _ = engine.round(&mut around.turn());
-        assert_eq!(around.told.replies, 2, "its response is owed once added");
+        assert_eq!(
+            around.told.replies,
+            [0, 0],
+            "its response is owed once added"
+        );
         assert_eq!(
             agreement_writes(&around),
             [(0, true)],
@@ -1295,7 +1375,7 @@ fn an_open_addba_request_on_a_protected_link_is_the_controllers() {
             [(Some(0), addba(100))],
             "the port's evidence proves nothing of an open frame"
         );
-        assert_eq!(around.told.replies, 0);
+        assert_eq!(around.told.replies, []);
         assert_eq!(agreement_writes(&around), []);
     });
 }
@@ -1350,7 +1430,7 @@ fn a_protected_actions_packet_number_is_no_block_ack_category() {
                 around.port.land(&frame, meta());
                 let _ = engine.received(&mut around.turn());
                 assert_eq!(around.told.frames, [(Some(0), frame)]);
-                assert_eq!(around.told.replies, 0);
+                assert_eq!(around.told.replies, []);
                 assert_eq!(agreement_writes(&around), []);
             });
         }
@@ -1368,7 +1448,7 @@ fn a_verified_action_is_taken_and_what_it_releases_is_delivered() {
         let (engine, mut around) = protecting(run, &mut slot);
         verified_action(&mut *engine, &mut around, &addba(100)[24..]);
         assert_eq!(agreement_writes(&around), [(0, true)]);
-        assert_eq!(around.told.replies, 1, "its response is owed at once");
+        assert_eq!(around.told.replies, [0], "its response is owed at once");
         linked(&mut *engine, |peer| {
             peer.rx_reply().expect("the response is owed").sent();
         });
@@ -2593,4 +2673,535 @@ fn a_clients_msdu_in_fragments_is_its_own() {
         let _ = engine.received(&mut around.turn());
         assert_eq!(refusals_ap(&mut *engine).no_key, 1);
     });
+}
+
+// What an access point is told of its clients (tasks/725, point 3).
+
+const ASLEEP: StaPowerManagement = StaPowerManagement::PowerSave;
+const AWAKE: StaPowerManagement = StaPowerManagement::Active;
+
+/// A frame of `control` from `transmitter` to the access point: a header of
+/// three addresses, and an MSDU behind that of a data frame.
+fn uplink(control: u16, transmitter: [u8; 6]) -> Vec<u8> {
+    let mut frame = data(1, IPV4, 5);
+    frame[..2].copy_from_slice(&control.to_le_bytes());
+    frame[4..10].copy_from_slice(&ACCESS_POINT_ADDRESS);
+    frame[10..16].copy_from_slice(&transmitter);
+    frame
+}
+
+/// A PS-Poll of `transmitter` by the identifier `association`.
+fn ps_poll(association: u16, receiver: [u8; 6], transmitter: [u8; 6]) -> Vec<u8> {
+    let mut frame = std::vec![0xa4, 0x10];
+    frame.extend_from_slice(&(association | 0xc000).to_le_bytes());
+    frame.extend_from_slice(&receiver);
+    frame.extend_from_slice(&transmitter);
+    frame
+}
+
+/// The access point's engine with clients A and B linked, and what it told
+/// of its clients once `frames` were read, each in its own round.
+fn told_of(frames: &[Vec<u8>]) -> Vec<Heard> {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        for frame in frames {
+            around.port.land(frame, meta());
+            let _ = engine.received(&mut around.turn());
+        }
+        around.told.clients
+    })
+}
+
+const DATA: u16 = 0x0108;
+const NULL: u16 = 0x0148;
+/// An Action of a client: To DS is a data frame's alone.
+const ACTION: u16 = 0x00d0;
+const PM: u16 = 0x1000;
+const MORE_FRAGMENTS: u16 = 0x0400;
+
+/// A client's power state is told with its first frame and as it changes,
+/// each client's by itself, from data, a Null and a management frame alike.
+#[test]
+fn a_clients_power_state_is_told_as_it_changes() {
+    for kind in [DATA, NULL, ACTION] {
+        let told = told_of(&[
+            uplink(kind, CLIENT_A),
+            uplink(kind, CLIENT_A),
+            uplink(kind | PM, CLIENT_A),
+            uplink(kind | PM, CLIENT_B),
+            uplink(kind | PM, CLIENT_A),
+            uplink(kind, CLIENT_A),
+        ]);
+        assert_eq!(
+            told,
+            [
+                Heard::Power(0, AWAKE),
+                Heard::Power(0, ASLEEP),
+                Heard::Power(1, ASLEEP),
+                Heard::Power(0, AWAKE),
+            ],
+            "{kind:04x}"
+        );
+    }
+}
+
+/// What a frame says of its client is told before the frame is handed on:
+/// the controller has the state as it reads it.
+#[test]
+fn a_clients_state_is_told_before_its_frame() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        around.port.land(&uplink(ACTION | PM, CLIENT_A), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.told.clients, [Heard::Power(0, ASLEEP)]);
+        assert_eq!(around.told.frames.len(), 1);
+        assert_eq!(around.told.frames_at_client, [0]);
+    });
+}
+
+/// The bit counts from the end of an exchange: a fragment that others follow
+/// says nothing. Nor does a frame that is not to the access point.
+#[test]
+fn a_frame_inside_an_exchange_or_for_another_says_nothing_of_power() {
+    let mut group = uplink(ACTION | PM, CLIENT_A);
+    group[4..10].fill(0xff);
+    let mut other = uplink(DATA | PM, CLIENT_A);
+    other[4..10].copy_from_slice(&DESTINATION);
+    let from_ds = uplink(0x0208 | PM, CLIENT_A);
+    let told = told_of(&[
+        uplink(DATA | PM | MORE_FRAGMENTS, CLIENT_A),
+        group,
+        other,
+        from_ds,
+        uplink(DATA, CLIENT_A),
+    ]);
+    assert_eq!(told, [Heard::Power(0, AWAKE)]);
+}
+
+/// A new link hears the client's state anew, whatever the last one said: the
+/// controller may keep another.
+#[test]
+fn a_new_link_hears_the_power_state_again() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        for anew in [false, true] {
+            if anew {
+                let mut flowing = ap_flowing(&mut *engine);
+                let PeerPlace::Linked(peer) = flowing.peer(Peer::new(0).unwrap()) else {
+                    panic!("client A is linked");
+                };
+                let _ = peer.unlink(&mut around.turn());
+                let PeerPlace::Free(free) = flowing.peer(Peer::new(0).unwrap()) else {
+                    panic!("client A is free");
+                };
+                let _ = free.link(client_link(CLIENT_A), &mut around.turn());
+            }
+            around.port.land(&uplink(NULL | PM, CLIENT_A), meta());
+            let _ = engine.received(&mut around.turn());
+        }
+        assert_eq!(
+            around.told.clients,
+            [Heard::Power(0, ASLEEP), Heard::Power(0, ASLEEP)]
+        );
+    });
+}
+
+/// Every PS-Poll of a client is told, with the identifier it names; one to
+/// another BSS is not.
+#[test]
+fn a_ps_poll_is_told_with_its_identifier() {
+    let id = |value| AssociationId::new(value).unwrap();
+    let told = told_of(&[
+        ps_poll(2, ACCESS_POINT_ADDRESS, CLIENT_B),
+        ps_poll(2, ACCESS_POINT_ADDRESS, CLIENT_B),
+        ps_poll(7, ACCESS_POINT_ADDRESS, CLIENT_A),
+        ps_poll(2, DESTINATION, CLIENT_B),
+    ]);
+    assert_eq!(
+        told,
+        [
+            Heard::Polled(1, id(2)),
+            Heard::Polled(1, id(2)),
+            Heard::Polled(0, id(7)),
+        ]
+    );
+}
+
+/// Data, a Null and a PS-Poll of an address without a link are a stranger's;
+/// a management frame is the controller's to judge, and one of a group
+/// address is nobody's. Without any client linked it is the same.
+#[test]
+fn data_without_a_link_is_a_strangers() {
+    const STRANGER: [u8; 6] = [2, 0, 0, 0, 0, 0x77];
+    let frames = [
+        uplink(DATA, STRANGER),
+        uplink(NULL | PM, STRANGER),
+        ps_poll(1, ACCESS_POINT_ADDRESS, STRANGER),
+        uplink(ACTION, STRANGER),
+        uplink(DATA, [3, 0, 0, 0, 0, 0x77]),
+    ];
+    let expected = [Heard::Stranger(STRANGER); 3];
+    assert_eq!(told_of(&frames), expected);
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        for peer in 0..2 {
+            let mut flowing = ap_flowing(&mut *engine);
+            let PeerPlace::Linked(peer) = flowing.peer(Peer::new(peer).unwrap()) else {
+                panic!("the client is linked");
+            };
+            let _ = peer.unlink(&mut around.turn());
+        }
+        for frame in &frames {
+            around.port.land(frame, meta());
+        }
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.told.clients, expected);
+        assert!(around.net.received.is_empty());
+    });
+}
+
+/// A client was last heard with its last frame to the access point, of any
+/// kind, taken or refused; before the first, as its link was made.
+#[test]
+fn a_client_was_last_heard_with_its_last_frame() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        let heard = |engine: &mut ApEngine<'_, 2, 8>, peer: u8| {
+            let mut flowing = ap_flowing(engine);
+            let PeerPlace::Linked(linked) = flowing.peer(Peer::new(peer).unwrap()) else {
+                panic!("the client is linked");
+            };
+            linked.last_heard().unwrap()
+        };
+        let made = [heard(engine, 0), heard(engine, 1)];
+        let frames = [
+            uplink(DATA, CLIENT_A),
+            // The same number, a retry: a duplicate.
+            retry(uplink(DATA, CLIENT_A)),
+            uplink(NULL, CLIENT_A),
+            uplink(ACTION, CLIENT_A),
+            ps_poll(1, ACCESS_POINT_ADDRESS, CLIENT_A),
+            // No key: refused.
+            ciphered(&uplink(DATA, CLIENT_A), 1),
+        ];
+        for frame in frames {
+            around.pass(1_000);
+            around.port.land(&frame, verified());
+            let _ = engine.received(&mut around.turn());
+            assert_eq!(heard(engine, 0), Instant::from_micros(around.micros));
+        }
+        assert!(heard(engine, 0) > made[0]);
+        assert_eq!(heard(engine, 1), made[1], "client B said nothing");
+    });
+}
+
+/// A link made anew was heard as it was made: a client that says nothing yet
+/// is not one that has been silent since the last link, or for ever.
+#[test]
+fn a_new_link_is_heard_as_it_is_made() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        around.pass(5_000_000);
+        let mut flowing = ap_flowing(&mut *engine);
+        let PeerPlace::Linked(peer) = flowing.peer(Peer::new(0).unwrap()) else {
+            panic!("client A is linked");
+        };
+        let _ = peer.unlink(&mut around.turn());
+        let PeerPlace::Free(free) = flowing.peer(Peer::new(0).unwrap()) else {
+            panic!("client A is free");
+        };
+        let _ = free.link(client_link(CLIENT_A), &mut around.turn());
+        let PeerPlace::Linked(peer) = flowing.peer(Peer::new(0).unwrap()) else {
+            panic!("client A is linked again");
+        };
+        assert_eq!(peer.last_heard(), Some(Instant::from_micros(around.micros)));
+    });
+}
+
+/// A station has no clients: nothing is told of any.
+#[test]
+fn a_station_is_told_of_no_client() {
+    on_open(|engine, mut around| {
+        for frame in [
+            data(1, IPV4, 1),
+            uplink(DATA | PM, CLIENT_A),
+            ps_poll(1, STATION, CLIENT_A),
+        ] {
+            around.port.land(&frame, meta());
+        }
+        let _ = engine.received(&mut around.turn());
+        assert!(around.told.clients.is_empty());
+        assert_eq!(tags(&around), [1]);
+    });
+}
+
+// The receive agreements of an access point's clients (tasks/725, point 4).
+
+/// `frame` of the tests' station, from `client` to the access point.
+fn from_client(client: [u8; 6], mut frame: Vec<u8>) -> Vec<u8> {
+    if frame[0] == 0x88 {
+        // To DS: Address 3 is the destination.
+        frame[1] = 0x01;
+        frame[16..22].copy_from_slice(&DESTINATION);
+    }
+    frame[4..10].copy_from_slice(&ACCESS_POINT_ADDRESS);
+    frame[10..16].copy_from_slice(&client);
+    frame
+}
+
+/// `client`'s request for TID 0 from 100, idle for `timeout` time units at
+/// most (none: 0).
+fn asks(client: [u8; 6], timeout: u16) -> Vec<u8> {
+    let mut frame = from_client(client, addba(100));
+    // Category, action, dialog and the parameter set before it.
+    frame[29..31].copy_from_slice(&timeout.to_le_bytes());
+    frame
+}
+
+/// What `peer` is owed, each sent: the Block Ack action and its status or
+/// reason.
+fn owed(engine: &mut ApEngine<'_, 2, 8>, peer: u8) -> Vec<(u8, u16)> {
+    let mut data = ap_flowing(engine);
+    let PeerPlace::Linked(mut linked) = data.peer(Peer::new(peer).unwrap()) else {
+        panic!("client {peer} is linked");
+    };
+    let mut owed = Vec::new();
+    while let Some(reply) = linked.rx_reply() {
+        let body = reply.body();
+        let said = match body.len() {
+            9 => [body[3], body[4]],
+            6 => [body[4], body[5]],
+            other => panic!("a body of {other} octets"),
+        };
+        owed.push((body[1], u16::from_le_bytes(said)));
+        reply.sent();
+    }
+    owed
+}
+
+const RESPONSE: u8 = 1;
+const DELBA: u8 = 2;
+const DECLINED: u16 = 37;
+const TIMED_OUT: u16 = 39;
+
+/// An access point whose clients A and B each have an agreement of TID 0
+/// from 100, their responses sent.
+fn on_agreed_clients(
+    act: impl for<'e, 'id> FnOnce(&'e mut ApEngine<'id, 2, 8>, Around<'id, AccessPointModel<2>>),
+) {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
+            around.port.land(&asks(client, 0), meta());
+            let _ = engine.received(&mut around.turn());
+            assert_eq!(owed(engine, peer), [(RESPONSE, 0)]);
+        }
+        assert_eq!(around.told.replies, [0, 1], "each told of its own");
+        assert!(around.told.frames.is_empty(), "the agreements took them");
+        act(engine, around);
+    });
+}
+
+fn ap_writes(around: &Around<'_, AccessPointModel<2>>) -> Vec<(u8, bool)> {
+    writes_of(around.port.record(), VifRole::AccessPoint)
+}
+
+/// Two clients under one TID have a window each: a hole of one holds no
+/// frame of the other, and a BlockAckReq moves its sender's alone.
+#[test]
+fn each_clients_agreement_orders_its_own_frames() {
+    on_agreed_clients(|engine, mut around| {
+        assert_eq!(ap_writes(&around), [(0, true), (1, true)]);
+        let mut land = |client, sequence: u16, tag| {
+            around
+                .port
+                .land(&from_client(client, qos_data(sequence, tag)), meta());
+            let _ = engine.received(&mut around.turn());
+            tags(&around)
+        };
+        assert_eq!(land(CLIENT_A, 101, 1), []);
+        assert_eq!(land(CLIENT_B, 100, 2), [2]);
+        assert_eq!(land(CLIENT_B, 102, 3), [2]);
+        assert_eq!(land(CLIENT_A, 100, 4), [2, 4, 1]);
+        let asked = |receiver: [u8; 6], client: [u8; 6]| {
+            let mut frame = bar(103);
+            frame[4..10].copy_from_slice(&receiver);
+            frame[10..16].copy_from_slice(&client);
+            frame
+        };
+        for (receiver, client, goes) in [
+            (ACCESS_POINT_ADDRESS, CLIENT_A, &[2, 4, 1][..]),
+            (DESTINATION, CLIENT_B, &[2, 4, 1]),
+            (ACCESS_POINT_ADDRESS, CLIENT_B, &[2, 4, 1, 3]),
+        ] {
+            around.port.land(&asked(receiver, client), meta());
+            let _ = engine.received(&mut around.turn());
+            assert_eq!(tags(&around), goes);
+        }
+    });
+}
+
+/// A client's end takes its own agreement down at once, and what it retained
+/// goes back undelivered; the other's runs on. Linked again, it asks anew.
+#[test]
+fn a_clients_end_ends_its_own_agreement() {
+    on_agreed_clients(|engine, mut around| {
+        for (client, tag) in [(CLIENT_A, 1), (CLIENT_B, 2)] {
+            around
+                .port
+                .land(&from_client(client, qos_data(101, tag)), meta());
+        }
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.port.places_held(), 2);
+        unlink(engine, &mut around);
+        assert_eq!(ap_writes(&around)[2..], [(0, false)]);
+        assert_eq!(around.port.places_held(), 1, "B's 101 alone");
+        assert_eq!(
+            ap_flowing(&mut *engine).refusals(),
+            RxRefusals::default(),
+            "A's went back, as nobody's to refuse"
+        );
+        around
+            .port
+            .land(&from_client(CLIENT_B, qos_data(100, 3)), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [3, 2], "A's 101 is nobody's");
+        relink(engine, &mut around, client_link(CLIENT_A));
+        around
+            .port
+            .land(&from_client(CLIENT_A, qos_data(300, 4)), meta());
+        around.port.land(&asks(CLIENT_A, 0), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [3, 2, 4], "no window of the last link");
+        assert_eq!(ap_writes(&around)[3..], [(0, true)]);
+    });
+}
+
+/// A client's DELBA lets what its agreement retained go in the same round,
+/// so that another client's end right after it takes nothing of it.
+#[test]
+fn what_a_delba_releases_goes_in_its_round() {
+    on_agreed_clients(|engine, mut around| {
+        around
+            .port
+            .land(&from_client(CLIENT_B, qos_data(101, 1)), meta());
+        let mut frame = from_client(CLIENT_B, addba(0));
+        frame.truncate(24);
+        frame.extend_from_slice(&delba(DelbaInitiator::Originator));
+        around.port.land(&frame, meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1]);
+        unlink(engine, &mut around);
+        assert_eq!(tags(&around), [1]);
+        assert_eq!(ap_writes(&around)[2..], [(1, false), (0, false)]);
+    });
+}
+
+/// The bank of a client that idles ends with a DELBA, and its client is
+/// named; a request with no bank left is declined, and another of the TID is
+/// answered in its place.
+#[test]
+fn an_idle_clients_agreement_ends_and_its_client_is_told() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        around.port.land(&asks(CLIENT_B, 1), meta());
+        // TID 1 beside it, then the banks are taken.
+        let of_tid = |tid: u8, dialog: u8| {
+            let mut frame = asks(CLIENT_A, 0);
+            frame[26] = dialog;
+            frame[27] = frame[27] & !0x3c | tid << 2;
+            frame
+        };
+        around.port.land(&of_tid(1, 5), meta());
+        for dialog in [6, 7] {
+            around.port.land(&of_tid(2, dialog), meta());
+        }
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(around.told.replies, [1, 0, 0, 0]);
+        assert_eq!(owed(engine, 1), [(RESPONSE, 0)]);
+        assert_eq!(owed(engine, 0), [(RESPONSE, 0), (RESPONSE, DECLINED)]);
+        around.pass(1024);
+        let _ = engine.due(&mut around.turn());
+        assert_eq!(around.told.replies[4..], [1], "the DELBA is told too");
+        assert_eq!(owed(engine, 1), [(DELBA, TIMED_OUT)]);
+        assert_eq!(owed(engine, 0), []);
+        assert_eq!(ap_writes(&around), [(0, true), (1, true), (0, false)]);
+    });
+}
+
+/// A client without QoS is declined, and has no agreement.
+#[test]
+fn a_client_without_qos_is_declined() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        unlink(engine, &mut around);
+        let plain = ClientLink {
+            qos: PeerQos::NonQos,
+            ..client_link(CLIENT_A)
+        };
+        relink(engine, &mut around, plain);
+        around.port.land(&asks(CLIENT_A, 0), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(owed(engine, 0), [(RESPONSE, DECLINED)]);
+        assert_eq!(ap_writes(&around), []);
+    });
+}
+
+/// The places are one pool: a frame of client B in the last place makes the
+/// oldest hole, client A's, give way, and B's waits on.
+#[test]
+fn at_the_last_place_the_oldest_hole_of_all_clients_gives_way() {
+    on_agreed_clients(|engine, mut around| {
+        let mut land = |client, sequence: u16, tag| {
+            around.pass(1);
+            around
+                .port
+                .land(&from_client(client, qos_data(sequence, tag)), meta());
+            let _ = engine.received(&mut around.turn());
+            (tags(&around), around.port.places_held())
+        };
+        for tag in 1..4 {
+            assert_eq!(
+                land(CLIENT_A, 100 + tag, tag as u8),
+                (Vec::new(), usize::from(tag))
+            );
+        }
+        for tag in 4..8 {
+            let went = land(CLIENT_B, 100 + tag, tag as u8);
+            assert_eq!(went, (Vec::new(), usize::from(tag)));
+        }
+        // A's first is copied out of the last place, the others are lent.
+        assert_eq!(land(CLIENT_B, 103, 8).0, [1, 2, 3]);
+    });
+}
+
+/// Client A's link ends.
+fn unlink<'id>(engine: &mut ApEngine<'id, 2, 8>, around: &mut Around<'id, AccessPointModel<2>>) {
+    let mut flowing = ap_flowing(engine);
+    let PeerPlace::Linked(peer) = flowing.peer(Peer::new(0).unwrap()) else {
+        panic!("client A is linked");
+    };
+    let _ = peer.unlink(&mut around.turn());
+}
+
+/// Client A's place is linked again by `link`.
+fn relink<'id>(
+    engine: &mut ApEngine<'id, 2, 8>,
+    around: &mut Around<'id, AccessPointModel<2>>,
+    link: ClientLink<oer_protocols_ieee80211_testing_model::ModelLink>,
+) {
+    let mut flowing = ap_flowing(engine);
+    let PeerPlace::Free(free) = flowing.peer(Peer::new(0).unwrap()) else {
+        panic!("client A is free");
+    };
+    let _ = free.link(link, &mut around.turn());
 }

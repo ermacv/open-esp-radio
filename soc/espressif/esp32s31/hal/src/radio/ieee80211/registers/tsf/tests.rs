@@ -98,6 +98,39 @@ fn the_station_tsf_scheduler_is_enabled_in_two_edges() {
     );
 }
 
+/// The stop takes back both enables and the mode, whatever the word held, and
+/// nothing else of it: the TBTT's enable is its own stop's.
+#[test]
+fn the_station_tsf_schedulers_stop_takes_back_its_enables_and_its_mode() {
+    let mut words = HostWords::filled(u32::MAX);
+    let before = words.clone();
+    words.owners().registers.stop_station_tsf();
+    assert_eq!(
+        changed(&before, &words),
+        [("wifi_mac_rtc_timer_update", sta_tsf_control::OFFSET)]
+    );
+    {
+        let owners = words.owners();
+        let control = owners
+            .registers
+            .mac
+            .wifi_mac_rtc_timer_update
+            .read_sta_tsf_control();
+        assert!(!control.sta_tsf_enable_low() && !control.sta_tsf_enable_high());
+        assert_eq!(control.sta_tsf_mode_variant(), Some(StaTsfMode::Disabled));
+        assert_eq!(
+            control.sta_tbtt_enable(),
+            oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::Run::Running
+        );
+    }
+    // An enabled scheduler stopped is the word it was enabled in.
+    let mut words = HostWords::filled(0);
+    let before = words.clone();
+    words.owners().registers.enable_station_tsf();
+    words.owners().registers.stop_station_tsf();
+    assert_eq!(changed(&before, &words), []);
+}
+
 #[test]
 fn a_tbtt_schedule_programs_every_word_of_hal_set_sta_tbtt() {
     let mut words = HostWords::filled(0);

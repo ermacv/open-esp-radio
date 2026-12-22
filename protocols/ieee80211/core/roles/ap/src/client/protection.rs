@@ -15,9 +15,10 @@ use oer_protocols_ieee80211_core_security_rsn::sa_query::{
 };
 use oer_protocols_ieee80211_wire::management_protection::{SaQuery, SaQueryTransaction};
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
+use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 use oer_protocols_ieee80211_wire::tsf::ComebackTime;
 
-use super::{Air, PowerState};
+use super::Air;
 use crate::policy::ApPolicyValues;
 
 /// Where the SA Query Request that a procedure asks for stands.
@@ -163,7 +164,7 @@ impl Protection {
     /// now.
     pub const fn owes<'p>(
         &'p mut self,
-        power: PowerState,
+        power: StaPowerManagement,
         air: &'p mut Air,
     ) -> Option<SendSaQuery<'p>> {
         if let Owing::Owed(transaction) = self.response {
@@ -175,7 +176,7 @@ impl Protection {
         }
         match (&mut self.query, power) {
             (Query::Running(query, asking @ Asking::Polled), _)
-            | (Query::Running(query, asking @ Asking::Owed), PowerState::Awake) => {
+            | (Query::Running(query, asking @ Asking::Owed), StaPowerManagement::Active) => {
                 Some(SendSaQuery {
                     query: SaQuery::Request {
                         transaction: query.transaction(),

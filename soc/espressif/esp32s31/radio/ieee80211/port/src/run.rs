@@ -41,7 +41,7 @@ use core::marker::PhantomData;
 
 use oer_portable_settle::SettleCounter;
 use oer_protocols_ieee80211_contracts_port::ShutGate;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, WifiClocksOn};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::HaltedMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{WalkerEdge, WalkerEnabled};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::MacBusy;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, MacPlacement};
@@ -113,13 +113,12 @@ enum RunState {
     Out,
 }
 
-/// The MAC's run in its place: the MAC's registers, its clocks' proof and
-/// the power bank, open. A run let go without a halt masks the power bank;
+/// The MAC's run in its place: the MAC's registers and the power bank,
+/// open. A run let go without a halt masks the power bank;
 /// its MAC stays as it is until the block is reset.
 #[must_use = "a run ends by its halt, whose part the radio's domain resets"]
 pub struct MacRun<'e, P: BankEnable, M: MacPlacement = Chip> {
     access: RadioAccess<M>,
-    clocks: WifiClocksOn,
     power: Unmasked<'e, P>,
     state: RunState,
 }
@@ -152,14 +151,12 @@ impl<'e, P: BankEnable, M: MacPlacement> MacRun<'e, P, M> {
     /// reset.
     pub fn start(
         mut access: RadioAccess<M>,
-        clocks: WifiClocksOn,
         power: Unmasked<'e, P>,
         walker: &WalkerEnabled,
     ) -> Self {
         access.wifi_mac_hal().start_receive(walker);
         Self {
             access,
-            clocks,
             power,
             state: RunState::Up,
         }
@@ -200,7 +197,6 @@ impl<'e, P: BankEnable, M: MacPlacement> MacRun<'e, P, M> {
     ) -> (HaltedMac<M>, Masked<'e, P>) {
         let Self {
             mut access,
-            clocks,
             power,
             state: _,
         } = self;
@@ -209,7 +205,7 @@ impl<'e, P: BankEnable, M: MacPlacement> MacRun<'e, P, M> {
         mac.stop_station_tsf();
         mac.stop_access_point_tsf();
         let power = power.mask();
-        (HaltedMac::halt(access, clocks, edge, counter), power)
+        (HaltedMac::halt(access, edge, counter), power)
     }
 }
 

@@ -19,7 +19,7 @@ use oer_protocols_network_wire::tcp::{
     WindowField, WindowScale,
 };
 
-use crate::block::Pool;
+use crate::block::{Group, Pool};
 use crate::tcp::reno::SynWent;
 use crate::tcp::rto::Rto;
 use crate::tcp::sending::{Closed, Fin, Piece, R1, Rest, Said, Sending, Settled};
@@ -49,6 +49,8 @@ pub(crate) struct Opening {
     began: Instant,
     /// ISS.
     number: SequenceNumber,
+    /// The octets its window may ever have.
+    most: Span,
     rto: Rto,
     syn: Syn,
     heard: Heard,
@@ -193,8 +195,6 @@ pub(crate) struct Arrival<'a> {
     pub(crate) sum: Checksum,
     /// The largest text we take in a segment.
     pub(crate) segment_size: u16,
-    /// The window our SYN says.
-    pub(crate) first_window: Span,
     pub(crate) delayed_ack: Duration,
 }
 
@@ -271,12 +271,6 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>
         }
     }
 
-    /// The window our SYN says: it is never scaled (RFC 7323, 2.2).
-    pub(crate) fn syn_window() -> Window {
-        let most = Window::at_most(ReceiveStore::<'m, B, SIZE, CELLS>::CAPACITY.octets());
-        most.field(WindowScale::NONE).window(WindowScale::NONE)
-    }
-
     /// The scale our windows need.
     fn scale() -> WindowScale {
         let most = ReceiveStore::<'m, B, SIZE, CELLS>::CAPACITY.octets();
@@ -284,10 +278,18 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>
     }
 }
 
+/// The window our SYN says of one that may have `most` octets: it is never
+/// scaled (RFC 7323, 2.2).
+fn syn_window(most: Span) -> Window {
+    let most = Window::at_most(most.octets());
+    most.field(WindowScale::NONE).window(WindowScale::NONE)
+}
+
 impl State {
-    /// An active open, whose SYN is owed.
-    pub(crate) const fn open(now: Instant, number: SequenceNumber) -> Self {
-        Self::Opening(Opening::new(now, number, Heard::Nothing))
+    /// An active open, whose SYN is owed. Its window has `most` octets at
+    /// most.
+    pub(crate) const fn open(now: Instant, number: SequenceNumber, most: Span) -> Self {
+        Self::Opening(Opening::new(now, number, most, Heard::Nothing))
     }
 
     /// What goes now.
@@ -504,10 +506,11 @@ impl PeerSyn {
 }
 
 impl Opening {
-    const fn new(now: Instant, number: SequenceNumber, heard: Heard) -> Self {
+    const fn new(now: Instant, number: SequenceNumber, most: Span, heard: Heard) -> Self {
         Self {
             began: now,
             number,
+            most,
             rto: Rto::new(),
             syn: Syn::New,
             heard,
@@ -516,11 +519,30 @@ impl Opening {
     }
 
     /// A passive open: a SYN reached a listener, and its answer is owed.
-    pub(crate) const fn answering(now: Instant, number: SequenceNumber, syn: PeerSyn) -> Self {
-        Self::new(now, number, Heard::Syn(syn))
+    pub(crate) const fn answering(
+        now: Instant,
+        number: SequenceNumber,
+        most: Span,
+        syn: PeerSyn,
+    ) -> Self {
+        Self::new(now, number, most, Heard::Syn(syn))
     }
 
-    /// Whether `other` is another SYN than the one this answers.
+    /// Whether a segment with `fields` is this handshake's to read: its peer's
+    /// SYN again, a RST, or an acknowledgement of our SYN.
+    pub(crate) fn concerns(&self, fields: &Header) -> bool {
+        let Heard::Syn(syn) = self.heard else {
+            return true;
+        };
+        match (fields.control, fields.acknowledgement) {
+            // It ends what has its exact number, and the rest hears none.
+            (Control::Reset, _) => true,
+            (Control::Synchronize(_), None) => fields.sequence == syn.number,
+            (_, acknowledgement) => acknowledgement == Some(self.first()),
+        }
+    }
+
+    /// Whether `other` is the SYN this answers.
     pub(crate) fn answers(&self, other: SequenceNumber) -> bool {
         matches!(self.heard, Heard::Syn(syn) if syn.number == other)
     }
@@ -553,7 +575,7 @@ impl Opening {
             ports: pair.ports(),
             sequence: self.number,
             acknowledgement,
-            window: Stores::<'_, B, SIZE, BLOCKS, CELLS>::syn_window().field(WindowScale::NONE),
+            window: syn_window(self.most).field(WindowScale::NONE),
             // Neither ECN (SHLD-8) nor timestamps (SHLD-4, by RFC
             // 6191) are offered: departures from RFC 9293, 3.8.2 and
             // 3.6.1. Timestamps would take 12 octets of each segment,
@@ -626,7 +648,7 @@ impl Opening {
                 if within(
                     syn.number.plus(Span::ONE),
                     fields.sequence,
-                    arrival.first_window,
+                    syn_window(self.most).span(),
                 ) && self.challenged.again(arrival.now) =>
             {
                 Err(Reaction::Tells {
@@ -719,9 +741,9 @@ impl Opening {
             Control::Synchronize(_) => (Owed::ONCE, syn.number),
             Control::Reset | Control::Stream { .. } => (Owed::Nothing, expects),
         };
-        stores.receive.begin(expects, pool);
-        let promised = Stores::<'m, B, SIZE, BLOCKS, CELLS>::syn_window().span();
-        let room = stores.receive.room(pool.free());
+        stores.receive.begin(expects, self.most, pool);
+        let promised = syn_window(self.most).span();
+        let room = stores.receive.room(pool.free_for(Group::streams()));
         stores.receive.open(promised.max(room));
         Open {
             ours: Ours::Sending(Sending::new(
@@ -845,7 +867,7 @@ impl Open {
             return;
         }
         let room = stores.receive.room(free);
-        let half = ReceiveStore::<'_, B, SIZE, CELLS>::CAPACITY.octets() >> 1;
+        let half = stores.receive.largest().octets() >> 1;
         let worth = half.min(usize::from(segment_size));
         if room.less(stores.receive.window()).octets() >= worth.max(1) {
             stores.receive.open(room);

@@ -568,9 +568,17 @@ fn a_query_waits_for_a_client_that_sleeps() {
         bench.admit(&mut client, 0);
         bench.ap.tsf_started(at(bench.now));
         bench.steps();
-        bench.ap.power(place(0), PowerState::Asleep);
+        bench.ap.power(place(0), StaPowerManagement::PowerSave);
         assert_eq!(bench.steps(), "group Held, 0: link Held");
-        assert_eq!(bench.ap.polled(place(0)), BufferedTraffic::Clear);
+        assert_eq!(
+            bench.ap.polled(place(0), AssociationId::of_place(0)),
+            ApPolled::Holder
+        );
+        // Of another identifier than its own, a poll is nobody's.
+        assert_eq!(
+            bench.ap.polled(place(0), AssociationId::of_place(1)),
+            ApPolled::NotIts
+        );
         assert_eq!(bench.hear(&client.association()), "reply: association 30");
         // Our Response to its own does not wait.
         let request = client.sa_query(0, 9);
@@ -589,11 +597,17 @@ fn a_query_waits_for_a_client_that_sleeps() {
         // The client's association identifier is 1.
         assert_eq!(bench.frame[tim + 5], 0b10);
         if polls {
-            assert_eq!(bench.ap.polled(place(0)), BufferedTraffic::Buffered);
+            assert_eq!(
+                bench.ap.polled(place(0), AssociationId::of_place(0)),
+                ApPolled::Machine
+            );
             assert!(bench.steps().starts_with("0: protected query"));
-            assert_eq!(bench.ap.polled(place(0)), BufferedTraffic::Clear);
+            assert_eq!(
+                bench.ap.polled(place(0), AssociationId::of_place(0)),
+                ApPolled::Holder
+            );
         } else {
-            bench.ap.power(place(0), PowerState::Awake);
+            bench.ap.power(place(0), StaPowerManagement::Active);
             let did = bench.steps();
             assert!(did.contains("0: protected query"), "{did}");
         }
@@ -607,7 +621,7 @@ fn a_query_that_never_went_ends_too() {
     let mut bench = serving(&mut slot);
     let mut client = Client::wpa3(1);
     bench.admit(&mut client, 0);
-    bench.ap.power(place(0), PowerState::Asleep);
+    bench.ap.power(place(0), StaPowerManagement::PowerSave);
     bench.steps();
     bench.hear(&client.association());
     bench.reply_ended();

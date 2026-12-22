@@ -422,7 +422,7 @@ where
                 reason = "the receive ring's release proof: the block's reset"
             )]
             // SAFETY: `reset` is made only as the receive part of the radio
-            // domain's reset of the MAC block after a stop (`reset_halted_wifi_mac`), which
+            // domain's reset of the MAC block after a stop (`WifiOn::reset_halted`), which
             // takes the MAC's stop request, which takes the walker's edge,
             // which takes the walker's one start of a publication: the reset
             // followed this ring's edge and stop request. The ring holds the

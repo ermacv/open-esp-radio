@@ -79,14 +79,15 @@ use oer_protocols_ieee80211_contracts_port::{
     Ieee80211Capabilities, InterfaceLayout, InterfaceRights, InterfaceRole, Joins, KeyIs, KeyNow,
     KeyPlace as PortKeyPlace, LinkCommands, MpduLength, PLACES, PairwiseSlot, PortRate, PortSink,
     Ppdu, Publish, Published, RadioLayout, ReceiveOff, Received, RemainingLifetime, RetryPlan,
-    RulePlace, RxHeader, RxMetadata, Signal, Station as StationRole, Stopped, SupportedEdca,
+    RulePlace, RxHead, RxMetadata, Signal, Station as StationRole, Stopped, SupportedEdca,
     TbttEvent, TransmitGate, TxFacts, TxResponse, TxTypes, UnitHandle, WindowExponent,
     Withdrawn as PortWithdrawn,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_installation::Rest;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
-    RX_BLOCK_ACK_WINDOW, ReplyPlace, RxAgreements, RxBlockAckStorage, RxBlockAckTypes,
+    BankShare, RX_BLOCK_ACK_WINDOW, RxAgreements, RxBlockAckReply, RxBlockAckStorage,
+    RxBlockAckTypes, RxLane,
 };
 #[cfg(test)]
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayLane;
@@ -94,19 +95,21 @@ use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
 use oer_protocols_ieee80211_core_upper_mac::duplicate::RxDuplicateFilter;
 pub use oer_protocols_ieee80211_core_upper_mac::fragmentation::FragmentContext;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::Fragments;
-use oer_protocols_ieee80211_wire::address::Bssid;
-use oer_protocols_ieee80211_wire::block_ack::frame::{ADDBA_ACTION_BODY_LEN, BlockAckAction};
+use oer_protocols_ieee80211_wire::ap::PsPoll;
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::data::{
     DataInterfaceRole, LLC_SNAP_HEADER_LEN, MsduHeader, PeerQos, plan_data_encapsulation,
 };
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, MacHeader, QosAckPolicy};
 use oer_protocols_ieee80211_wire::he::BssColor;
+use oer_protocols_ieee80211_wire::management::AssociationId;
 #[cfg(test)]
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::{LinkProtection, Spp};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 
 use crate::events::{DataEvent, DataLoss};
 use crate::numbers::{LinkSpace, TxKey, TxNumbers};
@@ -249,9 +252,9 @@ pub trait Told<'id> {
     /// A key's write that waited for the air is written.
     fn key_ended(&mut self, end: KeyEnd);
 
-    /// The receive agreements owe a reply (an ADDBA Response or a DELBA):
-    /// the station's linked peer's `rx_reply` holds it.
-    fn reply_owed(&mut self);
+    /// The receive agreements owe `peer` a reply (an ADDBA Response or a
+    /// DELBA): its linked peer's `rx_reply` holds it.
+    fn reply_owed<const PEERS: usize>(&mut self, peer: Peer<PEERS>);
 
     /// A received management frame or EAPOL of `peer` (`None`: of no linked
     /// peer), read in place inside the round: it goes back to the ring
@@ -264,6 +267,10 @@ pub trait Told<'id> {
         frame: &Received<'_, M>,
     );
 
+    /// What an access point hears of its clients, before the frame that says
+    /// it goes its own way. A station's engine tells none.
+    fn client<const PEERS: usize>(&mut self, event: ClientEvent<PEERS>);
+
     /// The TID `peer`'s link named ([`UnnamedTids::name`]) has nothing in
     /// the port's places: `number` is the one its next data MPDU carries,
     /// for an ADDBA Request's Starting Sequence Number (IEEE Std
@@ -274,6 +281,19 @@ pub trait Told<'id> {
         tid: WmmUserPriority,
         number: SequenceNumber,
     );
+}
+
+/// What an access point's controller is told of a client from the frames the
+/// ring gave.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClientEvent<const PEERS: usize> {
+    /// The client said whether it listens: with its first frame, and as it
+    /// changes.
+    Power(Peer<PEERS>, StaPowerManagement),
+    /// The client asked for one frame, by the identifier it says is its own.
+    Polled(Peer<PEERS>, AssociationId),
+    /// Data or a PS-Poll came from an address that has no link.
+    Stranger(IndividualAddress),
 }
 
 /// What one section is lent: the port, the network's end, the rate policy,
@@ -364,6 +384,8 @@ pub trait Form: sealed::Sealed {
     type Places<K, const PEERS: usize>;
     /// What a linked peer's entry keeps of its link.
     type Entry<L, T>;
+    /// What an interface of the form has while its data flows.
+    type Run: Copy;
     /// The interface's pairwise key places as the form holds them, a place
     /// a peer, built once for the installation's life.
     type Keys<'id, T, const PEERS: usize>: KeyPlaces<'id>;
@@ -390,6 +412,7 @@ impl Form for Aggregating {
     type Role = StationRole;
     type Places<K, const PEERS: usize> = StationPlaces<K>;
     type Entry<L, T> = StationEntry<L>;
+    type Run = ();
     type Keys<'id, T, const PEERS: usize> = StationKey<'id, T>;
     type Rights<'id, const PEERS: usize, const GROUPS: usize, const AGREEMENTS: usize> =
         InterfaceRights<'id, StationRole, PEERS, GROUPS, AGREEMENTS>;
@@ -400,7 +423,9 @@ impl Form for Aggregating {
 impl Form for Singles {
     type Role = AccessPointRole;
     type Places<K, const PEERS: usize> = ApPlaces<K, PEERS>;
-    type Entry<L, T> = ClientLink<L>;
+    type Entry<L, T> = ClientEntry<L>;
+    /// Its own address, its BSSID.
+    type Run = IndividualAddress;
     type Keys<'id, T, const PEERS: usize> = ApKeys<'id, PEERS>;
     type Rights<'id, const PEERS: usize, const GROUPS: usize, const AGREEMENTS: usize> =
         InterfaceRights<'id, AccessPointRole, PEERS, GROUPS, AGREEMENTS>;
@@ -424,16 +449,32 @@ pub struct StationEntry<L> {
     numbers: TxNumbers,
 }
 
-/// An access point's link to one client: its address, its own, whether it
+/// An access point's link to one client: its address, whether it
 /// negotiated QoS, the port's link its frames are laid for and the link's
 /// transmit numbers. Its data is open: protection comes with the access
 /// point's keys.
 pub struct ClientLink<L> {
-    pub client: [u8; 6],
-    pub access_point: [u8; 6],
+    pub client: IndividualAddress,
     pub qos: PeerQos,
     pub port: L,
     pub numbers: TxNumbers,
+}
+
+/// What an access point's entry keeps of a client: its link and what its
+/// frames said.
+pub struct ClientEntry<L> {
+    link: ClientLink<L>,
+    /// When a frame of it last came, or its link was made.
+    heard: Instant,
+    told: PowerTold,
+}
+
+/// What the controller was last told of a client's power state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PowerTold {
+    /// Nothing: no frame of the client's came on this link.
+    Nothing,
+    Said(StaPowerManagement),
 }
 
 /// A station's transmit state: the plane.
@@ -703,10 +744,10 @@ impl<'id, I: InterfaceRole, K: Ieee80211Capabilities> RxBlockAckTypes
 }
 
 /// The receive agreements of the data: `AGREEMENTS` banks, each the port's
-/// slot's place, and the reorder's frames (its window; the engine's count
-/// keeps a place free for the frame that closes a hole).
-type Agreements<'id, I, K, const AGREEMENTS: usize, const WINDOW: usize> =
-    RxBlockAckStorage<'id, I, EngineAgreements<'id, I, K>, u8, AGREEMENTS, WINDOW, WINDOW>;
+/// slot's place, for the agreements of `PEERS` peers, and a cell for each
+/// place a port may have, since every unit the reorder retains is in one.
+type Agreements<'id, I, K, const PEERS: usize, const AGREEMENTS: usize, const WINDOW: usize> =
+    RxBlockAckStorage<'id, I, EngineAgreements<'id, I, K>, PEERS, AGREEMENTS, PLACES, WINDOW>;
 
 /// The radio's and the interface's places and parts, built once for the
 /// installation's life: they stay while the data flows and while it is
@@ -730,9 +771,8 @@ struct Places<
     /// frames with, at most one of a key ID; an access point's stay empty
     /// until step 16 installs its keys through the engine.
     groups: [GroupPlace<'id, F::Role, GroupKey>; GROUPS],
-    /// The receive agreements and the reorder: a station's, which phase B
-    /// alone admits; an access point's banks stay free.
-    agreements: Agreements<'id, F::Role, P::Caps, AGREEMENTS, WINDOW>,
+    /// The peers' receive agreements and the reorder.
+    agreements: Agreements<'id, F::Role, P::Caps, PEERS, AGREEMENTS, WINDOW>,
     /// The received units the engine holds for the network.
     receive: Receive<'id>,
     /// The interface's receive rule's place, off: the engine holds it idle,
@@ -759,7 +799,7 @@ impl<
         form: F::Places<P::Caps, PEERS>,
         keys: F::Keys<'id, T, PEERS>,
         groups: [GroupSlot<'id, F::Role>; GROUPS],
-        agreements: Agreements<'id, F::Role, P::Caps, AGREEMENTS, WINDOW>,
+        agreements: Agreements<'id, F::Role, P::Caps, PEERS, AGREEMENTS, WINDOW>,
         rule: ReceiveOff<'id, F::Role>,
         gate: TransmitGate<'id>,
         receive: Receive<'id>,
@@ -778,14 +818,14 @@ impl<
 
 /// The data's state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Data {
+enum Data<R> {
     /// The data is stopped: nothing is laid or published, and what the run
     /// wrote stays until the radio's stop.
     Stopped,
     /// The places rest, as before the first run.
     Rested,
-    /// The data flows.
-    Flowing,
+    /// The data flows, of an interface with `R`.
+    Flowing(R),
 }
 
 /// A link's state.
@@ -873,6 +913,9 @@ pub struct ReceivePolicy {
     /// How long a receive agreement's reorder holds a hole open before it
     /// gives the missing frames up.
     pub gap: Duration,
+    /// How many receive agreements one peer may have at once: the banks are
+    /// all the peers'.
+    pub agreements: BankShare,
     /// The most units the port's ring holds, which the composition builds
     /// it of: what a key's removal reads at most.
     pub ring: RingUnits,
@@ -951,13 +994,9 @@ pub struct Engine<
     budget: u8,
     /// The most units the port's ring holds.
     ring: RingUnits,
-    /// The links made and the keys removed: what receive agreements belong
-    /// to. A key's removal ends them as a link's end does, since what they
-    /// retain was received under it.
-    receiving: u8,
     /// The places, built once.
     places: Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, WINDOW>,
-    data: Data,
+    data: Data<F::Run>,
     /// Linked only while the data flows: a stop ends every link.
     entries: [Entry<EntryOf<P, F, T>>; PEERS],
     queues: TxQueues<M, POOL, PEERS>,
@@ -1166,7 +1205,6 @@ impl<
         slot.write(Self {
             budget: if budget == 0 { 1 } else { budget },
             ring,
-            receiving: 0,
             places,
             data: Data::Rested,
             entries: [const { Entry::Free }; PEERS],
@@ -1180,7 +1218,7 @@ impl<
         match self.data {
             Data::Stopped => DataPlace::Stopped(StoppedData(self)),
             Data::Rested => DataPlace::Rested(RestedData(self)),
-            Data::Flowing => DataPlace::Flowing(FlowingData(self)),
+            Data::Flowing(_) => DataPlace::Flowing(FlowingData(self)),
         }
     }
 
@@ -1209,7 +1247,7 @@ impl<
         &mut self,
     ) -> Option<&mut Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, WINDOW>> {
         match self.data {
-            Data::Flowing => Some(&mut self.places),
+            Data::Flowing(_) => Some(&mut self.places),
             Data::Stopped | Data::Rested => None,
         }
     }
@@ -1226,7 +1264,7 @@ impl<
     pub(crate) fn rx_held(&mut self) -> (usize, usize) {
         (
             self.places.receive.waiting(),
-            self.places.agreements.view().retained(),
+            self.places.agreements.retained(),
         )
     }
 
@@ -1409,7 +1447,6 @@ where
         link: EntryOf<P, F, T>,
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
-        self.receiving = self.receiving.wrapping_add(1);
         self.link_form(Seal(()), peer);
         *peer.slot(&mut self.entries) = Entry::Linked(Linked {
             link,
@@ -1421,6 +1458,21 @@ where
         // link ended charged them after the unlink.
         self.queues.reset_peer(peer);
         self.intake(turn)
+    }
+
+    /// End `peer`'s receive agreements: what they retain goes back
+    /// undelivered. Its caller opens a receive round after it.
+    fn end_agreements<N, R, E, C, D>(
+        &mut self,
+        peer: Peer<PEERS>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
+    ) {
+        let Places {
+            receive,
+            agreements,
+            ..
+        } = &mut self.places;
+        receive.end_agreements(turn.port, agreements, peer, turn.now);
     }
 
     /// What the network offers, into the queues while the pool has room;
@@ -1469,7 +1521,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         match self.data {
-            Data::Flowing => self.receive_round(Seal(()), Flow::Flowing, turn).rest,
+            Data::Flowing(_) => self.receive_round(Seal(()), Flow::Flowing, turn).rest,
             Data::Stopped | Data::Rested => Rest::Wake(None),
         }
     }
@@ -1667,10 +1719,10 @@ pub struct NamedTid<'a, E, const PEERS: usize> {
 }
 
 /// A reply the receive agreements owe, lent the controller's step.
-pub struct RxReply<'a, E> {
+pub struct RxReply<'a, E, const PEERS: usize> {
     engine: &'a mut E,
-    body: [u8; ADDBA_ACTION_BODY_LEN],
-    place: ReplyPlace,
+    reply: RxBlockAckReply,
+    lane: RxLane<PEERS>,
 }
 
 impl<
@@ -1686,19 +1738,16 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> RxReply<'_, engine!()>
+> RxReply<'_, engine!(), PEERS>
 {
     /// The Action body to send.
-    pub const fn body(&self) -> &[u8; ADDBA_ACTION_BODY_LEN] {
-        &self.body
+    pub const fn body(&self) -> &[u8] {
+        self.reply.body()
     }
 
     /// The reply went: it is owed no more.
     pub fn sent(self) {
-        {
-            let running = &mut self.engine.places;
-            running.agreements.view().sent(self.place);
-        }
+        self.engine.places.agreements.sent(self.lane);
     }
 }
 
@@ -1892,10 +1941,10 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self { engine, peer } = self;
+        engine.end_agreements(peer, turn);
         engine.unlink(peer, turn);
         let groups = engine.end_keys(Seal(()), peer, turn.port);
-        // Each of these opens a receive round, in which the link's receive
-        // agreements end: what the reorder retains goes back.
+        // Each of these opens a receive round.
         let received = match (engine.write_waiting(turn), groups) {
             // The pairwise key is removed too, and the ring read after both.
             (Some(rest), _) => rest,
@@ -1988,13 +2037,12 @@ where
     /// The reply the receive agreements owe the peer (an ADDBA Response
     /// or a DELBA body), when they owe one: the controller sends it, then
     /// says so ([`RxReply::sent`]).
-    pub fn rx_reply(&mut self) -> Option<RxReply<'_, engine!()>> {
-        let running = &mut self.engine.places;
-        let reply = running.agreements.view().next_reply()?;
+    pub fn rx_reply(&mut self) -> Option<RxReply<'_, engine!(), PEERS>> {
+        let (lane, reply) = self.engine.places.agreements.next_reply(self.peer.0)?;
         Some(RxReply {
             engine: &mut *self.engine,
-            body: reply.body,
-            place: reply.place,
+            reply,
+            lane,
         })
     }
 
@@ -2210,8 +2258,29 @@ where
 impl<
     'a,
     'id,
-    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    F: Form,
+    P: EnginePort<'id, 1, BYTES, FRAMES, Layout = StationLayout<GROUPS, AGREEMENTS>>,
+    T,
+    const POOL: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const WINDOW: usize,
+> RestedData<'a, station!()>
+{
+    /// The data flows.
+    pub fn flows(self) -> FlowingData<'a, station!()> {
+        let engine = self.0;
+        engine.data = Data::Flowing(());
+        FlowingData(engine)
+    }
+}
+
+impl<
+    'a,
+    'id,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES, Layout = AccessPointLayout<PEERS, GROUPS, AGREEMENTS>>,
     T,
     const PEERS: usize,
     const POOL: usize,
@@ -2221,24 +2290,13 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
-> RestedData<'a, engine!()>
-where
-    engine!(): Sections<
-            'id,
-            P,
-            M,
-            PEERS,
-            Rights = F::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
-            Key = T,
-            Role = F::Role,
-        >,
-    P::Ack: Copy,
-    P::Denial: Copy,
+> RestedData<'a, access_point!()>
 {
-    /// The data flows.
-    pub fn flows(self) -> FlowingData<'a, engine!()> {
+    /// The data of the access point at `address` flows, its BSSID: the
+    /// frames to it are read, a stranger's too.
+    pub fn flows(self, address: IndividualAddress) -> FlowingData<'a, access_point!()> {
         let engine = self.0;
-        engine.data = Data::Flowing;
+        engine.data = Data::Flowing(address);
         FlowingData(engine)
     }
 }
@@ -2381,7 +2439,12 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self { engine, peer } = self;
-        engine.link(peer, link, turn)
+        let entry = ClientEntry {
+            link,
+            heard: turn.now,
+            told: PowerTold::Nothing,
+        };
+        engine.link(peer, entry, turn)
     }
 }
 
@@ -2521,10 +2584,10 @@ where
     P::Denial: Copy,
 {
     /// Remove the link's key: the intake stands, its frames are refused from
-    /// now on, and once nothing protected
-    /// is on the air the key is removed; then what the arenas hold
-    /// unpublished goes home, the link's receive agreements end, what they
-    /// retained goes back undelivered, and the slot is empty
+    /// now on, its receive agreements end, what they retained goes back
+    /// undelivered, and once nothing protected is on the air the key is
+    /// removed; then what the arenas hold unpublished goes home, and the
+    /// slot is empty
     /// ([`Told::key_ended`] with [`KeyEnd::Removed`]). What the ring held of
     /// the key is read before that, and refused: protected data finds
     /// no key from then on and is refused, sent or received.
@@ -2544,10 +2607,40 @@ where
         }
         // What the agreements retain was received under the key, and what
         // the fragments' contexts hold.
-        engine.receiving = engine.receiving.wrapping_add(1);
+        engine.end_agreements(ACCESS_POINT, turn);
         engine.forget_fragments();
+        let received = match engine.write_waiting(turn) {
+            Some(rest) => rest,
+            None => engine.receive_flowing(turn),
+        };
         let places = engine.advance_places(turn);
-        earliest(places, engine.intake(turn))
+        earliest(earliest(received, places), engine.intake(turn))
+    }
+}
+
+/// What is asked of an access point's client.
+impl<
+    'a,
+    'id,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES, Layout = AccessPointLayout<PEERS, GROUPS, AGREEMENTS>>,
+    T,
+    const PEERS: usize,
+    const POOL: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    M,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const WINDOW: usize,
+> LinkedPeer<'a, access_point!(), PEERS>
+{
+    /// When a frame of the client last came, or else when its link was made.
+    /// `None` never for a linked peer's handle, which borrows the engine.
+    pub fn last_heard(&self) -> Option<Instant> {
+        match self.peer.entry(&self.engine.entries) {
+            Entry::Linked(linked) => Some(linked.link.heard),
+            Entry::Free => None,
+        }
     }
 }
 
@@ -2775,7 +2868,7 @@ where
             },
             StationKey::new(pairwise),
             groups,
-            RxBlockAckStorage::new(agreements, policy.gap),
+            RxBlockAckStorage::new(agreements, policy.gap, policy.agreements),
             rule,
             gate,
             Receive::new(policy.late, Fragments::new(fragments, policy.reassembly)),
@@ -2830,51 +2923,26 @@ where
             ..
         } = &mut self.places;
         // The access point's frames to the station or to a group, while it
-        // is linked.
-        let link = plane.current().map(|link| {
-            (
-                link.header.bssid(),
-                link.header.source(),
-                link.header.protection(),
-                link.header.peer_qos(),
-                link.management,
-            )
-        });
-        let (carrying, accepted) = match &mut self.entries {
-            [Entry::Linked(linked)] => (Some(linked.carrying), Some(&mut linked.accepted)),
-            [Entry::Free] => (None, None),
-        };
-        // A QoS link admits receive agreements; without a link, or a BSSID
-        // that is no individual address, the agreements end.
-        let bssid = link.and_then(|(bssid, ..)| Bssid::new(IndividualAddress::new(bssid)?));
-        let reorder = Reorder {
-            agreements,
-            local: link.map_or([0; 6], |(_, own, ..)| own.octets()),
-            bssid,
-            admitted: match link {
-                Some((.., PeerQos::Qos, _)) => RxAgreements::Admitted,
-                _ => RxAgreements::Declined,
-            },
-            link: carrying.and(bssid).map(|_| self.receiving),
-        };
-        let senders = match (link, carrying, accepted) {
-            (Some((bssid, own, protection, _, management)), Some(carrying), Some(accepted)) => {
-                Some(FromAccessPoint {
-                    bssid,
+        // is linked at an individual address.
+        let senders = match (plane.current(), &mut self.entries) {
+            (Some(link), [Entry::Linked(linked)]) => IndividualAddress::new(link.header.bssid())
+                .map(|address| FromAccessPoint {
                     peer: RxPeer {
                         peer: ACCESS_POINT,
-                        own,
-                        protection,
-                        management,
-                        carrying,
+                        address,
+                        own: link.header.source(),
+                        protection: link.header.protection(),
+                        management: link.management,
+                        carrying: linked.carrying,
+                        agreements: admitted(link.header.peer_qos()),
                     },
                     pairwise: keys.received(),
                     groups,
-                    accepted,
-                })
-            }
+                    accepted: &mut linked.accepted,
+                }),
             _ => None,
         };
+        let from = senders.as_ref().map(|from| from.peer);
         receive.round(
             turn.port,
             turn.network,
@@ -2882,18 +2950,25 @@ where
             turn.now,
             Links {
                 flow,
-                verified,
+                verified: from.zip(verified),
                 senders,
-                reorder: Reordering::Station(reorder),
+                agreements,
             },
         )
+    }
+}
+
+/// Whether a link's receive agreements are admitted: a QoS link's are.
+const fn admitted(qos: PeerQos) -> RxAgreements {
+    match qos {
+        PeerQos::Qos => RxAgreements::Admitted,
+        PeerQos::NonQos => RxAgreements::Declined,
     }
 }
 
 /// The one sender a linked station hears, its access point: its frames to
 /// the station or to a group.
 struct FromAccessPoint<'a, 'id, const GROUPS: usize> {
-    bssid: Eui48,
     peer: RxPeer<1>,
     pairwise: Option<&'a mut CcmpRxReplayState>,
     groups: &'a mut [GroupPlace<'id, StationRole, GroupKey>; GROUPS],
@@ -2901,16 +2976,20 @@ struct FromAccessPoint<'a, 'id, const GROUPS: usize> {
 }
 
 impl<const GROUPS: usize> Senders<1> for Option<FromAccessPoint<'_, '_, GROUPS>> {
-    fn of(&self, header: &RxHeader) -> Option<RxPeer<1>> {
+    fn of(&self, receiver: Eui48, transmitter: Eui48) -> Option<RxPeer<1>> {
         let from = self.as_ref()?;
-        let to_us =
-            header.receiver == from.peer.own || IndividualAddress::new(header.receiver).is_none();
-        (header.transmitter == from.bssid && to_us).then_some(from.peer)
+        let to_us = receiver == from.peer.own || IndividualAddress::new(receiver).is_none();
+        (transmitter == from.peer.address.get() && to_us).then_some(from.peer)
+    }
+
+    /// A station has no clients.
+    fn heard<M>(&mut self, _view: &Received<'_, M>, _now: Instant) -> Option<ClientEvent<1>> {
+        None
     }
 
     fn carrying(&self, transmitter: Eui48) -> Option<Carrying> {
         let from = self.as_ref()?;
-        (transmitter == from.bssid).then_some(from.peer.carrying)
+        (transmitter == from.peer.address.get()).then_some(from.peer.carrying)
     }
 
     fn checks(&mut self, _peer: Peer<1>, under: Option<KeyName>) -> Option<Checks<'_>> {
@@ -2933,41 +3012,105 @@ impl<const GROUPS: usize> Senders<1> for Option<FromAccessPoint<'_, '_, GROUPS>>
     }
 }
 
-/// The senders of an access point, its linked clients: their frames to it.
-struct Clients<'a, L, const PEERS: usize>(&'a mut [Entry<ClientLink<L>>; PEERS]);
+/// The senders of an access point at `bssid`, its linked clients: their frames
+/// to it.
+struct Clients<'a, L, const PEERS: usize> {
+    entries: &'a mut [Entry<ClientEntry<L>>; PEERS],
+    /// None while the data does not flow: then nothing is anyone's.
+    bssid: Option<IndividualAddress>,
+}
 
-impl<L, const PEERS: usize> Senders<PEERS> for Clients<'_, L, PEERS> {
-    fn of(&self, header: &RxHeader) -> Option<RxPeer<PEERS>> {
-        Peer::<PEERS>::every().find_map(|peer| match peer.entry(self.0) {
-            Entry::Linked(linked)
-                if header.transmitter == Eui48::new(linked.link.client)
-                    && header.receiver == Eui48::new(linked.link.access_point) =>
-            {
-                Some(RxPeer {
-                    peer,
-                    own: header.receiver,
-                    protection: LinkProtection::Open,
-                    management: FrameProtection::Unprotected,
-                    carrying: linked.carrying,
-                })
-            }
-            _ => None,
-        })
-    }
-
-    fn carrying(&self, transmitter: Eui48) -> Option<Carrying> {
-        self.0.iter().find_map(|entry| match entry {
-            Entry::Linked(linked) if transmitter == Eui48::new(linked.link.client) => {
-                Some(linked.carrying)
+impl<L, const PEERS: usize> Clients<'_, L, PEERS> {
+    /// The linked client at `transmitter`.
+    fn at(&self, transmitter: Eui48) -> Option<(Peer<PEERS>, &Linked<ClientEntry<L>>)> {
+        Peer::<PEERS>::every().find_map(|peer| match peer.entry(self.entries) {
+            Entry::Linked(linked) if transmitter == linked.link.link.client.get() => {
+                Some((peer, linked))
             }
             Entry::Linked(_) | Entry::Free => None,
         })
     }
 
+    /// The same, lent.
+    fn at_mut(&mut self, transmitter: Eui48) -> Option<(Peer<PEERS>, &mut Linked<ClientEntry<L>>)> {
+        Peer::<PEERS>::every()
+            .zip(self.entries.iter_mut())
+            .find_map(|(peer, entry)| match entry {
+                Entry::Linked(linked) if transmitter == linked.link.link.client.get() => {
+                    Some((peer, linked))
+                }
+                Entry::Linked(_) | Entry::Free => None,
+            })
+    }
+}
+
+impl<L, const PEERS: usize> Senders<PEERS> for Clients<'_, L, PEERS> {
+    fn of(&self, receiver: Eui48, transmitter: Eui48) -> Option<RxPeer<PEERS>> {
+        let own = self.bssid?.get();
+        if receiver != own {
+            return None;
+        }
+        let (peer, linked) = self.at(transmitter)?;
+        Some(RxPeer {
+            peer,
+            address: linked.link.link.client,
+            agreements: admitted(linked.link.link.qos),
+            own,
+            protection: LinkProtection::Open,
+            management: FrameProtection::Unprotected,
+            carrying: linked.carrying,
+        })
+    }
+
+    fn heard<M>(&mut self, view: &Received<'_, M>, now: Instant) -> Option<ClientEvent<PEERS>> {
+        let own = self.bssid?.get();
+        let header = match view.head {
+            RxHead::Frame(header) => header,
+            RxHead::Control(_) => {
+                let poll = PsPoll::parse(view.bytes).filter(|poll| poll.receiver == own)?;
+                return match self.at_mut(poll.transmitter) {
+                    Some((peer, linked)) => {
+                        linked.link.heard = now;
+                        Some(ClientEvent::Polled(peer, poll.association))
+                    }
+                    None => IndividualAddress::new(poll.transmitter).map(ClientEvent::Stranger),
+                };
+            }
+        };
+        let data = header.control.is_data();
+        // A data frame to an access point is To DS (IEEE Std 802.11-2020,
+        // 9.2.4.1.4); a management frame has neither bit.
+        if header.receiver != own || header.control.ds() != u16::from(data) {
+            return None;
+        }
+        let Some((peer, linked)) = self.at_mut(header.transmitter) else {
+            return IndividualAddress::new(header.transmitter)
+                .filter(|_| data)
+                .map(ClientEvent::Stranger);
+        };
+        linked.link.heard = now;
+        let said = if header.control.fields().power_management() {
+            StaPowerManagement::PowerSave
+        } else {
+            StaPowerManagement::Active
+        };
+        // It holds from the end of a frame exchange on: not while more
+        // fragments follow (IEEE Std 802.11-2020, 11.2.3.2).
+        if header.control.more_fragments() || linked.link.told == PowerTold::Said(said) {
+            return None;
+        }
+        linked.link.told = PowerTold::Said(said);
+        Some(ClientEvent::Power(peer, said))
+    }
+
+    fn carrying(&self, transmitter: Eui48) -> Option<Carrying> {
+        self.at(transmitter).map(|(_, linked)| linked.carrying)
+    }
+
     /// A client's key is not the engine's yet: its protected frames are
     /// refused, no key.
     fn checks(&mut self, peer: Peer<PEERS>, _under: Option<KeyName>) -> Option<Checks<'_>> {
-        match peer.slot(self.0) {
+        match peer.slot(self.entries) {
             Entry::Linked(linked) => Some(Checks {
                 key: None,
                 accepted: &mut linked.accepted,
@@ -3010,7 +3153,7 @@ where
         network: &N,
         memory: &M,
     ) -> Result<QueueId<1>, IntakeRefusal> {
-        let (Data::Flowing, [Entry::Linked(_)]) = (&self.data, &self.entries) else {
+        let (Data::Flowing(()), [Entry::Linked(_)]) = (&self.data, &self.entries) else {
             return Err(IntakeRefusal::NoLink);
         };
         self.places
@@ -3034,7 +3177,7 @@ where
         taken: &mut u8,
     ) -> u8 {
         let Self {
-            data: Data::Flowing,
+            data: Data::Flowing(_),
             places:
                 Places {
                     form: StationPlaces { plane },
@@ -3053,7 +3196,6 @@ where
                 ],
             queues,
             budget,
-            receiving: _,
             ring: _,
             _fits: _,
         } = self
@@ -3135,7 +3277,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Publishing {
         let Self {
-            data: Data::Flowing,
+            data: Data::Flowing(_),
             places:
                 Places {
                     form: StationPlaces { plane },
@@ -3187,7 +3329,7 @@ where
             [Entry::Free] => None,
         };
         match self.data {
-            Data::Flowing => self.queues.select(hold),
+            Data::Flowing(()) => self.queues.select(hold),
             Data::Stopped | Data::Rested => None,
         }
     }
@@ -3206,7 +3348,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
         let Self {
-            data: Data::Flowing,
+            data: Data::Flowing(_),
             places:
                 Places {
                     form: StationPlaces { plane },
@@ -3243,7 +3385,7 @@ where
     }
 
     fn write_key(&mut self, _seal: Seal, port: &mut P) -> Option<KeyEnd> {
-        let Data::Flowing = self.data else {
+        let Data::Flowing(_) = self.data else {
             return None;
         };
         // A key is written only while nothing protected is on the air: the
@@ -3345,7 +3487,7 @@ where
     }
 
     fn tell_drained<C: Told<'id>>(&mut self, _seal: Seal, port: &P, told: &mut C) {
-        let (Data::Flowing, [Entry::Linked(linked)]) = (&self.data, &mut self.entries) else {
+        let (Data::Flowing(()), [Entry::Linked(linked)]) = (&self.data, &mut self.entries) else {
             return;
         };
         let Hold::Draining(tid) = linked.hold else {
@@ -3398,14 +3540,14 @@ where
         network: &N,
         memory: &M,
     ) -> Result<QueueId<PEERS>, IntakeRefusal> {
-        let Data::Flowing = self.data else {
+        let Data::Flowing(_) = self.data else {
             return Err(IntakeRefusal::NoLink);
         };
         let frame = network.frame(memory, network.length(memory));
         let (header, _) = MsduHeader::parse(frame).map_err(|_| IntakeRefusal::ShortFrame)?;
         let found = Peer::<PEERS>::every().find_map(|peer| match peer.entry(&self.entries) {
-            Entry::Linked(linked) if Eui48::new(linked.link.client) == header.destination => {
-                Some((peer, linked.link.qos))
+            Entry::Linked(linked) if linked.link.link.client.get() == header.destination => {
+                Some((peer, linked.link.link.qos))
             }
             _ => None,
         });
@@ -3432,7 +3574,7 @@ where
         taken: &mut u8,
     ) -> u8 {
         let Self {
-            data: Data::Flowing,
+            data: Data::Flowing(own),
             places: Places { form, gate, .. },
             entries,
             queues,
@@ -3477,18 +3619,18 @@ where
             let record = Frame {
                 peer: queue.peer(),
                 tid,
-                sequence: linked.link.numbers.next(tid),
+                sequence: linked.link.link.numbers.next(tid),
                 link: *queue.peer().entry(&form.generations),
                 psdu: 0,
                 admitted: turn.now,
                 attempts: 0,
                 singles: 0,
             };
-            let refusal = match Self::lay(turn.port, &linked.link, record, frame) {
+            let refusal = match Self::lay(turn.port, *own, &linked.link.link, record, frame) {
                 Ok(()) => {
                     // The number the MPDU carries is drawn now that it is
                     // laid.
-                    let _number: SequenceNumber = linked.link.numbers.counter(tid).take();
+                    let _number: SequenceNumber = linked.link.link.numbers.counter(tid).take();
                     None
                 }
                 Err(Laying::Refused(reason)) => Some(reason),
@@ -3513,7 +3655,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Publishing {
         let Self {
-            data: Data::Flowing,
+            data: Data::Flowing(_),
             places: Places { form, gate, .. },
             entries,
             ..
@@ -3585,7 +3727,7 @@ where
     }
 
     fn next_queue(&self, _seal: Seal) -> Option<QueueId<PEERS>> {
-        let Data::Flowing = self.data else {
+        let Data::Flowing(_) = self.data else {
             return None;
         };
         self.queues.select(None)
@@ -3605,7 +3747,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
         let Self {
-            data: Data::Flowing,
+            data: Data::Flowing(_),
             places: Places { form, .. },
             entries,
             queues,
@@ -3671,7 +3813,7 @@ where
         if let Entry::Linked(linked) = peer.entry(&self.entries) {
             self.places
                 .receive
-                .forget_fragments(Eui48::new(linked.link.client));
+                .forget_fragments(linked.link.link.client.get());
         }
         // What the port holds of the client on a free hardware queue is
         // withdrawn; a single on the air settles at its end without a
@@ -3707,15 +3849,21 @@ where
             Links {
                 flow,
                 verified: None,
-                senders: Clients(&mut self.entries),
-                reorder: Reordering::<'_, 'id, P::Caps, AGREEMENTS, WINDOW>::AccessPoint,
+                agreements: &mut running.agreements,
+                senders: Clients {
+                    entries: &mut self.entries,
+                    bssid: match self.data {
+                        Data::Flowing(own) => Some(own),
+                        Data::Stopped | Data::Rested => None,
+                    },
+                },
             },
         )
     }
 
     fn own_number(&mut self, _seal: Seal, peer: Peer<PEERS>) -> Option<SequenceNumber> {
         match peer.slot(&mut self.entries) {
-            Entry::Linked(linked) => linked.link.numbers.take(LinkSpace::Station),
+            Entry::Linked(linked) => linked.link.link.numbers.take(LinkSpace::Station),
             Entry::Free => None,
         }
     }
@@ -3727,7 +3875,7 @@ where
         tid: WmmUserPriority,
     ) -> Result<(), NoSpace> {
         match peer.slot(&mut self.entries) {
-            Entry::Linked(linked) if linked.link.numbers.qos() => {
+            Entry::Linked(linked) if linked.link.link.numbers.qos() => {
                 linked.hold = Hold::Draining(tid);
                 Ok(())
             }
@@ -3736,7 +3884,7 @@ where
     }
 
     fn tell_drained<C: Told<'id>>(&mut self, _seal: Seal, port: &P, told: &mut C) {
-        let Data::Flowing = self.data else {
+        let Data::Flowing(_) = self.data else {
             return;
         };
         for peer in Peer::<PEERS>::every() {
@@ -3753,7 +3901,7 @@ where
             if queue.laid.get() != 0 || queue.hardware != HardwareIs::Free {
                 continue;
             }
-            let number = linked.link.numbers.next(tid);
+            let number = linked.link.link.numbers.next(tid);
             linked.hold = Hold::Named(tid, number);
             told.tid_named(peer, tid, number);
         }
@@ -3810,7 +3958,7 @@ where
             // through it.
             ApKeys(pairwise),
             groups,
-            RxBlockAckStorage::new(agreements, policy.gap),
+            RxBlockAckStorage::new(agreements, policy.gap, policy.agreements),
             rule,
             gate,
             Receive::new(policy.late, Fragments::new(fragments, policy.reassembly)),
@@ -3824,6 +3972,7 @@ where
     /// caller draws the number once the port took it.
     fn lay(
         port: &mut P,
+        own: IndividualAddress,
         link: &ClientLink<P::Link<AccessPointRole>>,
         mut record: Frame<PEERS>,
         frame: &[u8],
@@ -3834,8 +3983,8 @@ where
         };
         let encapsulation = plan_data_encapsulation(
             DataInterfaceRole::AccessPoint,
-            Eui48::new(link.access_point),
-            Eui48::new(link.access_point),
+            own.get(),
+            own.get(),
             msdu_header,
             tid,
             link.qos,
@@ -3879,7 +4028,7 @@ enum Laying {
 
 impl<K, const PEERS: usize> ApPlaces<K, PEERS> {
     /// `record` is of its client's current link.
-    fn holds<L>(&self, entries: &[Entry<ClientLink<L>>; PEERS], record: &Frame<PEERS>) -> bool {
+    fn holds<L>(&self, entries: &[Entry<ClientEntry<L>>; PEERS], record: &Frame<PEERS>) -> bool {
         matches!(record.peer.entry(entries), Entry::Linked(_))
             && *record.peer.entry(&self.generations) == record.link
     }
@@ -3908,7 +4057,7 @@ enum Head<const PEERS: usize> {
 /// at its client's single rate.
 struct Singling<'a, 'r, K, L, R, D, const PEERS: usize> {
     form: &'a ApPlaces<K, PEERS>,
-    entries: &'a [Entry<ClientLink<L>>; PEERS],
+    entries: &'a [Entry<ClientEntry<L>>; PEERS],
     rates: &'r mut R,
     now: Instant,
     head: Head<PEERS>,
@@ -4038,15 +4187,17 @@ impl<L: core::fmt::Debug> Keyed for StationEntry<L> {
 }
 
 #[cfg(test)]
-impl<L: core::fmt::Debug> Keyed for ClientLink<L> {
+impl<L: core::fmt::Debug> Keyed for ClientEntry<L> {
     fn key(&self) -> std::string::String {
+        let link = &self.link;
         std::format!(
-            "{:?}|{:?}|{:?}|{:?}|{:?}",
-            self.client,
-            self.access_point,
-            self.qos,
-            self.port,
-            self.numbers.state_key()
+            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            link.client,
+            link.qos,
+            link.port,
+            link.numbers.state_key(),
+            self.heard,
+            self.told
         )
     }
 }
@@ -4097,7 +4248,7 @@ where
                 match self.data {
                     Data::Stopped => "stopped",
                     Data::Rested => "rested",
-                    Data::Flowing => "flowing",
+                    Data::Flowing(_) => "flowing",
                 },
                 &self.places
             )
@@ -4123,9 +4274,7 @@ where
 
 mod receive;
 pub use receive::{AMSDU_MSDUS, CopyPermit, EthernetSpan, LendPermit, Room, RxRefusal, RxRefusals};
-use receive::{
-    Checks, Flow, KeyName, Links, Receive, Reorder, Reordering, Ring, Rounded, RxPeer, Senders,
-};
+use receive::{Checks, Flow, KeyName, Links, Receive, Ring, Rounded, RxPeer, Senders};
 
 #[cfg(test)]
 mod tests;

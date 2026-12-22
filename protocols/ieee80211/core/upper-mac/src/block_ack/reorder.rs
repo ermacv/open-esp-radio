@@ -274,31 +274,6 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         Some((released, next_sequence))
     }
 
-    /// Decide whether the caller must reserve backing storage before
-    /// [`Self::ingest`].
-    ///
-    /// The next expected sequence is released immediately. A forward
-    /// sequence requires backing for its gap; a window advance may then
-    /// release it with a complete run in the same input. The release names
-    /// that same backing slot even when `buffered` is false. A stale MPDU is
-    /// rejected by `ingest` and never needs backing.
-    pub fn retains_on_ingest(&self, sequence: SequenceNumber) -> Result<bool, RxReorderError> {
-        let distance = self.next_sequence.forward_distance(sequence);
-        if distance >= SequenceNumber::HALF_SPACE {
-            return Ok(false);
-        }
-        if distance < self.window.get() && self.has_sequence(sequence) {
-            return Err(RxReorderError::DuplicateSequence(sequence));
-        }
-        let distance_after_advance = if distance >= self.window.get() {
-            // A window is at least one, so `window - 1` does not wrap.
-            self.window.get().wrapping_sub(1)
-        } else {
-            distance
-        };
-        Ok(distance_after_advance != 0)
-    }
-
     /// Consume the common in-order MPDU without building a release list.
     ///
     /// A buffered successor still requires [`Self::ingest`], because the

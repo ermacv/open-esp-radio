@@ -10,6 +10,6 @@ the one network. No image composes it today ([network](../../docs/network.md)).
 | `port/` | Stack-neutral owned `NetDevice`, Ethernet views, link epochs and typed refusals (`oer-protocols-network-port`) |
 | `wire/` | Ethernet, VLAN, ARP, IP, ICMP echo and transport header fields, DHCP messages, the Internet checksum (`oer-protocols-network-wire`) |
 | `core/` | A sans-IO core with one owner: ARP, IPv4, UDP, TCP, a DHCPv4 client or server and ICMP echo over one interface (`oer-protocols-network-core`) |
-| `runtime/` | The task that owns the core, its channel sockets and its local producer (`oer-protocols-network-runtime`) |
+| `runtime/` | The task that owns the core, its channel sockets, its TCP seats and its local producer (`oer-protocols-network-runtime`) |
 
 A network instance does not create another physical radio owner.

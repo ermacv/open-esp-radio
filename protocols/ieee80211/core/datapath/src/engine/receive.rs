@@ -43,11 +43,13 @@
 //! waits, taken, behind what already waits, in the order of the moment each
 //! began to wait (`design/engine-model-rx.py`, `tasks/205`):
 //!
-//! - a newcomer from the ring keeps a place (lent or waiting) only while a
-//!   place stays free after it, the place the control plane passes
-//!   through; at the last place it is copied, when nothing waits and the
-//!   network can copy it, or refused ([`RxRefusal::NoPlaceToWait`]); a unit
-//!   the reorder lets go waits, or is lent, in the place it already holds;
+//! - a unit keeps a place (lent or waiting) only while a place stays free
+//!   beside all that are taken, the place the control plane passes through;
+//!   in the last place it is copied, when nothing waits and the network can
+//!   copy it, or refused ([`RxRefusal::NoPlaceToWait`]);
+//! - a newcomer the reorder retains in the last place makes the agreement
+//!   whose hole is the oldest, of all peers', stop waiting: what it retained
+//!   behind the hole goes, and its first unit is the one in the last place;
 //! - a unit that waited `late` (the composition's policy value) from its
 //!   own moment is refused at the head ([`RxRefusal::Late`]), every late
 //!   head in one round;
@@ -57,8 +59,8 @@
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_port::{
-    DataPlanePort, EthernetAddresses, Lendable, Received, Rest as PortRest, Round, RxCryptoStatus,
-    RxEvidence, RxHead, RxHeader, RxMetadata, UnitHandle,
+    DataPlanePort, EthernetAddresses, InterfaceRole, Lendable, Received, Rest as PortRest, Round,
+    RxCryptoStatus, RxEvidence, RxHead, RxHeader, RxMetadata, UnitHandle,
 };
 use oer_protocols_ieee80211_core_installation::Rest;
 use oer_protocols_ieee80211_wire::ccmp::{
@@ -66,24 +68,23 @@ use oer_protocols_ieee80211_wire::ccmp::{
 };
 use oer_protocols_ieee80211_wire::data::{DataInterfaceRole, decapsulate_data_frames};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
+use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
-use super::{Agreements, Carrying, Network, Peer, Told};
+use super::{Agreements, Carrying, ClientEvent, Network, Peer, Told};
 use oer_protocols_ieee802_wire::IndividualAddress;
-use oer_protocols_ieee80211_contracts_port::Station as StationRole;
 
 mod pressure;
 use oer_protocols_ieee80211_contracts_port::Ieee80211Capabilities;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
-    RxAgreements, RxBlockAckRefused, RxDisposition, RxView,
+    RxAgreements, RxDisposition, RxLane, RxOffer, RxReplyOwed,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpReplayLane, CcmpRxReplayState};
 use oer_protocols_ieee80211_core_upper_mac::duplicate::{RetrySubfield, RxDuplicateFilter};
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::{
     Fragment, Fragments, Joined, Lane, MoreFragments, WholeMsdu,
 };
-use oer_protocols_ieee80211_wire::address::Bssid;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
-    BlockAckAction, DelbaInitiator, parse_block_ack_action,
+    BlockAckAction, DelbaInitiator, parse_block_ack_action, parse_compressed_block_ack_request,
 };
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::qos::Tid;
@@ -191,8 +192,7 @@ pub enum RxRefusal {
     Undecapsulable,
     /// An A-MSDU of more than [`AMSDU_MSDUS`] MSDUs.
     AmsduTooLong,
-    /// The reorder gave it back: an old frame, a duplicate, or a frame it
-    /// would retain with no place free beyond the hole's.
+    /// The reorder gave it back: an old frame or a duplicate.
     Reorder,
     /// The unit's place could not be read or written.
     Place,
@@ -245,6 +245,8 @@ impl RxRefusals {
 pub(super) struct RxPeer<const PEERS: usize> {
     /// The peer.
     pub(super) peer: Peer<PEERS>,
+    /// The address its frames come from.
+    pub(super) address: IndividualAddress,
     /// The interface's own address.
     pub(super) own: Eui48,
     /// Whether its data is protected.
@@ -253,6 +255,8 @@ pub(super) struct RxPeer<const PEERS: usize> {
     pub(super) management: FrameProtection,
     /// Whether its data goes, or the controller holds the link.
     pub(super) carrying: Carrying,
+    /// Whether its receive agreements are admitted: a QoS link's are.
+    pub(super) agreements: RxAgreements,
 }
 
 /// What a link remembers of its peer's frames, for the checks of the next.
@@ -295,9 +299,13 @@ pub enum Ring {
 /// The linked peers a round's frames are from, as the form's links know
 /// them.
 pub(super) trait Senders<const PEERS: usize> {
-    /// Who sent a frame of `header` to this interface; `None` for a frame
-    /// of no link of ours.
-    fn of(&self, header: &RxHeader) -> Option<RxPeer<PEERS>>;
+    /// Who sent a frame from `transmitter` to `receiver`, this interface or
+    /// a group of it; `None` for a frame of no link of ours.
+    fn of(&self, receiver: Eui48, transmitter: Eui48) -> Option<RxPeer<PEERS>>;
+
+    /// What a frame says of a client, beside its own way: a station hears
+    /// none.
+    fn heard<M>(&mut self, view: &Received<'_, M>, now: Instant) -> Option<ClientEvent<PEERS>>;
 
     /// Whether the link of the peer at `transmitter` carries; `None` for one
     /// of no link of ours.
@@ -317,52 +325,24 @@ pub enum Flow {
     Stopping,
 }
 
-/// What a round knows of the links: the data's flow, a frame's linked
-/// peer, and a station's receive agreements.
+/// What a round knows of the links: the data's flow, a frame's linked peer
+/// and the peers' receive agreements.
 pub(super) struct Links<
     'a,
     'id,
     S,
+    I: InterfaceRole,
     K: Ieee80211Capabilities,
+    const PEERS: usize,
     const BANKS: usize,
     const WINDOW: usize,
 > {
     pub(super) flow: Flow,
-    /// A Block Ack Action of the link the controller verified, for the
+    /// A Block Ack Action of a peer the controller verified, for the
     /// agreements.
-    pub(super) verified: Option<BlockAckAction>,
+    pub(super) verified: Option<(RxPeer<PEERS>, BlockAckAction)>,
     pub(super) senders: S,
-    pub(super) reorder: Reordering<'a, 'id, K, BANKS, WINDOW>,
-}
-
-/// Whose data a round reads: a station's, with its receive agreements, or
-/// an access point's, which has none in phase B.
-pub(super) enum Reordering<
-    'a,
-    'id,
-    K: Ieee80211Capabilities,
-    const BANKS: usize,
-    const WINDOW: usize,
-> {
-    Station(Reorder<'a, 'id, K, BANKS, WINDOW>),
-    AccessPoint,
-}
-
-/// A station's receive agreements, lent a round: the reorder, the
-/// station's address and its access point's, whether it admits agreements,
-/// and its link's generation (`None` without a link).
-pub(super) struct Reorder<
-    'a,
-    'id,
-    K: Ieee80211Capabilities,
-    const BANKS: usize,
-    const WINDOW: usize,
-> {
-    pub(super) agreements: &'a mut Agreements<'id, StationRole, K, BANKS, WINDOW>,
-    pub(super) local: [u8; 6],
-    pub(super) bssid: Option<Bssid>,
-    pub(super) admitted: RxAgreements,
-    pub(super) link: Option<u8>,
+    pub(super) agreements: &'a mut Agreements<'id, I, K, PEERS, BANKS, WINDOW>,
 }
 
 /// What waits for the network.
@@ -448,66 +428,52 @@ impl<'id> Receive<'id> {
         N,
         C,
         S,
+        I,
         K,
+        const PEERS: usize,
         const BANKS: usize,
         const WINDOW: usize,
-        const PEERS: usize,
     >(
         &mut self,
         port: &mut P,
         network: &mut N,
         told: &mut C,
         now: Instant,
-        links: Links<'_, 'id, S, K, BANKS, WINDOW>,
+        links: Links<'_, 'id, S, I, K, PEERS, BANKS, WINDOW>,
     ) -> Rounded
     where
         P: DataPlanePort<'id, Caps = K>,
         N: Network<M, P::Lent>,
         C: Told<'id>,
         S: Senders<PEERS>,
+        I: InterfaceRole,
         K: Ieee80211Capabilities,
     {
         let Links {
             flow,
             verified,
             mut senders,
-            reorder: mut reordering,
+            agreements,
         } = links;
-        let mut reorder = match &mut reordering {
-            Reordering::Station(reorder) => Some(reorder),
-            Reordering::AccessPoint => None,
-        };
         let mut round = Round::open(port, now);
         self.pressure.reclaimed(round.reclaimed());
         let mut room = network.room();
-        // A link that ended, or a stopping data, ends its agreements: what
-        // the reorder retains goes back undelivered.
-        if let Some(reorder) = &mut reorder {
-            let mut agreements = reorder.agreements.view();
-            // The stop ends the links before its round: the link is none.
-            // A link made anew, or its key removed, is another than theirs.
-            let running = agreements.association();
-            if running.is_some() && running != reorder.link {
-                // The frames they retained go back first, undelivered.
+        match flow {
+            Flow::Flowing => {
+                let owed = |peer| told.reply_owed(Peer::of_index(peer));
+                agreements.tick(round.link(), now, owed, &mut ());
+                if let Some((from, action)) = verified {
+                    offer(&mut round, agreements, &from, action, told, now);
+                }
+            }
+            // The data's stop writes no end: the radio's stop ends the
+            // hardware's agreements, and their places rest free by its
+            // `Stopped`, as the key's does. What they retained goes back
+            // undelivered.
+            Flow::Stopping => {
                 for handle in agreements.held() {
                     round.release(handle);
                 }
-                match flow {
-                    // A link's end while the data flows ends each agreement
-                    // through the port at once.
-                    Flow::Flowing => agreements.clear(round.link(), &mut ()),
-                    // The data's stop writes no end: the radio's stop ends
-                    // the hardware's agreements, and their places rest free
-                    // by its `Stopped`, as the key's does.
-                    Flow::Stopping => {}
-                }
-            } else if flow == Flow::Flowing {
-                agreements.tick(round.link(), now, &mut ());
-            } else {
-                // Neither ended nor flowing: the agreements stay as they are.
-            }
-            if let Some(action) = verified {
-                offer(&mut round, reorder, action, told, now);
             }
         }
         // What waits goes first, from its head, as the core decides with
@@ -533,13 +499,12 @@ impl<'id> Receive<'id> {
         // Then what the reorder released, in its order.
         self.ready(
             &mut round,
-            &mut reorder,
+            agreements,
             &mut room,
             network,
             told,
             &mut senders,
             now,
-            None,
         );
         // The ring is read in every round, whatever waits.
         let mut staged: usize = 0;
@@ -555,23 +520,21 @@ impl<'id> Receive<'id> {
                     self.refusals.count(RxRefusal::Place);
                     continue;
                 };
+                if let Some(event) = senders.heard(&view, now) {
+                    told.client(event);
+                }
                 match route(&view, &mut senders) {
                     Route::Back => {}
                     Route::Controller(peer) => told.frame(peer, &view),
                     Route::Refuse(reason) => self.refusals.count(reason),
-                    Route::Agreements(action) => {
-                        if let Some(reorder) = &mut reorder {
-                            offer(&mut round, reorder, action, told, now);
-                        }
+                    Route::Agreements(from, action) => {
+                        offer(&mut round, agreements, &from, action, told, now);
                     }
                     Route::Fragment(from) => {
                         // Read here and copied: the unit is not taken, and
                         // goes back at the round's close.
-                        let ordered = |tid| {
-                            reorder
-                                .as_mut()
-                                .is_some_and(|reorder| reorder.agreements.view().orders(tid))
-                        };
+                        let peer = from.peer.0;
+                        let ordered = |tid| agreements.orders(RxLane { peer, tid });
                         match joined(
                             &view,
                             &mut senders,
@@ -596,61 +559,59 @@ impl<'id> Receive<'id> {
                             Err(reason) => self.refusals.count(reason),
                         }
                     }
-                    Route::Control | Route::Data => {
-                        let control = matches!(view.head, RxHead::Control(_));
+                    // Read here: the request goes back at the round's close.
+                    Route::Window(lane, sequence) => {
+                        agreements.block_ack_request(now, lane, sequence, &mut ());
+                    }
+                    Route::Data(ordered) => {
                         let handle = unit.take();
                         // The places taken outside the core before the frame
-                        // joins: the reorder's retained (a release keeps
-                        // their places).
-                        let outside = reorder
-                            .as_mut()
-                            .map_or(0, |reorder| reorder.agreements.view().retained());
-                        let taken = Taken::Newcomer { outside };
-                        let place = handle.place();
-                        let delivered = match &mut reorder {
-                            Some(reorder) => self.reordered(&mut round, handle, reorder, now),
-                            None => Some(handle),
-                        };
-                        match delivered {
-                            // A control frame no reorder reads goes back.
-                            Some(handle) if control => round.release(handle),
-                            Some(handle) => {
-                                self.next_in_order(
-                                    &mut round,
-                                    handle,
-                                    &mut room,
-                                    network,
-                                    told,
-                                    &mut senders,
-                                    now,
-                                    taken,
-                                );
+                        // joins.
+                        let outside = agreements.retained();
+                        let disposition = match ordered {
+                            Some((lane, sequence)) => {
+                                let keeps = self.pressure.retain_room(outside, P::STAGING);
+                                agreements.receive(now, lane, sequence, handle, keeps, &mut ())
                             }
-                            None => {}
+                            None => RxDisposition::Deliver(handle),
+                        };
+                        match disposition {
+                            RxDisposition::Deliver(handle) => self.next_in_order(
+                                &mut round,
+                                handle,
+                                &mut room,
+                                network,
+                                told,
+                                &mut senders,
+                                now,
+                                Taken::Place { outside },
+                            ),
+                            RxDisposition::Retained => {}
+                            RxDisposition::Recycle(handle) => {
+                                round.release(handle);
+                                self.refusals.count(RxRefusal::Reorder);
+                            }
                         }
-                        // What the frame released follows it (the frame
-                        // itself, when the reorder let it go with them).
-                        self.ready(
-                            &mut round,
-                            &mut reorder,
-                            &mut room,
-                            network,
-                            told,
-                            &mut senders,
-                            now,
-                            Some((place, taken)),
-                        );
                     }
                 }
+                // What the unit released, itself among them: a round leaves
+                // nothing that was released to the next.
+                self.ready(
+                    &mut round,
+                    agreements,
+                    &mut room,
+                    network,
+                    told,
+                    &mut senders,
+                    now,
+                );
             }
         }
         let rest = round.close();
         // The head's bound: the oldest waiting unit's moment and `late`.
         let bound = self.pressure.bound();
         // The reorder's gap and the agreements' inactivity wake too.
-        let deadline = reorder
-            .as_mut()
-            .and_then(|reorder| reorder.agreements.deadline());
+        let deadline = agreements.deadline();
         let earliest = |at: Option<Instant>| match (at, deadline) {
             (Some(at), Some(deadline)) => Some(at.min(deadline)),
             (at, None) => at,
@@ -670,91 +631,64 @@ impl<'id> Receive<'id> {
         Rounded { rest, staged, ring }
     }
 
-    /// A taken data unit or control frame through the reorder: delivered
-    /// now (its handle back), or retained or given back (`None`).
-    fn reordered<P, K, const BANKS: usize, const WINDOW: usize>(
+    /// End the receive agreements of `peer`, each through `port` at once, in
+    /// a round of its own: what they retained goes back undelivered. The
+    /// ring is left to the caller's next round.
+    pub(super) fn end_agreements<
+        P,
+        I,
+        K,
+        const PEERS: usize,
+        const BANKS: usize,
+        const WINDOW: usize,
+    >(
         &mut self,
-        round: &mut Round<'_, 'id, P>,
-        handle: UnitHandle<'id>,
-        reorder: &mut Reorder<'_, 'id, K, BANKS, WINDOW>,
+        port: &mut P,
+        agreements: &mut Agreements<'id, I, K, PEERS, BANKS, WINDOW>,
+        peer: Peer<PEERS>,
         now: Instant,
-    ) -> Option<UnitHandle<'id>>
-    where
-        P: DataPlanePort<'id>,
+    ) where
+        P: DataPlanePort<'id, Caps = K>,
+        I: InterfaceRole,
         K: Ieee80211Capabilities,
     {
-        let mut agreements = reorder.agreements.view();
-        // One place stays free for the frame that closes a hole: the core's
-        // rule, beside the reorder's retained.
-        let retain = self.pressure.retain_room(agreements.retained(), P::STAGING);
-        let control = round
-            .unit(&handle)
-            .is_some_and(|view| matches!(view.head, RxHead::Control(_)));
-        let disposition = match round.unit(&handle) {
-            Some(view) => agreements.receive(
-                now,
-                Some(Eui48::new(reorder.local)),
-                handle,
-                RxView {
-                    head: view.head,
-                    bytes: view.bytes,
-                },
-                view.meta,
-                retain,
-                &mut (),
-            ),
-            // `None` does not happen (`Round::unit`): it goes back.
-            None => RxDisposition::Recycle(handle),
-        };
-        match disposition {
-            RxDisposition::Deliver(handle) => Some(handle),
-            RxDisposition::Retained => None,
-            RxDisposition::Recycle(handle) => {
-                // A BlockAckReq read goes back; an old frame, a duplicate or
-                // a frame with no place is refused, counted.
-                round.release(handle);
-                if !control {
-                    self.refusals.count(RxRefusal::Reorder);
-                }
-                None
-            }
+        let mut round = Round::open(port, now);
+        self.pressure.reclaimed(round.reclaimed());
+        agreements.end(peer.0, round.link(), &mut ());
+        // Every round delivers what was released in it: these are the
+        // ended agreements' alone.
+        while let Some(handle) = agreements.pop_ready() {
+            round.release(handle);
         }
+        let _: PortRest = round.close();
     }
 
     /// Deliver what the reorder released, in its order, behind what waits;
     /// a held link's is refused.
     #[expect(
         clippy::too_many_arguments,
-        reason = "the round, the reorder, the network's room and end, the controller and the links"
+        reason = "the round, the agreements, the network's room and end, the controller and the links"
     )]
-    fn ready<M, P, N, C, S, K, const BANKS: usize, const WINDOW: usize, const PEERS: usize>(
+    fn ready<M, P, N, C, S, I, K, const PEERS: usize, const BANKS: usize, const WINDOW: usize>(
         &mut self,
         round: &mut Round<'_, 'id, P>,
-        reorder: &mut Option<&mut Reorder<'_, 'id, K, BANKS, WINDOW>>,
+        agreements: &mut Agreements<'id, I, K, PEERS, BANKS, WINDOW>,
         room: &mut Room,
         network: &mut N,
         told: &mut C,
         senders: &mut S,
         now: Instant,
-        newcomer: Option<(u8, Taken)>,
     ) where
         P: DataPlanePort<'id>,
         N: Network<M, P::Lent>,
         C: Told<'id>,
         S: Senders<PEERS>,
+        I: InterfaceRole,
         K: Ieee80211Capabilities,
     {
-        let Some(reorder) = reorder else {
-            return;
-        };
-        let mut agreements = reorder.agreements.view();
-        // A unit the reorder lets go holds its place already, but for the
-        // newcomer of this round, which the reorder may let go itself (the
-        // frame that closes a hole).
         while let Some(handle) = agreements.pop_ready() {
-            let taken = match newcomer {
-                Some((place, taken)) if place == handle.place() => taken,
-                _ => Taken::InPlace,
+            let taken = Taken::Place {
+                outside: agreements.retained(),
             };
             self.next_in_order(round, handle, room, network, told, senders, now, taken);
         }
@@ -788,7 +722,7 @@ impl<'id> Receive<'id> {
         S: Senders<PEERS>,
     {
         let from = round.unit(&handle).and_then(|view| {
-            let from = senders.of(view.head.header()?)?;
+            let from = sender(senders, view.head.header()?)?;
             Some((from, view))
         });
         let link = match from {
@@ -966,28 +900,29 @@ where
 {
     round
         .unit(handle)
-        .and_then(|view| senders.of(view.head.header()?))
+        .and_then(|view| sender(senders, view.head.header()?))
         .map_or(Link::Held, |from| from.carrying.into())
 }
 
 /// Where a staged unit goes.
 enum Route<const PEERS: usize> {
-    /// Back to the ring at the round's close: a control frame (its reader
-    /// is the reorder, C2), a frame of no link of ours, a Null.
+    /// Back to the ring at the round's close: a control frame nobody reads, a
+    /// frame of no link of ours, a Null.
     Back,
     /// Read by the controller inside the round, then back.
     Controller(Option<Peer<PEERS>>),
     /// Taken for the network, or EAPOL for the controller: it takes its
-    /// number in a receive agreement's window first, and goes on when the
-    /// reorder releases it (at once without an agreement).
-    Data,
+    /// number in the window of the agreement that orders it first, and goes
+    /// on when the reorder releases it (at once without an agreement).
+    Data(Option<(RxLane<PEERS>, SequenceNumber)>),
     /// A fragment of an MSDU of the linked peer: copied into its context.
     Fragment(RxPeer<PEERS>),
-    /// A control frame: the reorder reads a BlockAckReq.
-    Control,
+    /// A BlockAckReq of the linked peer: the agreement's window moves to the
+    /// number.
+    Window(RxLane<PEERS>, SequenceNumber),
     /// An open Block Ack Action of a receive agreement, of a linked peer
     /// whose management frames are not protected: the agreements take it.
-    Agreements(BlockAckAction),
+    Agreements(RxPeer<PEERS>, BlockAckAction),
     /// Refused, counted, back.
     Refuse(RxRefusal),
 }
@@ -1011,37 +946,69 @@ const fn receives(action: BlockAckAction) -> bool {
     }
 }
 
-/// Offer `action` of the station's link to its receive agreements, in
-/// `round`; a link that is none takes nothing.
-fn offer<'id, P, C, K, const BANKS: usize, const WINDOW: usize>(
+/// Offer `action` of the linked peer `from` to its receive agreements, in
+/// `round`: a request is always answered, and the controller told so.
+fn offer<'id, P, C, I, K, const PEERS: usize, const BANKS: usize, const WINDOW: usize>(
     round: &mut Round<'_, 'id, P>,
-    reorder: &mut Reorder<'_, 'id, K, BANKS, WINDOW>,
+    agreements: &mut Agreements<'id, I, K, PEERS, BANKS, WINDOW>,
+    from: &RxPeer<PEERS>,
     action: BlockAckAction,
     told: &mut C,
     now: Instant,
 ) where
     P: DataPlanePort<'id, Caps = K>,
     C: Told<'id>,
+    I: InterfaceRole,
     K: Ieee80211Capabilities,
 {
-    let (Some(bssid), Some(association)) = (reorder.bssid, reorder.link) else {
-        return;
+    let offer = RxOffer {
+        peer: from.peer.0,
+        address: from.address,
+        agreements: from.agreements,
     };
-    let mut agreements = reorder.agreements.view();
-    let answer = agreements.offer(
-        round.link(),
-        now,
-        association,
-        bssid,
-        action,
-        reorder.admitted,
-        &mut (),
-    );
-    // Unanswered (no reply place or bank yet): the peer asks again.
-    let (Ok(()) | Err(RxBlockAckRefused::Capacity(_))) = answer;
-    if agreements.next_reply().is_some() {
-        told.reply_owed();
+    match agreements.offer(round.link(), now, offer, action, &mut ()) {
+        RxReplyOwed::Owed => told.reply_owed(from.peer),
+        RxReplyOwed::Nothing => {}
     }
+}
+
+/// Who sent a frame of `header` to this interface.
+fn sender<const PEERS: usize>(
+    senders: &impl Senders<PEERS>,
+    header: &RxHeader,
+) -> Option<RxPeer<PEERS>> {
+    senders.of(header.receiver, header.transmitter)
+}
+
+/// The agreement a BlockAckReq of a linked peer to this interface names, and
+/// the number it moves the window to.
+fn window<M, const PEERS: usize>(
+    view: &Received<'_, M>,
+    senders: &impl Senders<PEERS>,
+) -> Option<(RxLane<PEERS>, SequenceNumber)> {
+    let request = parse_compressed_block_ack_request(view.bytes)?;
+    let from = senders
+        .of(request.receiver, request.transmitter)
+        .filter(|from| request.receiver == from.own)?;
+    let lane = RxLane {
+        peer: from.peer.0,
+        tid: request.tid,
+    };
+    Some((lane, request.starting_sequence))
+}
+
+/// The agreement that would order a whole data frame of `peer`, and the
+/// frame's number under it: an individually addressed QoS frame's (IEEE Std
+/// 802.11-2020, 10.25.6).
+fn ordered<const PEERS: usize>(
+    header: &RxHeader,
+    peer: Peer<PEERS>,
+) -> Option<(RxLane<PEERS>, SequenceNumber)> {
+    let tid = header.qos.filter(|_| individual(header))?.tid();
+    Some((
+        RxLane { peer: peer.0, tid },
+        SequenceNumber::from_sequence_control(header.sequence_control),
+    ))
 }
 
 /// The route of a staged unit. It takes nothing: a frame's packet number
@@ -1051,15 +1018,17 @@ fn route<M: RxMetadata, const PEERS: usize>(
     senders: &mut impl Senders<PEERS>,
 ) -> Route<PEERS> {
     let RxHead::Frame(header) = view.head else {
-        return Route::Control;
+        return window(view, senders).map_or(Route::Back, |(lane, sequence)| {
+            Route::Window(lane, sequence)
+        });
     };
-    let from = senders.of(header);
+    let from = sender(senders, header);
     if header.control.is_management_frame() {
         // Of a link that protects its management frames every Action is the
         // controller's, which verifies it: a protected frame's body begins
         // with its CCMP header, whose octets name no category, and an open
         // one proves nothing.
-        if from.is_some_and(|from| from.management == FrameProtection::Unprotected)
+        if let Some(from) = from.filter(|from| from.management == FrameProtection::Unprotected)
             && !header.control.protected()
             && header.control.management_subtype()
                 == oer_protocols_ieee80211_wire::frame::ManagementSubtype::Action
@@ -1069,7 +1038,7 @@ fn route<M: RxMetadata, const PEERS: usize>(
                 .and_then(parse_block_ack_action)
             && receives(action)
         {
-            return Route::Agreements(action);
+            return Route::Agreements(from, action);
         }
         return Route::Controller(from.map(|from| from.peer));
     }
@@ -1101,7 +1070,7 @@ fn route<M: RxMetadata, const PEERS: usize>(
     }
     match look(view, header, senders, from.peer) {
         Ok(()) if fragment(header) => Route::Fragment(from),
-        Ok(()) => Route::Data,
+        Ok(()) => Route::Data(ordered(header, from.peer)),
         Err(reason) => Route::Refuse(reason),
     }
 }

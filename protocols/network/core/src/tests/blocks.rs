@@ -5,7 +5,7 @@ extern crate std;
 use std::vec::Vec;
 
 use super::{BLOCKS, Port, SIZE, Stack, at, best_effort, claimed, filled, interface, peer};
-use crate::{Block, BlockTooShort, Group, GroupsFull, NetworkOwner, with_local_network};
+use crate::{Block, BlockTooShort, BlocksOut, Group, GroupsFull, NetworkOwner, with_local_network};
 
 #[test]
 fn every_block_is_taken_once_and_given_back() {
@@ -144,5 +144,55 @@ fn a_retired_core_s_blocks_count_for_the_next_over_the_same_pool() {
             .take(BLOCKS + 1)
             .collect();
         assert_eq!(held.len(), BLOCKS - 1, "a dropped block is not free");
+    });
+}
+
+/// What is kept for the streams' group no other group takes, however it asks,
+/// until the streams have taken it; past it they share.
+#[test]
+fn a_kept_block_is_the_streams_alone() {
+    with_local_network(|right| {
+        let (mut pool, _brand) = claimed(right);
+        let (streams, group) = (Group::streams(), pool.group(BLOCKS).unwrap());
+        pool.keep(2).unwrap();
+        assert_eq!(pool.free_for(streams), BLOCKS);
+        for other in [group, Group::shared()] {
+            assert_eq!(pool.free_for(other), BLOCKS - 2);
+        }
+        let mut others: Vec<_> = core::iter::from_fn(|| pool.take_as(group)).collect();
+        assert_eq!((others.len(), pool.free()), (BLOCKS - 2, 2));
+        assert!(pool.take().is_none() && !pool.may_take(group));
+        assert_eq!(pool.below_limit(group), 2, "it is not its limit");
+        let first = pool.take_as(streams).unwrap();
+        assert!(pool.take_as(group).is_none(), "one is still the streams'");
+        let second = pool.take_as(streams).unwrap();
+        assert!(pool.take_as(streams).is_none());
+        // One more than they keep is anybody's.
+        pool.give(others.pop().unwrap());
+        let third = pool.take_as(streams).unwrap();
+        pool.give(third);
+        others.push(pool.take_as(group).unwrap());
+        // One of theirs that comes back is theirs again.
+        pool.give(first);
+        assert!(pool.take_as(group).is_none());
+        assert!(pool.may_take(streams));
+        // Their own is no pressure on the others.
+        let one = others.pop().unwrap();
+        while let Some(block) = others.pop() {
+            pool.give(block);
+        }
+        let first = pool.take_as(streams).unwrap();
+        assert_eq!(pool.held(streams), 2);
+        assert_eq!(pool.heaviest(), Some((group, 1)));
+        pool.give(first);
+        // Nothing is kept anew while some are out.
+        assert_eq!(pool.keep(1), Err(BlocksOut));
+        pool.give(second);
+        assert_eq!(pool.keep(BLOCKS), Err(BlocksOut), "one is not free");
+        pool.keep_none();
+        assert_eq!(pool.free_for(group), BLOCKS - 1);
+        pool.give(one);
+        pool.keep(BLOCKS).unwrap();
+        assert!(pool.take().is_none());
     });
 }

@@ -8,7 +8,7 @@
 //! the split hands them to the radio domain's shared registers. Each clock
 //! is taken by the edges of one dependency of the modem clock accounting
 //! (the modem PLL source, the analog-I2C master, coexistence), which come
-//! once on and once off: so a clock is held or free, with no count.
+//! once on and once off: so no state of a clock is kept here.
 //!
 //! What each gate's edge does: a clock's hold opens its gate, and its
 //! release writes a known value. Nothing is read first and kept.
@@ -73,40 +73,14 @@ impl<P: Placement, Q: Placement> PlatformGates for PlatformClocks<P, Q> {
     }
 }
 
-/// A platform clock: free, or held.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-enum ClockState {
-    #[default]
-    Free,
-    Held,
-}
-
-/// Each platform clock's state.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-struct Clocks {
-    pll160m: ClockState,
-    analog_i2c: ClockState,
-    coexistence: ClockState,
-}
-
-impl Clocks {
-    fn of(&mut self, clock: PlatformClock) -> &mut ClockState {
-        match clock {
-            PlatformClock::Pll160m => &mut self.pll160m,
-            PlatformClock::AnalogI2cMaster => &mut self.analog_i2c,
-            PlatformClock::ModemCoexistence => &mut self.coexistence,
-        }
-    }
-}
-
-/// The words of the platform clocks and each clock's state.
+/// The words of the platform clocks. Which of them is held is the modem clock
+/// accounting's to know, which asks at each edge alone.
 pub(crate) struct PlatformClocks<
     P: Placement = At<instances::ModemLpcon>,
     Q: Placement = At<instances::HpSysClkrst>,
 > {
     lpcon: ModemLpconChipClocks<P>,
     pll_f160m: HpSysClkrstPll160<Q>,
-    clocks: Clocks,
 }
 
 impl PlatformClocks {
@@ -119,7 +93,6 @@ impl PlatformClocks {
         Self {
             lpcon: modem_lpcon_chip_clocks,
             pll_f160m: hp_sys_clkrst_pll160,
-            clocks: Clocks::default(),
         }
     }
 }
@@ -132,15 +105,7 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
         lpcon: ModemLpconChipClocks<P>,
         pll_f160m: HpSysClkrstPll160<Q>,
     ) -> Self {
-        Self {
-            lpcon,
-            pll_f160m,
-            clocks: Clocks {
-                pll160m: ClockState::Free,
-                analog_i2c: ClockState::Free,
-                coexistence: ClockState::Free,
-            },
-        }
+        Self { lpcon, pll_f160m }
     }
 }
 
@@ -154,7 +119,6 @@ impl<'a, 'b> PlatformClocks<oer_portable_mmio::Host<'a>, oer_portable_mmio::Host
         Ok(Self {
             lpcon: ModemLpconChipClocks::host(modem_lpcon)?,
             pll_f160m: HpSysClkrstPll160::host(hp_sys_clkrst)?,
-            clocks: Clocks::default(),
         })
     }
 }
@@ -170,11 +134,8 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
 
 impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
     /// Hold `clock`: open its gate (and select the analog-I2C master's
-    /// source). A clock held already changes nothing.
+    /// source).
     pub(crate) fn acquire(&mut self, clock: PlatformClock, source: &mut impl I2cMasterSource) {
-        if let ClockState::Held = *self.clocks.of(clock) {
-            return;
-        }
         self.set_gate(
             clock,
             oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate::Enabled,
@@ -185,17 +146,13 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
             // (`regi2c_ctrl_ll_master_configure_clock`).
             source.set_i2c_master_source(ClkI2cMstSel160m::I2cMst160m);
         }
-        *self.clocks.of(clock) = ClockState::Held;
     }
 
     /// Release `clock`: the source before the gate. The analog-I2C master's
     /// select goes to its reset value and its gate closes; coexistence's
     /// gate closes. The 160 MHz reference's gate is not the radio's to
-    /// close: nothing is written. A free clock changes nothing.
+    /// close: nothing is written.
     pub(crate) fn release(&mut self, clock: PlatformClock, source: &mut impl I2cMasterSource) {
-        if let ClockState::Free = *self.clocks.of(clock) {
-            return;
-        }
         match clock {
             // Not the radio's to close. SOURCE:
             // HW_S31_REF160M_GATE_HOLDS_CONSOLE_20261128: in a power turn
@@ -218,7 +175,6 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
                 oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate::Disabled,
             ),
         }
-        *self.clocks.of(clock) = ClockState::Free;
     }
 
     /// Open the Wi-Fi power gate: the first write of Wi-Fi's power-up.

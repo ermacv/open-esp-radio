@@ -50,7 +50,7 @@ use crate::{
         timg1_alarm::Timg1AlarmParts,
         usb_serial_jtag::ConsoleRegisters,
     },
-    radio::domain::{CoexAbsent, RadioDomain, WifiMember},
+    radio::domain::RadioDomain,
     radio::ieee80211::registers::{MacLocalTime, WifiMacPartition, WifiRxDmaRegisters},
     radio::modem::SharedRadioRegisters,
     radio::phy::{RadioPhyRegisters, registration::PhyRegistration, route::PhyRouteState},
@@ -689,11 +689,8 @@ impl WifiPartition {
 ///
 /// Each field can move to its own protocol driver; the shared radio stays in
 /// the [`RadioDomain`] returned beside it.
-/// Each protocol also receives its coexistence state, outside coexistence;
-/// it returns with the partition when the split reunites.
 pub struct ProtocolPartitions {
     pub wifi: WifiPartition,
-    pub wifi_coex: CoexAbsent<WifiMember>,
     /// The right to the PHY's one state place, and to hold the PHY's
     /// modem clocks.
     pub phy: crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
@@ -739,7 +736,6 @@ impl RadioHardware {
             ),
             ProtocolPartitions {
                 wifi,
-                wifi_coex: CoexAbsent::issued(),
                 phy: crate::radio::domain::PhyStateRight::issued(),
                 analog,
                 sensor,
@@ -760,7 +756,6 @@ impl RadioHardware {
         let (registers, phy) = domain.into_released_parts();
         let ProtocolPartitions {
             wifi,
-            wifi_coex: _,
             phy: right,
             analog,
             sensor,

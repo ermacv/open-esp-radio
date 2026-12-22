@@ -3074,6 +3074,7 @@ mod probe;
 mod publish;
 mod reserve;
 mod rx_load;
+mod streams;
 mod turns;
 mod two_networks;
 

@@ -238,37 +238,25 @@ fn peer_disconnect_frames_own_subtype_reason_and_sequence() {
     assert_eq!(&output[24..26], &2_u16.to_le_bytes());
 }
 
-/// The Power Management bit of a To-DS data frame, Null included, and a
-/// PS-Poll to this access point.
+/// A PS-Poll says who asks whom, and by which identifier.
 #[test]
-fn a_clients_power_state_is_its_data_frames_bit_and_a_ps_poll() {
-    let access_point = Eui48::new([2, 0, 0, 0, 0, 1]);
-    let peer = Eui48::new([1, 2, 3, 4, 5, 6]);
-    let observe = |control: u16, receiver: Eui48| {
-        let mut frame = [0_u8; 24];
-        frame[..2].copy_from_slice(&control.to_le_bytes());
-        frame[2..4].copy_from_slice(&0xc123_u16.to_le_bytes());
-        frame[4..10].copy_from_slice(&receiver.octets());
-        frame[10..16].copy_from_slice(&peer.octets());
-        observe_ap_power_save_for_access_point(&frame, access_point)
+fn a_ps_poll_names_its_client_and_its_access_point() {
+    let mut frame = [0_u8; 16];
+    frame[..4].copy_from_slice(&[0xa4, 0x00, 0x23, 0xc1]);
+    frame[4..10].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
+    frame[10..].copy_from_slice(&[1, 2, 3, 4, 5, 6]);
+    let poll = PsPoll {
+        association: AssociationId::new(0x123).unwrap(),
+        receiver: Eui48::new([2, 0, 0, 0, 0, 1]),
+        transmitter: Eui48::new([1, 2, 3, 4, 5, 6]),
     };
-    let sleeping = Some(ApPowerSaveObservation::Sleeping { peer });
-    assert_eq!(observe(0x1108, access_point), sleeping);
-    // A Null data frame.
-    assert_eq!(observe(0x1148, access_point), sleeping);
-    assert_eq!(
-        observe(0x0108, access_point),
-        Some(ApPowerSaveObservation::Active { peer })
-    );
-    assert_eq!(observe(0x0008, access_point), None);
-    assert_eq!(
-        observe(0x00a4, access_point),
-        Some(ApPowerSaveObservation::PsPoll {
-            peer,
-            association_id: AidField::from_bytes([0x23, 0xc1])
-        })
-    );
-    assert_eq!(observe(0x00a4, Eui48::new([2, 0, 0, 0, 0, 9])), None);
+    assert_eq!(PsPoll::parse(&frame), Some(poll));
+    assert_eq!(PsPoll::parse(&frame[..15]), None);
+    // A BlockAckReq, a data frame, another version.
+    for control in [0x84, 0x08, 0xa5] {
+        frame[0] = control;
+        assert_eq!(PsPoll::parse(&frame), None, "{control:02x}");
+    }
 }
 
 #[test]
@@ -656,13 +644,11 @@ fn a_ps_poll_needs_its_marker_and_a_nonzero_association_id() {
         ([0x23, 0xc1], true),
         ([0x23, 0x41], false),
         ([0x00, 0xc0], false),
+        // Above the largest identifier.
+        ([0xd8, 0xc7], false),
     ] {
         frame[2..4].copy_from_slice(&aid);
-        assert_eq!(
-            observe_ap_power_save_for_access_point(&frame, Eui48::new([0; 6])).is_some(),
-            observed,
-            "{aid:02x?}"
-        );
+        assert_eq!(PsPoll::parse(&frame).is_some(), observed, "{aid:02x?}");
     }
 }
 
@@ -683,11 +669,8 @@ fn the_largest_association_id_is_written_and_read_whole() {
     frame[2..4].copy_from_slice(&body[4..6]);
     frame[10..16].copy_from_slice(&peer);
     assert_eq!(
-        observe_ap_power_save_for_access_point(&frame, Eui48::new([0; 6])),
-        Some(ApPowerSaveObservation::PsPoll {
-            peer: Eui48::new(peer),
-            association_id: crate::management::AssociationId::new(2007).unwrap().field()
-        })
+        PsPoll::parse(&frame).map(|poll| poll.association),
+        AssociationId::new(2007)
     );
 }
 
