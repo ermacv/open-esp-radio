@@ -135,7 +135,7 @@ fn a_fin_counts_when_all_before_it_is_here() {
 fn a_fin_alone_waits_for_its_text() {
     bench(|b| {
         let id = b.open();
-        b.net.finish(at(b.now), &id);
+        b.net.finish(at(b.now), &id).unwrap();
         b.one();
         b.acknowledges(1);
         let first = b.next;

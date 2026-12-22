@@ -37,6 +37,7 @@ pub const POOL: usize = 16;
 pub const PLACES: usize = 2;
 pub const WAITS: usize = 2;
 pub const ANSWERS: usize = 4;
+pub const LISTENERS: usize = 2;
 pub const PEER_PORT: u16 = 80;
 /// The peer's first sequence number: its stream crosses the seam.
 pub const IRS: u32 = 0xFFFF_FFF0;
@@ -44,7 +45,7 @@ pub const DELAY: u32 = 40;
 pub const REST: u32 = 60_000;
 pub const PATIENCE: u32 = 100_000;
 
-pub type Table<B> = Connections<'static, B, SIZE, PLACES, GIVEN, CELLS, WAITS, ANSWERS>;
+pub type Table<B> = Connections<'static, B, SIZE, PLACES, GIVEN, CELLS, WAITS, ANSWERS, LISTENERS>;
 pub type Net<'t, B> =
     NetworkOwner<'static, B, SIZE, 1, 1, 1, 2, POOL, Port, u32, NoServer, &'t mut Table<B>>;
 pub type Brand<'n> = LocalNetwork<'n>;
@@ -154,11 +155,16 @@ pub fn bench_on(interface: Interface, test: impl for<'t, 'n> FnOnce(&mut Bench<'
 
 /// The frame of a segment from the peer to us.
 pub fn frame(header: &Header, text: &[u8]) -> Vec<u8> {
+    frame_from(PEER_IP, header, text)
+}
+
+/// The same from another address, by the peer's station.
+pub fn frame_from(source: [u8; 4], header: &Header, text: &[u8]) -> Vec<u8> {
     let mut segment = std::vec![0; header.length()];
     header.write(&mut Writer::new(&mut segment)).unwrap();
     segment.extend_from_slice(text);
     let length = u16::try_from(segment.len()).unwrap();
-    let (source, destination) = (Ipv4Address::new(PEER_IP), Ipv4Address::new(OUR_IP));
+    let (source, destination) = (Ipv4Address::new(source), Ipv4Address::new(OUR_IP));
     let sum = Checksum::new()
         .with(&ipv4_pseudo_header(
             source,

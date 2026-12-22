@@ -37,14 +37,14 @@ const CHALLENGE: Duration = Duration::from_millis(500);
 const LEAST_SEGMENT: u16 = 48;
 
 /// A connection's state, beside its two stores.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) enum State {
     Opening(Opening),
     Open(Open),
 }
 
 /// SYN-SENT, and SYN-RECEIVED once the peer's SYN crossed ours.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Opening {
     began: Instant,
     /// ISS.
@@ -52,6 +52,7 @@ pub(crate) struct Opening {
     rto: Rto,
     syn: Syn,
     heard: Heard,
+    challenged: Challenged,
 }
 
 /// Where our SYN stands.
@@ -73,7 +74,7 @@ enum Heard {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct PeerSyn {
+pub(crate) struct PeerSyn {
     /// IRS.
     number: SequenceNumber,
     window: WindowField,
@@ -81,7 +82,7 @@ struct PeerSyn {
 }
 
 /// Every synchronized state but TIME-WAIT.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Open {
     ours: Ours,
     theirs: Theirs,
@@ -94,7 +95,7 @@ pub(crate) struct Open {
     challenged: Challenged,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 enum Ours {
     Sending(Sending),
     /// The peer has our FIN: SND.NXT is all that is left.
@@ -160,6 +161,21 @@ enum Challenged {
     At(Instant),
 }
 
+impl Challenged {
+    /// Whether a stranger is answered at `now`, at most one each
+    /// [`CHALLENGE`]: then it was.
+    fn again(&mut self, now: Instant) -> bool {
+        let quiet = match *self {
+            Self::Never => true,
+            Self::At(at) => now >= at.saturating_add(CHALLENGE),
+        };
+        if quiet {
+            *self = Self::At(now);
+        }
+        quiet
+    }
+}
+
 /// The one segment a connection would send now.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Cut {
@@ -177,6 +193,8 @@ pub(crate) struct Arrival<'a> {
     pub(crate) sum: Checksum,
     /// The largest text we take in a segment.
     pub(crate) segment_size: u16,
+    /// The window our SYN says.
+    pub(crate) first_window: Span,
     pub(crate) delayed_ack: Duration,
 }
 
@@ -190,6 +208,12 @@ pub(crate) enum Reaction {
     /// It goes on, and its sender is told of an acknowledgement that cannot
     /// be: a RST with this number.
     Refuses(SequenceNumber),
+    /// It goes on, and its sender is told where it stands, by an
+    /// acknowledgement of these numbers.
+    Tells {
+        sequence: SequenceNumber,
+        acknowledgement: SequenceNumber,
+    },
     /// It ended.
     Ends(Ending),
     /// It ended, and its pair rests in TIME-WAIT.
@@ -248,7 +272,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>
     }
 
     /// The window our SYN says: it is never scaled (RFC 7323, 2.2).
-    fn syn_window() -> Window {
+    pub(crate) fn syn_window() -> Window {
         let most = Window::at_most(ReceiveStore::<'m, B, SIZE, CELLS>::CAPACITY.octets());
         most.field(WindowScale::NONE).window(WindowScale::NONE)
     }
@@ -263,13 +287,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>
 impl State {
     /// An active open, whose SYN is owed.
     pub(crate) const fn open(now: Instant, number: SequenceNumber) -> Self {
-        Self::Opening(Opening {
-            began: now,
-            number,
-            rto: Rto::new(),
-            syn: Syn::New,
-            heard: Heard::Nothing,
-        })
+        Self::Opening(Opening::new(now, number, Heard::Nothing))
     }
 
     /// What goes now.
@@ -279,9 +297,9 @@ impl State {
         options: &ConnectionOptions,
     ) -> Option<Cut> {
         match self {
-            Self::Opening(opening) => match opening.syn {
-                Syn::New | Syn::Again => Some(Cut::Synchronize),
-                Syn::Went { .. } => None,
+            Self::Opening(opening) => match opening.owes() {
+                Owes::Syn => Some(Cut::Synchronize),
+                Owes::Nothing => None,
             },
             Self::Open(open) => {
                 let piece = match &open.ours {
@@ -304,34 +322,7 @@ impl State {
     ) -> Header {
         let ports = pair.ports();
         match self {
-            Self::Opening(opening) => {
-                let (acknowledgement, scales) = match opening.heard {
-                    Heard::Nothing => (None, true),
-                    Heard::Syn(syn) => (
-                        Some(syn.number.plus(Span::ONE)),
-                        syn.options.scale.is_some(),
-                    ),
-                };
-                Header {
-                    ports,
-                    sequence: opening.number,
-                    acknowledgement,
-                    window: Stores::<'_, B, SIZE, BLOCKS, CELLS>::syn_window()
-                        .field(WindowScale::NONE),
-                    // Neither ECN (SHLD-8) nor timestamps (SHLD-4, by RFC
-                    // 6191) are offered: departures from RFC 9293, 3.8.2 and
-                    // 3.6.1. Timestamps would take 12 octets of each segment,
-                    // and what they guard against, numbers that wrap within
-                    // an old segment's life, takes 275 s at 125 Mbit/s. ECN
-                    // is left for a change of its own: both halves and the IP
-                    // header take part in it.
-                    control: Control::Synchronize(SynOptions {
-                        segment: Some(SegmentSize::new(segment_size)),
-                        scale: scales.then(Stores::<'_, B, SIZE, BLOCKS, CELLS>::scale),
-                        sack: false,
-                    }),
-                }
-            }
+            Self::Opening(opening) => opening.header::<B, SIZE, BLOCKS, CELLS>(pair, segment_size),
             Self::Open(open) => {
                 let (sequence, then) = match cut {
                     Cut::Piece(piece) => (piece.at, piece.then),
@@ -361,13 +352,7 @@ impl State {
         options: &ConnectionOptions,
     ) {
         match self {
-            Self::Opening(opening) => {
-                let how = match opening.syn {
-                    Syn::New => SynWent::Once,
-                    Syn::Again | Syn::Went { .. } => SynWent::Repeated,
-                };
-                opening.syn = Syn::Went { how, sent: now };
-            }
+            Self::Opening(opening) => opening.went(now),
             Self::Open(open) => {
                 if let (Cut::Piece(piece), Ours::Sending(sending)) = (cut, &mut open.ours) {
                     sending.went(now, piece);
@@ -435,18 +420,7 @@ impl State {
         free: usize,
     ) -> Result<(), Ending> {
         match self {
-            Self::Opening(opening) => {
-                if now >= opening.began.saturating_add(OPENING) {
-                    return Err(Ending::TimedOut);
-                }
-                if let Syn::Went { sent, .. } = opening.syn
-                    && now >= sent.saturating_add(opening.rto.now())
-                {
-                    opening.rto.ran_out();
-                    opening.syn = Syn::Again;
-                }
-                Ok(())
-            }
+            Self::Opening(opening) => opening.tick(now, OPENING),
             Self::Open(open) => {
                 if let Owed::By(at) = open.owed
                     && now >= at
@@ -466,13 +440,7 @@ impl State {
     /// When [`Self::tick`] has something.
     pub(crate) fn deadline(&self, options: &ConnectionOptions) -> Option<Instant> {
         match self {
-            Self::Opening(opening) => {
-                let end = opening.began.saturating_add(OPENING);
-                Some(match opening.syn {
-                    Syn::Went { sent, .. } => end.min(sent.saturating_add(opening.rto.now())),
-                    Syn::New | Syn::Again => end,
-                })
-            }
+            Self::Opening(opening) => Some(opening.deadline(OPENING)),
             Self::Open(open) => {
                 let owed = match open.owed {
                     Owed::By(at) => Some(at),
@@ -517,10 +485,126 @@ pub enum Works {
     Rests,
 }
 
+/// Whether an opening has its SYN to send.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Owes {
+    Syn,
+    Nothing,
+}
+
+impl PeerSyn {
+    /// The SYN in `fields`, with its `options`.
+    pub(crate) const fn of(fields: &Header, options: SynOptions) -> Self {
+        Self {
+            number: fields.sequence,
+            window: fields.window,
+            options,
+        }
+    }
+}
+
 impl Opening {
+    const fn new(now: Instant, number: SequenceNumber, heard: Heard) -> Self {
+        Self {
+            began: now,
+            number,
+            rto: Rto::new(),
+            syn: Syn::New,
+            heard,
+            challenged: Challenged::Never,
+        }
+    }
+
+    /// A passive open: a SYN reached a listener, and its answer is owed.
+    pub(crate) const fn answering(now: Instant, number: SequenceNumber, syn: PeerSyn) -> Self {
+        Self::new(now, number, Heard::Syn(syn))
+    }
+
+    /// Whether `other` is another SYN than the one this answers.
+    pub(crate) fn answers(&self, other: SequenceNumber) -> bool {
+        matches!(self.heard, Heard::Syn(syn) if syn.number == other)
+    }
+
+    /// SND.NXT once the SYN went: the first number of our text.
+    pub(crate) const fn first(&self) -> SequenceNumber {
+        self.number.plus(Span::ONE)
+    }
+
+    pub(crate) const fn owes(&self) -> Owes {
+        match self.syn {
+            Syn::New | Syn::Again => Owes::Syn,
+            Syn::Went { .. } => Owes::Nothing,
+        }
+    }
+
+    pub(crate) fn header<B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>(
+        &self,
+        pair: &Pair,
+        segment_size: u16,
+    ) -> Header {
+        let (acknowledgement, scales) = match self.heard {
+            Heard::Nothing => (None, true),
+            Heard::Syn(syn) => (
+                Some(syn.number.plus(Span::ONE)),
+                syn.options.scale.is_some(),
+            ),
+        };
+        Header {
+            ports: pair.ports(),
+            sequence: self.number,
+            acknowledgement,
+            window: Stores::<'_, B, SIZE, BLOCKS, CELLS>::syn_window().field(WindowScale::NONE),
+            // Neither ECN (SHLD-8) nor timestamps (SHLD-4, by RFC
+            // 6191) are offered: departures from RFC 9293, 3.8.2 and
+            // 3.6.1. Timestamps would take 12 octets of each segment,
+            // and what they guard against, numbers that wrap within
+            // an old segment's life, takes 275 s at 125 Mbit/s. ECN
+            // is left for a change of its own: both halves and the IP
+            // header take part in it.
+            control: Control::Synchronize(SynOptions {
+                segment: Some(SegmentSize::new(segment_size)),
+                scale: scales.then(Stores::<'_, B, SIZE, BLOCKS, CELLS>::scale),
+                sack: false,
+            }),
+        }
+    }
+
+    /// The port took our SYN.
+    pub(crate) const fn went(&mut self, now: Instant) {
+        let how = match self.syn {
+            Syn::New => SynWent::Once,
+            Syn::Again | Syn::Went { .. } => SynWent::Repeated,
+        };
+        self.syn = Syn::Went { how, sent: now };
+    }
+
+    /// Take what time brings at `now`: the SYN goes again, doubled, and
+    /// `patience` after the first it is given up.
+    pub(crate) fn tick(&mut self, now: Instant, patience: Duration) -> Result<(), Ending> {
+        if now >= self.began.saturating_add(patience) {
+            return Err(Ending::TimedOut);
+        }
+        if let Syn::Went { sent, .. } = self.syn
+            && now >= sent.saturating_add(self.rto.now())
+        {
+            self.rto.ran_out();
+            self.syn = Syn::Again;
+        }
+        Ok(())
+    }
+
+    /// When [`Self::tick`] has something.
+    pub(crate) fn deadline(&self, patience: Duration) -> Instant {
+        let end = self.began.saturating_add(patience);
+        match self.syn {
+            Syn::Went { sent, .. } => end.min(sent.saturating_add(self.rto.now())),
+            Syn::New | Syn::Again => end,
+        }
+    }
+
     /// RFC 9293, 3.10.7.3, and 3.10.7.4 for SYN-RECEIVED: the peer's SYN when
     /// this segment ends the handshake, or what else it did.
-    fn arrives(&mut self, arrival: &Arrival<'_>) -> Result<PeerSyn, Reaction> {
+    pub(crate) fn arrives(&mut self, arrival: &Arrival<'_>) -> Result<PeerSyn, Reaction> {
         let fields = &arrival.segment.fields;
         let ours = self.number.plus(Span::ONE);
         // An acknowledgement of a SYN that did not go is of nothing sent.
@@ -536,14 +620,24 @@ impl Opening {
             (Control::Reset, Heard::Syn(syn)) if fields.sequence == syn.number.plus(Span::ONE) => {
                 Err(Reaction::Ends(Ending::Refused))
             }
+            // RFC 5961, 3.2: elsewhere in the window it may be a guess, and
+            // its sender is told where the window is.
+            (Control::Reset, Heard::Syn(syn))
+                if within(
+                    syn.number.plus(Span::ONE),
+                    fields.sequence,
+                    arrival.first_window,
+                ) && self.challenged.again(arrival.now) =>
+            {
+                Err(Reaction::Tells {
+                    sequence: ours,
+                    acknowledgement: syn.number.plus(Span::ONE),
+                })
+            }
             (Control::Reset, _) => Err(Reaction::Stays),
             (Control::Synchronize(options), heard) => {
                 wrong?;
-                let syn = PeerSyn {
-                    number: fields.sequence,
-                    window: fields.window,
-                    options,
-                };
+                let syn = PeerSyn::of(fields, options);
                 if acknowledges {
                     return Ok(syn);
                 }
@@ -577,7 +671,7 @@ impl Opening {
     }
 
     /// The handshake ended with `syn`: both halves are open.
-    fn settles<
+    pub(crate) fn settles<
         'm,
         B,
         const SIZE: usize,
@@ -619,6 +713,12 @@ impl Opening {
             None => (WindowScale::NONE, WindowScale::NONE),
         };
         let expects = syn.number.plus(Span::ONE);
+        // A SYN that ends it is acknowledged at once. An acknowledgement ends
+        // it only of a SYN of ours that told all this already.
+        let (owed, told) = match arrival.segment.fields.control {
+            Control::Synchronize(_) => (Owed::ONCE, syn.number),
+            Control::Reset | Control::Stream { .. } => (Owed::Nothing, expects),
+        };
         stores.receive.begin(expects, pool);
         let promised = Stores::<'m, B, SIZE, BLOCKS, CELLS>::syn_window().span();
         let room = stores.receive.room(pool.free());
@@ -641,9 +741,8 @@ impl Opening {
             theirs: Theirs::Open,
             scale,
             peer_scale,
-            // The peer's SYN is acknowledged at once.
-            owed: Owed::ONCE,
-            told: syn.number,
+            owed,
+            told,
             challenged: Challenged::Never,
         }
     }
@@ -851,12 +950,7 @@ impl Open {
                 return Ok(Reaction::Stays);
             }
             Verdict::Challenge => {
-                let quiet = match self.challenged {
-                    Challenged::Never => true,
-                    Challenged::At(at) => now >= at.saturating_add(CHALLENGE),
-                };
-                if quiet {
-                    self.challenged = Challenged::At(now);
+                if self.challenged.again(now) {
                     self.owed = Owed::ONCE;
                 }
                 return Ok(Reaction::Stays);

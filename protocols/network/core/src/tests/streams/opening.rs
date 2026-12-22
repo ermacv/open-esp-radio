@@ -168,7 +168,8 @@ fn two_opens_that_cross_are_one_connection() {
         b.next = b.next.wrapping_add(1);
         b.says(b"hello");
         assert_eq!(b.reads(&id), b"hello");
-        assert_eq!(b.one().acknowledges(), b.next);
+        // The peer has all our SYN,ACK told: only its text is acknowledged.
+        assert_eq!(b.pass(40)[0].1.acknowledges(), b.next);
     });
 }
 
@@ -281,7 +282,7 @@ fn an_opening_is_given_up_in_silence() {
     bench(|b| {
         let id = b.connects();
         b.syn();
-        b.net.finish(at(b.now), &id);
+        b.net.finish(at(b.now), &id).unwrap();
         assert_eq!(b.ended(&id), Some(Ending::Aborted));
         assert!(b.net.take_end(id).is_ok());
         let id = b.connects();
@@ -367,5 +368,42 @@ fn an_answer_to_a_syn_that_did_not_go_is_refused() {
         b.hears(&b.peers(Control::Synchronize(b.syn_options())), &[]);
         assert_eq!(b.net.progress(&id), Ok(Progress::Opening));
         assert!(b.all()[0].is_reset());
+    });
+}
+
+/// RFC 5961, 3.2 holds before the handshake's end too: a RST elsewhere in the
+/// window we offered is a guess, and its sender is told where we stand.
+#[test]
+fn a_guessed_reset_of_a_crossing_open_is_challenged() {
+    bench(|b| {
+        let id = b.connects();
+        b.syn();
+        let theirs = Header {
+            acknowledgement: None,
+            ..b.peers(Control::Synchronize(b.syn_options()))
+        };
+        b.hears(&theirs, &[]);
+        b.one();
+        let expects = b.next.wrapping_add(1);
+        let reset = |b: &super::bench::Bench<'_, _>, past: u32| Header {
+            sequence: SequenceNumber::new(expects.wrapping_add(past)),
+            ..b.peers(Control::Reset)
+        };
+        let window = u32::try_from(WINDOW).unwrap();
+        for (past, answers) in [(1, 1), (1, 0), (window, 0)] {
+            b.hears(&reset(b, past), &[]);
+            let told = b.all();
+            assert_eq!(told.len(), answers, "{past}");
+            for told in told {
+                assert_eq!((told.sequence(), told.acknowledges()), (b.got, expects));
+                assert_eq!(told.then(), Then::More);
+            }
+        }
+        b.quiet(500);
+        b.hears(&reset(b, window - 1), &[]);
+        assert!(!b.one().is_reset());
+        b.hears(&reset(b, window), &[]);
+        b.none();
+        assert_eq!(b.net.progress(&id), Ok(Progress::Opening));
     });
 }

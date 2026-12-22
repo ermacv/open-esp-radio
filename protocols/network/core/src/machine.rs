@@ -40,10 +40,11 @@ use crate::places::{
 };
 use crate::serial::{Serial, Serials};
 use crate::tcp::connection::Works;
-use crate::tcp::table::{Carries, NoTcp, Reached, SegmentText, Streams, Told, Wanted, Which};
+use crate::tcp::table::{Carries, Hop, NoTcp, Reached, SegmentText, Streams, Told, Wanted, Which};
 use crate::tcp::{
-    ConnectRefused, ConnectionId, ConnectionOptions, Connects, Dropped, End, NoBlock, Progress,
-    Read, StaleConnection, WriteRefused,
+    Accepted, ConnectRefused, ConnectionId, ConnectionOptions, Connects, Dropped, End, EndRefused,
+    ListenOptions, ListenRefused, ListenerId, Progress, Read, ReadRefusal, StaleConnection,
+    StaleListener, WriteRefused,
 };
 use oer_protocols_network_port::{Held, Slot};
 
@@ -852,6 +853,9 @@ pub enum NetEvent {
     Icmp(IcmpDrop),
     /// A connection's text was not kept; its peer sends it again.
     TextLost(Dropped),
+    /// A stranger's handshake was given up for want of room: its SYN, or an
+    /// older one's record in its place.
+    OpeningDropped,
 }
 
 /// End every datagram that waits for `address` as `outcome`, its block home.
@@ -1709,7 +1713,7 @@ impl<
         };
         let dhcp = self.address.dhcp_hop();
         self.neighbors
-            .forget_unneeded(|address| needs.asks(address) || dhcp == Some(address));
+            .forget_unneeded(|address| needs.keeps(address) || dhcp == Some(address));
     }
 
     /// The command's result, once it ended: its place frees.
@@ -2064,15 +2068,16 @@ impl<
                 .is_some_and(|ipv4| ipv4.address() == destination);
             // MUST-57 and MUST-63: a segment is between two hosts.
             if own && is_unicast(source) {
-                let reached = Reached {
+                let mut reached = Reached {
                     now,
                     from,
                     source,
                     destination,
                     segment_size: self.segment_size(),
+                    back: Hop::Unknown,
                     octets: packet.payload(),
                 };
-                self.input_tcp(&reached, pool, events);
+                self.input_tcp(&mut reached, pool, events);
             } else {
                 report(events, || NetEvent::BadSource);
             }
@@ -2164,12 +2169,23 @@ impl<
     /// A TCP segment from another host to our own address.
     fn input_tcp<const BLOCKS: usize>(
         &mut self,
-        reached: &Reached<'_>,
+        reached: &mut Reached<'_>,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
     ) {
-        let ends = self.tcp.ends();
-        let input = self.tcp.input(reached, pool, &mut self.serial);
+        let (ends, opens) = (self.tcp.ends(), self.tcp.opens());
+        let mut input = self.tcp.input(reached, pool, &mut self.serial);
+        if input == Err(Told::AsksHop) {
+            // A handshake: only it asks where its answers go.
+            reached.back = self.hop_to(reached.now, reached.source);
+            input = self.tcp.input(reached, pool, &mut self.serial);
+        }
+        if self.tcp.opens() != opens
+            && let Hop::Through(hop) = reached.back
+        {
+            // The connection keeps its neighbor from here on.
+            self.resolve_for_data(reached.now, hop);
+        }
         let ended = self.tcp.ends() != ends;
         if let Err(told) = input {
             report(events, || match told {
@@ -2177,12 +2193,29 @@ impl<
                 Told::Checksum => NetEvent::Checksum,
                 Told::Lost(why) => NetEvent::TextLost(why),
                 Told::AnswerDropped => NetEvent::ReplyDropped,
+                Told::OpeningDropped | Told::AsksHop => NetEvent::OpeningDropped,
             });
         }
         if ended {
             self.neighbors_moved();
             self.forget_unneeded();
         }
+    }
+
+    /// The neighbor packets to `address` go through, if the table has an entry
+    /// for it or can make one that is kept.
+    fn hop_to(&self, now: Instant, address: Ipv4Address) -> Hop {
+        let needs = self.data_needs();
+        let dhcp = self.address.dhcp_hop();
+        self.usable(now)
+            .and_then(|ipv4| ipv4.next_hop(address))
+            .filter(|hop| {
+                self.data_may_resolve(*hop)
+                    && self
+                        .neighbors
+                        .admits(*hop, |kept| needs.keeps(kept) || dhcp == Some(kept))
+            })
+            .map_or(Hop::None, Hop::Through)
     }
 
     /// Copy `arrived` into a block of its socket's group.
@@ -2467,7 +2500,7 @@ impl<
                 .server()
                 .is_none_or(|server| server.due_after(None).is_none())
             && self.sockets.iter().all(|socket| !socket.places.runs())
-            && self.tcp.answer_after(None).is_none()
+            && self.tcp.answer(0).is_none()
             && (0..self.tcp.places()).all(|place| self.tcp.due(place).is_none())
             && !self.neighbors.owes_request()
     }
@@ -2754,7 +2787,7 @@ impl<
     ) -> Option<Frame<'_, T, S::Reply<'_>, X::Segment<'_>>> {
         let tcp = &self.tcp;
         let dscp = match which {
-            Which::Answer(_) => BEST_EFFORT,
+            Which::Answer(_) | Which::Half(_) => BEST_EFFORT,
             Which::Of { place, .. } => {
                 let due = tcp.due(place)?;
                 if self.next_hop(now, Some(due.hop), found, peer)? != peer {
@@ -3411,6 +3444,58 @@ impl<
         self.tcp.open(now, place, wanted, serial, pool)
     }
 
+    /// Listen on `port`: a peer's SYN there begins a handshake, which holds no
+    /// place, no block and no neighbor, and a peer that ends it has its
+    /// connection. Each handshake has a place free for its end, so none is
+    /// refused at it.
+    ///
+    /// # Errors
+    /// [`ListenRefused`]: nothing moved.
+    pub fn listen(
+        &mut self,
+        port: u16,
+        options: ListenOptions,
+    ) -> Result<ListenerId<B>, ListenRefused> {
+        let serial = self.next_serial();
+        self.tcp.listen(port, options, serial)
+    }
+
+    /// The oldest connection of `id`'s port that nobody was given yet: it is
+    /// the caller's from here on. One that ended before is not told.
+    ///
+    /// # Errors
+    /// [`StaleListener`].
+    pub fn accept(&mut self, id: &ListenerId<B>) -> Result<Option<Accepted<B>>, StaleListener> {
+        self.tcp.accept(id)
+    }
+
+    /// Listen no more: the port's handshakes are forgotten, and the
+    /// connections nobody was given are reset. Those that were given go on.
+    ///
+    /// # Errors
+    /// [`StaleListener`].
+    pub fn unlisten<const BLOCKS: usize>(
+        &mut self,
+        now: Instant,
+        id: ListenerId<B>,
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        events: &mut impl EventSink<NetEvent>,
+    ) -> Result<(), StaleListener> {
+        let neighbors = &self.neighbors;
+        let told = self.tcp.unlisten(
+            id,
+            |hop| neighbors.hardware(now, hop),
+            &mut self.serial,
+            pool,
+        )?;
+        if told.is_err() {
+            report(events, || NetEvent::ReplyDropped);
+        }
+        self.neighbors_moved();
+        self.forget_unneeded();
+        Ok(())
+    }
+
     /// Give `block` to the stream of `id`, behind what it has. This is the
     /// acceptance point: from here on the block is the connection's until its
     /// octets are acknowledged or it ends, and [`Progress`] says how many
@@ -3431,26 +3516,30 @@ impl<
     /// [`Pool::give`].
     ///
     /// # Errors
-    /// [`NoBlock`].
+    /// [`ReadRefusal`].
     pub fn read<const BLOCKS: usize>(
         &mut self,
         id: &ConnectionId<B>,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) -> Result<Read<'m, B, SIZE>, NoBlock> {
+    ) -> Result<Read<'m, B, SIZE>, ReadRefusal> {
         let segment_size = self.segment_size();
         self.tcp.read(id, segment_size, pool)
     }
 
     /// The application sends no more on `id`: a FIN goes behind what it
     /// gave. Reading goes on until the peer's own.
+    ///
+    /// # Errors
+    /// [`StaleConnection`].
     pub fn finish<const BLOCKS: usize>(
         &mut self,
         now: Instant,
         id: &ConnectionId<B>,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) {
-        self.tcp.finish(now, id, pool);
+    ) -> Result<(), StaleConnection> {
+        self.tcp.finish(now, id, pool)?;
         self.forget_unneeded();
+        Ok(())
     }
 
     /// End `id` now: its blocks go home, its place is free, and its peer is
@@ -3494,12 +3583,12 @@ impl<
     /// nobody read goes home.
     ///
     /// # Errors
-    /// The connection, which has not ended.
+    /// [`EndRefused`], with the connection if it has not ended.
     pub fn take_end<const BLOCKS: usize>(
         &mut self,
         id: ConnectionId<B>,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) -> Result<End, ConnectionId<B>> {
+    ) -> Result<End, EndRefused<B>> {
         self.tcp.take_end(id, pool)
     }
 }
@@ -3527,9 +3616,8 @@ enum DemandAt {
     Leasing(Option<Serial>),
     /// The next echo reply owed after this serial (`None`: the oldest).
     Echoes(Option<Serial>),
-    /// The next answer to a segment of no connection, owed after this serial
-    /// (`None`: the oldest).
-    Answers(Option<Serial>),
+    /// The next answer to a stranger, by its place in the list.
+    Answers(usize),
     /// The next connection to look at for a handshake or an acknowledgement.
     Acknowledgements(u8),
     /// The `offset`-th from the core's cursor among the sockets and, behind
@@ -3700,18 +3788,15 @@ impl<
                             ));
                         }
                     }
-                    None => self.at = DemandAt::Answers(None),
+                    None => self.at = DemandAt::Answers(0),
                 },
-                DemandAt::Answers(after) => match core.tcp.answer_after(after) {
-                    Some((serial, peer, length)) => {
-                        self.at = DemandAt::Answers(Some(serial));
+                DemandAt::Answers(nth) => match core.tcp.answer(nth) {
+                    Some((which, peer, length)) => {
+                        self.at = DemandAt::Answers(nth.saturating_add(1));
                         return Some(control(
                             IP_HEADERS.saturating_add(length),
                             peer,
-                            Work::Segment {
-                                which: Which::Answer(serial),
-                                found: None,
-                            },
+                            Work::Segment { which, found: None },
                         ));
                     }
                     None => self.at = DemandAt::Acknowledgements(0),

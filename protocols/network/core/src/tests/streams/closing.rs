@@ -4,7 +4,7 @@ use oer_protocols_network_wire::tcp::{Control, Header, SequenceNumber, Then};
 
 use super::super::at;
 use super::bench::{POOL, REST, bench, text};
-use crate::{Ending, Read, WriteRefusal};
+use crate::{EndRefused, Ending, Read, WriteRefusal};
 
 /// ESTABLISHED, FIN-WAIT-1, FIN-WAIT-2, TIME-WAIT.
 #[test]
@@ -12,7 +12,7 @@ fn we_close_first_and_wait() {
     bench(|b| {
         let id = b.open();
         b.gives(&id, b"last");
-        b.net.finish(at(b.now), &id);
+        b.net.finish(at(b.now), &id).unwrap();
         let fin = b.one();
         assert_eq!((&fin.text[..], fin.then()), (&b"last"[..], Then::End));
         let mut block = b.net.pool().take().unwrap();
@@ -52,7 +52,7 @@ fn the_peer_closes_first_and_nobody_waits_here() {
         b.gives(&id, b"answer");
         assert_eq!(b.one().text, b"answer");
         b.acknowledges(6);
-        b.net.finish(at(b.now), &id);
+        b.net.finish(at(b.now), &id).unwrap();
         let fin = b.one();
         assert_eq!((fin.then(), fin.acknowledges()), (Then::End, b.next));
         b.acknowledges(1);
@@ -69,7 +69,7 @@ fn the_peer_closes_first_and_nobody_waits_here() {
 fn both_close_at_once_and_wait() {
     bench(|b| {
         let id = b.open();
-        b.net.finish(at(b.now), &id);
+        b.net.finish(at(b.now), &id).unwrap();
         b.one();
         b.closes();
         let answer = b.one();
@@ -90,7 +90,7 @@ fn both_close_at_once_and_wait() {
 fn a_fin_that_acknowledges_ours_ends_both_halves() {
     bench(|b| {
         let id = b.open();
-        b.net.finish(at(b.now), &id);
+        b.net.finish(at(b.now), &id).unwrap();
         b.one();
         b.got = b.got.wrapping_add(1);
         b.closes();
@@ -106,7 +106,7 @@ fn a_fin_goes_again_until_it_is_acknowledged() {
     bench(|b| {
         let id = b.open();
         b.gives(&id, b"xyz");
-        b.net.finish(at(b.now), &id);
+        b.net.finish(at(b.now), &id).unwrap();
         b.one();
         b.acknowledges(3);
         b.none();
@@ -127,7 +127,7 @@ fn a_fin_goes_again_until_it_is_acknowledged() {
 fn a_pair_at_rest_answers_what_takes_numbers_and_ends_in_time() {
     bench(|b| {
         let id = b.open();
-        b.net.finish(at(b.now), &id);
+        b.net.finish(at(b.now), &id).unwrap();
         b.one();
         b.acknowledges(1);
         b.closes();
@@ -163,7 +163,7 @@ fn an_open_takes_no_pair_that_rests() {
         for _ in 0..3 {
             let id = b.open();
             ports.push(b.port);
-            b.net.finish(at(b.now), &id);
+            b.net.finish(at(b.now), &id).unwrap();
             b.one();
             b.got = b.got.wrapping_add(1);
             b.closes();
@@ -213,7 +213,7 @@ fn a_reset_ends_every_open_state() {
                 b.closes();
             }
             if state & 2 != 0 {
-                b.net.finish(at(b.now), &id);
+                b.net.finish(at(b.now), &id).unwrap();
             }
             b.all();
             for other in [b.next.wrapping_add(1), b.next.wrapping_sub(1)] {
@@ -239,7 +239,7 @@ fn a_reset_ends_every_open_state() {
 fn what_was_received_outlives_the_connection() {
     bench(|b| {
         let id = b.open();
-        b.net.finish(at(b.now), &id);
+        b.net.finish(at(b.now), &id).unwrap();
         b.one();
         b.got = b.got.wrapping_add(1);
         b.says(b"read me later");
@@ -258,13 +258,15 @@ fn what_was_received_outlives_the_connection() {
 fn an_end_is_taken_once_and_not_before() {
     bench(|b| {
         let id = b.open();
-        let id = b.net.take_end(id).unwrap_err();
+        let Err(EndRefused::NotYet(id)) = b.net.take_end(id) else {
+            panic!("it runs");
+        };
         b.gives(&id, b"counted");
         b.one();
         b.acknowledges(7);
         b.says(b"never read");
         b.closes();
-        b.net.finish(at(b.now), &id);
+        b.net.finish(at(b.now), &id).unwrap();
         b.all();
         b.acknowledges(1);
         assert!(b.net.take_end(id).is_ok());
@@ -281,17 +283,17 @@ fn an_end_is_taken_once_and_not_before() {
 fn a_second_finish_is_the_first() {
     bench(|b| {
         let id = b.open();
-        b.net.finish(at(b.now), &id);
+        b.net.finish(at(b.now), &id).unwrap();
         b.one();
-        b.net.finish(at(b.now), &id);
+        b.net.finish(at(b.now), &id).unwrap();
         b.closes();
         b.one();
         // Theirs came in between: we still closed first.
-        b.net.finish(at(b.now), &id);
+        b.net.finish(at(b.now), &id).unwrap();
         b.none();
         b.acknowledges(1);
         assert_eq!(b.ended(&id), Some(Ending::Finished));
-        b.net.finish(at(b.now), &id);
+        b.net.finish(at(b.now), &id).unwrap();
         b.none();
         b.hears(&b.stream(Then::Push), b"old");
         assert!(!b.one().is_reset(), "the pair rests");

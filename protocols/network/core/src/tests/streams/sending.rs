@@ -79,7 +79,7 @@ fn a_finished_stream_waits_for_nothing() {
         b.one();
         b.gives(&id, b"b");
         b.none();
-        b.net.finish(at(b.now), &id);
+        b.net.finish(at(b.now), &id).unwrap();
         let last = b.one();
         assert_eq!((&last.text[..], last.then()), (&b"b"[..], Then::End));
     });
@@ -258,7 +258,7 @@ fn a_fin_waits_for_a_window_and_probes_it() {
         let id = b.open();
         b.window = 0;
         b.acknowledges(0);
-        b.net.finish(at(b.now), &id);
+        b.net.finish(at(b.now), &id).unwrap();
         b.none();
         let sent = b.pass(1000);
         assert_eq!(sent.len(), 1);
@@ -502,7 +502,7 @@ fn a_fin_nobody_acknowledges_ends_by_the_applications_time() {
                 b.closes();
                 b.one();
             }
-            b.net.finish(at(b.now), &id);
+            b.net.finish(at(b.now), &id).unwrap();
             b.pass(PATIENCE - 1);
             assert_eq!(b.ended(&id), None);
             b.pass(1);
