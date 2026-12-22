@@ -61,6 +61,15 @@ pub(crate) enum Interrupt {
     Silent,
 }
 
+/// What a completion's status and detail say.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Status {
+    /// Both zero: the frame was sent.
+    Sent,
+    /// Another end.
+    Other,
+}
+
 /// How a lane's frame ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Ended {
@@ -70,6 +79,7 @@ pub(crate) enum Ended {
         poll: u32,
         micros: u32,
         interrupt: Interrupt,
+        status: Status,
         words: EndWords,
     },
     /// Its collision bit rose, and no completion.
@@ -86,21 +96,18 @@ pub(crate) fn count(ends: &mut LaneEnds, ended: &Ended) {
         Ended::Completed {
             micros,
             interrupt,
+            status,
             words,
             ..
         } => {
-            match ends.end {
-                None => {
-                    ends.end = Some(*words);
-                    ends.shortest_micros = *micros;
-                }
-                Some(first) => {
-                    ends.shortest_micros = ends.shortest_micros.min(*micros);
-                    ends.otherwise = ends
-                        .otherwise
-                        .saturating_add(u16::from(first.primary != words.primary));
-                }
+            if ends.end.is_none() {
+                ends.end = Some(*words);
+                ends.shortest_micros = *micros;
             }
+            ends.shortest_micros = ends.shortest_micros.min(*micros);
+            ends.otherwise = ends
+                .otherwise
+                .saturating_add(u16::from(*status == Status::Other));
             ends.longest_micros = ends.longest_micros.max(*micros);
             ends.completed = ends.completed.saturating_add(1);
             ends.interrupted = ends
@@ -161,6 +168,7 @@ mod tests {
             poll,
             micros,
             interrupt: Interrupt::Risen,
+            status: Status::Sent,
             words: EndWords {
                 primary,
                 ..EndWords::default()
@@ -222,6 +230,7 @@ mod tests {
                 poll: 9,
                 micros: 900,
                 interrupt: Interrupt::Silent,
+                status: Status::Other,
                 words: EndWords {
                     primary: 0x4010,
                     ..EndWords::default()

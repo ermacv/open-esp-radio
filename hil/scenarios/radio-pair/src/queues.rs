@@ -25,9 +25,13 @@ use crate::{RECEIVER, SENDER, STEP, keep, within};
 const HIGH: [u8; 4] = [4, 5, 6, 7];
 /// The queues whose engines are known: the control.
 const KNOWN: [u8; 2] = [0, 1];
-/// The window: every repeat silent takes its bound of 5 ms and a frame of
-/// queue 0 after it, well under this.
-const WINDOW_MS: u32 = 1_500;
+/// The window: every repeat silent takes its bound of 25 ms and a frame of
+/// queue 0 after it, under this.
+const WINDOW_MS: u32 = 3_500;
+/// The window's head start: a request reaches the receiver's radio task some
+/// tens of milliseconds after the host sends it, and a run's frames take
+/// that long too.
+const HEAD_START: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// The pages of a window's marks.
 const PAGES: u8 = {
@@ -57,8 +61,23 @@ const fn voice(queue: u8) -> Lane {
 /// The background category's.
 const fn late(queue: u8) -> Lane {
     Lane {
+        backoff: 15,
+        ..late_by_aifsn(queue)
+    }
+}
+/// A wait longer than [`voice`]'s by its AIFSN alone.
+const fn late_by_aifsn(queue: u8) -> Lane {
+    Lane {
         queue,
         aifsn: 7,
+        backoff: 0,
+    }
+}
+/// A wait longer than [`voice`]'s by its slots alone.
+const fn late_by_slots(queue: u8) -> Lane {
+    Lane {
+        queue,
+        aifsn: 1,
         backoff: 15,
     }
 }
@@ -123,6 +142,7 @@ fn run(cx: &mut Cx<'_>, run: QueueRun) -> Result<Ran, Failure> {
         millis: WINDOW_MS,
         record: Record::Counts,
     })?;
+    std::thread::sleep(HEAD_START);
     let sent: QueueRan = cx.device(SENDER)?.call(run, within(WINDOW_MS))?;
     let windowed: Windowed = cx.device(RECEIVER)?.wait(posted, within(WINDOW_MS))?;
     let Windowed::Counted { counts, .. } = windowed else {
@@ -213,6 +233,27 @@ fn control(ran: &Ran, first: First) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the probe programmed a queue of 4 to 7 as the HAL programs queue
+/// 1: after the same runs both banks hold the same words. A completion's
+/// words are the MAC's, never compared.
+fn programmed_alike(known: &QueueBank, asked: &QueueBank) -> Result<(), String> {
+    let program = |bank: &QueueBank| match *bank {
+        QueueBank::Read { bank, .. } => Ok(service::BankWords {
+            end: service::EndWords::default(),
+            ..bank
+        }),
+        QueueBank::Refused(refusal) => Err(format!("{refusal:?}")),
+    };
+    let (known, asked) = (program(known)?, program(asked)?);
+    if known == asked {
+        Ok(())
+    } else {
+        Err(format!(
+            "programmed otherwise: {asked:x?}, queue 1 {known:x?}"
+        ))
+    }
+}
+
 /// Whose frame a control run must send first.
 #[derive(Clone, Copy)]
 enum First {
@@ -239,6 +280,12 @@ pub(crate) fn queues(cx: &mut Cx<'_>) -> Result<(), Failure> {
         against: Some(soon(0)),
         repeats: QUEUE_REPEATS,
     };
+    // Queue 0's again, by one field of the lane's at a time.
+    let behind_by = |lane| QueueRun {
+        lane,
+        against: Some(voice(0)),
+        repeats: QUEUE_REPEATS,
+    };
     let sender = fresh_sender(cx, None)?;
     fresh_receiver(cx, sender)?;
     let mut runs = Vec::new();
@@ -249,14 +296,23 @@ pub(crate) fn queues(cx: &mut Cx<'_>) -> Result<(), Failure> {
         (alone(one), First::Alone),
         (ahead(one), First::Lane),
         (behind(one), First::Against),
+        (behind_by(late_by_aifsn(one)), First::Against),
+        (behind_by(late_by_slots(one)), First::Against),
     ] {
         let ran = run(cx, asked)?;
         failed.extend(control(&ran, first).err());
         runs.push(ran);
     }
     let mut after = Vec::new();
+    let known = banks(cx)?;
     for queue in HIGH {
-        for asked in [alone(queue), ahead(queue), behind(queue)] {
+        for asked in [
+            alone(queue),
+            ahead(queue),
+            behind(queue),
+            behind_by(late_by_aifsn(queue)),
+            behind_by(late_by_slots(queue)),
+        ] {
             let ran = run(cx, asked)?;
             let goes_on = matches!(ran.sent, QueueRan::Ran { hung: None, .. });
             after.push(banks(cx)?);
@@ -266,6 +322,17 @@ pub(crate) fn queues(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 // what is left.
                 fresh_sender(cx, None)?;
             }
+        }
+        if let Some((known, asked)) = known.get(usize::from(one)).zip(
+            after
+                .last()
+                .and_then(|banks: &Vec<QueueBank>| banks.get(usize::from(queue))),
+        ) {
+            failed.extend(
+                programmed_alike(known, asked)
+                    .err()
+                    .map(|why| format!("queue {queue}: {why}")),
+            );
         }
     }
     stop_receiver(cx)?;
@@ -317,6 +384,39 @@ mod tests {
             heard(&RUN, &[]),
             Heard::default(),
             "silence is no frame of either"
+        );
+    }
+
+    #[test]
+    fn a_bank_is_alike_only_in_every_word_the_program_writes() {
+        let bank = |bank| QueueBank::Read {
+            bank,
+            shared: service::SharedWords::default(),
+        };
+        let words = service::BankWords {
+            config: 1,
+            length_control: 2,
+            ..service::BankWords::default()
+        };
+        let ended = service::BankWords {
+            end: service::EndWords {
+                primary: 7,
+                ..service::EndWords::default()
+            },
+            ..words
+        };
+        assert_eq!(programmed_alike(&bank(words), &bank(ended)), Ok(()));
+        let other = service::BankWords {
+            length_control: 3,
+            ..words
+        };
+        assert!(programmed_alike(&bank(words), &bank(other)).is_err());
+        assert!(
+            programmed_alike(
+                &bank(words),
+                &QueueBank::Refused(service::Refusal::StepFailed)
+            )
+            .is_err()
         );
     }
 

@@ -1676,9 +1676,10 @@ pub struct LaneEnds {
     /// seen, in microseconds: polled every 20.
     pub shortest_micros: u32,
     pub longest_micros: u32,
-    /// The end's words at the first completion, and the completions whose
-    /// status or detail differed from it.
+    /// The end's words at the first completion.
     pub end: Option<EndWords>,
+    /// The completions whose status or detail was not zero, a frame sent
+    /// whole ending with both zero.
     pub otherwise: u16,
 }
 

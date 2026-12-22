@@ -13,7 +13,7 @@
 //! awaited where it is sent.
 use super::transmit::{ProbeRequest, Sender};
 use super::{Duration, Failure, Timer, service, wait_micros};
-use crate::lanes::{AtStop, Ended, Interrupt, Lane, count, first};
+use crate::lanes::{AtStop, Ended, Interrupt, Lane, Status, count, first};
 use core::mem::MaybeUninit;
 use oer_chips_esp32s31_hal::layouts::WifiTxDmaDescriptor;
 use oer_chips_esp32s31_hal::radio::ieee80211::dma::space::ChipDma;
@@ -39,10 +39,11 @@ const OCTETS: usize = 100;
 /// Its PSDU's: with the FCS.
 const PSDU: u32 = OCTETS as u32 + 4;
 /// The time a frame has to leave, in TU: longer than [`BOUND_MICROS`].
-const LIFETIME_TU: u16 = 20;
+const LIFETIME_TU: u16 = 40;
 /// How long a frame's end is awaited: a frame of [`OCTETS`] takes about
-/// 0.2 ms at 6 Mb/s.
-const BOUND_MICROS: u64 = 5_000;
+/// 0.2 ms at 6 Mb/s, and another station's traffic kept two frames of a
+/// hundred past 5 ms (`tasks/714`, the first run).
+const BOUND_MICROS: u64 = 25_000;
 /// How often its end is looked for: far less than a frame's time on the
 /// air, so that two ends one after the other are told apart.
 const POLL_MICROS: u64 = 20;
@@ -204,6 +205,25 @@ impl Blocks {
             information,
             primary,
             alternate,
+        }
+    }
+
+    /// What the status and detail of `queue`'s completion say.
+    fn status(&self, queue: Index<8>) -> Status {
+        let (status, detail) = match bank(queue) {
+            Bank::Low(_, at) => {
+                let primary = self.completion.read_primary(at);
+                (primary.status(), primary.detail())
+            }
+            Bank::High(at) => {
+                let primary = self.high.read_tx_queues_7_4_primary(at);
+                (primary.status(), primary.detail())
+            }
+        };
+        if status.get() == 0 && detail == 0 {
+            Status::Sent
+        } else {
+            Status::Other
         }
     }
 
@@ -520,7 +540,7 @@ impl Blocks {
 /// Every frame's rate, and the control frame's beside it.
 const RATE: MacLegacyRate = MacLegacyRate::Ofdm6M;
 /// [`RATE`]'s code in the eight bits of the control frame's rate.
-const RTS_RATE: u8 = RATE.rts_rate().register_bits().to_le_bytes()[0];
+const RTS_RATE: u8 = RATE.rts_rate().bits().get().to_le_bytes()[0];
 
 /// The HAL's program of queues 0 to 3 for `lane`: the device's settings of a
 /// frame that solicits nothing.
@@ -689,12 +709,14 @@ impl Frames {
                         Risen::Completion => {
                             let interrupt = *interrupt.get_or_insert_with(|| blocks.interrupt());
                             let words = blocks.end(queue);
+                            let status = blocks.status(queue);
                             blocks.disable(queue);
                             blocks.acknowledge(queue);
                             Some(Ended::Completed {
                                 poll,
                                 micros,
                                 interrupt,
+                                status,
                                 words,
                             })
                         }
