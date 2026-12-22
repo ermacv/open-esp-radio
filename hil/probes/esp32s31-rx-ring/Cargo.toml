@@ -44,6 +44,7 @@ oer-soc-espressif-family-platform-interrupt-table = { path = "../../../soc/espre
 oer-portable-memory = { path = "../../../portable/memory" }
 oer-portable-hand-over = { path = "../../../portable/hand-over" }
 oer-portable-sync = { path = "../../../portable/sync" }
+oer-soc-espressif-esp32s31-drivers-radio-session = { path = "../../../soc/espressif/esp32s31/drivers/radio/session" }
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../soc/espressif/esp32s31/drivers/watchdog" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../../../soc/espressif/esp32s31/ip/i2c-ana-mst/block" }
@@ -62,6 +63,7 @@ oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-featu
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol", default-features = false }
 
 [dev-dependencies]
+oer-hil-services-radio-pair = { path = "../../services/radio-pair" }
 oer-portable-diagnostics = { path = "../../../portable/diagnostics" }
 
 [build-dependencies]

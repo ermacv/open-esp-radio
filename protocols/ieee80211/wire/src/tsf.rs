@@ -25,7 +25,7 @@ pub type TsfDuration = DomainDuration<Ieee80211Tsf>;
 const MICROS_PER_TIME_UNIT: u64 = 1024;
 
 /// A count of time units (TU, 1024 µs) in a 16-bit field: a Beacon Interval
-/// (IEEE Std 802.11-2020 9.4.1.3) or a Block Ack Timeout Value (9.4.1.15).
+/// (IEEE Std 802.11-2020 9.4.1.3) or a Block Ack Timeout Value (9.4.1.14).
 /// The field says how long, not on which clock: its reader names the
 /// domain of the span it takes ([`Self::span`]).
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]

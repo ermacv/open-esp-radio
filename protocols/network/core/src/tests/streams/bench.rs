@@ -102,13 +102,6 @@ fn claims_of<'t, B: Brand + 't, const SEGMENTS: usize>(
     (memory, table)
 }
 
-/// A second table, which no composition can have.
-pub fn another<'t, B: 't>() -> Table<'t, B> {
-    let storage: &'t mut Storage<'t, B, SEGMENTS> =
-        std::boxed::Box::leak(std::boxed::Box::new(ConnectionStorage::new()));
-    storage.open(terms(), Secret::new([3, 5])).0
-}
-
 pub fn remote() -> Remote {
     Remote {
         address: Ipv4Address::new(PEER_IP),
@@ -560,14 +553,14 @@ impl<B: core::fmt::Debug> Bench<'_, B> {
     }
 
     pub fn ended(&self, id: &ConnectionId<B>) -> Option<Ending> {
-        match self.net.progress(id).unwrap() {
+        match self.net.progress(id) {
             Progress::Ended(End { ending, .. }) => Some(ending),
             Progress::Opening | Progress::Open { .. } => None,
         }
     }
 
     pub fn acknowledged(&self, id: &ConnectionId<B>) -> u64 {
-        match self.net.progress(id).unwrap() {
+        match self.net.progress(id) {
             Progress::Ended(End { acknowledged, .. }) | Progress::Open { acknowledged, .. } => {
                 acknowledged
             }

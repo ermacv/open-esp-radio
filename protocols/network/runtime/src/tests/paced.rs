@@ -93,7 +93,7 @@ fn paced<'n, B: Brand + 'n>(
     let interface =
         Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
     let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
-    let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+    let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let mut service: PacedService<'n, B> = Service::new(owner, MemoryPolicy::KEEP, stopping);
     let mut socket: PacedSocket<'n, B> = service
         .bind(

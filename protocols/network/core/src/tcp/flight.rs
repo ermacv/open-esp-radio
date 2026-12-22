@@ -24,6 +24,17 @@ pub(crate) struct Record {
     sent: Instant,
     stands: Stands,
     times: Times,
+    went: Went,
+}
+
+/// Whether the numbers of a record went together.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Went {
+    /// As one segment.
+    Whole,
+    /// As several, which were lost and are one record since
+    /// ([`FlightView::lose_larger`]): nobody sent a segment as large.
+    InPieces,
 }
 
 /// What became of a segment the last time it went.
@@ -52,6 +63,7 @@ pub(crate) struct Delivered {
     pub(crate) octets: Span,
     pub(crate) sent: Instant,
     pub(crate) times: Times,
+    pub(crate) went: Went,
     pub(crate) how: How,
 }
 
@@ -280,6 +292,7 @@ impl FlightView {
             } else {
                 Times::Once
             },
+            went: Went::Whole,
         };
         self.enters(Stands::UnderWay, span(at, to), Whole::Yes);
         self.replace(index, gone, record);
@@ -444,6 +457,7 @@ impl FlightView {
                 // Who hears of all of it hears of what went last, too.
                 before.end = record.end;
                 before.sent = before.sent.max(record.sent);
+                before.went = Went::InPieces;
                 if record.times == Times::Again {
                     before.times = Times::Again;
                 }
@@ -532,6 +546,7 @@ impl Record {
             octets,
             sent: self.sent,
             times: self.times,
+            went: self.went,
             how,
         }
     }

@@ -17,8 +17,8 @@ use super::bench::{
 };
 use super::listening::{LISTEN, PORT};
 use crate::{
-    ConnectRefused, ConnectionOptions, EndRefused, Ending, Interface, NetworkOwner, Progress,
-    ReadRefusal, SendRefusal, StaleConnection, StaleListener, WriteRefusal, with_local_network,
+    ConnectRefused, ConnectionOptions, End, Ending, Interface, ListenRefused, NetworkOwner,
+    Progress, Read, SendRefusal, WriteRefusal, with_local_network,
 };
 
 /// Only what opens ends with its neighbor; an open connection asks again
@@ -45,7 +45,7 @@ fn a_neighbor_that_never_answers_ends_an_opening_alone() {
         }
         assert!(matches!(
             net.progress(&id),
-            Ok(Progress::Ended(end)) if end.ending == Ending::Unreachable
+            Progress::Ended(end) if end.ending == Ending::Unreachable
         ));
     });
     bench(|b| {
@@ -209,12 +209,13 @@ fn a_retired_core_ends_its_connections() {
         assert_ne!(id, next);
         let end = net.take_end(id).unwrap();
         assert_eq!(end.ending, Ending::Retired);
-        assert_eq!(net.progress(&next), Ok(Progress::Opening));
-        // Nobody listens there any more.
-        assert_eq!(net.accept(&listener, WHOLE), Err(StaleListener));
+        assert_eq!(net.progress(&next), Progress::Opening);
+        // Nobody listens there any more, and the next listener is another.
+        assert_eq!(net.accept(&listener, WHOLE), None);
         net.listen(PORT, LISTEN).unwrap();
-        assert_eq!(net.accept(&listener, WHOLE), Err(StaleListener));
-        assert_eq!(net.unlisten(at(0), listener, &mut ()), Err(StaleListener));
+        assert_eq!(net.accept(&listener, WHOLE), None);
+        net.unlisten(at(0), listener, &mut ());
+        assert_eq!(net.listen(PORT, LISTEN), Err(ListenRefused::PortInUse));
     });
 }
 
@@ -258,40 +259,44 @@ fn a_connection_ends_with_its_address_and_not_with_an_outage() {
     }
 }
 
-/// A handle of another table names nothing here, and every call says so. A
-/// brand has one table, so the second is made here by the crate's own means.
+/// A connection keeps its place until its end is taken, over every core of the
+/// brand's table: its handle is never of another.
 #[test]
-fn a_handle_of_another_table_is_stale_everywhere() {
+fn a_handle_lasts_until_its_end_is_taken() {
     with_local_network(|right| {
         let ((pool, brand), table) = claims(right);
-        let mut net: super::bench::Net<'_, _> = NetworkOwner::with_tcp(
-            brand,
-            interface(OUR_IP, 24, None),
-            pool,
-            Port::default(),
-            table,
-        );
+        let core = |brand, pool, table| -> super::bench::Net<'_, _> {
+            let interface = interface(OUR_IP, 24, None);
+            NetworkOwner::with_tcp(brand, interface, pool, Port::default(), table)
+        };
+        let mut net = core(brand, pool, table);
         let first = net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
         let second = net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
         let retired = net.retire();
-        let other = super::bench::another();
-        let mut net: super::bench::Net<'_, _> = NetworkOwner::with_tcp(
-            retired.brand,
-            interface(OUR_IP, 24, None),
-            retired.pool,
-            Port::default(),
-            other,
+        let mut net = core(retired.brand, retired.pool, retired.tcp);
+        assert_eq!(
+            net.connect(at(0), remote(), OPTIONS, WHOLE),
+            Err(ConnectRefused::NoPlace)
         );
-        net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
-        assert_eq!(net.progress(&first), Err(StaleConnection));
-        assert!(matches!(net.read(&first), Err(ReadRefusal::Stale)));
+        let last = End {
+            ending: Ending::Retired,
+            acknowledged: 0,
+        };
+        assert_eq!(net.progress(&first), Progress::Ended(last));
+        assert!(matches!(net.read(&first), Ok(Read::Ended(Ending::Retired))));
         let mut block = net.pool().take().unwrap();
         block.fill(b"text").unwrap();
         let refused = net.write(at(0), &first, block).unwrap_err();
-        assert_eq!(refused.reason, WriteRefusal::Stale);
-        assert_eq!(net.finish(at(0), &first), Err(StaleConnection));
-        assert_eq!(net.take_end(first), Err(EndRefused::Stale));
-        assert_eq!(net.abort(at(0), second, &mut ()), Err(StaleConnection));
+        assert_eq!(refused.reason, WriteRefusal::Over);
+        net.pool().give(refused.block);
+        net.finish(at(0), &first);
+        assert_eq!(net.take_end(first), Ok(last));
+        let third = net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
+        assert_eq!(net.progress(&third), Progress::Opening);
+        assert_eq!(net.progress(&second), Progress::Ended(last));
+        assert_eq!(net.abort(at(0), second, &mut ()), last);
+        assert_eq!(net.progress(&third), Progress::Opening);
+        assert_eq!(net.pool().free(), POOL);
     });
 }
 
@@ -310,21 +315,21 @@ fn a_retired_core_says_no_close_of_what_was_not_read() {
             b.gives(&id, b"counted");
             b.one();
             b.acknowledges(7);
-            b.net.finish(at(b.now), &id).unwrap();
+            b.net.finish(at(b.now), &id);
             b.one();
             b.got = b.got.wrapping_add(1);
             b.says(b"the last");
             b.closes();
             b.one();
-            assert_eq!(b.net.stored(&id).unwrap().unread.octets(), 8);
+            assert_eq!(b.net.stored(&id).unread.octets(), 8);
             assert_eq!(b.ended(&id), Some(Ending::Finished));
             if reads {
                 assert_eq!(b.reads(&id), b"the last");
-                assert_eq!(b.net.stored(&id).unwrap().unread.octets(), 0);
+                assert_eq!(b.net.stored(&id).unread.octets(), 0);
             }
             let mut retired = b.net.retire();
             assert_eq!(retired.pool.free(), POOL);
-            let end = retired.take_end(id).unwrap();
+            let end = retired.take_end(id);
             assert_eq!((end.ending, end.acknowledged), (ending, 7));
         });
     }

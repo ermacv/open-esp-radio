@@ -5,7 +5,7 @@ use std::{fs, path::Path, process::Command};
 
 #[test]
 fn field_geometry_is_checked_even_for_ordinary_runtime_calls() {
-    let scratch = tempfile::tempdir().unwrap();
+    let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let helper = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/encoding/fixed.rs");
     let source = scratch.path().join("field.rs");
     for (offset, width, accepted) in [

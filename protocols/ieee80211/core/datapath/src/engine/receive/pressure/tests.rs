@@ -645,13 +645,8 @@ fn search(staging: usize, loans: u8, left: Bounds, ceiling: usize) -> Found {
 }
 
 fn run(name: &str, staging: usize, loans: u8, left: Bounds, ceiling: usize) {
-    let clock = std::time::Instant::now();
     let found = search(staging, loans, left, ceiling);
-    std::eprintln!(
-        "pressure search {name}: {} states, {:?}",
-        found.states,
-        clock.elapsed()
-    );
+    std::eprintln!("pressure search {name}: {} states", found.states);
     if let Some((problem, path)) = found.problem {
         panic!("PROBLEM {problem}\n    by {path:?}");
     }

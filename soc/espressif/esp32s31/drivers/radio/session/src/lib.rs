@@ -1,0 +1,514 @@
+#![no_std]
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+
+//! The radio's session: one task of the application's level that owns the
+//! radio's domain, the PHY, the sensor's use and Wi-Fi's power and clocks, and
+//! answers what the port asks ([`link`](oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::link)).
+//!
+//! Three scopes, one inside the other, each a guard whose end takes its level
+//! down on every way out:
+//!
+//! 1. **Nothing registered**, until the port asks for its MAC.
+//! 2. **The PHY registered**, the sensor powered around it. Between two runs RF
+//!    is closed after the policy's idle time and the registration stays; the
+//!    sensor is off while RF is closed. A PHY that failed goes down here, after
+//!    the MAC is home, and so does one the application asks back ([`Release`]).
+//! 3. **One run under Wi-Fi's level** ([`serve`]): RF woken when it was closed,
+//!    a due tracking pass, the MAC's block reset and lent; then the port's
+//!    channels, the tracking's turns and the halted MAC's reset, until the MAC
+//!    is home.
+//!
+//! The session holds no number of its own: when to track, at which shifts of
+//! the temperature a branch runs and when RF closes are its [`Policy`]'s. It
+//! never tries again by itself: a refused start ends its question, and whoever
+//! asked decides on the next.
+//!
+//! An image that reads the hardware between the scopes, or between a run's turns,
+//! composes them itself, of [`Run`] and the PHY's own registration, in
+//! [`session`]'s order.
+
+#[cfg(test)]
+extern crate std;
+
+use core::convert::Infallible;
+use core::future::{Future, poll_fn};
+use core::pin::pin;
+use core::task::Poll;
+
+use oer_portable_clock::Timer;
+use oer_portable_hand_over::exchange::Reply;
+use oer_portable_hand_over::{AtomicWaker, QueueNotify};
+use oer_portable_settle::SettleCounter;
+use oer_portable_time::Instant;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::link::{
+    Answers, Lent, NeedsMac, NoRadio, RunLink, SessionLink, TuneFailed, Tuned,
+};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::owner::{Tracking, tracking_due};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::PhyParamTrackingOutcome;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{WaitTally, short_settle};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{
+    Phy, PhyChannelWidth, PhyObserver, PhyPlace, REGISTRATION_CHANNEL, Rf, fault::PhyFault,
+    register,
+};
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
+    PoweredTemperature, SAR_I2C_RESET_SETTLE, TemperatureDevice,
+};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{
+    MacAtRest, UnresetMac, WifiOff, WifiOn,
+};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacPlacement;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::RadioPlacement;
+
+mod channel;
+mod policy;
+
+pub use channel::phy_channel;
+pub use policy::{Policy, Thresholds};
+
+#[cfg(test)]
+mod tests;
+
+/// The application's question for the radio back: the PHY taken down. It is
+/// looked at between runs, so the application stops the port's run first.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Release;
+
+/// What a run is served with: the powered sensor, the timer, the application's
+/// policy and what the PHY's operations are observed by.
+#[derive(Clone, Copy)]
+pub struct With<'w, T, P: RadioPlacement, O> {
+    /// The sensor, powered: RF is open, or opened by the run.
+    pub sensor: &'w PoweredTemperature<'w, P>,
+    /// The application level's timer.
+    pub timer: &'w T,
+    /// When to track, and at which shifts.
+    pub policy: &'w Policy,
+    /// The PHY's observer.
+    pub observer: O,
+}
+
+/// The first thing that comes in a run: a question of the port's, or a pass.
+enum Next<H, R, C> {
+    Home(H),
+    Halted(R),
+    Channel(C),
+    Pass,
+}
+
+/// What one turn of a run did ([`Run::turn`]).
+#[must_use = "the MAC that came home is the body's to give back"]
+pub enum Turned<M: MacPlacement> {
+    /// A channel was tuned, or was not.
+    Channel(Tuned),
+    /// A tracking pass ran, and each child's outcome; or it failed, and the
+    /// port was told that a stop is needed.
+    Tracked(Result<PhyParamTrackingOutcome, PhyFault>),
+    /// The halted MAC's block was reset.
+    Halted,
+    /// The MAC is home: the run is over. A PHY that failed in it goes down.
+    Home(MacAtRest<M>, Result<(), PhyFault>),
+}
+
+/// The port's question for its MAC, to be answered by the run it begins.
+pub type Asked<'e, N, M> = Reply<'e, 'static, NeedsMac, Lent<M>, AtomicWaker, N>;
+
+/// One run under Wi-Fi's level, from the MAC's lending to its home. What lies in
+/// the PHY, when its next pass is due among it, is asked of the PHY.
+#[derive(Debug)]
+#[must_use = "a run is turned until the MAC is home"]
+pub struct Run {
+    /// How far it came; or the PHY's failure: it is asked for nothing more, and
+    /// goes down once the MAC is home.
+    phase: Result<Phase, PhyFault>,
+}
+
+/// How far a run came.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Phase {
+    /// The port has the MAC, and the PHY serves it.
+    Lent,
+    /// The MAC is halted: nothing of the run needs a tracked RF.
+    Halted,
+}
+
+impl Run {
+    /// Begin a run: RF woken when it was closed, the tracking pass that is due,
+    /// the MAC's block reset and the MAC lent as `asked`'s answer.
+    ///
+    /// # Errors
+    ///
+    /// The MAC back at rest: the question was refused, with what failed.
+    pub async fn begin<T, P, M, N, O>(
+        on: &mut WifiOn<'_, Phy<'_, '_, T, P>>,
+        mac: UnresetMac<M>,
+        asked: Asked<'_, N, M>,
+        with: &With<'_, T, P, O>,
+    ) -> Result<Self, MacAtRest<M>>
+    where
+        T: Timer + SettleCounter + WaitTally,
+        P: RadioPlacement,
+        M: MacPlacement,
+        N: QueueNotify,
+        O: PhyObserver + Copy,
+    {
+        if let Err(failed) = ready(on.over(), with).await {
+            asked.answer(Err(failed));
+            return Err(mac.into());
+        }
+        let tuned = width(on.over());
+        asked.answer(Ok(on.first_reset(mac, tuned)));
+        Ok(Self {
+            phase: Ok(Phase::Lent),
+        })
+    }
+
+    /// The next of the port's questions answered, or the next pass run.
+    ///
+    /// Home is listened for through the whole run: a MAC whose core was never
+    /// opened, its first channel failed, comes home with no halt.
+    ///
+    /// The one wait is for what comes next: a turn let go before it came took
+    /// nothing, and from there the turn runs to its end. So its caller may wait
+    /// for something of its own beside it.
+    pub async fn turn<T, P, M, N, O>(
+        &mut self,
+        on: &mut WifiOn<'_, Phy<'_, '_, T, P>>,
+        link: &mut RunLink<N, M>,
+        with: &With<'_, T, P, O>,
+    ) -> Turned<M>
+    where
+        T: Timer + SettleCounter + WaitTally,
+        P: RadioPlacement,
+        M: MacPlacement,
+        N: QueueNotify,
+        O: PhyObserver + Copy,
+    {
+        let pass = match self.phase {
+            Ok(Phase::Lent) => Some(next_pass(on.over(), with)),
+            Ok(Phase::Halted) | Err(PhyFault) => None,
+        };
+        let came = {
+            let mut home = pin!(link.home.next());
+            let mut halted = pin!(link.reset.next());
+            let mut channel = pin!(link.channel.next());
+            let mut due = pin!(async {
+                match pass {
+                    Some(at) => with.timer.wait_until(at).await,
+                    None => core::future::pending().await,
+                }
+            });
+            poll_fn(|cx| {
+                if let Poll::Ready(home) = home.as_mut().poll(cx) {
+                    return Poll::Ready(Next::Home(home));
+                }
+                if let Poll::Ready(halted) = halted.as_mut().poll(cx) {
+                    return Poll::Ready(Next::Halted(halted));
+                }
+                if let Poll::Ready(channel) = channel.as_mut().poll(cx) {
+                    return Poll::Ready(Next::Channel(channel));
+                }
+                due.as_mut().poll(cx).map(|()| Next::Pass)
+            })
+            .await
+        };
+        match came {
+            Next::Home((mac, reply)) => {
+                reply.answer(());
+                Turned::Home(mac, self.phase.map(|_phase| ()))
+            }
+            Next::Halted((halted, reply)) => {
+                if let Ok(Phase::Lent) = self.phase {
+                    self.phase = Ok(Phase::Halted);
+                }
+                let width = width(on.over());
+                reply.answer(on.reset_halted(halted, width));
+                Turned::Halted
+            }
+            Next::Channel((channel, reply)) => {
+                let tuned = match self.phase {
+                    Ok(Phase::Lent | Phase::Halted) => {
+                        tune(on.over(), phy_channel(channel), with).map_err(|PhyFault| TuneFailed)
+                    }
+                    // RF may be open still (a temperature that was not read
+                    // leaves it so): nothing more is asked of a PHY that failed.
+                    Err(PhyFault) => Err(TuneFailed),
+                };
+                if tuned.is_err() {
+                    // The port ends the run on this answer.
+                    self.phase = Err(PhyFault);
+                }
+                reply.answer(tuned);
+                Turned::Channel(tuned)
+            }
+            Next::Pass => match track(on.over(), with) {
+                Ok(outcome) => Turned::Tracked(Ok(outcome)),
+                Err(PhyFault) => {
+                    self.phase = Err(PhyFault);
+                    link.stop.raise();
+                    Turned::Tracked(Err(PhyFault))
+                }
+            },
+        }
+    }
+}
+
+/// One run whole, the body of [`WifiOff::on`]: its beginning, then its turns
+/// until the MAC is home.
+pub async fn serve<T, P, M, N, O>(
+    on: &mut WifiOn<'_, Phy<'_, '_, T, P>>,
+    mac: UnresetMac<M>,
+    asked: Asked<'_, N, M>,
+    link: &mut RunLink<N, M>,
+    with: &With<'_, T, P, O>,
+) -> (MacAtRest<M>, Result<(), PhyFault>)
+where
+    T: Timer + SettleCounter + WaitTally,
+    P: RadioPlacement,
+    M: MacPlacement,
+    N: QueueNotify,
+    O: PhyObserver + Copy,
+{
+    let mut run = match pin!(Run::begin(on, mac, asked, with)).await {
+        Ok(run) => run,
+        Err(mac) => return (mac, Err(PhyFault)),
+    };
+    loop {
+        if let Turned::Home(mac, after) = run.turn(on, link, with).await {
+            return (mac, after);
+        }
+    }
+}
+
+/// RF open for a run and a due pass run, as the vendor asks for one at every
+/// enable.
+async fn ready<T, P, O>(
+    phy: &mut Phy<'_, '_, T, P>,
+    with: &With<'_, T, P, O>,
+) -> Result<(), NoRadio>
+where
+    T: Timer + SettleCounter + WaitTally,
+    P: RadioPlacement,
+    O: PhyObserver + Copy,
+{
+    match phy.rf() {
+        Rf::Open(_) => {}
+        Rf::Closed(closed) => match pin!(closed.wake()).await {
+            Ok(_open) => {}
+            Err(PhyFault) => return Err(NoRadio::Wake),
+        },
+        Rf::Out => return Err(NoRadio::Registration),
+    }
+    match tracking_due(phy.state(), with.timer.now(), with.policy.tracking_period) {
+        Tracking::Due => track(phy, with)
+            .map(|_outcome| ())
+            .map_err(|PhyFault| NoRadio::Tracking),
+        Tracking::NotBefore(_) => Ok(()),
+    }
+}
+
+/// When the run's next pass is.
+fn next_pass<T, P, O>(phy: &Phy<'_, '_, T, P>, with: &With<'_, T, P, O>) -> Instant
+where
+    T: Timer + SettleCounter + WaitTally,
+    P: RadioPlacement,
+{
+    let now = with.timer.now();
+    match tracking_due(phy.state(), now, with.policy.tracking_period) {
+        Tracking::Due => now,
+        Tracking::NotBefore(at) => at,
+    }
+}
+
+/// One tracking pass: the temperature measured, the policy's decision on it, the
+/// pass that executes it. A plain function: its caller's level is held for its
+/// length, and the levels above enter as ever.
+#[inline(never)]
+fn track<T, P, O>(
+    phy: &mut Phy<'_, '_, T, P>,
+    with: &With<'_, T, P, O>,
+) -> Result<PhyParamTrackingOutcome, PhyFault>
+where
+    T: Timer + SettleCounter + WaitTally,
+    P: RadioPlacement,
+    O: PhyObserver + Copy,
+{
+    let mut observer = with.observer;
+    let Rf::Open(mut open) = phy.rf() else {
+        return Err(PhyFault);
+    };
+    let measured = open.measure_temperature(with.sensor, &mut observer)?;
+    let inputs = open.state().tracking_inputs(&measured, with.timer.now());
+    let decided = measured.decide(with.policy.thresholds.decide(&inputs));
+    let (_open, outcome) = open.track(with.sensor, observer, decided)?;
+    Ok(outcome)
+}
+
+/// The channel tuned. The MAC is quiet, or its core not open.
+fn tune<T, P, O>(
+    phy: &mut Phy<'_, '_, T, P>,
+    channel: oer_soc_espressif_esp32s31_drivers_radio_phy::ChannelRequest,
+    with: &With<'_, T, P, O>,
+) -> Result<(), PhyFault>
+where
+    T: Timer + SettleCounter + WaitTally,
+    P: RadioPlacement,
+    O: PhyObserver + Copy,
+{
+    let mut observer = with.observer;
+    let Rf::Open(open) = phy.rf() else {
+        return Err(PhyFault);
+    };
+    let _open = open.select_channel(with.sensor, channel, &mut observer)?;
+    Ok(())
+}
+
+/// The width the MAC's block is written back for: the tuned channel's. A PHY
+/// that offers nothing goes down after the run, and the next registration
+/// tunes its own channel, whose width it is then.
+fn width<T, P>(phy: &mut Phy<'_, '_, T, P>) -> PhyChannelWidth
+where
+    T: Timer + SettleCounter + WaitTally,
+    P: RadioPlacement,
+{
+    match phy.rf() {
+        Rf::Open(open) => open.channel().width,
+        Rf::Closed(closed) => closed.channel().width,
+        Rf::Out => REGISTRATION_CHANNEL.width,
+    }
+}
+
+/// What comes first: `first`, when both are there.
+async fn either<A, B>(
+    first: impl Future<Output = A>,
+    other: impl Future<Output = B>,
+) -> Came<A, B> {
+    let (mut first, mut other) = (pin!(first), pin!(other));
+    poll_fn(|cx| match first.as_mut().poll(cx) {
+        Poll::Ready(first) => Poll::Ready(Came::First(first)),
+        Poll::Pending => other.as_mut().poll(cx).map(Came::Other),
+    })
+    .await
+}
+
+/// Which of two came.
+enum Came<A, B> {
+    First(A),
+    Other(B),
+}
+
+/// What the session owns for its life, each in its owner's frame, everything off.
+pub struct Radio<'r, 'a, T, P: RadioPlacement>
+where
+    T: Timer + SettleCounter + WaitTally,
+{
+    /// The PHY's place, which holds the radio's domain.
+    pub place: &'r mut PhyPlace<'a, T, P>,
+    /// The temperature sensor.
+    pub sensor: &'r mut TemperatureDevice<P>,
+    /// The application level's timer.
+    pub timer: &'r T,
+}
+
+/// The radio's whole life. Its task never ends, and nothing drops it: a future
+/// of it let go in a run takes the levels down and loses the port's MAC.
+pub async fn session<T, P, M, N, R, O>(
+    radio: Radio<'_, '_, T, P>,
+    wifi: WifiOff<M>,
+    link: &mut SessionLink<N, M>,
+    release: &mut Answers<Release, (), R>,
+    policy: &Policy,
+    observer: O,
+) -> Infallible
+where
+    T: Timer + SettleCounter + WaitTally,
+    P: RadioPlacement,
+    M: MacPlacement,
+    N: QueueNotify,
+    R: QueueNotify,
+    O: PhyObserver + Copy,
+{
+    let Radio {
+        place,
+        sensor,
+        timer,
+    } = radio;
+    let settle = || short_settle(timer, SAR_I2C_RESET_SETTLE);
+    let mut wifi = wifi;
+    loop {
+        // Nothing is registered.
+        let mut asked = match either(link.mac.next(), release.next()).await {
+            Came::First((NeedsMac, asked)) => asked,
+            Came::Other((Release, reply)) => {
+                reply.answer(());
+                continue;
+            }
+        };
+        // Made before the PHY's guard, so that it is switched off after it on
+        // every way out.
+        let mut powered = sensor.power_on_for_registration(settle);
+        let mut phy = match pin!(register(&mut *place, &powered, observer)).await {
+            Ok(phy) => phy,
+            Err(PhyFault) => {
+                asked.answer(Err(NoRadio::Registration));
+                continue;
+            }
+        };
+        let released = loop {
+            let with = With {
+                sensor: &powered,
+                timer,
+                policy,
+                observer,
+            };
+            let (off, after) = pin!(wifi.on(&mut phy, async |on, mac| {
+                pin!(serve(on, mac, asked, &mut link.run, &with)).await
+            }))
+            .await;
+            wifi = off;
+            if let Err(PhyFault) = after {
+                break None;
+            }
+            // Nobody needs RF. It stays open for the policy's time.
+            let idle = async {
+                match timer.deadline_after(policy.rf_idle) {
+                    Ok(at) => timer.wait_until(at).await,
+                    // Never, by the clock's range.
+                    Err(_) => core::future::pending().await,
+                }
+            };
+            asked = match either(either(link.mac.next(), release.next()), idle).await {
+                Came::First(Came::First((NeedsMac, asked))) => asked,
+                Came::First(Came::Other((Release, reply))) => break Some(reply),
+                Came::Other(()) => {
+                    if let Rf::Open(open) = phy.rf()
+                        && open.close(&powered).is_err()
+                    {
+                        break None;
+                    }
+                    let off = powered.switch_off();
+                    let came = either(link.mac.next(), release.next()).await;
+                    powered = off.power_on(settle);
+                    match came {
+                        Came::First((NeedsMac, asked)) => asked,
+                        Came::Other((Release, reply)) => break Some(reply),
+                    }
+                }
+            };
+        };
+        drop(phy);
+        drop(powered);
+        if let Some(reply) = released {
+            reply.answer(());
+        }
+    }
+}

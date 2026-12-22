@@ -14,8 +14,8 @@ use std::vec::Vec;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 
+use crate::boundary::Sender;
 use embassy_futures::yield_now;
-use oer_portable_memory::WakingSpscSender;
 use oer_portable_time_virtual::VirtualClock;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_core::{
@@ -529,7 +529,7 @@ struct Bench<'n, B> {
     service: TestService<'n, B>,
     socket: TestSocket<'n, B>,
     wire: WirePort,
-    stop: WakingSpscSender<'n, (), 1>,
+    stop: Sender<'n, (), 1>,
     clock: &'static VirtualClock,
 }
 
@@ -552,7 +552,7 @@ fn bench_on<'n, B: 'n>(
     owner: NetworkOwner<'n, B, SIZE, 1, CREDITS, RECEIVED, 2, BLOCKS, WirePort>,
     wire: WirePort,
 ) -> Bench<'n, B> {
-    let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+    let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
     let socket = service
         .bind(5000, Dscp::default(), Group::shared(), storage::<B>())
@@ -1317,7 +1317,7 @@ fn a_refused_bind_changes_nothing_and_the_storage_serves_again() {
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, BLOCKS, WirePort> =
             NetworkOwner::new(brand, interface, pool, wire.clone());
-        let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
         let dscp = Dscp::default();
         let mut first = service
@@ -1605,7 +1605,7 @@ fn sockets_waiting_for_blocks_take_turns() {
             Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
         let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, 1, WirePort> =
             NetworkOwner::new(brand, interface, pool, WirePort::default());
-        let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
         let dscp = Dscp::default();
         let mut first = service
@@ -1648,7 +1648,7 @@ fn three_sockets_waiting_for_two_blocks_all_take_turns() {
             Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
         let owner: NetworkOwner<'_, _, SIZE, 3, CREDITS, RECEIVED, 2, 2, WirePort> =
             NetworkOwner::new(brand, interface, pool, WirePort::default());
-        let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
         let dscp = Dscp::default();
         let mut first = service
@@ -1706,7 +1706,7 @@ fn pair<'n, B: Brand + 'n>(
     TestPair<'n, B, 2>,
     [TestSocket<'n, B>; 2],
     WirePort,
-    WakingSpscSender<'n, (), 1>,
+    Sender<'n, (), 1>,
 ) {
     let storage_of_blocks = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; 2]));
     let (pool, brand) = claim(right, storage_of_blocks);
@@ -1715,7 +1715,7 @@ fn pair<'n, B: Brand + 'n>(
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
     let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
-    let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+    let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let mut service = Service::new(owner, memory, stopping);
     let dscp = Dscp::default();
     let first = service
@@ -1900,7 +1900,7 @@ fn pressure_spares_a_group_that_holds_less_however_old_its_work() {
         wire.0.borrow_mut().switches.on(WireSwitch::Full);
         let owner: NetworkOwner<'_, _, SIZE, 3, CREDITS, RECEIVED, 2, 3, WirePort> =
             NetworkOwner::new(brand, interface, pool, wire.clone());
-        let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let evict = MemoryPolicy {
             evict_after: Some(oer_portable_time::Duration::from_millis(100)),
         };
@@ -2025,7 +2025,7 @@ fn a_dropped_socket_leaves_its_blocks_charged_until_they_return() {
         let wire = WirePort::default();
         let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, 2, WirePort> =
             NetworkOwner::new(brand, interface, pool, wire);
-        let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
         let dscp = Dscp::default();
         let group = service.group(1).unwrap();
@@ -2083,7 +2083,7 @@ fn a_group_has_one_limit_however_many_sockets_it_has() {
             Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
         let owner: NetworkOwner<'_, _, SIZE, 2, CREDITS, RECEIVED, 2, 2, WirePort> =
             NetworkOwner::new(brand, interface, pool, WirePort::default());
-        let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
         let dscp = Dscp::default();
         let group = service.group(1).unwrap();
@@ -2109,7 +2109,7 @@ type BeforeTheService<'n, B> = (
     [TestSocket<'n, B>; 2],
     Vec<Block<'n, B, SIZE>>,
     WirePort,
-    WakingSpscSender<'n, (), 1>,
+    Sender<'n, (), 1>,
 );
 
 /// Three blocks of which `held` of `group` were taken before the service, with
@@ -2127,7 +2127,7 @@ fn before_the_service<'n, B: Brand + 'n>(
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Full);
     let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
-    let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+    let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let evict = MemoryPolicy {
         evict_after: Some(oer_portable_time::Duration::from_millis(100)),
     };
@@ -2237,7 +2237,7 @@ fn returning<'n, B: Brand + 'n>(
 ) -> (
     TestPair<'n, B, 2>,
     [TestSocket<'n, B>; 2],
-    WakingSpscSender<'n, (), 1>,
+    Sender<'n, (), 1>,
     Returner<'n, 'n, B, SIZE, 2>,
 ) {
     let (mut service, sockets, _, stop) = pair(right, limit, MemoryPolicy::KEEP);
@@ -2307,7 +2307,7 @@ fn a_block_outlives_its_service_and_reaches_the_next() {
         let interface =
             Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
-        let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut next: TestPair<'_, _, 2> = Service::new(owner, MemoryPolicy::KEEP, stopping);
         next.attach_returns(ended.returns.unwrap()).ok().unwrap();
         let dscp = Dscp::default();
@@ -2353,7 +2353,7 @@ fn an_adopted_socket_brings_its_blocks_to_the_running_service() {
         let interface =
             Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
-        let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut next: TestPair<'_, _, 2> = Service::new(owner, MemoryPolicy::KEEP, stopping);
         let [one, two] = late;
         next.adopt(one).ok().unwrap();
@@ -2410,7 +2410,7 @@ fn adopted_sockets_not_yet_dropped_go_on_to_the_next_service() {
         let interface =
             Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
-        let (_, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (_, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut next: TestPair<'_, _, 2> = Service::new(owner, MemoryPolicy::KEEP, stopping);
         next.adopt(one).ok().unwrap();
         next.adopt(two).ok().unwrap();
@@ -2483,7 +2483,7 @@ fn an_adopted_socket_goes_on_through_a_second_service() {
         let interface =
             Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
-        let (_, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (_, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut middle: TestPair<'_, _, 2> = Service::new(owner, MemoryPolicy::KEEP, stopping);
         middle.adopt(late).ok().unwrap();
         let mut ended = middle.retire();
@@ -2493,7 +2493,7 @@ fn an_adopted_socket_goes_on_through_a_second_service() {
         let interface =
             Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
         let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
-        let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut last: TestPair<'_, _, 2> = Service::new(owner, MemoryPolicy::KEEP, stopping);
         last.adopt(late).ok().unwrap();
         let mut socket = last
@@ -2648,7 +2648,7 @@ fn a_final_refusal_passes_the_turn_to_the_next_socket() {
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
-        let (_stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service: TestPair<'_, _, 4> = Service::new(owner, MemoryPolicy::KEEP, stopping);
         let dscp = Dscp::default();
         let mut first = service

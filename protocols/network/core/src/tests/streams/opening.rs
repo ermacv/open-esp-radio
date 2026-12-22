@@ -17,7 +17,7 @@ use oer_protocols_network_wire::address::Ipv4Address;
 fn a_syn_says_what_we_take() {
     bench(|b| {
         let id = b.connects();
-        assert_eq!(b.net.progress(&id), Ok(Progress::Opening));
+        assert_eq!(b.net.progress(&id), Progress::Opening);
         let syn = b.syn();
         assert_eq!(syn.header.acknowledgement, None);
         assert_eq!(syn.header.ports.destination, 80);
@@ -41,10 +41,10 @@ fn an_accepted_syn_is_acknowledged_at_once() {
         let id = b.open();
         assert!(matches!(
             b.net.progress(&id),
-            Ok(Progress::Open {
+            Progress::Open {
                 acknowledged: 0,
                 ..
-            })
+            }
         ));
         b.quiet(PATIENCE * 3);
         assert_eq!(b.ended(&id), None, "a connection at rest lasts");
@@ -166,7 +166,7 @@ fn two_opens_that_cross_are_one_connection() {
             &[],
         );
         b.none();
-        assert_eq!(b.net.progress(&id), Ok(Progress::Opening));
+        assert_eq!(b.net.progress(&id), Progress::Opening);
         b.next = b.next.wrapping_add(1);
         b.says(b"hello");
         assert_eq!(b.reads(&id), b"hello");
@@ -284,15 +284,12 @@ fn an_opening_is_given_up_in_silence() {
     bench(|b| {
         let id = b.connects();
         b.syn();
-        b.net.finish(at(b.now), &id).unwrap();
+        b.net.finish(at(b.now), &id);
         assert_eq!(b.ended(&id), Some(Ending::Aborted));
         assert!(b.net.take_end(id).is_ok());
         let id = b.connects();
         b.syn();
-        assert_eq!(
-            b.net.abort(at(b.now), id, &mut ()).unwrap().ending,
-            Ending::Aborted
-        );
+        assert_eq!(b.net.abort(at(b.now), id, &mut ()).ending, Ending::Aborted);
         b.quiet(5000);
     });
 }
@@ -321,7 +318,7 @@ fn a_connection_is_refused_before_anything_moves() {
             b.net.connect(at(0), remote(), OPTIONS, WHOLE),
             Err(ConnectRefused::NoPlace)
         );
-        b.net.abort(at(0), first, &mut ()).unwrap();
+        b.net.abort(at(0), first, &mut ());
         b.connects();
         b.none_but_syns();
     });
@@ -345,7 +342,7 @@ fn no_two_opens_have_one_pair() {
         for _ in 0..50 {
             let id = b.connects();
             ports.push(b.syn().header.ports.source);
-            b.net.abort(at(0), id, &mut ()).unwrap();
+            b.net.abort(at(0), id, &mut ());
         }
         ports.sort_unstable();
         ports.dedup();
@@ -368,7 +365,7 @@ fn an_answer_to_a_syn_that_did_not_go_is_refused() {
         (b.port, b.iss) = known;
         b.got = b.iss.wrapping_add(1);
         b.hears(&b.peers(Control::Synchronize(b.syn_options())), &[]);
-        assert_eq!(b.net.progress(&id), Ok(Progress::Opening));
+        assert_eq!(b.net.progress(&id), Progress::Opening);
         assert!(b.all()[0].is_reset());
     });
 }
@@ -406,7 +403,7 @@ fn a_guessed_reset_of_a_crossing_open_is_challenged() {
         assert!(!b.one().is_reset());
         b.hears(&reset(b, window), &[]);
         b.none();
-        assert_eq!(b.net.progress(&id), Ok(Progress::Opening));
+        assert_eq!(b.net.progress(&id), Progress::Opening);
     });
 }
 

@@ -6,8 +6,9 @@ use core::future::poll_fn;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use core::task::Poll;
 
+use crate::boundary::{Queue, Receiver, Sender};
 use embassy_futures::select::{select, select3};
-use oer_portable_memory::{AtomicWaker, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
+use oer_portable_hand_over::AtomicWaker;
 use oer_protocols_network_core::{Block, Datagram, Eviction, Outcome, Pool, Remote, SendRefusal};
 
 pub(crate) use lent::{LateLoans, LentEnd, lending_lanes};
@@ -107,7 +108,7 @@ pub(crate) enum Answer<'a, 'm, B, const SIZE: usize, const DEPTH: usize> {
     Closed,
     /// The service stopped. What the request lane still holds, it never saw:
     /// the lane comes back.
-    Stopped(WakingSpscReceiver<'a, Request<'m, B, SIZE>, DEPTH>),
+    Stopped(Receiver<'a, Request<'m, B, SIZE>, DEPTH>),
 }
 
 /// How a datagram ended.
@@ -280,11 +281,11 @@ pub struct SocketLanes<
     const RECEIVED: usize,
     const CREDITS: usize,
 > {
-    requests: WakingSpscQueue<Request<'m, B, SIZE>, DEPTH>,
-    answers: WakingSpscQueue<Answer<'a, 'm, B, SIZE, DEPTH>, ANSWERS>,
-    datagrams: WakingSpscQueue<Datagram<'m, B, SIZE>, RECEIVED>,
+    requests: Queue<Request<'m, B, SIZE>, DEPTH>,
+    answers: Queue<Answer<'a, 'm, B, SIZE, DEPTH>, ANSWERS>,
+    datagrams: Queue<Datagram<'m, B, SIZE>, RECEIVED>,
     /// A dropped socket's last message, used once.
-    abandon: WakingSpscQueue<Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>, 1>,
+    abandon: Queue<Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>, 1>,
     credits: Credits,
     places: [Place; CREDITS],
 }
@@ -295,10 +296,10 @@ impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CRED
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            requests: WakingSpscQueue::new(),
-            answers: WakingSpscQueue::new(),
-            datagrams: WakingSpscQueue::new(),
-            abandon: WakingSpscQueue::new(),
+            requests: Queue::empty(),
+            answers: Queue::empty(),
+            datagrams: Queue::empty(),
+            abandon: Queue::empty(),
             credits: Credits {
                 free: AtomicU32::new(tag_mask(const { CREDITS as u8 })),
                 waker: AtomicWaker::new(),
@@ -415,10 +416,10 @@ pub(crate) struct ServiceEnd<
     const RECEIVED: usize,
     const CREDITS: usize,
 > {
-    pub(crate) requests: WakingSpscReceiver<'a, Request<'m, B, SIZE>, DEPTH>,
-    pub(crate) answers: WakingSpscSender<'a, Answer<'a, 'm, B, SIZE, DEPTH>, ANSWERS>,
-    pub(crate) datagrams: WakingSpscSender<'a, Datagram<'m, B, SIZE>, RECEIVED>,
-    pub(crate) abandon: WakingSpscReceiver<'a, Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>, 1>,
+    pub(crate) requests: Receiver<'a, Request<'m, B, SIZE>, DEPTH>,
+    pub(crate) answers: Sender<'a, Answer<'a, 'm, B, SIZE, DEPTH>, ANSWERS>,
+    pub(crate) datagrams: Sender<'a, Datagram<'m, B, SIZE>, RECEIVED>,
+    pub(crate) abandon: Receiver<'a, Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>, 1>,
     pub(crate) credits: &'a Credits,
     pub(crate) places: &'a [Place; CREDITS],
     pub(crate) ending: Ending<'a, CREDITS>,
@@ -489,16 +490,16 @@ impl Drop for Observer<'_> {
 /// What a socket receives on, and the blocks in it: a dropped socket's last
 /// message hands all this over, so every block keeps an owner.
 pub(crate) struct Inbound<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize> {
-    answers: WakingSpscReceiver<'a, Answer<'a, 'm, B, SIZE, DEPTH>, ANSWERS>,
-    datagrams: WakingSpscReceiver<'a, Datagram<'m, B, SIZE>, RECEIVED>,
+    answers: Receiver<'a, Answer<'a, 'm, B, SIZE, DEPTH>, ANSWERS>,
+    datagrams: Receiver<'a, Datagram<'m, B, SIZE>, RECEIVED>,
     reserved: [Option<Block<'m, B, SIZE>>; RESERVE_AHEAD],
     /// The request lane, after a stop.
-    stopped: Option<WakingSpscReceiver<'a, Request<'m, B, SIZE>, DEPTH>>,
+    stopped: Option<Receiver<'a, Request<'m, B, SIZE>, DEPTH>>,
 }
 
 /// Give what `requests` holds to `pool`, and name the commands' tags.
 pub(crate) fn drain_requests<'m, B, const SIZE: usize, const DEPTH: usize, const BLOCKS: usize>(
-    requests: &WakingSpscReceiver<'_, Request<'m, B, SIZE>, DEPTH>,
+    requests: &Receiver<'_, Request<'m, B, SIZE>, DEPTH>,
     pool: &mut Pool<'m, B, SIZE, BLOCKS>,
     mut command: impl FnMut(u8),
 ) {
@@ -543,7 +544,7 @@ impl<'m, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize>
 /// gives the pool's holder what it held, and a lending socket's loans as
 /// their buffers come back.
 pub struct LateSocket<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize> {
-    pub(crate) abandon: WakingSpscReceiver<'a, Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>, 1>,
+    pub(crate) abandon: Receiver<'a, Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>, 1>,
     /// The socket was dropped, and its lanes drained.
     pub(crate) dropped: bool,
     pub(crate) loans: Option<LateLoans<'a, B, RECEIVED>>,
@@ -603,10 +604,10 @@ pub struct Socket<
     const RECEIVED: usize,
     const CREDITS: usize,
 > {
-    requests: WakingSpscSender<'a, Request<'m, B, SIZE>, DEPTH>,
+    requests: Sender<'a, Request<'m, B, SIZE>, DEPTH>,
     /// `None` only inside `drop`.
     inbound: Option<Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>>,
-    abandon: WakingSpscSender<'a, Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>, 1>,
+    abandon: Sender<'a, Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>, 1>,
     credits: &'a Credits,
     places: &'a [Place; CREDITS],
     /// Reservations asked and not answered.

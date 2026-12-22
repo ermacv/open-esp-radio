@@ -6,10 +6,90 @@
 
 use crate::port::Port;
 use std::{
-    io::Read as _,
-    sync::mpsc,
+    io::{self, Read as _},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
+
+/// How long one wait of a direction of [`duplex`] lasts before it looks
+/// whether the console is over.
+const LOOK: Duration = Duration::from_millis(50);
+
+/// Carry a console both ways until `stop`: what `port` gives goes to
+/// `output`, what `input` gives to `port`. Each direction has a thread, so
+/// neither waits for the other: a board that says nothing gets its input as it
+/// comes. `input` waits for the next chunk at most the time it is given; once
+/// it is disconnected nothing more is written, and the board is still read.
+///
+/// # Errors
+///
+/// The port's failure in either direction, which ends both.
+pub fn duplex(
+    mut port: Port,
+    input: impl FnMut(Duration) -> Result<Vec<u8>, mpsc::RecvTimeoutError>,
+    output: impl Fn(&[u8]) + Sync,
+    stop: &AtomicBool,
+) -> io::Result<()> {
+    port.set_timeout(LOOK)?;
+    let writer = port.try_clone()?;
+    carry(port, writer, input, output, stop)
+}
+
+/// [`duplex`] over the port's two ends; a read that `reader` bounds ends with
+/// `TimedOut`.
+fn carry(
+    mut reader: impl io::Read + Send,
+    mut writer: impl io::Write,
+    mut input: impl FnMut(Duration) -> Result<Vec<u8>, mpsc::RecvTimeoutError>,
+    output: impl Fn(&[u8]) + Sync,
+    stop: &AtomicBool,
+) -> io::Result<()> {
+    // One direction's failure is the other's end.
+    let failed = AtomicBool::new(false);
+    let over = || stop.load(Ordering::SeqCst) || failed.load(Ordering::SeqCst);
+    let mut read = || {
+        let mut buffer = vec![0; 4096];
+        while !over() {
+            match reader.read(&mut buffer) {
+                Ok(read) => output(buffer.get(..read).unwrap_or_default()),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    };
+    let mut write = || {
+        while !over() {
+            match input(LOOK) {
+                Ok(bytes) => writer.write_all(&bytes)?,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        Ok(())
+    };
+    let ended = |result: io::Result<()>| {
+        if result.is_err() {
+            failed.store(true, Ordering::SeqCst);
+        }
+        result
+    };
+    std::thread::scope(|scope| {
+        let reading = scope.spawn(|| ended(read()));
+        let written = ended(write());
+        let read = reading
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        written.and(read)
+    })
+}
 
 /// The lines a console receives. Dropping it stops its reader and waits
 /// until the reader has closed the port, so the port never outlives it (nor
@@ -104,3 +184,6 @@ pub fn rom_line(lines: &mpsc::Receiver<Vec<u8>>, within: Duration) -> Option<Str
     }
     None
 }
+
+#[cfg(test)]
+mod tests;

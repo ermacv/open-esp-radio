@@ -42,6 +42,11 @@ impl<const MAX: usize> Length<MAX> {
         Self(LENGTH)
     }
 
+    /// The length `length`, or `MAX` past it.
+    pub const fn clamped(length: usize) -> Self {
+        Self(if length > MAX { MAX } else { length })
+    }
+
     /// This length with one item more, at most `MAX`: a count its owner
     /// keeps within `MAX` (the items of one list of `MAX` places) stays
     /// exact.

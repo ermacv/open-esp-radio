@@ -99,6 +99,8 @@ mod binding;
 mod chip;
 #[cfg(any(feature = "chip", test))]
 mod context;
+mod cooperate;
+pub use cooperate::{Admission, CooperativeTimer};
 #[cfg(feature = "chip")]
 mod cooperative;
 #[cfg(any(feature = "chip", test))]

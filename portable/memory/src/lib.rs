@@ -36,8 +36,6 @@
 //! [`RequestSlot`] carries one request at a time from a client to a server
 //! and its answer back, in one place and without a lock. [`retained`] holds records in memory
 //! that survives a reset, one holder at a time.
-//! [`WakingSpscQueue`] wakes the sole consumer and producer task of an
-//! `oer-portable-hand-over` queue through ordinary atomic wakers.
 //! [`arena`] gives the custody of buffers the hardware reads or writes: a
 //! handle the CPU holds, lent to the hardware and given back only by a
 //! release proof.
@@ -49,7 +47,6 @@ mod claim_cell;
 mod context_cell;
 mod dma_address;
 mod dma_bytes;
-mod exchange;
 mod execution_context;
 mod occupied;
 mod once_value;
@@ -57,7 +54,6 @@ mod request_slot;
 pub mod retained;
 pub mod signal;
 mod volatile_cell;
-mod waking_spsc;
 pub mod zeroed;
 
 pub use request_slot::{InPlaceClient, InPlaceServer, RequestSlot};
@@ -66,15 +62,9 @@ pub use claim_cell::{Claim, ClaimCell, Held, HoldKey, KEYS, KeyOutOfRange};
 pub use context_cell::{ContextCell, ContextProof};
 pub use dma_address::{DmaLayout, DmaRef, DmaWindow, DmaWindowAddress};
 pub use dma_bytes::DmaBytes;
-pub use exchange::{Answered, Answering, Asking, Exchange, Reply};
 #[cfg(any(test, feature = "test-support"))]
 pub use execution_context::HostContext;
 pub use execution_context::{Entered, ExecutionContext, Never};
 pub use occupied::Occupied;
-/// The local notify of a queue end: the default of every queue's notifies.
-pub use oer_portable_waker::AtomicWaker;
 pub use once_value::OnceValue;
 pub use volatile_cell::VolatileCell;
-pub use waking_spsc::{
-    QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSendPermit, WakingSpscSender,
-};

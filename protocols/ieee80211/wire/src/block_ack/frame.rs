@@ -13,12 +13,12 @@ use oer_protocols_ieee802_wire::Eui48;
 pub const ADDBA_ACTION_BODY_LEN: usize = 9;
 /// Category, Block Ack Action, DELBA Parameter Set and Reason Code.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.6.5.5 (DELBA frame format).
+/// SOURCE: IEEE Std 802.11-2020, 9.6.4.4 (DELBA frame format).
 pub const DELBA_ACTION_BODY_LEN: usize = 6;
 
 /// The A-MSDU Supported subfield of a Block Ack Parameter Set: the
 /// agreement's frames may carry A-MSDUs, or not (IEEE Std 802.11-2020,
-/// 9.4.1.14).
+/// 9.4.1.13).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AmsduSupport {
     Supported,
@@ -35,7 +35,7 @@ pub enum DelbaInitiator {
 }
 
 /// A Block Ack agreement's window: the Buffer Size of an agreement, 1 to
-/// 1023 MPDUs (IEEE Std 802.11-2020, 9.4.1.14, a ten-bit field).
+/// 1023 MPDUs (IEEE Std 802.11-2020, 9.4.1.13, a ten-bit field).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct BlockAckWindow(oer_portable_bounded::bits::U16<10>);
 
@@ -74,10 +74,11 @@ impl BlockAckWindow {
 }
 
 /// The Buffer Size subfield of a Block Ack Parameter Set (IEEE Std
-/// 802.11-2020, 9.4.1.14): a window, or zero.
+/// 802.11-2020, 9.4.1.13): a window, or zero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BufferSize {
-    /// Zero: in a request, the recipient chooses the window.
+    /// Zero: in a request, the originator names no size, and the
+    /// recipient chooses the window.
     Unnamed,
     Window(BlockAckWindow),
 }
@@ -118,7 +119,7 @@ pub fn encode_addba_request(
     let [p0, p1] = parameters.to_bytes();
     let [t0, t1] = BlockAckTimeout::of(timeout).to_bytes();
     let [s0, s1] = starting_sequence.sequence_control().to_bytes();
-    // SOURCE: IEEE Std 802.11-2020, 9.6.5.2 (ADDBA Request frame format):
+    // SOURCE: IEEE Std 802.11-2020, 9.6.4.2 (ADDBA Request frame format):
     // Category, Block Ack Action, Dialog Token, Block Ack Parameter Set,
     // Block Ack Timeout Value, Block Ack Starting Sequence Control.
     [
@@ -168,7 +169,7 @@ pub fn parse_block_ack_action(body: &[u8]) -> Option<BlockAckAction> {
     }
     let mut reader = oer_portable_wire::Reader::new(fields);
     match BlockAckActionCode::new(*action) {
-        // SOURCE: IEEE Std 802.11-2020, 9.6.5.2 (ADDBA Request frame
+        // SOURCE: IEEE Std 802.11-2020, 9.6.4.2 (ADDBA Request frame
         // format).
         BlockAckActionCode::ADDBA_REQUEST => Some(BlockAckAction::AddbaRequest {
             dialog_token: DialogToken::new(reader.u8().ok()?),
@@ -178,7 +179,7 @@ pub fn parse_block_ack_action(body: &[u8]) -> Option<BlockAckAction> {
                 reader.read().ok()?,
             )),
         }),
-        // SOURCE: IEEE Std 802.11-2020, 9.6.5.3 (ADDBA Response frame
+        // SOURCE: IEEE Std 802.11-2020, 9.6.4.3 (ADDBA Response frame
         // format).
         BlockAckActionCode::ADDBA_RESPONSE => Some(BlockAckAction::AddbaResponse {
             dialog_token: DialogToken::new(reader.u8().ok()?),
@@ -186,7 +187,7 @@ pub fn parse_block_ack_action(body: &[u8]) -> Option<BlockAckAction> {
             parameters: AddbaParameters::from_bytes(reader.read().ok()?),
             timeout: BlockAckTimeout::from_bytes(reader.read().ok()?).timeout(),
         }),
-        // SOURCE: IEEE Std 802.11-2020, 9.6.5.5 (DELBA frame format).
+        // SOURCE: IEEE Std 802.11-2020, 9.6.4.4 (DELBA frame format).
         BlockAckActionCode::DELBA => {
             let parameters = DelbaParameters::from_bytes(reader.read().ok()?);
             Some(BlockAckAction::Delba {
@@ -302,7 +303,7 @@ pub fn write_declined_addba_response(
 
 /// Encode one immediate-policy ADDBA Response action body.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.6.5.3 (ADDBA Response frame format:
+/// SOURCE: IEEE Std 802.11-2020, 9.6.4.3 (ADDBA Response frame format:
 /// Category, Block Ack Action, Dialog Token, Status Code, Block Ack
 /// Parameter Set and Block Ack Timeout Value).
 ///
@@ -332,7 +333,7 @@ pub const fn encode_addba_response(
 
 /// Encode one DELBA action body tearing down `tid`'s agreement.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.6.5.5 (DELBA frame format).
+/// SOURCE: IEEE Std 802.11-2020, 9.6.4.4 (DELBA frame format).
 pub fn encode_delba(
     tid: Tid,
     initiator: DelbaInitiator,
@@ -365,8 +366,10 @@ pub struct CompressedBlockAckRequest {
 
 /// BAR Type of a Compressed BlockAckReq.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.3.1.7.1, Table 9-24 (BlockAckReq frame
-/// variant encoding: 2 is Compressed).
+/// SOURCE: IEEE Std 802.11-2020, 9.3.1.7.1, Figure 9-36 and Table 9-27
+/// (BAR Control field, BlockAckReq frame variant encoding): the Multi-TID,
+/// Compressed Bitmap and GCR Mode subfields read as one number, of which
+/// Compressed Bitmap alone set is 2.
 pub const COMPRESSED_BAR_TYPE: u8 = 2;
 
 /// Parse a Compressed BlockAckReq of protocol version 0.
@@ -412,12 +415,12 @@ pub fn parse_compressed_block_ack_request(frame: &[u8]) -> Option<CompressedBloc
 
 oer_portable_wire::bitfield! {
     /// The Block Ack Policy subfield of a Block Ack Parameter Set.
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.14 (Block Ack Parameter Set
+    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.13 (Block Ack Parameter Set
     /// field).
     pub enum BlockAckPolicy: u8 [1] { Delayed = 0, Immediate = 1 }
 }
 oer_portable_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.14 (Block Ack Parameter Set
+    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.13 (Block Ack Parameter Set
     /// field).
     pub struct AddbaParameters[2] (little) {
         pub amsdu, with_amsdu: bool = 0..1;
@@ -455,7 +458,7 @@ impl AddbaParameters {
 }
 
 oer_portable_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.15 (Block Ack Timeout Value
+    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.14 (Block Ack Timeout Value
     /// field), in time units.
     pub struct BlockAckTimeout[2] (little) {
         pub time_units, with_time_units: {u16} = 0..16;
@@ -474,7 +477,8 @@ impl BlockAckTimeout {
     }
 }
 oer_portable_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.6.5 (DELBA frame format).
+    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.16 (DELBA Parameter Set
+    /// field).
     pub struct DelbaParameters[2] (little) {
         pub initiator, with_initiator: bool = 11..12;
         pub tid, with_tid: (Tid) = 12..16;
@@ -482,7 +486,8 @@ oer_portable_wire::bitfield! {
 }
 
 oer_portable_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.3.1.8 (BlockAckReq frame).
+    /// SOURCE: IEEE Std 802.11-2020, 9.3.1.7.1 (BAR Control field). Its
+    /// bit 0, the BAR Ack Policy of earlier editions, is reserved there.
     pub struct BarControlFields[2] (little) {
         pub ack_policy, with_ack_policy: bool = 0..1;
         pub bar_type, with_bar_type: u8 = 1..5;

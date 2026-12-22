@@ -40,7 +40,7 @@ fn flow<'n, B: Brand + 'n>(
     FlowService<'n, B>,
     FlowSocket<'n, B>,
     WirePort,
-    WakingSpscSender<'n, (), 1>,
+    Sender<'n, (), 1>,
 ) {
     let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; FLOW_BLOCKS]));
     let (pool, brand) = claim(right, memory);
@@ -49,7 +49,7 @@ fn flow<'n, B: Brand + 'n>(
     let interface =
         Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
     let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
-    let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+    let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
     let socket = service
         .bind(
@@ -524,7 +524,7 @@ fn ready_work_the_port_has_no_room_for_leaves_the_service_waiting() {
         let interface =
             Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
         let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
-        let (_stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service: Service<
             '_,
             '_,

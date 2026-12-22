@@ -163,9 +163,11 @@ pub(crate) fn fresh_receiver(cx: &mut Cx<'_>, sender: [u8; 6]) -> Result<[u8; 6]
     receiver.reset()?;
     let station = match receiver.call(BringUp, BRING_UP)? {
         BroughtUp::Up {
-            station, record, ..
+            station,
+            phy: Some(phy),
+            ..
         } => {
-            crate::phy_clean(record)
+            crate::phy_clean(phy.record)
                 .map_err(|record| Failure::Fail(format!("receiver: bring-up: {record}")))?;
             station
         }
@@ -183,13 +185,8 @@ pub(crate) fn fresh_sender(cx: &mut Cx<'_>, receiver: Option<[u8; 6]>) -> Result
     let device = cx.device(SENDER)?;
     device.reset()?;
     let station = match device.call(BringUp, BRING_UP)? {
-        BroughtUp::Up {
-            station, record, ..
-        } => {
-            crate::phy_clean(record)
-                .map_err(|record| Failure::Fail(format!("sender: bring-up: {record}")))?;
-            station
-        }
+        // Its PHY is the session's own: it has no reading of it.
+        BroughtUp::Up { station, .. } => station,
         other => return Err(Failure::Fail(format!("sender: bring-up: {other:?}"))),
     };
     if let Some(receiver) = receiver {
@@ -429,6 +426,8 @@ mod tests {
                 ..service::Counts::default()
             },
             signal: service::Signal::default(),
+            least_free: 0,
+            rounds: oer_hil_services_radio_pair::Rounds::default(),
             spares: 0,
             chains: Default::default(),
             stream: service::StreamUnits::default(),

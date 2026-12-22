@@ -291,7 +291,7 @@ Stop wakes independently of queue capacity. The HIL network vocabulary
 serializes the core's configuration without constructing a network. Neither
 the neutral device nor the configuration exposes a Wi-Fi core type. The core
 carries TCP, and the runtime gives an application a seat for each connection.
-`oer-portable-cooperate` holds only hardware-atom admission and its bounds.
+The executor holds hardware-atom admission and its bounds (`CooperativeTimer`).
 Drivers own hardware and wait; adapters bind executors.
 
 Direct normal dependencies on external async crates follow their role,
@@ -564,7 +564,7 @@ to their end at each entry.
   entry, or an interrupt-mode executor's task) talks to its owner alone.
   The owner runs on the application's level (in the pair's probes, an
   object whose methods the HIL console calls): it commands the level's
-  task through its private hand-over (`portable/memory`'s `Exchange`, one
+  task through its private hand-over (`portable/hand-over`'s `Exchange`, one
   command in work and its one result) and answers. The
   level's task wakes its owner below it; the owner starts a command by the
   level's wake on the same hart. The hand-over's ends are split once at the
@@ -1365,11 +1365,26 @@ guard of its own.
 
 ## Radio system
 
-No built image owns the radio but probes. A probe holds the HAL's radio
+No built image owns the radio but probes. The radio is two tasks: its session,
+on the application's level, and the port, on the radio's. The session holds the
+HAL's radio
 domain (`RadioDomain<B>`) and the PHY's one owner: the place of the PHY's
 and of RF's state, and the guard over it (the
 [PHY architecture](../soc/espressif/esp32s31/drivers/radio/phy/README.md), "The one owner").
 This section describes what the build holds.
+
+- **The session**
+  (`oer-soc-espressif-esp32s31-drivers-radio-session`) registers the PHY when
+  the port asks for its MAC, holds Wi-Fi's power and clocks for one run, tracks at
+  the application's period, closes RF when nobody needed it for the application's
+  time, and takes the PHY down after a failure or when the application asks the
+  radio back. Everything it switches on is a guard in its frame.
+- **The port asks, the session answers** (`link` of
+  `oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port`): for the MAC, its
+  block reset; for a channel, the MAC quiet or its core not open yet; for the
+  halted MAC's reset; and it sends the MAC home. Each question has a place of its
+  own and spends its asking end until the answer. The one thing the session tells
+  unasked is that a stop is needed, since the PHY failed under a MAC that runs.
 
 - **PHY.** Nothing calibrates before the owner's `register`, which fills the
   state's place and runs the registration's procedure over it, a full
@@ -1377,14 +1392,12 @@ This section describes what the build holds.
   calibration clock's). Its result is the PHY's guard, RF open.
   `close` takes the view `RfOpen` and gives `RfClosed`, `wake` the reverse;
   the channel and a tracking pass take `RfOpen` and give the next. The owner asks
-  `tracking_due(&PhyState, now)` after every registration and every wake and
-  runs `track` when a pass is due; the period is 1 s, the vendor's
-  `PHY_TRACK_PLL_PERIOD_IN_US`. A failed operation returns its leaf cause
+  `tracking_due(&PhyState, now, period)` after every registration and every wake and
+  runs `track` when a pass is due; the period is the application's (the vendor's
+  is 1 s, `PHY_TRACK_PLL_PERIOD_IN_US`). A failed operation returns its leaf cause
   and leaves RF out: the PHY stays up until its guard ends, after the MAC's
-  stop. SYSTIMER Alarm0 at P4 (`radio`) acknowledges
-  and pends P2; the P2 executor dispatches timers and polls the owner's
-  task. The power detector's
-  conversions run inside the tracking pass, in the radio level's task, lent
+  stop. The power detector's
+  conversions run inside the tracking pass, in the session's task, lent
   the PHY's registers (`tx::sar::convert`): the tone armed, a named settle of
   at least 1 µs, the SAR triggered, a named settle of at least 2 µs, then
   readiness read, with a 1 µs wait on the level's timer between unready
@@ -1510,7 +1523,9 @@ its model and conformance case.
   publication names it from the records, one chain a hardware queue; a
   settlement gives each frame's record back, one that leaves to the
   engine and one kept at its queue's front, marked Retry; a withdrawal
-  takes the oldest frame the engine names. The radio's stop ends each
+  takes the oldest frame of a queue that waits, whatever is on the air. A
+  logical queue is a peer's TID: a frame waits behind its own peer's of its
+  own TID alone. The radio's stop ends each
   chain on the air and drops no frame. Receive is a
   round that services the ring once and returns, at its close, every unit
   not taken.

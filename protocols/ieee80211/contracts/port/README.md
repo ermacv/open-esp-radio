@@ -118,7 +118,7 @@ right off, no value of a rule.
 **Who holds what.** An engine has one interface: its form builds every
 place from its interface's bundle once, where the engine lives, and holds
 them for the installation's life. The data's stop answers at once: what
-the port holds of a link on a free hardware queue is withdrawn, and a
+waits in the port of a link is withdrawn, and a
 frame still on the air is the port's, for the radio's stop. At the
 radio's stop each place writes its rest in place by the radio's
 `Stopped`, lent (`rest(&Stopped)`, which each place has): a key's, a
@@ -165,7 +165,8 @@ checked once and branded by the installation, are the radio's
 
 `TxPort<Q, R, S, A, BYTES, FRAMES>` (module `transmit`) is the transmit
 side as the engine sees it: frames of the engine's logical queues `Q`,
-each with the engine's record `R`, in the port's `FRAMES` buffers of
+each a list of its own (`TxQueue`, which names its access category, and
+through it the hardware queue), each frame with the engine's record `R`, in the port's `FRAMES` buffers of
 `BYTES` octets, sent as the engine's publications, a single's `S` or an
 aggregate's `A`. The buffers, their book and the hardware queues are the
 port's (`oer-soc-espressif-family-radio-ieee80211-transmit-book`): the engine sees
@@ -192,10 +193,11 @@ engine's. The device writes the values and keeps none.
 | Call | What it does | Its answer |
 | --- | --- | --- |
 | `lay::<I>(queue, link, record, write)` | `write` writes an MPDU into the buffer it is lent for the call, at the tail of `queue` | `Ok`, or `NoBuffer`: nothing written, `write` not called |
-| `publish(queue, publication)` | the head's record names the PPDU (`Publish::first`, shown the next record too), an aggregate takes each next frame while it joins (`Publish::joins`) | `Published::Sent`, `Nothing` (no frame, or none chosen) or `Busy` (the hardware queue has a chain out) |
+| `publish(queue, publication)` | of the list's waiting frames, the head's record names the PPDU (`Publish::first`, shown the next record too), an aggregate takes each next frame while it joins (`Publish::joins`) | `Published::Sent`, `Nothing` (no frame, or none chosen) or `Busy` (the hardware queue of the list's category has a chain out) |
 | `settle(ended)` | the first chain that ended, of any hardware queue: `ended` makes the settlement from the logical queue and the chain as it went (`Sent`); each frame is asked of it in order (`Settlement::frame`), one that `Leaves` goes with its record and frees its buffer, one `Kept` stays at its queue's front, its record as the settlement wrote it, its MPDU marked by `retry` | the settlement, or `None` while no chain ended |
-| `queue(queue)` | reads, at once and changing nothing | `QueueNow`: the frames laid in its list, the frames of the chain out of it (zero when the chain out is another queue's), and its hardware queue's air (`HardwareIs::Free`, `Sending`, `Ended`); `waiting` is the first less the second |
-| `withdraw(queue, chosen)` | the oldest frame `chosen` names, asked oldest first until it names one | `Withdrawn::Taken(record)`, `None`, or `Busy` (its acceptance point is the next free queue, after the settlement) |
+| `queue(queue)` | reads, at once and changing nothing | `QueueNow`: the frames laid in its list, and the frames of the chain out of it (zero when the chain out is another queue's); `waiting` is the first less the second |
+| `air(category)` | reads, at once and changing nothing | the air of the category's hardware queue: `HardwareIs::Free`, `Sending`, `Ended` |
+| `withdraw(queue)` | takes the oldest frame that waits in the list, behind the chain out of it, whatever is on the air; its buffer is free at once | its record, or `None`: no frame waits |
 
 An aggregate's outcome carries its BlockAck's report, which names sequence
 numbers: the engine marks a frame acknowledged by its record's number, and

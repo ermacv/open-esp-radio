@@ -31,7 +31,7 @@ fn sockets_of_one_group_share_a_turn_s_blocks_whatever_each_asks() {
         let interface =
             Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
         let owner = NetworkOwner::new(brand, interface, pool, WirePort::default());
-        let (_stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+        let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service: Pair<'_, _> = Service::new(owner, MemoryPolicy::KEEP, stopping);
         let dscp = Dscp::default();
         let group = service.group(POOL).unwrap();

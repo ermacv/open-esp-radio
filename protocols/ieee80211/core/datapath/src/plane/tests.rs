@@ -345,10 +345,13 @@ impl<'id> World<'id> {
         let went = self.plane.publish(
             &mut self.port,
             &open_view(&mut self.gate),
-            now,
-            &mut how,
+            QueueSet::first,
+            Starting {
+                now,
+                rates: &mut how,
+                draws: &mut FixedDraws,
+            },
             &mut told,
-            &mut FixedDraws,
         );
         (went, told)
     }
@@ -400,7 +403,7 @@ impl<'id> World<'id> {
         self.costs.push(ended.cost);
         self.answered = false;
         Outcome {
-            tid: ended.of.map_or(BE, |(_, tid)| tid),
+            tid: ended.queue.tid(),
             cost: ended.cost,
             lesson: ended.lesson,
             bar: self.bar(),
@@ -494,7 +497,7 @@ fn expired_owes(model: Installed<'_>) {
     // the hole: a BlockAckReq to 2 is owed.
     world.micros += 100_000;
     let (went, told) = world.publish_told();
-    assert_eq!(went, Publishing::Nothing);
+    assert_eq!(went, Publishing::Dropped);
     assert_eq!(told.lost, [DataLoss::Expired]);
     assert!(world.listed().is_empty());
     assert_eq!(world.plane.window(BE).unwrap().head.get(), 2);
@@ -523,7 +526,7 @@ fn exhausted_owes(model: Installed<'_>) {
     // at its retry limit, and the window passes it.
     world.plan = Some(once(world.single));
     let (went, told) = world.publish_told();
-    assert_eq!(went, Publishing::Nothing);
+    assert_eq!(went, Publishing::Dropped);
     assert_eq!(told.lost, [DataLoss::RetryLimit]);
     assert_eq!(world.plane.window(BE).unwrap().head.get(), 1);
     assert_eq!(world.plane.bar_owed(BE).map(|head| head.get()), Some(1));
@@ -708,7 +711,7 @@ fn plan_shrank(model: Installed<'_>) {
     // the head until its lifetime.
     world.plan = Some(once(world.single));
     let (went, told) = world.publish_told();
-    assert_eq!(went, Publishing::Nothing);
+    assert_eq!(went, Publishing::Dropped);
     assert_eq!(told.lost, [DataLoss::RetryLimit]);
     assert!(world.listed().is_empty());
     assert_eq!(world.port.published().len(), 2, "it went twice");
@@ -832,7 +835,7 @@ fn single_without_plan(model: Installed<'_>) {
     world.plan = Some(once(world.single));
     world.micros += 100_000;
     let (went, told) = world.publish_told();
-    assert_eq!(went, Publishing::Nothing);
+    assert_eq!(went, Publishing::Dropped);
     assert_eq!(told.lost, [DataLoss::Expired]);
     assert!(world.listed().is_empty());
     assert_eq!(world.port.published().len(), 1, "it went once");
@@ -1170,19 +1173,24 @@ fn other_tid(model: Installed<'_>) {
     world.agree(BE, 64);
     world.agree(WmmUserPriority::UP3, 64);
     world.taken(0, BE);
-    world.taken(1, WmmUserPriority::UP3);
+    // TID 3 has a list of its own and shares best effort's air: it waits
+    // while TID 0 has the category's next chain.
+    assert_eq!(
+        world.take(1, WmmUserPriority::UP3),
+        Intake::Wait(Waits::Queue)
+    );
     world.taken(2, BE);
-    // TID 3 shares best effort's list: the aggregate takes TID 0's head and
-    // stops at the other TID.
     let (went, frames) = world.publish();
-    assert_eq!((went, frames.len()), (Went::Single, 1));
-    assert_eq!(sequence(&frames[0]), 0);
+    assert_eq!((went, frames.len()), (Went::Aggregate, 2));
+    // Beside that chain it is laid, and TID 0 waits.
+    world.taken(1, WmmUserPriority::UP3);
+    assert_eq!(world.take(3, BE), Intake::Wait(Waits::Queue));
+    world.taken(4, WmmUserPriority::UP3);
     world.settle();
-    let (_, frames) = world.publish();
-    assert_eq!(frames.len(), 1, "TID 3's frame goes alone");
-    world.settle();
-    let (_, frames) = world.publish();
-    assert_eq!(sequence(&frames[0]), 1, "TID 0's second number");
+    let (went, frames) = world.publish();
+    assert_eq!((went, frames.len()), (Went::Aggregate, 2));
+    let tids: Vec<u8> = frames.iter().map(|frame| frame[24] & 0xf).collect();
+    assert_eq!(tids, [3, 3]);
 }
 
 fn key_and_link(model: Installed<'_>) {
@@ -2017,7 +2025,7 @@ fn without_a_threshold_or_at_an_ht_rate_nothing_is_protected() {
 
 /// The originator sends within its window's head and size, and a number a
 /// half space or more ahead lies behind the head (IEEE Std 802.11-2020,
-/// 10.25.6, 10.24.7).
+/// 10.25.6.7; the border is the recipient's, 10.25.6.6.2, b) and c)).
 #[test]
 fn a_window_admits_its_size_and_reads_a_half_space_ahead_as_behind() {
     let number = |value| SequenceNumber::new(value).unwrap();

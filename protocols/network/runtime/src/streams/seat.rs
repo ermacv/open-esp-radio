@@ -1,6 +1,6 @@
 //! A seat: what an application has a connection by.
 
-use oer_portable_memory::WakingSpscSender;
+use crate::boundary::Sender;
 use oer_protocols_network_core::{ConnectRefused, ConnectionOptions, End, Remote};
 
 use super::connection::Connection;
@@ -30,7 +30,7 @@ pub struct Seat<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize
 {
     /// `None` only inside `drop`, which gives it away.
     side: Option<SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>>,
-    last: WakingSpscSender<'a, SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>, 1>,
+    last: Sender<'a, SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>, 1>,
 }
 
 impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize> Drop
@@ -49,7 +49,7 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
 {
     pub(super) const fn new(
         side: SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>,
-        last: WakingSpscSender<'a, SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>, 1>,
+        last: Sender<'a, SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>, 1>,
     ) -> Self {
         Self {
             side: Some(side),

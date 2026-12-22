@@ -129,7 +129,7 @@ pub struct Bench<'n, B> {
     pub service: Net<'n, B>,
     pub seats: [OneSeat<'n, B>; SEATS],
     pub peer: Peer,
-    pub stop: WakingSpscSender<'n, (), 1>,
+    pub stop: Sender<'n, (), 1>,
     pub clock: &'static VirtualClock,
     pub holds: Holds<B, PLACES, GIVEN, CELLS>,
 }
@@ -166,7 +166,7 @@ pub fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
     let (mut owner, wire, holds) = owner_at(right, LOCAL, OUR_IP);
     let kept = Kept::<_, Shares, SEATS>::of(owner.pool(), holds).unwrap();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
-    let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+    let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let (service, seats) =
         Service::with_streams(owner, MemoryPolicy::KEEP, stopping, kept, seats());
     Bench {
@@ -182,7 +182,7 @@ pub fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
 /// Run `client` beside the service until it ends, then stop the service.
 pub fn drive<'n, B: Brand + 'n, R>(
     mut service: Net<'n, B>,
-    stop: WakingSpscSender<'n, (), 1>,
+    stop: Sender<'n, (), 1>,
     clock: &'static VirtualClock,
     client: impl Future<Output = R>,
 ) -> (NetEnded<'n, B>, R) {

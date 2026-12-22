@@ -54,6 +54,10 @@ ring, its transmit device (`transmit`) and the MAC's run (`run`).
     stop.
   - The module's page lists every word a run switches on with what switches it
     off, and what stays.
+- **The link** (`link`) is what the port asks of the radio's session, on the
+  level below: its MAC, a channel, the halted MAC's reset, and the MAC sent home.
+  Each question is an exchange of its own. The session's one indication, that a
+  stop is needed, is a latch the port empties when it asks for its MAC.
 - **The ring's state** is the keeper's to read: the port asks with its one
   permit (`oer_portable_hand_over::Question`) and takes the one answer, which
   gives the permit back.

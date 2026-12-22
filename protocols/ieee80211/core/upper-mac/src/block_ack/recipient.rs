@@ -18,9 +18,11 @@ use oer_protocols_ieee80211_wire::{
     tsf::TimeUnits,
 };
 
-/// The window a request of no Buffer Size gets, and the widest this
-/// recipient grants: the HT default of 64 positions (IEEE Std 802.11-2020,
-/// 9.4.1.14; Linux mac80211 `agg-rx.c` `__ieee80211_start_rx_ba_session`).
+/// The window a request of no Buffer Size gets (IEEE Std 802.11-2020,
+/// 9.4.1.13, leaves it to the recipient), and the widest this recipient
+/// grants: 64, the most a full-state recipient's scoreboard has (10.25.6.3)
+/// and a Compressed BlockAck's bitmap names (9.3.1.8.2); Linux mac80211
+/// `agg-rx.c` `__ieee80211_start_rx_ba_session`.
 const DEFAULT_WINDOW: BlockAckWindow = BlockAckWindow::constant::<64>();
 
 /// IEEE 802.11 ADDBA response status, separate from a local parsing error.
@@ -43,7 +45,7 @@ impl AddbaStatus {
 }
 
 /// The A-MSDU Supported subfield of a Block Ack Parameter Set (IEEE Std
-/// 802.11-2020, 9.4.1.14): whether A-MSDUs may go under the agreement.
+/// 802.11-2020, 9.4.1.13): whether A-MSDUs may go under the agreement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Amsdu {
     Permitted,

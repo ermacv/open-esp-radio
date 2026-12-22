@@ -1664,7 +1664,7 @@ enum Sending {
 
 /// The DELBA body that ends the station's own transmit agreement of `tid`
 /// after its inactivity: the station is its originator (IEEE Std
-/// 802.11-2020, 9.6.5.5, 10.25.5).
+/// 802.11-2020, 9.6.4.4, 10.25.4; its Reason Code, 11.5.4).
 fn own_delba(
     tid: WmmUserPriority,
 ) -> [u8; oer_protocols_ieee80211_wire::block_ack::frame::DELBA_ACTION_BODY_LEN] {
@@ -2558,9 +2558,6 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         match self.link {
             LinkCustody::Made(data) => {
                 let epoch = self.epoch?;
-                if let Some(tx) = self.config.tx_block_ack.as_mut() {
-                    tx.mark_changed();
-                }
                 let qos = data.header.peer_qos() == PeerQos::Qos;
                 let numbers = TxNumbers::new(self.sequence, qos.then_some(QOS_SEQUENCES));
                 self.link = LinkCustody::Lent {

@@ -62,7 +62,7 @@ struct PlanBench<'n, B, D = ()> {
     sockets: [PlanSocket<'n, B>; 2],
     wire: WirePort,
     policy: Planned,
-    stop: WakingSpscSender<'n, (), 1>,
+    stop: Sender<'n, (), 1>,
     clock: &'static VirtualClock,
 }
 
@@ -91,7 +91,7 @@ fn plan_bench_on<'n, B: Brand + 'n, D: crate::Diagnostics>(
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
     let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
-    let (stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+    let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let mut service =
         Service::new(owner, MemoryPolicy::KEEP, stopping).with_diagnostics(diagnostics);
     let sockets = [5000, 5001].map(|port| {

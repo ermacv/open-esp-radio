@@ -34,8 +34,8 @@ const IEEE80211_FROM_DS: u8 = 0x02;
 const IEEE80211_QOS_AMSDU_PRESENT: u8 = 0x80;
 oer_portable_wire::bitfield! {
     /// An A-MSDU subframe header's Length, big-endian.
-    /// SOURCE: IEEE Std 802.11-2020, 9.3.2.2.2 (A-MSDU subframe header,
-    /// Figure 9-71).
+    /// SOURCE: IEEE Std 802.11-2020, 9.3.2.2.2 (Basic A-MSDU subframe format,
+    /// Figure 9-69).
     pub struct AmsduLength[2] (big) {
         pub value, with_value: {u16} = 0..16;
     }

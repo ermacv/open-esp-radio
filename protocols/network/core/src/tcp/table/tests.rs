@@ -64,8 +64,16 @@ fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
             options,
             window: WindowBlocks::new(1).unwrap(),
         };
-        Connects::open(&mut table, now, 0, wanted, Serials::new().next(), &mut pool).unwrap();
-        let super::Standing::Running(running) = &table.places[0].standing else {
+        let place = Connects::vacant(&table).unwrap();
+        Connects::open(
+            &mut table,
+            now,
+            place,
+            wanted,
+            Serials::new().next(),
+            &mut pool,
+        );
+        let super::Standing::Running(running) = &table.places.entry(place).standing else {
             panic!("it runs");
         };
         let second = running.pair;

@@ -27,13 +27,14 @@ use oer_protocols_ieee80211_contracts_port::{
     Backoff, BackoffDraw, ByCategory, Contention, Delivery, EdcaParameterSet, IndeterminateCause,
     Joins, PhyRate, Ppdu, Protection, Publish, Published, RadioPort, RemainingLifetime, Sent,
     Settlement, SingleEnd, SingleOutcome, SingleResponse, SupportedEdca, TxOutcome, TxPort,
-    TxResponse, TxStage, Withdrawn,
+    TxResponse, TxStage,
 };
+use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_core_datapath::record;
 use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
 use oer_protocols_ieee80211_wire::frame::set_retry_bit;
 use oer_protocols_ieee80211_wire::he::BssColor;
-use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
+use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::transmit::{
     NoDenial, TX_QUEUES, TxAir, TxAnomaly, TxDevice, TxIndication, TxLaid, TxLink, TxSent,
@@ -71,8 +72,10 @@ const LIFETIME_TU: u16 = 20;
 /// How long a frame's settlement is awaited: its lifetime and as much
 /// again for its end to be read.
 pub(super) const BOUND_MS: u32 = 2 * LIFETIME_TU as u32 + 1;
-/// The access category every frame goes in.
-const CATEGORY: WmmAccessCategory = WmmAccessCategory::BestEffort;
+/// The user priority every frame goes in, but a stream's.
+const PRIORITY: WmmUserPriority = WmmUserPriority::UP0;
+/// Its access category.
+const CATEGORY: WmmAccessCategory = PRIORITY.access_category();
 /// The transmit queue every frame goes on: every category's.
 pub(super) const QUEUE: MacTxQueueIndex = MacTxQueueIndex::Zero;
 
@@ -112,8 +115,8 @@ pub(super) mod tx_phase {
     pub const END: u32 = 34;
     pub const KEY: u32 = 36;
     /// A stream's step: 1, its MSDU's place; 2, an MSDU refused; 3, a
-    /// withdrawal; 4, a publication that sent nothing of what waits; 5,
-    /// nothing taken with nothing waiting.
+    /// withdrawal with nothing waiting; 4, a publication that sent nothing
+    /// of what waits; 5, nothing taken with nothing waiting.
     pub const STREAM: u32 = 37;
 }
 
@@ -135,7 +138,7 @@ enum Keep {
 }
 
 /// A frame's record in the book: the data plane's.
-pub(super) type Record = record::Frame<1>;
+pub(super) type Record = record::Frame;
 /// The plans of the book's publications: the data plane's.
 pub(super) type SinglePlan<'id> = record::SinglePlan<'id, Caps>;
 /// An aggregate's.
@@ -185,12 +188,18 @@ impl<'id> Publish<Record, SinglePlan<'id>, AggregatePlan<'id>, Caps> for Publica
 
 type Installation = TxInstallation<BUFFERS, BYTES>;
 /// The device's place: the plans it holds are of the installation `'id`.
-pub(super) type Air<'id> = TxAir<'id, Caps, Chain>;
-type TxBook = Book<Record, TxLaid<BYTES>, BUFFERS, TX_QUEUES>;
-type Device<'a, 'm, 'id, K> = TxDevice<'a, 'm, 'id, Chip, Caps, K, Raised, Chain, BUFFERS, BYTES>;
+pub(super) type Air<'id> = TxAir<'id, Caps, Chain<Queue>>;
+/// The book's queues are the engine's: a TID each.
+type Queue = QueueId<1>;
+const TX_LISTS: usize = Queue::COUNT;
+/// The queue every frame waits in, but a stream's.
+const LIST: Queue = QueueId::of_tid(PRIORITY);
+type TxBook = Book<Record, TxLaid<BYTES>, BUFFERS, TX_QUEUES, TX_LISTS>;
+type Device<'a, 'm, 'id, K> =
+    TxDevice<'a, 'm, 'id, Chip, Caps, K, Raised, Chain<Queue>, BUFFERS, BYTES>;
 /// The book and the device, lent together for a call.
 pub(super) type ProbePort<'p, 'a, 'm, 'id, K> =
-    Port<'p, Record, Device<'a, 'm, 'id, K>, BUFFERS, TX_QUEUES>;
+    Port<'p, Record, Device<'a, 'm, 'id, K>, BUFFERS, TX_QUEUES, TX_LISTS>;
 
 oer_soc_espressif_esp32s31_hal::dma_static! {
     static TX_PLACE: TxPlace<BUFFERS, BYTES> = zeroed in block "case_c_sender_tx";
@@ -471,8 +480,8 @@ impl<'id> Sender<'_, 'id> {
             // The probe's own frames read no record.
             let record = Record::default();
             match cipher {
-                Cipher::Open => port.lay(CATEGORY, &TxLink::<Station>::OPEN, record, write),
-                Cipher::Ccmp128 => port.lay(CATEGORY, &TxLink::<Station>::CCMP128, record, write),
+                Cipher::Open => port.lay(LIST, &TxLink::<Station>::OPEN, record, write),
+                Cipher::Ccmp128 => port.lay(LIST, &TxLink::<Station>::CCMP128, record, write),
             }
         });
         laid.map_err(|_| (tx_phase::FRAME, 1))?;
@@ -503,7 +512,7 @@ impl<'id> Sender<'_, 'id> {
         (stage, keep, bytes): (SinglePlan<'id>, Keep, Compared),
     ) -> Result<service::FrameEnd, Failure> {
         match self.with_port(access, timer, |port| {
-            port.publish::<Caps>(CATEGORY, &mut Publication(stage))
+            port.publish::<Caps>(LIST, &mut Publication(stage))
         }) {
             Published::Sent => {}
             Published::Nothing => return Err((tx_phase::START, 1)),
@@ -574,12 +583,11 @@ impl<'id> Sender<'_, 'id> {
                     break;
                 }
             }
-            for _ in 0..BUFFERS {
-                let taken = WmmAccessCategory::ALL.map(|category| {
-                    matches!(port.withdraw(category, |_| true), Withdrawn::Taken(_))
-                });
-                if taken == [false; 4] {
-                    break;
+            for tid in WmmUserPriority::ALL {
+                for _ in 0..BUFFERS {
+                    if port.withdraw(QueueId::of_tid(tid)).is_none() {
+                        break;
+                    }
                 }
             }
         });

@@ -611,8 +611,12 @@ ends; timer service leaves its alarm state untouched when refused. No
 interrupt masking, waiting or lock is used.
 
 `oer-portable-hand-over`'s `AffineSpscQueue` is its one `unsafe` home: its
-slots are entered by the side its cursors name. The latch, the question and
-the circulation's own module forbid `unsafe`. A cell is written at one site,
+slots are entered by the side its cursors name. The latch, the question, the
+word, the ends of one executor and the circulation's own module forbid
+`unsafe`. The cursors lie in words of one parameter (`Word`, which nobody else
+implements): an atomic word, and the queue is `Sync` for `T: Send`; or a cell,
+and it is never `Sync`, so both ends are of one context and nothing below about
+order is asked of it. A cell is written at one site,
 `publish`, by either of two proofs. A permit's proof is the consumer's
 cursor, loaded by `Acquire`, which shows the cell read. A circulation's
 proof has two halves. First, the brand is unique to the queue: a `Grant`

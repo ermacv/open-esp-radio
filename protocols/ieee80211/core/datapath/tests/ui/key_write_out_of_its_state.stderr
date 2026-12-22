@@ -1,17 +1,17 @@
 error[E0599]: no method named `remove` found for struct `EmptyKey<'a, E>` in the current scope
-  --> tests/ui/key_write_out_of_its_state.rs:22:21
+  --> tests/ui/key_write_out_of_its_state.rs:23:21
    |
-22 |                 key.remove(); // ui-error: E0599
-   |                     ^^^^^^ method not found in `EmptyKey<'_, Engine<'_, ModelPort<'_, oer_protocols_ieee80211_contracts_port::data::layout::RadioLayout<(oer_protocols_ieee80211_contracts_port::data::layout::InterfaceLayout<oer_protocols_ieee80211_contracts_port::owner::Station, 1, 2, 2>,)>, 8, Frame<1>>, Aggregating, T, 1, 8, 2, 2, u32, 2304, 32, 7>>`
+23 |                 key.remove(); // ui-error: E0599
+   |                     ^^^^^^ method not found in `EmptyKey<'_, Engine<'_, ModelPort<'_, oer_protocols_ieee80211_contracts_port::data::layout::RadioLayout<(oer_protocols_ieee80211_contracts_port::data::layout::InterfaceLayout<oer_protocols_ieee80211_contracts_port::owner::Station, 1, 2, 2>,)>, 8, Frame, QueueId<1>>, Aggregating, T, 1, 8, 2, 2, u32, 2304, 32, 7>>`
 
 error[E0599]: no method named `install` found for struct `InstalledKey<'a, E>` in the current scope
-  --> tests/ui/key_write_out_of_its_state.rs:27:21
+  --> tests/ui/key_write_out_of_its_state.rs:28:21
    |
-27 |                 key.install(&new); // ui-error: E0599
-   |                     ^^^^^^^ method not found in `InstalledKey<'_, Engine<'_, ModelPort<'_, oer_protocols_ieee80211_contracts_port::data::layout::RadioLayout<(oer_protocols_ieee80211_contracts_port::data::layout::InterfaceLayout<oer_protocols_ieee80211_contracts_port::owner::Station, 1, 2, 2>,)>, 8, Frame<1>>, Aggregating, T, 1, 8, 2, 2, u32, 2304, 32, 7>>`
+28 |                 key.install(&new); // ui-error: E0599
+   |                     ^^^^^^^ method not found in `InstalledKey<'_, Engine<'_, ModelPort<'_, oer_protocols_ieee80211_contracts_port::data::layout::RadioLayout<(oer_protocols_ieee80211_contracts_port::data::layout::InterfaceLayout<oer_protocols_ieee80211_contracts_port::owner::Station, 1, 2, 2>,)>, 8, Frame, QueueId<1>>, Aggregating, T, 1, 8, 2, 2, u32, 2304, 32, 7>>`
 
 error[E0599]: no method named `install` found for struct `WritingKey<'a, E>` in the current scope
-  --> tests/ui/key_write_out_of_its_state.rs:32:21
+  --> tests/ui/key_write_out_of_its_state.rs:33:21
    |
-32 |                 key.install(&new); // ui-error: E0599
-   |                     ^^^^^^^ method not found in `WritingKey<'_, Engine<'_, ModelPort<'_, oer_protocols_ieee80211_contracts_port::data::layout::RadioLayout<(oer_protocols_ieee80211_contracts_port::data::layout::InterfaceLayout<oer_protocols_ieee80211_contracts_port::owner::Station, 1, 2, 2>,)>, 8, Frame<1>>, Aggregating, T, 1, 8, 2, 2, u32, 2304, 32, 7>>`
+33 |                 key.install(&new); // ui-error: E0599
+   |                     ^^^^^^^ method not found in `WritingKey<'_, Engine<'_, ModelPort<'_, oer_protocols_ieee80211_contracts_port::data::layout::RadioLayout<(oer_protocols_ieee80211_contracts_port::data::layout::InterfaceLayout<oer_protocols_ieee80211_contracts_port::owner::Station, 1, 2, 2>,)>, 8, Frame, QueueId<1>>, Aggregating, T, 1, 8, 2, 2, u32, 2304, 32, 7>>`

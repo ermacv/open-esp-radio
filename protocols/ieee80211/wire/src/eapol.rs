@@ -14,8 +14,9 @@ use oer_protocols_ieee802_wire::Eui48;
 
 oer_portable_wire::bitfield! {
     /// The Key Information field of an EAPOL-Key frame, big-endian on air.
-    /// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-33 (Key Information
-    /// field); bits 4..6 are reserved.
+    /// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-34 (Key Information
+    /// bit format); bits 4..6 are reserved, and bit 13, the SMK Message of
+    /// earlier editions.
     pub struct KeyInformation[2] (big) {
         pub descriptor_version, with_descriptor_version: (u8) = 0..3;
         pub pairwise, with_pairwise: bool = 3..4;
@@ -51,13 +52,13 @@ oer_portable_wire::bitfield! {
     /// A two-octet big-endian count: the EAPOL header's Packet Body Length
     /// and an EAPOL-Key frame's Key Length and Key Data Length.
     /// SOURCE: IEEE Std 802.1X-2020, 11.3 (EAPOL PDU, Packet Body Length);
-    /// IEEE Std 802.11-2020, 12.7.2, Figure 12-32 (EAPOL-Key frame).
+    /// IEEE Std 802.11-2020, 12.7.2, Figure 12-33 (EAPOL-Key frame).
     pub struct EapolLength[2] (big) {
         pub value, with_value: {u16} = 0..16;
     }
 }
 oer_portable_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-32 (EAPOL-Key frame:
+    /// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-33 (EAPOL-Key frame:
     /// Key Replay Counter, eight octets).
     pub struct KeyReplayCounter[8] (big) {
         pub value, with_value: {u64} = 0..64;
@@ -150,7 +151,7 @@ oer_portable_wire::octet_code! { "oer_protocols_ieee80211_wire::eapol";
     /// A KDE's Data Type under the IEEE 802.11 OUI: any octet, some of them
     /// named.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 12.7.2, Table 12-10 (KDE selectors).
+    /// SOURCE: IEEE Std 802.11-2020, 12.7.2, Table 12-9 (KDE selectors).
     KdeDataType {
         /// The GTK KDE.
         GTK = 1,
@@ -284,13 +285,13 @@ pub const EAPOL_PACKET_TYPE_KEY: u8 = 3;
 pub const RSN_KEY_DESCRIPTOR_TYPE: u8 = 2;
 /// Length of the Key MIC field of the AKMs this codec carries.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.7.3, Table 12-8 (Key MIC length 16 for
-/// AKMs 1-9).
+/// SOURCE: IEEE Std 802.11-2020, 12.7.3, Table 12-10 (the MIC of AKMs 1 to 6, 8
+/// and 9 is 16 octets).
 pub const EAPOL_KEY_MIC_LEN: usize = 16;
 /// The descriptor body before its Key Data: descriptor type through Key
 /// Data Length.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-32 (EAPOL-Key frame).
+/// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-33 (EAPOL-Key frame).
 pub const EAPOL_KEY_FIXED_LEN: usize = 95;
 /// An EAPOL-Key packet without Key Data.
 pub const EAPOL_KEY_PACKET_LEN: usize = EAPOL_HEADER_LEN + EAPOL_KEY_FIXED_LEN;
@@ -501,7 +502,7 @@ pub struct EapolKeyBuffer<const N: usize> {
 /// zero Key MIC: the one place the packet's layout is written.
 ///
 /// SOURCE: IEEE Std 802.1X-2020, 11.3 (EAPOL PDU format); IEEE Std
-/// 802.11-2020, 12.7.2, Figure 12-32 (EAPOL-Key frame).
+/// 802.11-2020, 12.7.2, Figure 12-33 (EAPOL-Key frame).
 fn fixed_part(
     fields: &EapolKeyFixedFields,
     body_len: EapolLength,
@@ -663,7 +664,7 @@ pub const IGTK_KDE_LEN: usize = KDE_HEADER_LEN + 2 + 6 + 16;
 
 /// Length of a PMKID KDE: header and PMKID.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-39 (PMKID KDE format).
+/// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-38 (PMKID KDE format).
 pub const PMKID_KDE_LEN: usize = KDE_HEADER_LEN + RSN_PMKID_LEN;
 
 /// The complete PMKID KDE, which Message 1 names its PMK by.

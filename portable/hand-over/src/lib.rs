@@ -11,10 +11,11 @@
     )
 )]
 
-//! The hand-over between two contexts that preempt each other: a place in
-//! a static, split once into its two ends, each held by its one context.
-//! No lock and no waker lives inside: the wake is apart, a pend whose
-//! raisers its type names. Four forms (see the README):
+//! The hand-over between two contexts: a place, split once into its two ends,
+//! each held by its one context. No lock lives inside, and the wake is apart: a
+//! pend whose raisers its type names, or a notify the composition names. The
+//! contexts may preempt each other; [`one_executor`] is for two that do not.
+//! The forms (see the README):
 //!
 //! - [`AffineSpscQueue`]: values moved one way, in order. Its sender may
 //!   reserve a slot before it gives up its value.
@@ -24,13 +25,22 @@
 //!   comes back only with the answer.
 //! - [`Circulation`]: a memory's tickets, down by a queue with a value and
 //!   up by a latch; neither end refuses, by the brand of a [`Grant`].
+//! - [`WakingSpscQueue`]: the queue whose ends wait, each told by a notify.
+//! - [`exchange`]: a question and its answer over two such places.
 
 #[cfg(test)]
 extern crate std;
 
+pub mod exchange;
 mod latch;
+pub mod one_executor;
 mod question;
 mod queue;
+mod waking;
+mod word;
+
+/// The local notify of a queue's end: the default of every queue's notifies.
+pub use oer_portable_waker::AtomicWaker;
 
 pub use latch::{Latch, LatchRaise, LatchSet, LatchTake};
 pub use question::{AnswerPermit, Answerer, Ask, Asked, Asker, Question};
@@ -40,3 +50,8 @@ pub use queue::{
     CirculationReceive, CirculationSend, CirculationTake, Ends, Grant, Ticket, Tickets, Whole,
     generation,
 };
+pub use waking::{
+    NotifyCell, QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSendPermit,
+    WakingSpscSender,
+};
+pub use word::Word;

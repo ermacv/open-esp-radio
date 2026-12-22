@@ -152,8 +152,8 @@ impl FrameControl {
 /// Extension, a reserved control subtype or an extension frame) is refused
 /// as such, never read as Address 1 alone.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.2.3 (General frame format, Figure 9-1),
-/// 9.3.2.1 (Data frame format: Address 4 with To DS and From DS set), 9.3.3.2
+/// SOURCE: IEEE Std 802.11-2020, 9.2.3 (General frame format, Figure 9-2),
+/// 9.3.2.1 (Data frame format: Address 4 with To DS and From DS set), 9.3.3.1
 /// (Management frame format) and 9.3.1 (Control frames).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AddressFields {
@@ -369,7 +369,7 @@ pub const fn control_layout(subtype: ControlSubtype) -> ControlLayout {
 /// are set.
 ///
 /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1.4 (To DS and From DS subfields,
-/// Table 9-4) and 9.3.2.1 (Data frame format: Address 4).
+/// Table 9-3) and 9.3.2.1 (Data frame format: Address 4).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DataDirection {
     /// Neither bit: a frame within an IBSS or a direct link.
@@ -387,7 +387,7 @@ pub enum DataDirection {
 /// beside it: [`MacHeader::control`] derives them from the variant.
 ///
 /// SOURCE: IEEE Std 802.11-2020, 9.2.3 (General frame format), 9.3.2.1
-/// (Data frame format) and 9.3.3.2 (Management frame format); the Order
+/// (Data frame format) and 9.3.3.1 (Management frame format); the Order
 /// bit, 9.2.4.1.10: an HT Control field in a QoS data or management frame,
 /// the StrictlyOrdered service class in a non-QoS data frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -557,7 +557,7 @@ impl QosControl {
 /// are derived from it, so a header whose Frame Control disagrees with its
 /// fields cannot be built.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.3.2.1 (Data frame format) and 9.3.3.2
+/// SOURCE: IEEE Std 802.11-2020, 9.3.2.1 (Data frame format) and 9.3.3.1
 /// (Management frame format): Frame Control, Duration/ID, Address 1 to
 /// Address 3, Sequence Control, Address 4, QoS Control and HT Control in
 /// transmission order.
@@ -986,7 +986,7 @@ pub const MAX_DURATION_MICROS: u16 = 32_767;
 
 /// Offset of the Sequence Control field in a data or management MAC header.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.3.2.1 (Data frame format) and 9.3.3.2
+/// SOURCE: IEEE Std 802.11-2020, 9.3.2.1 (Data frame format) and 9.3.3.1
 /// (Management frame format): Sequence Control follows Frame Control,
 /// Duration and Addresses 1 to 3.
 pub const SEQUENCE_CONTROL_OFFSET: usize = 22;

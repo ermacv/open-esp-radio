@@ -1,37 +1,37 @@
-//! The radio held by the probe: Wi-Fi brought up by the public operations of
-//! the PHY crate and the HAL in the radio system's order (README, "The
-//! order"), and the receive ring's start and stop by the path table of
-//! `tasks/277` (the cold preparation, the channel, the core, the publication,
-//! the walker; the walker's edge, the stop request, the reset after a stop,
-//! the release). Shared by the case C sender and the receive ring's probe
-//! (`esp32s31-rx-ring`), which includes this file.
+//! The radio of the two probes, on two levels: the PHY and Wi-Fi's level are the
+//! radio's session's, a task of the application's level; the MAC, the receive
+//! ring and the transmit half are the port's, the radio level's task. The port
+//! asks the session through the link's questions ([`Questions`]). Here lie the
+//! split of the radio between the two, the port's start (the cold preparation,
+//! the channel, the core, the publication, the walker) and its stop (the walker's
+//! edge, the MAC's halt, its block's reset, the release). Shared by the case C
+//! sender and the receive ring's probe (`esp32s31-rx-ring`), which includes this
+//! file.
 
 use core::mem::MaybeUninit;
 
 use oer_hil_services_radio_pair as service;
 use oer_portable_clock::Clock as _;
 use oer_portable_embassy_time::EmbassyClock;
+use oer_portable_hand_over::QueueNotify;
 use oer_portable_memory::Occupied;
 use oer_portable_memory::arena::Brand;
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::link::{
+    Lent, NeedsMac, NoRadio, PortLink, Reset, SessionAsks, StopNeeded, TuneFailed, Tuned,
+};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::{Masked, run::PowerEvents};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
-    ChannelRequest, NoopPhyObserver, PhyChannelWidth, PhyObserver, PhyTxTargetPowerProfile, Rf,
-    TableFrequency,
-    owner::{ChipPhy, PhyStateRight, Tracking, tracking_due},
-    record::{PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite},
-    tracking::{Branch, TemperatureShift, TrackingDecision, TrackingInputs},
-    wait::{Polled, Seen, WaitTally, Waited},
+    PhyTxTargetPowerProfile,
+    owner::{ChipPhy, PhyStateRight},
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
-    PoweredTemperature, TemperatureDevice,
-};
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureDevice;
 use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
     radio::domain::RadioDomain,
     radio::ieee80211::{
-        client::{MacAtRest, PreparedMac, ResetMac, WifiOn},
+        client::{HaltedMac, MacAtRest, PreparedMac, ResetMac, WifiOff},
         dma::receive::{RxRing, RxRingParts, WalkerEdge, WalkerEnabled},
         init::{
             MAC_COLD_HANDSHAKE_DEADLINE, MacCoexEvent, MacCoexPti, MacCoexPtiSource,
@@ -59,309 +59,17 @@ pub(crate) const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(13, ChannelWi
     Ok(channel) => channel,
     Err(_) => panic!("channel 13 at 20 MHz is a 2.4-GHz channel"),
 };
-/// The stand channel's width, as the PHY and the MAC block's reset take it.
-pub(crate) const WIDTH: PhyChannelWidth = phy_channel(CHANNEL).width;
-
-/// The PHY's request for `channel`, as the vendor's Wi-Fi layer makes it:
-/// the channel's centre frequency (the primary's at 20 MHz, 10 MHz toward
-/// the secondary at 40) and its width. It cannot fail: every 2.4-GHz
-/// channel's centre is a frequency of the PHY's table, which the const
-/// check below proves for each.
-///
-/// SOURCE: pinned `libnet80211.a`, `chm_set_current_channel` (the PHY's
-/// [`PhyChannelWidth`] cites it).
-pub(crate) const fn phy_channel(channel: Ghz2_4Channel) -> ChannelRequest {
-    ChannelRequest {
-        frequency: TableFrequency::clamped(channel.center_frequency_mhz()),
-        width: match channel.width() {
-            ChannelWidth::Mhz20 => PhyChannelWidth::Mhz20,
-            ChannelWidth::Mhz40Above => PhyChannelWidth::Mhz40SecondaryAbove,
-            ChannelWidth::Mhz40Below => PhyChannelWidth::Mhz40SecondaryBelow,
-        },
-    }
-}
-
-// Every 2.4-GHz channel of the Wi-Fi table names a frequency of the PHY's
-// table, unclamped: the two tables agree.
-const _: () = {
-    let mut rows = oer_protocols_ieee80211_wire::channel::Channel::ALL.as_slice();
-    while let Some((row, rest)) = rows.split_first() {
-        if let Some(channel) = row.ghz2_4_channel()
-            && phy_channel(channel).frequency.mhz() != channel.center_frequency_mhz()
-        {
-            panic!("a 2.4-GHz channel's centre is outside the PHY's frequency table");
-        }
-        rows = rest;
-    }
-};
-
 pub(crate) type Radio = RadioDomain;
-/// The PHY's guard, over the session's parts.
-pub(crate) type Phy<'p, 'a, 't> =
-    oer_soc_espressif_esp32s31_drivers_radio_phy::Phy<'p, 'a, RadioTimer<'t>>;
-/// Wi-Fi on over the PHY's guard.
-pub(crate) type On<'r, 'p, 'a, 't> = WifiOn<'r, Phy<'p, 'a, 't>>;
-/// The view of open RF, lent from the guard.
-pub(crate) type RfOpen<'g, 'a, 't> =
-    oer_soc_espressif_esp32s31_drivers_radio_phy::RfOpen<'g, 'a, RadioTimer<'t>>;
-/// The PHY's one place in the session's frame.
-pub(crate) type Place<'a, 't> =
-    oer_soc_espressif_esp32s31_drivers_radio_phy::PhyPlace<'a, RadioTimer<'t>>;
 /// The radio level's one timer: TIMG0 T0's deadline, read on the
 /// application's clock.
 pub(crate) type TaskTimer = oer_soc_espressif_family_platform_executor::LevelTimer<EmbassyClock>;
-/// The executor's cooperative timer beside the settle counter at the adopted
-/// CPU rate, counting its waits in the session's book: what the PHY's
-/// operations take.
+/// The level's cooperative timer beside the settle counter at the adopted CPU
+/// rate: what the MAC's cold preparation takes.
 pub(crate) type RadioTimer<'t> = oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PhyTimer<
     't,
     TaskTimer,
     oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
-    &'t WaitBook,
 >;
-
-/// The session's waits and polls of readiness by kind: those since it was
-/// last read, counted in place ([`crate::book::Book`]), and the last
-/// registration's, kept for its request.
-#[derive(Default)]
-pub(crate) struct WaitBook {
-    running: crate::book::Book,
-    registration: core::cell::Cell<service::Waits>,
-}
-
-impl WaitBook {
-    /// The waits since the last read, and an empty book.
-    pub(crate) fn take(&self) -> service::Waits {
-        self.running.take()
-    }
-
-    /// The waits since the last read are the registration's that just
-    /// ended, whether it completed or failed.
-    pub(crate) fn registered(&self) {
-        self.registration.set(self.running.take());
-    }
-
-    /// The last registration's waits; none when no registration ran.
-    pub(crate) fn registration(&self) -> service::Waits {
-        self.registration.get()
-    }
-}
-
-impl WaitTally for WaitBook {
-    const COUNTS: bool = true;
-    fn waited(&self, kind: Waited, asked_micros: u64, taken_micros: u64) {
-        use crate::book::WaitKind;
-        let kind = match kind {
-            Waited::SettleSpun => WaitKind::SettleSpun,
-            Waited::SettleTimed => WaitKind::SettleTimed,
-            Waited::Completion => WaitKind::Completion,
-        };
-        self.running
-            .waited(kind, saturated(asked_micros), saturated(taken_micros));
-    }
-    fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken_micros: u64) {
-        use crate::book::PollKind;
-        let kind = match kind {
-            Polled::DcIqReadiness => PollKind::DcIqReadiness,
-            Polled::ToneSarReady => PollKind::ToneSarReady,
-            Polled::PwdetReady => PollKind::PwdetReady,
-            Polled::TxDcReady => PollKind::TxDcReady,
-            Polled::FrequencyReady => PollKind::FrequencyReady,
-            Polled::RfpllLock => PollKind::RfpllLock,
-            Polled::BusCommand => PollKind::BusCommand,
-            Polled::PbusForceTest => PollKind::PbusForceTest,
-            Polled::SdmStable => PollKind::SdmStable,
-            Polled::ChargePumpLock => PollKind::ChargePumpLock,
-        };
-        let seen = match ready {
-            Seen::Ready => crate::book::Seen::Ready,
-            Seen::NotReady => crate::book::Seen::NotReady,
-        };
-        self.running
-            .polled(kind, reads, seen, saturated(taken_micros));
-    }
-}
-
-/// The DAC the first temperature read of an operation found on the bus:
-/// the first a tracking pass or a channel selection reports. The probe
-/// reads it after the registration and after each wake.
-#[derive(Default)]
-pub(crate) struct FirstDac(core::cell::Cell<Option<u8>>);
-
-impl FirstDac {
-    /// The DAC the first read found, if a read ran.
-    pub(crate) fn get(&self) -> Option<u8> {
-        self.0.get()
-    }
-
-    fn seen(&self, found: u8) {
-        if self.0.get().is_none() {
-            self.0.set(Some(found));
-        }
-    }
-}
-
-impl PhyObserver for &FirstDac {
-    fn temperature_completed(
-        &mut self,
-        outcome: oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTemperatureOutcome,
-    ) {
-        self.seen(outcome.found_dac);
-    }
-}
-
-/// The PHY's record as the service reports it.
-pub(crate) fn phy_record_of(record: &PhyRecord) -> service::PhyRecord {
-    service::PhyRecord {
-        count: record.count(),
-        last: record.last().map(|last| service::ExhaustedWait {
-            site: site_of(last.site),
-            transaction: match last.transaction {
-                Transaction::Pbus(_) => service::Transaction::Pbus,
-                Transaction::AnalogBus(_) => service::Transaction::AnalogBus,
-                Transaction::MasterReset(_) => service::Transaction::MasterReset,
-                Transaction::RfpllLock => service::Transaction::RfpllLock,
-                Transaction::FrequencyReady => service::Transaction::FrequencyReady,
-                Transaction::SdmStable => service::Transaction::SdmStable,
-                Transaction::ChargePumpLock => service::Transaction::ChargePumpLock,
-                Transaction::TemperatureDac(_) => service::Transaction::TemperatureDac,
-                Transaction::EstimatorReady => service::Transaction::EstimatorReady,
-                Transaction::SarReady => service::Transaction::SarReady,
-                Transaction::TxDcReady => service::Transaction::TxDcReady,
-                Transaction::DeadlineRefused => service::Transaction::DeadlineRefused,
-            },
-        }),
-    }
-}
-
-/// The PHY record's searches as the service reports them.
-pub(crate) fn searches_of(record: &PhyRecord) -> service::Searches {
-    service::Searches::Read {
-        vertices: match record.vertices() {
-            Vertices::Found => service::Vertices::Found,
-            Vertices::Missed { last, count } => service::Vertices::Missed {
-                last: service::MissedVertex {
-                    row: last.row,
-                    component: last.component,
-                    fits: last.fits,
-                    code: last.code,
-                },
-                count: count.get(),
-            },
-        },
-        rx_dc: match record.rx_dc() {
-            RxDcSearches::Converged => service::RxDcSearches::Converged,
-            RxDcSearches::Limited { last, count } => service::RxDcSearches::Limited {
-                last: service::RxDcQuality {
-                    shared_baseband: mask(last.shared_baseband()),
-                    wifi_baseband: mask(last.wifi_baseband()),
-                    wifi_fine: mask(last.wifi_fine()),
-                },
-                count: count.get(),
-            },
-        },
-    }
-}
-
-/// A bank's searches as the link carries them: bit `i` set where search
-/// `i` converged. Each bank has at most 16 searches, so the mask's width
-/// is the result's, checked where it is built.
-fn mask<
-    M: From<u8> + core::ops::BitOr<Output = M> + core::ops::Shl<usize, Output = M>,
-    const N: usize,
->(
-    converged: [bool; N],
-) -> M {
-    const {
-        if N > 8 * core::mem::size_of::<M>() {
-            panic!("a bank's searches fit its mask");
-        }
-    }
-    converged
-        .into_iter()
-        .enumerate()
-        .fold(M::from(0), |mask, (index, converged)| {
-            mask | (M::from(u8::from(converged)) << index)
-        })
-}
-
-/// A wait's site as the service names it.
-const fn site_of(site: WaitSite) -> service::WaitSite {
-    use service::WaitSite as S;
-    match site {
-        WaitSite::WakePbusClear => S::WakePbusClear,
-        WaitSite::TrackingPbusClear => S::TrackingPbusClear,
-        WaitSite::ColdPbusClear => S::ColdPbusClear,
-        WaitSite::ColdForceTest => S::ColdForceTest,
-        WaitSite::RxGain => S::RxGain,
-        WaitSite::RxSaturation => S::RxSaturation,
-        WaitSite::RxIqGain => S::RxIqGain,
-        WaitSite::RxIqInit => S::RxIqInit,
-        WaitSite::RxDcOffset => S::RxDcOffset,
-        WaitSite::TxCapEnvironment => S::TxCapEnvironment,
-        WaitSite::TxPowerEnvironment => S::TxPowerEnvironment,
-        WaitSite::TxIqEnvironment => S::TxIqEnvironment,
-        WaitSite::BluetoothTxPowerEnvironment => S::BluetoothTxPowerEnvironment,
-        WaitSite::TxDcOffset => S::TxDcOffset,
-        WaitSite::TxDcPowerDetector => S::TxDcPowerDetector,
-        WaitSite::TxDcPowerDetectorSearch => S::TxDcPowerDetectorSearch,
-        WaitSite::TxIq => S::TxIq,
-        WaitSite::TxPowerDetector => S::TxPowerDetector,
-        WaitSite::TxCap => S::TxCap,
-        WaitSite::TxPower => S::TxPower,
-        WaitSite::BluetoothTxPower => S::BluetoothTxPower,
-        WaitSite::BluetoothTxPowerControl => S::BluetoothTxPowerControl,
-        WaitSite::RxGainField => S::RxGainField,
-        WaitSite::TrackingField => S::TrackingField,
-        WaitSite::TxCapField => S::TxCapField,
-        WaitSite::TxPowerField => S::TxPowerField,
-        WaitSite::BluetoothTxCapField => S::BluetoothTxCapField,
-        WaitSite::BluetoothTxPowerField => S::BluetoothTxPowerField,
-        WaitSite::TxIqField => S::TxIqField,
-        WaitSite::ChannelFrequencyInit => S::ChannelFrequencyInit,
-        WaitSite::CrystalDutyFrequency => S::CrystalDutyFrequency,
-        WaitSite::CrystalDuty => S::CrystalDuty,
-        WaitSite::BluetoothTxGainFrequency => S::BluetoothTxGainFrequency,
-        WaitSite::RxIqInitFrequency => S::RxIqInitFrequency,
-        WaitSite::TxIqInitFrequency => S::TxIqInitFrequency,
-        WaitSite::RxGainFrequency => S::RxGainFrequency,
-        WaitSite::TxCapFrequency => S::TxCapFrequency,
-        WaitSite::TxPowerFrequency => S::TxPowerFrequency,
-        WaitSite::BasebandDcode => S::BasebandDcode,
-        WaitSite::TrackingDcode => S::TrackingDcode,
-        WaitSite::WakeClockGenerator => S::WakeClockGenerator,
-        WaitSite::WakeFrequencyI2c => S::WakeFrequencyI2c,
-        WaitSite::ColdOpenI2c => S::ColdOpenI2c,
-        WaitSite::WakeOpenI2c => S::WakeOpenI2c,
-        WaitSite::ColdI2cConfiguration => S::ColdI2cConfiguration,
-        WaitSite::WakeI2cConfiguration => S::WakeI2cConfiguration,
-        WaitSite::WakeI2cStageTwo => S::WakeI2cStageTwo,
-        WaitSite::WakeMasterReset => S::WakeMasterReset,
-        WaitSite::WakeTxCap => S::WakeTxCap,
-        WaitSite::ColdRcCalibration => S::ColdRcCalibration,
-        WaitSite::ColdChargePump => S::ColdChargePump,
-        WaitSite::BasebandTemperatureFirst => S::BasebandTemperatureFirst,
-        WaitSite::BasebandTemperatureSecond => S::BasebandTemperatureSecond,
-        WaitSite::RegistrationTemperature => S::RegistrationTemperature,
-        WaitSite::ChannelTemperature => S::ChannelTemperature,
-        WaitSite::ChannelFrequency => S::ChannelFrequency,
-        WaitSite::ChannelTxCap => S::ChannelTxCap,
-        WaitSite::TrackingTemperature => S::TrackingTemperature,
-        WaitSite::TxIqTemperature => S::TxIqTemperature,
-        WaitSite::CloseTemperature => S::CloseTemperature,
-        WaitSite::CloseI2c => S::CloseI2c,
-        WaitSite::TrackingRfpll => S::TrackingRfpll,
-        WaitSite::WakeFrequencyReady => S::WakeFrequencyReady,
-        WaitSite::BluetoothTxDcOffset => S::BluetoothTxDcOffset,
-        WaitSite::BluetoothTxDcPowerDetector => S::BluetoothTxDcPowerDetector,
-        WaitSite::BluetoothTxDcPowerDetectorSearch => S::BluetoothTxDcPowerDetectorSearch,
-        WaitSite::BluetoothTxPowerConversion => S::BluetoothTxPowerConversion,
-        WaitSite::RxIqLoopback => S::RxIqLoopback,
-        WaitSite::BluetoothTxPowerFrequency => S::BluetoothTxPowerFrequency,
-        WaitSite::RegistrationMasterReset => S::RegistrationMasterReset,
-        WaitSite::RegistrationFinalI2c => S::RegistrationFinalI2c,
-    }
-}
 
 /// `micros` as a counter's `u32`, saturating.
 pub(crate) fn saturated(micros: u64) -> u32 {
@@ -379,20 +87,85 @@ pub(crate) mod phase {
     pub const MAC_COLD: u32 = 10;
     pub const RING: u32 = 11;
     pub const RECEIVE: u32 = 12;
+    /// The session's wake of RF.
+    pub const WAKE: u32 = 14;
     pub const CEILING: u32 = 19;
 }
 
-/// What the session is given at boot.
-pub(crate) struct SessionParts {
-    /// The radio's root, which the session splits in its own frame.
-    pub(crate) radio: oer_soc_espressif_esp32s31_hal::system::root::RadioHardware,
-    pub(crate) mac_irq: MacInterruptEnable,
-    pub(crate) power_irq: MacPowerInterruptRegisters,
-    pub(crate) seed: u32,
-    pub(crate) station: [u8; 6],
-    pub(crate) ap: [u8; 6],
+/// The radio split for its two tasks: what the session owns, everything off.
+pub struct SessionParts {
+    /// The radio's domain, in its place.
+    pub(crate) radio: Occupied<'static, Radio>,
+    /// The PHY's right.
+    pub(crate) right: PhyStateRight<ChipPhy>,
+    /// The analog bus, lent to a registration for its life.
+    pub(crate) bus: AnalogBus,
+    /// The temperature sensor's device.
+    pub(crate) sensor: TemperatureDevice,
+    /// Wi-Fi, off.
+    pub(crate) wifi: WifiOff,
     /// The settle counter at the adopted CPU rate.
     pub(crate) cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
+}
+
+/// What the port owns of the radio while its MAC is the session's.
+pub struct PortParts {
+    /// The receive walker's registers.
+    pub(crate) walker: WifiRxDmaRegisters,
+    /// The MAC bank's enable word.
+    pub(crate) mac_irq: MacInterruptEnable,
+    /// The power bank: a run of the MAC opens it.
+    pub(crate) power_irq: MacPowerInterruptRegisters,
+    pub(crate) identity: Identity,
+    /// The settle counter at the adopted CPU rate.
+    pub(crate) cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
+}
+
+/// The probes' policy of the radio: the vendor's tracking, and RF open for five
+/// milliseconds with nobody needing it, so that a turn asked again at once finds
+/// it open and one that waits finds it closed.
+pub(crate) const POLICY: oer_soc_espressif_esp32s31_drivers_radio_session::Policy =
+    oer_soc_espressif_esp32s31_drivers_radio_session::Policy::vendor(
+        oer_portable_time::Duration::from_millis(5),
+    );
+
+/// The radio's place, for the image's life.
+static RADIO_PLACE: static_cell::StaticCell<MaybeUninit<Radio>> = static_cell::StaticCell::new();
+
+/// Split the radio between its two tasks, once an image; `None` the second
+/// time. No register is written.
+pub(crate) fn split(
+    radio: oer_soc_espressif_esp32s31_hal::system::root::RadioHardware,
+    mac_irq: MacInterruptEnable,
+    power_irq: MacPowerInterruptRegisters,
+    identity: Identity,
+    cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
+) -> Option<(SessionParts, PortParts)> {
+    let (radio, partitions) = radio.split(RADIO_PLACE.try_init(MaybeUninit::uninit())?);
+    let oer_soc_espressif_esp32s31_hal::system::root::ProtocolPartitions {
+        wifi,
+        phy: right,
+        analog: bus,
+        sensor,
+    } = partitions;
+    let (wifi, walker) = WifiOff::from_partition(wifi);
+    Some((
+        SessionParts {
+            radio,
+            right,
+            bus,
+            sensor,
+            wifi,
+            cycles,
+        },
+        PortParts {
+            walker,
+            mac_irq,
+            power_irq,
+            identity,
+            cycles,
+        },
+    ))
 }
 
 /// The platform values the MAC cold start reads.
@@ -469,195 +242,16 @@ pub(crate) fn poll_apart<F: core::future::Future>(
     future.poll(context)
 }
 
-/// A future, pinned where its caller made it, driven to its end in this
-/// frame: its output and the polls it took.
-pub(crate) async fn counted<F: core::future::Future>(
-    mut future: core::pin::Pin<&mut F>,
-) -> (F::Output, u32) {
-    let mut polls = 0u32;
-    let output = core::future::poll_fn(|context| {
-        polls = polls.saturating_add(1);
-        poll_apart(future.as_mut(), context)
-    })
-    .await;
-    (output, polls)
-}
-
-/// The view of open RF, or `failure` when an operation before left RF in
-/// another state.
-pub(crate) fn rf_open<'g, 'a, 't>(
-    phy: &'g mut Phy<'_, 'a, 't>,
-    failure: Failure,
-) -> Result<RfOpen<'g, 'a, 't>, Failure> {
-    match phy.rf() {
-        Rf::Open(open) => Ok(open),
-        Rf::Closed(_) | Rf::Out => Err(failure),
-    }
-}
-
-/// The PHY's registration, borrowing the session's PHY place: the PHY's
-/// guard, RF open.
-pub(crate) async fn register<'p, 'a, 't>(
-    place: &'p mut Place<'a, 't>,
-    sensor: &PoweredTemperature<'_>,
-) -> Result<(Phy<'p, 'a, 't>, u32), Failure> {
-    let registration = core::pin::pin!(oer_soc_espressif_esp32s31_drivers_radio_phy::register(
-        place,
-        sensor,
-        NoopPhyObserver,
-    ));
-    let (registered, polls) = counted(registration).await;
-    let phy = registered.map_err(|_| (phase::REGISTER, 0))?;
-    Ok((phy, polls))
-}
-
-/// The PHY's tracking pass, when one is due, its temperature read's DAC
-/// told to `dac`.
-pub(crate) fn track_if_due(
-    phy: &mut Phy<'_, '_, '_>,
-    sensor: &PoweredTemperature<'_>,
-    timer: &RadioTimer<'_>,
-    dac: &FirstDac,
-) -> Result<Option<service::TrackingPass>, Failure> {
-    if let Tracking::NotBefore(_) = tracking_due(phy.state(), timer.now()) {
-        return Ok(None);
-    }
-    track(phy, sensor, timer, dac, Policy::Vendor).map(Some)
-}
-
-/// The probes' tracking policy: the application's, which the PHY does not
-/// hold (tasks/682). The vendor's numbers, as policy values: a branch runs
-/// when the temperature has moved from its reference by at least its
-/// threshold.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Policy {
-    /// The vendor's thresholds for every branch.
-    Vendor,
-    /// The vendor's for the RFPLL and the TX power, and the calibration's
-    /// two branches run whatever the temperature (the vendor's debug
-    /// policy's threshold of zero).
-    CalibrationForced,
-}
-
-/// The RFPLL's threshold. SOURCE: libphy `phy_rfpll_cap_track_new`'s
-/// default, 15 sensor units.
-const RFPLL_THRESHOLD: TemperatureShift = TemperatureShift::from_sensor_units(15);
-
-/// The TX power's threshold, on the bounded temperature's shift from its
-/// last tracking. SOURCE: libphy `phy_txpwr_cal_track_new`'s relaxed
-/// threshold, selected by `phy_param[0x1ab]` = 1 of the initial data
-/// (oer-notes `research/671-registration-path-table-2026-12-13.md` §3).
-const TX_POWER_THRESHOLD: TemperatureShift = TemperatureShift::from_sensor_units(10);
-
-/// The calibration's threshold. SOURCE: libphy `phy_cal_param_track`'s
-/// default, 30 sensor units.
-const CALIBRATION_THRESHOLD: TemperatureShift = TemperatureShift::from_sensor_units(30);
-
-impl Policy {
-    /// The decision on `inputs`.
-    fn decide(self, inputs: &TrackingInputs) -> TrackingDecision {
-        let at = |shift: TemperatureShift, threshold: TemperatureShift| {
-            if shift >= threshold {
-                Branch::Run
-            } else {
-                Branch::Keep
-            }
-        };
-        let calibration = |shift| match self {
-            Self::Vendor => at(shift, CALIBRATION_THRESHOLD),
-            Self::CalibrationForced => Branch::Run,
-        };
-        TrackingDecision {
-            rfpll: at(inputs.rfpll, RFPLL_THRESHOLD),
-            tx_power: at(inputs.tx_power, TX_POWER_THRESHOLD),
-            common: calibration(inputs.common),
-            transmit: calibration(inputs.transmit),
-        }
-    }
-}
-
-/// The PHY's tracking pass, observed by `observer`: the temperature
-/// measured, `policy`'s decision on it, the pass that executes it; the
-/// pass as the PHY answered it with the temperature it left in the state.
-pub(crate) fn track(
-    phy: &mut Phy<'_, '_, '_>,
-    sensor: &PoweredTemperature<'_>,
-    timer: &RadioTimer<'_>,
-    mut observer: impl PhyObserver,
-    policy: Policy,
-) -> Result<service::TrackingPass, Failure> {
-    let mut open = rf_open(phy, (phase::MAINTAIN, 1))?;
-    let measured = open
-        .measure_temperature(sensor, &mut observer)
-        .map_err(|_| (phase::MAINTAIN, 2))?;
-    let inputs = open.state().tracking_inputs(&measured, timer.now());
-    let decided = measured.decide(policy.decide(&inputs));
-    let (open, outcome) = open
-        .track(sensor, observer, decided)
-        .map_err(|_| (phase::MAINTAIN, 0))?;
-    use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::{Commit, Updated};
-    let child = |updated: Updated| match updated {
-        Updated::Updated => service::Child::Updated,
-        Updated::Unchanged => service::Child::Unchanged,
-    };
-    let branch = |committed: Commit| match committed {
-        Commit::Committed => service::Branch::Committed,
-        Commit::NotRun => service::Branch::NotRun,
-    };
-    let pass = service::TrackingPass {
-        temperature: open.state().temperature_observation().value,
-        rfpll: child(outcome.rfpll_corrected),
-        wifi_i2c: child(outcome.wifi_i2c_changed),
-        tx_power: if outcome.tx_power.wifi {
-            service::Child::Updated
-        } else {
-            service::Child::Unchanged
-        },
-        calibration_common: branch(outcome.calibration.common),
-        calibration_transmit: branch(outcome.calibration.transmit),
-    };
-    Ok(pass)
-}
-
-/// The channel's selection, by its primary number (20 MHz), its
-/// temperature read's DAC told to `dac`: the selection's time in microseconds.
-pub(crate) fn tune(
-    phy: &mut Phy<'_, '_, '_>,
-    sensor: &PoweredTemperature<'_>,
-    channel: Ghz2_4Channel,
-    timer: &RadioTimer<'_>,
-    dac: &FirstDac,
-) -> Result<u32, Failure> {
-    let mut observer = dac;
-    let began = timer.now();
-    let _tuned = rf_open(phy, (phase::CHANNEL, 0))?
-        .select_channel(sensor, phy_channel(channel), &mut observer)
-        .map_err(|_| (phase::CHANNEL, 1))?;
-    Ok(micros_between(began, timer.now()))
-}
-
-/// The PHY registered, RF open.
-pub(crate) struct Registered<'p, 'a, 't> {
-    /// The PHY's guard.
-    pub(crate) phy: Phy<'p, 'a, 't>,
-    /// The polls the registration's future took.
-    pub(crate) polls: u32,
-    /// The registration's time, in microseconds.
-    pub(crate) micros: u32,
-}
-
 /// What each cold start of the MAC takes.
 pub(crate) struct Cold {
     pub(crate) sources: Sources,
     pub(crate) mac: MacColdStartConfig,
-    pub(crate) channel: Ghz2_4Channel,
 }
 
 impl Cold {
-    /// The inputs of every cold start of a registration, from the PHY's
-    /// guard: data alone, no register is touched. The failure of a channel no
-    /// domain permits.
-    pub(crate) fn of(phy: &mut Phy<'_, '_, '_>, identity: Identity) -> Result<Self, Failure> {
+    /// The inputs of every cold start: data alone, no register is touched. The
+    /// failure of a channel no domain permits.
+    pub(crate) fn of(identity: Identity) -> Result<Self, Failure> {
         let ceiling = Country::new(*b"DE")
             .ok()
             .and_then(RegulatoryDomain::of)
@@ -682,7 +276,12 @@ impl Cold {
             MacCoexEvent::Event15,
         ];
         let sources = Sources {
-            pti: events.map(|event| MacCoexPti::from(phy.radio().coex_pti(event.coex_event()))),
+            pti: events.map(|event| {
+                MacCoexPti::from(
+                    oer_soc_espressif_esp32s31_hal::radio::coex::CoexPtiTable::VENDOR
+                        .pti(event.coex_event()),
+                )
+            }),
             tx_power,
             delay_random: identity.seed,
         };
@@ -691,21 +290,8 @@ impl Cold {
             station_address: identity.station,
             access_point_address: identity.ap,
         };
-        Ok(Self {
-            sources,
-            mac,
-            channel: CHANNEL,
-        })
+        Ok(Self { sources, mac })
     }
-}
-
-/// Wi-Fi on and its channel tuned for the first time: what the bring-up
-/// answers of it.
-pub(crate) struct TunedIn {
-    /// The channel's selection, in microseconds.
-    pub(crate) channel_micros: u32,
-    /// The DAC the first temperature read after the registration found.
-    pub(crate) temperature_dac: Option<u8>,
 }
 
 /// The addresses and the entropy of the session, its data for its life.
@@ -716,179 +302,97 @@ pub(crate) struct Identity {
     pub(crate) ap: [u8; 6],
 }
 
-/// The split radio and the PHY's right: the parts the session's frame keeps
-/// while RF's guard borrows them.
-pub(crate) struct Placed<'p> {
-    /// The radio domain, in the session's place.
-    pub(crate) radio: Occupied<'p, Radio>,
-    /// The PHY's right.
-    pub(crate) right: PhyStateRight<ChipPhy>,
-    /// The analog bus, lent to a registration for its life.
-    pub(crate) bus: AnalogBus,
-    /// The temperature sensor's device, powered before a registration and
-    /// lent powered to the PHY's operations.
-    pub(crate) sensor: TemperatureDevice,
-    /// What the bring-up takes beside them.
-    pub(crate) rest: Rest,
-    /// The power bank: a run of the MAC opens it.
-    pub(crate) power_irq: MacPowerInterruptRegisters,
+/// The port's questions of the session, in their task's place.
+pub(crate) struct Questions<N: 'static> {
+    pub(crate) mac: Question<NeedsMac, Lent, N>,
+    pub(crate) channel: Question<Ghz2_4Channel, Tuned, N>,
+    pub(crate) reset: Question<HaltedMac, Reset, N>,
+    pub(crate) home: Question<MacAtRest, (), N>,
+    pub(crate) stop: StopNeeded,
 }
 
-/// The session's parts the bring-up takes beside the radio and the PHY.
-pub(crate) struct Rest {
-    pub(crate) wifi: oer_soc_espressif_esp32s31_hal::system::root::WifiPartition,
-    pub(crate) mac_irq: MacInterruptEnable,
-    pub(crate) identity: Identity,
+type Question<Q, A, N> =
+    oer_hil_agent::line::Line<'static, Q, A, oer_portable_hand_over::AtomicWaker, N>;
+
+/// How long a start waited for the session, in microseconds.
+#[derive(Clone, Copy)]
+pub(crate) struct StartWaits {
+    /// From the question for the MAC to the MAC.
+    pub(crate) lent: u32,
+    /// From the question for the channel to its answer.
+    pub(crate) channel: u32,
 }
 
-/// Split the radio into `radio_memory`. No register is written.
-pub(crate) fn place(parts: SessionParts, radio_memory: &mut MaybeUninit<Radio>) -> Placed<'_> {
-    let SessionParts {
-        radio,
-        mac_irq,
-        power_irq,
-        seed,
-        station,
-        ap,
-        cycles: _,
-    } = parts;
-    let (radio, partitions) = radio.split(radio_memory);
-    let oer_soc_espressif_esp32s31_hal::system::root::ProtocolPartitions {
-        wifi,
-        phy: right,
-        analog: bus,
-        sensor,
-    } = partitions;
-    Placed {
-        radio,
-        right,
-        bus,
-        sensor,
-        power_irq,
-        rest: Rest {
-            wifi,
-            mac_irq,
-            identity: Identity { seed, station, ap },
-        },
+impl<N: QueueNotify> Questions<N> {
+    pub(crate) const fn new(link: PortLink<N>) -> Self {
+        use oer_hil_agent::line::Line;
+        let PortLink {
+            mac,
+            channel,
+            reset,
+            home,
+            stop,
+        } = link;
+        Self {
+            mac: Line::new(mac),
+            channel: Line::new(channel),
+            reset: Line::new(reset),
+            home: Line::new(home),
+            stop,
+        }
     }
-}
 
-/// What a bring-up shows its observer, in the bring-up's order: the PHY at
-/// rest just before its registration, with its right; RF open right after
-/// the registration; RF open after the channel, where the observer may run
-/// a pass of the PHY of its own before the bring-up goes on. A closed set:
-/// each probe passes its own type.
-pub(crate) trait BringUpObserver {
-    /// The PHY at rest, its registration next.
-    fn before_registration(&mut self, place: &mut Place<'_, '_>);
-    /// RF open, the registration (its cold calibration included) just done:
-    /// the failure of what the observer read.
-    fn registered(&mut self, phy: &mut Phy<'_, '_, '_>) -> Result<(), Failure>;
-    /// RF open, the channel just selected: the failure of what the observer
-    /// ran.
-    async fn tuned(
+    /// The port's start up to its core's opening: the MAC asked for, `seen` as
+    /// it was lent, its cold preparation (S5) with the walker's registers lent,
+    /// then the channel (S6). A failure gave the MAC back at rest: nothing of
+    /// it was started.
+    pub(crate) async fn start(
         &mut self,
-        phy: &mut Phy<'_, '_, '_>,
-        sensor: &PoweredTemperature<'_>,
+        walker: &mut WifiRxDmaRegisters,
+        cold: &mut Cold,
         timer: &RadioTimer<'_>,
-    ) -> Result<(), Failure>;
-}
-
-/// The observer that observes nothing and runs nothing.
-#[derive(Default)]
-pub(crate) struct Unobserved;
-
-impl BringUpObserver for Unobserved {
-    fn before_registration(&mut self, _place: &mut Place<'_, '_>) {}
-
-    fn registered(&mut self, _phy: &mut Phy<'_, '_, '_>) -> Result<(), Failure> {
-        Ok(())
+        seen: impl FnOnce(&ResetMac),
+    ) -> Result<(PreparedMac, StartWaits), Failure> {
+        self.stop.begin();
+        let began = timer.now();
+        let mac = self
+            .mac
+            .call(NeedsMac)
+            .await
+            .map_err(|failed| match failed {
+                NoRadio::Registration => (phase::REGISTER, 0),
+                NoRadio::Wake => (phase::WAKE, 0),
+                NoRadio::Tracking => (phase::MAINTAIN, 0),
+            })?;
+        let lent = micros_between(began, timer.now());
+        seen(&mac);
+        let (mut mac, reset) = mac.into_cold();
+        let prepared = {
+            let mut hal = mac.hal(walker);
+            initialize_wifi_mac(reset, &mut cold.sources, &mut hal, timer, cold.mac).await
+        };
+        let Ok((_outcome, prepared)) = prepared else {
+            self.home.call(mac.into()).await;
+            return Err((phase::MAC_COLD, 0));
+        };
+        let prepared = mac.prepared(prepared);
+        let began = timer.now();
+        if let Err(TuneFailed) = self.channel.call(CHANNEL).await {
+            self.home.call(prepared.into()).await;
+            return Err((phase::CHANNEL, 1));
+        }
+        let channel = micros_between(began, timer.now());
+        Ok((prepared, StartWaits { lent, channel }))
     }
 
-    async fn tuned(
-        &mut self,
-        _phy: &mut Phy<'_, '_, '_>,
-        _sensor: &PoweredTemperature<'_>,
-        _timer: &RadioTimer<'_>,
-    ) -> Result<(), Failure> {
-        Ok(())
-    }
-}
-
-/// The PHY's registration over the session's parts, `observer` shown the PHY
-/// at rest before it and RF open after it.
-pub(crate) async fn register_observed<'p, 'a, 't, O: BringUpObserver>(
-    timer: &RadioTimer<'t>,
-    place: &'p mut Place<'a, 't>,
-    sensor: &PoweredTemperature<'_>,
-    observer: &mut O,
-) -> Result<Registered<'p, 'a, 't>, Failure> {
-    let _before = timer.tally().take();
-    observer.before_registration(place);
-    let began = timer.now();
-    let registered = register(place, sensor).await;
-    let micros = micros_between(began, timer.now());
-    // The registration's waits are kept whether it completed or failed.
-    timer.tally().registered();
-    let (mut phy, polls) = registered?;
-    observer.registered(&mut phy)?;
-    Ok(Registered { phy, polls, micros })
-}
-
-/// The bring-up under Wi-Fi's level, before the MAC's first reset: the words
-/// just after the power-up and the clocks into `powered`, the tracking due,
-/// the channel, `observer` shown RF open on it.
-pub(crate) async fn tune_in<O: BringUpObserver>(
-    on: &mut On<'_, '_, '_, '_>,
-    timer: &RadioTimer<'_>,
-    sensor: &PoweredTemperature<'_>,
-    observer: &mut O,
-    powered: &mut crate::pair::PowerReadings,
-) -> Result<TunedIn, Failure> {
-    // Written where they are held for the run, not carried back by value
-    // (tasks/676).
-    {
-        let radio = on.over().radio();
-        let observed = radio.observe_power();
-        let platform = radio.observe_platform_clocks(&observed.1);
-        crate::pair::power_words_into(powered, observed, sensor.observe_power_word(), platform);
-    }
-    let dac = FirstDac::default();
-    let _pass = track_if_due(on.over(), sensor, timer, &dac)?;
-    let channel = CHANNEL;
-    let channel_micros = tune(on.over(), sensor, channel, timer, &dac)?;
-    apart!(observer.tuned(on.over(), sensor, timer))?;
-    Ok(TunedIn {
-        channel_micros,
-        temperature_dac: dac.get(),
-    })
-}
-
-/// The cold preparation (S5) with the walker's registers lent, then the
-/// channel (S6), its temperature read's DAC told to `dac`: the prepared MAC
-/// and the channel's time in microseconds. A failure gives the MAC back at
-/// rest: nothing of it was started.
-pub(crate) async fn prepare(
-    on: &mut On<'_, '_, '_, '_>,
-    mac: ResetMac,
-    walker: &mut WifiRxDmaRegisters,
-    cold: &mut Cold,
-    timer: &RadioTimer<'_>,
-    sensor: &PoweredTemperature<'_>,
-    dac: &FirstDac,
-) -> Result<(PreparedMac, u32), (MacAtRest, Failure)> {
-    let (mut mac, reset) = mac.into_cold();
-    let prepared = {
-        let mut hal = mac.hal(walker);
-        initialize_wifi_mac(reset, &mut cold.sources, &mut hal, timer, cold.mac).await
-    };
-    let Ok((_outcome, prepared)) = prepared else {
-        return Err((mac.into(), (phase::MAC_COLD, 0)));
-    };
-    let prepared = mac.prepared(prepared);
-    match tune(on.over(), sensor, cold.channel, timer, dac) {
-        Ok(micros) => Ok((prepared, micros)),
-        Err(failure) => Err((prepared.into(), failure)),
+    /// Until the session needs a stop.
+    pub(crate) async fn stop_needed(&mut self) {
+        // The session pends this task's line at its raise, so its poll comes.
+        core::future::poll_fn(|_| match self.stop.take() {
+            Some(SessionAsks::Stop) => core::task::Poll::Ready(()),
+            None => core::task::Poll::Pending,
+        })
+        .await;
     }
 }
 
@@ -973,21 +477,22 @@ pub(crate) struct Stopped<'p, 'e, B: Brand<Window = DmaWindow>, const BYTES: usi
     pub(crate) power: PowerMasked<'e>,
 }
 
-/// The stop after the MAC bank's mask and the walker's edge: the run's halt,
-/// the block's reset by Wi-Fi's level, the ring's release.
-pub(crate) fn stop_after_edge<'p, 'e, B, const BYTES: usize, const N: usize>(
-    on: &mut On<'_, '_, '_, '_>,
+/// The stop after the MAC bank's mask and the walker's edge: the run's halt, the
+/// reset of its block, asked of the session, whose proof the ring's release
+/// takes. The MAC stays the port's, reset, until it is sent home.
+pub(crate) async fn stop_after_edge<'p, 'e, B, N: QueueNotify, const BYTES: usize, const R: usize>(
+    questions: &mut Questions<N>,
     run: MacRun<'e>,
     bank: &Masked<'_, MacInterruptEnable>,
-    ring: Occupied<'p, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
+    ring: Occupied<'p, RxRing<B, BYTES, R, WifiRxDmaRegisters>>,
     edge: WalkerEdge,
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
-) -> Stopped<'p, 'e, B, BYTES, N>
+) -> Stopped<'p, 'e, B, BYTES, R>
 where
     B: Brand<Window = DmaWindow>,
 {
     let (halted, power) = run.halt(bank, edge, &cycles);
-    let (mac, stopped) = on.reset_halted(halted, WIDTH);
+    let (mac, stopped) = questions.reset.call(halted).await;
     let (parts, place) = RxRing::release(ring, stopped.receive);
     Stopped {
         mac,
@@ -1006,29 +511,37 @@ where
 /// splits it once: the owner holds [`Commands`], the radio level's task
 /// [`Work`], and nothing else names them.
 pub(crate) type Handover<Q, A, N> =
-    oer_portable_memory::Exchange<Q, A, N, oer_portable_memory::AtomicWaker>;
-/// The owner's end of the hand-over.
+    oer_portable_hand_over::exchange::Exchange<Q, A, N, oer_portable_hand_over::AtomicWaker>;
+/// The owner's end of the hand-over: the console lends it to each command.
 pub(crate) type Commands<Q, A, N> =
-    oer_portable_memory::Asking<'static, Q, A, N, oer_portable_memory::AtomicWaker>;
+    oer_hil_agent::line::Line<'static, Q, A, N, oer_portable_hand_over::AtomicWaker>;
 /// The radio level's end of the hand-over.
-pub(crate) type Work<Q, A, N> =
-    oer_portable_memory::Answering<'static, Q, A, N, oer_portable_memory::AtomicWaker>;
+pub(crate) type Work<Q, A, N> = oer_portable_hand_over::exchange::Answering<
+    'static,
+    Q,
+    A,
+    N,
+    oer_portable_hand_over::AtomicWaker,
+>;
 /// The radio level's end while it owes one command's result: answering gives
 /// the end back.
-pub(crate) type Done<'e, Q, A, N> =
-    oer_portable_memory::Reply<'e, 'static, Q, A, N, oer_portable_memory::AtomicWaker>;
+pub(crate) type Done<'e, Q, A, N> = oer_portable_hand_over::exchange::Reply<
+    'e,
+    'static,
+    Q,
+    A,
+    N,
+    oer_portable_hand_over::AtomicWaker,
+>;
 
-/// The hand-over over the radio level's two notifies: requests arrived and
-/// room for an answer, both its line's pend.
-pub(crate) const fn handover<Q, A, N: oer_portable_memory::QueueNotify>(
-    requests_arrive: N,
-    answer_room: N,
+/// The hand-over whose radio level's end is notified by `asked`, its line's
+/// pend.
+pub(crate) const fn handover<Q, A, N: oer_portable_hand_over::QueueNotify>(
+    asked: N,
 ) -> Handover<Q, A, N> {
-    oer_portable_memory::Exchange::with_notifies(
-        requests_arrive,
-        answer_room,
-        oer_portable_memory::AtomicWaker::new(),
-        oer_portable_memory::AtomicWaker::new(),
+    oer_portable_hand_over::exchange::Exchange::with_notifies(
+        asked,
+        oer_portable_hand_over::AtomicWaker::new(),
     )
 }
 

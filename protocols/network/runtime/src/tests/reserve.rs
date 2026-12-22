@@ -54,7 +54,7 @@ fn three<'n, B: Brand + 'n>(right: NetworkClaim<B>, limits: [usize; 2]) -> Three
     let interface =
         Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 1500).unwrap();
     let owner = NetworkOwner::new(brand, interface, pool, WirePort::default());
-    let (_stop, stopping) = Box::leak(Box::new(StopLane::new())).split();
+    let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
     let dscp = Dscp::default();
     let holder = service

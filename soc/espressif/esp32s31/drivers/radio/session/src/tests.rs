@@ -1,0 +1,999 @@
+//! The session over the PHY and Wi-Fi's level placed on a journal, against the
+//! same operations written out in the order it must make them: the two runs make
+//! the same accesses, or the session did something else, something more or in
+//! another order. The port is a script over the link's own ends, and each case
+//! runs with either side looked at first.
+
+use core::cell::Cell;
+use core::future::{Future, poll_fn};
+use core::pin::{Pin, pin};
+use core::task::{Context, Poll, Waker};
+use std::boxed::Box;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use oer_portable_clock::{Clock, Timer};
+use oer_portable_hand_over::AtomicWaker;
+use oer_portable_hand_over::exchange::{Asking, Exchange};
+use oer_portable_time::{Duration, Instant};
+use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::link::{
+    Lent, Link, NeedsMac, NoRadio, Reset, SessionAsks, StopNeeded, TuneFailed, Tuned,
+};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
+    Polled, Seen, WaitTally, Waited, short_settle,
+};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{
+    NoopPhyObserver, PHY_I2C_SDM_STABLE_VALUE, Phy, PhyChannelWidth, PhyPlace, Rf, register,
+};
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
+    PoweredTemperature, SAR_I2C_RESET_SETTLE, TemperatureDevice,
+};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{
+    HaltedMac, MacAtRest, ResetMac, UnresetMac, WifiOff, WifiOn,
+};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::WalkerEdge;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
+    MacParts, wifi_off, with_mac_parts,
+};
+use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c::{Address, sdm::update_enable};
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
+    JournalPlacement, RadioMemories, with_phy_module,
+};
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
+    AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript,
+};
+use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
+use oer_soc_espressif_esp32s31_testing_models::phy::baseband::{
+    Comparator, Measurement, TxDcMeasurement, TxDcScript,
+};
+use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_soc_espressif_esp32s31_testing_models::phy::frequency::{
+    FrequencyReadiness, FrequencySynthesizer,
+};
+use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::{
+    Accumulators, Activity, Estimator, EstimatorScript, Readiness, Signal,
+};
+use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
+use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::{
+    Conversion, Samples, Sar, SarScript,
+};
+use oer_tools_test_journal::{
+    Answers, AsWritten, JournalLog, Read, RunInstant, Unmarked, Write, first_difference,
+};
+
+use super::{Policy, Radio, Release, Thresholds, phy_channel, session};
+
+/// The analog registers as written, but the SDM's sample, which reads stable.
+struct SdmStable(AnalogAsWritten);
+
+impl AnalogSpace for SdmStable {
+    fn written(&self, address: Address, byte: u8, now: RunInstant) {
+        self.0.written(address, byte, now);
+    }
+    fn answer(&self, address: Address, now: RunInstant) -> u8 {
+        if address == update_enable::UPDATE_ENABLE.address() {
+            PHY_I2C_SDM_STABLE_VALUE
+        } else {
+            self.0.answer(address, now)
+        }
+    }
+}
+
+/// The analog bus: answering, or its hosts never idle.
+#[derive(Clone, Copy)]
+enum Bus {
+    Well,
+    Stuck,
+}
+
+/// The PHY's devices, ready at once, until the analog bus is stuck: then its
+/// hosts never go idle, and every operation that reaches it fails.
+struct Devices {
+    ready: PhyDevices<AsWritten, SdmStable>,
+    busy: AnalogMaster<AnalogAsWritten>,
+    bus: Cell<Bus>,
+}
+
+impl Devices {
+    fn new() -> Self {
+        let mut ready = PhyDevices::with_analog(
+            PbusScript::Idle(HostIdle::AtFirstRead),
+            WifiBaseband::Enabled,
+            AnalogMaster::new(
+                HostScript::Idle(HostIdle::AtFirstRead),
+                SdmStable(AnalogAsWritten::new(0)),
+            ),
+            AsWritten,
+        );
+        ready.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
+        ready.fe.sar = Sar::new(SarScript {
+            ready: Conversion::After(0),
+            samples: Samples::Cycling {
+                base: 0x0f0,
+                step: 37,
+                period: 211,
+            },
+        });
+        ready.fe.tx_dc = TxDcMeasurement::new(TxDcScript {
+            ready: Measurement::After(0),
+            i: Comparator::Cycling {
+                every: 3,
+                from: 0,
+                until: 1,
+            },
+            q: Comparator::Cycling {
+                every: 5,
+                from: 0,
+                until: 2,
+            },
+        });
+        ready.fe.estimator = Estimator::new(EstimatorScript {
+            ready: Readiness::After(0),
+            activity: Activity::First(0),
+            accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
+            signal: Signal::Constant([0x10, 0x10, 0x10, 0x10]),
+        });
+        Self {
+            ready,
+            busy: AnalogMaster::new(HostScript::Idle(HostIdle::Never), AnalogAsWritten::new(0)),
+            bus: Cell::new(Bus::Well),
+        }
+    }
+}
+
+impl Answers for Devices {
+    fn kept(&self, write: &Write) -> u32 {
+        self.ready.kept(write)
+    }
+    fn written(&self, write: &Write) {
+        self.ready.written(write);
+    }
+    fn answer(&self, read: &Read) -> u32 {
+        if let Bus::Stuck = self.bus.get()
+            && let Some(busy) = self.busy.answer(read)
+        {
+            return busy;
+        }
+        self.ready.answer(read)
+    }
+}
+
+type Log = JournalLog<Devices, Unmarked>;
+type Placed = JournalPlacement<'static, Devices, Unmarked>;
+type Up<'p, 'a> = Phy<'p, 'a, Time, Placed>;
+type Sensor<'s> = PoweredTemperature<'s, Placed>;
+
+/// The run's time as a timer: a wait ends when the time has come to it, which
+/// [`Rig::drive`] sees to; a sample of the settle counter moves it on.
+struct Time {
+    log: &'static Log,
+    next: Cell<Option<Instant>>,
+}
+
+impl Clock for Time {
+    fn now(&self) -> Instant {
+        Instant::from_micros(u64::from(self.log.time().now()))
+    }
+}
+
+impl Timer for Time {
+    async fn wait_until(&self, at: Instant) {
+        poll_fn(|_| {
+            if self.now() >= at {
+                return Poll::Ready(());
+            }
+            self.next
+                .set(Some(self.next.get().map_or(at, |next| next.min(at))));
+            Poll::Pending
+        })
+        .await;
+    }
+}
+
+impl oer_portable_settle::SettleCounter for Time {
+    fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+        limit.micros()
+    }
+    fn sample(&self) -> u32 {
+        self.log.time().sample()
+    }
+}
+
+impl WaitTally for Time {
+    const COUNTS: bool = false;
+    fn waited(&self, _kind: Waited, _asked: u64, _taken: u64) {}
+    fn polled(&self, _kind: Polled, _reads: u32, _ready: Seen, _taken: u64) {}
+}
+
+/// Whether a task was woken since the last look.
+struct Woken(AtomicBool);
+impl std::task::Wake for Woken {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Which side a round looks at first.
+#[derive(Clone, Copy, Debug)]
+enum First {
+    Session,
+    Port,
+}
+
+/// One run's journal and time.
+struct Rig {
+    log: &'static Log,
+    memories: RadioMemories,
+    time: Time,
+}
+
+impl Rig {
+    fn new() -> &'static Self {
+        let log = Box::leak(Box::new(Log::new(Devices::new())));
+        let memories = RadioMemories::new(log, 0);
+        Box::leak(Box::new(Self {
+            log,
+            memories,
+            time: Time {
+                log,
+                next: Cell::new(None),
+            },
+        }))
+    }
+
+    /// The analog bus as `bus` says from here on.
+    fn bus(&self, bus: Bus) {
+        self.log.answers().bus.set(bus);
+    }
+
+    /// `port` to its end beside `session`, the time moved on to the next wait
+    /// when neither has anything to do.
+    fn drive<T, S>(
+        &self,
+        first: First,
+        mut session: Pin<&mut impl Future<Output = S>>,
+        mut port: Pin<&mut impl Future<Output = T>>,
+    ) -> T {
+        let woken = Arc::new(Woken(AtomicBool::new(false)));
+        let waker = Waker::from(woken.clone());
+        let mut cx = Context::from_waker(&waker);
+        for _ in 0..100_000 {
+            self.time.next.set(None);
+            if let First::Session = first {
+                assert!(session.as_mut().poll(&mut cx).is_pending());
+            }
+            if let Poll::Ready(ended) = port.as_mut().poll(&mut cx) {
+                return ended;
+            }
+            if let First::Port = first {
+                assert!(session.as_mut().poll(&mut cx).is_pending());
+            }
+            if woken.0.swap(false, Ordering::SeqCst) {
+                continue;
+            }
+            let next = self.time.next.get().expect("both sides wait for the other");
+            let ahead = next.saturating_duration_since(self.time.now()).as_micros();
+            self.log
+                .time()
+                .advance(u32::try_from(ahead).expect("a test's wait fits"));
+        }
+        panic!("the port's script does not end");
+    }
+
+    /// A future that needs no other side, to its end.
+    fn alone<T>(&self, future: impl Future<Output = T>) -> T {
+        self.drive(
+            First::Port,
+            pin!(core::future::pending::<()>()),
+            pin!(future),
+        )
+    }
+
+    /// A MAC whose core was open, halted: another than the one lent, over the
+    /// same registers, since only the chip opens a core.
+    fn halted(&self) -> HaltedMac<Placed> {
+        let (access, mut walker) = with_mac_parts(self.log, self.memories, |parts| {
+            let MacParts { access, walker, .. } = parts;
+            (access, walker)
+        })
+        .expect("each memory holds its block's window");
+        let edge = WalkerEdge::of_modelled_ring(&mut walker);
+        HaltedMac::halt(access, edge, self.log.time())
+    }
+
+    fn wifi(&self) -> WifiOff<Placed> {
+        wifi_off(self.log, self.memories).expect("each memory holds its block's window")
+    }
+
+    /// `body` over the PHY's place and the sensor.
+    fn over<R>(
+        &self,
+        body: impl FnOnce(&mut PhyPlace<'_, Time, Placed>, &mut TemperatureDevice<Placed>) -> R,
+    ) -> R {
+        with_phy_module(self.log, self.memories, |module, mut sensor| {
+            let mut slot = core::mem::MaybeUninit::uninit();
+            body(PhyPlace::over(&mut slot, module, &self.time), &mut sensor)
+        })
+        .expect("each memory holds its block's window")
+    }
+}
+
+/// A question's asking end in the script's place, which is lent it.
+struct PortAsk<Q: 'static, A: 'static>(Option<Asking<'static, Q, A, AtomicWaker, AtomicWaker>>);
+
+impl<Q, A> PortAsk<Q, A> {
+    async fn call(&mut self, question: Q) -> A {
+        let end = self.0.take().expect("one question at a time");
+        let (answer, end) = end.ask(question).answered().await;
+        self.0 = Some(end);
+        answer
+    }
+}
+
+/// The port's side of a case.
+struct Port {
+    rig: &'static Rig,
+    mac: PortAsk<NeedsMac, Lent<Placed>>,
+    channel: PortAsk<Ghz2_4Channel, Tuned>,
+    reset: PortAsk<HaltedMac<Placed>, Reset<Placed>>,
+    home: PortAsk<MacAtRest<Placed>, ()>,
+    stop: StopNeeded,
+    release: PortAsk<Release, ()>,
+}
+
+const HOME: u8 = 13;
+const AWAY: u8 = 6;
+
+impl Port {
+    async fn begin(&mut self) -> Result<MacAtRest<Placed>, NoRadio> {
+        self.stop.begin();
+        self.mac.call(NeedsMac).await.map(Into::into)
+    }
+    async fn tune(&mut self, channel: u8) -> Tuned {
+        let channel = Ghz2_4Channel::new(channel, ChannelWidth::Mhz20).expect("a channel");
+        self.channel.call(channel).await
+    }
+    /// The stop of a run whose core was open.
+    async fn end(&mut self) {
+        let (mac, _stopped) = self.reset.call(self.rig.halted()).await;
+        self.home.call(mac.into()).await;
+    }
+    /// A run from its start to its stop.
+    async fn run(&mut self) {
+        assert!(self.begin().await.is_ok());
+        assert_eq!(self.tune(HOME).await, Ok(()));
+        self.end().await;
+    }
+    async fn pass_time(&self, time: Duration) {
+        let at = self.rig.time.deadline_after(time).expect("a test's time");
+        self.rig.time.wait_until(at).await;
+    }
+}
+
+const IDLE: Duration = Duration::from_millis(100);
+/// Past the time RF stays open for.
+const PAST_IDLE: Duration = Duration::from_millis(101);
+const MOMENT: Duration = Duration::from_millis(1);
+const POLICY: Policy = Policy::vendor(IDLE);
+/// Longer than the tracking's period.
+const LONG: Duration = Duration::from_millis(1_010);
+
+/// The session beside `script` makes the accesses of `expected`, whichever side
+/// is looked at first.
+#[track_caller]
+fn makes(
+    policy: Policy,
+    script: impl AsyncFn(&mut Port),
+    expected: impl Fn(&'static Rig, &mut Hand<'_, '_>),
+) {
+    let by_hand = Rig::new();
+    by_hand.over(|place, sensor| {
+        expected(
+            by_hand,
+            &mut Hand {
+                rig: by_hand,
+                place,
+                sensor,
+                wifi: Some(by_hand.wifi()),
+            },
+        );
+    });
+    for first in [First::Session, First::Port] {
+        let rig = Rig::new();
+        rig.over(|place, sensor| {
+            let link: &'static mut Link<AtomicWaker, Placed> =
+                Box::leak(Box::new(Link::new(AtomicWaker::new)));
+            let released: &'static mut Exchange<Release, ()> = Box::leak(Box::new(Exchange::new()));
+            let (ends, mut link) = link.split();
+            let (release, mut released) = released.split();
+            let mut port = Port {
+                rig,
+                mac: PortAsk(Some(ends.mac)),
+                channel: PortAsk(Some(ends.channel)),
+                reset: PortAsk(Some(ends.reset)),
+                home: PortAsk(Some(ends.home)),
+                stop: ends.stop,
+                release: PortAsk(Some(release)),
+            };
+            let radio = Radio {
+                place,
+                sensor,
+                timer: &rig.time,
+            };
+            let life = pin!(session(
+                radio,
+                rig.wifi(),
+                &mut link,
+                &mut released,
+                &policy,
+                NoopPhyObserver,
+            ));
+            let port = pin!(async {
+                script(&mut port).await;
+                // The take-down is part of what is compared.
+                port.release.call(Release).await;
+            });
+            rig.drive(first, life, port);
+        });
+        let (made, by_hand) = (rig.log.entries(), by_hand.log.entries());
+        assert!(!by_hand.is_empty());
+        let parted = first_difference(&made, &by_hand);
+        assert!(parted.is_none(), "{first:?} first: {parted:?}");
+    }
+}
+
+/// The session's operations by hand.
+struct Hand<'h, 'a> {
+    rig: &'static Rig,
+    place: &'h mut PhyPlace<'a, Time, Placed>,
+    sensor: &'h mut TemperatureDevice<Placed>,
+    wifi: Option<WifiOff<Placed>>,
+}
+
+impl Hand<'_, '_> {
+    fn settle(rig: &Rig) {
+        short_settle(&rig.time, SAR_I2C_RESET_SETTLE);
+    }
+
+    /// The PHY registered over a powered sensor for `body`; then the PHY down
+    /// and the sensor off, in this order.
+    fn registered(
+        &mut self,
+        body: impl for<'s> FnOnce(&mut Wifi, &mut Up<'_, '_>, Sensor<'s>) -> Sensor<'s>,
+    ) {
+        let rig = self.rig;
+        let mut wifi = Wifi {
+            rig,
+            off: self.wifi.take(),
+        };
+        let sensor = self.sensor.power_on_for_registration(|| Self::settle(rig));
+        let phy = rig
+            .alone(register(&mut *self.place, &sensor, NoopPhyObserver))
+            .expect("the devices are ready");
+        let mut phy = phy;
+        let sensor = body(&mut wifi, &mut phy, sensor);
+        drop(phy);
+        drop(sensor);
+        self.wifi = wifi.off;
+    }
+
+    /// A registration over a bus that is stuck.
+    fn refused_registration(&mut self) {
+        let rig = self.rig;
+        let sensor = self.sensor.power_on_for_registration(|| Self::settle(rig));
+        assert!(
+            rig.alone(register(&mut *self.place, &sensor, NoopPhyObserver))
+                .is_err()
+        );
+        drop(sensor);
+    }
+}
+
+/// Wi-Fi's level by hand.
+struct Wifi {
+    rig: &'static Rig,
+    off: Option<WifiOff<Placed>>,
+}
+
+type On<'r, 'p, 'a> = WifiOn<'r, Up<'p, 'a>>;
+
+impl Wifi {
+    /// Wi-Fi on for `body`.
+    fn on(
+        &mut self,
+        phy: &mut Up<'_, '_>,
+        body: impl FnOnce(&'static Rig, &mut On<'_, '_, '_>, UnresetMac<Placed>) -> MacAtRest<Placed>,
+    ) {
+        let wifi = self.off.take().expect("off between two runs");
+        let rig = self.rig;
+        let (off, ()) = rig.alone(wifi.on(phy, async |on, mac| (body(rig, on, mac), ())));
+        self.off = Some(off);
+    }
+
+    /// A run on [`HOME`]: `before` it, and what the port asks after the first
+    /// channel.
+    fn run(
+        &mut self,
+        phy: &mut Up<'_, '_>,
+        before: impl FnOnce(&'static Rig, &mut Up<'_, '_>),
+        during: impl FnOnce(&'static Rig, &mut Up<'_, '_>),
+    ) {
+        self.on(phy, |rig, on, mac| {
+            before(rig, on.over());
+            let _lent: ResetMac<Placed> = on.first_reset(mac, PhyChannelWidth::Mhz20);
+            during(rig, on.over());
+            let (mac, _stopped) = on.reset_halted(rig.halted(), PhyChannelWidth::Mhz20);
+            mac.into()
+        });
+    }
+}
+
+/// What an operation of the PHY came to.
+#[derive(Debug, Eq, PartialEq)]
+enum Op {
+    Done,
+    Failed,
+}
+
+impl<T, E> From<Result<T, E>> for Op {
+    fn from(answer: Result<T, E>) -> Self {
+        match answer {
+            Ok(_) => Self::Done,
+            Err(_) => Self::Failed,
+        }
+    }
+}
+
+fn tune(phy: &mut Up<'_, '_>, sensor: &Sensor<'_>, channel: u8) -> Op {
+    let channel = Ghz2_4Channel::new(channel, ChannelWidth::Mhz20).expect("a channel");
+    let Rf::Open(open) = phy.rf() else {
+        panic!("RF is open");
+    };
+    open.select_channel(sensor, phy_channel(channel), &mut NoopPhyObserver)
+        .into()
+}
+
+fn track(rig: &Rig, phy: &mut Up<'_, '_>, sensor: &Sensor<'_>) -> Op {
+    let Rf::Open(mut open) = phy.rf() else {
+        panic!("RF is open");
+    };
+    let Ok(measured) = open.measure_temperature(sensor, &mut NoopPhyObserver) else {
+        return Op::Failed;
+    };
+    let inputs = open.state().tracking_inputs(&measured, rig.time.now());
+    let decided = measured.decide(Thresholds::VENDOR.decide(&inputs));
+    open.track(sensor, NoopPhyObserver, decided).into()
+}
+
+fn close(phy: &mut Up<'_, '_>, sensor: &Sensor<'_>) -> Op {
+    let Rf::Open(open) = phy.rf() else {
+        panic!("RF is open");
+    };
+    open.close(sensor).into()
+}
+
+fn wake(rig: &Rig, phy: &mut Up<'_, '_>) -> Op {
+    let Rf::Closed(closed) = phy.rf() else {
+        panic!("RF is closed");
+    };
+    rig.alone(closed.wake()).into()
+}
+
+/// The sensor off and on again, as around a closed RF.
+fn turned<'s>(rig: &Rig, sensor: Sensor<'s>) -> Sensor<'s> {
+    sensor.switch_off().power_on(|| Hand::settle(rig))
+}
+
+fn nothing(_: &'static Rig, _: &mut Up<'_, '_>) {}
+
+/// The first run after a registration: its pass is due at once.
+fn first_run(wifi: &mut Wifi, phy: &mut Up<'_, '_>, sensor: &Sensor<'_>) {
+    wifi.run(
+        phy,
+        |rig, phy| assert_eq!(track(rig, phy, sensor), Op::Done),
+        |_, phy| assert_eq!(tune(phy, sensor, HOME), Op::Done),
+    );
+}
+
+/// The pass that is due, the reset, the channels, the stop; RF closed once
+/// nobody needs it, the sensor off with it; the second run wakes it under
+/// Wi-Fi's level, and no pass is due.
+#[test]
+fn a_run_with_a_move_then_a_second_one_after_rf_closed() {
+    makes(
+        POLICY,
+        async |port| {
+            assert!(port.begin().await.is_ok());
+            assert_eq!(port.tune(HOME).await, Ok(()));
+            assert_eq!(port.tune(AWAY).await, Ok(()));
+            port.end().await;
+            port.pass_time(PAST_IDLE).await;
+            port.run().await;
+        },
+        |_, hand| {
+            hand.registered(|wifi, phy, sensor| {
+                wifi.run(
+                    phy,
+                    |rig, phy| assert_eq!(track(rig, phy, &sensor), Op::Done),
+                    |_, phy| {
+                        assert_eq!(tune(phy, &sensor, HOME), Op::Done);
+                        assert_eq!(tune(phy, &sensor, AWAY), Op::Done);
+                    },
+                );
+                assert_eq!(close(phy, &sensor), Op::Done);
+                let sensor = turned(wifi.rig, sensor);
+                wifi.run(
+                    phy,
+                    |rig, phy| assert_eq!(wake(rig, phy), Op::Done),
+                    |_, phy| assert_eq!(tune(phy, &sensor, HOME), Op::Done),
+                );
+                sensor
+            });
+        },
+    );
+}
+
+/// A run asked again at once: Wi-Fi's power goes off and on with RF open, and
+/// nothing wakes.
+#[test]
+fn a_run_asked_again_at_once_finds_rf_open() {
+    makes(
+        POLICY,
+        async |port| {
+            port.run().await;
+            port.run().await;
+        },
+        |_, hand| {
+            hand.registered(|wifi, phy, sensor| {
+                first_run(wifi, phy, &sensor);
+                wifi.run(phy, nothing, |_, phy| {
+                    assert_eq!(tune(phy, &sensor, HOME), Op::Done);
+                });
+                sensor
+            });
+        },
+    );
+}
+
+/// A pass each period while the MAC runs, and none once it is halted.
+#[test]
+fn a_run_is_tracked_at_the_policy_s_period_until_its_halt() {
+    makes(
+        POLICY,
+        async |port| {
+            assert!(port.begin().await.is_ok());
+            assert_eq!(port.tune(HOME).await, Ok(()));
+            port.pass_time(LONG).await;
+            port.pass_time(LONG).await;
+            let (mac, _stopped) = port.reset.call(port.rig.halted()).await;
+            port.pass_time(LONG).await;
+            port.home.call(mac.into()).await;
+        },
+        |_, hand| {
+            hand.registered(|wifi, phy, sensor| {
+                wifi.run(
+                    phy,
+                    |rig, phy| assert_eq!(track(rig, phy, &sensor), Op::Done),
+                    |rig, phy| {
+                        assert_eq!(tune(phy, &sensor, HOME), Op::Done);
+                        assert_eq!(track(rig, phy, &sensor), Op::Done);
+                        assert_eq!(track(rig, phy, &sensor), Op::Done);
+                    },
+                );
+                sensor
+            });
+        },
+    );
+}
+
+/// A registration that fails refuses the run with its name and leaves nothing
+/// up; the next question registers again.
+#[test]
+fn a_failed_registration_is_named_and_the_next_run_registers_again() {
+    makes(
+        POLICY,
+        async |port| {
+            port.rig.bus(Bus::Stuck);
+            assert_eq!(port.begin().await.err(), Some(NoRadio::Registration));
+            port.rig.bus(Bus::Well);
+            port.run().await;
+        },
+        |rig, hand| {
+            rig.bus(Bus::Stuck);
+            hand.refused_registration();
+            rig.bus(Bus::Well);
+            hand.registered(|wifi, phy, sensor| {
+                first_run(wifi, phy, &sensor);
+                sensor
+            });
+        },
+    );
+}
+
+/// A wake that fails: Wi-Fi's level down, then the PHY, then the sensor, and the
+/// next run registers.
+#[test]
+fn a_failed_wake_is_named_and_takes_the_phy_down() {
+    makes(
+        POLICY,
+        async |port| {
+            port.run().await;
+            port.pass_time(PAST_IDLE).await;
+            port.rig.bus(Bus::Stuck);
+            assert_eq!(port.begin().await.err(), Some(NoRadio::Wake));
+            port.pass_time(MOMENT).await;
+            port.rig.bus(Bus::Well);
+            port.run().await;
+        },
+        |rig, hand| {
+            hand.registered(|wifi, phy, sensor| {
+                first_run(wifi, phy, &sensor);
+                assert_eq!(close(phy, &sensor), Op::Done);
+                rig.bus(Bus::Stuck);
+                let sensor = turned(rig, sensor);
+                wifi.on(phy, |rig, on, mac| {
+                    assert_eq!(wake(rig, on.over()), Op::Failed);
+                    mac.into()
+                });
+                sensor
+            });
+            rig.bus(Bus::Well);
+            hand.registered(|wifi, phy, sensor| {
+                first_run(wifi, phy, &sensor);
+                sensor
+            });
+        },
+    );
+}
+
+/// A pass that is due before a run and fails refuses the run.
+#[test]
+fn a_failed_pass_before_a_run_is_named_and_takes_the_phy_down() {
+    makes(
+        Policy::vendor(Duration::from_millis(10_000)),
+        async |port| {
+            port.run().await;
+            port.pass_time(LONG).await;
+            port.rig.bus(Bus::Stuck);
+            assert_eq!(port.begin().await.err(), Some(NoRadio::Tracking));
+            port.pass_time(MOMENT).await;
+        },
+        |rig, hand| {
+            hand.registered(|wifi, phy, sensor| {
+                first_run(wifi, phy, &sensor);
+                rig.bus(Bus::Stuck);
+                wifi.on(phy, |rig, on, mac| {
+                    assert_eq!(track(rig, on.over(), &sensor), Op::Failed);
+                    mac.into()
+                });
+                sensor
+            });
+        },
+    );
+}
+
+/// The first channel fails: the core was never opened, so the MAC comes home
+/// with no halt.
+#[test]
+fn a_failed_first_channel_brings_the_mac_home_without_a_halt() {
+    makes(
+        POLICY,
+        async |port| {
+            let mac = port.begin().await;
+            port.rig.bus(Bus::Stuck);
+            assert_eq!(port.tune(HOME).await, Err(TuneFailed));
+            port.home.call(mac.expect("the MAC is lent")).await;
+            port.pass_time(MOMENT).await;
+        },
+        |rig, hand| {
+            hand.registered(|wifi, phy, sensor| {
+                wifi.on(phy, |_, on, mac| {
+                    assert_eq!(track(rig, on.over(), &sensor), Op::Done);
+                    let mac = on.first_reset(mac, PhyChannelWidth::Mhz20);
+                    rig.bus(Bus::Stuck);
+                    assert_eq!(tune(on.over(), &sensor, HOME), Op::Failed);
+                    mac.into()
+                });
+                sensor
+            });
+        },
+    );
+}
+
+/// The port's own preparation fails: the MAC comes home before any channel, the
+/// PHY is sound, and the next run finds it registered.
+#[test]
+fn a_mac_that_comes_home_unasked_for_a_channel_ends_the_run() {
+    makes(
+        POLICY,
+        async |port| {
+            let mac = port.begin().await;
+            port.home.call(mac.expect("the MAC is lent")).await;
+            port.run().await;
+        },
+        |rig, hand| {
+            hand.registered(|wifi, phy, sensor| {
+                wifi.on(phy, |_, on, mac| {
+                    assert_eq!(track(rig, on.over(), &sensor), Op::Done);
+                    on.first_reset(mac, PhyChannelWidth::Mhz20).into()
+                });
+                wifi.run(phy, nothing, |_, phy| {
+                    assert_eq!(tune(phy, &sensor, HOME), Op::Done);
+                });
+                sensor
+            });
+        },
+    );
+}
+
+/// A move's channel fails: the port halts, the MAC's block is reset, and the
+/// PHY goes down once the MAC is home. Nothing tracks a PHY that failed.
+#[test]
+fn a_failed_move_takes_the_phy_down_after_the_mac_is_home() {
+    makes(
+        POLICY,
+        async |port| {
+            assert!(port.begin().await.is_ok());
+            assert_eq!(port.tune(HOME).await, Ok(()));
+            port.rig.bus(Bus::Stuck);
+            assert_eq!(port.tune(AWAY).await, Err(TuneFailed));
+            port.pass_time(LONG).await;
+            port.end().await;
+            port.pass_time(MOMENT).await;
+        },
+        |_, hand| {
+            hand.registered(|wifi, phy, sensor| {
+                wifi.run(
+                    phy,
+                    |rig, phy| assert_eq!(track(rig, phy, &sensor), Op::Done),
+                    |rig, phy| {
+                        assert_eq!(tune(phy, &sensor, HOME), Op::Done);
+                        rig.bus(Bus::Stuck);
+                        assert_eq!(tune(phy, &sensor, AWAY), Op::Failed);
+                    },
+                );
+                sensor
+            });
+        },
+    );
+}
+
+/// A pass that fails under a MAC that runs: the port is told once that a stop is
+/// needed, a channel it asks for meanwhile fails, and the PHY goes down after
+/// the MAC is home.
+#[test]
+fn a_failed_pass_in_a_run_asks_the_port_for_a_stop() {
+    makes(
+        POLICY,
+        async |port| {
+            assert!(port.begin().await.is_ok());
+            assert_eq!(port.tune(HOME).await, Ok(()));
+            port.rig.bus(Bus::Stuck);
+            assert_eq!(port.stop.take(), None);
+            port.pass_time(LONG).await;
+            assert_eq!(port.stop.take(), Some(SessionAsks::Stop));
+            port.pass_time(LONG).await;
+            assert_eq!(port.stop.take(), None);
+            assert_eq!(port.tune(AWAY).await, Err(TuneFailed));
+            port.end().await;
+            port.pass_time(MOMENT).await;
+        },
+        |_, hand| {
+            hand.registered(|wifi, phy, sensor| {
+                wifi.run(
+                    phy,
+                    |rig, phy| assert_eq!(track(rig, phy, &sensor), Op::Done),
+                    |rig, phy| {
+                        assert_eq!(tune(phy, &sensor, HOME), Op::Done);
+                        rig.bus(Bus::Stuck);
+                        assert_eq!(track(rig, phy, &sensor), Op::Failed);
+                    },
+                );
+                sensor
+            });
+        },
+    );
+}
+
+/// A close that fails takes the PHY down, and the next run registers.
+#[test]
+fn a_failed_close_takes_the_phy_down() {
+    makes(
+        POLICY,
+        async |port| {
+            port.run().await;
+            port.rig.bus(Bus::Stuck);
+            port.pass_time(PAST_IDLE).await;
+            port.rig.bus(Bus::Well);
+            port.run().await;
+        },
+        |rig, hand| {
+            hand.registered(|wifi, phy, sensor| {
+                first_run(wifi, phy, &sensor);
+                rig.bus(Bus::Stuck);
+                assert_eq!(close(phy, &sensor), Op::Failed);
+                sensor
+            });
+            rig.bus(Bus::Well);
+            hand.registered(|wifi, phy, sensor| {
+                first_run(wifi, phy, &sensor);
+                sensor
+            });
+        },
+    );
+}
+
+/// The application asks the radio back with nothing registered, which does
+/// nothing, and with RF closed: the PHY goes down, and a later run registers.
+/// (Every case ends with a release of its own, RF open.)
+#[test]
+fn a_release_takes_down_what_is_up() {
+    makes(
+        POLICY,
+        async |port| {
+            port.release.call(Release).await;
+            port.run().await;
+            port.pass_time(PAST_IDLE).await;
+            port.release.call(Release).await;
+            port.run().await;
+        },
+        |_, hand| {
+            hand.registered(|wifi, phy, sensor| {
+                first_run(wifi, phy, &sensor);
+                assert_eq!(close(phy, &sensor), Op::Done);
+                turned(wifi.rig, sensor)
+            });
+            hand.registered(|wifi, phy, sensor| {
+                first_run(wifi, phy, &sensor);
+                sensor
+            });
+        },
+    );
+}
+
+/// Each branch runs from its own threshold on, and not below it.
+#[test]
+fn a_branch_runs_from_its_threshold_on() {
+    use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::{
+        Branch, TemperatureShift, TrackingInputs,
+    };
+    let inputs = |rfpll, tx_power, common, transmit| {
+        let rig = Rig::new();
+        let mut made = None;
+        rig.over(|place, sensor| {
+            let sensor = sensor.power_on_for_registration(|| Hand::settle(rig));
+            let mut phy = rig
+                .alone(register(place, &sensor, NoopPhyObserver))
+                .expect("the devices are ready");
+            let Rf::Open(mut open) = phy.rf() else {
+                panic!("RF is open");
+            };
+            let measured = open
+                .measure_temperature(&sensor, &mut NoopPhyObserver)
+                .expect("the sensor answers");
+            made = Some(open.state().tracking_inputs(&measured, rig.time.now()));
+        });
+        let shift = TemperatureShift::from_sensor_units;
+        TrackingInputs {
+            rfpll: shift(rfpll),
+            tx_power: shift(tx_power),
+            common: shift(common),
+            transmit: shift(transmit),
+            ..made.expect("measured")
+        }
+    };
+    let below = Thresholds::VENDOR.decide(&inputs(14, 9, 29, 29));
+    assert_eq!(
+        (below.rfpll, below.tx_power, below.common, below.transmit),
+        (Branch::Keep, Branch::Keep, Branch::Keep, Branch::Keep)
+    );
+    let at = Thresholds::VENDOR.decide(&inputs(15, 10, 30, 30));
+    assert_eq!(
+        (at.rfpll, at.tx_power, at.common, at.transmit),
+        (Branch::Run, Branch::Run, Branch::Run, Branch::Run)
+    );
+    let transmit_alone = Thresholds::VENDOR.decide(&inputs(0, 0, 0, 30));
+    assert_eq!(transmit_alone.common, Branch::Keep);
+    assert_eq!(transmit_alone.transmit, Branch::Run);
+}

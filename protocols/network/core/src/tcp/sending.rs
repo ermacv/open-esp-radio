@@ -16,7 +16,7 @@ use oer_protocols_network_wire::tcp::{
     SackBlock, SegmentSize, SequenceNumber, Span, Then, Way, Window,
 };
 
-use crate::tcp::flight::{FlightView, How, Needs, Range, Times, Told};
+use crate::tcp::flight::{FlightView, How, Needs, Range, Times, Told, Went};
 use crate::tcp::rack::{Answer, COPIES, Carried, Found, Mended, Mood, Rack};
 use crate::tcp::reno::{Again, Ended, Going, Losing, Recovery, Reno, SynWent};
 use crate::tcp::rto::Rto;
@@ -547,14 +547,18 @@ impl Sending {
                 if sample.is_none() && measures(segment.times, segment.how, timed, segment.end) {
                     sample = Some(segment.sent);
                 }
-                proven = proven.max(segment.octets);
+                if segment.went == Went::Whole {
+                    proven = proven.max(segment.octets);
+                }
                 rack.delivered(now, segment);
             }),
             Finds::Copies(_) => flight.acknowledge(heard.number, &[], |segment| {
                 if sample.is_none() && measures(segment.times, segment.how, timed, segment.end) {
                     sample = Some(segment.sent);
                 }
-                proven = proven.max(segment.octets);
+                if segment.went == Went::Whole {
+                    proven = proven.max(segment.octets);
+                }
             }),
         };
         self.proven = proven;

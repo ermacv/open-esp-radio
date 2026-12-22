@@ -5,8 +5,10 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 /// The modulo-4096 arithmetic of the sequence space.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.2.4.4.2 (sequence numbers wrap modulo
-/// 4096) and 10.24.7 (modular sequence distance and the half-space horizon).
+/// SOURCE: IEEE Std 802.11-2020, 10.3.2.14.2 (a sequence number space is a
+/// modulo 4096 counter), 10.25.1 (the comparisons of a block ack are modulo
+/// it) and 10.25.6.6.2, b) and c) (half the space from the recipient's window
+/// start, a number ahead becomes one behind).
 pub trait SequenceSpace: Sized {
     /// Half of the sequence-number space: the comparison horizon.
     const HALF_SPACE: u16;

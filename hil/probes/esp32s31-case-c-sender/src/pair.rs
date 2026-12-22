@@ -3,8 +3,6 @@
 //! (`oer-hil-services-radio-pair`'s `Radio` endpoints).
 
 use oer_hil_services_radio_pair as service;
-use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyCalibrationSnapshot, Rf};
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_soc_espressif_esp32s31_hal::{
     radio::ieee80211::dma::receive::{NextAt, Standing},
     radio::phy::power_words::RadioPowerWords,
@@ -12,7 +10,6 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use service::{Item, PAGE_READINGS, Reading, Refusal, SnapshotPage, Value};
 
-use crate::radio::Phy;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::UsbReceived;
 use oer_soc_espressif_esp32s31_hal::power::ChipClockWords;
 use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::ModemBus;
@@ -23,12 +20,6 @@ pub(crate) const READINGS: usize = 224;
 
 /// A snapshot's readings, in the order the host prints them.
 pub(crate) type Readings = heapless::Vec<Reading, READINGS>;
-
-/// The most power, clock and reset words one reading of them holds.
-pub(crate) const POWER_READINGS: usize = 32;
-
-/// The power, clock and reset words of one point.
-pub(crate) type PowerReadings = heapless::Vec<Reading, POWER_READINGS>;
 
 /// Page `page` of `readings`, or the refusal of a page past the last.
 pub(crate) fn page(readings: &[Reading], page: u8) -> SnapshotPage {
@@ -147,7 +138,7 @@ pub(crate) fn debugger_attached() -> Attached {
 
 /// The reset cause and the power, clock and reset words: the head of the
 /// cold snapshot and of the snapshot after the bring-up.
-fn cause_and_power(
+pub(crate) fn cause_and_power(
     readings: &mut Readings,
     reset_cause: u32,
     observed: (RadioPowerWords, ModemBus<'_>),
@@ -158,23 +149,11 @@ fn cause_and_power(
     power(readings, observed, sar, platform);
 }
 
-/// The power, clock and reset words written into `readings`, emptied
-/// first: a power turn's and a wake's, in the place they are kept.
-pub(crate) fn power_words_into(
-    readings: &mut PowerReadings,
-    observed: (RadioPowerWords, ModemBus<'_>),
-    sar: u32,
-    platform: ChipClockWords,
-) {
-    readings.clear();
-    power(readings, observed, sar, platform);
-}
-
 /// The radio's power, clock and reset words ([`crate::radio::Radio::observe_power`]),
 /// the temperature sensor's SAR power and reset word `sar` as its owner
 /// observes it, and the platform clocks' ([`Radio::observe_platform_clocks`]):
 /// a modem block's word unreadable while its register bus is closed.
-fn power<const N: usize>(
+pub(crate) fn power<const N: usize>(
     readings: &mut heapless::Vec<Reading, N>,
     observed: (RadioPowerWords, ModemBus<'_>),
     sar: u32,
@@ -247,85 +226,7 @@ fn power<const N: usize>(
     }
 }
 
-/// The snapshot after the bring-up: the cold snapshot's power words again, the
-/// temperature code, the RF PLL's frequency block and the PHY's calibration
-/// results the registered state holds now, the frequency block read over the
-/// PHY's registers, which open RF lends: with RF in another state neither is
-/// readable. Written into `readings`, the place
-/// it lies in for the registration's life, emptied first: a level task's
-/// future does not carry a snapshot built and moved (tasks/676).
-pub(crate) fn up(
-    readings: &mut Readings,
-    reset_cause: u32,
-    phy: &mut Phy<'_, '_, '_>,
-    sensor: &PoweredTemperature<'_>,
-) {
-    readings.clear();
-    {
-        let radio = phy.radio();
-        let observed = radio.observe_power();
-        let platform = radio.observe_platform_clocks(&observed.1);
-        cause_and_power(
-            readings,
-            reset_cause,
-            observed,
-            sensor.observe_power_word(),
-            platform,
-        );
-    }
-    let temperature = sensor.reader().code();
-    let (calibration, frequency) = match phy.rf() {
-        Rf::Open(mut open) => (
-            Some(open.calibration_snapshot()),
-            oer_soc_espressif_esp32s31_hal::radio::phy::frequency::observe(&mut open.hardware()),
-        ),
-        Rf::Closed(_) | Rf::Out => (None, None),
-    };
-    push(
-        readings,
-        Item::TemperatureCode,
-        0,
-        Value::Word(u32::from(temperature)),
-    );
-    match frequency {
-        Some(observed) => {
-            push(
-                readings,
-                Item::RfpllControl,
-                0,
-                Value::Word(observed.control_image),
-            );
-            push(
-                readings,
-                Item::RfpllParameter,
-                0,
-                Value::Word(observed.parameter_image),
-            );
-            push(readings, Item::RfpllResult, 0, Value::Word(observed.result));
-            push(
-                readings,
-                Item::RfpllReady,
-                0,
-                Value::Word(u32::from(observed.ready)),
-            );
-        }
-        None => {
-            for item in [
-                Item::RfpllControl,
-                Item::RfpllParameter,
-                Item::RfpllResult,
-                Item::RfpllReady,
-            ] {
-                push(readings, item, 0, Value::Unreadable);
-            }
-        }
-    }
-    if let Some(snapshot) = calibration {
-        calibration_readings(readings, &snapshot);
-    }
-}
-
-fn push<const N: usize>(
+pub(crate) fn push<const N: usize>(
     readings: &mut heapless::Vec<Reading, N>,
     item: Item,
     index: usize,
@@ -336,171 +237,6 @@ fn push<const N: usize>(
         index: u8::try_from(index).unwrap_or(u8::MAX),
         value,
     });
-}
-
-fn signed(readings: &mut Readings, item: Item, values: impl IntoIterator<Item = i32>) {
-    for (index, value) in values.into_iter().enumerate() {
-        push(readings, item, index, Value::Signed(value));
-    }
-}
-
-fn words(readings: &mut Readings, item: Item, values: impl IntoIterator<Item = u32>) {
-    for (index, value) in values.into_iter().enumerate() {
-        push(readings, item, index, Value::Word(value));
-    }
-}
-
-/// The calibration results, field by field, arrays flattened in order.
-fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapshot) {
-    let common = &snapshot.common;
-    signed(
-        readings,
-        Item::CalibrationTemperature,
-        [i32::from(common.temperature)],
-    );
-    signed(
-        readings,
-        Item::CalibrationRfpllReferenceTemperature,
-        [i32::from(common.rfpll_reference_temperature)],
-    );
-    signed(
-        readings,
-        Item::CalibrationRxReferenceTemperature,
-        [i32::from(common.rxcal_reference_temperature)],
-    );
-    signed(
-        readings,
-        Item::CalibrationTxReferenceTemperature,
-        [i32::from(common.txcal_reference_temperature)],
-    );
-    signed(
-        readings,
-        Item::CalibrationPowerReferenceTemperature,
-        [i32::from(common.power_reference_temperature)],
-    );
-    words(
-        readings,
-        Item::CalibrationSensorIndex,
-        [u32::from(common.sensor_range.index())],
-    );
-    words(
-        readings,
-        Item::CalibrationRcResult,
-        [u32::from(common.rc_result)],
-    );
-    words(
-        readings,
-        Item::CalibrationFilterDcap,
-        common.filter_dcap.map(u32::from),
-    );
-    words(
-        readings,
-        Item::CalibrationDcode,
-        common.dcode.map(u32::from),
-    );
-    words(
-        readings,
-        Item::CalibrationI2cFrequencyParameter,
-        [u32::from(common.i2c_frequency_parameter)],
-    );
-    words(
-        readings,
-        Item::CalibrationXtalDuty,
-        common.xtal_duty.map(u32::from),
-    );
-    let wifi = &snapshot.wifi;
-    words(
-        readings,
-        Item::WifiRxSaturation,
-        [u32::from(matches!(
-            wifi.rx_saturation,
-            oer_soc_espressif_esp32s31_drivers_radio_phy::RxSaturation::Detected
-        ))],
-    );
-    words(
-        readings,
-        Item::WifiTxDco,
-        wifi.tx_dco.iter().flatten().copied().map(u32::from),
-    );
-    signed(
-        readings,
-        Item::WifiTxReferenceCodes,
-        wifi.tx_reference_codes.map(i32::from),
-    );
-    words(
-        readings,
-        Item::WifiTxCapacitance,
-        wifi.tx_capacitance.map(u32::from),
-    );
-    signed(
-        readings,
-        Item::WifiTxPowerCurve,
-        wifi.tx_power_curve.map(i32::from),
-    );
-    signed(
-        readings,
-        Item::WifiTxPowerCorrections,
-        wifi.tx_power_corrections.map(i32::from),
-    );
-    signed(
-        readings,
-        Item::WifiTxPowerAdjustment,
-        [i32::from(wifi.tx_power_adjustment)],
-    );
-    words(
-        readings,
-        Item::WifiCalibratedAttenuation,
-        [u32::from(wifi.calibrated_attenuation)],
-    );
-    words(
-        readings,
-        Item::WifiTxIqConfig,
-        [u32::from(wifi.tx_iq_config)],
-    );
-    words(
-        readings,
-        Item::WifiTxIqCoefficient,
-        [u32::from(wifi.tx_iq_coefficient)],
-    );
-    words(
-        readings,
-        Item::WifiRxIqCoefficient,
-        [u32::from(wifi.rx_iq_coefficient)],
-    );
-    words(
-        readings,
-        Item::WifiExternalDcode,
-        wifi.external_dcode.map(u32::from),
-    );
-    signed(
-        readings,
-        Item::WifiCalibrationTemperature,
-        [i32::from(wifi.calibration_temperature)],
-    );
-    words(
-        readings,
-        Item::WifiCalibrationChannel,
-        [u32::from(wifi.calibration_channel.number())],
-    );
-    words(
-        readings,
-        Item::WifiIndexDc,
-        wifi.wifi_index_dc.iter().flatten().copied().map(u32::from),
-    );
-    words(
-        readings,
-        Item::WifiFineDc,
-        wifi.wifi_fine_dc.iter().flatten().copied().map(u32::from),
-    );
-    words(
-        readings,
-        Item::WifiSharedIndexDc,
-        wifi.shared_index_dc
-            .iter()
-            .flatten()
-            .copied()
-            .map(u32::from),
-    );
 }
 
 /// The receive path's counters now: the MAC's, as the hardware holds them,

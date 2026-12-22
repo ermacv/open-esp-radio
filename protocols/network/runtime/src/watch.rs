@@ -4,7 +4,8 @@ use core::future::poll_fn;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use core::task::Poll;
 
-use oer_portable_memory::{AtomicWaker, Claim, ClaimCell};
+use oer_portable_hand_over::AtomicWaker;
+use oer_portable_memory::{Claim, ClaimCell};
 use oer_protocols_network_core::Configuration;
 
 /// The interface's address as a service last published it.

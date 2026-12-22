@@ -94,6 +94,8 @@ oer_protocols_hil_protocol::messages! {
     topic RestoreTable = "radio-pair/restore-table";
     endpoint LastPass = "radio-pair/last-pass" => LastPassed;
     topic LastPassed = "radio-pair/last-passed";
+    endpoint SetPasses = "radio-pair/set-passes" => PassesSet;
+    topic PassesSet = "radio-pair/passes-set";
     endpoint Move = "radio-pair/move" => Moved;
     topic Moved = "radio-pair/moved";
     endpoint ResetWords = "radio-pair/reset-words" => ResetWordsRead;
@@ -205,10 +207,6 @@ pub enum PowerPoint {
     BroughtPowered,
     /// Right after the last close and wake of RF (a close-and-wake turn).
     Woken,
-    /// In the first power turn, after Wi-Fi's power-down.
-    FirstDown,
-    /// In the first power turn, after Wi-Fi's power-up and clocks again.
-    FirstUp,
     /// In the last power turn, after Wi-Fi's power-down.
     LastDown,
     /// In the last power turn, after Wi-Fi's power-up and clocks again.
@@ -437,27 +435,41 @@ pub struct PhySearches;
 /// The answer to [`BringUp`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum BroughtUp {
-    /// Up and receiving: the station's and the access point's addresses and
-    /// the PHY's registration's time in microseconds; what it waited is
-    /// [`RegistrationWaits`]'s.
+    /// Up and receiving.
     Up {
+        /// The station's address.
         station: [u8; 6],
+        /// The access point's address.
         ap: [u8; 6],
-        register_micros: u32,
-        /// The polls the registration's future took to its end: a healthy
-        /// run's length, over which [`TakeDownKind::LetGoRegistration`]
-        /// sweeps its moments.
-        register_polls: u32,
-        /// The bring-up's channel selection, in microseconds.
+        /// From the port's question for its MAC to the MAC, in microseconds:
+        /// the registration among it.
+        lent_micros: u32,
+        /// From the port's question for the channel to its answer, in
+        /// microseconds.
         channel_micros: u32,
-        /// The DAC the first temperature read after the registration found
-        /// on the bus; absent when the bring-up observed none.
-        temperature_dac: Option<u8>,
-        /// The PHY's record after the bring-up.
-        record: PhyRecord,
+        /// What the image reads of the PHY; absent where the PHY is the
+        /// session's own, and the image has no reading of it.
+        phy: Option<BroughtUpPhy>,
     },
     Failed(Failure),
     Refused(Refusal),
+}
+
+/// The PHY after a [`BringUp`], read by an image that composes the session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct BroughtUpPhy {
+    /// The registration's time in microseconds; what it waited is
+    /// [`RegistrationWaits`]'s.
+    pub register_micros: u32,
+    /// The polls the registration's future took to its end: a healthy
+    /// run's length, over which [`TakeDownKind::LetGoRegistration`]
+    /// sweeps its moments.
+    pub register_polls: u32,
+    /// The DAC the first temperature read after the registration found
+    /// on the bus; absent when the bring-up observed none.
+    pub temperature_dac: Option<u8>,
+    /// The PHY's record after the bring-up.
+    pub record: PhyRecord,
 }
 
 /// One kind of the waits of an operation: how many, the time they asked and
@@ -1277,10 +1289,11 @@ pub enum Width {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Disturb {
     Nothing,
-    /// The third frame laid is withdrawn before it goes, and the first
-    /// answer that acknowledges a frame is told to the plane without its
-    /// oldest acknowledged frame: that one is kept and sent again with
-    /// Retry.
+    /// While the first chain is out, of three frames at most, the oldest
+    /// frame that waits behind it is withdrawn and the next laid, behind an
+    /// aggregate into the buffer it gave. The first answer that acknowledges
+    /// a frame is told to the plane without its oldest acknowledged frame:
+    /// that one is kept and sent again with Retry.
     WithdrawAndKeep,
 }
 
@@ -1834,6 +1847,11 @@ pub enum Windowed {
         /// units over the window.
         signal: Signal,
         spares: u8,
+        /// The fewest places of the ring that held no completed unit at a
+        /// service's start, since the last window's end.
+        least_free: u8,
+        /// When the window took its units.
+        rounds: Rounds,
         chains: heapless::Vec<ChainCase, CASES>,
         /// The sender's [`Stream`] frames.
         stream: StreamUnits,
@@ -1894,6 +1912,19 @@ pub struct Counts {
     /// The rates the receive header reported for the sender's single
     /// units.
     pub rates: Rates,
+}
+
+/// The rounds in which a window took units, one an entry of its task.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Rounds {
+    /// The units its first round found: sent down before it opened.
+    pub waiting: u32,
+    /// From its opening to the first round after it that took a unit.
+    pub first_micros: u32,
+    /// The most units such a round took.
+    pub most: u32,
+    /// The longest between two such rounds.
+    pub longest_gap_micros: u32,
 }
 
 /// The keeper's run as the receiver's probe stamps it, in CPU cycles, each
@@ -2087,64 +2118,87 @@ pub enum Stood {
     Refused(Refusal),
 }
 
-/// One turn: a window of `millis`, the stop, what `kind` names, the cold
-/// start with the channel tuned again, a window of `millis`.
+/// One turn: a window of `millis`, the port's stop, the MAC home and Wi-Fi's
+/// power off, what `kind` names, the next run, a window of `millis`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Turn {
     pub millis: u32,
     pub kind: TurnKind,
 }
 
-/// What a turn does between the stop and the cold start.
+/// When a turn's next run is asked for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum TurnKind {
-    /// Nothing: RF stays open.
+    /// At once: Wi-Fi's power goes off and on with RF open, and nothing wakes.
     Restart,
-    /// The PHY closes RF and wakes it, with the tracking pass when one is due.
-    CloseAndWake,
-    /// The PHY closes RF, wakes it and runs a tracking pass at the
-    /// calibration threshold named.
-    CloseWakeAndTrack(PassThreshold),
-    /// A turn of power: RF closed, Wi-Fi's clocks released and Wi-Fi powered
-    /// down; then Wi-Fi powered up, its clocks, RF woken with the
-    /// registration kept, the tracking pass when due and the MAC's first
-    /// reset.
+    /// After the session closed RF for want of a user: the power on, then RF
+    /// woken with the registration kept.
     PowerTurn,
 }
 
-/// The calibration threshold of a turn's tracking pass.
+/// Set the receiver's tracking passes, and take what the passes before did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct SetPasses {
+    pub passes: Passes,
+}
+
+/// When a run's tracking passes are made, and at which threshold.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Passes {
+    /// The vendor's period and thresholds.
+    Vendor,
+    /// Every so many milliseconds, the calibration's branches at `threshold`.
+    Every {
+        millis: u32,
+        threshold: PassThreshold,
+    },
+}
+
+/// The answer to [`SetPasses`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum PassesSet {
+    /// What the passes since the last [`SetPasses`] did.
+    Set(PassTally),
+    Refused(Refusal),
+}
+
+/// The tracking passes of a run, counted.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct PassTally {
+    /// The passes that ended.
+    pub passes: u32,
+    /// Those that recalibrated: the common branch or the transmit one ran.
+    pub recalibrated: u32,
+    /// The longest pass that recalibrated nothing, from its first temperature
+    /// read's end to the pass's, in microseconds, what entered above it among it.
+    pub longest_light_micros: u32,
+    /// The longest pass that recalibrated, as the light one.
+    pub longest_heavy_micros: u32,
+    /// The power detector's conversions.
+    pub conversions: Conversions,
+}
+
+/// The calibration threshold of the tracking passes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum PassThreshold {
     /// Zero, so that the common and the transmit branches are due (the
-    /// vendor's debug policy's forcing); then the vendor's threshold again.
+    /// vendor's debug policy's forcing).
     Zero,
     /// The vendor's: a branch runs only when the temperature moved by it
     /// since the branch's reference; the light pass, the references fresh.
     Vendor,
 }
 
-/// What became of RF in a turn.
+/// What the session did between a turn's two runs, in microseconds each.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum TurnedRf {
     /// RF stayed open.
-    Kept,
-    /// RF was closed and woken, in these microseconds each.
-    ClosedAndWoken { close_micros: u32, wake_micros: u32 },
-    /// RF was closed, the power turned and RF woken, in these microseconds
-    /// each.
-    PowerTurned {
-        close_micros: u32,
+    Kept {
+        /// From Wi-Fi's level down to its level up.
         power_micros: u32,
-        wake_micros: u32,
     },
-    /// RF was closed, woken and tracked, in these microseconds each, with
-    /// the pass's conversions.
-    Tracked {
-        close_micros: u32,
-        wake_micros: u32,
-        track_micros: u32,
-        conversions: Conversions,
-    },
+    /// RF was closed, and woken under Wi-Fi's level.
+    PowerTurned { close_micros: u32, wake_micros: u32 },
 }
 
 /// The answer to [`Turn`].
@@ -2162,8 +2216,10 @@ pub enum Turned {
         /// The record of the keeper the turn's stop ended.
         keeper: KeeperRecord,
         rf: TurnedRf,
+        /// From the port's question for its MAC to its receive.
         start_micros: u32,
-        /// The cold start's channel selection, in microseconds.
+        /// From the port's question for the channel to its answer, in
+        /// microseconds.
         channel_micros: u32,
         /// The DAC the turn's first temperature read found on the bus, after
         /// its wake where the turn has one; absent when the turn observed
@@ -2373,8 +2429,6 @@ oer_protocols_hil_agent::service! {
         SnapshotCold(SnapshotCold) => observe snapshot_cold,
         SnapshotUp(SnapshotUp) => command snapshot_up,
         BringUp(BringUp) => command bring_up,
-        RegistrationWaits(RegistrationWaits) => command registration_waits,
-        PhySearches(PhySearches) => command phy_searches,
         ReceiveCounters(ReceiveCounters) => command receive_counters,
         Stop(Stop) => command stop,
         Target(Target) => command target,
@@ -2411,6 +2465,7 @@ oer_protocols_hil_agent::service! {
         LevelRestart(LevelRestart) => command level_restart,
         RestoreFields(RestoreFields) => command restore_fields,
         LastPass(LastPass) => command last_pass,
+        SetPasses(SetPasses) => command set_passes,
         Move(Move) => command moved,
         ResetWords(ResetWords) => command reset_words,
         Agreement(Agreement) => command agreement,

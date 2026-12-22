@@ -68,7 +68,7 @@ impl Stream<'_, '_, '_> {
 
     /// Give whole blocks, as many as the connection takes.
     fn fills(&mut self) {
-        while self.b.net.stored(&self.id).unwrap().given < 4 {
+        while self.b.net.stored(&self.id).given < 4 {
             self.gives(SIZE);
         }
     }
@@ -502,7 +502,7 @@ fn a_loss_that_is_mended_is_no_delay() {
         s.b.now += TRIP;
         s.keeps(0, &[(1, 4)]);
         s.goes();
-        let delivery = |s: &Stream<'_, '_, '_>| match s.b.net.progress(&s.id).unwrap() {
+        let delivery = |s: &Stream<'_, '_, '_>| match s.b.net.progress(&s.id) {
             Progress::Open { delivery, .. } => delivery,
             other => panic!("{other:?}"),
         };

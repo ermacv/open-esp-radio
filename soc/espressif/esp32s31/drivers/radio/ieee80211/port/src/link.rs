@@ -1,0 +1,211 @@
+//! The link of the port and the radio's session: what the port, on the radio's
+//! level, asks of the session, on the application's, and the one thing the
+//! session tells the port unasked.
+//!
+//! The session owns the PHY and Wi-Fi's power and clocks; the port owns the
+//! MAC while it runs. Read by who needs what, every word between them is a
+//! question of the port's or its answer:
+//!
+//! | The port asks | The session answers | When |
+//! |---|---|---|
+//! | the MAC ([`NeedsMac`]) | the MAC, its block reset, RF open; or [`NoRadio`] | a start |
+//! | a channel | tuned; or [`TuneFailed`] | the first channel, and each move |
+//! | the halted MAC's reset | the MAC reset, and the reset's proof | every stop of a MAC whose core was open |
+//! | the MAC is home | noted | the end of every run |
+//!
+//! Each question has a place of its own, an exchange, so neither side has an
+//! arm for an answer or a question of another kind; and asking spends the
+//! asking end until the answer. What crosses is a datum: the MAC as a part at
+//! rest, a channel, a proof of a reset that is over.
+//!
+//! **A stop needed** ([`SessionAsks::Stop`]) is an indication without a
+//! payload: the PHY failed under a MAC that runs. The port empties it when it
+//! asks for the MAC, since what lies there then is an ended run's; the session
+//! raises it only between the MAC's lending and its halt.
+
+use oer_portable_hand_over::exchange::{Answering, Asking, Exchange};
+use oer_portable_hand_over::{AtomicWaker, QueueNotify};
+use oer_portable_hand_over::{Latch, LatchRaise, LatchTake};
+use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, MacAtRest, ResetMac};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::MacStopReset;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, MacPlacement};
+
+/// The port's question for its MAC: a run is to begin.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NeedsMac;
+
+/// Why the session has no MAC to lend: what of the PHY failed. The PHY is down
+/// after it; what was observed is in the PHY's record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NoRadio {
+    /// Its registration.
+    Registration,
+    /// RF's wake.
+    Wake,
+    /// The tracking pass that was due before the run.
+    Tracking,
+}
+
+/// The channel was not tuned. The PHY offers nothing more: the port ends the
+/// run, and the PHY goes down after it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TuneFailed;
+
+/// The answer to the port's question for its MAC.
+pub type Lent<M = Chip> = Result<ResetMac<M>, NoRadio>;
+/// The answer to a channel.
+pub type Tuned = Result<(), TuneFailed>;
+/// The answer to a halted MAC.
+pub type Reset<M = Chip> = (ResetMac<M>, MacStopReset);
+
+oer_portable_bounded::members! {
+    /// What the session tells the port unasked.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum SessionAsks {
+        /// The run is to stop.
+        Stop,
+    }
+}
+
+/// The session's indication, as its latch holds it.
+pub type Asks = oer_portable_bounded::Set<SessionAsks>;
+
+/// The link's places, `N` the notify of the port's task: a pend of its level's
+/// line. The session's end wakes through an ordinary waker, from above. The
+/// composition places it once and splits it once.
+pub struct Link<N, M: MacPlacement = Chip> {
+    mac: Exchange<NeedsMac, Lent<M>, AtomicWaker, N>,
+    channel: Exchange<Ghz2_4Channel, Tuned, AtomicWaker, N>,
+    reset: Exchange<HaltedMac<M>, Reset<M>, AtomicWaker, N>,
+    home: Exchange<MacAtRest<M>, (), AtomicWaker, N>,
+    asks: Latch<Asks>,
+    port: N,
+}
+
+impl<N: QueueNotify, M: MacPlacement> Link<N, M> {
+    /// The link, `port` making each notify of the port's task.
+    pub fn new(port: impl Fn() -> N) -> Self {
+        Self {
+            mac: Exchange::with_notifies(AtomicWaker::new(), port()),
+            channel: Exchange::with_notifies(AtomicWaker::new(), port()),
+            reset: Exchange::with_notifies(AtomicWaker::new(), port()),
+            home: Exchange::with_notifies(AtomicWaker::new(), port()),
+            asks: Latch::new(),
+            port: port(),
+        }
+    }
+
+    /// The port's ends and the session's.
+    pub fn split(&'static mut self) -> (PortLink<N, M>, SessionLink<N, M>) {
+        let Self {
+            mac,
+            channel,
+            reset,
+            home,
+            asks,
+            port,
+        } = self;
+        let (ask_mac, mac) = mac.split();
+        let (ask_channel, channel) = channel.split();
+        let (ask_reset, reset) = reset.split();
+        let (ask_home, home) = home.split();
+        let (raise, asked) = asks.split();
+        (
+            PortLink {
+                mac: ask_mac,
+                channel: ask_channel,
+                reset: ask_reset,
+                home: ask_home,
+                stop: StopNeeded { asked },
+            },
+            SessionLink {
+                mac,
+                run: RunLink {
+                    channel,
+                    reset,
+                    home,
+                    stop: NeedStop { raise, port },
+                },
+            },
+        )
+    }
+}
+
+/// The port's end of question `Q`, answered `A`.
+pub type Ask<Q, A, N> = Asking<'static, Q, A, AtomicWaker, N>;
+/// The session's end of question `Q`, answered `A`.
+pub type Answers<Q, A, N> = Answering<'static, Q, A, AtomicWaker, N>;
+
+/// The port's ends of the link.
+#[must_use = "the port asks the session through them alone"]
+pub struct PortLink<N: 'static, M: MacPlacement + 'static = Chip> {
+    /// For the MAC.
+    pub mac: Ask<NeedsMac, Lent<M>, N>,
+    /// For a channel, the MAC quiet or its core not open yet.
+    pub channel: Ask<Ghz2_4Channel, Tuned, N>,
+    /// For the halted MAC's reset.
+    pub reset: Ask<HaltedMac<M>, Reset<M>, N>,
+    /// The MAC back at rest.
+    pub home: Ask<MacAtRest<M>, (), N>,
+    /// Whether the session needs a stop.
+    pub stop: StopNeeded,
+}
+
+/// The port's end of the session's indication.
+pub struct StopNeeded {
+    asked: LatchTake<Asks>,
+}
+
+impl StopNeeded {
+    /// Empty it for a run that begins: what lies there is an ended run's.
+    pub fn begin(&mut self) {
+        self.take();
+    }
+
+    /// The stop the session needs, once: `Some` when it was raised since the
+    /// last look. The port's task is notified by its raise.
+    pub fn take(&mut self) -> Option<SessionAsks> {
+        self.asked
+            .take()
+            .contains(SessionAsks::Stop)
+            .then_some(SessionAsks::Stop)
+    }
+}
+
+/// The session's ends of the link.
+pub struct SessionLink<N: 'static, M: MacPlacement + 'static = Chip> {
+    /// The port's question for its MAC.
+    pub mac: Answers<NeedsMac, Lent<M>, N>,
+    /// What the port asks while it has it.
+    pub run: RunLink<N, M>,
+}
+
+/// The session's ends of the link for one run.
+pub struct RunLink<N: 'static, M: MacPlacement + 'static = Chip> {
+    /// A channel.
+    pub channel: Answers<Ghz2_4Channel, Tuned, N>,
+    /// A halted MAC.
+    pub reset: Answers<HaltedMac<M>, Reset<M>, N>,
+    /// The MAC, home.
+    pub home: Answers<MacAtRest<M>, (), N>,
+    /// The session's indication.
+    pub stop: NeedStop<N>,
+}
+
+/// The session's end of its indication.
+pub struct NeedStop<N: 'static> {
+    raise: LatchRaise<Asks>,
+    port: &'static N,
+}
+
+impl<N: QueueNotify> NeedStop<N> {
+    /// Tell the port that its run is to stop, and notify its task.
+    pub fn raise(&self) {
+        self.raise.raise(SessionAsks::Stop.set());
+        self.port.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests;

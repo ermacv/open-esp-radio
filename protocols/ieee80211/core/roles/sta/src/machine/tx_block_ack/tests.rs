@@ -64,6 +64,11 @@ fn a_refused_response_owes_the_delba_of_its_own_tid() {
     assert_eq!(tx.poll(at(1), SendRoom::Free), None);
 }
 
+/// An originator of the tests' policy, before any association.
+pub(crate) fn unassociated() -> StaTxBlockAck {
+    StaTxBlockAck::new(POLICY).unwrap()
+}
+
 /// An admitted association whose TID 0 agreement is operational.
 pub(crate) fn operational() -> StaTxBlockAck {
     let mut tx = StaTxBlockAck::new(POLICY).unwrap();

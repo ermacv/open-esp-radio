@@ -1,0 +1,268 @@
+//! `tracked` (`tasks/717`): the PHY's tracking passes under a MAC that runs. The
+//! PHY is on the application's level and the port above it, so a pass is entered
+//! by the port and runs while frames come. The light pass must lose nothing; the
+//! one that recalibrates turns the air off for a time, so frames may go
+//! unacknowledged while it lasts, but none that was acknowledged is lost, the
+//! ring does not fill, and after it every frame comes again. Its longest pass
+//! and the ring's fewest free places are the figures of the case.
+
+use oer_hil_services_radio_pair::{
+    Burst, Bursted, Counts, LastPass, PassTally, PassThreshold, Passes, PassesSet, Rate, Record,
+    SetPasses, To, Window, Windowed,
+};
+use oer_tools_hil_harness::{Cx, Failure};
+use std::time::Duration;
+
+use crate::first_frame::{fresh_sender, target};
+use crate::ring_full::{burst_bound, went_on};
+use crate::take_down::{fresh_receiver, traffic};
+use crate::{RECEIVER, SENDER, STEP, keep, within};
+
+/// Each window, and the sender's frames meanwhile, back to back.
+const WINDOW_MS: u32 = 2_000;
+const FRAMES: u16 = 2_000;
+const LENGTH: u16 = 100;
+/// The window that empties the ring before each.
+const DRAIN_MS: u32 = 20;
+/// The window's request ahead of the burst's.
+const AHEAD: Duration = Duration::from_millis(150);
+/// The passes' period: about twenty in a window.
+const PERIOD_MS: u32 = 100;
+/// The fewest passes that make a window say something.
+const LEAST_PASSES: u32 = 10;
+
+/// What a window's passes are, and what they may cost.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Kind {
+    /// The vendor's policy: one pass a second at most.
+    Control,
+    Light,
+    Heavy,
+}
+
+impl Kind {
+    const fn passes(self) -> Passes {
+        match self {
+            Self::Control => Passes::Vendor,
+            Self::Light => Passes::Every {
+                millis: PERIOD_MS,
+                threshold: PassThreshold::Vendor,
+            },
+            Self::Heavy => Passes::Every {
+                millis: PERIOD_MS,
+                threshold: PassThreshold::Zero,
+            },
+        }
+    }
+}
+
+/// A window's verdict: the reason it fails.
+fn judged(kind: Kind, windowed: &Windowed, sent: &Bursted, tally: PassTally) -> Result<(), String> {
+    let (
+        Windowed::Counted {
+            counts,
+            least_free,
+            spares,
+            rounds,
+            ..
+        },
+        Bursted::Sent {
+            ended,
+            acknowledged,
+            ..
+        },
+    ) = (windowed, sent)
+    else {
+        return Err(format!("{windowed:?}, {sent:?}"));
+    };
+    // The case's own order, before anything is said of the receiver.
+    if counts.patterns != 0 && rounds.waiting >= u32::from(*spares) {
+        return Err(format!("the window opened behind the burst: {rounds:?}"));
+    }
+    // An acknowledged frame is given, whatever the pass did to the air. A pass
+    // that takes the air between a frame and its acknowledgement leaves one
+    // given and not acknowledged.
+    let given = match kind {
+        Kind::Heavy => counts.patterns.min(u32::from(*acknowledged)),
+        Kind::Control | Kind::Light => counts.patterns,
+    };
+    went_on(
+        &Counts {
+            patterns: given,
+            ..*counts
+        },
+        *acknowledged,
+    )?;
+    if *least_free == 0 {
+        return Err("the ring was full at a service's start".to_owned());
+    }
+    if tally.conversions.not_ready != 0 {
+        return Err(format!("conversions not ready: {tally:?}"));
+    }
+    if kind != Kind::Control && tally.passes < LEAST_PASSES {
+        return Err(format!("{} passes in the window", tally.passes));
+    }
+    match kind {
+        Kind::Heavy if tally.recalibrated != tally.passes => {
+            Err(format!("passes that recalibrated nothing: {tally:?}"))
+        }
+        Kind::Heavy => Ok(()),
+        Kind::Control | Kind::Light if ended != acknowledged => {
+            Err(format!("{acknowledged} of {ended} frames acknowledged"))
+        }
+        Kind::Control | Kind::Light => Ok(()),
+    }
+}
+
+/// Set the receiver's passes, and what the passes before did.
+fn set(cx: &mut Cx<'_>, passes: Passes) -> Result<PassTally, Failure> {
+    match cx.device(RECEIVER)?.call(SetPasses { passes }, STEP)? {
+        PassesSet::Set(tally) => Ok(tally),
+        other @ PassesSet::Refused(_) => Err(Failure::Fail(format!("receiver: {other:?}"))),
+    }
+}
+
+pub(crate) fn tracked(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sender = fresh_sender(cx, None)?;
+    let (station, _registration) = fresh_receiver(cx, sender)?;
+    target(cx, station)?;
+    let mut failed = Vec::new();
+    for (kind, name) in [
+        (Kind::Control, "tracked-control"),
+        (Kind::Light, "tracked-light"),
+        (Kind::Heavy, "tracked-heavy"),
+    ] {
+        // The ring emptied and its count begun anew: between two windows nobody
+        // gives buffers back, and the ring fills with the air's.
+        let drain = Window {
+            millis: DRAIN_MS,
+            record: Record::Counts,
+        };
+        cx.device(RECEIVER)?.call(drain, within(DRAIN_MS))?;
+        set(cx, kind.passes())?;
+        // The window first: nobody gives buffers back before it, and a burst
+        // ahead of it by thirty frames finds none left. A request reaches a
+        // board up to some 50 ms late, each board by itself.
+        let opened = cx.device(RECEIVER)?.post(Window {
+            millis: WINDOW_MS,
+            record: Record::Counts,
+        })?;
+        std::thread::sleep(AHEAD);
+        let sent: Bursted = cx.device(SENDER)?.call(
+            Burst {
+                to: To::Receiver { length: LENGTH },
+                frames: FRAMES,
+                gap_micros: 0,
+                rate: Rate::Ofdm6M,
+            },
+            burst_bound(FRAMES),
+        )?;
+        let windowed: Windowed = cx.device(RECEIVER)?.wait(opened, within(WINDOW_MS))?;
+        let tally = set(cx, Passes::Vendor)?;
+        // Its temperature and what each child of it did.
+        let last = cx.device(RECEIVER)?.call(LastPass, STEP)?;
+        keep(
+            cx,
+            RECEIVER,
+            name,
+            &serde_json::json!({ "window": windowed, "sent": sent, "passes": tally, "last": last }),
+        );
+        if let Err(reason) = judged(kind, &windowed, &sent, tally) {
+            failed.push(format!("{name}: {reason}"));
+        }
+        if let Err(reason) = traffic(cx)? {
+            failed.push(format!("{name}: after it: {reason}"));
+        }
+    }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(failed.join("; ")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oer_hil_services_radio_pair::{Rounds, Signal, StreamUnits};
+
+    fn window(patterns: u32, least_free: u8) -> Windowed {
+        Windowed::Counted {
+            counts: Counts {
+                patterns,
+                ..Counts::default()
+            },
+            signal: Signal::NoFrame,
+            spares: 16,
+            least_free,
+            rounds: Rounds::default(),
+            chains: core::iter::empty().collect(),
+            stream: StreamUnits::default(),
+            foreign: core::iter::empty().collect(),
+        }
+    }
+
+    fn sent(ended: u16, acknowledged: u16) -> Bursted {
+        Bursted::Sent {
+            ended,
+            acknowledged,
+            reclaimed: 0,
+            unheard: core::iter::empty().collect(),
+        }
+    }
+
+    fn passes(passes: u32, recalibrated: u32) -> PassTally {
+        PassTally {
+            passes,
+            recalibrated,
+            ..PassTally::default()
+        }
+    }
+
+    #[test]
+    fn only_a_heavy_pass_may_cost_an_acknowledgement() {
+        for (kind, tally, holds) in [
+            (Kind::Control, passes(2, 0), false),
+            (Kind::Light, passes(20, 0), false),
+            (Kind::Heavy, passes(20, 20), true),
+        ] {
+            assert_eq!(
+                judged(kind, &window(90, 9), &sent(100, 90), tally).is_ok(),
+                holds,
+                "{kind:?}"
+            );
+            assert!(judged(kind, &window(100, 9), &sent(100, 100), tally).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_frame_given_and_not_acknowledged_is_a_heavy_pass_s_alone() {
+        for (kind, tally, holds) in [
+            (Kind::Control, passes(2, 0), false),
+            (Kind::Light, passes(20, 0), false),
+            (Kind::Heavy, passes(20, 20), true),
+        ] {
+            let judged = judged(kind, &window(91, 9), &sent(100, 90), tally);
+            assert_eq!(judged.is_ok(), holds, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_window_behind_its_burst_is_named() {
+        let mut late = window(90, 2);
+        if let Windowed::Counted { rounds, .. } = &mut late {
+            rounds.waiting = 16;
+        }
+        let judged = judged(Kind::Light, &late, &sent(100, 90), passes(20, 0));
+        assert!(judged.is_err_and(|reason| reason.starts_with("the window opened behind")));
+    }
+
+    #[test]
+    fn an_acknowledged_frame_lost_a_full_ring_and_too_few_passes_fail() {
+        let heavy = |window, tally| judged(Kind::Heavy, &window, &sent(100, 100), tally);
+        assert!(heavy(window(99, 9), passes(20, 20)).is_err());
+        assert!(heavy(window(100, 0), passes(20, 20)).is_err());
+        assert!(heavy(window(100, 9), passes(9, 9)).is_err());
+        assert!(heavy(window(100, 9), passes(20, 19)).is_err());
+    }
+}

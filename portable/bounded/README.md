@@ -7,6 +7,9 @@ loses nothing.
 - `Index<COUNT>`: a number below `COUNT`, an element of a table. A
   table is read through its index (`read`, `entry`, `slot`), which
   reduces the index below the table's length where it reads.
+- `Row<T>`: a table of one entry at least, whose length is not in its type.
+  `RowIndex` reads it, reduced below its length in the same way, so a
+  read has nothing to refuse.
 - `Length<MAX>`: a length of at most `MAX`, the admitted prefix of an
   array of `MAX` items.
 - `bits::U8`, `U16`, `U32`, `U64<WIDTH>`: a number of exactly `WIDTH`
