@@ -433,22 +433,16 @@ back, because nothing left the domain.
 
 `Hardware::ecc` has the unit's `Accelerator` (`ip/espressif/ecc`), its
 interrupt's part (source 57) and the power of its memories (`EccMemories`).
-Its gate, its reset and the source of its clock lie in the crypto word, which
-goes with AES. No driver is over it.
+Its gate and its reset are operations of `Hardware::crypto_clocks`. No driver is over it.
 
 ## Typical AES
 
-`Hardware::aes`, transferred through the root's adoption resources, owns
-the AES program and DMA IRQ parts and the complete
-`HP_SYS_CLKRST.CRYPTO_CTRL0` word. `into_polled` consumes the router's
-`Silent<AesInterrupt>` proof; `into_interrupting` instead hands the
-`AesInterrupt` part to the image's router for a handler, which acknowledges
-it (`AesInterrupt::clear`), and returns an `InterruptingAes` owner that may
-enable the interrupt and runs DMA-AES (ECB, CBC, CTR) over the AES's AXI-DMA
-channel 0 (`peripherals::aes_dma`: the channel, its placed descriptors and
-three buffer pairs in the DMA window, no cache maintenance as internal SRAM
-is outside the L1 cache; SOURCE: ESP_IDF_4D80C1B2_S31_AES_DMA). Both owners
-expose the same Typical register atoms;
-`oer-soc-espressif-esp32s31-drivers-aes` owns the sequence and waits. Clock/reset writes preserve
-sibling and reserved bits; no fixed whole-word clock image is granted.
-SOURCE: ESP_IDF_4D80C1B2_S31_AES and TRM_S31_V01_AES in the register model.
+`Hardware::aes`, transferred through the root's adoption resources, owns the
+unit's `Accelerator` (`ip/espressif/aes`) and its interrupt's part. Its gate
+and its reset are operations of the crypto clocks (`Hardware::crypto_clocks`,
+a device of `ip/hp-sys-clkrst`): `into_polled` takes AES's part of them
+(`AesClock`), set up once from their source, and the router's
+`Silent<AesInterrupt>` proof: the interrupt tells the end of a transfer by DMA
+alone, and nothing transfers by DMA.
+`oer-soc-espressif-esp32s31-drivers-aes` owns the sequence and waits.
+The atoms' sources are in `ip/espressif/aes/facts/sources.toml`.

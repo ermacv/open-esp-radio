@@ -1,6 +1,7 @@
 //! The S31 AES accelerator as the image's one synchronous AES-128 engine.
 
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::AesInterrupt;
+use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::CryptoSource;
 
 use super::{AesPeripheral, Boot, Error};
 
@@ -18,7 +19,7 @@ pub use oer_soc_espressif_esp32s31_platform_runtime::crypto::AesStop;
 
 impl AesPeripheral {
     /// The accelerator as the image's AES engine, owned by the caller from
-    /// here.
+    /// here. It runs from the 240 MHz reference.
     ///
     /// # Errors
     /// [`Error::InterruptRouted`] when the table routes the AES interrupt.
@@ -29,7 +30,9 @@ impl AesPeripheral {
             .map_err(|_| Error::InterruptRouted)?;
         Ok(
             oer_soc_espressif_esp32s31_platform_runtime::crypto::aes_engine(
-                self.0,
+                self.parts,
+                self.clocks,
+                CryptoSource::Reference240(self.reference_240),
                 silent,
                 boot.cycles,
             ),

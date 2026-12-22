@@ -272,7 +272,6 @@ impl Root {
             aes,
             ecc,
             crypto_clock,
-            axi_dma,
             secondary_launch,
             cache_counters,
             sleep,
@@ -345,7 +344,13 @@ impl Root {
                 ),
             },
             resources: RuntimeResources {
-                aes: crate::peripherals::aes::AesParts::new(aes, crypto_clock, axi_dma),
+                aes: crate::peripherals::aes::AesParts::new(aes),
+                crypto_clocks: crate::peripherals::crypto_clocks::CryptoClocks::new(
+                    crypto_clock.crypto_clock,
+                ),
+                reference_240: crate::peripherals::crypto_clocks::Reference240::new(
+                    crypto_clock.reference240,
+                ),
                 ecc: crate::peripherals::ecc::EccParts::new(ecc),
                 system_timer: SystemTimer::new(system_timer),
                 timg0_alarm: Timg0AlarmParts::new(timer_group0),

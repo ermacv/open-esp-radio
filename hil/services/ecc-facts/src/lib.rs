@@ -55,14 +55,13 @@ oer_protocols_hil_protocol::messages! {
 }
 
 /// The words around the accelerator as they lay before the image's first
-/// write to any of them, read once at boot, and as they lie now.
+/// write to any of them, read once at boot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Find;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Found {
     pub before: Clocks,
-    pub now: Clocks,
     /// `EFUSE.ECC_FORCE_CONST_TIME`.
     pub fused_constant_time: bool,
     /// `EFUSE.SEC_DPA_LEVEL`.

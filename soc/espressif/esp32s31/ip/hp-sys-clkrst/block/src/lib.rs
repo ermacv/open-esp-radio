@@ -32,6 +32,10 @@
 //! Two more, [`TimerGroup0Clock`] and [`TimerGroup1Clock`], hold the timer
 //! groups' clock and reset words; their user is the watchdogs' driver.
 //!
+//! And two for the crypto blocks (`crypto`): [`CryptoClocks`], the word of
+//! every crypto block's gate and reset, and [`Reference240`], a source of their
+//! clock.
+//!
 //! The root clock has no off: the device is handed over running, and its
 //! owner compares and writes, never resets it.
 
@@ -48,11 +52,13 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 
 mod calibration;
+mod crypto;
 #[cfg(test)]
 mod tests;
 mod timer_group;
 
 pub use calibration::{CalibrationClock, RcSlowSelected};
+pub use crypto::{AesClock, CryptoClocks, CryptoClocksOn, CryptoSource, Reference240};
 /// A clock gate's two states, as [`FlashClock`] holds its three.
 pub use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 /// A reset's two states, as [`BootClocks::reset_psram_controller`] takes them.

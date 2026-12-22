@@ -161,7 +161,6 @@ fn find(cx: &mut Cx<'_>, name: &str) -> Result<Found, Failure> {
         json!({
             "boot": boot,
             "before": clocks(&found.before),
-            "now": clocks(&found.now),
             "fused-constant-time": found.fused_constant_time,
             "fused-dpa-level": found.fused_level,
             "cycles-a-micro": found.cycles_a_micro,

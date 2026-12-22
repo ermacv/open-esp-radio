@@ -1,15 +1,13 @@
 //! The same operations by the `p256` crate, an operation at a time.
 //!
-//! Not through `oer-portable-curve-software`: that engine reads and writes
-//! points as SEC1's encoding, whose parse ends in a `Result::unwrap`, and its
-//! `Debug` tables leave the image's stacks without a bound. Here a point
-//! comes from its x and the parity of its y, before the time is taken, and
-//! answers with the same.
+//! Not through `oer-portable-curve-software`: that engine answers a point
+//! with its y, which costs it a root. Here a point comes from its x and the
+//! parity of its y, before the time is taken, and answers with the same, so
+//! that the time is the operation's alone.
 
 use core::ops::{Add, Mul};
 
 use oer_hil_services_ecc_facts::{Compute, Computed, Number, SoftwareWork};
-use oer_portable_crypto::curve::{Exponent, LEN};
 use p256::{
     AffinePoint, FieldBytes, FieldElement, ProjectivePoint, Scalar,
     elliptic_curve::{
@@ -18,6 +16,22 @@ use p256::{
         subtle::Choice,
     },
 };
+
+/// (p + 1) / 4, the exponent of a root modulo p, the least significant limb
+/// first.
+const ROOT: [u64; 4] = [
+    0x0000_0000_0000_0000,
+    0x0000_0000_4000_0000,
+    0x4000_0000_0000_0000,
+    0x3fff_ffff_c000_0000,
+];
+/// p - 2, the exponent of an inverse modulo p, as [`ROOT`].
+const INVERSE: [u64; 4] = [
+    0xffff_ffff_ffff_fffd,
+    0x0000_0000_ffff_ffff,
+    0x0000_0000_0000_0000,
+    0xffff_ffff_0000_0001,
+];
 
 /// A number's octets, the most significant first.
 fn octets(number: &Number) -> FieldBytes {
@@ -68,7 +82,12 @@ fn computed(request: &Compute, sample: impl Fn() -> u32) -> Option<Computed> {
     let point: Option<AffinePoint> =
         AffinePoint::decompress(&octets(&request.px), Choice::from(odd)).into();
     let point = ProjectivePoint::from(point?);
-    let power = |exponent: Exponent| (number(&raised(&x, exponent).to_bytes()), Number::default());
+    let power = |exponent: &[u64; 4]| {
+        (
+            number(&x.pow_vartime(exponent).to_bytes()),
+            Number::default(),
+        )
+    };
     Some(match request.work {
         SoftwareWork::Multiply => {
             let scalar: Option<Scalar> = Scalar::from_repr(octets(&request.k)).into();
@@ -76,8 +95,8 @@ fn computed(request: &Compute, sample: impl Fn() -> u32) -> Option<Computed> {
             timed(&sample, || answer(Mul::mul(point, scalar)))
         }
         SoftwareWork::Double => timed(&sample, || answer(Add::add(point, point))),
-        SoftwareWork::Root => timed(&sample, || power(Exponent::Root)),
-        SoftwareWork::Inverse => timed(&sample, || power(Exponent::Inverse)),
+        SoftwareWork::Root => timed(&sample, || power(&ROOT)),
+        SoftwareWork::Inverse => timed(&sample, || power(&INVERSE)),
     })
 }
 
@@ -87,18 +106,4 @@ fn timed(sample: impl Fn() -> u32, work: impl FnOnce() -> (Number, Number)) -> C
     let (x, y) = core::hint::black_box(work());
     let cycles = sample().wrapping_sub(start);
     Computed::Ended { cycles, x, y }
-}
-
-/// base^exponent, as `oer-portable-curve-software` raises it.
-fn raised(base: &FieldElement, exponent: Exponent) -> FieldElement {
-    let mut limbs = [0; LEN / 8];
-    let octets = exponent.octets();
-    let mut octets = octets.iter();
-    for limb in limbs.iter_mut().rev() {
-        *limb = octets
-            .by_ref()
-            .take(8)
-            .fold(0, |limb, octet| (limb << 8) | u64::from(*octet));
-    }
-    base.pow_vartime(&limbs)
 }

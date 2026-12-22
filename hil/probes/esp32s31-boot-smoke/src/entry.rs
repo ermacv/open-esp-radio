@@ -12,6 +12,7 @@ use oer_soc_espressif_esp32s31_platform_runtime::crypto::AesEngine;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every};
 use oer_soc_espressif_esp32s31_hal::system::cores::Cores;
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesInterrupt, AesParts};
+use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, CryptoSource, Reference240};
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag;
 use oer_soc_espressif_esp32s31_hal::peripherals::{
     software_interrupt::{FromCpu0Irq, FromCpu1Irq},
@@ -187,6 +188,7 @@ struct Hart1Parts {
     token: Hart1Token,
     alarm: AlarmGrant<Esp32s31, 1, Hart1AlarmToken>,
     aes: AesParts,
+    crypto: (CryptoClocks, Reference240),
     /// The settle counter at the adopted CPU rate, for the AES engine.
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
     exchange: Server,
@@ -212,6 +214,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
             reset_causes,
             hart1,
             aes,
+            crypto,
             cycles,
         ),
         _psram,
@@ -245,6 +248,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
                 reset_causes,
                 hardware.hart1,
                 hardware.aes,
+                (hardware.crypto_clocks, hardware.reference_240),
                 hardware.cycles,
             )
         },
@@ -311,6 +315,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
             token: interrupts.hart1,
             alarm: hart1_alarm,
             aes,
+            crypto,
             cycles,
             exchange: server,
             unwrap: aes_server,
@@ -363,6 +368,7 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
         token,
         alarm,
         aes,
+        crypto: (clocks, reference_240),
         cycles,
         exchange,
         unwrap,
@@ -381,7 +387,13 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
     let Ok(silent) = router.silent::<AesInterrupt>() else {
         fail(oer_portable_diagnostics::name!("hart1-aes-silent"; 32));
     };
-    let engine = oer_soc_espressif_esp32s31_platform_runtime::crypto::aes_engine(aes, silent, cycles);
+    let engine = oer_soc_espressif_esp32s31_platform_runtime::crypto::aes_engine(
+        aes,
+        clocks,
+        CryptoSource::Reference240(reference_240),
+        silent,
+        cycles,
+    );
     let spawner = executor
         .start::<Hart1Tasks, _, _, 1, _, _>(hart, router, token, irq, ())
         .unwrap_or_else(|failure| failure.reset());

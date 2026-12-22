@@ -563,12 +563,11 @@ Each chip's HAL has one module that makes typed DMA addresses,
 `DmaRef` constructors of `oer-portable-memory`, which the PAC's generated `layouts`
 bind to the chip's DMA window (clippy `disallowed-methods` refuses them
 elsewhere). Consuming constructors select the base exclusively through sealed
-Wi-Fi/native or controller address spaces. Only a `cfg(test)` constructor
+Wi-Fi address spaces. Only a `cfg(test)` constructor
 accepts a synthetic base argument. A single HAL placement projection retains
-CPU and DMA geometry without borrowing the retained owner. Its safe `link`,
-`table`, `slots` and `region` methods check full extents and alignment before
-calling `placed`/`placed_link`; private table/slot/region constructors take
-typed starting addresses. Fixed type geometry is checked in const blocks;
+CPU and DMA geometry without borrowing the retained owner. Its safe `link`
+and `table` methods check full extents and alignment before calling
+`placed_link`; the private table constructor takes a typed starting address. Fixed type geometry is checked in const blocks;
 dynamic refusal is `ProjectionError`.
 
 Its `memory::dma_static` module holds the placement constructor:
@@ -801,10 +800,9 @@ each unsafe attribute in them carries its `// SAFETY:` comment as well.
 ## PAC dependency authority
 
 Direct dependencies on the PAC are restricted independently of unsafe
-syntax. The allowed consumers are the chip's `hal` under `esp32s31/`, the timer
+syntax. The allowed consumers are the chip's `hal` under `esp32s31/` and the timer
 facts probe `hil/probes/esp32s31-timer-facts` for the part types of its one
-second claim (above), and the ECC facts probe `hil/probes/esp32s31-ecc-facts`
-for the words around the accelerator, whose owners the root gives it. Any other package requires a separate layer-test
+second claim (above). Any other package requires a separate layer-test
 admission. All other drivers and adapters reach registers through HAL owners. Check the executable
 list when changing this boundary.
 
