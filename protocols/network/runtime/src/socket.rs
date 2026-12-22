@@ -9,6 +9,7 @@ use core::task::Poll;
 
 use crate::boundary::{Bell, Queue, Receiver, Sender, put};
 use embassy_futures::select::{select, select3};
+use oer_portable_bounded::Index;
 use oer_protocols_network_core::{Block, Datagram, Outcome, Pool, Remote, SendRefusal};
 
 pub(crate) use lent::{LateLoans, LentEnd, lending_lanes};
@@ -179,8 +180,9 @@ impl<'a, const CREDITS: usize> Credits<'a, CREDITS> {
     }
 
     /// The first free tag, and its credit.
-    fn free(&self) -> Option<(u8, &Credit<'a>)> {
-        (0..)
+    fn free(&self) -> Option<(Index<CREDITS>, &Credit<'a>)> {
+        Index::every()
+            .into_iter()
             .zip(&self.credits)
             .find(|(_, credit)| credit.held.get() == Held::Free)
     }
@@ -817,7 +819,11 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
             });
         };
         credit.held.set(Held::Observed);
-        permit.send(Request::Send { tag, remote, block });
+        permit.send(Request::Send {
+            tag: tag.to_u8(),
+            remote,
+            block,
+        });
         Ok(Observer {
             credit,
             bells: &credits.bells,
@@ -929,7 +935,22 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
 
 #[cfg(test)]
 mod tests {
-    use super::{Batch, RESERVE_AHEAD};
+    use super::{Batch, Credits, Held, RESERVE_AHEAD};
+    use crate::boundary::Queue;
+
+    /// Every tag of the most credits a socket may have is given out, the last
+    /// among them.
+    #[test]
+    fn the_last_of_the_most_credits_has_its_tag() {
+        let mut results = [const { Queue::empty() }; 256];
+        let credits = Credits::new(&mut results);
+        for tag in 0..=u8::MAX {
+            let (given, credit) = credits.free().expect("a credit is left");
+            assert_eq!(given.to_u8(), tag);
+            credit.held.set(Held::Observed);
+        }
+        assert!(!credits.any_free());
+    }
 
     #[test]
     fn a_batch_asks_for_one_to_the_look_ahead() {

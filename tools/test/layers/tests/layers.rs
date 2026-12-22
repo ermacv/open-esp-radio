@@ -6762,10 +6762,10 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
     (
         "protocols/network/runtime",
         &[
+            "oer-portable-bounded",
             "oer-portable-clock",
             "oer-portable-events",
             "oer-portable-hand-over",
-            "oer-portable-memory",
             "oer-portable-time",
             "oer-protocols-network-core",
             "oer-protocols-network-port",
