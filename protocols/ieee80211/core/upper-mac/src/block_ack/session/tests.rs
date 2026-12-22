@@ -59,7 +59,7 @@ fn matching_response_commits_only_the_static_window() {
         Ok(TxBlockAckResponse::Operational(agreement))
     );
     assert_eq!(session.operational(), Some(agreement));
-    assert!(!session.on_alarm(request.alarm));
+    assert_eq!(session.on_alarm(request.alarm), TxBlockAckAlarmed::Stale);
 }
 
 #[test]
@@ -91,8 +91,8 @@ fn stale_alarm_cannot_cancel_a_new_generation() {
     let mut session = TxBlockAckSession::new(CONFIG).unwrap();
     let stale = session.begin(seq(1), at(0)).unwrap().alarm;
     let current = session.begin(seq(2), at(10)).unwrap().alarm;
-    assert!(!session.on_alarm(stale));
-    assert!(session.on_alarm(current));
+    assert_eq!(session.on_alarm(stale), TxBlockAckAlarmed::Stale);
+    assert_eq!(session.on_alarm(current), TxBlockAckAlarmed::Cancelled);
     assert_eq!(session.operational(), None);
 }
 
@@ -221,7 +221,7 @@ fn rejected_response_returns_to_idle_without_a_timer_retry() {
         ))
     );
     assert_eq!(session.operational(), None);
-    assert!(!session.on_alarm(request.alarm));
+    assert_eq!(session.on_alarm(request.alarm), TxBlockAckAlarmed::Stale);
 }
 
 fn responses(count: usize) {
