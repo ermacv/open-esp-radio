@@ -210,13 +210,15 @@ and over the book on a model device.
 
 **A slot's write answers at once.** A slot's right lies in its place
 (module `data::slots`) for the place's life: a pairwise key's
-(`KeyPlace`), a group key's (`GroupPlace`), each with what its holder keeps
-of the installed key, a receive agreement's
-(`AgreementPlace`) and an interface's receive rule (`RulePlace`). Its state
-is read as a proof that borrows the place (`KeyNow::{Empty, Installed}`,
-`GroupNow`, `AgreementNow::{Free, Live}`, `RuleNow::{Off, Set}`), and a
-write is the proof's method: it lends the slot's right to the port's
-sealed write (`LinkCommands::install_pairwise`, `remove_pairwise`,
+(`KeyPlace`), with what its holder keeps of the installed key, or of a key
+that waits while the place is empty; a group key's (`GroupPlace`), with what
+its holder keeps of the installed key; a receive agreement's
+(`AgreementPlace`) and an interface's receive rule (`RulePlace`). A pairwise
+key's place has one write (`KeyPlace::write`), which its state chooses: what
+the holder kept there says which key is installed, or that the key goes. The
+state of the others is read as a proof that borrows the place (`GroupNow`,
+`AgreementNow::{Free, Live}`, `RuleNow::{Off, Set}`), and a write is the
+proof's method. Each write lends the slot's right to the port's sealed write (`LinkCommands::install_pairwise`, `remove_pairwise`,
 `add_agreement`, `end_agreement`; `ControlCommands::install_group`,
 `remove_group`, `set_receive`,
 `change_receive`, `end_receive`), which answers at once, and writes the

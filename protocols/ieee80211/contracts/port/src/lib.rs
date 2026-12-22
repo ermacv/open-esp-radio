@@ -168,12 +168,12 @@ pub mod receive;
 pub use data::{
     AggregatePpdu, Agreement, AgreementData, AgreementDataMut, AgreementIs, AgreementNow,
     AgreementPlace, AgreementSlot, CHAIN_FRAMES, ChainLength, ClosingGate, ControlCommands,
-    DataPlanePort, EmptyGroup, EmptyKey, Facts, FrameSet, FreeAgreement, GateIs, GateNow, GatePort,
-    GroupIs, GroupNow, GroupPlace, GroupSlot, InstalledGroup, InstalledPairwise, InterfaceLayout,
-    InterfaceRights, Interfaces, KeyIs, KeyNow, KeyPlace, Layout, LayoutRights, LinkCommands,
-    LiveAgreement, LiveGroup, LiveKey, Member, OpenGate, PairwiseSlot, Port, PortSink, PortWake,
-    RadioLayout, ReceiveOff, Receiving, RuleIs, RuleNow, RuleOff, RulePlace, RuleSet, ShutGate,
-    Signal, SinglePpdu, TransmitGate, TxFacts, ValueCommand,
+    DataPlanePort, EmptyGroup, Facts, FrameSet, FreeAgreement, GateIs, GateNow, GatePort, GroupIs,
+    GroupNow, GroupPlace, GroupSlot, InstalledGroup, InstalledPairwise, InterfaceLayout,
+    InterfaceRights, Interfaces, KeyIs, KeyNow, KeyPlace, KeyWritten, Layout, LayoutRights,
+    LinkCommands, LiveAgreement, LiveGroup, Member, NewPairwise, OpenGate, PairwiseSlot, Port,
+    PortSink, PortWake, RadioLayout, ReceiveOff, Receiving, RuleIs, RuleNow, RuleOff, RulePlace,
+    RuleSet, ShutGate, Signal, SinglePpdu, TransmitGate, TxFacts, ValueCommand,
 };
 pub mod transmit;
 pub use contention::{
