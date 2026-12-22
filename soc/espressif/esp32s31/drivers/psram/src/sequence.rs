@@ -2,7 +2,7 @@
 //! the chip, where [`bring_up`] runs them, and for the tests, which run
 //! [`start`] over the register journal.
 
-use oer_devices_ap_octal_psram_device::{
+use oer_ip_ap_memory_octal_psram_block::{
     CHIP_SELECT, Placed, density, density_bytes, mapped, read_pair,
     registers::{mr0, mr2, mr4, mr8},
     speeds::{self, Speed},
@@ -61,7 +61,7 @@ pub(crate) const PORT_CLOCK: memspi3::ClockDivider = const {
 /// The die's row for the driver's clock: its mode registers' latency
 /// codes and the dummy cycles that agree with them, of the mode register
 /// read and of the cache's mapped read and write. The row is the die's
-/// facts' (`devices/ap-octal-psram/facts/type.toml`, `[[speeds]]`); the
+/// facts' (`ip/ap-memory/octal-psram/facts/type.toml`, `[[speeds]]`); the
 /// driver chooses it by its clock.
 const SPEED: Speed = const {
     if PSRAM_CLOCK.get() != 250_000_000 {

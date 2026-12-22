@@ -262,6 +262,16 @@ impl GroupIndex {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GroupsFull;
 
+/// Why the pool gave no block.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BlockRefused {
+    /// None is free, or what is free is kept for the streams' group: until one
+    /// comes back.
+    NoneFree,
+    /// The group is at its limit: until one of its own comes back.
+    GroupLimit,
+}
+
 /// The blocks to keep are not all in the pool: applications still hold some.
 /// Each comes back when its holder gives it, or drops what held it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -361,23 +371,33 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
     }
 
     /// A free block, emptied, for the shared group.
-    pub fn take(&mut self) -> Option<Block<'m, B, SIZE>> {
+    ///
+    /// # Errors
+    /// [`BlockRefused`].
+    pub fn take(&mut self) -> Result<Block<'m, B, SIZE>, BlockRefused> {
         self.take_as(Group::shared())
     }
 
-    /// A free block, emptied, counted toward `group`: none if the group is at
-    /// its limit, or what is free is kept for the streams' group.
-    pub fn take_as(&mut self, group: Group<B>) -> Option<Block<'m, B, SIZE>> {
-        if !self.may_take(group) {
-            return None;
+    /// A free block, emptied, counted toward `group`.
+    ///
+    /// # Errors
+    /// [`BlockRefused`]: nothing changed.
+    pub fn take_as(&mut self, group: Group<B>) -> Result<Block<'m, B, SIZE>, BlockRefused> {
+        if self.free_for(group) == 0 {
+            // Some are free for it, so its own limit is what it met.
+            return Err(if self.free_as(group) != 0 {
+                BlockRefused::GroupLimit
+            } else {
+                BlockRefused::NoneFree
+            });
         }
-        let place = self.free.pop()?;
+        let place = self.free.pop().ok_or(BlockRefused::NoneFree)?;
         place.length = Length::ZERO;
         place.group = group.index;
         if let Some(account) = self.groups.get_mut(group.index.slot()) {
             account.held = account.held.saturating_add(1);
         }
-        Some(Block {
+        Ok(Block {
             place,
             brand: PhantomData,
         })
@@ -393,25 +413,26 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
     }
 
     /// How many blocks `group` may take now.
+    // Asked at several places of a turn: one body, not one in each.
+    #[inline(never)]
     pub fn free_for(&self, group: Group<B>) -> usize {
-        let free = self.free();
-        let within = if group == Group::streams() {
-            free
+        self.free_as(group).min(self.below_limit(group))
+    }
+
+    /// The free blocks, less those kept for the streams' group if `group` is
+    /// another.
+    fn free_as(&self, group: Group<B>) -> usize {
+        if group == Group::streams() {
+            self.free()
         } else {
-            free.saturating_sub(self.untaken())
-        };
-        within.min(self.below_limit(group))
+            self.free().saturating_sub(self.untaken())
+        }
     }
 
     /// How many blocks `group` is below its limit, free or not.
     pub fn below_limit(&self, group: Group<B>) -> usize {
         self.account(group)
             .map_or(0, |account| account.limit.saturating_sub(account.held))
-    }
-
-    /// Whether `group` may take a block now.
-    pub fn may_take(&self, group: Group<B>) -> bool {
-        self.free_for(group) != 0
     }
 
     /// The group holding the most blocks, wherever they are, with their count:

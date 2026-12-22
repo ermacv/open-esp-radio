@@ -10,7 +10,6 @@ readme = "README.md"
 
 [dependencies]
 oer-portable-bounded = { path = "../bounded" }
-oer-portable-sync = { path = "../sync" }
 oer-portable-waker = { path = "../waker" }
 
 [lints]

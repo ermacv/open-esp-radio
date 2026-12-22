@@ -12,6 +12,9 @@ description = "The life cycle every HIL scenario program runs through: build the
 oer-portable-address-space = { path = "../../../portable/address-space" }
 oer-tools-hil-link = { path = "../link" }
 oer-analysis-elf = { path = "../../../analysis/elf" }
+oer-analysis-profile = { path = "../../../analysis/profile" }
+oer-hil-services-profile = { path = "../../../hil/services/profile" }
+oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-tools-image-build = { path = "../../image/build" }
 oer-tools-image-bundle = { path = "../../image/bundle" }

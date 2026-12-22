@@ -5,7 +5,7 @@ use oer_soc_espressif_esp32s31_hal::system::root::{ProtocolPartitions, RadioHard
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyPlace, wait::WaitTally,
 };
-use oer_portable_memory::Occupied;
+use oer_portable_memory_placement::Occupied;
 
 pub async fn reunite<T>(
     timer: &T,

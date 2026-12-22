@@ -7,8 +7,8 @@
 use core::cell::RefCell;
 use std::vec::Vec;
 
-use oer_devices_ap_octal_psram_device::registers::mr2;
-use oer_devices_ap_octal_psram_model::Command;
+use oer_ip_ap_memory_octal_psram_block::registers::mr2;
+use oer_ip_ap_memory_octal_psram_model::Command;
 use oer_portable_bounded::bits::U32;
 use oer_portable_clock::Clock;
 use oer_portable_mmio::{Block, hook::Hooked};
@@ -938,7 +938,7 @@ fn a_transaction_s_polls_ask_each_refused_step_again_and_set_it_up_once() {
         port: &mut port,
         deadline: &deadline,
     };
-    let pair = oer_devices_ap_octal_psram_device::write_pair(
+    let pair = oer_ip_ap_memory_octal_psram_block::write_pair(
         &mut port,
         mr2::ADDRESS,
         [1, 2],
@@ -1001,7 +1001,8 @@ fn the_idle_and_the_end_are_each_polled_from_their_own_start() {
         port: &mut port,
         deadline: &deadline,
     };
-    let pair = oer_devices_ap_octal_psram_device::write_pair(&mut port, mr2::ADDRESS, [1, 2], wait);
+    let pair =
+        oer_ip_ap_memory_octal_psram_block::write_pair(&mut port, mr2::ADDRESS, [1, 2], wait);
     assert_eq!(pair, Ok(()));
     assert_eq!(log.answers().reads.get(), 9);
 }

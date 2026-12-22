@@ -287,7 +287,7 @@ impl<P: oer_soc_espressif_family_platform_port::SecondaryStart, const H: u8> Run
 /// [`secondary_entry!`](crate::secondary_entry); the launch fills it once
 /// before its acknowledgement and the hart's root takes it once after.
 pub struct Mailbox<I, T> {
-    cell: oer_portable_memory::ClaimCell<(I, T)>,
+    cell: oer_portable_memory_placement::ClaimCell<(I, T)>,
 }
 
 impl<I, T> Mailbox<I, T> {
@@ -298,7 +298,7 @@ impl<I, T> Mailbox<I, T> {
     )]
     pub const fn new() -> Self {
         Self {
-            cell: oer_portable_memory::ClaimCell::new(),
+            cell: oer_portable_memory_placement::ClaimCell::new(),
         }
     }
 }

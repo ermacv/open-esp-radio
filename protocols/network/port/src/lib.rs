@@ -27,7 +27,7 @@ pub use device::{
 
 pub use frame::{
     Class, FrameMeta, FramePort, FrameSource, Holding, Keep, NeverHeld, OwnedTransmit, PortRefusal,
-    Ready, Taken, Unpublished,
+    PortWakes, Ready, Taken, Unpublished, WorkLeft,
 };
 pub use slot::{Held, Slot};
 

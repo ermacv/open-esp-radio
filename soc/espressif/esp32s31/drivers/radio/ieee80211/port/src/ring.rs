@@ -2,8 +2,8 @@
 
 use core::marker::PhantomData;
 
-use oer_portable_memory::Occupied;
-use oer_portable_memory::arena::{Brand, Handle};
+use oer_portable_memory_dma::arena::{Brand, Handle};
+use oer_portable_memory_placement::Occupied;
 use oer_portable_receive_keeper::Ends;
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{

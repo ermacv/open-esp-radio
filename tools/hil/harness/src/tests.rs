@@ -9,6 +9,7 @@ fn defaults() -> oer_tools_image_bundle::BuildChoice {
     }
 }
 
+use oer_hil_services_profile::sampler;
 use oer_protocols_hil_protocol::{
     Endpoint, Key, Message, WireKind,
     base::{
@@ -962,4 +963,193 @@ fn the_examination_of_a_board_that_said_no_hello_is_kept_beside_the_case() {
         .find(|measurement| measurement.case == "silent" && measurement.name.ends_with("/no-hello"))
         .expect("the record beside the case");
     assert_eq!(kept.value["examination"]["reset_cause"], 3);
+}
+
+/// Functions by the thousand: `f0` holds 0 to 999.
+struct ByThousand;
+
+impl oer_analysis_profile::Code for ByThousand {
+    fn at(
+        &self,
+        address: oer_portable_address_space::Address<oer_portable_address_space::Image>,
+    ) -> oer_analysis_elf::Result<Option<oer_analysis_profile::Site>> {
+        Ok(Some(oer_analysis_profile::Site {
+            function: format!("f{}", address.get() / 1000),
+            inlined: Vec::new(),
+        }))
+    }
+}
+
+/// A device that serves the sampler beside its service: the ticks are taken
+/// before each of the case's two requests is waited for, and the session's
+/// last ones in two answers, the first without its end.
+fn serve_sampled(mut device: Device, started: sampler::Started) {
+    use sampler::{Account, End, Session, Start, Stop, Stopping, Take, Taken, Tick};
+    device.send(0, hello());
+    let taken = |pcs: &[u32], session| Taken {
+        ticks: pcs
+            .iter()
+            .map(|pc| Tick {
+                pc: *pc,
+                caller: None,
+                level: 0,
+            })
+            .collect(),
+        session,
+    };
+    let account = Account {
+        ticks: 100,
+        missed: 1,
+        end: End::Stopped,
+    };
+    let mut answers = vec![
+        taken(&[1], Session::Ended(account)),
+        taken(&[1001, 1002], Session::Runs),
+        taken(&[2001], Session::Runs),
+        taken(&[1, 2, 3], Session::Runs),
+    ];
+    while let Some(request) = device.request() {
+        if let Some(GetImageKeys { first }) = request.decode() {
+            let keys = SERVED.iter().copied().skip(usize::from(first)).take(1);
+            let page = ImageKeyPage {
+                first,
+                total: SERVED.len() as u16,
+                keys: keys.collect(),
+            };
+            device.send(request.request_id, page);
+        } else if let Some(Start { period_micros }) = request.decode() {
+            assert_eq!(period_micros, 250);
+            device.send(request.request_id, started);
+        } else if let Some(Stop) = request.decode() {
+            device.send(request.request_id, Stopping::Asked);
+        } else if let Some(Take) = request.decode() {
+            let taken = answers.pop().expect("four answers are asked for");
+            device.send(request.request_id, taken);
+        } else if let Some(Ask(value)) = request.decode() {
+            device.send(request.request_id, Told(value + 1));
+        } else {
+            device.unanswered();
+        }
+    }
+}
+
+/// Run two requests profiled on a device whose sampler answers `started`: the
+/// verdicts, and what was printed.
+fn run_profiled(started: sampler::Started) -> (Vec<(Option<&'static str>, u8)>, String) {
+    let (device, link) = Device::new(60);
+    let server = thread::spawn(move || serve_sampled(device, started));
+    let board = crate::fakes::FakeBoard::new(Vec::new());
+    let profile = crate::profile::Profile::new(250, &ByThousand).pausing(|_| {});
+    let mut dut = [
+        crate::dut::Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT)
+            .with_profile(Some(profile)),
+    ];
+    let case = Case {
+        name: "asks",
+        run: |cx| {
+            check(cx.call(Ask(9), TIMEOUT)? == Told(10), "the first answer")?;
+            check(cx.call(Ask(4), TIMEOUT)? == Told(5), "the second answer")
+        },
+    };
+    let mut out = Vec::new();
+    let ran = run::cases(&mut dut, &SCENARIO, &[&case], &mut out, &mut Vec::new());
+    drop(dut);
+    server.join().unwrap();
+    (verdicts(&ran.outcomes), String::from_utf8(out).unwrap())
+}
+
+#[test]
+fn a_profile_is_taken_with_the_case_s_requests_and_to_its_account() {
+    let (verdicts, out) = run_profiled(sampler::Started::Started);
+    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    // Seven samples in four answers: four of `f0`, two of `f1`, one of `f2`.
+    for line in [
+        "profile of asks, device:",
+        "100 ticks, 1 missed, 7 samples",
+        " 57.1 %   57.1 %  f0",
+        " 28.6 %   28.6 %  f1",
+        " 14.3 %   14.3 %  f2",
+        "case asks: pass",
+    ] {
+        assert!(out.contains(line), "{line}: {out}");
+    }
+}
+
+#[test]
+fn a_sampler_that_does_not_start_is_said_and_decides_nothing() {
+    let (verdicts, out) = run_profiled(sampler::Started::PeriodRefused);
+    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert!(
+        out.contains("no table: the sampler takes no period of 250 us"),
+        "{out}"
+    );
+}
+
+/// A device whose profile is taken: it counts how often, and tells its fake
+/// board.
+struct Counting<'a> {
+    link: &'a oer_tools_hil_link::Link,
+    built: oer_tools_image_bundle::BuildChoice,
+    collected: &'a core::sync::atomic::AtomicU32,
+}
+
+impl crate::dut::Device for Counting<'_> {
+    fn link(&self) -> Option<&oer_tools_hil_link::Link> {
+        Some(self.link)
+    }
+    fn built(&self) -> &oer_tools_image_bundle::BuildChoice {
+        &self.built
+    }
+    fn profile(&mut self, _: &oer_tools_hil_link::Boot) -> Option<crate::profile::Report> {
+        None
+    }
+    fn collect(&mut self, _: &oer_tools_hil_link::Boot) -> crate::dut::Collected {
+        self.collected
+            .fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+        crate::dut::Collected::Profiled
+    }
+    fn reset(&mut self) -> Result<oer_tools_hil_link::Boot, String> {
+        Err("the test resets nothing".to_owned())
+    }
+    fn follow_restart(&mut self) -> Result<oer_tools_hil_link::Boot, String> {
+        Err("the test restarts nothing".to_owned())
+    }
+    fn reopen_console(
+        &mut self,
+    ) -> Result<(oer_tools_hil_link::Boot, usize), crate::dut::Reopening> {
+        Err(crate::dut::Reopening::NoRunningBoot)
+    }
+}
+
+#[test]
+fn a_wait_takes_the_profile_again_after_each_of_its_slices() {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    let collected = AtomicU32::new(0);
+    let (mut device, link) = Device::new(61);
+    device.send(0, hello());
+    let boot = link.boot(TIMEOUT).unwrap();
+    let answer = thread::scope(|scope| {
+        scope.spawn(|| {
+            let request = device.expect_request();
+            // One slice passes, and the wait takes the profile again; a wait
+            // that does not is answered all the same, after a bounded number
+            // of turns given away.
+            device.unanswered();
+            for _ in 0..1_000_000 {
+                if collected.load(Ordering::SeqCst) == 2 {
+                    break;
+                }
+                thread::yield_now();
+            }
+            device.send(request.request_id, Told(10));
+        });
+        let mut dut = Counting {
+            link: &link,
+            built: defaults(),
+            collected: &collected,
+        };
+        crate::DeviceCx::new("dut", &mut dut, boot).request(Ask(9), TIMEOUT)
+    });
+    assert_eq!(answer, Ok(Told(10)));
+    assert_eq!(collected.load(Ordering::SeqCst), 2);
 }

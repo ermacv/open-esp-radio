@@ -69,7 +69,7 @@ fn moving_the_end_closes_nothing() {
         let block = marked(&mut pool, 1);
         let end = core::convert::identity(end);
         returner.give(block).ok().unwrap();
-        assert!(end.take_home(&mut pool));
+        end.take_home(&mut pool);
         assert_eq!(pool.outstanding(), 0);
     });
 }
@@ -82,7 +82,7 @@ fn copies_of_a_returner_share_the_lane() {
         let copy = returner;
         returner.give(one).ok().unwrap();
         copy.give(two).ok().unwrap();
-        assert!(end.take_home(&mut pool));
+        end.take_home(&mut pool);
         assert_eq!(pool.outstanding(), 0);
     });
 }

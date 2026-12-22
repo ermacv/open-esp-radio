@@ -10,13 +10,13 @@
 //! then; the core holds a place and no block.
 
 use core::future::poll_fn;
-use core::task::Context;
+use core::task::{Context, Poll};
 
 use oer_portable_events::{EventSink, report};
 use oer_portable_time::Instant;
 use oer_protocols_network_core::{
     Count, Declined, Ends, NetworkOwner, OpenRefused, Outcome, Payload, Remote, RetiredResults,
-    SendRefusal, Serves, SocketId, Streams, Undelivered, WorkId,
+    SendRefusal, Serves, SocketId, Streams, TagState, Undelivered, WorkId,
 };
 use oer_protocols_network_port::FramePort;
 
@@ -38,13 +38,13 @@ pub trait Produce {
 
     /// The generation of the source. Any overwrite of what open tags name
     /// moves it; at its next turn the service then withdraws every declared
-    /// work whose tag is not [`Self::current`].
+    /// work whose tag is [stale](Self::state).
     fn generation(&self) -> u32;
 
     /// Whether `tag`'s data is still the producer's to send. The service asks
     /// after a generation change and about a held offer; a fill answers it
     /// itself ([`Self::fill`]).
-    fn current(&self, tag: Self::Tag) -> bool;
+    fn state(&self, tag: Self::Tag) -> TagState;
 
     /// The next datagram to declare, or when to ask again. An offer handed
     /// here is answered once: by [`Self::refused`], or, once declared, by one
@@ -61,7 +61,7 @@ pub trait Produce {
     ///
     /// The fill is the guarantee of identity: it finds the data of `work`'s
     /// tag once, and writes it only while it is the producer's to send, as
-    /// [`Self::current`] would say; data a later generation or another datagram
+    /// [`Self::state`] would say; data a later generation or another datagram
     /// took the place of is never written for this work.
     ///
     /// # Errors
@@ -84,8 +84,8 @@ pub trait Produce {
     /// [`SendRefusal::NoAddress`]) holds the producer's offers until what it
     /// lacks is released (a place, the neighbor counter, the address
     /// version), or until the
-    /// held offer is stale: its generation moved or it is no longer
-    /// [`Self::current`]. The producer keeps the refused data.
+    /// held offer is stale: its generation moved or it is
+    /// [stale](Self::state). The producer keeps the refused data.
     fn refused(&mut self, tag: Self::Tag, reason: SendRefusal);
 
     /// `work` ended with `outcome`, its one answer. Its data leaves the
@@ -101,12 +101,12 @@ pub trait Produce {
     /// Make `cx` the one the source's next change wakes, as `interest`
     /// names: with [`Interest::Offers`] new data too; with
     /// [`Interest::Changes`] only a move of [`Self::generation`] or an open
-    /// or held tag no longer [`Self::current`], never new data alone. Return
+    /// or held tag gone [stale](Self::state), never new data alone. Return
     /// whether data waits that [`Self::offer`] has not handed out, looked at
     /// after registering, so data that comes between the two is missed by
     /// neither. The service reads [`Self::generation`] and
-    /// [`Self::current`] itself for the changes. A `true` is not also a wake.
-    fn register(&mut self, cx: &mut Context<'_>, interest: Interest) -> bool;
+    /// [`Self::state`] itself for the changes. Ready is not also a wake.
+    fn register(&mut self, cx: &mut Context<'_>, interest: Interest) -> Poll<()>;
 }
 
 /// What a waiting service can act on, which its producer's wake is for.
@@ -288,10 +288,20 @@ impl<'a, B, P: Produce, const CREDITS: usize> Producer<'a, B, P, CREDITS> {
     }
 }
 
+/// When a producer is asked for offers next.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NextOffers {
+    /// At the next turn, which no wake of the producer's asks for: the last one
+    /// stopped asking, and its hold or its budget freed since.
+    Now,
+    /// Once a wake or its own time says so.
+    Woken,
+}
+
 pub(crate) mod sealed {
     use super::{
-        Context, Count, Declined, Ends, EventSink, Instant, Outcome, Payload, Remote,
-        RetiredResults, SendRefusal, ServiceEvent, SocketId, Undelivered, WorkId,
+        Context, Count, Declined, Ends, EventSink, Instant, NextOffers, Outcome, Payload, Poll,
+        Remote, RetiredResults, SendRefusal, ServiceEvent, SocketId, TagState, Undelivered, WorkId,
     };
 
     /// What a producer's part of the service asks of the core, whose place
@@ -308,7 +318,7 @@ pub(crate) mod sealed {
         fn withdraw_declared(
             &mut self,
             socket: &SocketId<B>,
-            keep: impl FnMut(&T) -> bool,
+            state: impl FnMut(&T) -> TagState,
         ) -> usize;
         fn next_declared_end(
             &mut self,
@@ -332,14 +342,14 @@ pub(crate) mod sealed {
 
         /// The offer step: withdraw what a new generation left stale,
         /// deliver what ended, then ask and declare within the hold rules
-        /// and the turn's budget. Whether anything moved.
+        /// and the turn's budget.
         fn offers(
             &mut self,
             now: Instant,
             owner: &mut impl Owner<B, Self::Tag>,
             events: &mut impl EventSink<ServiceEvent>,
             count: &impl Count,
-        ) -> bool;
+        );
 
         /// Fill `work`'s data, named by `tag`, in the port's slot, while it
         /// is current.
@@ -365,30 +375,28 @@ pub(crate) mod sealed {
         /// The flow the rest of the turn leaves out.
         fn filtered(&self) -> Option<u8>;
 
-        /// Deliver every outcome the core knows; whether any came. `count`
+        /// Deliver every outcome the core knows. `count`
         /// hears each end told.
         fn deliver(
             &mut self,
             owner: &mut impl Owner<B, Self::Tag>,
             events: &mut impl EventSink<ServiceEvent>,
             count: &impl Count,
-        ) -> bool;
+        );
 
         /// Register the producer for what the service can act on now;
-        /// whether some is here already.
+        /// ready if some is here already.
         fn register(
             &mut self,
             cx: &mut Context<'_>,
             events: &mut impl EventSink<ServiceEvent>,
-        ) -> bool;
+        ) -> Poll<()>;
 
         /// When the producer said it has more.
         fn deadline(&self) -> Option<Instant>;
 
-        /// Whether the next turn would ask the producer for offers that the
-        /// last turn stopped asking for: its hold or its budget freed since.
-        /// No wake of the producer's names these.
-        fn again(&self, owner: &impl Owner<B, Self::Tag>) -> bool;
+        /// When the producer is asked for offers next.
+        fn next_offers(&self, owner: &impl Owner<B, Self::Tag>) -> NextOffers;
 
         /// The core retired: each open work's outcome, then the producer
         /// back, and only then the end flag.
@@ -435,8 +443,12 @@ impl<
         Self::declare(self, now, socket, remote, length, tag)
     }
 
-    fn withdraw_declared(&mut self, socket: &SocketId<B>, keep: impl FnMut(&T) -> bool) -> usize {
-        Self::withdraw_declared(self, socket, keep)
+    fn withdraw_declared(
+        &mut self,
+        socket: &SocketId<B>,
+        state: impl FnMut(&T) -> TagState,
+    ) -> usize {
+        Self::withdraw_declared(self, socket, state)
     }
 
     fn next_declared_end(
@@ -474,8 +486,7 @@ impl<B, const CREDITS: usize> Local<B, CREDITS> for () {
         _owner: &mut impl Owner<B, Self::Tag>,
         _events: &mut impl EventSink<ServiceEvent>,
         _count: &impl Count,
-    ) -> bool {
-        false
+    ) {
     }
 
     /// No work of a service without a producer is declared, so no frame
@@ -509,8 +520,7 @@ impl<B, const CREDITS: usize> Local<B, CREDITS> for () {
         _owner: &mut impl Owner<B, Self::Tag>,
         _events: &mut impl EventSink<ServiceEvent>,
         _count: &impl Count,
-    ) -> bool {
-        false
+    ) {
     }
 
     #[inline(always)]
@@ -518,8 +528,8 @@ impl<B, const CREDITS: usize> Local<B, CREDITS> for () {
         &mut self,
         _cx: &mut Context<'_>,
         _events: &mut impl EventSink<ServiceEvent>,
-    ) -> bool {
-        false
+    ) -> Poll<()> {
+        Poll::Pending
     }
 
     #[inline(always)]
@@ -528,8 +538,8 @@ impl<B, const CREDITS: usize> Local<B, CREDITS> for () {
     }
 
     #[inline(always)]
-    fn again(&self, _owner: &impl Owner<B, ()>) -> bool {
-        false
+    fn next_offers(&self, _owner: &impl Owner<B, ()>) -> NextOffers {
+        NextOffers::Woken
     }
 
     #[inline(always)]
@@ -550,27 +560,25 @@ impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, 
         owner: &mut impl Owner<B, Self::Tag>,
         events: &mut impl EventSink<ServiceEvent>,
         count: &impl Count,
-    ) -> bool {
+    ) {
         self.at = None;
         self.offering = Offering::Exhausted;
         if self.socket.is_none() {
-            return false;
+            return;
         }
-        let mut moved = false;
         let generation = self.producer.generation();
         if generation != self.generation {
             self.generation = generation;
             let producer = &self.producer;
             if let Some(socket) = self.socket.as_ref() {
-                let withdrawn = owner.withdraw_declared(socket, |tag| producer.current(*tag));
+                let withdrawn = owner.withdraw_declared(socket, |tag| producer.state(*tag));
                 for _ in 0..withdrawn {
                     report(events, || ServiceEvent::Local(LocalEvent::Withdrawn));
                 }
-                moved |= withdrawn != 0;
             }
         }
         // What a withdrawal or a tick ended frees its place first.
-        moved |= self.deliver(owner, events, count);
+        self.deliver(owner, events, count);
         if let Some(hold) = &self.hold {
             let released = match hold.waits {
                 Waits::Place => self.open < CREDITS,
@@ -578,31 +586,32 @@ impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, 
                 Waits::Address(seen) => owner.address_version() != seen,
             };
             // A hold belongs to its refused offer: a stale one gives way.
-            if released || hold.generation != generation || !self.producer.current(hold.tag) {
+            if released
+                || hold.generation != generation
+                || self.producer.state(hold.tag) == TagState::Stale
+            {
                 self.hold = None;
             } else {
                 self.offering = Offering::Stopped;
-                return moved;
+                return;
             }
         }
         let Some(socket) = self.socket.as_ref() else {
-            return moved;
+            return;
         };
         for _ in 0..TURN_FRAMES {
             if self.open >= TURN_FRAMES {
                 self.offering = Offering::Stopped;
-                return moved;
+                return;
             }
             let offer = match self.producer.offer(now) {
                 Ok(offer) => offer,
                 Err(Next::At(at)) => {
                     self.at = Some(at);
-                    return moved;
+                    return;
                 }
-                Err(Next::Idle) => return moved,
+                Err(Next::Idle) => return,
             };
-            // A refusal handled is progress too: the next pass yields.
-            moved = true;
             report(events, || ServiceEvent::Local(LocalEvent::Offered));
             match owner.declare(now, socket, offer.remote, offer.length, offer.tag) {
                 // Its place keeps its tag: the work's one record.
@@ -625,13 +634,12 @@ impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, 
                         waits,
                     });
                     self.offering = Offering::Stopped;
-                    return moved;
+                    return;
                 }
             }
         }
         // The budget is spent with more to ask: the next turn asks again.
         self.offering = Offering::Stopped;
-        true
     }
 
     fn fill(
@@ -669,17 +677,15 @@ impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, 
         owner: &mut impl Owner<B, Self::Tag>,
         _events: &mut impl EventSink<ServiceEvent>,
         count: &impl Count,
-    ) -> bool {
+    ) {
         let Some(ends) = self.ends else {
-            return false;
+            return;
         };
-        let mut moved = false;
         // Only what the core told ended, each with its tag, once: open works
         // are not looked at.
         while let Some((id, tag, outcome)) = owner.next_declared_end(&ends, count) {
             self.open = self.open.saturating_sub(1);
             self.producer.ended(Work { id, tag }, outcome);
-            moved = true;
         }
         while let Some(word) = self
             .socket
@@ -687,18 +693,16 @@ impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, 
             .and_then(|socket| owner.next_undelivered(socket))
         {
             self.producer.undelivered(word);
-            moved = true;
         }
-        moved
     }
 
     fn register(
         &mut self,
         cx: &mut Context<'_>,
         events: &mut impl EventSink<ServiceEvent>,
-    ) -> bool {
+    ) -> Poll<()> {
         if self.socket.is_none() {
-            return false;
+            return Poll::Pending;
         }
         // Held, or at the budget of open works, the service asks nothing at
         // its next turn: what frees it comes in a turn of its own.
@@ -708,36 +712,44 @@ impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, 
             Interest::Offers
         };
         report(events, || ServiceEvent::Local(LocalEvent::Waits(interest)));
-        let data = self.producer.register(cx, interest);
+        let data = self.producer.register(cx, interest).is_ready();
         // What the next turn acts on, read after registering: new data while
         // it would ask, a new generation, or a hold gone stale.
         let generation = self.producer.generation();
-        let stale = self
-            .hold
-            .as_ref()
-            .is_some_and(|hold| hold.generation != generation || !self.producer.current(hold.tag));
-        (interest == Interest::Offers && data) || generation != self.generation || stale
+        let stale = self.hold.as_ref().is_some_and(|hold| {
+            hold.generation != generation || self.producer.state(hold.tag) == TagState::Stale
+        });
+        if (interest == Interest::Offers && data) || generation != self.generation || stale {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
     }
 
     fn deadline(&self) -> Option<Instant> {
         self.at
     }
 
-    fn again(&self, owner: &impl Owner<B, P::Tag>) -> bool {
+    fn next_offers(&self, owner: &impl Owner<B, P::Tag>) -> NextOffers {
         if self.offering == Offering::Exhausted || self.socket.is_none() || self.open >= TURN_FRAMES
         {
-            return false;
+            return NextOffers::Woken;
         }
-        self.hold.as_ref().is_none_or(|hold| {
-            let released = match hold.waits {
-                Waits::Place => self.open < CREDITS,
-                Waits::Neighbors(seen) => owner.neighbors_changed() != seen,
-                Waits::Address(seen) => owner.address_version() != seen,
-            };
-            released
-                || hold.generation != self.producer.generation()
-                || !self.producer.current(hold.tag)
-        })
+        let Some(hold) = &self.hold else {
+            return NextOffers::Now;
+        };
+        let released = match hold.waits {
+            Waits::Place => self.open < CREDITS,
+            Waits::Neighbors(seen) => owner.neighbors_changed() != seen,
+            Waits::Address(seen) => owner.address_version() != seen,
+        };
+        let stale = hold.generation != self.producer.generation()
+            || self.producer.state(hold.tag) == TagState::Stale;
+        if released || stale {
+            NextOffers::Now
+        } else {
+            NextOffers::Woken
+        }
     }
 
     fn retire<const SOCKETS: usize>(

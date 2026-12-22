@@ -1,0 +1,24 @@
+[package]
+name = "oer-ip-ap-memory-octal-psram-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The AP Memory octal PSRAM die: its mode registers and commands, and its operations over a command port"
+readme = "README.md"
+
+[dependencies]
+oer-portable-bounded = { path = "../../../../portable/bounded" }
+oer-portable-byte-registers = { path = "../../../../portable/byte-registers" }
+oer-portable-command-port = { path = "../../../../portable/command-port" }
+
+[build-dependencies]
+oer-tools-registers-shape = { path = "../../../../tools/registers/shape" }
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

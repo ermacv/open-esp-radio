@@ -134,7 +134,7 @@ pub use oer_soc_espressif_family_platform_port as __port;
 pub use oer_soc_espressif_family_platform_layout::handoff::AdoptsBootstrapMapping;
 
 #[doc(hidden)]
-pub use oer_portable_memory as __memory;
+pub use oer_portable_memory_placement as __memory;
 
 #[doc(hidden)]
 pub use oer_soc_espressif_family_platform_layout::section;

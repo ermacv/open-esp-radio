@@ -30,7 +30,7 @@ other `portable/` support, firmware images and tools.
 | Role | Packages | Direct normal dependencies allowed |
 | --- | --- | --- |
 | `Facts` | `espressif/{facts,efuse}`, `esp32s31/knowledge` | facts, portable, shared vocabulary, wire |
-| `Unit` | `ip/<vendor>/<unit>/block`, by its path | portable, hardware access |
+| `Unit` | `ip/<vendor>/<unit>/block`, by its path | portable, hardware access. A unit whose type says `space = "byte-registers"` lies beside the SoC: its packages take `portable/` above the unsafe boundary and themselves alone, and the PAC does not take them |
 | `Pac` | `esp32s31/pac` | units, facts, portable, hardware access |
 | `Hal` | `esp32s31/hal` | PAC, units, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
 | `HardwareDriver` | `espressif/{analog,boot,coex,modem-clock,usb-serial-jtag,watchdog}`, `esp32s31/{boot,crypto,phy}` | HAL, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher |
@@ -42,7 +42,7 @@ other `portable/` support, firmware images and tools.
 | `ObservationContract` | `protocols/*/instrumentation` | observation contracts, facts, shared vocabulary, portable, wire, port |
 | `HilProtocol` | `protocols/hil/protocol` | portable |
 | `HilAgent` | `protocols/hil/agent` | HIL protocol, portable |
-| `HilBinding` | `hil/services/{aes,ecc-facts,radio-pair,timer-facts}`: the AES service's dictionary and handler over the crypto engine contract, and the pair probes', the ECC probe's and the timer probe's dictionaries | HIL protocol and agent, observation contracts, shared vocabulary, wire, port, runtime, portable without `portable/clock` and `portable/time-virtual` (the values of `portable/time`, not its ports) |
+| `HilBinding` | `hil/services/{aes,ecc-facts,profile,profile-shares,radio-pair,timer-facts}`: the AES service's dictionary and handler over the crypto engine contract, and the pair probes', the ECC probe's and the timer probe's dictionaries | HIL protocol and agent, observation contracts, shared vocabulary, wire, port, runtime, portable without `portable/clock` and `portable/time-virtual` (the values of `portable/time`, not its ports) |
 | `HilImage` | `hil/images/*` | the application entry (each depends on it), the HIL agent on the entry, HIL bindings, agent and protocol, portable, Embassy adapters |
 
 | `TestSupport` | `tools/test/journal` | portable, hardware access |

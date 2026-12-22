@@ -332,7 +332,7 @@ impl Facts {
     }
 
     /// The units of the devices the layers name, each its directory below
-    /// the checkout (`devices/<device>`).
+    /// the checkout (`ip/<vendor>/<unit>`).
     pub fn device_units(&self) -> Vec<&str> {
         self.devices()
             .into_iter()
@@ -1115,7 +1115,7 @@ pub(crate) mod tests {
             (psram.size_mib, psram.device.as_str(), psram.attach.clone()),
             (
                 Some(16),
-                "devices/ap-octal-psram",
+                "ip/ap-memory/octal-psram",
                 Attach::CommandPort(CommandPortAttach {
                     port: "MEMSPI3".to_owned(),
                     chip_select: ChipSelect::One,
@@ -1127,7 +1127,7 @@ pub(crate) mod tests {
             (flash.size_mib, flash.device.as_str(), flash.attach.clone()),
             (
                 Some(16),
-                "devices/spi-nor-flash",
+                "ip/jedec/spi-nor",
                 Attach::CommandPort(CommandPortAttach {
                     port: "SPI1".to_owned(),
                     chip_select: ChipSelect::Zero,
@@ -1136,7 +1136,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             s31.device_units(),
-            ["devices/ap-octal-psram", "devices/spi-nor-flash"]
+            ["ip/ap-memory/octal-psram", "ip/jedec/spi-nor"]
         );
         assert_eq!(
             s31.devices()

@@ -1,10 +1,10 @@
 //! The port of the new stack over a device of the Ethernet contract.
 
-use core::task::Context;
+use core::task::{Context, Poll};
 
 use oer_protocols_network_port::{
     EthernetFrameView, FrameMeta, FramePort, FrameSource, Holding, Keep, LentFrame, LinkSnapshot,
-    NetDevice, OwnedTransmit, PortRefusal, ReceivedFrame, Taken, Unpublished,
+    NetDevice, OwnedTransmit, PortRefusal, PortWakes, ReceivedFrame, Taken, Unpublished, WorkLeft,
 };
 
 /// What a refused frame needs before it is worth another try.
@@ -107,16 +107,38 @@ impl<D, X: OwnedTransmit> FramePort for DevicePort<D, X> {
         published
     }
 
-    fn is_final(refusal: &PortRefusal) -> bool {
-        *refusal == PortRefusal::BadFrame
-    }
-
-    fn is_fault(refusal: &PortRefusal) -> bool {
-        matches!(refusal, PortRefusal::BufferLost { .. })
+    fn leaves(refusal: &PortRefusal) -> WorkLeft {
+        match refusal {
+            PortRefusal::NoRoom | PortRefusal::LinkDown => WorkLeft::Waits,
+            PortRefusal::BadFrame => WorkLeft::Ends,
+            PortRefusal::BufferLost { .. } => WorkLeft::EndsWithPort,
+        }
     }
 
     fn flush(&mut self) {
         self.transmit.flush();
+    }
+}
+
+impl<D: NetDevice, X: OwnedTransmit> PortWakes for DevicePort<D, X> {
+    fn register(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        let received = self.device.poll_receive_ready(cx).is_ready();
+        let link = self.device.poll_link(cx).is_ready();
+        // The transmit half takes back the memory the device returned and
+        // registers for the next return, sending or not: an idle port's
+        // memory comes home too. Its room wakes only a refused frame that
+        // waits for room.
+        let has_room = self.transmit.poll_room(cx).is_ready();
+        let ended = self.transmit.poll_notice().is_ready();
+        // Only what a refused frame needs: room with the link down would
+        // wake the service to the same refusal, for ever, and an idle port
+        // needs nothing.
+        let room = self.waiting == Waiting::Room && has_room;
+        if received || link || room || ended {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
     }
 }
 
@@ -163,22 +185,6 @@ impl<D: NetDevice, X: OwnedTransmit> FrameSource for DevicePort<D, X> {
 
     fn link(&self) -> LinkSnapshot {
         self.device.link()
-    }
-
-    fn register(&mut self, cx: &mut Context<'_>) -> bool {
-        let received = self.device.poll_receive_ready(cx).is_ready();
-        let link = self.device.poll_link(cx).is_ready();
-        // The transmit half takes back the memory the device returned and
-        // registers for the next return, sending or not: an idle port's
-        // memory comes home too. Its room wakes only a refused frame that
-        // waits for room.
-        let has_room = self.transmit.poll_room(cx).is_ready();
-        let ended = self.transmit.notice_waiting();
-        // Only what a refused frame needs: room with the link down would
-        // wake the service to the same refusal, for ever, and an idle port
-        // needs nothing.
-        let room = self.waiting == Waiting::Room && has_room;
-        received || link || room || ended
     }
 }
 

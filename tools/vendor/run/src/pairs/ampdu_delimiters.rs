@@ -14,7 +14,7 @@ use core::mem::MaybeUninit;
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_portable_address_space::{Address, Image as Space, Offset};
 use oer_portable_bounded::{Index, Length};
-use oer_portable_memory::zeroed::ZeroedStatic;
+use oer_portable_memory_placement::zeroed::ZeroedStatic;
 use oer_protocols_ieee80211_contracts_port::owner::Station;
 use oer_protocols_ieee80211_contracts_port::{AggregatePpdu, PhyRate, Protection, RadioPort as _};
 use oer_protocols_ieee80211_wire::he::BssColor;

@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/arena_index_gives_no_bytes.rs:43:25
+   |
+43 |     let _ = arena.bytes(lent); // ui-error: E0308
+   |                   ----- ^^^^ expected `&Handle<Rx>`, found `&BufferIndex<Rx>`
+   |                   |
+   |                   arguments to this method are incorrect
+   |
+   = note: expected reference `&Handle<Rx>`
+              found reference `&oer_portable_memory_dma::arena::BufferIndex<Rx>`
+note: method defined here
+  --> src/arena.rs
+   |
+   |     pub fn bytes<'h>(&self, handle: &'h Handle<B>) -> &'h [u8] {
+   |            ^^^^^

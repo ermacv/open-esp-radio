@@ -35,7 +35,7 @@ use oer_portable_bounded::{Index, Length};
 use oer_portable_crypto::block::Aes128Engine;
 use oer_portable_crypto::curve::{Completion, Operation};
 use oer_portable_crypto::random::RandomSource;
-use oer_portable_memory::Occupied;
+use oer_portable_memory_placement::Occupied;
 use oer_portable_time::Instant;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;

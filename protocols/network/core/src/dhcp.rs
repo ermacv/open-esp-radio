@@ -415,6 +415,15 @@ enum Link {
     Up(u64),
 }
 
+/// What a look at the time did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Step {
+    /// One transition.
+    Taken,
+    /// None: no time came.
+    Nothing,
+}
+
 /// The client.
 #[derive(Debug)]
 pub(crate) struct Client {
@@ -540,14 +549,14 @@ impl Client {
                 // RFC 2131, 4.4.5: the client MUST stop using the address.
                 self.restart(now, serial);
             }
-            if !self.step(now, serial) {
+            if self.step(now, serial) == Step::Nothing {
                 break;
             }
         }
     }
 
-    /// One transition `now` asks for; whether one happened.
-    fn step(&mut self, now: Instant, serial: &mut Serials) -> bool {
+    /// One transition `now` asks for.
+    fn step(&mut self, now: Instant, serial: &mut Serials) -> Step {
         let due = |turn: Turn| matches!(turn, Turn::At(at) if now >= at);
         match &mut self.phase {
             // A repeat keeps its transaction: a slow OFFER answers it as
@@ -588,9 +597,9 @@ impl Client {
                 *turn = owe(serial);
                 self.xid = xid(&mut self.random);
             }
-            _ => return false,
+            _ => return Step::Nothing,
         }
-        true
+        Step::Taken
     }
 
     /// When [`Self::tick`] has work.

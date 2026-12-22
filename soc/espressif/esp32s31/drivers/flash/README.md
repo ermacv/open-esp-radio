@@ -3,7 +3,7 @@
 `oer-soc-espressif-esp32s31-drivers-flash` owns the flash's two controllers, the
 cache-side one (`SPI0`, the block `ip/spi-mem-c`) and the command port
 (`SPI1`, the block `ip/spi1-mem-c`), and joins them to the module's flash
-(`devices/spi-nor-flash`) where the chip's facts wire it. The bootstrap
+(`ip/jedec/spi-nor`) where the chip's facts wire it. The bootstrap
 holds its `Flash` and calls, in this order, the take, the map of the image's
 pages and the sweep of the timing.
 

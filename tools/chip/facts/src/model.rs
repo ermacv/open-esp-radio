@@ -1286,7 +1286,7 @@ pub struct LayerDevice {
     /// What the chip uses the device as.
     pub role: DeviceRole,
     /// The device's unit: its directory below the checkout
-    /// (`devices/<device>`), whose facts the register model reads by this
+    /// (`ip/<vendor>/<unit>`), whose facts the register model reads by this
     /// path and refuses when they do not load.
     pub device: String,
     /// A memory's size in MiB; `None` for a device that is no memory.

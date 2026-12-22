@@ -6,7 +6,7 @@
 //! the PAC's interrupt parts, the owned executor blocks, and pending/debug
 //! reads selected by a checked hart identity.
 
-use oer_portable_memory::zeroed::ZeroedOnce;
+use oer_portable_memory_placement::zeroed::ZeroedOnce;
 use oer_portable_mmio::{InterruptSource, SourceNumber};
 use oer_soc_espressif_esp32s31_pac::{bus_monitor::DebugModeStatus, ownership::DebugPeripherals};
 use oer_soc_espressif_family_platform_port as port;

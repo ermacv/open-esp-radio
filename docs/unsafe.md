@@ -101,7 +101,8 @@ why they are sound in a plain comment above them, since Clippy reserves
 gives the cell to one context at a time; a `SAFETY:` comment at each access names
 the state that holds it.
 
-Memory operations move into `oer-portable-memory`, architectural instructions into
+Memory operations move into `oer-portable-memory-placement` and `oer-portable-memory-dma`,
+architectural instructions into
 `oer-portable-riscv`, and PSRAM slice creation into the PSRAM's driver. Their unsafe counts
 may grow only by the relocated operations while the branch total falls and
 no calling crate's count grows. Runtime panic counts never increase. Image
@@ -130,7 +131,8 @@ Conditional branches out of a function count as tail transfers, like direct
 jumps: their destination's bound counts below the source's retained stack
 depth. Missing entries, interior targets and unknown frames remain unresolved.
 
-Only `oer-portable-memory` defines `unsafe impl Sync` or `Send`; the layer test
+Only `oer-portable-memory-placement` and `oer-portable-memory-dma` define
+`unsafe impl Sync` or `Send`; the layer test
 `unsafe_sync_and_send_impls_stay_in_oer_memory` maintains the shrinking
 file-to-count list of existing exceptions and rejects new or stale entries.
 
@@ -156,8 +158,9 @@ Below it are, by directory (`/` ends a domain), for the S31 workspace:
 | Volatile register words and their claim | `portable/mmio` |
 | Semantic PACs and the HAL | `soc/espressif/esp32s31/pac`, `soc/espressif/esp32s31/hal` |
 | Platform, interrupt bindings, executor and architectural instructions | `soc/espressif/esp32s31/platform/board`, `soc/espressif/family/platform/bootstrap`, `soc/espressif/family/platform/runtime`, `soc/espressif/family/platform/interrupt-table`, `soc/espressif/family/platform/executor`, `portable/riscv` |
-| Cores of memory the hardware shares | `portable/memory`, `soc/espressif/family/platform/layout` |
-| The hand-over between contexts (the queue's slots) | `portable/hand-over` |
+| Memory the hardware reads or writes | `portable/memory/dma` |
+| Where a value lies and who enters it | `portable/memory/placement`, `soc/espressif/family/platform/layout` |
+| The hand-over between contexts (the queue's slots, the request slot's place) | `portable/hand-over` |
 | The hot-code attribute | `portable/hot` |
 | The host's operating-system bindings | `tools/os/process`, `tools/os/serial` |
 | Bootstrap and probe images | `soc/espressif/esp32s31/platform/bootstrap/`, `hil/probes/` |
@@ -191,7 +194,7 @@ functions.
 vector ABI and platform-runtime symbols. It holds no CLIC line encoding: a
 chip's controller binds, disables and checks a line. Its narrow unsafe
 contracts cover the existing vector/table slot names and ABI
-types; signal execution proofs belong to `oer-portable-memory`. Every safe `Entry` implementation carries
+types; signal execution proofs belong to `oer-portable-memory-placement`. Every safe `Entry` implementation carries
 `EntryProof<Self>`; root Clippy policy restricts both proof and token
 constructors to the table macro. This policy requires an explicit lint waiver
 to bypass; it cannot validate scheduling metadata supplied under such a waiver.
@@ -236,7 +239,7 @@ side-effect-free word whose every declared field has a defined
 observational class is admitted. Splitting fields grants no additional register
 authority or unsafe access. `oer-portable-mmio` holds
 only volatile register words and their access authority (DMA addresses and
-volatile DMA-memory cells live in `oer-portable-memory`):
+volatile DMA-memory cells live in `oer-portable-memory-dma`):
 
 - `oer_portable_mmio::assume_owned` promises exclusive ownership of the declared
   words, rather than every word of an overlapping address range. The chip's
@@ -289,13 +292,12 @@ volatile DMA-memory cells live in `oer-portable-memory`):
   owned blocks and parts remain `!Sync`, and host placements also stay
   `!Send`. No unsafe sharing implementation is needed.
 
-`oer-portable-memory::VolatileCell` is the volatile word of generated DMA-memory
+`oer-portable-memory-dma::VolatileCell` is the volatile word of generated DMA-memory
 layouts; both the cell and the layouts derive `Zeroable`. `DmaWindow`,
-`DmaLayout`, `DmaWindowAddress` and `DmaRef` live beside `DmaBytes` in
-`oer-portable-memory`. Their two unsafe constructors preserve the placed-storage
-and retention contracts.
+`DmaLayout`, `DmaWindowAddress` and `DmaRef` live beside it. Their two
+unsafe constructors preserve the placed-storage and retention contracts.
 
-`oer-portable-memory::arena` is the custody of DMA buffers. It has six kinds of
+`oer-portable-memory-dma::arena` is the custody of DMA buffers. It has six kinds of
 `unsafe`:
 
 - the slice over a held buffer's CPU bytes (shared and unique, one site each),
@@ -316,7 +318,7 @@ and retention contracts.
   receive ring's chain copy, citing `HW_RX_CHAIN_LAPS_20261117`;
 - `unsafe trait Brand`. Its one `unsafe impl` is the one that `arena!` writes:
   the brand names its own place; that expansion is counted as
-  `portable/memory`'s and builds in a crate that forbids `unsafe`, where a
+  `portable/memory/dma`'s and builds in a crate that forbids `unsafe`, where a
   hand-written `unsafe impl Brand` does not (`tests/ui/arena_under_forbid.rs`);
 The HAL's receive ring (`radio::ieee80211::dma::receive`) makes three
 release proofs. The limits of the first two are decided by the ring's
@@ -340,7 +342,7 @@ limits; `Rearmable`, the re-arm's), their constructors private to it, and
   `HW_RST_WIFIMAC_AFTER_STOP_REQUEST_20261119`,
   `HW_RST_WIFIMAC_RUNNING_RX_20261119`).
 
-`oer-portable-memory::Occupied` is a place that holds a value, the handle a
+`oer-portable-memory-placement::Occupied` is a place that holds a value, the handle a
 filling of `&mut MaybeUninit<T>` gives: three sites, its two dereferences
 and the read of `vacate`, which gives the value and the empty place back.
 The handle's unique borrow of its place is the proof that the place holds
@@ -556,7 +558,7 @@ remains safe.
 
 Each chip's HAL has one module that makes typed DMA addresses,
 `memory::dma_address`: the only caller of the `unsafe` `DmaWindowAddress` and
-`DmaRef` constructors of `oer-portable-memory`, which the PAC's generated `layouts`
+`DmaRef` constructors of `oer-portable-memory-dma`, which the PAC's generated `layouts`
 bind to the chip's DMA window (clippy `disallowed-methods` refuses them
 elsewhere). Consuming constructors select the base exclusively through sealed
 Wi-Fi address spaces. Only a `cfg(test)` constructor
@@ -576,13 +578,13 @@ The PHY's registers are lent from the radio domain by borrow and add no
 unsafe code: `RadioDomain::phy_hardware` and `phy_loan` give `PhyHardware`
 and `PhyLoan`, short borrows of the domain's own fields; letting one go
 gives nothing back, because nothing left the domain.
-`oer-portable-memory` holds the shared proofs for executor-crossing storage.
+`oer-portable-memory-placement` holds the shared proofs for executor-crossing storage.
 `ExecutionContext` is the unsafe execution-identity contract; its `Sharing`
 marker distinguishes a globally exclusive context from each constructing
 thread's local context. `Entered<X>` has a private constructor, checks
 `X::running()` at entry and rechecks it before every cell access. It is
 !Send/!Sync; retaining it never extends admission beyond its context.
-`oer-portable-memory::signal` owns the signal task cell, pending facts and intrusive
+`oer-portable-memory-placement::signal` owns the signal task cell, pending facts and intrusive
 list, with no Espressif or CLIC dependency. Its service callback runs after
 releasing the cell borrow. `ContextCell<T, P: ContextProof>` holds that state
 and timer slots. A private unchecked owner proof or a checked
@@ -594,7 +596,7 @@ owners. The transferable host raiser contains only an atomic flag reference,
 never a signal, list, task handle or proof; it never services payload or
 invokes a waker. Host/deferred constructors return both halves.
 The cell's sole `Sync` implementation and mutable accessor live in
-`oer-portable-memory`. Its non-atomic borrow flag refuses a nested `with` on the same
+`oer-portable-memory-placement`. Its non-atomic borrow flag refuses a nested `with` on the same
 cell with `None`, without invoking the closure or changing payload; borrowing
 another cell is permitted. A guard ends the borrow on return or unwind.
 Signal reads and registration report refusal through `ForeignContext`;
@@ -626,7 +628,7 @@ once. Its sealed cursor layouts retain the default cache-line-separated counters
 for existing queues and permit compact atomic counters for the same-core
 P1/P2 handoff. Layout selection changes no endpoint or publication authority.
 
-`RequestSlot` carries one request at a time from a client to a server and
+`oer-portable-hand-over`'s `RequestSlot` carries one request at a time from a client to a server and
 its answer back, in one place. Its state (`IDLE`, `POSTED`, `WORKING`,
 `ANSWERED`) admits exactly one accessor to the exchange, and the slot stores
 no wakers. Its unique server endpoint takes a posted request by an Acquire
@@ -672,10 +674,6 @@ Duplicate strong definitions are rejected by the linker. A slot's unsafe owner
 must keep its declared name/type consistent with every foreign reader; safe
 exports cannot establish that external contract on the owner's behalf.
 Calls remain direct for stack analysis.
-`DmaBytes<N>` holds bytes whose address a driver publishes to a
-DMA engine: reads copy them out by volatile accesses through `&self`,
-writes copy them in through `&mut self`, so no reference aliases memory the
-engine writes.
 
 The interrupt table's `HandlerCell` hands one `&'static mut T` from the context that installs it
 to an interrupt handler. Its state (`EMPTY`, `INSTALLING`, `READY`, `BUSY`)

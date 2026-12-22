@@ -5,7 +5,10 @@ extern crate std;
 use std::vec::Vec;
 
 use super::{BLOCKS, Port, SIZE, Stack, at, best_effort, claimed, filled, interface, peer};
-use crate::{Block, BlockTooShort, BlocksOut, Group, GroupsFull, NetworkOwner, with_local_network};
+use crate::{
+    Block, BlockRefused, BlockTooShort, BlocksOut, Group, GroupsFull, NetworkOwner,
+    with_local_network,
+};
 
 #[test]
 fn every_block_is_taken_once_and_given_back() {
@@ -21,7 +24,7 @@ fn every_block_is_taken_once_and_given_back() {
                 block.fill(&[mark]).unwrap();
                 held.push((block, mark));
             }
-            assert!(pool.take().is_none(), "none is left");
+            assert!(pool.take().is_err(), "none is left");
             assert_eq!((pool.free(), pool.outstanding()), (0, BLOCKS));
             // Each is a place of its own: none wrote over another.
             for (block, mark) in &held {
@@ -79,7 +82,7 @@ fn a_block_counts_toward_the_group_it_was_taken_for() {
         assert_eq!(pool.heaviest(), None);
         let first = pool.take_as(group).unwrap();
         let second = pool.take_as(group).unwrap();
-        assert!(pool.take_as(group).is_none(), "its limit");
+        assert_eq!(pool.take_as(group).err(), Some(BlockRefused::GroupLimit));
         assert_eq!(pool.free(), BLOCKS - 2, "with blocks free");
         let shared = pool.take().unwrap();
         assert!(first.group() == group && shared.group() == Group::shared());
@@ -140,7 +143,7 @@ fn a_retired_core_s_blocks_count_for_the_next_over_the_same_pool() {
             (next.pool().free(), next.pool().outstanding()),
             (BLOCKS - 1, 1)
         );
-        let held: Vec<_> = core::iter::from_fn(|| next.pool().take())
+        let held: Vec<_> = core::iter::from_fn(|| next.pool().take().ok())
             .take(BLOCKS + 1)
             .collect();
         assert_eq!(held.len(), BLOCKS - 1, "a dropped block is not free");
@@ -159,14 +162,15 @@ fn a_kept_block_is_the_streams_alone() {
         for other in [group, Group::shared()] {
             assert_eq!(pool.free_for(other), BLOCKS - 2);
         }
-        let mut others: Vec<_> = core::iter::from_fn(|| pool.take_as(group)).collect();
+        let mut others: Vec<_> = core::iter::from_fn(|| pool.take_as(group).ok()).collect();
         assert_eq!((others.len(), pool.free()), (BLOCKS - 2, 2));
-        assert!(pool.take().is_none() && !pool.may_take(group));
+        assert!(pool.take().is_err() && pool.free_for(group) == 0);
         assert_eq!(pool.below_limit(group), 2, "it is not its limit");
         let first = pool.take_as(streams).unwrap();
-        assert!(pool.take_as(group).is_none(), "one is still the streams'");
+        // One is still the streams', and the group is not at its limit.
+        assert_eq!(pool.take_as(group).err(), Some(BlockRefused::NoneFree));
         let second = pool.take_as(streams).unwrap();
-        assert!(pool.take_as(streams).is_none());
+        assert!(pool.take_as(streams).is_err());
         // One more than they keep is anybody's.
         pool.give(others.pop().unwrap());
         let third = pool.take_as(streams).unwrap();
@@ -174,8 +178,8 @@ fn a_kept_block_is_the_streams_alone() {
         others.push(pool.take_as(group).unwrap());
         // One of theirs that comes back is theirs again.
         pool.give(first);
-        assert!(pool.take_as(group).is_none());
-        assert!(pool.may_take(streams));
+        assert!(pool.take_as(group).is_err());
+        assert!(pool.free_for(streams) != 0);
         // Their own is no pressure on the others.
         let one = others.pop().unwrap();
         while let Some(block) = others.pop() {
@@ -193,6 +197,6 @@ fn a_kept_block_is_the_streams_alone() {
         assert_eq!(pool.free_for(group), BLOCKS - 1);
         pool.give(one);
         pool.keep(BLOCKS).unwrap();
-        assert!(pool.take().is_none());
+        assert!(pool.take().is_err());
     });
 }

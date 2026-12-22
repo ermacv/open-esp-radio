@@ -37,7 +37,7 @@ macro_rules! placed_static {
 }
 
 /// A record in reset-retained RTC fast memory (`.retained.records`),
-/// behind an [`oer_portable_memory::retained::RetainedCell`] whose claim is in
+/// behind an [`oer_portable_memory_placement::retained::RetainedCell`] whose claim is in
 /// the SRAM critical BSS, which the runtime entry zeroes: a fatal path reaches
 /// both without a cache. The record's type is `bytemuck::AnyBitPattern`.
 ///

@@ -1135,7 +1135,7 @@ for writing (its setter takes the number, or a write range that holds every
 name) has `From` of its enum into the setter's type, so a writer passes a
 name without converting it to a number; a name outside the write range has
 no conversion. A
-field with a `pointer` fact takes `oer_portable_memory::DmaRef<Layout>` of its target
+field with a `pointer` fact takes `oer_portable_memory_dma::DmaRef<Layout>` of its target
 layout, or the window's `DmaWindowAddress` for a raw buffer, and stores its
 encoding (`member-offset` added, shifted, its width kept), and
 `clear_<field>()` stores its zero image, no address; a high field has
@@ -1304,7 +1304,7 @@ is reached through a memory controller's user transactions. The root's
 `[[command-port.instances]]` names each such controller: its name, its
 `port` (an MMIO instance) and its `sources`. The facts' layers attach
 each device to a port (`attach.port` of a layer's `devices`) and name its
-unit (`device = "devices/<device>"`), whose type the model reads by the
+unit (`device = "ip/<vendor>/<unit>"`), whose type the model reads by the
 shape. Loading refuses a port that is no MMIO instance or is named
 twice, a device attached to no command port, and a unit whose type does
 not load. The PAC renders nothing of a device: its crate renders its
@@ -1316,8 +1316,7 @@ type.
 | --- | --- | --- |
 | `oer-tools-registers-shape` | a block type's text, its symbols resolved; a device's directory (`facts/type.toml`, `facts/sources.toml`); byte registers by index, their fields and dictionaries, a device's commands, its mapped access, its chip select's times and its speed rows; their render | `portable/bounded`, `portable/address-space`, `tools/os/durable`, `tools/registers/contracts`: no chip, no `tools/chip` crate |
 | `oer-tools-registers-model` | a chip's register model and facts, and the devices its facts name, through the shape | the shape, `tools/chip/*` |
-| a device's crate recipe (`devices/<device>/build.rs`) | its own directory | the shape alone |
-| a unit's block crate recipe (`ip/<vendor>/<unit>/block/build.rs`) | its own directory | the shape alone |
+| a unit's block crate recipe (`ip/<vendor>/<unit>/block/build.rs`), a block's or a part's beside the SoC | its own directory | the shape alone |
 
 The chip reads a device's type to check its instance; a device reads
 nothing of a chip. A unit reads nothing of a chip either.

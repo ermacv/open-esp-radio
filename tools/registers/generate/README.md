@@ -42,30 +42,23 @@ production, `Memory` in a test. Host tools read the register model itself
 (`oer_tools_registers_model::Chip::load`), each register's address, width and
 fields from `ChipModel::registers()`.
 
-## A device's type
+## A unit's type
 
-A device beside the SoC (`devices/<device>`) renders its type by its
-crate's recipe (`oer_tools_registers_shape::device::render_into`), and
-nothing of it is committed. For a review:
-
-```console
-cargo registers device --path devices/ap-octal-psram [--print <dir>]
-```
-
-checks the device's type by itself, as the recipe reads it, and with
-`--print` writes its render (`device.rs`) into that existing directory.
-It reads no file of a chip.
-
-A unit, a block inside the SoC bound to no chip (`ip/<vendor>/<unit>`), is
-rendered the same way (`oer_tools_registers_shape::unit::render_into`), and
-checked and printed by
+A unit (`ip/<vendor>/<unit>`) renders its type by its crate's recipe, and
+nothing of it is committed: a block inside a SoC by
+`oer_tools_registers_shape::unit::render_into`, a part beside the SoC, whose type
+says `space = "byte-registers"`, by `device::render_into`. For a review:
 
 ```console
 cargo registers unit --path ip/espressif/timg [--print <dir>]
+cargo registers unit --path ip/ap-memory/octal-psram [--print <dir>]
 ```
 
-whose print is `registers.rs`. What a chip adds, its instances, their
-interrupt sources and who owns which division, is in the PAC.
+checks the unit by itself, as its recipe reads it, and with `--print` writes
+its render (`registers.rs`, or a part's `device.rs`) into that existing
+directory. It reads no file of a chip.
+What a chip adds to a block, its instances, their interrupt sources and who
+owns which division, is in the PAC.
 
 ## Register checks
 

@@ -14,8 +14,8 @@ use oer_hil_services_radio_pair as service;
 use oer_portable_clock::Clock as _;
 use oer_portable_embassy_time::EmbassyClock;
 use oer_portable_hand_over::QueueNotify;
-use oer_portable_memory::Occupied;
-use oer_portable_memory::arena::Brand;
+use oer_portable_memory_dma::arena::Brand;
+use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::link::{
@@ -504,7 +504,7 @@ where
 }
 
 /// The radio's private hand-over between its owner, a task of the
-/// application's level, and the radio level's task: `portable/memory`'s
+/// application's level, and the radio level's task: `portable/hand-over`'s
 /// exchange, one command in work at a time and its one result. The radio's
 /// end is notified by a pend of its level task's line (`N`, the image's
 /// `LevelNotify`), the owner's end by ordinary wakers. The composition

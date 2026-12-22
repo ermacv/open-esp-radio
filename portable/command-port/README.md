@@ -3,7 +3,7 @@
 `oer-portable-command-port` holds one transaction of a memory controller's
 command port, whatever device is behind it: the command, the address, the
 dummy cycles and the data, and the mode that names the lines and clock
-edges of each phase. A device (`devices/`) builds the transactions of its
+edges of each phase. A part beside the SoC (a unit of `ip/`) builds the transactions of its
 commands; a chip's port block runs one to its end. The values perform no
 access and name no chip and no device.
 
@@ -23,6 +23,6 @@ A chip's driver implements it over its port block.
 
 Its readers: the PSRAM's command port block (`soc/espressif/esp32s31/ip/memspi3/block`),
 the flash's (`soc/espressif/esp32s31/ip/spi1-mem-c/block`), the PSRAM device
-(`devices/ap-octal-psram`), whose mode register operations run over
-`CommandPort`, the flash device (`devices/spi-nor-flash`), and the drivers
+(`ip/ap-memory/octal-psram`), whose mode register operations run over
+`CommandPort`, the flash device (`ip/jedec/spi-nor`), and the drivers
 that join them (`soc/espressif/esp32s31/drivers/{psram,flash}`).

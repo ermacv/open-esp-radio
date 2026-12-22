@@ -32,8 +32,8 @@ oer-portable-settle = { path = "../../../portable/settle" }
 oer-portable-trace = { path = "../../../portable/trace" }
 oer-soc-espressif-family-platform-interrupt-table = { path = "../../../soc/espressif/family/platform/interrupt-table" }
 oer-portable-hand-over = { path = "../../../portable/hand-over" }
-oer-portable-memory = { path = "../../../portable/memory" }
-oer-portable-sync = { path = "../../../portable/sync" }
+oer-portable-memory-dma = { path = "../../../portable/memory/dma" }
+oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-soc-espressif-esp32s31-drivers-radio-session = { path = "../../../soc/espressif/esp32s31/drivers/radio/session" }
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../soc/espressif/esp32s31/drivers/watchdog" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }

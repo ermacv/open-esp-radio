@@ -9,10 +9,13 @@
 //! instruction counter weighs them (see the crate's README).
 
 use super::*;
+use core::task::Poll;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 
-use oer_protocols_network_core::{BlockPlace, Declined, Payload, SendRefusal, Undelivered};
+use oer_protocols_network_core::{
+    BlockPlace, Declined, Payload, SendRefusal, TagState, Undelivered,
+};
 use oer_protocols_network_runtime::{
     Diagnosis, Diagnostics, Interest, LocalEnd, Next, Offer, Produce, Work,
 };
@@ -59,7 +62,7 @@ type LoadOwner<'n, B> = NetworkOwner<
 struct Asked {
     offers: u64,
     fills: u64,
-    currents: u64,
+    states: u64,
     generations: u64,
     registers: u64,
     ended: u64,
@@ -82,9 +85,9 @@ impl Produce for Load {
         0
     }
 
-    fn current(&self, _tag: u64) -> bool {
-        self.asked.borrow_mut().currents += 1;
-        true
+    fn state(&self, _tag: u64) -> TagState {
+        self.asked.borrow_mut().states += 1;
+        TagState::Current
     }
 
     fn offer(&mut self, _now: Instant) -> Result<Offer<u64>, Next> {
@@ -124,10 +127,10 @@ impl Produce for Load {
         panic!("every peer is there: {word:?}");
     }
 
-    fn register(&mut self, _cx: &mut Context<'_>, _interest: Interest) -> bool {
+    fn register(&mut self, _cx: &mut Context<'_>, _interest: Interest) -> Poll<()> {
         self.asked.borrow_mut().registers += 1;
         // Always more: the sender is unpaced.
-        true
+        Poll::Ready(())
     }
 }
 
@@ -203,7 +206,7 @@ impl Account {
         println!(
             "frames {} carried {} turns {} | per frame: turns {} waits {} ready {} yields {} \
              walked {} told {} materialised {} | producer per frame: offers {} fills {} \
-             currents {} generations {} registers {} ended {} refused {}",
+             states {} generations {} registers {} ended {} refused {}",
             self.moved.accepted,
             self.carried,
             self.moved.turns,
@@ -216,7 +219,7 @@ impl Account {
             self.per_frame(u64::from(d.materialised)),
             self.per_frame(self.asked.offers),
             self.per_frame(self.asked.fills),
-            self.per_frame(self.asked.currents),
+            self.per_frame(self.asked.states),
             self.per_frame(self.asked.generations),
             self.per_frame(self.asked.registers),
             self.per_frame(self.asked.ended),

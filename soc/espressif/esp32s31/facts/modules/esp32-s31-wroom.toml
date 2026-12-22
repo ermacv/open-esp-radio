@@ -20,8 +20,8 @@ extends = "../parts/esp32-s31nrv16.toml"
 # The flash is wired to the flash controller's command port at chip select
 # 0. SOURCE: ESP-IDF 4d80c1b2 components/spi_flash/esp_flash_spi_init.c:
 # 122-141 (every target but the ESP32: the main flash on SPI1, `cs_num` 0).
-# The flash is the device `devices/spi-nor-flash`: the reads the ROM sends
-# it, its type `SPI_NOR_FLASH` (devices/spi-nor-flash/facts/type.toml).
+# The flash is the device `ip/jedec/spi-nor`: the reads the ROM sends
+# it, its type `SPI_NOR_FLASH` (ip/jedec/spi-nor/facts/type.toml).
 # The flash chip itself (its maker, its ID, its parameter table) is not
 # read.
 [module]
@@ -29,6 +29,6 @@ name = "ESP32-S31-WROOM-3-N16R16"
 
 [[module.devices]]
 role = "flash"
-device = "devices/spi-nor-flash"
+device = "ip/jedec/spi-nor"
 size-mib = 16
 attach = { port = "SPI1", chip-select = 0 }

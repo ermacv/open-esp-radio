@@ -56,7 +56,7 @@ fn construct<'p, 'id, const G: usize>(
     place: LeasePlace<'id>,
     absence: AbsencePlace<'id>,
 ) -> (
-    oer_portable_memory::Occupied<'p, Station<'id, Types<'id>, Caps, Callbacks>>,
+    oer_portable_memory_placement::Occupied<'p, Station<'id, Types<'id>, Caps, Callbacks>>,
     oer_protocols_ieee80211_core_roles_sta::machine::StaCommandCredits<'id>,
 ) {
     Station::build::<G>(
