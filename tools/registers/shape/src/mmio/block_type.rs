@@ -892,11 +892,11 @@ fn check_ports(context: Context<'_>, entity: &str, register: &Register) -> Resul
     Ok(())
 }
 
-/// A word stored whole: a store gives every named field a value and keeps
-/// the reserved bits as read, so each bit is one or the other, the read is
-/// free of effects, and each field is one a store gives a value. It is the
-/// form of a word the hardware also changes; any other has its accessors.
-/// Each bit of it that is a field has its two values named.
+/// A word stored whole: a store gives every field software writes a value and
+/// keeps the read-only fields and the reserved bits as read, so each bit is
+/// one or the other, and the read is free of effects. It is the form of a
+/// word the hardware also changes; any other has its accessors. Each bit a
+/// store gives has its two values named.
 fn check_stored_whole(
     context: Context<'_>,
     entity: &str,
@@ -930,6 +930,7 @@ fn check_stored_whole(
         if !matches!(
             field.class,
             FieldClass::Plain
+                | FieldClass::ReadOnly
                 | FieldClass::WriteTrigger
                 | FieldClass::SelfClearing
                 | FieldClass::HardwareWritten
@@ -948,7 +949,8 @@ fn check_stored_whole(
     for field in &register.fields {
         let (_, field_width) =
             parse_bits(&field.bits).map_err(|kind| context.error(entity, kind))?;
-        if field_width == ONE_BIT && field.values.len() != 2 {
+        if field.class != FieldClass::ReadOnly && field_width == ONE_BIT && field.values.len() != 2
+        {
             return Err(fail(format!(
                 "a store names what the bit {} says: its zero and its one need their values",
                 field.name
