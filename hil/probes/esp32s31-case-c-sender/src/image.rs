@@ -893,7 +893,7 @@ async fn worker(
             .try_init(MaybeUninit::uninit())
             .ok_or((phase::RING, 5))?;
         let Brought {
-            mut open,
+            mut phy,
             register_polls,
             register_micros,
             channel_micros,
@@ -911,14 +911,14 @@ async fn worker(
         // S4 to S10: the first reset, the cold preparation and the channel,
         // the core, the publication, the walker, the MAC's receive.
         let reset =
-            open.radio()
+            phy.radio()
                 .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::WIDTH);
         // The preparation's channel is the bring-up's second; its time and
         // DAC are not reported.
         let dac = crate::radio::FirstDac::default();
-        let (prepared, open, _channel_micros) = apart!(prepare(
+        let (prepared, _channel_micros) = apart!(prepare(
             &mut clocked,
-            open,
+            &mut phy,
             &mut walker,
             &mut sources,
             reset,
@@ -949,7 +949,7 @@ async fn worker(
         let frames = queues::Frames::claim()?;
         Ok((
             (
-                open,
+                phy,
                 register_micros,
                 register_polls,
                 channel_micros,
@@ -968,8 +968,8 @@ async fn worker(
         ))
     };
     let (
-        // RF open stays held for the run.
-        (mut open, register_micros, register_polls, channel_micros, temperature_dac),
+        // The PHY's guard, RF open, stays held for the run.
+        (mut phy, register_micros, register_polls, channel_micros, temperature_dac),
         mut access,
         clocks_on,
         mut ring,
@@ -996,10 +996,10 @@ async fn worker(
         register_polls,
         channel_micros,
         temperature_dac,
-        record: crate::radio::phy_record_of(open.state().record()),
+        record: crate::radio::phy_record_of(phy.state().record()),
     });
     let mut up = pair::Readings::new();
-    pair::up(&mut up, reset, &mut open, &powered);
+    pair::up(&mut up, reset, &mut phy, &powered);
     // The receiver the host named, absent until its `target`.
     let mut receiver = None;
     // The last round's ends, written by the rounds where they are kept.
@@ -1016,7 +1016,7 @@ async fn worker(
             }
             SenderCommand::RegistrationWaits(_) => answer(id, || book.registration()),
             SenderCommand::PhySearches(_) => {
-                answer(id, || crate::radio::searches_of(open.state().record()));
+                answer(id, || crate::radio::searches_of(phy.state().record()));
             }
             SenderCommand::BringUp(_) => {
                 answer(id, || service::BroughtUp::Refused(Refusal::AlreadyUp));
@@ -1352,7 +1352,7 @@ async fn worker(
             SenderCommand::Stop(_) => {
                 let began = EmbassyClock.now();
                 let (_reset, transmit_reset, _parts, _place) = stop(
-                    open.radio(),
+                    phy.radio(),
                     &mut access,
                     &mut mac_irq,
                     &clocks_on,

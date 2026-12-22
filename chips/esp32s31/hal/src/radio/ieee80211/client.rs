@@ -197,11 +197,10 @@ impl WifiClocked {
     pub fn channel_hal<'hal, P>(
         &'hal mut self,
         platform: &'hal mut P,
-        phy: &'hal mut crate::radio::domain::PhyModule<'_>,
-        on: &crate::radio::domain::PhyClockOn,
+        phy: &'hal mut crate::radio::domain::Clocked<'_, '_>,
         sensor: &'hal crate::peripherals::temperature_sensor::PoweredTemperature<'_>,
     ) -> RadioChannelHal<'hal, P> {
-        let (phy, restore, bus) = phy.parts_mut(on);
+        let (phy, restore, bus) = phy.parts_mut();
         RadioChannelHal::from_leased(
             platform,
             &mut self.registers.mac,

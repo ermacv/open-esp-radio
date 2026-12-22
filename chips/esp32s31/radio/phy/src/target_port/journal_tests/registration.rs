@@ -4,9 +4,7 @@
 
 use oer_chips_esp32s31_hal::radio::phy::frequency;
 use oer_chips_esp32s31_hal::radio::phy::i2c as hal_i2c;
-use oer_chips_esp32s31_hal::radio::phy::i2c::Address;
 use oer_chips_esp32s31_hal::radio::phy::i2c::Host;
-use oer_chips_esp32s31_hal::radio::phy::i2c::analog_i2c;
 use oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
@@ -16,7 +14,6 @@ use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
 use oer_chips_esp32s31_hal::types::PhyFrequencyControl;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
-use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 use oer_chips_esp32s31_testing_models::phy::baseband::Comparator;
@@ -42,6 +39,7 @@ use oer_chips_esp32s31_testing_models::phy::power_detector::SarScript;
 use oer_tools_test_journal::{AsWritten, Direction, JournalLog, Region};
 use std::vec::Vec;
 
+use super::{Devices, SdmStable};
 use crate::{
     PhyConfig, PhyState,
     analog::pbus::{ForceTxRx, force_txrx},
@@ -52,26 +50,6 @@ use crate::{
 type Hardware<'a, 'b, A> =
     SensedHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
 
-/// The analog registers as written, but the SDM's sample, which reads
-/// stable at once.
-struct SdmStable(AnalogAsWritten);
-
-impl AnalogSpace for SdmStable {
-    fn written(&self, address: Address, byte: u8, now: oer_tools_test_journal::RunInstant) {
-        self.0.written(address, byte, now);
-    }
-
-    fn answer(&self, address: Address, now: oer_tools_test_journal::RunInstant) -> u8 {
-        if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
-            crate::analog::i2c::PHY_I2C_SDM_STABLE_VALUE
-        } else {
-            self.0.answer(address, now)
-        }
-    }
-}
-
-type Devices = PhyDevices<AsWritten, SdmStable>;
-
 /// The models of a whole registration, the analog hosts as `hosts` says:
 /// every wait over at its first read, the SAR's sample moving, the TX DC's
 /// comparators cycling, the estimator ready with a steady signal (made up
@@ -81,7 +59,7 @@ fn models(hosts: HostIdle) -> Devices {
 }
 
 /// [`models`] with the analog hosts as `hosts` says.
-fn models_of(hosts: HostScript) -> Devices {
+pub(super) fn models_of(hosts: HostScript) -> Devices {
     let mut devices = PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,

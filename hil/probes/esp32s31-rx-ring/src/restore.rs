@@ -16,7 +16,9 @@
 //! channel; built without, its observer is [`Unobserved`], which reads and
 //! runs nothing and refuses the table.
 
-use crate::radio::{BringUpObserver, Failure, Place, Radio, RadioTimer, RfOpen, Unobserved};
+use crate::radio::{
+    BringUpObserver, Failure, Phy, Place, Radio, RadioTimer, Unobserved, phase, rf_open,
+};
 use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_hal::radio::phy::power_words::ModemBus;
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
@@ -94,22 +96,23 @@ impl BringUpObserver for Book {
         );
     }
 
-    fn registered(&mut self, open: &mut RfOpen<'_, '_, '_>) {
-        self.keep(RestoreAt::Registered, with_rf_open(open));
+    fn registered(&mut self, phy: &mut Phy<'_, '_, '_>) -> Result<(), Failure> {
+        self.keep(RestoreAt::Registered, with_rf_open(phy)?);
+        Ok(())
     }
 
     /// The channel's point, then one tracking pass at threshold zero (its
     /// common and transmit branches due) and its point; the vendor's
     /// threshold again.
-    async fn tuned<'p, 'a, 't>(
+    async fn tuned(
         &mut self,
-        mut open: RfOpen<'p, 'a, 't>,
+        phy: &mut Phy<'_, '_, '_>,
         sensor: &PoweredTemperature<'_>,
         timer: &RadioTimer<'_>,
-    ) -> Result<RfOpen<'p, 'a, 't>, Failure> {
-        self.keep(RestoreAt::Tuned, with_rf_open(&mut open));
-        let (mut open, pass) = crate::radio::track(
-            open,
+    ) -> Result<(), Failure> {
+        self.keep(RestoreAt::Tuned, with_rf_open(phy)?);
+        let pass = crate::radio::track(
+            &mut *phy,
             sensor,
             timer,
             oer_chips_esp32s31_radio_phy::NoopPhyObserver,
@@ -119,9 +122,9 @@ impl BringUpObserver for Book {
             RestoreAt::Tracked {
                 common: matches!(pass.calibration_common, service::Branch::Committed),
             },
-            with_rf_open(&mut open),
+            with_rf_open(phy)?,
         );
-        Ok(open)
+        Ok(())
     }
 }
 
@@ -172,15 +175,16 @@ fn at_rest(registers: oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_>) ->
 }
 
 /// The fields with RF open, through the bus as the HAL's power observation
-/// finds it; nothing opened.
-fn with_rf_open(open: &mut RfOpen<'_, '_, '_>) -> FieldsRead {
-    if let ModemBus::Closed = open.radio().observe_power().1 {
-        return FieldsRead::BusClosed;
+/// finds it; nothing opened. RF in another state lends no registers: a
+/// failure.
+fn with_rf_open(phy: &mut Phy<'_, '_, '_>) -> Result<FieldsRead, Failure> {
+    if let ModemBus::Closed = phy.radio().observe_power().1 {
+        return Ok(FieldsRead::BusClosed);
     }
-    FieldsRead::Read {
+    Ok(FieldsRead::Read {
         bus: BusForRead::Open,
-        fields: values(&open.hardware()),
-    }
+        fields: values(&rf_open(phy, (phase::MAINTAIN, 3))?.hardware()),
+    })
 }
 
 /// The three observers' fields.

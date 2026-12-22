@@ -1349,32 +1349,34 @@ and the memory PLL's owner) and lends it on; its end switches the clock off. The
 (`AnalogBus`: the master and the PHY's command memory) lies outside the
 radio's partitions (`ProtocolPartitions::analog`); a registration is
 lent it for its whole life, because the PHY's take-down, a destructor,
-writes through it. The PHY's module (`PhyModule`) is made by the first
-taking of its modem clocks and releases them last at its end; the PHY's
-core is made from it alone, and the proof that the clocks are on
-(`PhyClockOn`, held while RF is open) is what the PHY's registers are
-given under, so a closed PHY cannot be written. A clock's taking that
-alternates inside its level's life is a state inside the level, with a
-proof for its "on", not a guard of its own.
+writes through it. The PHY's module (`PhyModule`) is made over the domain
+with no write; whether its modem clocks are held is the domain's
+accounting's, and `PhyModule::clocked` holds them and lends the view the
+PHY's registers are given by, so a closed PHY is not written; the view's
+`release` alone switches them off. A state that
+alternates inside its level's life, RF's among them, lies in the level's
+place and is read there as a view with that state's operations, not as a
+guard of its own.
 
 ## Radio system
 
 No built image owns the radio but probes. A probe holds the HAL's radio
 domain (`RadioDomain<B>`) and the PHY's one owner: the place of the PHY's
-state and the proofs of RF open and closed (the
+and of RF's state, and the guard over it (the
 [PHY architecture](../chips/esp32s31/radio/phy/README.md), "The one owner").
 This section describes what the build holds.
 
 - **PHY.** Nothing calibrates before the owner's `register`, which fills the
   state's place and runs the registration's procedure over it, a full
   calibration inside its levels (the force's, the BBPLL calibration's, the
-  calibration clock's). Its result is the registered handle and `RfOpen`.
-  `close` takes `RfOpen` and gives `RfClosed`, `wake` the reverse; the
-  channel and a tracking pass take `RfOpen` and give it back. The owner asks
+  calibration clock's). Its result is the PHY's guard, RF open.
+  `close` takes the view `RfOpen` and gives `RfClosed`, `wake` the reverse;
+  the channel and a tracking pass take `RfOpen` and give the next. The owner asks
   `tracking_due(&PhyState, now)` after every registration and every wake and
   runs `track` when a pass is due; the period is 1 s, the vendor's
   `PHY_TRACK_PLL_PERIOD_IN_US`. A failed operation returns its leaf cause
-  and has consumed its proof. SYSTIMER Alarm0 at P4 (`radio`) acknowledges
+  and leaves RF out: the PHY stays up until its guard ends, after the MAC's
+  stop. SYSTIMER Alarm0 at P4 (`radio`) acknowledges
   and pends P2; the P2 executor dispatches timers and polls the owner's
   task. The power detector's
   conversions run inside the tracking pass, in the radio level's task, lent

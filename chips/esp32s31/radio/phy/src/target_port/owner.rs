@@ -1,21 +1,51 @@
-//! The PHY's guards on the target: the core's parts and their take-down,
-//! and the owner's operations, each taking the guard of RF's state
-//! its life is in.
+//! The PHY's owner on the target: its place, its one guard and the
+//! operations of each state of RF.
 //!
-//! The PHY's place ([`PhyPlace`]) is made once in its owner's frame; a
-//! registration borrows it, and the borrow is the guards' core. An
-//! operation is a plain `async fn` that takes the guard by value and gives
-//! the next (`close`, `wake`) or the same back (`track`, the channel); its
-//! failure, or its future let go, drops the core inside it, and the core's
-//! destructor takes the PHY down. So the guard that saw a failure is gone,
-//! by types, and the place is free for the next registration.
+//! The PHY rests in one place in its owner's frame ([`PhyPlace`]): its
+//! module (the radio's domain, the PHY's right and the analog bus), its
+//! state, the timer and RF's state. A registration ([`register`]) borrows
+//! the place and gives the guard, [`Phy`], whose destructor is the PHY's
+//! take-down. The guard is made before the registration's first write, so
+//! every way out of the PHY's life takes the PHY down once, in the reverse of
+//! its set-up, and no path of failure is written. The borrow is the proof
+//! that the PHY is down: while the guard lives a second registration does not
+//! compile, and the radio's domain and the right are reached only through it,
+//! so the reunion does not compile either.
+//!
+//! RF's state lies in the place and nowhere else. [`Phy::rf`] lends the view
+//! of the state it is in, [`RfOpen`] or [`RfClosed`], with that state's
+//! operations alone. An operation takes its view and gives the view of the
+//! state it left RF in. Before its first write the place says that RF offers
+//! nothing, and only its success says otherwise. So after an operation that
+//! failed or was let go [`Phy::rf`] answers [`Rf::Out`]: the PHY stays as the
+//! operation left it, under a MAC that may still run, and goes down when the
+//! guard's scope ends.
+//!
+//! The guard is the owner's alone: it is neither `Copy` nor `Clone`, and only
+//! a registration makes one.
+//!
+//! ```compile_fail,E0277
+//! use oer_chips_esp32s31_radio_phy::{Phy, wait::WaitTally};
+//! fn requires_clone<C: Clone>() {}
+//! fn check<T>()
+//! where
+//!     T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + WaitTally + 'static,
+//! {
+//!     requires_clone::<Phy<'static, 'static, T>>();
+//! }
+//! ```
+//!
+//! A guard is never forgotten (`mem::forget`): its destructor is the PHY's
+//! stop.
 
 use core::mem::MaybeUninit;
 
+use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_hal::radio::domain::{
-    PhyClockOn, PhyModule, PhyTakeDown, RadioDomain, Written,
+    PhyHardware, PhyModule, PhyTakeDown, RadioDomain, Written,
 };
 use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiClocked;
+use oer_chips_esp32s31_hal::radio::phy::registers::{ChipPlacement, RadioPlacement};
 
 use crate::tracking::{
     decision::{Decided, Measured},
@@ -28,23 +58,34 @@ use super::{
     switch_phy_channel_with_hal_and_mac_restart,
 };
 use crate::channel::ChannelRequest;
-use crate::owner::{ChipPhy, Core, Parts, PhyStateRight};
+use crate::owner::{ChipPhy, PhyStateRight};
 use oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 
-/// The PHY's one place in its owner's frame: its module (the radio's
-/// domain, the PHY's right and the analog bus), its state and the timer.
-/// [`PhyPlace::place`] makes it where it lives, the PHY's take and the one
-/// reset of its block; a registration borrows it for the life of RF's
-/// guards, whose core is that borrow, and the core's destructor takes the
-/// PHY down. So while a guard lives the place is borrowed, and when it
-/// ends the PHY is down: the borrow is the proof.
-pub struct PhyPlace<'a, T>
+/// RF's state, as the place holds it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::target_port) enum RfState {
+    /// RF offers nothing: the PHY at rest, an operation in work, or one that
+    /// failed or was let go. The guard tells which: without one the PHY is
+    /// at rest.
+    Out,
+    /// RF open on the channel tuned last.
+    Open(ChannelRequest),
+    /// RF closed, the registration kept, the channel the wake's.
+    Closed(ChannelRequest),
+}
+
+/// The PHY's one place in its owner's frame. [`PhyPlace::place`] makes it
+/// where it lives, the PHY's take and the one reset of its block; a
+/// registration borrows it for the guard's life.
+pub struct PhyPlace<'a, T, P = ChipPlacement>
 where
     T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    P: RadioPlacement,
 {
-    module: PhyModule<'a>,
-    state: PhyState,
-    timer: &'a T,
+    pub(in crate::target_port) module: PhyModule<'a, P>,
+    pub(in crate::target_port) state: PhyState,
+    pub(in crate::target_port) timer: &'a T,
+    pub(in crate::target_port) rf: RfState,
 }
 
 impl<'a, T> PhyPlace<'a, T>
@@ -69,163 +110,344 @@ where
             module: radio.phy_module(right, bus),
             state: PhyState::new(crate::PhyConfig::production()),
             timer,
+            rf: RfState::Out,
         })
     }
+}
 
+impl<T, P> PhyPlace<'_, T, P>
+where
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    P: RadioPlacement,
+{
     /// The radio's domain, reached through the place while no guard holds
     /// it.
-    pub fn radio(&mut self) -> &mut RadioDomain {
+    pub fn radio(&mut self) -> &mut RadioDomain<P> {
         self.module.radio()
     }
 
     /// The PHY's registers at rest, while no guard holds the place: a
     /// reading of what a boot or a take-down left. Nothing holds the
     /// modem's clocks for it; the caller clocks the bus it reads.
-    pub fn registers_at_rest(&mut self) -> oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_> {
+    pub fn registers_at_rest(&mut self) -> PhyHardware<'_, P> {
         self.module.registers_at_rest()
     }
 }
 
-impl<T> Parts for PhyPlace<'_, T>
+/// The registered PHY: the borrow of its place, one word. Letting it go
+/// takes the PHY down, whatever RF's state.
+#[must_use = "letting the guard go takes the PHY down"]
+pub struct Phy<'p, 'a, T, P = ChipPlacement>(pub(in crate::target_port) &'p mut PhyPlace<'a, T, P>)
 where
     T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    P: RadioPlacement;
+
+impl<T, P> Drop for Phy<'_, '_, T, P>
+where
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    P: RadioPlacement,
 {
-    type ClockOn = PhyClockOn;
-    fn stop(&mut self) {
-        let record = take_down_hardware::<_>(self.timer, &mut self.module);
-        self.module.record_take_down(record);
-    }
-    fn state(&self) -> &PhyState {
-        &self.state
-    }
-    fn state_mut(&mut self) -> &mut PhyState {
-        &mut self.state
+    fn drop(&mut self) {
+        let PhyPlace {
+            module, timer, rf, ..
+        } = &mut *self.0;
+        let record = take_down_hardware::<_>(*timer, module);
+        module.record_take_down(record);
+        *rf = RfState::Out;
     }
 }
 
-/// The guard that RF is open, on the target: the borrow of the place `'p`
-/// and the channel, two words.
-pub type RfOpen<'p, 'a, T> = crate::owner::RfOpen<'p, PhyPlace<'a, T>>;
-/// The guard that RF is closed, on the target: two words.
-pub type RfClosed<'p, 'a, T> = crate::owner::RfClosed<'p, PhyPlace<'a, T>>;
+/// The view of the state RF is in ([`Phy::rf`]).
+pub enum Rf<'g, 'a, T, P = ChipPlacement>
+where
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    P: RadioPlacement,
+{
+    Open(RfOpen<'g, 'a, T, P>),
+    Closed(RfClosed<'g, 'a, T, P>),
+    /// An operation failed or was let go: RF offers nothing until the
+    /// guard's end takes the PHY down.
+    Out,
+}
 
-macro_rules! domain_through_the_guard {
-    ($guard:ident) => {
-        impl<'a, T> crate::owner::$guard<'_, PhyPlace<'a, T>>
+impl<'a, T, P> Phy<'_, 'a, T, P>
+where
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    P: RadioPlacement,
+{
+    /// The view of the state RF is in.
+    pub fn rf(&mut self) -> Rf<'_, 'a, T, P> {
+        let place = &mut *self.0;
+        match place.rf {
+            RfState::Open(channel) => Rf::Open(RfOpen { place, channel }),
+            RfState::Closed(channel) => Rf::Closed(RfClosed { place, channel }),
+            RfState::Out => Rf::Out,
+        }
+    }
+
+    /// The registered state, whatever RF's.
+    pub fn state(&self) -> &PhyState {
+        &self.0.state
+    }
+
+    /// The radio's domain, reached through the guard while the PHY is
+    /// registered, whatever RF's state.
+    pub fn radio(&mut self) -> &mut RadioDomain<P> {
+        self.0.module.radio()
+    }
+}
+
+/// RF open, with the PHY module's clocks held: the operations of that
+/// state. Two words: the place's borrow and the channel tuned last.
+pub struct RfOpen<'g, 'a, T, P = ChipPlacement>
+where
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    P: RadioPlacement,
+{
+    place: &'g mut PhyPlace<'a, T, P>,
+    channel: ChannelRequest,
+}
+
+/// RF closed while the registration stays, with the PHY module's clocks
+/// released: a wake alone. Two words: the place's borrow and the channel.
+pub struct RfClosed<'g, 'a, T, P = ChipPlacement>
+where
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    P: RadioPlacement,
+{
+    place: &'g mut PhyPlace<'a, T, P>,
+    channel: ChannelRequest,
+}
+
+macro_rules! registered_view {
+    ($view:ident) => {
+        impl<T, P> $view<'_, '_, T, P>
         where
             T: oer_portable_clock::Clock
                 + oer_portable_settle::SettleCounter
                 + crate::wait::WaitTally,
+            P: RadioPlacement,
         {
-            /// The radio's domain, reached through the guard while the PHY is
-            /// registered.
-            pub fn radio(&mut self) -> &mut RadioDomain {
-                self.0.parts().module.radio()
+            /// The registered state.
+            pub fn state(&self) -> &PhyState {
+                &self.place.state
+            }
+
+            /// The channel tuned last: the registration's channel step's,
+            /// then each channel selection's.
+            pub const fn channel(&self) -> ChannelRequest {
+                self.channel
+            }
+
+            /// The cap the tuned channel puts on every rate's target.
+            pub fn channel_power_cap(&self) -> crate::PhyChannelPowerCap {
+                self.state().channel_power_cap(self.channel)
+            }
+
+            /// The registered state's calibration results now: a diagnostic
+            /// report, made once a call.
+            pub fn calibration_snapshot(&self) -> crate::PhyCalibrationSnapshot {
+                self.state().calibration_snapshot(self.channel)
             }
         }
     };
 }
 
-domain_through_the_guard!(RfOpen);
-domain_through_the_guard!(RfClosed);
-
-impl<'a, T> RfOpen<'_, 'a, T>
-where
-    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
-{
-    /// The PHY's registers, lent by the module against the open state's
-    /// proof of its clock for one borrow: a probe's reading of what the
-    /// hardware holds.
-    pub fn hardware(&mut self) -> oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_> {
-        let (parts, on) = self.parts_and_clock();
-        parts.module.hardware(on)
-    }
-}
-
-/// A completed registration: the guard that RF is open, and what the
-/// registration produced.
-#[must_use = "letting the guard go takes the PHY down"]
-pub struct Registered<'p, 'a, T>
-where
-    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
-{
-    /// RF is open.
-    pub open: RfOpen<'p, 'a, T>,
-}
+registered_view!(RfOpen);
+registered_view!(RfClosed);
 
 /// Register the PHY: the calibrating first `esp_phy_enable`.
 ///
-/// It borrows the PHY's place for the life of RF's guards: the borrow is
-/// the proof that the PHY is down (the place's take, or the last guard's
-/// take-down), and while a guard lives a second registration does not
-/// compile. The core is made from the borrow before the first write, so
-/// from there every way out takes the PHY down (a failure here, the future
-/// let go, the guard's drop later). Then the PHY module's clocks are held
-/// (`PHY`, which clocks the modem's register bus), a new state is written,
-/// `PHY_CALIBRATION` is held, the registration runs over the state and
-/// `PHY_CALIBRATION` is released after it whatever its outcome; the proof
-/// that `PHY` is held is the open guard's.
+/// It borrows the PHY's place for the guard's life: the borrow is the proof
+/// that the PHY is down (the place's take, or the last guard's take-down),
+/// and while a guard lives a second registration does not compile. The guard
+/// is made from the borrow before the first write, so from there every way
+/// out takes the PHY down (a failure here, the future let go, the guard's
+/// end later). Then the PHY module's clocks are held (`PHY`, which clocks the
+/// modem's register bus), a new state is written, `PHY_CALIBRATION` is held,
+/// the registration runs over the state and `PHY_CALIBRATION` is released
+/// after it whatever its outcome. RF is open at its success.
 #[must_use = "PHY registration must be driven to a terminal result"]
-pub async fn register<'p, 'a, T, O>(
-    place: &'p mut PhyPlace<'a, T>,
-    sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
+pub async fn register<'p, 'a, T, P, O>(
+    place: &'p mut PhyPlace<'a, T, P>,
+    sensor: &PoweredTemperature<'_, P>,
     observer: O,
-) -> Result<Registered<'p, 'a, T>, PhyFault>
+) -> Result<Phy<'p, 'a, T, P>, PhyFault>
 where
     T: oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    P: RadioPlacement,
     O: PhyObserver,
 {
-    // The core first: from here every way out takes the PHY down, the
+    // The guard first: from here every way out takes the PHY down, the
     // module's clocks' release last.
-    let mut core = Core::new(place);
-    let parts = core.parts();
-    let on = parts.module.open_clock();
-    parts.state = PhyState::new(crate::PhyConfig::production());
-    let timer = parts.timer;
+    let phy = Phy(place);
+    let PhyPlace {
+        module,
+        state,
+        timer,
+        rf,
+    } = &mut *phy.0;
+    let mut clocked = module.clocked();
+    *state = PhyState::new(crate::PhyConfig::production());
     // The calibration module held for the registration; released when
     // the guard goes, whatever its outcome.
-    let mut calibrating = parts.module.calibrating(&on);
-    let result = register_state::<_, O>(
-        timer,
-        &mut calibrating.sensed(&on, sensor),
-        &mut parts.state,
-        observer,
-    )
-    .await;
+    let mut calibrating = clocked.calibrating();
+    let result =
+        register_state::<_, O>(*timer, &mut calibrating.sensed(sensor), state, observer).await;
     drop(calibrating);
-    if result.is_ok() {
-        // REDUNDANT: `WIFI_ENABLE` written 1 at the open's end, as ESP-IDF's
-        // adapter does after `esp_phy_enable` (`esp_phy_enable_wrapper`:
-        // `phy_wifi_enable_set(1)`). The open has set it already: `phy_bb_init`
-        // (the registration) and `phy_wakeup_init` (the wake) each call
-        // `phy_wifi_enable_set(1)` (oer-notes research/685, the addendum;
-        // `cargo vendor-run registration` and `wake`). Not known: whether the
-        // second write of a held value has an effect; it stays until a stand run
-        // shows the open without it.
-        oer_chips_esp32s31_hal::radio::phy::frequency::enable_wifi(&mut parts.module.hardware(&on));
-    }
-    result.map(|channel| Registered {
-        open: crate::owner::RfOpen(core, channel, on),
-    })
+    let channel = result?;
+    // REDUNDANT: `WIFI_ENABLE` written 1 at the open's end, as ESP-IDF's
+    // adapter does after `esp_phy_enable` (`esp_phy_enable_wrapper`:
+    // `phy_wifi_enable_set(1)`). The open has set it already: `phy_bb_init`
+    // (the registration) and `phy_wakeup_init` (the wake) each call
+    // `phy_wifi_enable_set(1)` (oer-notes research/685, the addendum;
+    // `cargo vendor-run registration` and `wake`). Not known: whether the
+    // second write of a held value has an effect; it stays until a stand run
+    // shows the open without it.
+    oer_chips_esp32s31_hal::radio::phy::frequency::enable_wifi(&mut clocked.hardware());
+    *rf = RfState::Open(channel);
+    Ok(phy)
 }
 
-/// Close RF: the last `esp_phy_disable`. The temperature preflight (over
-/// the powered `sensor` lent for this operation) and `phy_close_rf` run and
-/// `PHY` is released; the sensor's switch-off (`phy_xpd_tsens`, the
-/// override's release) is its owner's, after this close. The registration stays, for [`wake`]. A failure,
-/// the temperature observation's among them, takes the PHY down.
-pub fn close<'p, 'a, T, P>(
-    open: RfOpen<'p, 'a, T>,
-    sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
-    _platform: &mut P,
-) -> Result<RfClosed<'p, 'a, T>, PhyFault>
+impl<'g, 'a, T, P> RfOpen<'g, 'a, T, P>
+where
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    P: RadioPlacement,
+{
+    /// The PHY's registers while RF is open: a probe's reading of what the
+    /// hardware holds.
+    pub fn hardware(&mut self) -> PhyHardware<'_, P> {
+        self.place.module.clocked().into_hardware()
+    }
+
+    /// A channel tuned by `tune` over the place, which does not wait: the
+    /// view comes back on `request`; a failure leaves RF out, so no view
+    /// names a channel the hardware does not hold.
+    pub(in crate::target_port) fn tune_with(
+        self,
+        request: ChannelRequest,
+        tune: impl FnOnce(&mut PhyPlace<'a, T, P>, ChannelRequest) -> Result<(), PhyFault>,
+    ) -> Result<Self, PhyFault> {
+        let Self { place, .. } = self;
+        place.rf = RfState::Out;
+        tune(place, request)?;
+        place.rf = RfState::Open(request);
+        Ok(Self {
+            place,
+            channel: request,
+        })
+    }
+
+    /// Measure the temperature for a tracking pass: the sensor read once
+    /// (the vendor's last child of `phy_param_track_tot`, made before the
+    /// pass here), its value and window kept in the state as the record of
+    /// what was measured and when, and given as the [`Measured`] a decision
+    /// is made on. The children of the pass read the temperature from the
+    /// state, which this writes.
+    ///
+    /// # Errors
+    ///
+    /// The reading's: the sensor's wait ran out, its site in the record. RF
+    /// stays open; nothing of the pass ran.
+    pub fn measure_temperature<O: PhyObserver>(
+        &mut self,
+        sensor: &PoweredTemperature<'_, P>,
+        observer: &mut O,
+    ) -> Result<Measured, PhyFault> {
+        let PhyPlace {
+            module,
+            state,
+            timer,
+            ..
+        } = &mut *self.place;
+        let mut clocked = module.clocked();
+        super::pass::measure(*timer, &mut clocked.sensed(sensor), state, observer)
+    }
+
+    /// Run one tracking pass with the protocols running, as the vendor's
+    /// `phy_param_track_tot` does under its PHY lock, each branch as
+    /// `decided` names it: the guard's domain serializes the radio, and the
+    /// tracking graph brackets its RF-sensitive regions with the
+    /// grant-protect request. The pass's instant is the state's last
+    /// tracking.
+    ///
+    /// A plain function: every child of the pass is one, and no wait leaves
+    /// through the timer; the caller's level is held off for the pass's
+    /// length.
+    ///
+    /// # Errors
+    ///
+    /// A child's. RF is out.
+    pub fn track<O: PhyObserver>(
+        self,
+        sensor: &PoweredTemperature<'_, P>,
+        mut observer: O,
+        decided: Decided,
+    ) -> Result<(Self, PhyParamTrackingOutcome), PhyFault> {
+        let Self { place, channel } = self;
+        place.rf = RfState::Out;
+        let PhyPlace {
+            module,
+            state,
+            timer,
+            ..
+        } = &mut *place;
+        let timer = *timer;
+        let outcome = {
+            let mut clocked = module.clocked();
+            let mut loan = clocked.loan();
+            let (registers, mut grant) = loan.hardware_and_grant();
+            let mut registers = oer_chips_esp32s31_hal::system::owner::SensedHardware::new(
+                registers.reborrow(),
+                sensor.reader(),
+            );
+            super::pass::pass::<_, _, _, _>(
+                timer,
+                &mut registers,
+                &mut grant,
+                &mut observer,
+                state,
+                channel,
+                decided,
+            )?
+        };
+        state.mark_tracked(oer_portable_clock::Clock::now(timer));
+        place.rf = RfState::Open(channel);
+        Ok((Self { place, channel }, outcome))
+    }
+}
+
+impl<'g, 'a, T, P> RfOpen<'g, 'a, T, P>
 where
     T: oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    P: RadioPlacement,
 {
-    open.close_with(|parts, on| {
-        let timer = parts.timer;
-        let closed = {
-            let mut registers = parts.module.sensed(&on, sensor);
+    /// Close RF: the last `esp_phy_disable`. The temperature preflight (over
+    /// the powered `sensor` lent for this operation) and `phy_close_rf` run
+    /// and `PHY` is released; the sensor's switch-off (`phy_xpd_tsens`, the
+    /// override's release) is its owner's, after this close. The
+    /// registration stays, for [`RfClosed::wake`].
+    ///
+    /// # Errors
+    ///
+    /// The temperature observation's or the close's. RF is out, and the
+    /// module's clocks stay held for the take-down.
+    pub fn close(
+        self,
+        sensor: &PoweredTemperature<'_, P>,
+    ) -> Result<RfClosed<'g, 'a, T, P>, PhyFault> {
+        let Self { place, channel } = self;
+        place.rf = RfState::Out;
+        let PhyPlace {
+            module,
+            state,
+            timer,
+            ..
+        } = &mut *place;
+        let timer = *timer;
+        let mut clocked = module.clocked();
+        {
+            let mut registers = clocked.sensed(sensor);
             // REDUNDANT: `WIFI_ENABLE` written 0 at the close's start, as
             // ESP-IDF's adapter does before `esp_phy_disable`
             // (`esp_phy_disable_wrapper`: `phy_wifi_enable_set(0)`). The close
@@ -235,199 +457,142 @@ where
             // read, has an effect the second does not; it stays until a stand
             // run shows the close without it.
             oer_chips_esp32s31_hal::radio::phy::frequency::disable_wifi(&mut registers);
-            let observed = radio_lifecycle::observe_temperature_with_hal(
-                timer,
-                &mut registers,
-                &mut parts.state,
-            );
+            radio_lifecycle::observe_temperature_with_hal(timer, &mut registers, state)?;
             // The override's release of the sensor after `phy_close_rf`
             // is the sensor's owner's, after this close.
-            observed.and_then(|()| {
-                radio_lifecycle::execute_rf_close_with_hal::<_>(
-                    timer,
-                    &mut registers,
-                    parts.state.record_mut(),
-                )
-            })
-        };
-        closed.map(|()| parts.module.close_clock(on))
-    })
+            radio_lifecycle::execute_rf_close_with_hal::<_>(
+                timer,
+                &mut registers,
+                state.record_mut(),
+            )?;
+        }
+        clocked.release();
+        place.rf = RfState::Closed(channel);
+        Ok(RfClosed { place, channel })
+    }
 }
 
-/// Wake RF from the retained registration: a later first
-/// `esp_phy_enable`. `PHY` and `PHY_CALIBRATION` are held again;
-/// `phy_wakeup_init` restores the registration without calibration and
-/// `PHY_CALIBRATION` is released, whatever the wake's outcome. A failure
-/// takes the PHY down. The owner asks [`crate::owner::tracking_due`] after
-/// it.
-pub async fn wake<'p, 'a, T>(closed: RfClosed<'p, 'a, T>) -> Result<RfOpen<'p, 'a, T>, PhyFault>
+impl<'a, T> RfOpen<'_, 'a, T>
 where
     T: oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
 {
-    closed
-        .wake_with(async |parts: &mut PhyPlace<'a, T>, channel| {
-            let on = parts.module.open_clock();
-            let mut calibrating = parts.module.calibrating(&on);
+    /// Select the Wi-Fi channel: `phy_chip_set_chan`, over the channel
+    /// operation's registers, which the guard's domain and Wi-Fi's client
+    /// lend.
+    ///
+    /// # Errors
+    ///
+    /// The channel's. RF is out.
+    pub fn select_channel<Platform, O: PhyObserver>(
+        self,
+        clocked: &mut WifiClocked,
+        sensor: &PoweredTemperature<'_>,
+        platform: &mut Platform,
+        request: ChannelRequest,
+        observer: &mut O,
+    ) -> Result<Self, PhyFault> {
+        self.tune_with(request, |place, request| {
+            let mut phy = place.module.clocked();
+            let mut channel = clocked.channel_hal(platform, &mut phy, sensor);
+            select_phy_channel_with_hal::<_, _>(
+                place.timer,
+                &mut place.state,
+                request,
+                &mut channel,
+                observer,
+            )
+        })
+    }
+
+    /// Switch the Wi-Fi channel with the MAC's restart around it, over the
+    /// registers the guard's domain and Wi-Fi's client lend.
+    ///
+    /// # Errors
+    ///
+    /// The MAC's, not idle in its polls, or the channel's. RF is out.
+    pub async fn switch_channel<Platform, O: PhyObserver>(
+        self,
+        clocked: &mut WifiClocked,
+        sensor: &PoweredTemperature<'_>,
+        platform: &mut Platform,
+        request: ChannelRequest,
+        observer: &mut O,
+    ) -> Result<Self, PhyFault> {
+        let Self { place, .. } = self;
+        place.rf = RfState::Out;
+        {
+            let mut phy = place.module.clocked();
+            let mut channel = clocked.channel_hal(platform, &mut phy, sensor);
+            switch_phy_channel_with_hal_and_mac_restart::<_, _>(
+                place.timer,
+                &mut place.state,
+                request,
+                &mut channel,
+                observer,
+            )
+            .await?;
+        }
+        place.rf = RfState::Open(request);
+        Ok(Self {
+            place,
+            channel: request,
+        })
+    }
+}
+
+impl<'g, 'a, T, P> RfClosed<'g, 'a, T, P>
+where
+    T: oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    P: RadioPlacement,
+{
+    /// Wake RF from the retained registration: a later first
+    /// `esp_phy_enable`. `PHY` and `PHY_CALIBRATION` are held again;
+    /// `phy_wakeup_init` restores the registration without calibration, on
+    /// the channel RF was closed on, and `PHY_CALIBRATION` is released,
+    /// whatever the wake's outcome. The owner asks
+    /// [`crate::owner::tracking_due`] after it.
+    ///
+    /// # Errors
+    ///
+    /// The wake's. RF is out, and the module's clocks stay held for the
+    /// take-down.
+    pub async fn wake(self) -> Result<RfOpen<'g, 'a, T, P>, PhyFault> {
+        let Self { place, channel } = self;
+        place.rf = RfState::Out;
+        {
+            let PhyPlace {
+                module,
+                state,
+                timer,
+                ..
+            } = &mut *place;
+            let mut clocked = module.clocked();
+            let mut calibrating = clocked.calibrating();
             let woken = radio_lifecycle::execute_rf_wake_with_hal(
-                parts.timer,
-                &mut calibrating.hardware(&on),
-                &mut parts.state,
+                *timer,
+                &mut calibrating.hardware(),
+                state,
                 channel,
             )
             .await;
             drop(calibrating);
-            if woken.is_ok() {
-                // REDUNDANT: `WIFI_ENABLE` written 1 at the open's end, as ESP-IDF's
-                // adapter does after `esp_phy_enable` (`esp_phy_enable_wrapper`:
-                // `phy_wifi_enable_set(1)`). The open has set it already: `phy_bb_init`
-                // (the registration) and `phy_wakeup_init` (the wake) each call
-                // `phy_wifi_enable_set(1)` (oer-notes research/685, the addendum;
-                // `cargo vendor-run registration` and `wake`). Not known: whether the
-                // second write of a held value has an effect; it stays until a stand run
-                // shows the open without it.
-                oer_chips_esp32s31_hal::radio::phy::frequency::enable_wifi(
-                    &mut parts.module.hardware(&on),
-                );
-            }
-            woken.map(|()| on)
-        })
-        .await
+            woken?;
+            // REDUNDANT: `WIFI_ENABLE` written 1 at the open's end, as ESP-IDF's
+            // adapter does after `esp_phy_enable` (`esp_phy_enable_wrapper`:
+            // `phy_wifi_enable_set(1)`). The open has set it already: `phy_bb_init`
+            // (the registration) and `phy_wakeup_init` (the wake) each call
+            // `phy_wifi_enable_set(1)` (oer-notes research/685, the addendum;
+            // `cargo vendor-run registration` and `wake`). Not known: whether the
+            // second write of a held value has an effect; it stays until a stand run
+            // shows the open without it.
+            oer_chips_esp32s31_hal::radio::phy::frequency::enable_wifi(&mut clocked.hardware());
+        }
+        place.rf = RfState::Open(channel);
+        Ok(RfOpen { place, channel })
+    }
 }
 
-/// Select the Wi-Fi channel: `phy_chip_set_chan`, over the channel
-/// operation's registers, which the guard's domain and Wi-Fi's client
-/// lend.
-pub fn select_channel<'p, 'a, T, P, O>(
-    open: RfOpen<'p, 'a, T>,
-    clocked: &mut WifiClocked,
-    sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
-    platform: &mut P,
-    request: ChannelRequest,
-    observer: &mut O,
-) -> Result<RfOpen<'p, 'a, T>, PhyFault>
-where
-    T: oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
-    O: PhyObserver,
-{
-    open.tune_with(request, |parts: &mut PhyPlace<'a, T>, on, request| {
-        let mut channel = clocked.channel_hal(platform, &mut parts.module, on, sensor);
-        select_phy_channel_with_hal::<_, _>(
-            parts.timer,
-            &mut parts.state,
-            request,
-            &mut channel,
-            observer,
-        )
-    })
-}
-
-/// Switch the Wi-Fi channel with the MAC's restart around it, over the
-/// registers the guard's domain and Wi-Fi's client lend.
-pub async fn switch_channel<'p, 'a, T, P, O>(
-    open: RfOpen<'p, 'a, T>,
-    clocked: &mut WifiClocked,
-    sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
-    platform: &mut P,
-    request: ChannelRequest,
-    observer: &mut O,
-) -> Result<RfOpen<'p, 'a, T>, PhyFault>
-where
-    T: oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
-    O: PhyObserver,
-{
-    open.tune(request, async |parts: &mut PhyPlace<'a, T>, on, request| {
-        let mut channel = clocked.channel_hal(platform, &mut parts.module, on, sensor);
-        switch_phy_channel_with_hal_and_mac_restart::<_, _>(
-            parts.timer,
-            &mut parts.state,
-            request,
-            &mut channel,
-            observer,
-        )
-        .await
-    })
-    .await
-}
-
-/// Measure the temperature for a tracking pass: the sensor read once
-/// (the vendor's last child of `phy_param_track_tot`, made before the pass
-/// here), its value and window kept in the state as the record of what was
-/// measured and when, and given as the [`Measured`] a decision is made on.
-/// The children of the pass read the temperature from the state, which
-/// this writes.
-///
-/// # Errors
-///
-/// The reading's: the sensor's wait ran out, its site in the record. The
-/// PHY stays open; nothing of the pass ran.
-pub fn measure_temperature<T, O>(
-    open: &mut RfOpen<'_, '_, T>,
-    sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
-    observer: &mut O,
-) -> Result<Measured, PhyFault>
-where
-    T: oer_portable_settle::SettleCounter + oer_portable_clock::Clock + crate::wait::WaitTally,
-    O: PhyObserver,
-{
-    let (parts, on) = open.parts_and_clock();
-    let timer = parts.timer;
-    let mut loan = parts.module.loan(on);
-    let (registers, _grant) = loan.hardware_and_grant();
-    let mut registers = oer_chips_esp32s31_hal::system::owner::SensedHardware::new(
-        registers.reborrow(),
-        sensor.reader(),
-    );
-    super::pass::measure(timer, &mut registers, &mut parts.state, observer)
-}
-
-/// Run one tracking pass with the protocols running, as the vendor's
-/// `phy_param_track_tot` does under its PHY lock, each branch as `decided`
-/// names it: the guard's domain serializes the radio, and the tracking
-/// graph brackets its RF-sensitive regions with the grant-protect request.
-/// The pass's instant is the state's last tracking.
-///
-/// A plain function: every child of the pass is one, and no wait leaves
-/// through the timer; the caller's level is held off for the pass's
-/// length.
-pub fn track<'p, 'a, T, O>(
-    mut open: RfOpen<'p, 'a, T>,
-    sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
-    mut observer: O,
-    decided: Decided,
-) -> Result<(RfOpen<'p, 'a, T>, PhyParamTrackingOutcome), PhyFault>
-where
-    T: oer_portable_settle::SettleCounter + oer_portable_clock::Clock + crate::wait::WaitTally,
-    O: PhyObserver,
-{
-    let channel = open.1;
-    let (parts, on) = open.parts_and_clock();
-    let timer = parts.timer;
-    let result: Result<_, PhyFault> = {
-        let mut loan = parts.module.loan(on);
-        let (registers, mut grant) = loan.hardware_and_grant();
-        let mut registers = oer_chips_esp32s31_hal::system::owner::SensedHardware::new(
-            registers.reborrow(),
-            sensor.reader(),
-        );
-        let registers = &mut registers;
-        super::pass::pass::<_, _, _, _>(
-            timer,
-            registers,
-            &mut grant,
-            &mut observer,
-            &mut parts.state,
-            channel,
-            decided,
-        )
-    };
-    let outcome = result?;
-    parts
-        .state
-        .mark_tracked(oer_portable_clock::Clock::now(timer));
-    Ok((open, outcome))
-}
-
-/// The take-down's hardware, the core's destructor, in the reverse of the
+/// The take-down's hardware, the guard's destructor, in the reverse of the
 /// set-up's order, inside the module's take-down frame
 /// ([`PhyModule::take_down`]):
 ///

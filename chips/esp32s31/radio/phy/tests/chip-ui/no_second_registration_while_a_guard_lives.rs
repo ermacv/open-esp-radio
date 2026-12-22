@@ -14,17 +14,16 @@ where
         + oer_portable_clock::Clock
         + WaitTally,
 {
-    let Ok(registered) =
+    let Ok(phy) =
         oer_chips_esp32s31_radio_phy::register(&mut *place, sensor, NoopPhyObserver).await
     else {
         return;
     };
-    let open = registered.open;
     #[cfg(ui_reject)]
     let _again = oer_chips_esp32s31_radio_phy::register(
         &mut *place, // ui-error: E0499
         sensor,
         NoopPhyObserver,
     );
-    let _ = open.state();
+    let _ = phy.state();
 }
