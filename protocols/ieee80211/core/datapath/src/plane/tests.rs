@@ -1,7 +1,7 @@
 //! The plane over the model port.
 
 use super::*;
-use crate::cost::transmission_micros;
+use crate::cost::{PsduOctets, transmission_air};
 use crate::events::DataLoss;
 use crate::model::{FixedDraws, Installed, StationPort, installed};
 use core::num::{NonZeroU8, NonZeroU16};
@@ -873,12 +873,13 @@ fn member_alone(model: Installed<'_>) {
 
 /// The PSDU of an open QoS data MPDU of [`PAYLOAD`] octets: its front, its
 /// payload and its FCS.
-const PSDU: u32 = (OPEN_FRONT + PAYLOAD + FCS_LEN) as u32;
+const PSDU: PsduOctets = PsduOctets((OPEN_FRONT + PAYLOAD + FCS_LEN) as u32);
 
 /// What `frames` such MPDUs take in an aggregate: each a delimiter, itself
 /// and its padding to four octets, the last without padding.
-const fn aggregate_octets(frames: u32) -> u32 {
-    (frames - 1) * (4 + PSDU.next_multiple_of(4)) + 4 + PSDU
+const fn aggregate_octets(frames: u32) -> PsduOctets {
+    let PsduOctets(one) = PSDU;
+    PsduOctets((frames - 1) * (4 + one.next_multiple_of(4)) + 4 + one)
 }
 
 fn cost_split(model: Installed<'_>) {
@@ -893,23 +894,20 @@ fn cost_split(model: Installed<'_>) {
     let settled = world.settle();
     assert_eq!(world.returned_sequences(), [0, 2]);
     // The whole attempt, once, for its TID: its PPDU and BlockAck.
-    let whole = transmission_micros(ht(), aggregate_octets(3), TxResponse::BlockAck).unwrap();
+    let whole = transmission_air(ht(), aggregate_octets(3), TxResponse::BlockAck).unwrap();
     assert_eq!(
         (settled.tid, settled.cost),
-        (
-            BE,
-            TxEstimate::Estimated(Duration::from_micros(u64::from(whole)))
-        )
+        (BE, TxEstimate::Estimated(whole))
     );
     // The kept frame alone: no frame after it joins, so it goes single.
     let (went, frames) = world.publish();
     assert_eq!((went, frames.len()), (Went::Single, 1));
     let settled = world.settle();
     assert_eq!(world.returned_sequences(), [1]);
-    let alone = transmission_micros(world.single.get(), PSDU, TxResponse::Ack).unwrap();
+    let alone = transmission_air(world.single.get(), PSDU, TxResponse::Ack).unwrap();
     assert_eq!(
         settled.cost,
-        TxEstimate::Estimated(Duration::from_micros(u64::from(alone))),
+        TxEstimate::Estimated(alone),
         "the retry's own attempt"
     );
     assert_eq!(world.costs.len(), 2);
@@ -921,13 +919,8 @@ fn cost_single(model: Installed<'_>) {
     world.publish();
     world.settle();
     assert_eq!(world.returned_sequences(), [0]);
-    let once = transmission_micros(world.single.get(), PSDU, TxResponse::Ack).unwrap();
-    assert_eq!(
-        world.costs,
-        [TxEstimate::Estimated(Duration::from_micros(u64::from(
-            once
-        )))]
-    );
+    let once = transmission_air(world.single.get(), PSDU, TxResponse::Ack).unwrap();
+    assert_eq!(world.costs, [TxEstimate::Estimated(once)]);
     // Withdrawn frames that never went leave with no attempt to charge.
     world.taken(1, BE);
     world.plane.withdraw_unpublished(&mut world.port, &mut ());
@@ -954,13 +947,10 @@ fn cost_unknown(model: Installed<'_>) {
     world.publish();
     world.settle();
     assert_eq!(world.returned_sequences(), [2, 3]);
-    let whole = transmission_micros(ht(), aggregate_octets(2), TxResponse::BlockAck).unwrap();
+    let whole = transmission_air(ht(), aggregate_octets(2), TxResponse::BlockAck).unwrap();
     assert_eq!(
         world.costs,
-        [
-            TxEstimate::Unknown,
-            TxEstimate::Estimated(Duration::from_micros(u64::from(whole)))
-        ]
+        [TxEstimate::Unknown, TxEstimate::Estimated(whole)]
     );
 }
 
@@ -1577,7 +1567,9 @@ fn air_of(frames: &[Vec<u8>]) -> u64 {
     // Of 538 octets each: 544 with its delimiter and padding.
     assert!(frames.iter().all(|frame| frame.len() + FCS_LEN == 538));
     let octets = frames.len() as u32 * 544 - 2;
-    u64::from(transmission_micros(ht_mcs0(), octets, TxResponse::BlockAck).unwrap())
+    transmission_air(ht_mcs0(), PsduOctets(octets), TxResponse::BlockAck)
+        .unwrap()
+        .as_micros()
 }
 
 /// Eight frames of a category at MCS 0, 670 us each: the standard's voice
@@ -1638,11 +1630,8 @@ fn short_frames(model: Installed<'_>, rate: PhyRate, count: usize, octets: u32) 
     }
     let (went, frames) = world.publish();
     assert_eq!((went, frames.len()), (Went::Aggregate, count));
-    let whole = transmission_micros(rate, octets, TxResponse::BlockAck).unwrap();
-    assert_eq!(
-        world.settle().cost,
-        TxEstimate::Estimated(Duration::from_micros(u64::from(whole)))
-    );
+    let whole = transmission_air(rate, PsduOctets(octets), TxResponse::BlockAck).unwrap();
+    assert_eq!(world.settle().cost, TxEstimate::Estimated(whole));
 }
 
 /// At 72.2 Mb/s 16 us are 145 octets, 148 with whole delimiters: two such
@@ -1794,7 +1783,7 @@ fn mpdu_lengths(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
     world.taken(0, BE);
     let record = world.port.queued(BEST_EFFORT)[0];
-    assert_eq!(u32::from(record.psdu), PSDU);
+    assert_eq!(PsduOctets(record.psdu.into()), PSDU);
     let (_, frames) = world.publish();
     assert_eq!(frames[0].len(), OPEN_FRONT + PAYLOAD);
     assert_eq!(

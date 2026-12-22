@@ -27,7 +27,7 @@ use oer_protocols_ieee80211_wire::frame::set_retry_bit;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
-use crate::cost::{aggregate_cost, single_cost};
+use crate::cost::{PsduOctets, aggregate_cost, single_cost};
 
 /// The plan of a single MPDU the engine publishes: the one transmission's
 /// stage, which its retry plan gives by the frame's attempts.
@@ -317,12 +317,12 @@ enum Psdu {
 
 impl Psdu {
     /// Its octets.
-    const fn octets(self) -> u32 {
-        match self {
+    const fn octets(self) -> PsduOctets {
+        PsduOctets(match self {
             Self::Nothing => 0,
             Self::Single(octets) => octets as u32,
             Self::Aggregate(length) => length.octets(),
-        }
+        })
     }
 }
 

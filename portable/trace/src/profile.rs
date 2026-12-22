@@ -9,6 +9,8 @@
 //! [`Thinning`] buffer, which covers a window of any length with its fixed
 //! number of samples.
 
+use oer_portable_time::Duration;
+
 use crate::event::{Channel, Domain, Event, Kind};
 
 /// One scheduled tick of a sampler: where the hart was when it fired.
@@ -137,7 +139,7 @@ const fn tick_of(mark: u32) -> u32 {
 /// last, when its tick is that sample's: the sampler reports both of one
 /// tick together, so a tick the stride drops drops both.
 pub struct Thinning<const N: usize> {
-    period_us: u32,
+    period: Duration,
     ticks: u32,
     stride: u32,
     /// Slots written, up to `N`.
@@ -165,7 +167,7 @@ impl<const N: usize> Thinning<N> {
     pub const fn new() -> Self {
         let () = Self::GEOMETRY;
         Self {
-            period_us: 0,
+            period: Duration::ZERO,
             ticks: 0,
             stride: 1,
             kept: 0,
@@ -176,9 +178,9 @@ impl<const N: usize> Thinning<N> {
         }
     }
 
-    /// Forget the last window for one sampled every `period_us`.
-    pub fn restart(&mut self, period_us: u32) {
-        self.period_us = period_us;
+    /// Forget the last window for one sampled every `period`.
+    pub fn restart(&mut self, period: Duration) {
+        self.period = period;
         self.ticks = 0;
         self.stride = 1;
         self.kept = 0;
@@ -278,8 +280,8 @@ impl<const N: usize> Thinning<N> {
     }
 
     /// The sampling period.
-    pub fn period_us(&self) -> u32 {
-        self.period_us
+    pub fn period(&self) -> Duration {
+        self.period
     }
 
     /// The ticks the window held.
@@ -338,7 +340,7 @@ mod tests {
 
     fn recorded(ticks: u32) -> Box<Thinning<N>> {
         let mut buffer = Box::new(Thinning::<N>::new());
-        buffer.restart(1000);
+        buffer.restart(Duration::from_millis(1));
         for tick in 0..ticks {
             let sample = PcSample::new(tick, 0x4000_0000 + tick * 4, (tick % 3) as u8).unwrap();
             buffer.record(sample);
@@ -432,7 +434,7 @@ mod tests {
     #[test]
     fn a_return_address_follows_its_sample_through_thinning() {
         let mut buffer = Box::new(Thinning::<N>::new());
-        buffer.restart(1000);
+        buffer.restart(Duration::from_millis(1));
         let ticks = N as u32 * 3 + 5;
         for tick in 0..ticks {
             buffer.record(PcSample::new(tick, 0x4000_0000 + tick * 4, 0).unwrap());
@@ -457,7 +459,7 @@ mod tests {
     #[test]
     fn a_return_sample_without_its_sample_is_dropped() {
         let mut buffer = Box::new(Thinning::<N>::new());
-        buffer.restart(1000);
+        buffer.restart(Duration::from_millis(1));
         buffer.record_return(ReturnSample::new(0, 0x4200_0000).unwrap());
         buffer.record(PcSample::new(0, 0x4000_0000, 0).unwrap());
         assert_eq!(buffer.return_address(0), None);
@@ -465,7 +467,7 @@ mod tests {
         // Only once: the next return of the same tick finds no sample.
         buffer.record_return(ReturnSample::new(0, 0x4200_0008).unwrap());
         assert_eq!(buffer.return_address(0), Some(0x4200_0004));
-        buffer.restart(1000);
+        buffer.restart(Duration::from_millis(1));
         buffer.record(PcSample::new(0, 0x4000_0000, 0).unwrap());
         assert_eq!(buffer.return_address(0), None);
     }
@@ -473,15 +475,15 @@ mod tests {
     #[test]
     fn a_restart_forgets_the_last_window() {
         let mut buffer = recorded(N as u32 * 2);
-        buffer.restart(250);
+        buffer.restart(Duration::from_micros(250));
         assert_eq!(
             (
-                buffer.period_us(),
+                buffer.period(),
                 buffer.ticks(),
                 buffer.stride(),
                 buffer.len()
             ),
-            (250, 0, 1, 0)
+            (Duration::from_micros(250), 0, 1, 0)
         );
     }
 }
