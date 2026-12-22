@@ -28,10 +28,15 @@ on:
         default: ""
 
 # A pull request's newer push cancels its older run (its ref is the pull
-# request's); runs of a branch queue behind each other; runs of different
-# refs never touch.
+# request's); the pushes of a branch queue behind each other; runs of
+# different refs never touch. A group keeps one waiting run and drops it for a
+# newer one, so the daily run and one by hand have a group apart from the
+# pushes': no merge drops the chip's job. A package's mutants have theirs.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: >-
+    ci-${{ github.ref }}-${{
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      && format('chip-{0}', inputs.mutants-package) || 'push' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The runs read the repository and write nothing to it; a pull request from
