@@ -279,7 +279,7 @@ fn run(case: Case, seed: u64) -> (End, u64) {
                 && given == case.ours
                 && (finished || matches!(case.we, Closes::AtOnce))
             {
-                net.finish(at(now), &id);
+                net.finish(at(now), &id).unwrap();
                 we_closed = true;
             }
             // Theirs.

@@ -37,14 +37,14 @@ const CHALLENGE: Duration = Duration::from_millis(500);
 const LEAST_SEGMENT: u16 = 48;
 
 /// A connection's state, beside its two stores.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) enum State {
     Opening(Opening),
     Open(Open),
 }
 
 /// SYN-SENT, and SYN-RECEIVED once the peer's SYN crossed ours.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Opening {
     began: Instant,
     /// ISS.
@@ -52,6 +52,7 @@ pub(crate) struct Opening {
     rto: Rto,
     syn: Syn,
     heard: Heard,
+    challenged: Challenged,
 }
 
 /// Where our SYN stands.
@@ -81,7 +82,7 @@ struct PeerSyn {
 }
 
 /// Every synchronized state but TIME-WAIT.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Open {
     ours: Ours,
     theirs: Theirs,
@@ -94,7 +95,7 @@ pub(crate) struct Open {
     challenged: Challenged,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 enum Ours {
     Sending(Sending),
     /// The peer has our FIN: SND.NXT is all that is left.
@@ -160,6 +161,21 @@ enum Challenged {
     At(Instant),
 }
 
+impl Challenged {
+    /// Whether a stranger is answered at `now`, at most one each
+    /// [`CHALLENGE`]: then it was.
+    fn again(&mut self, now: Instant) -> bool {
+        let quiet = match *self {
+            Self::Never => true,
+            Self::At(at) => now >= at.saturating_add(CHALLENGE),
+        };
+        if quiet {
+            *self = Self::At(now);
+        }
+        quiet
+    }
+}
+
 /// The one segment a connection would send now.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Cut {
@@ -177,6 +193,8 @@ pub(crate) struct Arrival<'a> {
     pub(crate) sum: Checksum,
     /// The largest text we take in a segment.
     pub(crate) segment_size: u16,
+    /// The window our SYN says.
+    pub(crate) first_window: Span,
     pub(crate) delayed_ack: Duration,
 }
 
@@ -190,6 +208,12 @@ pub(crate) enum Reaction {
     /// It goes on, and its sender is told of an acknowledgement that cannot
     /// be: a RST with this number.
     Refuses(SequenceNumber),
+    /// It goes on, and its sender is told where it stands, by an
+    /// acknowledgement of these numbers.
+    Tells {
+        sequence: SequenceNumber,
+        acknowledgement: SequenceNumber,
+    },
     /// It ended.
     Ends(Ending),
     /// It ended, and its pair rests in TIME-WAIT.
@@ -248,7 +272,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>
     }
 
     /// The window our SYN says: it is never scaled (RFC 7323, 2.2).
-    fn syn_window() -> Window {
+    pub(crate) fn syn_window() -> Window {
         let most = Window::at_most(ReceiveStore::<'m, B, SIZE, CELLS>::CAPACITY.octets());
         most.field(WindowScale::NONE).window(WindowScale::NONE)
     }
@@ -269,6 +293,7 @@ impl State {
             rto: Rto::new(),
             syn: Syn::New,
             heard: Heard::Nothing,
+            challenged: Challenged::Never,
         })
     }
 
@@ -535,6 +560,20 @@ impl Opening {
             }
             (Control::Reset, Heard::Syn(syn)) if fields.sequence == syn.number.plus(Span::ONE) => {
                 Err(Reaction::Ends(Ending::Refused))
+            }
+            // RFC 5961, 3.2: elsewhere in the window it may be a guess, and
+            // its sender is told where the window is.
+            (Control::Reset, Heard::Syn(syn))
+                if within(
+                    syn.number.plus(Span::ONE),
+                    fields.sequence,
+                    arrival.first_window,
+                ) && self.challenged.again(arrival.now) =>
+            {
+                Err(Reaction::Tells {
+                    sequence: ours,
+                    acknowledgement: syn.number.plus(Span::ONE),
+                })
             }
             (Control::Reset, _) => Err(Reaction::Stays),
             (Control::Synchronize(options), heard) => {
@@ -851,12 +890,7 @@ impl Open {
                 return Ok(Reaction::Stays);
             }
             Verdict::Challenge => {
-                let quiet = match self.challenged {
-                    Challenged::Never => true,
-                    Challenged::At(at) => now >= at.saturating_add(CHALLENGE),
-                };
-                if quiet {
-                    self.challenged = Challenged::At(now);
+                if self.challenged.again(now) {
                     self.owed = Owed::ONCE;
                 }
                 return Ok(Reaction::Stays);

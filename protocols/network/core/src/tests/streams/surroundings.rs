@@ -14,8 +14,9 @@ use super::bench::{
     IRS, Neighbor, OPTIONS, POOL, SIZE, Table, bench, bench_on, remote, terms, text,
 };
 use crate::{
-    BlockPlace, ConnectRefused, ConnectionOptions, Connections, Ending, Interface, NetworkOwner,
-    Progress, Secret, SendRefusal, claim, with_local_network,
+    BlockPlace, ConnectRefused, ConnectionOptions, Connections, EndRefused, Ending, Interface,
+    NetworkOwner, Progress, ReadRefusal, Secret, SendRefusal, StaleConnection, WriteRefusal, claim,
+    with_local_network,
 };
 
 /// Only what opens ends with its neighbor; an open connection asks again
@@ -242,4 +243,44 @@ fn a_connection_ends_with_its_address_and_not_with_an_outage() {
             }
         });
     }
+}
+
+/// A handle of another table names nothing here, and every call says so.
+#[test]
+fn a_handle_of_another_table_is_stale_everywhere() {
+    with_local_network(|right| {
+        let storage = std::boxed::Box::leak(std::boxed::Box::new(
+            [const { BlockPlace::<SIZE>::new() }; POOL],
+        ));
+        let (pool, brand) = claim(right, storage);
+        let mut table: Table<_> = Connections::new(terms(), Secret::new([3, 5]));
+        let mut net: super::bench::Net<'_, _> = NetworkOwner::with_tcp(
+            brand,
+            interface(OUR_IP, 24, None),
+            pool,
+            Port::default(),
+            &mut table,
+        );
+        let first = net.connect(at(0), remote(), OPTIONS).unwrap();
+        let second = net.connect(at(0), remote(), OPTIONS).unwrap();
+        let retired = net.retire();
+        let mut other: Table<_> = Connections::new(terms(), Secret::new([3, 5]));
+        let mut net: super::bench::Net<'_, _> = NetworkOwner::with_tcp(
+            retired.brand,
+            interface(OUR_IP, 24, None),
+            retired.pool,
+            Port::default(),
+            &mut other,
+        );
+        net.connect(at(0), remote(), OPTIONS).unwrap();
+        assert_eq!(net.progress(&first), Err(StaleConnection));
+        assert!(matches!(net.read(&first), Err(ReadRefusal::Stale)));
+        let mut block = net.pool().take().unwrap();
+        block.fill(b"text").unwrap();
+        let refused = net.write(at(0), &first, block).unwrap_err();
+        assert_eq!(refused.reason, WriteRefusal::Stale);
+        assert_eq!(net.finish(at(0), &first), Err(StaleConnection));
+        assert_eq!(net.take_end(first), Err(EndRefused::Stale));
+        assert_eq!(net.abort(at(0), second, &mut ()), Err(StaleConnection));
+    });
 }

@@ -20,8 +20,8 @@ use crate::machine::{
 use crate::payload::Payload;
 use crate::tcp::table::{NoTcp, Streams};
 use crate::tcp::{
-    ConnectRefused, ConnectionId, ConnectionOptions, Connects, End, NoBlock, Progress, Read,
-    StaleConnection, WriteRefused,
+    ConnectRefused, ConnectionId, ConnectionOptions, Connects, End, EndRefused, Progress, Read,
+    ReadRefusal, StaleConnection, WriteRefused,
 };
 
 /// What a retired core hands on, each to its own owner.
@@ -706,14 +706,17 @@ impl<
     /// See [`Core::read`].
     ///
     /// # Errors
-    /// [`NoBlock`].
-    pub fn read(&mut self, id: &ConnectionId<B>) -> Result<Read<'m, B, SIZE>, NoBlock> {
+    /// [`ReadRefusal`].
+    pub fn read(&mut self, id: &ConnectionId<B>) -> Result<Read<'m, B, SIZE>, ReadRefusal> {
         self.core.read(id, &mut self.pool)
     }
 
     /// See [`Core::finish`].
-    pub fn finish(&mut self, now: Instant, id: &ConnectionId<B>) {
-        self.core.finish(now, id, &mut self.pool);
+    ///
+    /// # Errors
+    /// [`StaleConnection`].
+    pub fn finish(&mut self, now: Instant, id: &ConnectionId<B>) -> Result<(), StaleConnection> {
+        self.core.finish(now, id, &mut self.pool)
     }
 
     /// See [`Core::abort`].
@@ -740,8 +743,8 @@ impl<
     /// See [`Core::take_end`].
     ///
     /// # Errors
-    /// The connection, which has not ended.
-    pub fn take_end(&mut self, id: ConnectionId<B>) -> Result<End, ConnectionId<B>> {
+    /// [`EndRefused`], with the connection if it has not ended.
+    pub fn take_end(&mut self, id: ConnectionId<B>) -> Result<End, EndRefused<B>> {
         self.core.take_end(id, &mut self.pool)
     }
 }

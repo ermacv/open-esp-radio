@@ -5,6 +5,7 @@
 //! RFC 6056, 3.3.3 for a connection's port.
 
 use heapless::Vec;
+use oer_portable_bounded::Index;
 use oer_portable_time::Instant;
 use oer_portable_wire::Writer;
 use oer_protocols_ieee802_wire::Eui48;
@@ -27,6 +28,8 @@ use crate::tcp::{
 
 /// SOURCE: RFC 6056, 3.2: the first port that is nobody's by right.
 const FIRST_PORT: u16 = 1024;
+/// How many there are from it on.
+const PORTS: usize = (u16::MAX - FIRST_PORT) as usize + 1;
 
 /// The connections of one interface, in their place: the composition's
 /// memory, lent to a core.
@@ -71,7 +74,7 @@ struct Place<'m, B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize> 
     clippy::large_enum_variant,
     reason = "a place is sized for the connection it may have, and nothing moves it"
 )]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 enum Standing {
     Free,
     Running(Running),
@@ -83,7 +86,7 @@ enum Standing {
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 struct Running {
     serial: Serial,
     pair: Pair,
@@ -169,6 +172,8 @@ pub enum WriteRefusal {
     Full,
     /// The stream was finished, or the connection ended. A final refusal.
     Over,
+    /// As [`StaleConnection`].
+    Stale,
 }
 
 /// What a read finds.
@@ -183,6 +188,25 @@ pub enum Read<'m, B, const SIZE: usize> {
     Finished,
     /// The connection ended without the peer's close.
     Ended(Ending),
+}
+
+/// Why nothing was read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReadRefusal {
+    /// There is text, and it needs a block that the pool has not: the next
+    /// read after one came back has it.
+    NoBlock,
+    /// As [`StaleConnection`].
+    Stale,
+}
+
+/// Why an end was not taken.
+#[derive(Debug, Eq, PartialEq)]
+pub enum EndRefused<B> {
+    /// The connection has not ended: it comes back.
+    Running(ConnectionId<B>),
+    /// As [`StaleConnection`].
+    Stale,
 }
 
 /// How a connection stands.
@@ -206,7 +230,8 @@ pub struct End {
     pub acknowledged: u64,
 }
 
-/// The handle names no connection of this table: its end was taken.
+/// The handle names no connection of this table: another table's core gave
+/// it. A final refusal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaleConnection;
 
@@ -325,30 +350,38 @@ impl<
     }
 
     /// RFC 6056, 3.3.3: a pair of a port nobody has with `remote`. Each pair
-    /// that is taken is one connection's or one wait's, so one more try than
-    /// there are of both finds one: fewer than there are ports.
-    fn pair(&mut self, local: Ipv4Address, remote: Remote) -> Option<Pair> {
+    /// that is taken is one connection's or one wait's, and each try is
+    /// another port, so the try after as many as there are of both is free
+    /// without a look.
+    fn pair(&mut self, local: Ipv4Address, remote: Remote) -> Pair {
         const {
-            if PLACES + WAITS >= (u16::MAX - FIRST_PORT) as usize {
+            if PLACES + WAITS >= PORTS {
                 panic!("there are more ports than pairs");
             }
         }
-        let mut pair = Pair {
+        let offset = self.secret.port_offset(&Pair {
             local,
             port: 0,
             remote,
-        };
-        let offset = self.secret.port_offset(&pair);
-        for _ in 0..=PLACES.saturating_add(WAITS) {
-            let ports = u32::from(u16::MAX - FIRST_PORT).saturating_add(1);
-            let nth = offset.wrapping_add(self.ports).checked_rem(ports)?;
-            self.ports = self.ports.wrapping_add(1);
-            pair.port = FIRST_PORT.saturating_add(u16::try_from(nth).ok()?);
+        });
+        let mut pair = self.next_pair(offset, local, remote);
+        for _ in 0..PLACES.saturating_add(WAITS) {
             if self.is_free(&pair) {
-                return Some(pair);
+                break;
             }
+            pair = self.next_pair(offset, local, remote);
         }
-        None
+        pair
+    }
+
+    fn next_pair(&mut self, offset: u32, local: Ipv4Address, remote: Remote) -> Pair {
+        let nth = offset.wrapping_add(self.ports) as usize;
+        self.ports = self.ports.wrapping_add(1);
+        Pair {
+            local,
+            port: FIRST_PORT.saturating_add(Index::<PORTS>::residue(nth).to_u16()),
+            remote,
+        }
     }
 
     fn owe(&mut self, answer: Answer) -> Result<(), Told> {
@@ -501,6 +534,7 @@ impl<
             segment,
             sum,
             segment_size: reached.segment_size,
+            first_window: Stores::<'m, B, SIZE, BLOCKS, CELLS>::syn_window().span(),
             delayed_ack: self.terms.delayed_ack(),
         };
         let serial = running.serial;
@@ -518,6 +552,18 @@ impl<
                 says: Says::Reset {
                     sequence,
                     acknowledgement: None,
+                },
+            }),
+            Reaction::Tells {
+                sequence,
+                acknowledgement,
+            } => self.owe(Answer {
+                serial: serials.next(),
+                to: reached.from,
+                pair,
+                says: Says::Acknowledges {
+                    sequence,
+                    acknowledgement,
                 },
             }),
             Reaction::Ends(ending) => {
@@ -590,9 +636,10 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>
     Place<'m, B, SIZE, BLOCKS, CELLS>
 {
     fn end<const N: usize>(&mut self, ending: Ending, pool: &mut Pool<'m, B, SIZE, N>) {
-        let Standing::Running(Running { serial, .. }) = self.standing else {
+        let Standing::Running(Running { serial, .. }) = &self.standing else {
             return;
         };
+        let serial = *serial;
         self.stores.send.release(pool);
         if ending != Ending::Finished {
             // RFC 9293, 3.10.7.4 and 3.10.8: "all segment queues should be
@@ -605,9 +652,10 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize, const CELLS: usize>
     /// The place is free, and its end told. A running connection is aborted.
     fn leave<const N: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, N>) -> Option<End> {
         self.end(Ending::Aborted, pool);
-        let Standing::Ended { ending, .. } = self.standing else {
+        let Standing::Ended { ending, .. } = &self.standing else {
             return None;
         };
+        let ending = *ending;
         self.stores.receive.release(pool);
         self.standing = Standing::Free;
         Some(End {
@@ -738,9 +786,9 @@ pub(crate) mod sealed {
     use oer_protocols_network_wire::tcp::Span;
 
     use super::{
-        Answer, Carries, ConnectRefused, ConnectionId, Connections, DueSegment, End, NoSegment,
-        NoTcp, Progress, Reached, Read, Running, Says, SegmentFrame, SegmentText, StaleConnection,
-        Standing, Told, Wanted, Which, WriteRefusal, WriteRefused,
+        Answer, Carries, ConnectRefused, ConnectionId, Connections, DueSegment, End, EndRefused,
+        NoSegment, NoTcp, Progress, Reached, Read, ReadRefusal, Running, Says, SegmentFrame,
+        SegmentText, StaleConnection, Standing, Told, Wanted, Which, WriteRefusal, WriteRefused,
     };
     use crate::block::{Block, Pool};
     use crate::interface::Ipv4;
@@ -832,13 +880,13 @@ pub(crate) mod sealed {
             id: &ConnectionId<B>,
             segment_size: u16,
             pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> Result<Read<'m, B, SIZE>, NoBlock>;
+        ) -> Result<Read<'m, B, SIZE>, ReadRefusal>;
         fn finish<const N: usize>(
             &mut self,
             now: Instant,
             id: &ConnectionId<B>,
             pool: &mut Pool<'m, B, SIZE, N>,
-        );
+        ) -> Result<(), StaleConnection>;
         fn abort<const N: usize>(
             &mut self,
             id: ConnectionId<B>,
@@ -851,7 +899,7 @@ pub(crate) mod sealed {
             &mut self,
             id: ConnectionId<B>,
             pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> Result<End, ConnectionId<B>>;
+        ) -> Result<End, EndRefused<B>>;
     }
 
     impl<'m, B, const SIZE: usize> Streams<'m, B, SIZE> for NoTcp {
@@ -1141,7 +1189,7 @@ pub(crate) mod sealed {
                 hop,
                 options,
             } = wanted;
-            let pair = self.pair(local, remote).ok_or(ConnectRefused::NoPlace)?;
+            let pair = self.pair(local, remote);
             let number = self.secret.first_number(now, &pair);
             let at = self
                 .places
@@ -1171,7 +1219,7 @@ pub(crate) mod sealed {
         ) -> Result<(), WriteRefused<'m, B, SIZE>> {
             let refused = |reason, block| Err(WriteRefused { reason, block });
             let Ok(place) = self.of(id) else {
-                return refused(WriteRefusal::Over, block);
+                return refused(WriteRefusal::Stale, block);
             };
             let Standing::Running(running) = &mut place.standing else {
                 return refused(WriteRefusal::Over, block);
@@ -1203,11 +1251,13 @@ pub(crate) mod sealed {
             id: &ConnectionId<B>,
             segment_size: u16,
             pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> Result<Read<'m, B, SIZE>, NoBlock> {
-            let Ok(place) = self.of(id) else {
-                return Ok(Read::Ended(Ending::Aborted));
-            };
-            let text = place.stores.receive.read(pool)?;
+        ) -> Result<Read<'m, B, SIZE>, ReadRefusal> {
+            let place = self.of(id).map_err(|StaleConnection| ReadRefusal::Stale)?;
+            let text = place
+                .stores
+                .receive
+                .read(pool)
+                .map_err(|NoBlock| ReadRefusal::NoBlock)?;
             if let Standing::Running(Running {
                 state: State::Open(open),
                 ..
@@ -1237,18 +1287,17 @@ pub(crate) mod sealed {
             now: Instant,
             id: &ConnectionId<B>,
             pool: &mut Pool<'m, B, SIZE, N>,
-        ) {
-            let Ok(place) = self.of(id) else {
-                return;
-            };
+        ) -> Result<(), StaleConnection> {
+            let place = self.of(id)?;
             let Standing::Running(running) = &mut place.standing else {
-                return;
+                return Ok(());
             };
             match &mut running.state {
                 // RFC 9293, 3.10.4: SYN-SENT is deleted.
                 State::Opening(_) => place.end(Ending::Aborted, pool),
                 State::Open(open) => open.finish(now, &place.stores.send, &running.options),
             }
+            Ok(())
         }
 
         fn abort<const N: usize>(
@@ -1309,13 +1358,12 @@ pub(crate) mod sealed {
             &mut self,
             id: ConnectionId<B>,
             pool: &mut Pool<'m, B, SIZE, N>,
-        ) -> Result<End, ConnectionId<B>> {
-            match self.of(&id) {
-                Ok(place) if matches!(place.standing, Standing::Ended { .. }) => {
-                    place.leave(pool).ok_or(id)
-                }
-                _ => Err(id),
+        ) -> Result<End, EndRefused<B>> {
+            let place = self.of(&id).map_err(|StaleConnection| EndRefused::Stale)?;
+            if matches!(place.standing, Standing::Running(_)) {
+                return Err(EndRefused::Running(id));
             }
+            place.leave(pool).ok_or(EndRefused::Stale)
         }
     }
 }

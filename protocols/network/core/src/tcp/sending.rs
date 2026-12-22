@@ -21,7 +21,7 @@ const OVERRIDE: Duration = Duration::from_millis(500);
 pub(crate) const R1: u8 = 3;
 
 /// The state of our half.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Sending {
     fin: Fin,
     /// The next number to send, first time or again. The timer moves it back

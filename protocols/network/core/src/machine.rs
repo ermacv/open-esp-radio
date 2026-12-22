@@ -42,8 +42,8 @@ use crate::serial::{Serial, Serials};
 use crate::tcp::connection::Works;
 use crate::tcp::table::{Carries, NoTcp, Reached, SegmentText, Streams, Told, Wanted, Which};
 use crate::tcp::{
-    ConnectRefused, ConnectionId, ConnectionOptions, Connects, Dropped, End, NoBlock, Progress,
-    Read, StaleConnection, WriteRefused,
+    ConnectRefused, ConnectionId, ConnectionOptions, Connects, Dropped, End, EndRefused, Progress,
+    Read, ReadRefusal, StaleConnection, WriteRefused,
 };
 use oer_protocols_network_port::{Held, Slot};
 
@@ -3431,26 +3431,30 @@ impl<
     /// [`Pool::give`].
     ///
     /// # Errors
-    /// [`NoBlock`].
+    /// [`ReadRefusal`].
     pub fn read<const BLOCKS: usize>(
         &mut self,
         id: &ConnectionId<B>,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) -> Result<Read<'m, B, SIZE>, NoBlock> {
+    ) -> Result<Read<'m, B, SIZE>, ReadRefusal> {
         let segment_size = self.segment_size();
         self.tcp.read(id, segment_size, pool)
     }
 
     /// The application sends no more on `id`: a FIN goes behind what it
     /// gave. Reading goes on until the peer's own.
+    ///
+    /// # Errors
+    /// [`StaleConnection`].
     pub fn finish<const BLOCKS: usize>(
         &mut self,
         now: Instant,
         id: &ConnectionId<B>,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) {
-        self.tcp.finish(now, id, pool);
+    ) -> Result<(), StaleConnection> {
+        self.tcp.finish(now, id, pool)?;
         self.forget_unneeded();
+        Ok(())
     }
 
     /// End `id` now: its blocks go home, its place is free, and its peer is
@@ -3494,12 +3498,12 @@ impl<
     /// nobody read goes home.
     ///
     /// # Errors
-    /// The connection, which has not ended.
+    /// [`EndRefused`], with the connection if it has not ended.
     pub fn take_end<const BLOCKS: usize>(
         &mut self,
         id: ConnectionId<B>,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) -> Result<End, ConnectionId<B>> {
+    ) -> Result<End, EndRefused<B>> {
         self.tcp.take_end(id, pool)
     }
 }

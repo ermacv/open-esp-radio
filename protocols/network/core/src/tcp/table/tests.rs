@@ -27,7 +27,7 @@ fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
             address: Ipv4Address::new([192, 0, 2, 2]),
             port: 80,
         };
-        let first = table.pair(local, remote).unwrap();
+        let first = table.pair(local, remote);
         table.ports = 0;
         let resting = Resting {
             next: SequenceNumber::new(0),
@@ -55,11 +55,11 @@ fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
         let second = running.pair;
         assert_ne!(second, first);
         table.ports = 0;
-        let third = table.pair(local, remote).unwrap();
+        let third = table.pair(local, remote);
         assert!(third != first && third != second);
         // Another remote has its own ports.
         table.ports = 0;
         let elsewhere = Remote { port: 81, ..remote };
-        assert!(table.pair(local, elsewhere).is_some());
+        assert_ne!(table.pair(local, elsewhere).port, first.port);
     });
 }
