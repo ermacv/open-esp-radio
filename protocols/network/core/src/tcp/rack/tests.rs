@@ -242,3 +242,38 @@ fn a_probe_that_mended_a_loss_is_told_by_what_follows() {
         assert_eq!(last, mended, "row {nth}");
     }
 }
+
+/// 6.2, step 2: "in ascending order of Segment.xmit_ts". Of what one
+/// acknowledgement tells of, the segment that went last gives the round trip,
+/// wherever it lies in the stream.
+#[test]
+fn the_round_trip_is_of_the_segment_that_went_last() {
+    let (mut rack, rto) = path();
+    let mut places = Flight::<4>::new();
+    let flight = places.view_mut();
+    flight.begin(number(0));
+    for (from, to, sent) in [(0, 10, 0), (10, 20, 0), (20, 30, 0), (30, 40, 150)] {
+        flight.goes(number(from), number(to), at(sent));
+    }
+    flight.lose_first();
+    flight.goes(number(0), number(10), at(200));
+    // The repeat, which took 100 ms, and the third, which went at 0.
+    flight.acknowledge(number(10), &[block(20, 30)], |segment| {
+        rack.delivered(at(300), segment);
+    });
+    let found = rack.detect(at(300), Mood::Recovering, &rto, flight);
+    // The last went before the repeat, and more than 100 ms ago.
+    assert_eq!((found.latest, found.settles), (Some(at(150)), None));
+}
+
+/// 6.2, step 3: every segment that arrived moves RACK.fack, also a repeat
+/// that says nothing of the time.
+#[test]
+fn a_repeat_answered_too_soon_still_moves_what_is_there() {
+    let (mut rack, rto) = path();
+    rack.delivered(at(150), &segment(20, 100, Times::Again));
+    // One that went once arrives below it: the order is broken.
+    rack.delivered(at(151), &segment(10, 0, Times::Once));
+    let window = rack.window(Mood::Recovering, 0, &rto);
+    assert_eq!(window.as_micros() / 1000, 25);
+}
