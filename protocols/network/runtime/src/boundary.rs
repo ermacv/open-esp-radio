@@ -4,4 +4,13 @@
 //! entry's channel. This is the one place that says so. An end that would leave
 //! the executor does not build.
 
-pub use oer_portable_hand_over::one_executor::{Queue, Receiver, Sender};
+pub use oer_portable_hand_over::one_executor::{Bell, Latest, Queue, Receiver, Sender};
+
+/// Put `value` in the slot it has: each lane is as deep as what can enter it,
+/// which stands at the lane.
+pub(crate) fn put<T, const DEPTH: usize>(lane: &Sender<'_, T, DEPTH>, value: T) {
+    // Not refused, by that count.
+    if let Err(refused) = lane.try_send(value) {
+        drop(refused);
+    }
+}

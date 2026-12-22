@@ -2468,6 +2468,7 @@ name = "oer-protocols-network-runtime"
 version = "0.1.0"
 dependencies = [
  "embassy-futures",
+ "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-events",
  "oer-portable-hand-over",

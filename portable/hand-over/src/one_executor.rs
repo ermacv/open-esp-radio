@@ -31,7 +31,7 @@
 #![forbid(unsafe_code)]
 
 use core::cell::Cell;
-use core::task::{Context, Waker};
+use core::task::{Context, Poll, Waker};
 
 use crate::waking::{
     NotifyCell, QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSendPermit,
@@ -76,6 +76,98 @@ impl QueueNotify for TaskWaker {
         if let Some(waker) = self.waker.take() {
             waker.wake();
         }
+    }
+}
+
+/// How often something happened, for one task that waits for it: a queue of
+/// nothing but its count. Whoever has it may ring.
+pub struct Bell {
+    rung: Cell<u32>,
+    waker: TaskWaker,
+}
+
+impl Bell {
+    /// Not rung.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            rung: Cell::new(0),
+            waker: TaskWaker::EMPTY,
+        }
+    }
+
+    /// Once more, and tell who waits.
+    pub fn ring(&self) {
+        self.rung.set(self.rung.get().saturating_add(1));
+        self.waker.notify();
+    }
+
+    /// How often it rang since the count was last [taken](Self::take).
+    #[must_use]
+    pub const fn count(&self) -> u32 {
+        self.rung.get()
+    }
+
+    /// That count, which begins anew.
+    pub fn take(&self) -> u32 {
+        self.rung.replace(0)
+    }
+
+    /// Whether it rang since then; if not, `cx` hears the next.
+    pub fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
+        self.waker.register(cx);
+        if self.count() == 0 {
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    }
+}
+
+impl Default for Bell {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The last value one side said, for one that reads it: what came between is
+/// not told.
+pub struct Latest<T: Copy> {
+    value: Cell<T>,
+    said: Bell,
+}
+
+impl<T: Copy> Latest<T> {
+    /// `value`, with nothing said.
+    #[must_use]
+    pub const fn new(value: T) -> Self {
+        Self {
+            value: Cell::new(value),
+            said: Bell::new(),
+        }
+    }
+
+    /// It is `value` now.
+    pub fn say(&self, value: T) {
+        self.value.set(value);
+        self.said.ring();
+    }
+
+    /// The value now.
+    #[must_use]
+    pub const fn read(&self) -> T {
+        self.value.get()
+    }
+
+    /// Whether anything was said since [`Self::heard`]; if not, `cx` hears the
+    /// next.
+    pub fn poll_said(&self, cx: &mut Context<'_>) -> Poll<()> {
+        self.said.poll(cx)
+    }
+
+    /// What was said so far is known.
+    pub fn heard(&self) {
+        self.said.take();
     }
 }
 

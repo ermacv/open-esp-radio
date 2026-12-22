@@ -1,7 +1,8 @@
 //! The service's side of its seats: it hears them, gives them what the core
 //! has for them, and ends with them.
 
-use core::mem::replace;
+use core::array::from_fn;
+use core::mem::{MaybeUninit, replace};
 use core::pin::pin;
 use core::task::{Context, Poll};
 
@@ -15,10 +16,11 @@ use oer_protocols_network_core::{
 use oer_protocols_network_port::FramePort;
 
 use super::lanes::{
-    Answer, Asked, Call, Down, Ears, Grant, Mouth, StreamLanes, Up, down_lane, put, split, up_lane,
+    Answer, Asked, Call, Down, Ears, Grant, Mouth, StreamLanes, Up, down_lane, split, up_lane,
 };
 use super::plan::{Plan, Share, Waiting, largest};
 use super::seat::{NotOpened, Seat, Server};
+use crate::boundary::put;
 
 /// A port to listen on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -293,27 +295,13 @@ impl<
     const READ: usize,
 > SeatStorage<'_, '_, B, SIZE, SEATS, UP, DOWN, READ>
 {
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            lanes: [const { StreamLanes::new() }; SEATS],
-            places: [const { SeatPlace::Empty }; SEATS],
-            listeners: [const { None }; SEATS],
-        }
-    }
-}
-
-impl<
-    B,
-    const SIZE: usize,
-    const SEATS: usize,
-    const UP: usize,
-    const DOWN: usize,
-    const READ: usize,
-> Default for SeatStorage<'_, '_, B, SIZE, SEATS, UP, DOWN, READ>
-{
-    fn default() -> Self {
-        Self::new()
+    /// Made in `place`, where it stays: no service has it yet.
+    pub fn place(place: &mut MaybeUninit<Self>) -> &mut Self {
+        place.write(Self {
+            lanes: from_fn(|_| StreamLanes::empty()),
+            places: from_fn(|_| SeatPlace::Empty),
+            listeners: from_fn(|_| None),
+        })
     }
 }
 
@@ -495,8 +483,8 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
                         self.opened(id, remote);
                     }
                 }
-                Progress::Ended(end) => {
-                    self.not_opened(owner, end);
+                Progress::Ended(_) => {
+                    self.not_opened(owner);
                     return;
                 }
             }
@@ -545,15 +533,17 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
                     *hears = Hears::Finished;
                     put(&self.mouth.down, Down::Finished);
                 }
-                Some(Read::Finished | Read::Nothing | Read::Ended(_)) | None => {}
+                Some(Read::Finished | Read::Nothing | Read::Ended(_)) => {}
+                // There is text, and no block for it now.
+                None => return,
             }
             // Nothing is left to read: an end is the seat's to hear, and its
-            // place in the core is free.
-            if let Progress::Ended(end) = progress
-                && let Stands::Runs { id, .. } = replace(&mut self.stands, Stands::Told)
-            {
-                // It said it ended, so the same end is there.
-                self.ends(owner.take_end(id).unwrap_or(end));
+            // place in the core is free. One that goes on keeps its handle.
+            if let Stands::Runs { id, hears, asks } = replace(&mut self.stands, Stands::Told) {
+                match owner.take_end(id) {
+                    Ok(end) => self.ends(end),
+                    Err(NotEnded(id)) => self.stands = Stands::Runs { id, hears, asks },
+                }
             }
             return;
         }
@@ -568,11 +558,12 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
         };
     }
 
-    fn not_opened<O: Holds<'m, B, SIZE>>(&mut self, owner: &mut O, end: End) {
-        if let Stands::Opening(id, _) = replace(&mut self.stands, Stands::Told) {
-            // It said it ended, so the same end is there.
-            let end = owner.take_end(id).unwrap_or(end);
-            put(&self.mouth.down, Down::Refused(NotOpened::Ended(end)));
+    fn not_opened<O: Holds<'m, B, SIZE>>(&mut self, owner: &mut O) {
+        if let Stands::Opening(id, remote) = replace(&mut self.stands, Stands::Told) {
+            match owner.take_end(id) {
+                Ok(end) => put(&self.mouth.down, Down::Refused(NotOpened::Ended(end))),
+                Err(NotEnded(id)) => self.stands = Stands::Opening(id, remote),
+            }
         }
     }
 }
@@ -852,9 +843,10 @@ pub(crate) mod sealed {
     use oer_protocols_network_core::{Connects, NetEvent, NetworkOwner, Retired, Serves, Streams};
     use oer_protocols_network_port::FramePort;
 
-    use super::super::lanes::{Down, put};
+    use super::super::lanes::Down;
     use super::super::seat::NotOpened;
     use super::{LateSeats, SeatEnd, SeatPlace, Seated, Seats, SeatsLeft, Stands, Words, either};
+    use crate::boundary::put;
 
     /// What a turn of the service asks of its seats.
     pub trait Seating<'m, B, const SIZE: usize, X> {

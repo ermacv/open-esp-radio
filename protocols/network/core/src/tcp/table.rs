@@ -4,7 +4,9 @@
 //! SOURCE: RFC 9293, 3.5.3 (Reset Processing), 3.6.1 (TIME-WAIT) and 3.10;
 //! RFC 6056, 3.3.3 for a connection's port.
 
+use core::array::from_fn;
 use core::marker::PhantomData;
+use core::mem::MaybeUninit;
 
 use heapless::{Deque, Vec, VecView};
 use oer_portable_bounded::Index;
@@ -53,12 +55,14 @@ const PORTS: usize = (u16::MAX - FIRST_PORT) as usize + 1;
 ///
 /// ```
 /// # use oer_protocols_network_core::ConnectionStorage;
-/// let _: ConnectionStorage<'_, '_, (), 64, 2, 2, 2, 2, 1, 1, 1> = ConnectionStorage::new();
+/// let mut place = core::mem::MaybeUninit::uninit();
+/// ConnectionStorage::<'_, '_, (), 64, 2, 2, 2, 2, 1, 1, 1>::place(&mut place);
 /// ```
 ///
 /// ```compile_fail,E0080
 /// # use oer_protocols_network_core::ConnectionStorage;
-/// let _: ConnectionStorage<'_, '_, (), 64, 2, 2, 2, 1, 1, 1, 1> = ConnectionStorage::new();
+/// let mut place = core::mem::MaybeUninit::uninit();
+/// ConnectionStorage::<'_, '_, (), 64, 2, 2, 2, 1, 1, 1, 1>::place(&mut place);
 /// ```
 ///
 /// The numbers end here: a table is of one type whatever they are, so its code
@@ -123,8 +127,9 @@ impl<
     const LISTENERS: usize,
 > ConnectionStorage<'t, 'm, B, SIZE, PLACES, BLOCKS, CELLS, SEGMENTS, WAITS, ANSWERS, LISTENERS>
 {
-    #[must_use]
-    pub const fn new() -> Self {
+    /// Made in `place`, where it stays: no table is over it yet. Its numbers are
+    /// checked when this compiles.
+    pub fn place(place: &mut MaybeUninit<Self>) -> &mut Self {
         const {
             if WAITS == 0 || ANSWERS == 0 {
                 panic!("a table has a wait and an answer");
@@ -139,21 +144,19 @@ impl<
                 panic!("there are more ports than pairs");
             }
         }
-        Self {
-            rings: [const {
-                Rings {
-                    given: Deque::new(),
-                    flight: Flight::new(),
-                    cells: Deque::new(),
-                }
-            }; PLACES],
+        place.write(Self {
+            rings: from_fn(|_| Rings {
+                given: Deque::new(),
+                flight: Flight::new(),
+                cells: Deque::new(),
+            }),
             row: None,
             waits: Vec::new(),
             answers: Vec::new(),
             listeners: Vec::new(),
             halves: Vec::new(),
             table: None,
-        }
+        })
     }
 
     /// The table, with nobody in it, and the proof of what it holds: a step of
@@ -221,11 +224,11 @@ pub type Opened<
 /// fn twice<B: Brand>(right: NetworkClaim<B>, terms: TcpTerms, secret: Secret) {
 ///     let blocks = Box::leak(Box::new([const { BlockPlace::<64>::new() }; 1]));
 ///     let table: &mut ConnectionStorage<'_, '_, B, 64, 1, 1, 1, 1, 1, 1, 1> =
-///         Box::leak(Box::new(ConnectionStorage::new()));
+///         ConnectionStorage::place(Box::leak(Box::new_uninit()));
 ///     let first = claim_with_tcp(right, blocks, table, terms, secret);
 ///     let blocks = Box::leak(Box::new([const { BlockPlace::<64>::new() }; 1]));
 ///     let table: &mut ConnectionStorage<'_, '_, B, 64, 2, 1, 1, 1, 1, 1, 1> =
-///         Box::leak(Box::new(ConnectionStorage::new()));
+///         ConnectionStorage::place(Box::leak(Box::new_uninit()));
 ///     let second = claim_with_tcp(right, blocks, table, terms, secret);
 /// }
 /// ```
@@ -237,7 +240,7 @@ pub type Opened<
 /// fn once<B: Brand>(right: NetworkClaim<B>, terms: TcpTerms, secret: Secret) {
 ///     let blocks = Box::leak(Box::new([const { BlockPlace::<64>::new() }; 1]));
 ///     let table: &mut ConnectionStorage<'_, '_, B, 64, 1, 1, 1, 1, 1, 1, 1> =
-///         Box::leak(Box::new(ConnectionStorage::new()));
+///         ConnectionStorage::place(Box::leak(Box::new_uninit()));
 ///     let first = claim_with_tcp(right, blocks, table, terms, secret);
 /// }
 /// ```
@@ -302,36 +305,6 @@ impl<B, const PLACES: usize, const BLOCKS: usize, const CELLS: usize> Clone
 impl<B, const PLACES: usize, const BLOCKS: usize, const CELLS: usize> Copy
     for Holds<B, PLACES, BLOCKS, CELLS>
 {
-}
-
-impl<
-    B,
-    const SIZE: usize,
-    const PLACES: usize,
-    const BLOCKS: usize,
-    const CELLS: usize,
-    const SEGMENTS: usize,
-    const WAITS: usize,
-    const ANSWERS: usize,
-    const LISTENERS: usize,
-> Default
-    for ConnectionStorage<
-        '_,
-        '_,
-        B,
-        SIZE,
-        PLACES,
-        BLOCKS,
-        CELLS,
-        SEGMENTS,
-        WAITS,
-        ANSWERS,
-        LISTENERS,
-    >
-{
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 /// The connections of one interface, lent to its core: a [`ConnectionStorage`]

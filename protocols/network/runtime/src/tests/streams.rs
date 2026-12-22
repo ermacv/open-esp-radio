@@ -151,7 +151,7 @@ pub fn owner_at<'n, B: Brand + 'n>(
     .unwrap();
     let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
     let storage: &'n mut ConnectionStorage<'n, 'n, B, SIZE, PLACES, GIVEN, CELLS, 8, 4, 4, 2> =
-        Box::leak(Box::new(ConnectionStorage::new()));
+        ConnectionStorage::place(Box::leak(Box::new_uninit()));
     let ((pool, brand), (table, holds)) =
         claim_with_tcp(right, memory, storage, terms, Secret::new([3, 5]));
     let owner = NetworkOwner::with_tcp(brand, interface, pool, wire.clone(), table);
@@ -159,7 +159,7 @@ pub fn owner_at<'n, B: Brand + 'n>(
 }
 
 pub fn seats<'n, B: 'n, const SEATS: usize>() -> &'n mut Storage<'n, B, SEATS> {
-    Box::leak(Box::new(SeatStorage::new()))
+    SeatStorage::place(Box::leak(Box::new_uninit()))
 }
 
 pub fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {

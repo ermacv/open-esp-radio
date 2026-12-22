@@ -57,7 +57,7 @@ pub use local::{
 pub use observation::{
     Blocks, Credits, LocalEvent, PublishEnd, RequestKind, ServiceEvent, TurnEnd,
 };
-pub use returns::{NotHome, ReturnEnd, ReturnLane, ReturnRefusal, Returner};
+pub use returns::{NotHome, ReturnEnd, ReturnLane, Returner};
 pub use service::{
     BindRefused, EndCause, Ended, MemoryPolicy, Service, StopLane, serve_late_loans,
 };
@@ -71,7 +71,7 @@ pub use streams::{
     Seats, SeatsLeft, Server, ServiceGone, Share, Text, Unsendable, Waiting, Writer, down_lane,
     up_lane,
 };
-pub use watch::{ConfigurationWatch, WatchRefused, Watched};
+pub use watch::{ConfigurationWatch, Watch};
 
 #[cfg(test)]
 mod tests;

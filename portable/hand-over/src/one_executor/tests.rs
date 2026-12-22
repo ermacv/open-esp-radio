@@ -9,7 +9,7 @@ use std::vec::Vec;
 use core::future::Future;
 use core::pin::pin;
 
-use super::{Queue, TaskWaker};
+use super::{Bell, Queue, TaskWaker};
 use crate::waking::{NotifyCell, QueueNotify};
 
 /// Counts how often its task was woken.
@@ -94,4 +94,23 @@ fn the_last_task_to_wait_is_told() {
     cell.notify();
     cell.notify();
     assert_eq!((first.times(), last.times()), (0, 1));
+}
+
+/// A bell is heard by who asked last, once a ring, and its count is all rings
+/// since the last taking.
+#[test]
+fn a_bell_counts_and_tells() {
+    let bell = Bell::new();
+    let woken = Arc::new(Woken::default());
+    let waker = Waker::from(woken.clone());
+    let mut cx = Context::from_waker(&waker);
+    assert!(bell.poll(&mut cx).is_pending());
+    bell.ring();
+    bell.ring();
+    assert_eq!((woken.times(), bell.count()), (1, 2));
+    assert!(bell.poll(&mut cx).is_ready());
+    assert_eq!((bell.take(), bell.take()), (2, 0));
+    assert!(bell.poll(&mut cx).is_pending());
+    bell.ring();
+    assert_eq!(woken.times(), 2);
 }

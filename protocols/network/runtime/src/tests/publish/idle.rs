@@ -221,7 +221,7 @@ fn a_block_returned_to_a_waiting_socket_goes_out_after_turns_with_nothing_ready(
             stop,
             clock,
         } = plan_bench(right);
-        let (returner, end) = Box::leak(Box::new(ReturnLane::new())).split();
+        let (returner, end) = ReturnLane::place(Box::leak(Box::new_uninit())).split();
         service.attach_returns(end).ok().unwrap();
         let mut events = TurnMarks(policy.clone());
         let drive = async {

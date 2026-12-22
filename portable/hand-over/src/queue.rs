@@ -50,6 +50,21 @@ pub enum AffineSpscTryReceiveError {
 /// let queue = AffineSpscQueue::<(), { usize::MAX / 2 + 1 }>::new();
 /// ```
 ///
+/// A value crosses with its queue, so one that may not leave its context keeps
+/// the queue there, and with it both ends:
+///
+/// ```compile_fail,E0277
+/// use oer_portable_hand_over::AffineSpscQueue;
+/// fn shared(_: impl Sync) {}
+/// shared(AffineSpscQueue::<*const u8, 1>::new());
+/// ```
+///
+/// ```
+/// use oer_portable_hand_over::AffineSpscQueue;
+/// fn shared(_: impl Sync) {}
+/// shared(AffineSpscQueue::<u8, 1>::new());
+/// ```
+///
 /// `W` is what the two cursors lie in ([`Word`]): an atomic word for ends that
 /// preempt each other, or a cell for two tasks of one executor.
 pub struct AffineSpscQueue<T, const DEPTH: usize, W: Word = AtomicUsize> {

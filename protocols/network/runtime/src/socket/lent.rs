@@ -9,61 +9,23 @@
 //! stop ends the service with loans still out, and they count until they
 //! return.
 
+use core::mem::MaybeUninit;
 use core::ops::Range;
-use core::sync::atomic::{AtomicU32, Ordering};
 use core::task::Context;
 
-use crate::boundary::{Queue, Receiver, Sender};
+use crate::boundary::{Bell, Queue, Receiver, Sender};
 use embassy_futures::select::select4;
-use oer_portable_hand_over::AtomicWaker;
 use oer_protocols_network_core::{Datagram, GROUPS, LentDatagram, Loan, Loans, Remote};
 use oer_protocols_network_port::{EthernetFrame, FrameLengthError};
 
 use super::{Socket, SocketClosed, SocketLanes, lanes};
 
-/// Lent buffers back with their port whose loans the service has not yet
-/// given back.
-pub(crate) struct Returns {
-    back: AtomicU32,
-    waker: AtomicWaker,
-}
-
-impl Returns {
-    const fn new() -> Self {
-        Self {
-            back: AtomicU32::new(0),
-            waker: AtomicWaker::new(),
-        }
-    }
-
-    fn give(&self) {
-        // At most a socket's credit is out, far below the word's range.
-        self.back.fetch_add(1, Ordering::AcqRel);
-        self.waker.wake();
-    }
-
-    fn take(&self) -> u32 {
-        self.back.swap(0, Ordering::AcqRel)
-    }
-
-    /// The buffers back whose loans are not yet taken, as published now.
-    fn published(&self) -> u32 {
-        self.back.load(Ordering::Acquire)
-    }
-
-    /// Whether a return waits; `cx` hears the next.
-    pub(crate) fn poll(&self, cx: &Context<'_>) -> bool {
-        self.waker.register(cx.waker());
-        self.back.load(Ordering::Acquire) != 0
-    }
-}
-
 /// Counts its buffer back when dropped.
-struct Back<'a>(&'a Returns);
+struct Back<'a>(&'a Bell);
 
 impl Drop for Back<'_> {
     fn drop(&mut self) {
-        self.0.give();
+        self.0.ring();
     }
 }
 
@@ -129,27 +91,19 @@ pub struct LendingLanes<
 > {
     pub(crate) lanes: SocketLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
     pub(crate) lent: Queue<Lent<'a, H>, RECEIVED>,
-    pub(crate) returns: Returns,
+    pub(crate) returns: Bell,
 }
 
 impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize, H>
     LendingLanes<'_, '_, B, SIZE, DEPTH, RECEIVED, CREDITS, H>
 {
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            lanes: SocketLanes::new(),
+    /// Made in `place`, where it stays: no socket has it yet.
+    pub fn place(place: &mut MaybeUninit<Self>) -> &mut Self {
+        place.write(Self {
+            lanes: SocketLanes::empty(),
             lent: Queue::empty(),
-            returns: Returns::new(),
-        }
-    }
-}
-
-impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize, H>
-    Default for LendingLanes<'_, '_, B, SIZE, DEPTH, RECEIVED, CREDITS, H>
-{
-    fn default() -> Self {
-        Self::new()
+            returns: Bell::new(),
+        })
     }
 }
 
@@ -157,7 +111,7 @@ impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CRED
 /// what it lent, at most its credit, which the lane holds.
 pub(crate) struct LentEnd<'a, B, H, const RECEIVED: usize> {
     lent: Sender<'a, Lent<'a, H>, RECEIVED>,
-    returns: &'a Returns,
+    returns: &'a Bell,
     loans: [Option<Loan<B>>; RECEIVED],
 }
 
@@ -205,12 +159,12 @@ impl<'a, B, H, const RECEIVED: usize> LentEnd<'a, B, H, RECEIVED> {
     /// The buffers back with their port whose loans are not yet given back
     /// to the account, as published now.
     pub(crate) fn unreturned(&self) -> u32 {
-        self.returns.published()
+        self.returns.count()
     }
 
     /// Whether a return waits; `cx` hears the next.
-    pub(crate) fn poll(&self, cx: &Context<'_>) -> bool {
-        self.returns.poll(cx)
+    pub(crate) fn poll(&self, cx: &mut Context<'_>) -> bool {
+        self.returns.poll(cx).is_ready()
     }
 
     /// What outlives the service: the loans still out.
@@ -228,7 +182,7 @@ pub(crate) struct LentLaneFull;
 
 /// Give back as many of `loans` as `returns` counts.
 fn give_back<B, const RECEIVED: usize>(
-    returns: &Returns,
+    returns: &Bell,
     loans: &mut [Option<Loan<B>>; RECEIVED],
     account: &mut Loans<B, GROUPS>,
 ) -> bool {
@@ -246,7 +200,7 @@ fn give_back<B, const RECEIVED: usize>(
 /// A lending socket's loans after its service: they come back to whoever
 /// holds the pool.
 pub(crate) struct LateLoans<'a, B, const RECEIVED: usize> {
-    returns: &'a Returns,
+    returns: &'a Bell,
     loans: [Option<Loan<B>>; RECEIVED],
 }
 
@@ -260,8 +214,8 @@ impl<B, const RECEIVED: usize> LateLoans<'_, B, RECEIVED> {
         self.loans.iter().all(Option::is_none)
     }
 
-    pub(crate) fn poll(&self, cx: &Context<'_>) -> bool {
-        self.returns.poll(cx)
+    pub(crate) fn poll(&self, cx: &mut Context<'_>) -> bool {
+        self.returns.poll(cx).is_ready()
     }
 }
 
@@ -374,7 +328,7 @@ impl<
                 self.lent.ready(),
                 inbound.datagrams.ready(),
                 inbound.answers.ready(),
-                self.socket.credits.stopped(),
+                self.socket.credits.ended(),
             )
             .await;
         }
@@ -462,7 +416,7 @@ mod tests {
         let (mut pool, _brand) = claim(right, memory);
         pool.loans().pool(LANE, 0).unwrap();
         pool.loans().grant(0, LANE).unwrap();
-        let storage = Box::leak(Box::new(LendingLanes::new()));
+        let storage = LendingLanes::place(Box::leak(Box::new_uninit()));
         let (socket, end, lent) = lending_lanes(storage);
         Ends {
             socket,

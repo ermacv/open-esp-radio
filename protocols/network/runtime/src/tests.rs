@@ -40,8 +40,7 @@ use oer_protocols_network_wire::dhcp::{
 
 use crate::{
     ConfigurationWatch, EndCause, Ended, MemoryPolicy, Observer, RESERVE_AHEAD, Refusal,
-    ReturnLane, ReturnRefusal, Returner, Sent, Service, Socket, SocketClosed, SocketLanes,
-    StopLane,
+    ReturnLane, Returner, Sent, Service, Socket, SocketClosed, SocketLanes, StopLane,
 };
 
 /// Passes of a test before it counts as spinning.
@@ -545,7 +544,7 @@ fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
 }
 
 fn storage<'n, B: 'n>() -> &'n mut SocketLanes<'n, 'n, B, SIZE, DEPTH, RECEIVED, CREDITS> {
-    Box::leak(Box::new(SocketLanes::new()))
+    SocketLanes::place(Box::leak(Box::new_uninit()))
 }
 
 fn bench_on<'n, B: 'n>(
@@ -2241,7 +2240,7 @@ fn returning<'n, B: Brand + 'n>(
     Returner<'n, 'n, B, SIZE, 2>,
 ) {
     let (mut service, sockets, _, stop) = pair(right, limit, MemoryPolicy::KEEP);
-    let (returner, end) = Box::leak(Box::new(ReturnLane::new())).split();
+    let (returner, end) = ReturnLane::place(Box::leak(Box::new_uninit())).split();
     service.attach_returns(end).ok().unwrap();
     (service, sockets, stop, returner)
 }
@@ -2428,7 +2427,7 @@ fn adopted_sockets_not_yet_dropped_go_on_to_the_next_service() {
 fn a_second_return_lane_is_refused_and_the_first_stays() {
     with_local_network(|right| {
         let (mut service, [mut other, _limited], stop, returner) = returning(right, 1);
-        let (_, spare) = Box::leak(Box::new(ReturnLane::new())).split();
+        let (_, spare) = ReturnLane::place(Box::leak(Box::new_uninit())).split();
         assert!(service.attach_returns(spare).is_err());
         let clock = Box::leak(Box::new(VirtualClock::new()));
         let mut events = ();
@@ -2538,7 +2537,7 @@ fn a_dropped_service_closes_the_lane_and_what_it_accepted_stays_within_reach() {
         assert!(returner.give(accepted).is_ok());
         drop(service);
         let not_home = returner.give(refused).err().unwrap();
-        assert_eq!(not_home.reason, ReturnRefusal::Closed);
+        assert_eq!(not_home.0.octets(), []);
         assert!(
             returner.reclaim().is_some(),
             "what it accepted is reachable"
@@ -2591,8 +2590,7 @@ fn a_close_at_the_end_of_all_keeps_what_was_accepted_and_refuses_the_rest() {
         ended.close_returns();
         assert_eq!(ended.retired.pool.outstanding(), 1);
         let not_home = returner.give(refused).err().unwrap();
-        assert_eq!(not_home.reason, ReturnRefusal::Closed);
-        ended.retired.pool.give(not_home.block);
+        ended.retired.pool.give(not_home.0);
         assert_eq!(ended.retired.pool.outstanding(), 0);
     });
 }
@@ -3070,6 +3068,7 @@ mod arbiter;
 mod lending;
 mod local;
 mod paced;
+mod placed;
 mod probe;
 mod publish;
 mod reserve;
@@ -3088,8 +3087,9 @@ fn a_lease_ends_in_the_service_s_own_wait_and_the_watch_tells() {
         let interface = Interface::dhcp(Eui48::new(LOCAL), 1500, 3).unwrap();
         let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
         let mut bench = bench_on(owner, wire);
-        let watch: &'static ConfigurationWatch = Box::leak(Box::new(ConfigurationWatch::new()));
-        bench.service.watch(watch).unwrap();
+        let mut watch = bench
+            .service
+            .watch(Box::leak(Box::new(ConfigurationWatch::new())));
         let clock = bench.clock;
         let (_, _, (obtained, ended_at)) = run(bench, async |socket, wire| {
             // The server: an OFFER to the DISCOVER, an ACK of ten seconds to the
@@ -3109,10 +3109,8 @@ fn a_lease_ends_in_the_service_s_own_wait_and_the_watch_tells() {
             };
             answer(MessageType::Offer, MessageType::Discover).await;
             answer(MessageType::Ack, MessageType::Request).await;
-            let mut seen = watch.changes();
             let obtained = loop {
-                seen = watch.changed(seen).await;
-                if let Some(lease) = watch.read().unwrap().configuration.unwrap().lease() {
+                if let Some(lease) = watch.changed().await.unwrap().lease() {
                     break lease.obtained;
                 }
             };
@@ -3120,15 +3118,7 @@ fn a_lease_ends_in_the_service_s_own_wait_and_the_watch_tells() {
             let sent = send_one(socket, b"leased").await;
             assert_eq!(sent, Sent::Ended(Outcome::Accepted));
             loop {
-                seen = watch.changed(seen).await;
-                if watch
-                    .read()
-                    .unwrap()
-                    .configuration
-                    .unwrap()
-                    .ipv4()
-                    .is_none()
-                {
+                if watch.changed().await.unwrap().ipv4().is_none() {
                     break (obtained, oer_portable_clock::Clock::now(clock));
                 }
             }

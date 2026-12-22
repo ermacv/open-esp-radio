@@ -29,7 +29,7 @@ use crate::socket::{
 use crate::streams::{
     Kept, LateSeats, Listen, Listens, Plan, Seat, SeatStorage, Seating, Seats, Words,
 };
-use crate::watch::{ConfigurationWatch, WatchRefused, Watched};
+use crate::watch::{ConfigurationWatch, Says, Watch};
 
 /// Commands one turn takes from a lane.
 const TURN_COMMANDS: usize = 4;
@@ -66,8 +66,7 @@ enum Turned {
     /// Nothing a wake does not name: the service waits.
     Wait,
     /// Work no wake names: a budget spent, notices untold, a block evicted,
-    /// a producer's hold or budget freed, a refused publication of the
-    /// address. The next turn is a full one.
+    /// a producer's hold or budget freed. The next turn is a full one.
     Full,
     /// Only frames: a budget of intake or publication spent, or a flow left
     /// out after a declining fill. The next turn may take only the frames
@@ -297,15 +296,9 @@ pub async fn serve_late_loans<
 /// A service's watch, which its end, retirement or drop, ends: a cancelled
 /// `run` drops no service, so it ends nothing.
 struct Watching<'a> {
-    watch: &'a ConfigurationWatch,
-    /// The core's count of changes at the last publication.
+    says: Says<'a>,
+    /// The core's count of changes at the last word.
     seen: u32,
-}
-
-impl Drop for Watching<'_> {
-    fn drop(&mut self) {
-        self.watch.end();
-    }
 }
 
 /// A socket the core refused, with its storage untouched for another try.
@@ -875,47 +868,27 @@ impl<
         }
     }
 
-    /// Publish the interface's address to `watch` from now on: at once, then
-    /// at the end of each turn that changed it, and at the service's end.
-    ///
-    /// # Errors
-    /// [`WatchRefused::Taken`]: this service or another publishes already.
-    pub fn watch(&mut self, watch: &'a ConfigurationWatch) -> Result<(), WatchRefused> {
-        if self.watch.is_some() {
-            return Err(WatchRefused::Taken);
-        }
-        let changes = self.owner.configuration_changes();
-        watch.begin(Watched {
-            configuration: Some(self.owner.configuration()),
-        })?;
+    /// Say the interface's address in `watch` from now on: at once, then at the
+    /// end of each turn that changed it, and that it is gone at the service's
+    /// end. A service has one watch: another ends the one before.
+    pub fn watch(&mut self, watch: &'a mut ConfigurationWatch) -> Watch<'a> {
+        let (says, watch) = watch.begin(self.owner.configuration());
         self.watch = Some(Watching {
-            watch,
-            seen: changes,
+            says,
+            seen: self.owner.configuration_changes(),
         });
-        Ok(())
+        watch
     }
 
-    /// Publish the address if the turn changed it; whether a refusal left
-    /// it for the next turn.
-    fn publish_configuration(&mut self) -> bool {
+    /// Say the address if the turn changed it.
+    fn publish_configuration(&mut self) {
         let changes = self.owner.configuration_changes();
-        if let Some(Watching { watch, seen }) = &mut self.watch
+        if let Some(Watching { says, seen }) = &mut self.watch
             && *seen != changes
         {
-            // Only this service lends the cell, and readers lend it for a
-            // copy: a refusal leaves the count, and the next turn tries again.
-            if watch
-                .publish(Watched {
-                    configuration: Some(self.owner.configuration()),
-                })
-                .is_ok()
-            {
-                *seen = changes;
-            } else {
-                return true;
-            }
+            says.say(self.owner.configuration());
+            *seen = changes;
         }
-        false
     }
 
     /// Take the returns published to this service, as one batch.
@@ -1247,7 +1220,7 @@ impl<
         // which no wake of its own names: more frames.
         packets |= self.local.again(&self.owner);
         if kind == Turn::Full {
-            again |= self.publish_configuration();
+            self.publish_configuration();
         }
         self.turn_ended(events);
         tally.stage(Stage::Settle, &mut self.diagnostics);
@@ -1811,9 +1784,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
 
     /// The command of `tag` ended.
     fn ended(&self, tag: u8, sent: Sent) {
-        if let Some(place) = self.end.places.get(usize::from(tag)) {
-            place.end(sent, self.end.credits, tag);
-        }
+        self.end.credits.tell(tag, sent);
     }
 
     /// The socket was dropped: its accepted commands end, and every block
@@ -1951,7 +1922,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
     }
 
     /// Whether lent buffers came back; `cx` hears the next.
-    fn poll_returns(&self, cx: &Context<'_>) -> bool {
+    fn poll_returns(&self, cx: &mut Context<'_>) -> bool {
         self.lent.as_ref().is_some_and(|lent| lent.poll(cx))
     }
 
@@ -1974,9 +1945,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
                 CommandState::Finished(outcome) => Sent::Ended(outcome),
                 CommandState::Running(_) | CommandState::Gone => Sent::Ended(Outcome::Unknown),
             };
-            if let Some(place) = end.places.get(usize::from(tag)) {
-                place.end(sent, end.credits, tag);
-            }
+            end.credits.tell(tag, sent);
         }
         let ServiceEnd {
             requests,

@@ -26,7 +26,11 @@ gives an instance is what its types ask for:
   seat (`SeatStorage`), the table of connections (`ConnectionStorage`) and
   the numbers of blocks of each (`Plan`), the lane that
   stops the service (`StopLane`) and the watch of its address
-  (`ConfigurationWatch`);
+  (`ConfigurationWatch`). What has lanes is made where it stays, by its
+  `place`: it carries ends of its own, which never leave the executor, so it
+  is no value to move into a static. A place in a region the boot zeroes
+  (`ZeroedStatic<MaybeUninit<_>>`) asks nothing of its type and leaves nothing
+  in the flash;
 - the interface: its address given (`Interface::new`), given and served with
   DHCP to others from a table the composition lends (`Interface::serving`), or
   leased by the core's DHCP client (`Interface::dhcp`), whose seed the image

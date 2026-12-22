@@ -3,15 +3,13 @@
 
 use core::pin::pin;
 
-use crate::boundary::{Receiver, Sender};
+use crate::boundary::{Receiver, Sender, put};
 use embassy_futures::select::{Either, select};
 use oer_portable_clock::Timer;
 use oer_portable_time::Duration;
 use oer_protocols_network_core::{Block, BlockTooShort, Delivery, End, ReceivedText, Remote};
 
-use super::lanes::{
-    ANSWERS, Answer, Asked, Down, Grant, Heard, Life, Side, Speaks, Up, Voice, put,
-};
+use super::lanes::{ANSWERS, Answer, Asked, Down, Grant, Heard, Life, Side, Speaks, Up, Voice};
 use super::seat::{NotOpened, ServiceGone};
 
 /// An open connection, which its seat has until this is dropped. Dropped

@@ -6789,10 +6789,10 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
     (
         "protocols/network/runtime",
         &[
+            "oer-portable-bounded",
             "oer-portable-clock",
             "oer-portable-events",
             "oer-portable-hand-over",
-            "oer-portable-memory",
             "oer-portable-time",
             "oer-protocols-network-core",
             "oer-protocols-network-port",
@@ -7503,7 +7503,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         BY_CONTROLLER,
     ),
     ("protocols/network/runtime/src/local.rs", 1, BY_PUMP),
-    ("protocols/network/runtime/src/returns.rs", 1, BY_PUMP),
     ("protocols/network/runtime/src/socket.rs", 1, BY_PUMP),
 ];
 /// S4: statuses that hold a failure and are no outcome (an enum named
@@ -7726,16 +7725,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "correct: whether anything came home: bringing it is the effect",
     ),
     (
-        "protocols/network/runtime/src/returns.rs::_first",
-        1,
-        BY_PUMP,
-    ),
-    (
-        "protocols/network/runtime/src/returns.rs::_free_or_held",
-        1,
-        BY_PUMP,
-    ),
-    (
         "protocols/network/runtime/src/service.rs::_any",
         2,
         "correct: whether anything came home: bringing it is the effect",
@@ -7784,11 +7773,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "protocols/network/runtime/src/socket/lent.rs::_any",
         1,
         "correct: which of the waits ended first: what waits is read after it",
-    ),
-    (
-        "protocols/network/runtime/src/watch.rs::_previous",
-        1,
-        "correct: the count before the advance; the advance is the effect",
     ),
 ];
 /// S6: memory kept out of its owner and quarantines by name

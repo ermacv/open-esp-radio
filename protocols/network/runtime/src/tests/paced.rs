@@ -100,7 +100,7 @@ fn paced<'n, B: Brand + 'n>(
             5000,
             Dscp::default(),
             Group::shared(),
-            Box::leak(Box::new(SocketLanes::new())),
+            SocketLanes::place(Box::leak(Box::new_uninit())),
         )
         .ok()
         .unwrap();

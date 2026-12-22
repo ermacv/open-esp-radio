@@ -46,8 +46,7 @@ use oer_protocols_network_wire::dhcp::MessageType;
 
 use crate::{
     ConfigurationWatch, EndCause, Interest, LocalEnd, LocalRefused, MemoryPolicy, Next, Observer,
-    Offer, Produce, Producer, Sent, Service, ServiceEvent, Socket, SocketLanes, StopLane,
-    WatchRefused, Work,
+    Offer, Produce, Producer, Sent, Service, ServiceEvent, Socket, SocketLanes, StopLane, Work,
 };
 
 /// The producer's port.
@@ -528,7 +527,7 @@ fn bench_on<'n, B: Brand + 'n, const C: usize>(
         Service::with_producer(owner, MemoryPolicy::KEEP, stopping, script.clone(), end);
     service.bind_local(LOCAL_PORT, Dscp::default()).unwrap();
     let lanes: &mut SocketLanes<'n, 'n, B, SIZE, DEPTH, RECEIVED, C> =
-        Box::leak(Box::new(SocketLanes::new()));
+        SocketLanes::place(Box::leak(Box::new_uninit()));
     let socket = service
         .bind(CHANNEL_PORT, Dscp::default(), Group::shared(), lanes)
         .ok()
@@ -1652,11 +1651,17 @@ fn a_producer_held_without_an_address_offers_once_the_lease_comes_and_the_watch_
             clock,
             ..
         } = bench_on::<_, 2>(right, Interface::dhcp(Eui48::new(LOCAL), 1500, 7).unwrap());
-        let watch: &'static ConfigurationWatch = Box::leak(Box::new(ConfigurationWatch::new()));
-        service.watch(watch).unwrap();
-        assert_eq!(service.watch(watch), Err(WatchRefused::Taken));
-        let first = watch.changes();
-        assert_eq!(watch.read().unwrap().configuration.unwrap().ipv4(), None);
+        let first = service.watch(Box::leak(Box::new(ConfigurationWatch::new())));
+        assert!(first.read().is_some());
+        // Another watch ends the one before.
+        let mut watch = service.watch(Box::leak(Box::new(ConfigurationWatch::new())));
+        assert_eq!(first.read(), None);
+        assert_eq!(watch.read().unwrap().ipv4(), None);
+        assert!(
+            pin!(watch.changed())
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_ready()
+        );
         let mut events = ();
         {
             let mut run = pin!(service.run(clock, &mut events));
@@ -1697,8 +1702,9 @@ fn a_producer_held_without_an_address_offers_once_the_lease_comes_and_the_watch_
             line.open(Room::Free);
             settle(&mut run, &count, &waker);
             // The watch has the address, published at the turn's end.
-            assert_ne!(watch.changes(), first);
-            let configuration = watch.read().unwrap().configuration.unwrap();
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(pin!(watch.changed()).poll(&mut cx).is_ready());
+            let configuration = watch.read().unwrap();
             assert_eq!(
                 configuration.ipv4().unwrap().address(),
                 Ipv4Address::new(OUR_IP)
@@ -1719,13 +1725,7 @@ fn a_producer_held_without_an_address_offers_once_the_lease_comes_and_the_watch_
                 ]
             );
             // T1 is half of 600 s from the REQUEST.
-            let lease = watch
-                .read()
-                .unwrap()
-                .configuration
-                .unwrap()
-                .lease()
-                .unwrap();
+            let lease = watch.read().unwrap().lease().unwrap();
             assert_eq!(lease.obtained, clock.now());
             assert_eq!(
                 lease.renew,
@@ -1733,11 +1733,7 @@ fn a_producer_held_without_an_address_offers_once_the_lease_comes_and_the_watch_
             );
         }
         let ended = service.retire();
-        assert_eq!(
-            watch.read().unwrap().configuration,
-            None,
-            "the lease left with the core"
-        );
+        assert_eq!(watch.read(), None, "the lease left with the core");
         drop(ended);
     });
 }
@@ -1832,43 +1828,37 @@ fn dropping_the_service_ends_the_watch_and_wakes_its_reader() {
         let Bench {
             mut service, clock, ..
         } = direct(right);
-        let watch: &'static ConfigurationWatch = Box::leak(Box::new(ConfigurationWatch::new()));
-        service.watch(watch).unwrap();
-        assert!(
-            watch
-                .read()
-                .unwrap()
-                .configuration
-                .unwrap()
-                .ipv4()
-                .is_some()
-        );
-        let seen = watch.changes();
+        let mut watch = service.watch(Box::leak(Box::new(ConfigurationWatch::new())));
+        assert!(watch.read().unwrap().ipv4().is_some());
         let (count, waker) = counter();
         let cx = &mut Context::from_waker(&waker);
-        let mut changed = pin!(watch.changed(seen));
-        assert!(changed.as_mut().poll(cx).is_pending());
+        assert!(pin!(watch.changed()).poll(cx).is_ready(), "the first word");
+        assert!(pin!(watch.changed()).poll(cx).is_pending());
         // A cancelled run keeps the service, and the watch with it.
         {
             let mut events = ();
             let mut run = pin!(service.run(clock, &mut events));
             assert!(run.as_mut().poll(cx).is_pending());
         }
-        assert!(watch.read().unwrap().configuration.is_some());
+        assert!(watch.read().is_some());
         // The run's first turn published the link it saw: that wait is over, and
         // the reader waits again.
-        assert!(changed.as_mut().poll(cx).is_ready());
-        let seen = watch.changes();
-        let mut changed = pin!(watch.changed(seen));
-        assert!(changed.as_mut().poll(cx).is_pending());
+        assert!(pin!(watch.changed()).poll(cx).is_ready());
+        assert!(pin!(watch.changed()).poll(cx).is_pending());
         let woken = count.0.load(core::sync::atomic::Ordering::SeqCst);
         drop(service);
-        assert_eq!(watch.read().unwrap().configuration, None);
+        assert_eq!(watch.read(), None);
         assert!(
             count.0.load(core::sync::atomic::Ordering::SeqCst) > woken,
             "the reader was woken"
         );
-        assert!(changed.as_mut().poll(cx).is_ready());
+        // It hears so at once, however often it asks.
+        for _ in 0..2 {
+            assert_eq!(
+                pin!(watch.changed()).poll(cx),
+                core::task::Poll::Ready(None)
+            );
+        }
     });
 }
 
@@ -1916,7 +1906,7 @@ fn a_producer_s_change_that_comes_with_a_return_is_not_lost_to_it() {
             clock,
             ..
         } = direct(right);
-        let lane = Box::leak(Box::new(crate::ReturnLane::new()));
+        let lane = crate::ReturnLane::place(Box::leak(Box::new_uninit()));
         let (returner, end) = lane.split();
         assert!(service.attach_returns(end).is_ok());
         let mut events = ();

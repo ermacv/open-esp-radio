@@ -13,6 +13,14 @@ turn: it needs no queue and no block.
 socket exists only once its service holds the other end. A refused bind changes
 nothing and returns the storage.
 
+Storage with lanes (`SocketLanes`, `LendingLanes`, `SeatStorage`, `ReturnLane`, the core's
+`ConnectionStorage`) is made where it stays, by its `place`. It will hold ends of its
+own lanes, which never leave their executor, so it is no value to move into a
+static: its place is a `ZeroedStatic<MaybeUninit<_>>`, which asks nothing of its type and
+leaves nothing in the flash, or the frame of the task that has it. Its type names the
+network's brand, and `with_local_network` gives a brand that no static can name: under
+that brand its place is a frame.
+
 `run` only drives the service, which keeps every owner, so cancelling it loses
 nothing: `run` may start again, or the owner calls `retire`. Dropping a `Service`
 is another matter: it is the end of the whole network. Port, pool and brand go, and
@@ -24,7 +32,7 @@ point: before it a `Refused` with the block, after it one result. Nothing that
 takes a block is async, so a cancelled wait never loses one: `credit` and `room`
 wait, and `send` and `release` do not.
 
-Each credit has its own result place, shared with the service, and the
+Each credit has a lane of its own for its one result, and the
 `Observer` reads it with no socket: another task may wait for a result while the
 socket works, and a result outlives a dropped socket. `finished` waits and may be
 cancelled; `take` consumes the observer, so a result is read once and a credit's
@@ -40,8 +48,10 @@ be equal. A told end is matched by place and generation; one that is not this
 right's command leaves the right where it is. The result goes to its tag's
 place once, as before. A producer's works are kept and matched in the same way.
 
-A socket's lanes wake through waker cells, so today a socket and its service
-share a hart.
+**A service and all who use it are tasks of one executor.** What lies between them is
+`oer-portable-hand-over`'s kind for that (`boundary.rs` names it once): no word there is
+atomic, and an end that would leave the executor does not build. So nobody meets another
+half way through a step, and no call is refused for that.
 
 A block comes from the service, which takes a turn. `reserve_ahead` lets a socket hold
 up to `RESERVE_AHEAD` ready, so a sender runs a batch on one turn. A socket asks for
@@ -110,14 +120,14 @@ application's blocks. This is pressure, not a deadline: nothing is evicted while
 waits. A block a received datagram cannot have is dropped, and counted as an event.
 
 A block has a way home whichever service holds its pool by then. A `ReturnLane` has a
-slot for each block of the pool, so `Returner::give` needs no socket and no live
-service of its own, and any number of `Returner` copies share it. `give` and closing
-have one order: `Ok` means the lane accepted the block, and a refusal hands it back,
-with no third end. The lane closes when its `ReturnEnd` ends, and only then: that end
-moves through `Ended::returns` to the next service, and neither that nor a cancelled
-`run` closes it. `Ended::close_returns` brings what was accepted to the pool first. If
-the end is dropped without that, its blocks stay in the lane, and `Returner::reclaim`
-reaches them, as the pool is no more. `Closed` is final.
+place for each block of the pool, so it is never full, and `Returner::give` needs no
+socket and no live service of its own; any number of `Returner` copies share it. `Ok`
+means the lane accepted the block, and a refusal (`NotHome`) hands it back: the lane is
+closed, for good. It closes when its `ReturnEnd` ends, and only then: that end moves
+through `Ended::returns` to the next service, and neither that nor a cancelled `run`
+closes it. `Ended::close_returns` brings what was accepted to the pool first. If the end
+is dropped without that, its blocks stay in the lane, and `Returner::reclaim` reaches
+them.
 
 An earlier service's `LateSocket` can be adopted by the next one with `adopt`, whose
 pool it could not reach alone. With no service to come, `Ended::collect` brings home
@@ -153,9 +163,8 @@ too, before it reads frames.
 
 After a turn, the service waits, unless the turn left work that no wake
 names: a spent budget of frames or publications, notices still untold, a block
-evicted, a producer's hold or open budget freed by the turn's own delivery, a
-declining fill that kept the producer's flow out of the rest of the turn, or a
-refused publication of the address. Then it yields and turns again. A useful
+evicted, a producer's hold or open budget freed by the turn's own delivery, or a
+declining fill that kept the producer's flow out of the rest of the turn. Then it yields and turns again. A useful
 turn is never followed by an empty one only to find nothing.
 
 Each pass of the wait registers every source and reads its readiness from
@@ -208,8 +217,7 @@ stay with the service. Every lane has a slot for all that can enter it, so no ca
 refused for a full lane and the service waits for no application: a block of a seat is
 in one place at a time, and each word goes once in a connection. The depths are checked
 when the service compiles. Each lane ends with a last word, `Rested` for a connection
-that was left and `Gone` for a service that ended. A seat's lanes wake through waker
-cells, as a socket's: both sides share a hart.
+that was left and `Gone` for a service that ended.
 
 **A dropped wait loses nothing.** `reserve`, `received` and `progress` take what lies in a
 lane, or leave it for the next call. A dropped `accept` still asks: who comes waits in the
@@ -326,15 +334,12 @@ delivered before the last await, so every work still open never went out.
 
 ## The interface's address
 
-`Service::watch` gives the service a `ConfigurationWatch` to publish the
-core's `Configuration` to: at once, then at the end of each turn in which the
-core's `configuration_changes` moved. The service's end, `retire` or a drop
-of the service, ends the watch for good, as the lease leaves with its core:
-reads find no configuration and the waiter wakes, by a flag that borrows no
-value cell. A cancelled `run` ends nothing. `changes` counts publications, and `changed` waits
-for the next; one task waits at a time. A read meets a publication in progress
-only from another hart, and is refused for it, never handed an old value as
-new.
+`Service::watch` takes a `ConfigurationWatch` and gives its reader, a `Watch`. The service
+says the core's `Configuration` there at once, then at the end of each turn in which
+`configuration_changes` moved. `read` gives the last one said; `changed` waits for the
+next, the first among them. The service's end, `retire` or a drop, ends the watch for
+good, as the lease leaves with its core: both say `None` from then on. A cancelled `run`
+ends nothing. A service has one watch, and another ends the one before.
 
 The sink lent to `run` hears the core's drops and the service's `ServiceEvent`s:
 each turn's beginning, each request it takes by kind, each received frame it takes

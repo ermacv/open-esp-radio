@@ -15,7 +15,7 @@
 
 use core::cell::Cell;
 
-use crate::boundary::{Queue, Receiver, Sender};
+use crate::boundary::{Queue, Receiver, Sender, put};
 use oer_protocols_network_core::{Block, ConnectionOptions, Delivery, End, ReceivedText, Remote};
 
 use super::seat::{NotOpened, Seat};
@@ -102,14 +102,6 @@ pub(super) enum Answer {
         delivery: Delivery,
     },
     Over,
-}
-
-/// Put `value` in the slot it has: see the module.
-pub(super) fn put<T, const DEPTH: usize>(lane: &Sender<'_, T, DEPTH>, value: T) {
-    // Not refused: the depths are checked, and each value counted.
-    if let Err(refused) = lane.try_send(value) {
-        drop(refused);
-    }
 }
 
 /// What the writer and its rooms say.
@@ -299,8 +291,7 @@ pub struct StreamLanes<
 impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
     StreamLanes<'_, '_, B, SIZE, UP, DOWN, READ>
 {
-    #[must_use]
-    pub const fn new() -> Self {
+    pub(super) const fn empty() -> Self {
         Self {
             call: Queue::empty(),
             up: Queue::empty(),
@@ -311,14 +302,6 @@ impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize
             last: Queue::empty(),
             application: None,
         }
-    }
-}
-
-impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize> Default
-    for StreamLanes<'_, '_, B, SIZE, UP, DOWN, READ>
-{
-    fn default() -> Self {
-        Self::new()
     }
 }
 

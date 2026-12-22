@@ -1,10 +1,10 @@
 //! A seat: what an application has a connection by.
 
-use crate::boundary::Sender;
+use crate::boundary::{Sender, put};
 use oer_protocols_network_core::{ConnectRefused, ConnectionOptions, End, Remote};
 
 use super::connection::Connection;
-use super::lanes::{Call, Down, Life, Side, SideOf, Unread, Up, put};
+use super::lanes::{Call, Down, Life, Side, SideOf, Unread, Up};
 
 /// The service ended: it was retired, or dropped. For good.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
