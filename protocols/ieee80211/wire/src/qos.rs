@@ -67,7 +67,7 @@ impl WmmAccessCategory {
 /// ```
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[repr(transparent)]
-pub struct Tid(oer_portable_bounded::bits::U8<4>);
+pub struct Tid(oer_portable_values_bounded::bits::U8<4>);
 
 impl Tid {
     /// The width of its field.
@@ -75,7 +75,7 @@ impl Tid {
 
     /// `tid`, when it is at most 15.
     pub const fn new(tid: u8) -> Option<Self> {
-        match oer_portable_bounded::bits::U8::new(tid) {
+        match oer_portable_values_bounded::bits::U8::new(tid) {
             Ok(tid) => Some(Self(tid)),
             Err(_) => None,
         }
@@ -83,7 +83,7 @@ impl Tid {
 
     /// The identifier `VALUE`, checked at compile time.
     pub const fn constant<const VALUE: u8>() -> Self {
-        Self(oer_portable_bounded::bits::U8::constant::<VALUE>())
+        Self(oer_portable_values_bounded::bits::U8::constant::<VALUE>())
     }
 
     /// The identifier.
@@ -158,7 +158,7 @@ impl Tid {
         bytes: &[u8; N],
     ) -> Self {
         // The wire's own walk of the octets, as its field macro expands.
-        Self(oer_portable_wire::__private::u8_from_field::<
+        Self(oer_portable_values_wire::__private::u8_from_field::<
             4,
             START,
             END,
@@ -178,7 +178,7 @@ impl Tid {
         self,
         bytes: &mut [u8; N],
     ) {
-        oer_portable_wire::__private::u8_to_field::<4, START, END, LITTLE, N>(self.0, bytes);
+        oer_portable_values_wire::__private::u8_to_field::<4, START, END, LITTLE, N>(self.0, bytes);
     }
 }
 
@@ -239,16 +239,16 @@ impl WmmUserPriority {
     }
     /// The priority as its three-bit value; the QoS Control TID field is
     /// four bits wide (IEEE Std 802.11-2020, 9.2.4.5.2).
-    pub const fn wire(self) -> oer_portable_bounded::bits::U8<3> {
+    pub const fn wire(self) -> oer_portable_values_bounded::bits::U8<3> {
         match self.0 {
-            UserPriority::Up0 => oer_portable_bounded::bits::U8::constant::<0>(),
-            UserPriority::Up1 => oer_portable_bounded::bits::U8::constant::<1>(),
-            UserPriority::Up2 => oer_portable_bounded::bits::U8::constant::<2>(),
-            UserPriority::Up3 => oer_portable_bounded::bits::U8::constant::<3>(),
-            UserPriority::Up4 => oer_portable_bounded::bits::U8::constant::<4>(),
-            UserPriority::Up5 => oer_portable_bounded::bits::U8::constant::<5>(),
-            UserPriority::Up6 => oer_portable_bounded::bits::U8::constant::<6>(),
-            UserPriority::Up7 => oer_portable_bounded::bits::U8::constant::<7>(),
+            UserPriority::Up0 => oer_portable_values_bounded::bits::U8::constant::<0>(),
+            UserPriority::Up1 => oer_portable_values_bounded::bits::U8::constant::<1>(),
+            UserPriority::Up2 => oer_portable_values_bounded::bits::U8::constant::<2>(),
+            UserPriority::Up3 => oer_portable_values_bounded::bits::U8::constant::<3>(),
+            UserPriority::Up4 => oer_portable_values_bounded::bits::U8::constant::<4>(),
+            UserPriority::Up5 => oer_portable_values_bounded::bits::U8::constant::<5>(),
+            UserPriority::Up6 => oer_portable_values_bounded::bits::U8::constant::<6>(),
+            UserPriority::Up7 => oer_portable_values_bounded::bits::U8::constant::<7>(),
         }
     }
     /// The traffic identifier of this priority's frames.

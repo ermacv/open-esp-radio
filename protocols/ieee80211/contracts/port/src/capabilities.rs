@@ -13,9 +13,9 @@ use oer_protocols_ieee80211_wire::{
 };
 
 use crate::control::{ReceiveFilter, VifRole};
-use oer_portable_bounded::Set;
+use oer_portable_values_bounded::Set;
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// A channel width without its geometry: the side of a 40 MHz channel's
     /// secondary is the access point's.
     #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -63,7 +63,7 @@ impl Width {
     }
 }
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// A PPDU format.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
     pub enum PhyFormat {
@@ -207,7 +207,7 @@ impl RateSupport {
     }
 }
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// A piece of work a backend performs without software on the air timeline.
     ///
     /// The first six are below the port on every backend that has them; the

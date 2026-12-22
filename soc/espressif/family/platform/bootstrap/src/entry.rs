@@ -52,7 +52,7 @@ _bootstrap_trap:
     j 3b
     .size _bootstrap_trap, . - _bootstrap_trap
 "#,
-    mie = const oer_portable_riscv::machine::status::MIE,
+    mie = const oer_portable_machine_riscv::machine::status::MIE,
     boot_hart = const oer_soc_espressif_family_platform_layout::boot::BOOT_HART,
     pma_failed = const crate::startup::PMA_FAILED,
 );
@@ -73,7 +73,7 @@ _bootstrap_enable_fpu:
     ret
     .size _bootstrap_enable_fpu, . - _bootstrap_enable_fpu
 "#,
-    fs = const oer_portable_riscv::machine::status::FS_MASK,
+    fs = const oer_portable_machine_riscv::machine::status::FS_MASK,
 );
 #[cfg(not(target_feature = "f"))]
 core::arch::global_asm!(

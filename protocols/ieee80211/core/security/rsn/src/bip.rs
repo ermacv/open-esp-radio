@@ -12,7 +12,7 @@
 //! Received frames reach [`BipReceiver::verify`]; nothing here panics on them.
 
 use crate::frames::{Igtk, RSN_IPN_LEN, RsnIgtk};
-use oer_portable_crypto::block::Aes128Engine;
+use oer_portable_crypto_engine::block::Aes128Engine;
 use oer_protocols_ieee80211_core_security_cipher::bip::{BipError, BipFrame};
 use oer_protocols_ieee80211_core_upper_mac::packet_number::{PacketNumber48, PacketNumberFrontier};
 use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
@@ -20,7 +20,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// A six-octet BIP IPN. This value cannot be used as a CCMP PN.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct BipPacketNumber(oer_portable_bounded::bits::U64<48>);
+pub struct BipPacketNumber(oer_portable_values_bounded::bits::U64<48>);
 
 impl BipPacketNumber {
     pub const fn from_bytes(bytes: [u8; RSN_IPN_LEN]) -> Self {
@@ -35,7 +35,9 @@ impl BipPacketNumber {
 impl PacketNumber48 for BipPacketNumber {
     fn checked_add(self, distance: u64) -> Option<Self> {
         let next = self.0.get().checked_add(distance)?;
-        oer_portable_bounded::bits::U64::new(next).ok().map(Self)
+        oer_portable_values_bounded::bits::U64::new(next)
+            .ok()
+            .map(Self)
     }
 }
 

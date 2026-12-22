@@ -34,19 +34,19 @@ use crate::{
 };
 
 /// The observation settle's bound, on a counter a microsecond a sample.
-pub(crate) const OBSERVATION_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(20);
+pub(crate) const OBSERVATION_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(20);
 
 /// The settle's last read after its command: a microsecond past its bound
 /// (the command's write and the first sample take no time, the first read
 /// follows the second sample, the read after the sample that sees the
 /// bound is the last).
-pub(crate) const LAST_READ: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(OBSERVATION_BOUND.as_micros() + 1);
+pub(crate) const LAST_READ: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(OBSERVATION_BOUND.as_micros() + 1);
 
 /// A host busy a microsecond past the last read: the wait runs out.
-pub(crate) const PAST_LAST_READ: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(LAST_READ.as_micros() + 1);
+pub(crate) const PAST_LAST_READ: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(LAST_READ.as_micros() + 1);
 
 /// Each settle's last sample, past its limit, on a counter a microsecond a
 /// sample.

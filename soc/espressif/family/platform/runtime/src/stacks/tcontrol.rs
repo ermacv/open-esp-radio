@@ -10,8 +10,8 @@
 //! (`rv_utils_set_watchpoint` programs MTE and MPTE).
 
 #[cfg(test)]
-use oer_portable_riscv::trigger::{TCONTROL_MPTE, TCONTROL_MTE};
-use oer_portable_riscv::trigger::{TCONTROL_MPTE_START, TCONTROL_MTE_START};
+use oer_portable_machine_riscv::trigger::{TCONTROL_MPTE, TCONTROL_MTE};
+use oer_portable_machine_riscv::trigger::{TCONTROL_MPTE_START, TCONTROL_MTE_START};
 
 /// The bits from MPTE down to MTE: the entry's shift of the trap's
 /// `tcontrol` before it keeps MTE alone.

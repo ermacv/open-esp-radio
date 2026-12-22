@@ -1,6 +1,6 @@
 //! Every firmware package that reaches the platform runtime declares its
 //! critical-section hart as the boot role, which the image pipeline
-//! resolves from the chip facts (`tools/image/build`, `critical_section`).
+//! resolves from the chip facts (`build/image/build`, `critical_section`).
 //!
 //! The set of the workspace's manifests is the subject: the test walks the
 //! members of the root manifest through `Host`; the synthetic case walks a
@@ -59,7 +59,7 @@ fn runtime_images(
             .collect();
         // An image package lies in a directory of the pipeline's images; a
         // chip's bootstrap is firmware too.
-        let firmware = oer_tools_image_build::images::DIRECTORIES
+        let firmware = oer_build_image_build::images::DIRECTORIES
             .iter()
             .any(|(images, _)| Path::new(member).starts_with(images))
             || Path::new(member).ends_with("bootstrap");

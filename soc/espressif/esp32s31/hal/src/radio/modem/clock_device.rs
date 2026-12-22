@@ -88,7 +88,7 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
 }
 
 /// The common front end's gates: APB and 80 MHz, in the vendor's order.
-fn set_common_frontend<P: oer_portable_mmio::Placement>(
+fn set_common_frontend<P: oer_portable_machine_mmio::Placement>(
     syscon: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
     gate: ClockGate,
 ) {
@@ -98,7 +98,7 @@ fn set_common_frontend<P: oer_portable_mmio::Placement>(
 
 /// The private front end's gates: 160 MHz, DAC, PWDET and ADC, in the
 /// vendor's order.
-fn set_private_frontend<P: oer_portable_mmio::Placement>(
+fn set_private_frontend<P: oer_portable_machine_mmio::Placement>(
     syscon: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
     gate: ClockGate,
 ) {
@@ -110,7 +110,7 @@ fn set_private_frontend<P: oer_portable_mmio::Placement>(
 
 /// The devices that are gates alone, written with `gate`: each field is one
 /// `ClockGate` the vendor sets on enable and clears on disable.
-fn set_gated_device<P: oer_portable_mmio::Placement>(
+fn set_gated_device<P: oer_portable_machine_mmio::Placement>(
     syscon: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
     device: ModemClockDevice,
     gate: ClockGate,
@@ -154,11 +154,11 @@ pub(super) trait PllSourceGatePort {
     fn close(&mut self);
 }
 
-pub(super) struct PllSourceGate<'a, P: oer_portable_mmio::Placement>(
+pub(super) struct PllSourceGate<'a, P: oer_portable_machine_mmio::Placement>(
     pub(super) &'a mut oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio<P>,
 );
 
-impl<P: oer_portable_mmio::Placement> PllSourceGatePort for PllSourceGate<'_, P> {
+impl<P: oer_portable_machine_mmio::Placement> PllSourceGatePort for PllSourceGate<'_, P> {
     fn prepare_open(&mut self) {
         self.0.prepare_open_modem_pll_source_gate();
     }
@@ -188,10 +188,10 @@ trait BasebandClockPort {
     fn reset(&mut self, reset: Reset);
     fn clock(&mut self, gate: ClockGate);
 }
-struct BasebandClock<'a, P: oer_portable_mmio::Placement>(
+struct BasebandClock<'a, P: oer_portable_machine_mmio::Placement>(
     &'a mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
 );
-impl<P: oer_portable_mmio::Placement> BasebandClockPort for BasebandClock<'_, P> {
+impl<P: oer_portable_machine_mmio::Placement> BasebandClockPort for BasebandClock<'_, P> {
     fn reset(&mut self, reset: Reset) {
         super::ops::set_wifi_baseband_reset(self.0, reset);
     }
@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn pinned_pll_gate_opens_without_xtal_and_closes_on_xtal() {
-        use oer_portable_mmio::Registers;
+        use oer_portable_machine_mmio::Registers;
         use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::{
             HpSysClkrstRadio, HpSysClkrstRadioWords,
         };

@@ -11,11 +11,11 @@
 //! engines are known, go first the same way; where their order is not the
 //! one their contention gives, the runs of the others say nothing.
 
+use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
     self as service, Lane, Marked, Marks, Order, PAGE_MARKS, QUEUE_REPEATS, QueueBank, QueueRan,
     QueueRun, QueueWords, Record, WINDOW_MARKS, Window, Windowed,
 };
-use oer_tools_hil_harness::{Cx, Failure};
 use serde::Serialize;
 
 use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver};

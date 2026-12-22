@@ -48,7 +48,7 @@ that preempts it runs at a higher level and is never its context, so it gets
 no signal context and no timer slot. The executor's calls into the chip
 (software interrupt lines, the wait for an interrupt, the interrupt level,
 the core, the system timer's counter, the pending sources) sit in
-`chip.rs`; architectural instructions come from `oer-portable-riscv`. The executor
+`chip.rs`; architectural instructions come from `oer-portable-machine-riscv`. The executor
 names no chip: its code is generic over a chip binding `B: Binding`, whose
 `Port` is the chip HAL's implementation of the platform port's
 `ExecutorPlatform` and `Platform` (`oer-soc-espressif-family-platform-port`) for source
@@ -183,7 +183,7 @@ the task's executor's records `WakerCrossedHarts` (the executor, its hart
 and the waking hart) and resets, before the task is marked. A task on one hart reaches a
 task on another only by raising the other executor's `IrqSignal`, declared
 with a `FromPeerHart` raiser. [`peer`](src/peer.rs) carries one request and
-its answer between two such tasks over an `oer-portable-hand-over` in-place request
+its answer between two such tasks over an `oer-portable-memory-hand-over` in-place request
 slot: a successful `post` creates the obligation of one answer by the
 deadline it names, which the client keeps across cancelled waits; the slot
 is `WORKING` only inside the server's call. The client returns an answer

@@ -279,7 +279,7 @@ the service twice.
 **A handle is never refused.** `ConnectionId` is no copy, its brand has one table, and an
 ended connection keeps its place until `take_end` or `abort` takes the handle, over the
 next core too. So it always finds its own place. A table has one place at least
-(`oer_portable_bounded::Row`), and a read by the handle's index asks for nothing.
+(`oer_portable_values_bounded::Row`), and a read by the handle's index asks for nothing.
 
 An application opens one with `connect`, gives its stream blocks with `write`,
 takes the peer's with `read`, and ends its half with `finish`. `write` accepts

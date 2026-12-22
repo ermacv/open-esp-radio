@@ -13,10 +13,10 @@ default = []
 test-support = []
 
 [dependencies]
-oer-portable-bounded = { path = "../../../portable/bounded" }
-oer-portable-wire = { path = "../../../portable/wire" }
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
+oer-portable-values-wire = { path = "../../../portable/values/wire" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
-oer-portable-time = { path = "../../../portable/time" }
+oer-portable-values-time = { path = "../../../portable/values/time" }
 
 [dev-dependencies]
 tempfile = "=3.27.0"

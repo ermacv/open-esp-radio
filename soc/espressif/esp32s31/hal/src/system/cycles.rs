@@ -2,7 +2,7 @@
 //! runtime's adoption gave.
 #![forbid(unsafe_code)]
 
-use oer_portable_settle::{SettleCounter, SettleLimit};
+use oer_portable_ports_settle::{SettleCounter, SettleLimit};
 use oer_soc_espressif_family_boot::adoption::CpuHz;
 
 /// The hertz of one cycle a microsecond.
@@ -61,7 +61,7 @@ impl SettleCounter for CycleCounter {
     fn sample(&self) -> u32 {
         #[cfg(target_arch = "riscv32")]
         {
-            oer_portable_riscv::cycle32()
+            oer_portable_machine_riscv::cycle32()
         }
         // No counter is made on the host: its adoption samples no rate. The
         // arm only lets host builds type-check the drivers over it.
@@ -79,7 +79,7 @@ mod tests {
     #[test]
     fn a_limit_s_cycles_round_up_and_fit_at_every_rate() {
         let limit = |micros| {
-            SettleLimit::new(oer_portable_time::Duration::from_micros(micros))
+            SettleLimit::new(oer_portable_values_time::Duration::from_micros(micros))
                 .expect("a test limit")
         };
         let counter = |hz| CycleCounter::new(CpuHz::new(hz).expect("a test rate"));

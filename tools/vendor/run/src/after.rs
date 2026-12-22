@@ -4,7 +4,7 @@
 //! view holds what it made after its registration.
 
 use oer_analysis_riscv_execute::{Memory, Reg};
-use oer_portable_address_space::{Address, Image as Space, Offset};
+use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     ChannelRequest, ForceTxRxDepth, NoopPhyObserver, PhyConfig, PhyGrantProtectPort, PhyState,
     PhyTxDcMode, TxDc, calibration, channel, dcode, execute_rf_close_with_hal,
@@ -204,7 +204,7 @@ fn vendor_decision(inputs: &TrackingInputs, forced: bool) -> TrackingDecision {
 fn inputs_now(state: &PhyState) -> TrackingInputs {
     state.tracking_inputs_at(
         Temperature::from_sensor_units(state.temperature_observation().value),
-        oer_portable_time::Instant::from_micros(0),
+        oer_portable_values_time::Instant::from_micros(0),
     )
 }
 
@@ -369,7 +369,7 @@ impl Family {
     ///   SOURCE: the pinned `libphy.a`, `phy_track_temp_debug`: `sb a0,
     ///   432(a5); sb a1, 433(a5)` with `a5` `phy_param` (Blobray
     ///   `function-records`); `phy_cal_param_track` reads the threshold so
-    ///   (`tools/lab/peers/esp32s31-wifi-udp-rx/main/udp_rx.c`,
+    ///   (`lab/peers/esp32s31-wifi-udp-rx/main/udp_rx.c`,
     ///   `TRACK_DEBUG`).
     /// - `phy_close_rf()` before `phy_wakeup_init`: the PHY is closed
     ///   before it wakes (ESP-IDF `esp_phy_disable`, then `esp_phy_enable`).
@@ -587,8 +587,10 @@ impl Family {
                 measured
                     .ok_or_else(|| "no measurement before the pass".to_owned())
                     .and_then(|measured| {
-                        let inputs = state
-                            .tracking_inputs(&measured, oer_portable_time::Instant::from_micros(0));
+                        let inputs = state.tracking_inputs(
+                            &measured,
+                            oer_portable_values_time::Instant::from_micros(0),
+                        );
                         let decided =
                             measured.decide(vendor_decision(&inputs, self == Self::PassForced));
                         pass::<_, _, _, _>(

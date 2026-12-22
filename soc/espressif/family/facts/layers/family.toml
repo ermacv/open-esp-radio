@@ -1,7 +1,7 @@
 # The Espressif family layer of the chip facts: what every chip of the family
 # shares, its staged boot's contracts with the host tools included. Each
 # chip's `soc/<vendor>/<id>/facts/chip.toml` extends this file;
-# tools/chip/facts/README.md describes the layers.
+# build/chip/facts/README.md describes the layers.
 schema = 2
 # The family whose shared code the chips use (`platform = "family"` packages).
 family = "espressif"
@@ -109,7 +109,7 @@ tie-break = "highest-line"
 level-writers = []
 
 # The layout's sections: the one place their names are written
-# (tools/chip/facts/src/sections.rs). Each `[[sections]]` row is a span of
+# (build/chip/facts/src/sections.rs). Each `[[sections]]` row is a span of
 # output sections of one image's linker script, with the symbols of its
 # bounds and of its load image and what the boot does with it: `copied`
 # from its load image by the image's entry, `zeroed` by it, `refused` (the
@@ -254,7 +254,7 @@ bounds = ["__bootstrap_unsupported_start", "__bootstrap_unsupported_end"]
 at-boot = "refused"
 
 # The images' linker scripts, rendered where each link is made
-# (tools/chip/render/src/script.rs).
+# (build/chip/render/src/script.rs).
 #
 # An entry's directives: its architecture, its entry symbol, the symbols it
 # keeps without a reference in the image and the scripts it includes from
@@ -309,7 +309,7 @@ flash-xip = "FLASH_XIP"
 
 # What a section's consumer requires of the memory it lies in: an access and
 # the properties (`[memory.attributes]`: its `kind`, and `cached`) the region
-# must have and must not have. The engine (tools/link/script) refuses a
+# must have and must not have. The engine (build/link/script) refuses a
 # section whose region does not meet it.
 [[link.requirements]]
 name = "code"
@@ -349,7 +349,7 @@ access = "rw"
 absent = ["cached"]
 consumer = "strict code reads and writes it with the cache off or missing"
 
-# Hot code (`oer-portable-hot`) runs from memory no cache miss slows.
+# Hot code (`oer-portable-machine-hot`) runs from memory no cache miss slows.
 [[link.requirements]]
 name = "hot-code"
 access = "rx"
@@ -399,7 +399,7 @@ reason = "the toolchain's notes, which no reader takes"
 # after `after`, inside its span, in its region, for its consumer. The
 # strict sections hold what the first link's analysis finds the strict code
 # of the hardware handlers and of the terminal path reaches, by input section
-# (tools/image/checks/src/linker/strict.rs); the hot levels, one section a
+# (build/image/checks/src/linker/strict.rs); the hot levels, one section a
 # level the image takes (`[package.metadata.open-radio] hot`).
 [[link.inserts]]
 after = ".isr.text"
@@ -421,8 +421,8 @@ after = ".critical.bss"
 name = ".strict.bss"
 carries = "strict-zeroed"
 
-# SOURCE: the name `.hot.<N>.text.*` is oer-portable-hot's: `#[hot(N)]` writes
-# it (portable/hot/src/lib.rs, its contract), and no chip's row names it for
+# SOURCE: the name `.hot.<N>.text.*` is oer-portable-machine-hot's: `#[hot(N)]` writes
+# it (portable/machine/hot/src/lib.rs, its contract), and no chip's row names it for
 # the code. These rows follow it.
 [[link.inserts]]
 after = ".hot.text"
@@ -541,7 +541,7 @@ span = "isr"
 region = "sram"
 requires = "strict-code"
 
-# Hot code: a function marked `#[hot(N)]` (oer-portable-hot) has an input
+# Hot code: a function marked `#[hot(N)]` (oer-portable-machine-hot) has an input
 # section of its own, `.hot.<N>.text.*`. The image linker inserts an output
 # section `.hot.<N>.text` a level the image takes between these two; the
 # levels it does not take fall into `.text`.
@@ -871,7 +871,7 @@ range = [
     { span = ["critical_data", "critical_bss"], region = "sram" },
     { span = ["dma_data", "dma_bss"], region = "sram" },
     # A hart's stack (`stack = "main"` or `"isr"`): its bounds are the
-    # stack's names (tools/chip/facts/src/stacks.rs). Sized at link time
+    # stack's names (build/chip/facts/src/stacks.rs). Sized at link time
     # from the stack's proven bound or the image's declared size
     # (soc/<vendor>/<id>/facts/stack.toml's rule).
     { stack = "main", region = "stacks", per-hart = true },

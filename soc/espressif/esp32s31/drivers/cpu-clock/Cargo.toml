@@ -13,15 +13,15 @@ oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../../ip/lp-aon-cl
 oer-soc-espressif-esp32s31-ip-hp-alive-sys-block = { path = "../../ip/hp-alive-sys/block" }
 oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../../ip/pmu/block" }
 oer-soc-espressif-family-boot = { path = "../../../family/boot" }
-oer-portable-clock = { path = "../../../../../portable/clock" }
-oer-portable-mmio = { path = "../../../../../portable/mmio" }
+oer-portable-ports-clock = { path = "../../../../../portable/ports/clock" }
+oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 
 [dev-dependencies]
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
-oer-portable-address-space = { path = "../../../../../portable/address-space" }
-oer-portable-bounded = { path = "../../../../../portable/bounded" }
-oer-portable-time = { path = "../../../../../portable/time" }
-oer-portable-time-virtual = { path = "../../../../../portable/time-virtual" }
+oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
+oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
+oer-portable-values-time = { path = "../../../../../portable/values/time" }
+oer-tools-test-time-virtual = { path = "../../../../../tools/test/time-virtual" }
 oer-tools-test-journal = { path = "../../../../../tools/test/journal" }
 
 [lints]

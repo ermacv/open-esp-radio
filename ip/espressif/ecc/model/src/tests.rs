@@ -6,8 +6,8 @@ use oer_ip_espressif_ecc_block::{
     registers::{Engine, SIZE, Status},
     split,
 };
-use oer_portable_address_space::Address;
-use oer_portable_mmio::{Block, hook::Hooked};
+use oer_portable_machine_mmio::{Block, hook::Hooked};
+use oer_portable_values_address_space::Address;
 use oer_tools_test_journal::{JournalLog, Region, RunInstant};
 
 use super::{Ecc, Ending, NO_ANSWER, Pace, arithmetic::ZERO};
@@ -111,7 +111,9 @@ fn now(log: &Log) -> RunInstant {
 }
 
 /// The answer in `Px` and `Py`.
-fn answer<P: oer_portable_mmio::Placement>(accelerator: &Accelerator<'_, P>) -> (Number, Number) {
+fn answer<P: oer_portable_machine_mmio::Placement>(
+    accelerator: &Accelerator<'_, P>,
+) -> (Number, Number) {
     let (mut x, mut y) = (ZERO, ZERO);
     accelerator.read(Memory::Px, &mut x);
     accelerator.read(Memory::Py, &mut y);

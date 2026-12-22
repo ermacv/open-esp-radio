@@ -1,0 +1,28 @@
+[package]
+name = "oer-build-image-esp-idf"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "ESP-IDF projects built against a chip's pinned ESP-IDF in the host-wide cache"
+
+[dependencies]
+oer-build-chip-facts = { path = "../../chip/facts" }
+oer-build-boot-chain = { path = "../../boot-chain" }
+hex = { workspace = true }
+oer-tools-os-durable = { path = "../../../tools/os/durable" }
+oer-tools-os-process = { path = "../../../tools/os/process" }
+oer-tools-repository-checkout = { path = "../../../tools/repository/checkout" }
+oer-build-pins-artifacts = { path = "../../pins/artifacts" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+oer-tools-os-durable = { path = "../../../tools/os/durable", features = ["test-support"] }
+
+[lints]
+workspace = true
+

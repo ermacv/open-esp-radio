@@ -1,0 +1,29 @@
+[package]
+name = "oer-lab-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The LAB service's IPC protocol and client"
+
+[dependencies]
+oer-lab-model = { path = "../model" }
+oer-lab-records = { path = "../records" }
+oer-tools-os-durable = { path = "../../tools/os/durable" }
+oer-tools-os-process = { path = "../../tools/os/process" }
+oer-tools-repository-checkout = { path = "../../tools/repository/checkout" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+oer-tools-os-durable = { path = "../../tools/os/durable", features = ["test-support"] }
+
+[features]
+# What the service's own tests need of a client: a raw request, and a
+# connection closed the way a dying client closes it.
+testing = []
+
+[lints]
+workspace = true

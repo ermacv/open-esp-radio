@@ -1,8 +1,8 @@
 //! Register-local modem operations over the physical generated parts.
 #![forbid(unsafe_code)]
 use super::values::ModemLowPowerClockDivider;
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 use oer_soc_espressif_esp32s31_pac::dictionaries::{IcgState, Reset};
 

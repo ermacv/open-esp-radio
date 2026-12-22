@@ -19,8 +19,8 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_bounded::Index;
-use oer_portable_command_port::{CommandPort, Dummy, Input, OctalDdr};
+use oer_portable_ports_command_port::{CommandPort, Dummy, Input, OctalDdr};
+use oer_portable_values_bounded::Index;
 
 include!(concat!(env!("OUT_DIR"), "/device.rs"));
 

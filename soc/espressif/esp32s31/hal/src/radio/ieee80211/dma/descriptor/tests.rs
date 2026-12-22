@@ -3,7 +3,7 @@
 //! SOURCE: HIL_W1_RX_WALKER_2026_10_18 in registers/evidence/hil-open.toml.
 
 use super::*;
-use oer_portable_mmio::LayoutWord;
+use oer_portable_machine_mmio::LayoutWord;
 
 /// `0xc043_0680`: the stand's LAST image at exhaustion, owner and done set,
 /// the received length 268 in a 1664-byte buffer.

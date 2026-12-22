@@ -9,12 +9,12 @@ description = "A sans-IO network core: interfaces, neighbors, IPv4, UDP and TCP"
 readme = "README.md"
 
 [dependencies]
-oer-portable-bounded = { path = "../../../portable/bounded" }
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
 heapless = "0.9.3"
-oer-portable-events = { path = "../../../portable/events" }
-oer-portable-time = { path = "../../../portable/time" }
-oer-portable-wire = { path = "../../../portable/wire" }
+oer-portable-records-events = { path = "../../../portable/records/events" }
+oer-portable-values-time = { path = "../../../portable/values/time" }
+oer-portable-values-wire = { path = "../../../portable/values/wire" }
 oer-protocols-network-port = { path = "../port" }
 oer-protocols-network-wire = { path = "../wire" }
 

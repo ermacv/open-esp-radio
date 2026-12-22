@@ -13,7 +13,7 @@
 
 use core::marker::PhantomData;
 
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 use oer_protocols_ieee80211_contracts_port::{
     AggregatePpdu, AmpduPhy, HeSu, Ieee80211Capabilities, Protection, SinglePhy, SinglePpdu,
     TxResponse, Width,

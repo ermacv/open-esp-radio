@@ -12,7 +12,7 @@ description = "Staged-boot address map of ESP32-S31-Function-CoreBoard-1"
 oer-soc-espressif-family-platform-layout = { path = "../../../family/platform/layout" }
 
 [build-dependencies]
-oer-tools-chip-render = { path = "../../../../../tools/chip/render" }
+oer-build-chip-render = { path = "../../../../../build/chip/render" }
 
 [lints]
 workspace = true

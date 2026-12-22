@@ -131,12 +131,12 @@ event_indices! {
 /// One four-bit coexistence priority, the shared-table domain every
 /// supported chip's MAC PTI fields accept.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct CoexPti(oer_portable_bounded::Index<16>);
+pub struct CoexPti(oer_portable_values_bounded::Index<16>);
 
 impl CoexPti {
     /// A priority of the four-bit hardware domain, or `None` above it.
     pub const fn new(value: u8) -> Option<Self> {
-        match oer_portable_bounded::Index::new(value as usize) {
+        match oer_portable_values_bounded::Index::new(value as usize) {
             Ok(priority) => Some(Self(priority)),
             Err(_) => None,
         }
@@ -149,7 +149,7 @@ impl CoexPti {
 
     /// The priority as a number below sixteen, for a field that holds every
     /// one.
-    pub const fn index(self) -> oer_portable_bounded::Index<16> {
+    pub const fn index(self) -> oer_portable_values_bounded::Index<16> {
         self.0
     }
 }

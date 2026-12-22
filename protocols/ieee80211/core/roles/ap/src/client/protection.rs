@@ -7,8 +7,8 @@
 //! ([`Protection::passage`]). An answer keeps the client; without one the
 //! next request goes through.
 
-use oer_portable_crypto::random::RandomSource;
-use oer_portable_time::Instant;
+use oer_portable_crypto_engine::random::RandomSource;
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee80211_core_security_rsn::management_ccmp::ManagementCcmpReceiver;
 use oer_protocols_ieee80211_core_security_rsn::sa_query::{
     RunningSaQuery, SaQueryMatch, SaQueryStep,

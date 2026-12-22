@@ -18,9 +18,9 @@
 //! No address conflict detection: an offered address is bound without an ARP
 //! probe (RFC 2131, 2.2 and 4.4.1; RFC 5227), and no DECLINE is ever sent.
 
-use oer_portable_bounded::Length;
-use oer_portable_time::{Duration, Instant};
-use oer_portable_wire::{Error, Writer};
+use oer_portable_values_bounded::Length;
+use oer_portable_values_time::{Duration, Instant};
+use oer_portable_values_wire::{Error, Writer};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::dhcp::{

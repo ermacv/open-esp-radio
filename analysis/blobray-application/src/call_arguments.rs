@@ -12,7 +12,7 @@ use oer_analysis_blobray_domain::{ArgumentValue, LibraryFunction, UnknownCause};
 use oer_analysis_riscv_model::{
     AbstractValue, Error, ErrorCode, Expression, FunctionIndex, Result, ValueAlternative, Work,
 };
-use oer_portable_address_space::Address;
+use oer_portable_values_address_space::Address;
 use serde::{Deserialize, Serialize};
 
 /// The integer argument registers `a0`..`a7`, `x10`..`x17`.

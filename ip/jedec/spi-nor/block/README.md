@@ -8,7 +8,7 @@ that joins it to a chip's blocks is the chip's.
 |---|---|
 | `../facts/type.toml` | the register model's type `SPI_NOR_FLASH`: the six reads of one clock edge (`READ`, `FAST_READ`, `DUAL_OUTPUT_READ`, `DUAL_IO_READ`, `QUAD_OUTPUT_READ`, `QUAD_IO_READ`), each with its mode, opcode, address and dummy cycles, and each a read the cache may map by |
 | `../facts/sources.toml` | what the type cites: the S31 ROM's flash read and its cache side's read, by Blobray's records |
-| `build.rs` | renders the type by `oer-tools-registers-shape` |
+| `build.rs` | renders the type by `oer-build-registers-shape` |
 | `src/lib.rs` | the rendered module: `commands::<read>(address, last_bit)`, a transaction of `SpiMode`, and `mapped::<read>()`, the cache's access by it, with no write |
 
 The DIO and QIO reads carry their continuous-mode bits in the address

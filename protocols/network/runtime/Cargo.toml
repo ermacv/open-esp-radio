@@ -9,12 +9,12 @@ description = "The network core's task and its sockets over messages"
 readme = "README.md"
 
 [dependencies]
-oer-portable-bounded = { path = "../../../portable/bounded" }
-oer-portable-clock = { path = "../../../portable/clock" }
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
+oer-portable-ports-clock = { path = "../../../portable/ports/clock" }
 embassy-futures = "0.1.2"
-oer-portable-events = { path = "../../../portable/events" }
-oer-portable-hand-over = { path = "../../../portable/hand-over" }
-oer-portable-time = { path = "../../../portable/time" }
+oer-portable-records-events = { path = "../../../portable/records/events" }
+oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
+oer-portable-values-time = { path = "../../../portable/values/time" }
 oer-protocols-network-core = { path = "../core" }
 oer-protocols-network-port = { path = "../port" }
 oer-protocols-network-wire = { path = "../wire" }
@@ -22,8 +22,8 @@ oer-protocols-network-wire = { path = "../wire" }
 [dev-dependencies]
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
-oer-portable-wire = { path = "../../../portable/wire" }
-oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
+oer-portable-values-wire = { path = "../../../portable/values/wire" }
+oer-tools-test-time-virtual = { path = "../../../tools/test/time-virtual" }
 
 [lints]
 workspace = true

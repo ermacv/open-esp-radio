@@ -931,7 +931,7 @@ pub fn register_accesses(
                     function: analyzed.function.clone(),
                     record: o.record,
                     fact: Box::new(o.fact.clone()),
-                    address: o.address.map(oer_portable_address_space::Address::get),
+                    address: o.address.map(oer_portable_values_address_space::Address::get),
                     alternative: o.alternative,
                     indexed: o.indexed,
                     mask,
@@ -1067,7 +1067,7 @@ mod tests {
             offset: 0x40,
             registers: vec![AbstractValue::Constant { value }],
         });
-        let error = match function_facts::<oer_portable_address_space::Section>(
+        let error = match function_facts::<oer_portable_values_address_space::Section>(
             &function,
             &records,
             &mut Work::new(u64::MAX),
@@ -1096,7 +1096,7 @@ mod tests {
         let function = function();
         AnalyzedFunction {
             limits: FunctionLimits::default(),
-            start: CodeStart::Section(oer_portable_address_space::Address::new(0)),
+            start: CodeStart::Section(oer_portable_values_address_space::Address::new(0)),
             function: &function,
             member: None,
             records,

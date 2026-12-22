@@ -624,7 +624,7 @@ pub fn run(root: &Path, chip: &str, budget: Budget) -> Result<()> {
     let mut roms = Vec::new();
     let mut libraries = Vec::new();
     let mut images = Vec::new();
-    for artifact in oer_tools_pins_artifacts::artifacts::pinned(root, chip)? {
+    for artifact in oer_build_pins_artifacts::artifacts::pinned(root, chip)? {
         let bytes = std::fs::read(&artifact.path)
             .map_err(|e| format!("{}: {e}", artifact.path.display()))?;
         if !oer_analysis_elf::is_binary(&bytes) {
@@ -647,10 +647,10 @@ pub fn run(root: &Path, chip: &str, budget: Budget) -> Result<()> {
             (false, _) => libraries.push(input),
         }
     }
-    let unbuilt_images = oer_tools_pins_artifacts::artifacts::unbuilt_firmware(root, chip)?;
+    let unbuilt_images = oer_build_pins_artifacts::artifacts::unbuilt_firmware(root, chip)?;
     // The MMIO windows: every instance of the chip root.
     let model =
-        oer_tools_registers_model::Chip::load(&oer_tools_os_durable::Host, root, chip)?.model;
+        oer_build_registers_model::Chip::load(&oer_tools_os_durable::Host, root, chip)?.model;
     let windows = model
         .instances()
         .iter()
@@ -664,7 +664,7 @@ pub fn run(root: &Path, chip: &str, budget: Budget) -> Result<()> {
     // The flash a linked image's rodata sits in is read-only at run time,
     // whatever its section flags say.
     let read_only =
-        match oer_tools_chip_profile::Profile::load(&oer_tools_os_durable::Host, root, chip)?
+        match oer_build_chip_profile::Profile::load(&oer_tools_os_durable::Host, root, chip)?
             .facts
             .memory
         {
@@ -682,7 +682,7 @@ pub fn run(root: &Path, chip: &str, budget: Budget) -> Result<()> {
             }
         };
     let mut cited: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for entry in oer_tools_pins_artifacts::provenance::registered(root, chip)? {
+    for entry in oer_build_pins_artifacts::provenance::registered(root, chip)? {
         cited.entry(entry.symbol.clone()).or_default().push(format!(
             "{}[{}]::{}",
             entry.artifact, entry.member, entry.symbol

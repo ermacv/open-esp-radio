@@ -7,7 +7,7 @@
 //! hears nothing and the service builds no event: the report points leave no
 //! code. No event reads a clock.
 
-use oer_portable_events::EventSink;
+use oer_portable_records_events::EventSink;
 
 /// A request a turn takes from a socket's lane.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -1,6 +1,6 @@
 //! Family cold-start order. Chip bindings supply owners, profiles and leaf
 //! adapters; images supply only their payload and flash-tuning resources.
-use oer_portable_clock::Clock;
+use oer_portable_ports_clock::Clock;
 use oer_soc_espressif_family_boot::{
     BootFailure,
     drivers::{access_control, cores, entropy},

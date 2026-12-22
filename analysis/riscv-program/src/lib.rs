@@ -48,7 +48,7 @@ pub mod rv32;
 pub mod tables;
 use oer_analysis_elf::{ProgramHeaderKind, SectionKind};
 use oer_analysis_riscv_model::*;
-use oer_portable_address_space::{Address, Image, Offset};
+use oer_portable_values_address_space::{Address, Image, Offset};
 
 /// `PF_X` of an [`ImageSegment`]'s raw ELF permissions.
 const PF_X: u32 = 1;

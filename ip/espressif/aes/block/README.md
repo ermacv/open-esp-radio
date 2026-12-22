@@ -9,12 +9,12 @@ come from its own facts.
 | `../facts/type.toml` | the register model's type `AES`: its registers, its modes and states by name, its interrupt output |
 | `../facts/unit.toml` | the gate and the reset it asks for, its two divisions and the words no division holds |
 | `../facts/sources.toml` | what they cite |
-| `build.rs` | renders `registers` from them by `oer-tools-registers-shape` |
+| `build.rs` | renders `registers` from them by `oer-build-registers-shape` |
 | `src/lib.rs` | `Accelerator`: the atoms of a calculation |
 
 ## What a chip adds
 
-- **Its instance**, a type with a base (`oer_portable_mmio::Instance`); a
+- **Its instance**, a type with a base (`oer_portable_machine_mmio::Instance`); a
   division stands at `At<I>`, and `registers::Outputs` asks it for the source
   of the interrupt.
 - **The gate and the reset**, bound by role in the chip's register model. What

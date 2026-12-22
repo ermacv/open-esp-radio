@@ -12,7 +12,7 @@
     )
 )]
 
-//! The ECC accelerator as an engine of `oer_portable_crypto::curve`.
+//! The ECC accelerator as an engine of `oer_portable_crypto_engine::curve`.
 //!
 //! [`EccCurve`] is the accelerator set up: its memories' power, its gate and
 //! its reset, and it is a guard, whose destructor takes them down.
@@ -40,16 +40,16 @@ use oer_ip_espressif_ecc_block::{
     Accelerator, Calculation, Memory, ModBase, Number, Raising, SecurityMode, VerificationResult,
     WORDS, WorkMode,
 };
-use oer_portable_clock::Timer;
-use oer_portable_crypto::block::EngineStopped;
-use oer_portable_crypto::curve::{
+use oer_portable_crypto_engine::block::EngineStopped;
+use oer_portable_crypto_engine::curve::{
     Add, Asked, Check, Completion, Decompress, FieldElement, LEN, Map, Multiply, Operation,
     Verdict,
     procedure::{Decompression, Mapping, Modular, Turn},
 };
-use oer_portable_mmio::Placement;
-use oer_portable_settle::{Settle, SettleCounter, SettleLimit, settle};
-use oer_portable_time::Duration;
+use oer_portable_machine_mmio::Placement;
+use oer_portable_ports_clock::Timer;
+use oer_portable_ports_settle::{Settle, SettleCounter, SettleLimit, settle};
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_ip_hp_sys_block::EccMemories;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{CryptoSource, EccClock};
 use zeroize::{Zeroize, Zeroizing};

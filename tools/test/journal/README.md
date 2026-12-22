@@ -3,14 +3,14 @@
 `oer-tools-test-journal` is the register journal of the tests: an ordered
 record of register accesses over host memory, the device models that answer
 its reads, and the comparison of two runs. It stands behind
-`portable/mmio`'s hooked placement (`hook::Hooked`, `Block::hooked`), which
+`portable/machine/mmio`'s hooked placement (`hook::Hooked`, `Block::hooked`), which
 `mmio`'s `test-support` feature gives: `mmio`
 keeps the placement sealed and calls the journal on each load and store;
 the journal records, answers and compares.
 
 - **Regions and memories.** A `Region` is a value made once from the
   instance it stands for: its base address (an `Address<Image>` of
-  `oer-portable-address-space`) and bytes, and a name for a difference's
+  `oer-portable-values-address-space`) and bytes, and a name for a difference's
   message alone; it names no kind of contents. `Region::new` refuses a
   region that does not end inside the 32-bit space, so a const item makes
   one or the build fails. The journal holds one memory a region

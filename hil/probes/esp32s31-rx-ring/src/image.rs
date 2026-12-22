@@ -24,14 +24,13 @@ use crate::session::{Ask, Told};
 use crate::usb;
 use core::mem::MaybeUninit;
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequest, Refusal};
-use oer_portable_clock::{Clock, Timer};
-use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
-use oer_portable_hand_over::{AffineSpscQueue, Latch};
 use oer_portable_memory_dma::arena::{Arena, Handle};
-use oer_portable_receive_keeper as keeper;
-use oer_portable_settle::SettleCounter as _;
-use oer_portable_time::{Duration, Instant};
+use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
+use oer_portable_ports_clock::{Clock, Timer};
+use oer_portable_ports_settle::SettleCounter as _;
+use oer_portable_records_diagnostics::{Name, name};
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::link::{Link, SessionLink};
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
@@ -59,6 +58,7 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_esp32s31_platform_board as board;
 use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
+use oer_soc_espressif_family_drivers_receive_keeper as keeper;
 use oer_soc_espressif_family_platform_executor::{Executor, LevelLine, LevelNotify};
 
 /// The ring: sixteen descriptors; the arena's other sixteen buffers
@@ -189,7 +189,7 @@ pub fn radio_alarm(
     here: oer_soc_espressif_family_platform_interrupt_table::Here<'_, RadioAlarm>,
 ) {
     ALARMED_AT.store(
-        oer_portable_riscv::cycle32(),
+        oer_portable_machine_riscv::cycle32(),
         core::sync::atomic::Ordering::Relaxed,
     );
     ALARMS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -306,7 +306,7 @@ pub fn wifi_interrupt(
     here: oer_soc_espressif_family_platform_interrupt_table::Here<'_, WifiIrq>,
 ) {
     use core::sync::atomic::Ordering::Relaxed;
-    let entered = oer_portable_riscv::cycle32();
+    let entered = oer_portable_machine_riscv::cycle32();
     oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::wifi_interrupt(
         &mut Causes {
             events: &mut part.part,
@@ -316,7 +316,7 @@ pub fn wifi_interrupt(
         here,
     );
     MAC_ENTRIES.fetch_add(1, Relaxed);
-    let left = oer_portable_riscv::cycle32();
+    let left = oer_portable_machine_riscv::cycle32();
     MAC_LONGEST.fetch_max(left.wrapping_sub(entered), Relaxed);
     crate::receive::stamps::exit(left);
 }
@@ -493,9 +493,9 @@ fn main(
     // switches them off: `pads` lives to the end of `main`.
     // The adopted rate's cycles of one microsecond, for the hand-over's
     // answer.
-    let Some(micro) =
-        oer_portable_settle::SettleLimit::new(oer_portable_time::Duration::from_micros(1))
-    else {
+    let Some(micro) = oer_portable_ports_settle::SettleLimit::new(
+        oer_portable_values_time::Duration::from_micros(1),
+    ) else {
         fail(name!("settle-limit"; 32));
     };
     let cycles_per_micro = runtime_cycles.cycles(micro);
@@ -525,7 +525,7 @@ fn main(
     let notify = || RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let (Some(link), Some(asks)) = (
         LINK.try_init(Link::new(notify)),
-        ASKS.try_init(oer_portable_hand_over::exchange::Exchange::new()),
+        ASKS.try_init(oer_portable_memory_hand_over::exchange::Exchange::new()),
     ) else {
         fail(name!("radio-link"; 32));
     };
@@ -623,7 +623,7 @@ fn fail<const B: usize>(reason: Name<B>) -> ! {
         oer_soc_espressif_esp32s31_hal::system::platform::Port,
     >(reason.as_str(), || {
         let _ = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
-            &oer_portable_diagnostics::Note::runtime_fail(reason),
+            &oer_portable_records_diagnostics::Note::runtime_fail(reason),
         );
     })
 }
@@ -984,7 +984,7 @@ fn agreement(
         MacRxBlockAckWindow,
     };
     const ENTRY: MacRxBlockAckEntryIndex =
-        MacRxBlockAckEntryIndex::from_bits(oer_portable_bounded::bits::U32::ZERO);
+        MacRxBlockAckEntryIndex::from_bits(oer_portable_values_bounded::bits::U32::ZERO);
     let mut hal = access.wifi_mac_hal();
     if let service::Agreement::Open { tid, start, window } = request {
         let (Some(tid), Some(start), Some(window)) = (
@@ -1288,7 +1288,7 @@ async fn level_wait(
     request: service::LevelWait,
 ) -> service::LevelWaited {
     use core::sync::atomic::Ordering::Relaxed;
-    let cycles_per_micro = oer_portable_settle::SettleLimit::new(Duration::from_micros(1))
+    let cycles_per_micro = oer_portable_ports_settle::SettleLimit::new(Duration::from_micros(1))
         .map_or(1, |micro| cycles.cycles(micro));
     let micros = u64::from(request.micros);
     let mut waits = heapless::Vec::new();
@@ -1638,7 +1638,7 @@ pub(crate) struct Owner {
     /// pend and its control.
     pend: RadioPend,
     /// The proof that the owner runs on hart 0, the radio level's.
-    hart: oer_portable_riscv::OnHart<0>,
+    hart: oer_portable_machine_riscv::OnHart<0>,
     /// The hart's cycle counter, a copy as the drivers have theirs: the
     /// hand-over's two ends are on this hart.
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
@@ -1847,7 +1847,7 @@ async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, 
 /// The link of the port and the session, for the image's life.
 static LINK: static_cell::StaticCell<Link<RadioNotify>> = static_cell::StaticCell::new();
 /// The owner's questions of the session.
-static ASKS: static_cell::StaticCell<oer_portable_hand_over::exchange::Exchange<Ask, Told>> =
+static ASKS: static_cell::StaticCell<oer_portable_memory_hand_over::exchange::Exchange<Ask, Told>> =
     static_cell::StaticCell::new();
 
 /// What the session's task is started with.

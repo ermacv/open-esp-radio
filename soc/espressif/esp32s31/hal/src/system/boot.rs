@@ -46,8 +46,8 @@ pub struct FlashParts {
     pub port: oer_soc_espressif_esp32s31_ip_spi1_mem_c_block::FlashCommandPort,
 }
 
-use oer_portable_bounded::bits::U32;
-use oer_portable_time::Duration;
+use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BusDividers, CpuRoot, MemDivider};
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CpllDividers;
 use oer_soc_espressif_esp32s31_ip_spi_mem_c_block::InputTiming;

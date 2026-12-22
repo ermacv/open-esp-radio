@@ -32,11 +32,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Wake, Waker};
 
 use embassy_futures::select::select;
-use oer_portable_clock::{Clock, Timer};
-use oer_portable_events::EventSink;
-use oer_portable_hand_over::one_executor::Sender;
-use oer_portable_time::{Duration, Instant};
-use oer_portable_time_virtual::VirtualClock;
+use oer_portable_memory_hand_over::one_executor::Sender;
+use oer_portable_ports_clock::{Clock, Timer};
+use oer_portable_records_events::EventSink;
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_network_core::{
     Block, BlockPlace, Brand, Interface, NetEvent, NetworkClaim, NetworkOwner, Outcome, Remote,
     claim, with_local_network,
@@ -48,6 +47,7 @@ use oer_protocols_network_runtime::{
 };
 use oer_protocols_network_testing_model::{Medium, PeerSpec, Spent};
 use oer_protocols_network_wire::ip::Dscp;
+use oer_tools_test_time_virtual::VirtualClock;
 
 #[path = "scenarios/work.rs"]
 mod work;

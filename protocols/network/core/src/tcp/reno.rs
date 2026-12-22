@@ -6,7 +6,7 @@
 //! which spreads the halving over a round trip and serves a peer with
 //! selective acknowledgements and one without alike.
 
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_protocols_network_wire::tcp::{SequenceNumber, Span, Way};
 
 /// The congestion window of one connection.

@@ -405,8 +405,8 @@ ext_record:
     lbu_word = const LBU_WORD,
     mie = const MIE,
     mpie = const MPIE,
-    mtvt = const oer_portable_riscv::clic::MTVT,
-    clic_mode = const oer_portable_riscv::machine::MTVEC_CLIC_MODE,
+    mtvt = const oer_portable_machine_riscv::clic::MTVT,
+    clic_mode = const oer_portable_machine_riscv::machine::MTVEC_CLIC_MODE,
     vector_words = const VECTOR_WORDS,
     vector_alignment = const oer_soc_espressif_family_platform_runtime::stacks::VECTOR_TABLE_ALIGNMENT_BYTES,
 );

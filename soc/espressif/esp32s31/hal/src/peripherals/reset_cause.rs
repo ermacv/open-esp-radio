@@ -12,8 +12,8 @@
 //! for any other value, and returns the cause field (`srli 1`, `andi 63`); no
 //! other bit reaches the result.
 
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_values_bounded::bits::U32;
 pub use oer_soc_espressif_esp32s31_pac::lp_aonclkrst::hpcore_reset_cause::HpcoreResetCause;
 
 use oer_soc_espressif_esp32s31_pac::{
@@ -92,9 +92,9 @@ impl ResetCauses {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-impl<'a> ResetCauseRegisters<oer_portable_mmio::Host<'a>> {
+impl<'a> ResetCauseRegisters<oer_portable_machine_mmio::Host<'a>> {
     /// The reset-cause words over host memory from the instance's base.
-    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         LpAonResetCause::host(words).map(Self)
     }
 }

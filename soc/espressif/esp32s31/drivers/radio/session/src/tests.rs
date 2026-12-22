@@ -12,10 +12,10 @@ use std::boxed::Box;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use oer_portable_clock::{Clock, Timer};
-use oer_portable_hand_over::AtomicWaker;
-use oer_portable_hand_over::exchange::{Asking, Exchange};
-use oer_portable_time::{Duration, Instant};
+use oer_portable_memory_hand_over::AtomicWaker;
+use oer_portable_memory_hand_over::exchange::{Asking, Exchange};
+use oer_portable_ports_clock::{Clock, Timer};
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::link::{
     Lent, Link, NeedsMac, NoRadio, Reset, SessionAsks, StopNeeded, TuneFailed, Tuned,
@@ -191,8 +191,8 @@ impl Timer for Time {
     }
 }
 
-impl oer_portable_settle::SettleCounter for Time {
-    fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+impl oer_portable_ports_settle::SettleCounter for Time {
+    fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
         limit.micros()
     }
     fn sample(&self) -> u32 {

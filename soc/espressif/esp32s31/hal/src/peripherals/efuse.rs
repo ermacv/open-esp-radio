@@ -1,7 +1,7 @@
 //! The eFuse controller's factory identity: the read words of the factory
 //! MAC, which the controller mirrors after reset.
 
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
 pub use oer_soc_espressif_family_drivers_efuse::{FactoryMac, Interface, MacAddress};
 
 use oer_soc_espressif_esp32s31_pac::{efuse::Efuse, instances, ownership::EfusePeripherals};
@@ -59,9 +59,9 @@ impl FactoryIdentity {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-impl<'a> EfuseRegisters<oer_portable_mmio::Host<'a>> {
+impl<'a> EfuseRegisters<oer_portable_machine_mmio::Host<'a>> {
     /// The eFuse words over host memory from the instance's base.
-    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         Efuse::host(words).map(Self)
     }
 }

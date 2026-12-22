@@ -120,7 +120,7 @@ Announcement (the wire's `ndpa.rs`), Trigger frames (`trigger.rs`) and the monit
 build. ESP-NOW's own package is at the tag `legacy-unbuilt-2026-12-08`.
 
 The cores and the runtime keep no counters or diagnostics of their own work.
-An owner (the station, its data plane, the receive agreements) takes `&mut impl oer_portable_events::EventSink<E>` as a call
+An owner (the station, its data plane, the receive agreements) takes `&mut impl oer_portable_records_events::EventSink<E>` as a call
 parameter and reports what it dropped, refused or decided as a value of its
 own event type `E`; it never stores the sink. The station service holds the
 sink its composition chose (`O: StationEvents`, by default `()`) and lends it
@@ -128,7 +128,7 @@ to each call of its cores. One fact is reported in one place: a refusal or
 result a call returns is its caller's to count, and an owner reports only what
 it decides and absorbs. What an event becomes, the time it is bound to and
 how it leaves the device belong to the composition or image; `()` keeps nothing and
-builds no event. No IEEE 802.11 package depends on `oer-portable-trace`, transport
+builds no event. No IEEE 802.11 package depends on `oer-portable-records-trace`, transport
 serialization or HIL. Counts that decide protocol behaviour (packet numbers,
 replay frontiers, retry and probe budgets, beacon deadlines) stay in their
 owners.
@@ -138,7 +138,7 @@ steps out on the port: `installation::drive` for the [installation
 machine](core/installation/README.md). It decides no protocol question and
 neither parses nor builds frames; it depends on neither `wire` nor
 `core/security/cipher`. The station unwraps RSN key data in its step over the
-synchronous AES-128 engine its composition supplies (`oer-portable-crypto`'s
+synchronous AES-128 engine its composition supplies (`oer-portable-crypto-engine`'s
 `Aes128Engine`). The cores never wait. `cargo test -p oer-tools-test-layers` checks both,
 and that `core/security/cipher`, `contracts/port` and `testing/model` take only the layers below them.
 
@@ -157,7 +157,7 @@ Module namespaces do not create independent owners. Tests live beside their
 owner or at the shared protocol boundary. See the
 [architecture](../../docs/architecture.md#layers) for the layering contract.
 
-`ieee80211/wire` depends on `oer-portable-wire` and the IEEE 802 wire, which
+`ieee80211/wire` depends on `oer-portable-values-wire` and the IEEE 802 wire, which
 holds the addresses, alone; it holds no state, profile or
 regulatory decision. A scan record holds what the frame carries, such as the
 DS Parameter Set's channel when present (`scan::ScanRecord::ds_channel`).

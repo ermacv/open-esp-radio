@@ -1,7 +1,7 @@
 # oer-protocols-network-wire
 
 Allocation-free Ethernet II, VLAN tag, ARP, IPv4, IPv6, ICMPv4 echo and UDP
-header fields, TCP headers and options, DHCP messages and the Internet checksum. It depends on `oer-portable-wire` and the IEEE 802 wire alone.
+header fields, TCP headers and options, DHCP messages and the Internet checksum. It depends on `oer-portable-values-wire` and the IEEE 802 wire alone.
 
 | Module | Fields |
 | --- | --- |

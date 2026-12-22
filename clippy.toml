@@ -18,23 +18,23 @@ disallowed-methods = [
     { path = "std::mem::zeroed", reason = "zero initialization uses a Zeroable proof" },
     { path = "std::mem::transmute", reason = "representation changes use typed conversions or a documented narrow boundary" },
     { path = "core::hint::spin_loop", reason = "production radio code must yield through its executor or platform" },
-    # A set's word leaves `oer-portable-bounded` only for the hand-over's
+    # A set's word leaves `oer-portable-values-bounded` only for the hand-over's
     # latch, which keeps it in its atomic word (tasks/637): no crate above
     # `portable/` reads or writes a set's bits.
-    { path = "oer_portable_bounded::set::Set::latch_word", reason = "a set's word is the hand-over latch's alone" },
-    { path = "oer_portable_bounded::set::Set::of_latch_word", reason = "a set's word is the hand-over latch's alone" },
+    { path = "oer_portable_values_bounded::set::Set::latch_word", reason = "a set's word is the hand-over latch's alone" },
+    { path = "oer_portable_values_bounded::set::Set::of_latch_word", reason = "a set's word is the hand-over latch's alone" },
     # A typed DMA address comes from placed storage or a loan, made only in
     # the chip's HAL `dma_address` module (docs/hardware-memory.md).
     { path = "oer_portable_memory_dma::DmaWindowAddress::new_unchecked", reason = "typed DMA addresses come from the chip HAL's dma_address module" },
     { path = "oer_portable_memory_dma::DmaRef::new_unchecked", reason = "typed DMA addresses come from the chip HAL's dma_address module" },
     # Typed register blocks are claimed once, by the chip PAC's root from
     # the single reset root (docs/unsafe.md, Generated access).
-    { path = "oer_portable_mmio::assume_owned", reason = "register blocks are claimed by the chip PAC's root from the single reset root" },
+    { path = "oer_portable_machine_mmio::assume_owned", reason = "register blocks are claimed by the chip PAC's root from the single reset root" },
     # The catalogue of methods that panic or read past a bound: what a
     # sans-IO crate never calls, and every product crate with it. The
     "slice::split_at",
     "slice::split_at_mut",
-    # A block is copied by `oer_portable_bounded::copy`, the one site of
+    # A block is copied by `oer_portable_values_bounded::copy`, the one site of
     # `copy_from_slice`: the shorter of two lengths, and how many octets.
     "slice::copy_from_slice",
     "slice::clone_from_slice",
@@ -430,7 +430,7 @@ disallowed-methods = [
     "core::cell::LazyCell::force_mut",
     # A memory layout's image is read by its fields; its raw word is for
     # probes and tests, which take it at their sites.
-    { path = "oer_portable_mmio::LayoutWord::word", reason = "a layout image's word is read by probes and tests alone" },
+    { path = "oer_portable_machine_mmio::LayoutWord::word", reason = "a layout image's word is read by probes and tests alone" },
 ]
 
 # The workspace panic lints (`unwrap_used`, `expect_used`, `panic`,

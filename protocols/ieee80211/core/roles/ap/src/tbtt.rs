@@ -1,7 +1,7 @@
 //! The access point's TSF as its beacons follow it: its link to the owner's
 //! clock and the schedule of the target beacon transmission times.
 
-use oer_portable_time::{Duration, Instant};
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TsfInstant};
 
 /// A TSF on the owner's clock: where it began from zero. The two count the

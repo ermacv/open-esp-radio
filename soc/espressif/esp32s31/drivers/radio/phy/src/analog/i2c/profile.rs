@@ -12,7 +12,7 @@ const PHY_I2C_INITIALIZATION_STAGE_TWO_PAIR_COUNT: usize = 22;
 
 /// A pair of the retained-wake stage two, in the vendor's order.
 pub(crate) type StageTwoPair =
-    oer_portable_bounded::Index<PHY_I2C_INITIALIZATION_STAGE_TWO_PAIR_COUNT>;
+    oer_portable_values_bounded::Index<PHY_I2C_INITIALIZATION_STAGE_TWO_PAIR_COUNT>;
 
 impl PhyRfInitParameterSnapshot {
     /// The retained-wake stage-two pair at `index`.

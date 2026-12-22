@@ -444,9 +444,9 @@ fn a_settle_before_a_poll_s_start_is_a_hold_and_the_poll_its_own() {
 fn a_call_s_mark_asks_nothing_of_time_and_is_no_access() {
     let record = [
         read(8, 0),
-        Entry::Mark(Mark::Called(oer_portable_address_space::Address::new(
-            0x4000_4000,
-        ))),
+        Entry::Mark(Mark::Called(
+            oer_portable_values_address_space::Address::new(0x4000_4000),
+        )),
         Entry::Mark(Mark::Hold(us(2))),
     ];
     assert_eq!(

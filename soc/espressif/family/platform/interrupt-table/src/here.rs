@@ -11,7 +11,7 @@
 
 use core::marker::PhantomData;
 
-use oer_portable_riscv::OnHart;
+use oer_portable_machine_riscv::OnHart;
 
 use crate::Entry;
 
@@ -65,11 +65,11 @@ impl<E: Entry> Here<'_, E> {
     /// // The radio's entry is hart 1's.
     /// fn on(
     ///     here: &oer_soc_espressif_family_platform_interrupt_table::Here<'_, RadioToken>,
-    /// ) -> oer_portable_riscv::OnHart<0> {
+    /// ) -> oer_portable_machine_riscv::OnHart<0> {
     ///     here.on_hart::<0>()
     /// }
     /// # fn main() {
-    /// #     let on: for<'a> fn(&oer_soc_espressif_family_platform_interrupt_table::Here<'a, RadioToken>) -> oer_portable_riscv::OnHart<0> = on;
+    /// #     let on: for<'a> fn(&oer_soc_espressif_family_platform_interrupt_table::Here<'a, RadioToken>) -> oer_portable_machine_riscv::OnHart<0> = on;
     /// #     core::hint::black_box(on);
     /// # }
     /// ```

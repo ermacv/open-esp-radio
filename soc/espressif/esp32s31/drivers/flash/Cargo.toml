@@ -16,21 +16,21 @@ oer-soc-espressif-esp32s31-ip-spi1-mem-c-block = { path = "../../ip/spi1-mem-c/b
 oer-soc-espressif-esp32s31-knowledge = { path = "../../knowledge" }
 oer-soc-espressif-family-boot = { path = "../../../family/boot" }
 oer-ip-jedec-spi-nor-block = { path = "../../../../../ip/jedec/spi-nor/block" }
-oer-portable-bounded = { path = "../../../../../portable/bounded" }
-oer-portable-clock = { path = "../../../../../portable/clock" }
-oer-portable-command-port = { path = "../../../../../portable/command-port" }
-oer-portable-mmio = { path = "../../../../../portable/mmio" }
-oer-portable-time = { path = "../../../../../portable/time" }
+oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
+oer-portable-ports-clock = { path = "../../../../../portable/ports/clock" }
+oer-portable-ports-command-port = { path = "../../../../../portable/ports/command-port" }
+oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
+oer-portable-values-time = { path = "../../../../../portable/values/time" }
 
 [dev-dependencies]
 oer-soc-espressif-esp32s31-ip-cache-model = { path = "../../ip/cache/model" }
 oer-soc-espressif-esp32s31-ip-spi1-mem-c-model = { path = "../../ip/spi1-mem-c/model" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
-oer-portable-address-space = { path = "../../../../../portable/address-space" }
+oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
 oer-tools-test-journal = { path = "../../../../../tools/test/journal" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
-oer-portable-mmio = { path = "../../../../../portable/mmio", features = ["test-support"] }
-oer-portable-time-virtual = { path = "../../../../../portable/time-virtual" }
+oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio", features = ["test-support"] }
+oer-tools-test-time-virtual = { path = "../../../../../tools/test/time-virtual" }
 
 [lints]
 workspace = true

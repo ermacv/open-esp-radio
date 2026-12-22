@@ -72,20 +72,20 @@ pub(crate) fn configure_phy_rx_table(
 }
 
 /// An entry of a transmit gain image.
-pub(crate) type TxGainEntry = oer_portable_bounded::Index<32>;
+pub(crate) type TxGainEntry = oer_portable_values_bounded::Index<32>;
 
 /// The seed row of a baseband gain, a row of [`tx_gain_seed_rows`].
-pub(crate) const fn tx_baseband_gain_row(gain: u16) -> oer_portable_bounded::Index<5> {
+pub(crate) const fn tx_baseband_gain_row(gain: u16) -> oer_portable_values_bounded::Index<5> {
     let row = match gain {
-        0x0080 => oer_portable_bounded::Index::try_from_byte(1),
-        0x0100 => oer_portable_bounded::Index::try_from_byte(2),
-        0x0020 => oer_portable_bounded::Index::try_from_byte(3),
-        0x00a0 => oer_portable_bounded::Index::try_from_byte(4),
+        0x0080 => oer_portable_values_bounded::Index::try_from_byte(1),
+        0x0100 => oer_portable_values_bounded::Index::try_from_byte(2),
+        0x0020 => oer_portable_values_bounded::Index::try_from_byte(3),
+        0x00a0 => oer_portable_values_bounded::Index::try_from_byte(4),
         _ => None,
     };
     match row {
         Some(row) => row,
-        None => oer_portable_bounded::Index::FIRST,
+        None => oer_portable_values_bounded::Index::FIRST,
     }
 }
 
@@ -112,7 +112,7 @@ fn packed_byte(words: &[u32; 8], entry: TxGainEntry) -> u8 {
 
 /// A 32-bit word's two halves, low first.
 const fn halves(word: u32) -> [u16; 2] {
-    use oer_portable_bounded::bits::U16;
+    use oer_portable_values_bounded::bits::U16;
     [
         U16::<16>::field_u32::<0>(word).get(),
         U16::<16>::field_u32::<16>(word).get(),

@@ -30,7 +30,7 @@ use crate::rate_record::RateScheduleRef;
 use core::marker::PhantomData;
 use core::num::NonZeroU8;
 
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
     AckSnr, AggregateEnd, AggregateOutcome, Band, BlockAckSnr, Ieee80211Capabilities, Protection,
     RateSample, RetryPlan, RetryStage, SignalMetadata, SingleOutcome, SnrSample, TxOutcome,
@@ -56,7 +56,7 @@ use crate::{
 /// LDPC.
 ///
 /// ```compile_fail,E0080
-/// # use oer_portable_bounded::Set;
+/// # use oer_portable_values_bounded::Set;
 /// # use oer_soc_espressif_family_radio_ieee80211_policy::rate_selection::EspressifRateSelection;
 /// # use oer_protocols_ieee80211_contracts_port::*;
 /// # use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
@@ -89,7 +89,7 @@ use crate::{
 /// The same port without its 5 GHz band builds one:
 ///
 /// ```
-/// # use oer_portable_bounded::Set;
+/// # use oer_portable_values_bounded::Set;
 /// # use oer_soc_espressif_family_radio_ieee80211_policy::rate_selection::EspressifRateSelection;
 /// # use oer_protocols_ieee80211_contracts_port::*;
 /// # use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};

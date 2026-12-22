@@ -19,7 +19,7 @@ use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_port::{
     EthernetFrameView, FramePort, FrameSource, PortWakes, Unpublished,

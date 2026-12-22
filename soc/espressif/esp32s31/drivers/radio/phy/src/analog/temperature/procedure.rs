@@ -9,7 +9,7 @@
 //! ([`PhyFault`]); zero, the reset value, is primed to the
 //! first range's as the vendor-to-open handoff does.
 
-use oer_portable_settle::SettleCounter;
+use oer_portable_ports_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::temperature_sensor::SensorDac, system::owner::SensorAccess,
 };
@@ -163,8 +163,8 @@ pub const fn selected_from(found: TemperatureRange, code: u8) -> TemperatureRang
 /// The longest the temperature read waits: the DAC's read, the reset
 /// DAC's write and the range's write.
 #[cfg(test)]
-pub(crate) const TEMPERATURE_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const TEMPERATURE_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         (crate::analog::i2c::COMMAND_WAITS + 2 * crate::analog::i2c::FIELD_WRITE_WAITS)
             * crate::wait::poll::OBSERVATION_MICROS,
     );

@@ -1,6 +1,6 @@
 use super::{Management, Received, classify, observe_scan};
 use crate::scan::{ScanObservation, ScanTable};
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::{Channel, ChannelWidth, RxEvidence, RxMeta};
 use oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason;

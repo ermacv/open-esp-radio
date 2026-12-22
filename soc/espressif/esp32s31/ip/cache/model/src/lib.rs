@@ -38,7 +38,7 @@ extern crate std;
 use alloc::{boxed::Box, vec::Vec};
 use core::cell::Cell;
 
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
 use oer_soc_espressif_esp32s31_pac::{
     cache::{
         self, CacheBoot, dictionaries::IbusAccess, l1_cache_freeze_ctrl as freeze, l1_icache_ctrl,

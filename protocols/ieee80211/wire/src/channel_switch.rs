@@ -12,7 +12,7 @@
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
-use oer_portable_bounded::Length;
+use oer_portable_values_bounded::Length;
 
 use crate::action::{ActionCategory, PublicAction, SpectrumManagementAction};
 use crate::channel::{Band, Channel, ChannelError, ChannelWidth};
@@ -42,7 +42,7 @@ crate::closed_code::closed_code! {
     }
 }
 
-oer_portable_wire::octet_code! { "oer_protocols_ieee80211_wire::channel_switch";
+oer_portable_values_wire::octet_code! { "oer_protocols_ieee80211_wire::channel_switch";
     /// A global operating class: any octet, the 20 and 40 MHz classes of
     /// 2.4 and 5 GHz named.
     ///
@@ -220,7 +220,7 @@ impl ChannelSwitch {
             SpectrumManagementAction::CHANNEL_SWITCH_ANNOUNCEMENT.value(),
         ];
         let (elements, length) = self.elements();
-        oer_portable_wire::Writer::new(rest)
+        oer_portable_values_wire::Writer::new(rest)
             .write(length.prefix(&elements))
             .ok()?;
         head.len().checked_add(length.get())
@@ -236,7 +236,7 @@ pub fn parse_channel_switch(elements: &[u8]) -> Result<Option<ChannelSwitch>, Ch
     let mut secondary = SecondaryChannelOffset::None;
     let mut remaining = elements;
     while !remaining.is_empty() {
-        let mut reader = oer_portable_wire::Reader::new(remaining);
+        let mut reader = oer_portable_values_wire::Reader::new(remaining);
         let &[id, length] = reader
             .array::<2>()
             .map_err(|_| ChannelSwitchError::Malformed)?;

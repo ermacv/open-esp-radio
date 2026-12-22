@@ -12,11 +12,11 @@ use oer_hil_services_timer_facts::{
     Refusal, Request, STANDING_AHEAD, SWEEP_NEW, Shot, Standing, Swept, TOLERANCE, Tally, Timed,
     WINDOW, WordsRead,
 };
-use oer_portable_clock::Timer as _;
-use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
-use oer_portable_settle::{SettleCounter as _, SettleLimit};
-use oer_portable_time::Duration;
+use oer_portable_ports_clock::Timer as _;
+use oer_portable_ports_settle::{SettleCounter as _, SettleLimit};
+use oer_portable_records_diagnostics::{Name, name};
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
@@ -217,7 +217,7 @@ fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! 
 fn fail<const B: usize>(reason: Name<B>) -> ! {
     oer_soc_espressif_family_platform_runtime::fatal::boot_failure::<Port>(reason.as_str(), || {
         let _note = oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::fatal_note(
-            &oer_portable_diagnostics::Note::runtime_fail(reason),
+            &oer_portable_records_diagnostics::Note::runtime_fail(reason),
         );
     })
 }
@@ -657,7 +657,7 @@ impl service::Commander for Owner {
         let tolerance = rate.cycles_of(TOLERANCE);
         for _ in 0..request.trials {
             let observed =
-                oer_portable_riscv::interrupt_free(|| self.bench.trial(request.case, rate));
+                oer_portable_machine_riscv::interrupt_free(|| self.bench.trial(request.case, rate));
             tally.trials = tally.trials.saturating_add(1);
             let Some(observed) = observed else {
                 tally.lost = tally.lost.saturating_add(1);
@@ -693,7 +693,7 @@ impl service::Commander for Owner {
         }
         let mut attempts = heapless::Vec::new();
         for _ in 0..request.trials {
-            let attempt = oer_portable_riscv::interrupt_free(|| {
+            let attempt = oer_portable_machine_riscv::interrupt_free(|| {
                 self.bench.attempt(request.offset, request.new, rate)
             });
             // At most `MOST_ATTEMPTS` trials: the list has room for each.
@@ -713,7 +713,7 @@ impl service::Commander for Owner {
         }
         let mut shots = heapless::Vec::new();
         for _ in 0..request.trials {
-            let shot = oer_portable_riscv::interrupt_free(|| {
+            let shot = oer_portable_machine_riscv::interrupt_free(|| {
                 self.bench.shot(request.quarters, request.over, rate)
             });
             // At most `MOST_ATTEMPTS` trials: the list has room for each.
@@ -728,7 +728,7 @@ impl service::Commander for Owner {
         let Some(rate) = self.rate() else {
             return Reached::Refused(Refusal::NoRate);
         };
-        oer_portable_riscv::interrupt_free(|| self.bench.far(request.ahead, rate))
+        oer_portable_machine_riscv::interrupt_free(|| self.bench.far(request.ahead, rate))
     }
 
     async fn concurrent(&mut self, request: Concurrent) -> Looped {

@@ -1,7 +1,7 @@
 //! The MAC receive-interface address pairs.
 
 use crate::radio::ieee80211::registers::interface_index;
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
 use oer_soc_espressif_esp32s31_pac::wifi_mac::WifiMacInterfaceAddress;
 
 use super::{MacInterface, MacPlacement, WifiRadioRegisters};
@@ -31,7 +31,7 @@ fn program<P: Placement>(
             .set_rx_policy_enable(
                 oer_soc_espressif_esp32s31_pac::wifi_mac::address_high::RxPolicyEnable::Disabled,
             )
-            .set_bits_17_31_opaque(oer_portable_bounded::bits::U32::constant::<0>());
+            .set_bits_17_31_opaque(oer_portable_values_bounded::bits::U32::constant::<0>());
     });
     block.modify_address_high(index, |w| {
         w.set_rx_policy_enable(

@@ -27,7 +27,7 @@
 //! # }
 //! ```
 
-use oer_portable_bounded::Set;
+use oer_portable_values_bounded::Set;
 
 /// The domains of `facts/domains.toml`, rendered by the crate's recipe.
 pub mod generated {
@@ -125,7 +125,7 @@ pub const fn radar_detection_required(span: FrequencySpan) -> bool {
     false
 }
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// What a rule restricts besides power; a rule holds a set of them.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
     pub enum RuleFlag {

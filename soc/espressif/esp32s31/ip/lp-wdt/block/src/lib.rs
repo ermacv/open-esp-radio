@@ -38,7 +38,7 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
 pub use oer_soc_espressif_esp32s31_pac::rtc_wdt::config0::WdtStg0;
 use oer_soc_espressif_esp32s31_pac::{
     instances,

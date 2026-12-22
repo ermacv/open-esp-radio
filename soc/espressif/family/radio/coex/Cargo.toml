@@ -9,7 +9,7 @@ description = "Coexistence event priority table of the Espressif chips, recovere
 readme = "README.md"
 
 [dependencies]
-oer-portable-bounded = { path = "../../../../../portable/bounded" }
+oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
 
 [lints]
 workspace = true

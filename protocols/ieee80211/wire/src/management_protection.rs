@@ -29,7 +29,7 @@ pub const fn is_robust_management_frame(
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// What matches an SA Query's Request with its Response.
     ///
     /// SOURCE: IEEE Std 802.11-2020, 9.6.9.2 and 9.6.9.3 (SA Query

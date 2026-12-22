@@ -58,7 +58,7 @@
 //! - a waiting unit of a link the controller holds is refused when it
 //!   reaches the head ([`RxRefusal::LinkHeld`]).
 
-use oer_portable_time::{Duration, Instant};
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_port::{
     Aggregation, DataPlanePort, EthernetAddresses, InterfaceRole, Lendable, PhyRate, Received,

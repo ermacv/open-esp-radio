@@ -15,11 +15,11 @@ use super::transmit::{ProbeRequest, Sender};
 use super::{Duration, Failure, Timer, service, wait_micros};
 use crate::lanes::{AtStop, Ended, Interrupt, Lane, Status, count, first};
 use core::mem::MaybeUninit;
-use oer_portable_bounded::bits::{U16, U32};
-use oer_portable_bounded::{Index, Length};
 use oer_portable_memory_dma::DmaRef;
 use oer_portable_memory_placement::Occupied;
-use oer_portable_settle::{Settle, SettleCounter, hold};
+use oer_portable_ports_settle::{Settle, SettleCounter, hold};
+use oer_portable_values_bounded::bits::{U16, U32};
+use oer_portable_values_bounded::{Index, Length};
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxDmaDescriptor;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::space::ChipDma;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
@@ -150,7 +150,7 @@ impl Blocks {
         // names is this module's own installation, which a stop or an end
         // takes back before it is written again.
         let ((common, control, vector, completion), (high, antenna, suffix, information, events)) = unsafe {
-            oer_portable_mmio::assume_owned::<(
+            oer_portable_machine_mmio::assume_owned::<(
                 (
                     wifi_mac::WifiMacTxCommonClaim,
                     wifi_mac::WifiMacTxQueueControlClaim,
@@ -369,7 +369,7 @@ impl Blocks {
         };
         let sampled = common.sample_acknowledge_mac_tx_completion();
         common.acknowledge_acknowledge_mac_tx_completion(sampled, Some(completion));
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 
     /// The MAC's completion interrupt: whether it rose since the last call,
@@ -383,7 +383,7 @@ impl Blocks {
             Interrupt::Silent
         };
         self.events.acknowledge_mac_interrupt(sample);
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
         risen
     }
 
@@ -397,7 +397,7 @@ impl Blocks {
         self.common.modify_cca_control(|w| {
             w.set_force(force);
         });
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 
     /// Take `queue`'s chain back after its completion: VALID and ENABLE
@@ -411,7 +411,7 @@ impl Blocks {
                 w.clear_valid().clear_enable();
             }),
         }
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 
     /// Stop `queue`, whose frame did not complete, as the HAL's
@@ -530,11 +530,11 @@ impl Blocks {
         high.modify_tx_queues_7_4_protection(at, |w| {
             w.clear_software_cts().clear_software_rts();
         });
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
         high.modify_tx_queues_7_4_control(at, |w| {
             w.set_valid().set_enable();
         });
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 }
 

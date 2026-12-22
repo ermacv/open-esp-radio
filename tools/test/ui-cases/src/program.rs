@@ -221,7 +221,7 @@ mod tests {
 
     #[test]
     fn the_host_rlibs_are_the_externs_and_every_directory_is_searched() {
-        let stdout = br#"{"reason":"compiler-artifact","target":{"name":"oer-portable-mmio"},"filenames":["/b/x86_64-unknown-linux-gnu/debug/deps/liboer_portable_mmio-1.rlib","/b/x86_64-unknown-linux-gnu/debug/deps/liboer_portable_mmio-1.rmeta"]}
+        let stdout = br#"{"reason":"compiler-artifact","target":{"name":"oer-portable-machine-mmio"},"filenames":["/b/x86_64-unknown-linux-gnu/debug/deps/liboer_portable_machine_mmio-1.rlib","/b/x86_64-unknown-linux-gnu/debug/deps/liboer_portable_machine_mmio-1.rmeta"]}
 {"reason":"compiler-artifact","target":{"name":"bytemuck_derive"},"filenames":["/b/debug/deps/libbytemuck_derive-2.so"]}
 {"reason":"build-script-executed","target":{"name":"other"}}
 not json
@@ -231,8 +231,10 @@ not json
         assert_eq!(
             externs,
             BTreeMap::from([(
-                "oer_portable_mmio".to_owned(),
-                PathBuf::from("/b/x86_64-unknown-linux-gnu/debug/deps/liboer_portable_mmio-1.rlib")
+                "oer_portable_machine_mmio".to_owned(),
+                PathBuf::from(
+                    "/b/x86_64-unknown-linux-gnu/debug/deps/liboer_portable_machine_mmio-1.rlib"
+                )
             )])
         );
         assert_eq!(

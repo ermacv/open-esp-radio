@@ -65,7 +65,7 @@ const IDLE: u32 = 1 << spi_smem_axi_addr_ctrl::SPI_ALL_AXI_TRANS_AFIFO_EMPTY_STA
 /// `operation` on the controller at rest, its interface opened after it.
 fn at_rest(
     words: &mut [u32],
-    operation: impl FnOnce(&mut Drained<'_, oer_portable_mmio::Host<'_>>),
+    operation: impl FnOnce(&mut Drained<'_, oer_portable_machine_mmio::Host<'_>>),
 ) {
     words[spi_smem_axi_addr_ctrl::OFFSET / 4] = IDLE;
     let mut controller = FlashController::host(words).expect("host memory holds it");
@@ -121,7 +121,7 @@ fn the_set_up_after_the_reset_gives_the_words_the_vendor_s_loader_leaves() {
 
 #[test]
 fn each_field_of_the_set_up_alone_read_otherwise_makes_the_compare_differ() {
-    type View<'a> = Spi0Flash<oer_portable_mmio::Host<'a>>;
+    type View<'a> = Spi0Flash<oer_portable_machine_mmio::Host<'a>>;
     type Change = (&'static str, fn(&mut View<'_>));
     let changes: [Change; 26] = [
         ("the interface closed", |view| {

@@ -120,5 +120,5 @@ review supplies canonical physical identities, evidence, applicability and hardw
 semantics in reviewed packs. Validation composes those with the selected model,
 memory/ownership and PAC policies, then generates all four outputs. There is no
 automatic Blobray-to-hardware acceptance or binary-derived write-semantics fallback.
-See the [source-authoring commands](../../../tools/registers/generate/README.md) and
+See the [source-authoring commands](../../../build/registers/generate/README.md) and
 [library register accesses](../../cli/reference/registers-data/README.md#library-register-accesses).

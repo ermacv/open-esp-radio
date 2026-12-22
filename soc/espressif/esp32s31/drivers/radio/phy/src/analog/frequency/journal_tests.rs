@@ -4,7 +4,7 @@
 //! frequency publication cold and at the wake, and the channel frequency's
 //! initialization with its record, its bound and the fault at each command.
 
-use oer_portable_mmio::LayoutWord;
+use oer_portable_machine_mmio::LayoutWord;
 use oer_soc_espressif_esp32s31_hal::layouts::PhyFrequencyI2cCommandCommand;
 use oer_soc_espressif_esp32s31_hal::layouts::PhyFrequencyMemoryRecordCapAndSdm;
 use oer_soc_espressif_esp32s31_hal::layouts::PhyFrequencyMemoryRecordSdmHigh;

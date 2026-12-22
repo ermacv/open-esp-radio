@@ -335,7 +335,7 @@ const FINE_CODE_TABLE: [u16; FINE_CODES] = [0x00, 0x20, 0x30, 0x38, 0x3c];
 /// Searches of `phy_rxdc_fine_cal`.
 pub const FINE_CODES: usize = 5;
 /// A search of `phy_rxdc_fine_cal`.
-pub(crate) type FinePosition = oer_portable_bounded::Index<FINE_CODES>;
+pub(crate) type FinePosition = oer_portable_values_bounded::Index<FINE_CODES>;
 
 pub(crate) fn fine_code(index: FinePosition) -> u16 {
     index.read(&FINE_CODE_TABLE)
@@ -348,14 +348,14 @@ pub(crate) const fn set_rx_gain(encoded_gain: u32) -> [ForceTest; 3] {
     [
         ForceTest::new(
             PbusPoint::new(Selector::Bb, PbusPath::Second),
-            oer_portable_bounded::bits::U16::<9>::field_u32::<0>(
+            oer_portable_values_bounded::bits::U16::<9>::field_u32::<0>(
                 ((encoded_gain << 6) & 0x1c0) | ((encoded_gain >> 4) & 0x3f),
             )
             .get(),
         ),
         ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::First),
-            oer_portable_bounded::bits::U16::<7>::field_u32::<0>(
+            oer_portable_values_bounded::bits::U16::<7>::field_u32::<0>(
                 ((encoded_gain >> 12) & 0x38) | ((encoded_gain >> 12) & 7) | 0x40,
             )
             .get(),
@@ -371,7 +371,9 @@ pub(crate) const fn set_rx_gain(encoded_gain: u32) -> [ForceTest; 3] {
 /// stack-local table vendor `phy_bt_rx_mx_dgain` builds.
 pub(crate) const SHARED_MIXER_DGAIN: [u8; 11] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 7];
 
-pub(crate) fn shared_mixer_dgain_transaction(gain: oer_portable_bounded::Index<11>) -> ForceTest {
+pub(crate) fn shared_mixer_dgain_transaction(
+    gain: oer_portable_values_bounded::Index<11>,
+) -> ForceTest {
     ForceTest::new(
         PbusPoint::new(Selector::Rfrx, PbusPath::Second),
         u16::from((crate::analog::pbus::RX_PATH & 0xf8) | gain.read(&SHARED_MIXER_DGAIN)),

@@ -25,8 +25,8 @@
 //! registration.
 use crate::Result;
 use oer_analysis_function_identity::fingerprint::Function;
-use oer_tools_pins_artifacts::artifacts::project::{self, Project};
-use oer_tools_pins_artifacts::provenance::Entry;
+use oer_build_pins_artifacts::artifacts::project::{self, Project};
+use oer_build_pins_artifacts::provenance::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -296,7 +296,7 @@ fn pinned_functions(
 ) -> Result<(BTreeMap<String, (PathBuf, Vec<Function>)>, BTreeSet<String>)> {
     let mut out = BTreeMap::new();
     let mut symbols = BTreeSet::new();
-    for artifact in oer_tools_pins_artifacts::artifacts::pinned(root, chip)? {
+    for artifact in oer_build_pins_artifacts::artifacts::pinned(root, chip)? {
         if artifact.firmware {
             continue;
         }
@@ -338,7 +338,7 @@ struct Survey {
 
 fn survey(parent: oer_tools_os_process::Parent, root: &Path, chip: &str) -> Result<Survey> {
     let registry = match std::fs::read_to_string(root.join(registry_path(root, chip)?)) {
-        Ok(text) => oer_tools_pins_artifacts::provenance::parse(&text)?,
+        Ok(text) => oer_build_pins_artifacts::provenance::parse(&text)?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => vec![],
         Err(error) => return Err(error.into()),
     };
@@ -370,7 +370,7 @@ fn survey(parent: oer_tools_os_process::Parent, root: &Path, chip: &str) -> Resu
         )?;
     }
     for (file, text) in
-        oer_tools_registers_model::descriptions(&oer_tools_os_durable::Host, root, chip)?
+        oer_build_registers_model::descriptions(&oer_tools_os_durable::Host, root, chip)?
     {
         found.cite(&file.display().to_string(), &text);
     }
@@ -601,7 +601,7 @@ pub fn check(parent: oer_tools_os_process::Parent, root: &Path, chip: &str) -> R
 }
 
 fn survey_count(root: &Path, chip: &str) -> Result<usize> {
-    Ok(oer_tools_pins_artifacts::provenance::registered(root, chip)?.len())
+    Ok(oer_build_pins_artifacts::provenance::registered(root, chip)?.len())
 }
 
 /// Record reviewed fingerprints. `accept` names the functions whose pinned
@@ -728,7 +728,7 @@ pub fn update(
     let entries: Vec<Entry> = entries.into_iter().collect();
     std::fs::write(
         root.join(registry_path(root, chip)?),
-        oer_tools_pins_artifacts::provenance::render(&entries),
+        oer_build_pins_artifacts::provenance::render(&entries),
     )?;
     println!("{} registered functions", entries.len());
     Ok(())

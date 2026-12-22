@@ -1,0 +1,21 @@
+[package]
+name = "oer-lab-stand"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "cargo stand's one executable: the LAB service (`serve`) or the client commands"
+
+[[bin]]
+name = "stand"
+path = "src/main.rs"
+
+[dependencies]
+oer-lab-cli = { path = "../cli" }
+oer-lab-service = { path = "../service" }
+oer-tools-os-process = { path = "../../tools/os/process" }
+
+[lints]
+workspace = true

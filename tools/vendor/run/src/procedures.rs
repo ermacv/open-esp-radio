@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use oer_portable_address_space::{Address, Image, Offset};
+use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_tools_test_journal::{Access, Direction, Entry, EntryIndex, Region};
 use oer_tools_vendor_journal_run::planes::{self, Asked, Mark, Planed, Time};
 

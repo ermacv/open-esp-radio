@@ -9,7 +9,7 @@ use core::task::Poll;
 
 use crate::boundary::{Bell, Queue, Receiver, Sender, put};
 use embassy_futures::select::{select, select3};
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 use oer_protocols_network_core::{Arrival, Block, Outcome, Pool, Remote, SendRefusal};
 
 pub(crate) use lent::{LateLoans, LentEnd, lending_lanes};

@@ -2,7 +2,7 @@
 //! then each number as ` 0x` and eight hex digits, then ` +` when the path
 //! kept less than its value had. Text past the room is cut, and its last
 //! two bytes become ` +`.
-use oer_portable_diagnostics::DiagPath;
+use oer_portable_records_diagnostics::DiagPath;
 
 /// Write `prefix`, a space when `path` holds anything, then `path` into
 /// `out`; the bytes written.

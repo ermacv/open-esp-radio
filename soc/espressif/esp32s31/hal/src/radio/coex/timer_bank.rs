@@ -2,7 +2,7 @@
 //! borrowed apart from the PHY.
 #![forbid(unsafe_code)]
 use crate::radio::modem::values::{CoexTimerClientValue, CoexTimerPtiValue};
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_pac::{coex::PhyGrantProtectTimer, instances};
 
 /// The grant-protect timer's words.

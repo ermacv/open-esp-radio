@@ -4,7 +4,7 @@ use std::{vec, vec::Vec};
 
 use oer_soc_espressif_esp32s31_pac::instances;
 
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 
 use super::{HpcoreResetCause, ResetCause, ResetCauseRegisters, ResetCauses};
 use crate::system::platform::{BOOT_HART, Hart};

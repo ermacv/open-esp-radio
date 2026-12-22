@@ -10,12 +10,12 @@ description = "ESP32-S31 CACHE's host model: the engines' idle flags, each cache
 
 [dependencies]
 oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
-oer-portable-address-space = { path = "../../../../../../portable/address-space" }
-oer-portable-mmio = { path = "../../../../../../portable/mmio" }
+oer-portable-values-address-space = { path = "../../../../../../portable/values/address-space" }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 oer-tools-test-journal = { path = "../../../../../../tools/test/journal" }
 
 [dev-dependencies]
-oer-portable-mmio = { path = "../../../../../../portable/mmio", features = ["test-support"] }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
 
 [lints]
 workspace = true

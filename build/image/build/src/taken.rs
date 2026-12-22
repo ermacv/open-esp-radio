@@ -1,0 +1,30 @@
+//! The image's taken-address fact (`taken.json`,
+//! [`oer_build_image_stack::taken::Links`]): the fact of each link the
+//! image's build makes, which [`oer_build_image_stack::taken::assemble`]
+//! assembles from the list the wrapper writes beside the link's output, the
+//! same call the link's own analysis makes.
+//!
+//! A link's unit whose facts are missing or written for another build of
+//! its crate is named in its fact; the collector maps it to its Cargo unit
+//! and rebuilds it once (`large_values`).
+
+use std::path::Path;
+
+use oer_build_image_stack::taken::{IMAGE_SCHEMA, Link, Links};
+
+use crate::Result;
+
+/// The fact of `links` as JSON.
+pub(crate) fn fact(links: &[Link]) -> Result<Vec<u8>> {
+    Ok(serde_json::to_vec(&Links {
+        schema: IMAGE_SCHEMA,
+        links: links.to_vec(),
+    })?)
+}
+
+/// Write the fact of `links` into `output` as `taken.json`: a thin line,
+/// held by no test.
+pub(crate) fn publish(links: &[Link], output: &Path) -> Result<()> {
+    std::fs::write(output.join("taken.json"), fact(links)?)?;
+    Ok(())
+}

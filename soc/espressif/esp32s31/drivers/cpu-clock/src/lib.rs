@@ -46,8 +46,8 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_clock::Clock;
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
+use oer_portable_ports_clock::Clock;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     BootClocks, BusDividers, CpuRoot, RESET_DIVIDERS, RESET_ROOT,

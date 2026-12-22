@@ -49,7 +49,7 @@ const PHY_FREQUENCY_MEMORY_WORD_STRIDE: u16 = 3;
 const PHY_FREQUENCY_MEMORY_MODE: u8 = 7;
 
 /// One entry of the frequency table.
-type TableEntry = oer_portable_bounded::Index<{ PHY_FREQUENCY_TABLE_ENTRY_COUNT as usize }>;
+type TableEntry = oer_portable_values_bounded::Index<{ PHY_FREQUENCY_TABLE_ENTRY_COUNT as usize }>;
 
 /// One word of a frequency-memory record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -194,7 +194,7 @@ pub(crate) const fn phy_frequency_memory_record(
         .apply(0),
     );
     // The code's high bit is one bit: either image of the one-bit field.
-    let cap_high = if oer_portable_bounded::bits::U8::<8>::field_u16::<8>(cap).get() == 0 {
+    let cap_high = if oer_portable_values_bounded::bits::U8::<8>::field_u16::<8>(cap).get() == 0 {
         placed!(analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH, 0).apply(CAP_CONFIGURATION)
     } else {
         placed!(analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH, 1).apply(CAP_CONFIGURATION)
@@ -208,7 +208,7 @@ pub(crate) const fn phy_frequency_memory_record(
 
     PhyFrequencyMemoryRecord {
         cap_and_sdm: PhyFrequencyMemoryRecordCapAndSdm::ZERO
-            .with_cap_low(oer_portable_bounded::bits::U8::<8>::field_u16::<0>(cap).get())
+            .with_cap_low(oer_portable_values_bounded::bits::U8::<8>::field_u16::<0>(cap).get())
             .with_cap_high_byte(cap_high)
             .with_sdm_low_byte(sdm_low),
         sdm_high: PhyFrequencyMemoryRecordSdmHigh::ZERO
@@ -223,7 +223,7 @@ pub(crate) const fn phy_frequency_memory_record(
 /// vendor's packed images.
 #[cfg(test)]
 pub(crate) fn payload_bits(payload: FrequencyMemoryPayload) -> u32 {
-    use oer_portable_mmio::LayoutWord;
+    use oer_portable_machine_mmio::LayoutWord;
     match payload {
         FrequencyMemoryPayload::CapAndSdm(word) => word.word(),
         FrequencyMemoryPayload::SdmHigh(word) => word.word(),
@@ -249,7 +249,7 @@ pub(crate) fn read_word(bits: u32) -> PhyFrequencyMemoryRecordCapAndSdm {
 /// sixteen-bit frequency-memory address domain.
 #[cfg(test)]
 pub const fn phy_get_freq_mem_addr(base: u32, stride: u32, index: u32, offset: u32) -> u16 {
-    oer_portable_bounded::bits::U16::<16>::field_u32::<0>(
+    oer_portable_values_bounded::bits::U16::<16>::field_u32::<0>(
         base.wrapping_add(index.wrapping_mul(stride))
             .wrapping_add(offset),
     )
@@ -292,7 +292,7 @@ pub struct PhyFrequencyCapMemoryOutcome {
     /// tuning is the one they had, lost to this correction.
     pub entries_out_of_range: u8,
     pub correction: PhyFrequencyCapCorrection,
-    pub restored_frequency_index: oer_portable_bounded::Index<256>,
+    pub restored_frequency_index: oer_portable_values_bounded::Index<256>,
 }
 
 /// One RF frequency-memory word corrected as rev0 ROM

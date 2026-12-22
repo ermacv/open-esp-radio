@@ -8,9 +8,9 @@ repository.workspace = true
 description = "Embassy time driver binding of the open ESP radio time contract"
 
 [dependencies]
-oer-portable-clock = { path = "../../clock" }
+oer-portable-ports-clock = { path = "../../ports/clock" }
 embassy-time = "0.5.1"
-oer-portable-time = { path = "../../time" }
+oer-portable-values-time = { path = "../../values/time" }
 
 [dev-dependencies]
 embassy-time = { version = "0.5.1", features = ["generic-queue-64", "mock-driver"] }

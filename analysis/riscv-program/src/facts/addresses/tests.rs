@@ -4,7 +4,7 @@ use object::write::{
     Object, Relocation as WriteRelocation, StandardSection, Symbol as WriteSymbol, SymbolSection,
 };
 use object::{Architecture, BinaryFormat, Endianness, SymbolFlags, SymbolScope};
-use oer_portable_address_space::{Address, Offset};
+use oer_portable_values_address_space::{Address, Offset};
 
 #[derive(Clone, Copy)]
 enum Reference {

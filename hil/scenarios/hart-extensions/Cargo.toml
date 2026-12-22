@@ -10,7 +10,7 @@ description = "Which ISA extensions of the chip facts the S31's hart 1 executes:
 
 [dependencies]
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
-oer-tools-hil-harness = { path = "../../../tools/hil/harness" }
+oer-hil-host-harness = { path = "../../host/harness" }
 oer-hil-services-hart-extensions = { path = "../../services/hart-extensions" }
 serde_json = "1.0"
 

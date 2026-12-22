@@ -1,7 +1,7 @@
 //! The clock tree's boot devices as the root hands them to the
 //! bootstrap, which lends each to the driver that uses it.
 
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CpllDivider;

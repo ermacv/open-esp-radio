@@ -1,0 +1,27 @@
+[package]
+name = "oer-lab-router"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The stand: its file, its OpenWrt lab router and the SSH that reaches it"
+
+[dependencies]
+shlex = { workspace = true }
+hex = { workspace = true }
+oer-lab-records = { path = "../records" }
+oer-lab-model = { path = "../model" }
+oer-tools-os-process = { path = "../../tools/os/process" }
+rustix = { workspace = true, features = ["event"] }
+serde = { workspace = true, features = ["derive"] }
+toml = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+oer-tools-os-process = { path = "../../tools/os/process", features = ["test-support"] }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,6 +1,6 @@
 use std::vec::Vec;
 
-use oer_portable_crypto::block::EngineStopped;
+use oer_portable_crypto_engine::block::EngineStopped;
 
 use super::super::whole::{SaePasswordToken, element_bytes, reduce_wide, sswu};
 use super::*;
@@ -30,7 +30,7 @@ impl Curve {
             Operation::Decompress { .. } => "decompress",
         });
         if !stops {
-            return oer_portable_curve_software::run(operation);
+            return oer_portable_crypto_software_curve::run(operation);
         }
         match operation {
             Operation::Multiply { asked, .. } => asked.stopped(EngineStopped),
@@ -144,7 +144,7 @@ fn the_map_of_any_value_is_the_one_of_whole_points() {
     for octets in (0..24).map(small).chain([[0xff; MAP_LEN]]) {
         let value = Value(Zeroizing::new(octets));
         let asked = value.ask((), &TokenAsker(())).into_operation();
-        let point = oer_portable_curve_software::run(asked)
+        let point = oer_portable_crypto_software_curve::run(asked)
             .answer(&value)
             .unwrap();
         let expected: Option<p256::ProjectivePoint> = sswu(&reduce_wide(&octets).unwrap()).into();
@@ -160,7 +160,7 @@ fn a_completion_that_nobody_waits_for_changes_nothing() {
     let password = SaePassword::new(b"password").unwrap();
     let foreign = || {
         let mut other = SaeTokenDerivation::new(b"other", &password, None);
-        oer_portable_curve_software::run(other.operation().unwrap())
+        oer_portable_crypto_software_curve::run(other.operation().unwrap())
     };
     let mut derivation = SaeTokenDerivation::new(b"network", &password, None);
     let token = loop {
@@ -169,7 +169,7 @@ fn a_completion_that_nobody_waits_for_changes_nothing() {
             derivation.completed(foreign()),
             Ok(SaeTokenProgress::Going)
         ));
-        let completion = oer_portable_curve_software::run(derivation.operation().unwrap());
+        let completion = oer_portable_crypto_software_curve::run(derivation.operation().unwrap());
         match derivation.completed(completion).unwrap() {
             SaeTokenProgress::Going => {}
             SaeTokenProgress::Derived(token) => break token,
@@ -182,7 +182,7 @@ fn a_completion_that_nobody_waits_for_changes_nothing() {
     assert!(derivation.operation().is_none());
     let mut alone = SaeTokenDerivation::new(b"network", &password, None);
     let expected = loop {
-        let completion = oer_portable_curve_software::run(alone.operation().unwrap());
+        let completion = oer_portable_crypto_software_curve::run(alone.operation().unwrap());
         if let SaeTokenProgress::Derived(token) = alone.completed(completion).unwrap() {
             break token;
         }

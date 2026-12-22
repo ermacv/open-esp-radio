@@ -3,15 +3,15 @@
 use core::cell::RefCell;
 use std::vec::Vec;
 
-use oer_portable_address_space::Offset;
-use oer_portable_mmio::Block;
-use oer_portable_settle::SettleCounter;
-use oer_portable_time::{Duration, Instant};
-use oer_portable_time_virtual::VirtualCounter;
+use oer_portable_machine_mmio::Block;
+use oer_portable_ports_settle::SettleCounter;
+use oer_portable_values_address_space::Offset;
+use oer_portable_values_time::{Duration, Instant};
 use oer_soc_espressif_esp32s31_pac::lp_aonclkrst::{LpAonRadioClock, root_clk_conf};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::wait::BootBudget;
 use oer_tools_test_journal::{Answers, JournalLog, Read, Unmarked, Write, offset};
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use super::*;
 

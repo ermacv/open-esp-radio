@@ -5,7 +5,7 @@
 //! in places them there. An entry of either plane is printed by
 //! [`viewed`].
 
-use oer_portable_address_space::{Address, Image};
+use oer_portable_values_address_space::{Address, Image};
 use oer_tools_test_journal::{Access, Direction, EntryIndex, Width};
 
 use crate::planes::{self, Ended, Mark, Parting, Planed, Time, Viewed};

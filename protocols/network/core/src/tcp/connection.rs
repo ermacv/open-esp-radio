@@ -12,7 +12,7 @@
 //! | sending, answering | | LAST-ACK |
 //! | acknowledged | FIN-WAIT-2 | it ended |
 
-use oer_portable_time::{Duration, Instant};
+use oer_portable_values_time::{Duration, Instant};
 use oer_protocols_network_wire::checksum::Checksum;
 use oer_protocols_network_wire::tcp::{
     Control, Header, SackBlock, SackBlocks, Segment, SegmentSize, SequenceNumber, Span, SynOptions,

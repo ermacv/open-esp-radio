@@ -23,8 +23,8 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_values_bounded::bits::U32;
 pub use oer_soc_espressif_esp32s31_pac::lp_aonclkrst::root_clk_conf::FastClkSel as LpFastSource;
 use oer_soc_espressif_esp32s31_pac::{
     instances,

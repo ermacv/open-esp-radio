@@ -2006,9 +2006,9 @@ bnez a0, 1f
                 {
                     let computed = a
                         .summaries
-                        .summary(Callee::Address(oer_portable_address_space::Address::new(
-                            address,
-                        )))
+                        .summary(Callee::Address(
+                            oer_portable_values_address_space::Address::new(address),
+                        ))
                         .unwrap();
                     assert_eq!(computed.contract, None);
                     assert_eq!(computed.results, [Some(vec![37]), Some(vec![5])]);

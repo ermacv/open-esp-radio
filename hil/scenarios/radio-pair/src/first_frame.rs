@@ -16,11 +16,11 @@
 //! observed: the order computes the unit's length from it, so a wrong one
 //! shows in `written`.
 
+use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
     self as service, BringUp, BroughtUp, Counters, Expect, Expecting, ReceiveCounters, Record,
     Seat, SentOne, Single, Stop, Target, Targeted, Window, Windowed,
 };
-use oer_tools_hil_harness::{Cx, Failure};
 
 use crate::{BRING_UP, RECEIVER, SENDER, STEP, keep, within};
 

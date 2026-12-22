@@ -5,7 +5,7 @@
 
 use core::marker::PhantomData;
 
-use oer_portable_riscv::OnHart;
+use oer_portable_machine_riscv::OnHart;
 
 use crate::{Controller, Entry, Here, InterruptSources, SourceNumber};
 
@@ -86,6 +86,6 @@ pub trait TaskController<const H: u8>: Controller {
     fn bind_task_line(
         &mut self,
         line: Self::Line,
-        control: oer_portable_riscv::clic::Control,
+        control: oer_portable_machine_riscv::clic::Control,
     ) -> (Self::TaskPend, Self::TaskControl);
 }

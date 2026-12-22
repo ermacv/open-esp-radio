@@ -32,9 +32,9 @@ use core::mem::MaybeUninit;
 
 use oer_portable_memory_dma::arena::{Arena, Brand, BufferIndex, Handle, Quiet, Released, Span};
 use oer_portable_memory_placement::Occupied;
-use oer_portable_settle::{Settle, SettleCounter, SettleLimit, Unsettled, settle};
+use oer_portable_ports_settle::{Settle, SettleCounter, SettleLimit, Unsettled, settle};
 
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_family_drivers_receive_list::{
     Completed, Exchangeable, Geometry, LeftRaw, Port, Raw, RawNext, Rearmable, ReceiveList, Rung,
     Walk, Word,
@@ -821,7 +821,7 @@ where
                 for bytes in [floor, self.arena.bytes(handle)] {
                     // What was copied lies in `out`, so its rest is there.
                     if let Some(room) = out.get_mut(copied..) {
-                        copied += oer_portable_bounded::copy(room, bytes);
+                        copied += oer_portable_values_bounded::copy(room, bytes);
                     }
                 }
             });

@@ -35,7 +35,7 @@ impl ChannelWidth {
     }
 }
 
-oer_portable_bounded::members! {
+oer_portable_values_bounded::members! {
     /// Frequency band of a channel.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
     pub enum Band {

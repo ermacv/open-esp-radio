@@ -25,7 +25,7 @@ reference comes from the BBPLL, as the USB console's clock does; its gate
 stays open.
 
 The software curve is the `p256` crate itself (`src/software.rs` says why not
-`oer-portable-curve-software`).
+`oer-portable-crypto-software-curve`).
 
 ## Endpoints
 

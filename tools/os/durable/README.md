@@ -33,7 +33,7 @@ the host.
   `read_strict` answers the committed records, refusing a committed line
   that does not parse; `read_lossy` skips such lines; neither reads the
   bytes after the last newline as a record. `append` and `retain_newest`
-  are the board journal's (`oer_tools_lab_arbiter::journal`), its one
+  are the board journal's (`oer_lab_arbiter::journal`), its one
   caller: `append` cuts a torn tail back to the last newline first, keeps
   the cut bytes beside the log as `<log>.torn-at-<offset>-<unix ms>` and
   answers the cut (`Repair`); it takes a `Durability`, `Synced` (the record

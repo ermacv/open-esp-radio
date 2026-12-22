@@ -48,7 +48,7 @@ pub(crate) fn kdf_sha256<const B: usize, const M: usize>(
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The KDF's counter i and its Length: 16-bit little-endian integers.
     /// SOURCE: IEEE Std 802.11-2020, 12.7.1.6.2 (Key derivation function).
     struct KdfField[2] (little) {

@@ -12,9 +12,9 @@
 //! register ordering and arithmetic as caller-driven actions. It can advance
 //! only from externally delivered readiness/timer completions.
 
-use oer_portable_settle::{SettleCounter, SettleLimit};
+use oer_portable_ports_settle::{SettleCounter, SettleLimit};
 #[cfg(test)]
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_hal::{
     system::owner::SharedPhyAccess,
     types::{PhyEstimatorMeasurement, PhyEstimatorStart},
@@ -132,13 +132,13 @@ pub(crate) const READINESS_SAMPLES: u32 = 10_000;
 /// The hold after a sample that is not ready.
 pub(crate) const READINESS_HOLD_MICROS: u64 = 1;
 const READINESS_HOLD: SettleLimit =
-    oer_portable_settle::SettleLimit::constant::<READINESS_HOLD_MICROS>();
+    oer_portable_ports_settle::SettleLimit::constant::<READINESS_HOLD_MICROS>();
 /// The vendor's delay after the start's enable and after the
 /// measurement's disable. SOURCE: rev0 ROM `phy_iq_est_enable` and
 /// `phy_iq_est_disable`, `ets_delay_us(1)` each.
 pub(crate) const ENABLE_SETTLE_MICROS: u64 = 1;
 const ENABLE_SETTLE: SettleLimit =
-    oer_portable_settle::SettleLimit::constant::<ENABLE_SETTLE_MICROS>();
+    oer_portable_ports_settle::SettleLimit::constant::<ENABLE_SETTLE_MICROS>();
 
 /// The longest [`dc_iq`] spins: its two enable settles and a poll that
 /// never sees ready, every sample with its hold.

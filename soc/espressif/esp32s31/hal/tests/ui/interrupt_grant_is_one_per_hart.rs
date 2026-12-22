@@ -29,14 +29,14 @@ pub fn forge(
 }
 
 /// Only hart 1's proof makes hart 1's controller.
-pub fn on_its_hart(grant: Hart1Grant, hart: oer_portable_riscv::OnHart<1>) -> Hart1Controller {
+pub fn on_its_hart(grant: Hart1Grant, hart: oer_portable_machine_riscv::OnHart<1>) -> Hart1Controller {
     grant.into_controller_with(hart)
 }
 
 /// Another hart's proof does not: hart 0 would reach its own CLIC through
 /// hart 1's parts.
 #[cfg(ui_reject)]
-pub fn on_another_hart(grant: Hart1Grant, hart: oer_portable_riscv::OnHart<0>) -> Hart1Controller {
+pub fn on_another_hart(grant: Hart1Grant, hart: oer_portable_machine_riscv::OnHart<0>) -> Hart1Controller {
     grant.into_controller_with(hart) // ui-error: E0308
 }
 

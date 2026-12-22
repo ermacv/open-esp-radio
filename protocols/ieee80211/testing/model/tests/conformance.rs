@@ -13,7 +13,7 @@
     reason = "test code: a test may panic"
 )]
 
-use oer_portable_bounded::Length;
+use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::{
     AggregateEnd, AggregatePpdu, Channel, ChannelWidth, Contention, Delivery, EthernetAddresses,
@@ -368,7 +368,7 @@ fn a_units_addresses_are_written_before_its_ether_type() {
         model
             .port
             .land(&frame, RxMeta::unavailable(channel(1).channel()));
-        let mut round = Round::open(&mut model.port, oer_portable_time::Instant::EPOCH);
+        let mut round = Round::open(&mut model.port, oer_portable_values_time::Instant::EPOCH);
         let handle = round.staged().expect("the ring held a unit").take();
         let addresses = |ether_type_at| EthernetAddresses {
             destination: Eui48::new([1, 2, 3, 4, 5, 6]),

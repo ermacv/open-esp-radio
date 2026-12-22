@@ -61,10 +61,10 @@ pub enum RxSaturation {
     Detected,
 }
 
-const SATURATION_SETTLE: oer_portable_settle::SettleLimit =
-    match oer_portable_settle::SettleLimit::new(oer_portable_time::Duration::from_micros(
-        PHY_RX_SATURATION_DELAY_MICROS as u64,
-    )) {
+const SATURATION_SETTLE: oer_portable_ports_settle::SettleLimit =
+    match oer_portable_ports_settle::SettleLimit::new(
+        oer_portable_values_time::Duration::from_micros(PHY_RX_SATURATION_DELAY_MICROS as u64),
+    ) {
         Some(limit) => limit,
         None => panic!("the saturation's settle lies within the longest a settle may wait"),
     };
@@ -73,8 +73,8 @@ const SATURATION_SETTLE: oer_portable_settle::SettleLimit =
 /// its longest, its settle and the work mode's two settles; the samples
 /// are reads.
 #[cfg(test)]
-pub(crate) const RX_SATURATION_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const RX_SATURATION_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         PHY_RX_SATURATION_PBUS_COUNT as u64 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
             + PHY_RX_SATURATION_DELAY_MICROS as u64
             + crate::analog::pbus::WORK_MODE_BOUND.as_micros(),
@@ -85,7 +85,7 @@ pub(crate) const RX_SATURATION_BOUND: oer_portable_time::Duration =
 /// neither can fail.
 struct DebugMode<
     'a,
-    K: oer_portable_settle::SettleCounter + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
 > {
     counter: &'a K,
@@ -93,7 +93,7 @@ struct DebugMode<
 }
 
 impl<
-    K: oer_portable_settle::SettleCounter + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for DebugMode<'_, K, R>
 {
@@ -131,7 +131,7 @@ impl<
 /// [`crate::fault::PhyFault`]: a force test ran out; the record
 /// keeps its command and `site`.
 pub(crate) fn rx_saturation<
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,

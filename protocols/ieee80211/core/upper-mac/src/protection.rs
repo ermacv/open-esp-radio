@@ -20,7 +20,7 @@
 //! estimate a transmitter uses, so it is an [`HeTxopRtsBudget`] the caller
 //! supplies.
 
-use oer_portable_bounded::Set;
+use oer_portable_values_bounded::Set;
 use oer_protocols_ieee80211_wire::{
     he::{HePacketPadding, HeTxopDurationRtsThreshold},
     phy::{DsssPreamble, HeRate, LegacyRate, PhyRate, PpduBandwidth},

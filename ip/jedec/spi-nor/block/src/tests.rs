@@ -1,10 +1,10 @@
-use oer_portable_bounded::Index;
-use oer_portable_command_port::{AddressPhase, Data, Dummy, MappedWrite, SpiMode};
+use oer_portable_ports_command_port::{AddressPhase, Data, Dummy, MappedWrite, SpiMode};
+use oer_portable_values_bounded::Index;
 
 use super::*;
 
 /// Sixteen words: the length less one of a chunk the command port reads.
-const CHUNK: Index<{ oer_portable_command_port::INPUT_WORDS * 32 }> =
+const CHUNK: Index<{ oer_portable_ports_command_port::INPUT_WORDS * 32 }> =
     Index::constant::<{ 16 * 32 - 1 }>();
 
 #[test]

@@ -108,7 +108,7 @@ static GATES: [Gate; 10] = [
 ];
 
 /// `gate` closed in `syscon`'s `CLK_CONF1`, its other fields kept.
-fn close<P: oer_portable_mmio::Placement>(
+fn close<P: oer_portable_machine_mmio::Placement>(
     syscon: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
     gate: Gate,
 ) {

@@ -2,7 +2,7 @@
 
 Espressif interrupt-matrix bindings and vector ABI, including the symbols
 consumed by the staged runtime. A chip's controller binds a line at a level
-(`Control`, from `oer_portable_riscv::clic`), disables it, and checks it
+(`Control`, from `oer_portable_machine_riscv::clic`), disables it, and checks it
 against the table's `LineExpectation`; the trigger, enable and vectoring of a
 bound line are the chip's, and a line it finds otherwise is reported with its
 `LineObservation`, the line's register word, which this crate carries into a
@@ -29,8 +29,8 @@ level on each hart appear from lowest to highest arbitration priority. The macro
 facts' tie-break: on S31 a later, higher-priority peer must have a higher line
 ID. Peers at one level never preempt each other.
 
-The sources come from the part's type (`oer_portable_mmio::InterruptSources`: the one
-source of an `oer_portable_mmio::InterruptSource`, which the PAC generator implements
+The sources come from the part's type (`oer_portable_machine_mmio::InterruptSources`: the one
+source of an `oer_portable_machine_mmio::InterruptSource`, which the PAC generator implements
 for a block's interrupt side, or the several sources of a part one handler
 serves together), never from the entry's text, and the handler is a
 `fn(&mut Part)` or, for an `Executor` entry, a type implementing
@@ -107,7 +107,7 @@ A wake from the same hart is the CLIC's pend of the woken line.
 `Here<'_, E>`, zero-sized, neither `Send` nor `Sync` and bounded by the
 call, witnesses that the code runs as entry `E`'s handler on `E`'s hart:
 `Here::on_hart::<H>()` gives the proof of the hart
-(`oer_portable_riscv::OnHart<H>`), the build checking `E::HART == H`. A
+(`oer_portable_machine_riscv::OnHart<H>`), the build checking `E::HART == H`. A
 level task `T`'s pend, `Pend<T, R, X, L, H>`, names its two raisers in its
 type: entry `R` above it, either a handler, whose raise its witness proves
 (`Pend::from_handler(&Here<'_, R>)`), or a level task, which raises from its
@@ -168,7 +168,7 @@ entry binds is routed on no bank:
   every line of the hart, then verifies;
 - `Router::bind` consumes an entry's token and its part, moves the part where
   only the entry's handler reaches it, binds the entry's line at its level
-  (`Controller::bind` with its control byte, `oer_portable_riscv::clic::Control`:
+  (`Controller::bind` with its control byte, `oer_portable_machine_riscv::clic::Control`:
   enabled, hardware-vectored, with the trigger the chip's bound lines have)
   and only then routes each of the part's
   sources to it (a `LevelTask` entry's line is bound by `Controller::bind_task`,

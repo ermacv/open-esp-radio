@@ -8,8 +8,8 @@ use core::cell::Cell;
 
 use alloc::vec::Vec;
 
-use oer_portable_bounded::bits::U32;
-use oer_portable_time::Duration;
+use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_pac::fe::pbus_command::{Path, Selector};
 use oer_soc_espressif_esp32s31_pac::{
     fe::{PhyPbus, pbus_command, read_result_0, status_clock_force},
@@ -251,7 +251,7 @@ impl Pbus {
 fn with_fe<R>(
     word: u32,
     offset: usize,
-    read: impl FnOnce(&PhyPbus<oer_portable_mmio::Host<'_>>) -> R,
+    read: impl FnOnce(&PhyPbus<oer_portable_machine_mmio::Host<'_>>) -> R,
 ) -> Option<R> {
     let mut words = [0; FE_WORDS];
     *words.get_mut(offset / 4)? = word;
@@ -263,7 +263,7 @@ fn with_fe<R>(
 fn with_fe_mut(
     word: u32,
     offset: usize,
-    change: impl FnOnce(&mut PhyPbus<oer_portable_mmio::Host<'_>>),
+    change: impl FnOnce(&mut PhyPbus<oer_portable_machine_mmio::Host<'_>>),
 ) -> Option<u32> {
     let mut words = [0; FE_WORDS];
     *words.get_mut(offset / 4)? = word;

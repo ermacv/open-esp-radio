@@ -62,7 +62,8 @@ fn temperature_of(state: &PhyState) -> crate::tracking::temperature::Temperature
 /// calibration branch at `calibration`.
 fn vendor_decided(state: &PhyState, measured: Measured, calibration: u16) -> Decided {
     use crate::tracking::temperature::TemperatureShift;
-    let inputs = state.tracking_inputs(&measured, oer_portable_time::Instant::from_micros(0));
+    let inputs =
+        state.tracking_inputs(&measured, oer_portable_values_time::Instant::from_micros(0));
     let at = |shift: TemperatureShift, threshold: u16| {
         if shift >= TemperatureShift::from_sensor_units(threshold) {
             Branch::Run
@@ -1581,7 +1582,7 @@ fn vendor_rfpll<A: Answers>(
 /// reference.
 #[test]
 fn the_rfpll_corrects_in_the_vendor_order() {
-    use oer_portable_clock::Clock;
+    use oer_portable_ports_clock::Clock;
     let mut ours = None;
     let mut vendor = None;
     let difference = oer_tools_test_journal::compare_runs(
@@ -1821,7 +1822,7 @@ fn stretch<A: Answers>(
     how: Decide,
 ) -> Stretch {
     use crate::journal_runs::{Mark, Marking};
-    use oer_portable_clock::Clock;
+    use oer_portable_ports_clock::Clock;
     let mut log = JournalLog::<A, Mark>::marked(make());
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
@@ -1885,7 +1886,7 @@ fn every_child(outcome: crate::tracking::parameters::PhyParamTrackingOutcome) {
 
 /// A pass ends within its stretch's bound: each settle past its limit by
 /// its last sample, a microsecond on this counter.
-fn within_its_bound(stretch: &Stretch, bound: oer_portable_time::Duration) {
+fn within_its_bound(stretch: &Stretch, bound: oer_portable_values_time::Duration) {
     assert!(
         stretch.micros <= bound.as_micros() + stretch.settles,
         "{} µs, {} settles, bound {} µs",

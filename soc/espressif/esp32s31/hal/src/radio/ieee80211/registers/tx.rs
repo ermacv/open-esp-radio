@@ -9,8 +9,8 @@ use crate::layouts::{DmaRef, WifiTxDmaDescriptor};
 use core::marker::PhantomData;
 
 use crate::types::{MacPlcpRate as PlcpRate, MacRtsRate as RtsRate};
-use oer_portable_bounded::bits::U32;
-use oer_portable_bounded::{Index, Set};
+use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_bounded::{Index, Set};
 use oer_soc_espressif_esp32s31_pac::wifi_mac::{
     control_n::PlcpFormat, length_control::TxopListSelect, plcp1::VectorFormat,
 };
@@ -905,8 +905,8 @@ impl MacHtAmpduCompletionObservation {
 ///
 /// SOURCE: complete `libpp[lmac.o]::lmacStopTransmit` (`PROMOTED_LMAC_TX`)
 /// forces CCA to three and delays 16 us before it samples VALID.
-pub const MAC_TX_ABORT_SETTLE: oer_portable_settle::SettleLimit =
-    oer_portable_settle::SettleLimit::constant::<16>();
+pub const MAC_TX_ABORT_SETTLE: oer_portable_ports_settle::SettleLimit =
+    oer_portable_ports_settle::SettleLimit::constant::<16>();
 
 /// How one queue's abort ([`WifiRadioRegisters::abort_mac_tx`]) ended.
 #[derive(Debug, Eq, PartialEq)]
@@ -1662,7 +1662,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let common = &mut self.mac.wifi_mac_tx_common;
         let flow = MacTxFlow::observed(queue::queue_in_trigger_flow(common, queue));
         queue::acknowledge_completion(common, queue);
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
         MacTxCompletionObservation {
             status,
             detail,
@@ -1706,7 +1706,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// SOURCE: complete `libpp[lmac.o]::lmacStopTransmit`
     /// (`PROMOTED_LMAC_TX`): CCA forced, the 16 us delay, VALID sampled and
     /// cleared, CCA released, the queue disabled only if it was valid.
-    pub fn abort_mac_tx<'registers, K: oer_portable_settle::SettleCounter + ?Sized, R>(
+    pub fn abort_mac_tx<'registers, K: oer_portable_ports_settle::SettleCounter + ?Sized, R>(
         &'registers mut self,
         timed_out: MacTxTimedOut,
         counter: &K,
@@ -1716,9 +1716,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let common = &mut self.mac.wifi_mac_tx_common;
         let queue_control = &mut self.mac.wifi_mac_tx_queue_control;
         let _ = queue::set_cca_force(common, U32::constant::<3>());
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
         // The vendor's fixed delay.
-        oer_portable_settle::hold(oer_portable_settle::Settle::new(
+        oer_portable_ports_settle::hold(oer_portable_ports_settle::Settle::new(
             MAC_TX_ABORT_SETTLE,
             counter,
         ));
@@ -1733,7 +1733,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         if queue::timeout_pending(common, queue) {
             queue::acknowledge_timeout(common, queue);
         }
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
         if was_valid {
             MacTxAbortOutcome::Aborted(aborted(MacTxQueueAborted::new()))
         } else {
@@ -1771,9 +1771,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             }
         };
         queue::configure_protection(&mut self.mac.wifi_mac_tx_queue_control, queue, protection);
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
         queue::publish_queue(&mut self.mac.wifi_mac_tx_queue_control, queue);
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 
     /// Detach `queue` after its completion was taken: disable it, then read
@@ -1793,7 +1793,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ) -> Result<(), MacTxDetachStuck> {
         let queue_control = &mut self.mac.wifi_mac_tx_queue_control;
         queue::disable_queue(queue_control, queue);
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
         if queue::queue_enabled(queue_control, queue) || queue::queue_valid(queue_control, queue) {
             return Err(MacTxDetachStuck);
         }

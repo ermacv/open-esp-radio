@@ -16,7 +16,7 @@ use crate::{
     fault::PhyFault,
     tx::power_detector::sar_signal_reference,
 };
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_hal::types::PhyClockPair;
 
 pub const PHY_POWER_ATTENUATION_MAX_ITERATIONS: u8 = 6;
@@ -216,16 +216,16 @@ pub struct PhyTxCapOutcome {
 /// The longest [`enter_tx_calibration`] spins: its fifteen force tests,
 /// each at its longest; the rest are writes.
 #[cfg(test)]
-pub(crate) const ENTER_TX_CALIBRATION_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const ENTER_TX_CALIBRATION_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         TX_DEBUG_PBUS_COUNT as u64 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros(),
     );
 
 /// The longest [`exit_tx_calibration`] spins: its seven force tests, each
 /// at its longest, and the work mode's two settles.
 #[cfg(test)]
-pub(crate) const EXIT_TX_CALIBRATION_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const EXIT_TX_CALIBRATION_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         TX_WORK_PBUS_COUNT as u64 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros() + 1 + 2,
     );
 
@@ -242,7 +242,7 @@ const TX_WORK_PBUS_COUNT: u8 = 7;
 /// [`PhyFault`]: a force test ran out; the tests after it do not
 /// run and the record keeps its command and `site`.
 pub(crate) fn enter_debug<
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
@@ -273,7 +273,9 @@ pub(crate) fn enter_debug<
 ///
 /// [`PhyFault`]: a force test ran out; the tests after it do not
 /// run and the record keeps its command and `site`.
-pub(crate) fn force_dco<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
+pub(crate) fn force_dco<
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+>(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
     parameters: PhyTxCalibrationParameters,
@@ -298,8 +300,8 @@ const DCO_POINTS: u8 = 4;
 /// The longest [`force_dco`] spins: its four force tests, each at its
 /// longest.
 #[cfg(test)]
-pub(crate) const FORCE_DCO_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const FORCE_DCO_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         DCO_POINTS as u64 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros(),
     );
 
@@ -319,7 +321,7 @@ pub(crate) fn calibration_path_on(
 /// answer is the first force test that ran out, `Ok` when every one ended,
 /// each one that ran out in the record at `site`.
 pub(crate) fn calibration_path_off<
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
@@ -351,7 +353,7 @@ pub(crate) fn calibration_path_off<
 /// [`PhyFault`]: a force test ran out; what follows it is not
 /// written and the record keeps its command and `site`.
 pub(crate) fn enter_tx_calibration<
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
@@ -369,7 +371,7 @@ pub(crate) fn enter_tx_calibration<
 /// ([`crate::analog::pbus::work_mode`]). Every write runs; the answer is
 /// the path's.
 pub(crate) fn exit_tx_calibration<
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
@@ -416,7 +418,7 @@ impl<'a, K: ?Sized, R> PbusDebug<'a, K, R> {
 }
 
 impl<
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for PbusDebug<'_, K, R>
 {
@@ -471,7 +473,7 @@ impl<'a, K: ?Sized, R> CalibrationPath<'a, K, R> {
 }
 
 impl<
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for CalibrationPath<'_, K, R>
 {
@@ -524,7 +526,7 @@ impl<'a, K: ?Sized, R> TxCalibration<'a, K, R> {
 }
 
 impl<
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for TxCalibration<'_, K, R>
 {
@@ -566,8 +568,8 @@ pub(crate) const TONE_ARM: crate::tx::sar::ToneArm = crate::tx::sar::ToneArm::Ke
 /// The longest [`power_attenuation`] spins: its iterations, each the
 /// tone's 2 µs and two tone conversions; the tone's writes are writes.
 #[cfg(test)]
-pub(crate) const POWER_ATTENUATION_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const POWER_ATTENUATION_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         PHY_POWER_ATTENUATION_MAX_ITERATIONS as u64
             * (2 + 2 * crate::tx::sar::TONE_CONVERSION_BOUND.as_micros()),
     );
@@ -581,7 +583,7 @@ pub(crate) const POWER_ATTENUATION_BOUND: oer_portable_time::Duration =
 /// from bit 15), and the tone's argument is its low byte (`andi a2, s9,
 /// 255` at +0x42, before `phy_start_tx_tone_step`).
 pub(crate) const fn attenuation_byte(attenuation: i16) -> u8 {
-    oer_portable_bounded::bits::U8::<8>::field_u16::<0>(attenuation.cast_unsigned()).get()
+    oer_portable_values_bounded::bits::U8::<8>::field_u16::<0>(attenuation.cast_unsigned()).get()
 }
 
 /// `phy_get_power_atten`, whole: up to
@@ -597,7 +599,7 @@ pub(crate) const fn attenuation_byte(attenuation: i16) -> u8 {
 /// [`PhyFault`]: a conversion's poll never saw ready; the
 /// record keeps `site`.
 pub(crate) fn power_attenuation<
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -680,8 +682,8 @@ const TX_CAP_FIELD_WRITE_MICROS: u64 =
 /// The longest [`tx_cap_search`] spins: each candidate's field write and
 /// conversion, each bank's best written.
 #[cfg(test)]
-pub(crate) const TX_CAP_SEARCH_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const TX_CAP_SEARCH_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         TX_CAP_CANDIDATES
             * (TX_CAP_FIELD_WRITE_MICROS + crate::tx::sar::TONE_CONVERSION_BOUND.as_micros())
             + 2 * TX_CAP_FIELD_WRITE_MICROS,
@@ -701,7 +703,7 @@ pub(crate) const TX_CAP_SEARCH_BOUND: oer_portable_time::Duration =
 /// [`PhyFault`]: a conversion never saw ready, the record keeps
 /// `site`. The tone is not stopped: the environment's take-down stops it.
 pub(crate) fn tx_cap_search<
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -770,7 +772,9 @@ pub(crate) fn tx_cap_search<
 /// [`PhyFault`] or [`PhyFault`]: a channel's
 /// table frequency or a field write; [`PhyFault`]: a conversion,
 /// the record keeping `site`. The environment is left on every way out.
-pub(crate) fn tx_cap<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
+pub(crate) fn tx_cap<
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+>(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext,
     parameters: &PhyTxCapParameters,

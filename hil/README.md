@@ -1,8 +1,8 @@
 # HIL scenarios
 
 A HIL scenario tests the devices under test from the host. The HIL core
-(`protocols/hil`, `tools/hil/link`) only carries data and commands; the
-harness (`tools/hil/harness`) holds a scenario's run: it leases the board
+(`protocols/hil`, `hil/host/link`) only carries data and commands; the
+harness (`hil/host/harness`) holds a scenario's run: it leases the board
 and runs the cases. Everything a scenario knows lives here or beside the
 product contract it uses.
 
@@ -14,7 +14,7 @@ A probe differs from a scenario only in what it is allowed to use. A probe may u
 | `probes/` | Images below the entry. A probe whose manifest declares `console = "hil"` serves its services through the same agent; the others still print console lines ending in `OER-RESULT:`. |
 | `services/` | Test-only service vocabularies: requests, responses and, where it is generic, the handler over a product contract. A product contract's vocabulary lives beside the contract. |
 | [`agent`](agent/README.md) | The HIL agent: what a probe or an image on the `oer` entry serves besides its handlers, below the entry. |
-| `scenarios/<scenario>/` | One host program per scenario: its cases, its independent reference and its verdict, over `oer-tools-hil-harness`. |
+| `scenarios/<scenario>/` | One host program per scenario: its cases, its independent reference and its verdict, over `oer-hil-host-harness`. |
 
 | Image | Services |
 | --- | --- |
@@ -41,7 +41,7 @@ takes its answer later (`DeviceCx::wait`); until then that device takes no
 other request.
 
 Equipment a scenario needs besides its boards belongs to the stand
-(`tools/lab`). The harness leases a scenario's boards and, for one whose
+(`lab`). The harness leases a scenario's boards and, for one whose
 cases turn a radio on, the air (`Scenario::using_air`,
 `Scenario::using_air_exclusively`); it reaches no other equipment.
 

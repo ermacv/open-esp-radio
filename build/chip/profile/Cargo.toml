@@ -1,0 +1,24 @@
+[package]
+name = "oer-build-chip-profile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The chip profiles (chip.toml) and the stack policies (stack.toml) every image tool reads"
+
+[dependencies]
+oer-build-chip-facts = { path = "../facts" }
+oer-tools-os-durable = { path = "../../../tools/os/durable" }
+serde = { workspace = true, features = ["derive"] }
+toml = { workspace = true }
+
+[dev-dependencies]
+oer-soc-espressif-esp32s31-platform-layout = { path = "../../../soc/espressif/esp32s31/platform/layout" }
+oer-soc-espressif-family-platform-layout = { path = "../../../soc/espressif/family/platform/layout" }
+oer-tools-os-durable = { path = "../../../tools/os/durable", features = ["test-support"] }
+oer-build-boot-chain = { path = "../../boot-chain" }
+
+[lints]
+workspace = true

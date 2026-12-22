@@ -1,11 +1,11 @@
 use super::*;
 use core::convert::Infallible;
-use oer_portable_aes_software::SoftwareAes128;
-use oer_portable_crypto::Aes128Key;
-use oer_portable_crypto::{
+use oer_portable_crypto_engine::Aes128Key;
+use oer_portable_crypto_engine::{
     conformance,
     rfc3394::{KeyUnwrapError, KeyWrapError, unwrap, wrap},
 };
+use oer_portable_crypto_software_aes::SoftwareAes128;
 use std::vec::Vec;
 
 /// RFC 3394 unwrap over the software engine in a step's buffer: the

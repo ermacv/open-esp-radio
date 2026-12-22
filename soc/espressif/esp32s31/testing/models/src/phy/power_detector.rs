@@ -6,7 +6,7 @@
 
 use core::cell::Cell;
 
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::fe::{
     PhyBasebandConfigOracleFe, power_detector_control, power_detector_sar_control_status,
     power_detector_sar_result,

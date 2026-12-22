@@ -3,7 +3,7 @@ use crate::navigation::Facts;
 use oer_analysis_blobray_domain::*;
 use oer_analysis_riscv_decode::{Comparison, IntegerOp, Width};
 use oer_analysis_riscv_model::*;
-use oer_portable_address_space::Address;
+use oer_portable_values_address_space::Address;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
 mod arguments;
@@ -2131,9 +2131,11 @@ mod tests {
     fn indexed(expressions: Vec<Expression>) -> Option<IndexedAddress> {
         let last = value(expressions.len() as u32 - 1);
         let records = records(expressions);
-        let facts =
-            Facts::<oer_portable_address_space::Section>::new(&records, &mut Work::new(u64::MAX))
-                .unwrap();
+        let facts = Facts::<oer_portable_values_address_space::Section>::new(
+            &records,
+            &mut Work::new(u64::MAX),
+        )
+        .unwrap();
         IndexedAddresses::new(facts.expressions())
             .address(&last, &mut Work::new(u64::MAX))
             .unwrap()
@@ -2269,9 +2271,11 @@ mod tests {
             integer(IntegerOp::Shl, value(0), number(2)),
             integer(IntegerOp::Add, value(1), number(0x2010_0000)),
         ]);
-        let facts =
-            Facts::<oer_portable_address_space::Section>::new(&records, &mut Work::new(u64::MAX))
-                .unwrap();
+        let facts = Facts::<oer_portable_values_address_space::Section>::new(
+            &records,
+            &mut Work::new(u64::MAX),
+        )
+        .unwrap();
         let refused =
             IndexedAddresses::new(facts.expressions()).address(&value(2), &mut crate::exhausted());
         assert_eq!(refused.unwrap_err().code, ErrorCode::ResourceLimited);
@@ -2293,9 +2297,11 @@ mod tests {
         let nodes = expressions.len() as u64;
         let last = value(expressions.len() as u32 - 1);
         let records = records(expressions);
-        let facts =
-            Facts::<oer_portable_address_space::Section>::new(&records, &mut Work::new(u64::MAX))
-                .unwrap();
+        let facts = Facts::<oer_portable_values_address_space::Section>::new(
+            &records,
+            &mut Work::new(u64::MAX),
+        )
+        .unwrap();
         let mut count = Work::new(u64::MAX);
         let mut addresses = IndexedAddresses::new(facts.expressions());
         assert_eq!(

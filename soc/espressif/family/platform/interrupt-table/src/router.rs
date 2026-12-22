@@ -17,13 +17,13 @@
 //! every router silences its own bank at `install`), and each router routes
 //! only its own hart's entries of the one table.
 
-use oer_portable_mmio::{InterruptSource, InterruptSources, SourceNumber};
+use oer_portable_machine_mmio::{InterruptSource, InterruptSources, SourceNumber};
 
 use crate::{
     __private::Declared, BindFault, BindFaultKind, Binding, Entry, Quarantined, Table, TaskBinding,
 };
 
-use oer_portable_riscv::clic::{Control, LevelBits};
+use oer_portable_machine_riscv::clic::{Control, LevelBits};
 
 /// A hart's interrupt matrix bank and CLIC, as the table writes them. The
 /// chip implements it on its typed blocks; each method is a few word reads

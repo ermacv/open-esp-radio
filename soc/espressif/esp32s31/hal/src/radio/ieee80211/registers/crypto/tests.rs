@@ -1,6 +1,6 @@
 //! The CCMP key-table transactions over host memory.
 
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_pac::wifi_mac::{
     context2_crypto_control, entry_key_word_0, entry_key_word_1, entry_key_word_2,
     entry_key_word_3, entry_key_word_4, entry_key_word_5, entry_key_word_6, entry_key_word_7,

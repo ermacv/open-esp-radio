@@ -76,7 +76,7 @@
     reason = "host tool: the ban covers the code an image reaches"
 )]
 use oer_analysis_riscv_model::*;
-use oer_portable_address_space::Offset;
+use oer_portable_values_address_space::Offset;
 mod dispatch;
 #[cfg(test)]
 mod noreturn_tests;

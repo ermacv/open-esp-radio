@@ -2,7 +2,7 @@
 //! (`oer-hil-services-profile`, `profile/sampler`).
 
 use oer_hil_services_profile::sampler::{Account, End, Sampler as Service, Served, Tick};
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_platform_runtime::sampler::{
     self as chip, Idle, Opened, Period, Runs, SamplerTimer, Timer,
 };

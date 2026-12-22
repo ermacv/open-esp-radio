@@ -8,8 +8,7 @@ use core::cell::{Cell, RefCell};
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use std::vec::Vec;
 
-use oer_portable_time::{Duration, Instant};
-use oer_portable_time_virtual::VirtualCounter;
+use oer_portable_values_time::{Duration, Instant};
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyAdcRate;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyFilterDcapInputs;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation;
@@ -33,6 +32,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs_by};
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use super::{
     Address, CHARGE_PUMP_BOUND, FilterDcapParameters, OPEN_I2C_POWER_BOUND,
@@ -68,13 +68,13 @@ impl<'t> Ticking<'t> {
     }
 }
 
-impl oer_portable_clock::Clock for Ticking<'_> {
+impl oer_portable_ports_clock::Clock for Ticking<'_> {
     fn now(&self) -> Instant {
         Instant::from_micros(u64::from(self.time.now()))
     }
 }
 
-impl oer_portable_clock::Timer for Ticking<'_> {
+impl oer_portable_ports_clock::Timer for Ticking<'_> {
     fn wait_until(&self, at: Instant) -> impl Future<Output = ()> {
         let ahead = at.as_micros().saturating_sub(u64::from(self.time.now()));
         self.delays.borrow_mut().push(ahead);
@@ -84,8 +84,8 @@ impl oer_portable_clock::Timer for Ticking<'_> {
     }
 }
 
-impl oer_portable_settle::SettleCounter for Ticking<'_> {
-    fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+impl oer_portable_ports_settle::SettleCounter for Ticking<'_> {
+    fn cycles(&self, limit: oer_portable_ports_settle::SettleLimit) -> u32 {
         limit.micros()
     }
     fn sample(&self) -> u32 {
@@ -372,7 +372,7 @@ fn a_configuration_runs_its_table_s_commands_in_order_each_a_whole_transaction()
     for (operation, commands) in operations().into_iter().zip([2, 3, 6, 3, 2, 2, 18, 26]) {
         for host in [
             HostIdle::AtFirstRead,
-            HostIdle::AfterEachCommand(oer_portable_time::Duration::from_micros(5)),
+            HostIdle::AfterEachCommand(oer_portable_values_time::Duration::from_micros(5)),
         ] {
             same_order(
                 || idle(host),

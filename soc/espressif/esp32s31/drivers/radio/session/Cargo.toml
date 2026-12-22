@@ -10,10 +10,10 @@ description = "The ESP32-S31 radio's session: the PHY's registration, Wi-Fi's le
 readme = "README.md"
 
 [dependencies]
-oer-portable-clock = { path = "../../../../../../portable/clock" }
-oer-portable-hand-over = { path = "../../../../../../portable/hand-over" }
-oer-portable-settle = { path = "../../../../../../portable/settle" }
-oer-portable-time = { path = "../../../../../../portable/time" }
+oer-portable-ports-clock = { path = "../../../../../../portable/ports/clock" }
+oer-portable-memory-hand-over = { path = "../../../../../../portable/memory/hand-over" }
+oer-portable-ports-settle = { path = "../../../../../../portable/ports/settle" }
+oer-portable-values-time = { path = "../../../../../../portable/values/time" }
 oer-protocols-ieee80211-wire = { path = "../../../../../../protocols/ieee80211/wire" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal" }
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port = { path = "../ieee80211/port" }

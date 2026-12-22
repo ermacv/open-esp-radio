@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
 use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 use oer_soc_espressif_esp32s31_pac::dictionaries::Reset;
 use oer_soc_espressif_esp32s31_pac::modem_syscon::{

@@ -1,0 +1,26 @@
+[package]
+name = "oer-lab-arbiter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The stand's scheduling for the LAB service: the queue, balances, preemption, maintenance, resource readiness and the stand's records"
+
+[dependencies]
+oer-board-identity = { path = "../../board/identity" }
+oer-tools-os-durable = { path = "../../tools/os/durable" }
+oer-tools-os-process = { path = "../../tools/os/process" }
+oer-lab-model = { path = "../model" }
+oer-lab-records = { path = "../records" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+oer-tools-os-durable = { path = "../../tools/os/durable", features = ["test-support"] }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
+

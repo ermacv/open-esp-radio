@@ -9,13 +9,13 @@ description = "ESP32-S31 IP block: the L1 caches' autoload, each core's instruct
 
 [dependencies]
 oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
-oer-portable-bounded = { path = "../../../../../../portable/bounded" }
-oer-portable-mmio = { path = "../../../../../../portable/mmio" }
+oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 
 [dev-dependencies]
 oer-soc-espressif-esp32s31-ip-cache-model = { path = "../model" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
-oer-portable-mmio = { path = "../../../../../../portable/mmio", features = ["test-support"] }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
 oer-tools-test-journal = { path = "../../../../../../tools/test/journal" }
 
 [lints]

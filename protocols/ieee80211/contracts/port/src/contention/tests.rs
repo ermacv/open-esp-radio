@@ -118,7 +118,7 @@ fn an_exponent_of_another_set_is_held_inside_the_new_bounds() {
 fn a_remaining_lifetime_is_rounded_up_to_a_whole_time_unit_and_is_at_least_one() {
     let set = standard();
     let voice = WmmAccessCategory::Voice;
-    let micros = oer_portable_time::Duration::from_micros;
+    let micros = oer_portable_values_time::Duration::from_micros;
     // The standard lifetime, 500 TU, of an MSDU just admitted.
     assert_eq!(set.remaining(voice, micros(0)).time_units().get(), 500);
     // One microsecond less is still the 500th TU begun.
@@ -147,7 +147,7 @@ fn a_remaining_lifetime_is_rounded_up_to_a_whole_time_unit_and_is_at_least_one()
 fn the_later_of_two_remaining_lifetimes_is_the_larger() {
     let set = standard();
     let voice = WmmAccessCategory::Voice;
-    let micros = oer_portable_time::Duration::from_micros;
+    let micros = oer_portable_values_time::Duration::from_micros;
     let older = set.remaining(voice, micros(300 * 1024));
     let newer = set.remaining(voice, micros(100 * 1024));
     assert_eq!(older.max(newer), newer);
@@ -156,8 +156,8 @@ fn the_later_of_two_remaining_lifetimes_is_the_larger() {
 
 /// The standard's default set with Best Effort's exponents.
 fn received(
-    ecw_min: oer_portable_bounded::bits::U8<4>,
-    ecw_max: oer_portable_bounded::bits::U8<4>,
+    ecw_min: oer_portable_values_bounded::bits::U8<4>,
+    ecw_max: oer_portable_values_bounded::bits::U8<4>,
 ) -> oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet {
     use oer_protocols_ieee80211_wire::extensions::wmm::{WmmAcParameters, WmmParameterSet};
     let standard = WmmParameterSet::STANDARD_DEFAULT;
@@ -181,7 +181,7 @@ fn received(
 /// else as received; our own set past it does not build.
 #[test]
 fn a_received_window_past_the_backends_is_taken_as_the_largest() {
-    let four_bits = |value| oer_portable_bounded::bits::U8::<4>::new(value).unwrap();
+    let four_bits = |value| oer_portable_values_bounded::bits::U8::<4>::new(value).unwrap();
     for (min, max, held_min, held_max) in [
         (4, 10, 4, 10),
         (4, 15, 4, 10),
@@ -203,7 +203,7 @@ fn a_received_window_past_the_backends_is_taken_as_the_largest() {
 /// in the category that carries it, all else as received.
 #[test]
 fn a_received_aifsn_below_two_is_taken_as_two() {
-    let four_bits = |value| oer_portable_bounded::bits::U8::<4>::new(value).unwrap();
+    let four_bits = |value| oer_portable_values_bounded::bits::U8::<4>::new(value).unwrap();
     let standard = received(four_bits(4), four_bits(10));
     let with = |category: WmmAccessCategory, aifsn| {
         let mut records = [
@@ -235,7 +235,7 @@ fn a_received_aifsn_below_two_is_taken_as_two() {
 /// (15, 12) a set of equal exponents.
 #[test]
 fn a_received_set_that_contradicts_itself_is_refused() {
-    let four_bits = |value| oer_portable_bounded::bits::U8::<4>::new(value).unwrap();
+    let four_bits = |value| oer_portable_values_bounded::bits::U8::<4>::new(value).unwrap();
     for (min, max) in [(4, 3), (15, 12), (11, 10)] {
         let set = received(four_bits(min), four_bits(max));
         assert_eq!(

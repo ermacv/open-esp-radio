@@ -1,8 +1,8 @@
 //! The interface-zero HE20 association: its BSS before authentication, its
 //! installation after a successful Association Response and its removal.
 
-use oer_portable_bounded::Index;
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::bits::U32;
 
 use crate::radio::ieee80211::registers::{
     MacAssociationId, MacHeBssColor, MacHeDefaultPacketExtensionDuration,
@@ -125,7 +125,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         }
         match max_co_hosted_bssid_indicator {
             Some(indicator) => {
-                let mask = oer_portable_bounded::bits::U8::<8>::field_u32::<0>(
+                let mask = oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
                     u32::MAX.wrapping_shl(u32::from(indicator)),
                 )
                 .get();

@@ -5,8 +5,8 @@
 //! quiet, which gives the air's own count, and the same burst to the
 //! receiver itself, which shows that the pair hears each other.
 
+use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{Burst, Bursted, MacCounters, Rate, To};
-use oer_tools_hil_harness::{Cx, Failure};
 
 use crate::figures::{mac, window};
 use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver, target};

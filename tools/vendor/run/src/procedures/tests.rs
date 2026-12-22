@@ -4,7 +4,11 @@ use oer_tools_test_journal::Width;
 /// The region of `bytes` bytes from `base`, named `name`: a test's region
 /// ends inside the 32-bit space.
 const fn region(name: &'static str, base: u32, bytes: usize) -> Region {
-    match Region::new(name, oer_portable_address_space::Address::new(base), bytes) {
+    match Region::new(
+        name,
+        oer_portable_values_address_space::Address::new(base),
+        bytes,
+    ) {
         Some(region) => region,
         None => panic!("a test's region ends inside the 32-bit space"),
     }
@@ -17,7 +21,7 @@ const OTHER: Address<Image> = Address::new(0x2f00_5000);
 fn access(direction: Direction, offset: u32, value: u32) -> Entry<Mark> {
     Entry::Access(Access {
         region: BLOCK,
-        offset: oer_portable_address_space::Offset::new(offset),
+        offset: oer_portable_values_address_space::Offset::new(offset),
         width: Width::Word,
         direction,
         value,

@@ -9,7 +9,7 @@ use std::boxed::Box;
 use std::sync::Mutex;
 use std::vec::Vec;
 
-use oer_portable_hand_over::{AffineSpscQueue, Latch};
+use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
     MacInterruptSeen, MacInterruptSeenSet,
 };
@@ -75,7 +75,7 @@ static PENDS: AtomicU32 = AtomicU32::new(0);
 
 impl PendLine<0> for KeeperLine {
     const LINE: u8 = 34;
-    fn pend(&self, _hart: &oer_portable_riscv::OnHart<0>) {
+    fn pend(&self, _hart: &oer_portable_machine_riscv::OnHart<0>) {
         PENDS.fetch_add(1, Ordering::Relaxed);
     }
 }

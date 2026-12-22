@@ -8,10 +8,10 @@ use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::IpProtocol;
 
-use oer_portable_bounded::Length;
-use oer_portable_events::{EventSink, report};
-use oer_portable_time::Instant;
-use oer_portable_wire::Writer;
+use oer_portable_records_events::{EventSink, report};
+use oer_portable_values_bounded::Length;
+use oer_portable_values_time::Instant;
+use oer_portable_values_wire::Writer;
 use oer_protocols_network_port::{
     Class, CopyReason, EthernetFrameView, FrameMeta, Holding, LinkSnapshot, LinkState, Ready,
 };
@@ -60,7 +60,7 @@ const ARP_FRAME: usize = ethernet::HEADER_LEN + arp::PACKET_LEN;
 /// Ethernet and IPv4 headers: an echo reply's, and a segment's.
 const IP_HEADERS: usize = ethernet::HEADER_LEN + IPV4_HEADER_LEN;
 /// What control work and a default socket carry.
-const BEST_EFFORT: Dscp = Dscp::from_field(oer_portable_bounded::bits::U8::constant::<0>());
+const BEST_EFFORT: Dscp = Dscp::from_field(oer_portable_values_bounded::bits::U8::constant::<0>());
 
 /// A peer's address and port.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -379,7 +379,7 @@ fn write_message(
     slot: &mut [u8],
     headers: &UdpHeaders<'_>,
     length: usize,
-    write: impl FnOnce(&mut Writer<'_>) -> Result<(), oer_portable_wire::Error>,
+    write: impl FnOnce(&mut Writer<'_>) -> Result<(), oer_portable_values_wire::Error>,
 ) -> Result<(), FillFailed> {
     let (head, rest, sum) = headers.open(slot)?;
     let data = rest.get_mut(..length).ok_or(FillFailed::SlotTooShort)?;

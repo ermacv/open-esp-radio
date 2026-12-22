@@ -19,7 +19,7 @@ use std::{collections::BTreeMap, fmt};
 
 use oer_analysis_elf::{SectionKind, SymbolKind};
 use oer_analysis_riscv_execute::{Contents, Layout, Memory, Segment};
-use oer_portable_address_space::{Address, Image as Space, Offset};
+use oer_portable_values_address_space::{Address, Image as Space, Offset};
 
 /// The tool's stack: 64 KiB, eight times a stack of 8 KiB that a base
 /// image's own code may assume.

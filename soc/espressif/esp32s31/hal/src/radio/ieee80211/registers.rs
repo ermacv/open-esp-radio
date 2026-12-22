@@ -6,8 +6,8 @@
 //! owners are generic over where the parts live ([`MacPlacement`]): the chip
 //! by default, or host memory in a test, which runs the same operations.
 
-use oer_portable_bounded::Index;
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_pac::{
     instances,
     modem_pwr::{
@@ -81,10 +81,10 @@ impl MacPlacement for Chip {
 
 #[cfg(test)]
 impl<'a> MacPlacement for HostMemory<'a> {
-    type Mac = oer_portable_mmio::Host<'a>;
-    type Power = oer_portable_mmio::Host<'a>;
-    type Baseband = oer_portable_mmio::Host<'a>;
-    type BasebandRx = oer_portable_mmio::Host<'a>;
+    type Mac = oer_portable_machine_mmio::Host<'a>;
+    type Power = oer_portable_machine_mmio::Host<'a>;
+    type Baseband = oer_portable_machine_mmio::Host<'a>;
+    type BasebandRx = oer_portable_machine_mmio::Host<'a>;
 }
 
 /// The words of one instance in host memory, each `fill`.
@@ -120,9 +120,9 @@ macro_rules! mac_blocks {
             fn hooked(
                 log: &'a oer_tools_test_journal::JournalLog<A, J>,
                 memories: crate::radio::phy::registers::journal::RadioMemories,
-            ) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+            ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
                 Ok(Self {
-                    $($field: $block::new(oer_portable_mmio::Block::hooked(log, memories.$instance)?),)*
+                    $($field: $block::new(oer_portable_machine_mmio::Block::hooked(log, memories.$instance)?),)*
                 })
             }
         }
@@ -325,20 +325,24 @@ impl MacLocalTime {
 }
 
 #[cfg(test)]
-impl<'a> MacLocalTime<oer_portable_mmio::Host<'a>> {
-    pub(crate) fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+impl<'a> MacLocalTime<oer_portable_machine_mmio::Host<'a>> {
+    pub(crate) fn host(
+        words: &'a mut [u32],
+    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         WifiMacLocalTime::host(words).map(Self)
     }
 }
 
 #[cfg(any(test, feature = "test-support"))]
-impl<'a, H: oer_portable_mmio::hook::Hook> MacLocalTime<oer_portable_mmio::hook::Hooked<'a, H>> {
+impl<'a, H: oer_portable_machine_mmio::hook::Hook>
+    MacLocalTime<oer_portable_machine_mmio::hook::Hooked<'a, H>>
+{
     /// The counter's read over `memory` of a test's hook.
     pub(crate) fn hooked(
         hook: &'a H,
         memory: H::Memory,
-    ) -> Result<Self, oer_portable_mmio::HostTooSmall> {
-        oer_portable_mmio::Block::hooked(hook, memory)
+    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
+        oer_portable_machine_mmio::Block::hooked(hook, memory)
             .map(|block| Self(WifiMacLocalTime::new(block)))
     }
 }
@@ -440,7 +444,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
     /// Order descriptor memory and MMIO at a hardware ownership boundary.
     pub fn order_device_accesses(&mut self) {
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 }
 
@@ -467,7 +471,7 @@ impl WifiRxDmaRegisters {
 impl<M: MacPlacement> WifiRxDmaRegisters<M> {
     /// Order descriptor memory and MMIO at a hardware ownership boundary.
     pub fn order_device_accesses(&mut self) {
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 }
 

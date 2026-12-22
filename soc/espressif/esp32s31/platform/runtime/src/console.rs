@@ -73,10 +73,12 @@ impl embedded_io_async::Write for Console {
         self.0.flush().await
     }
 }
-pub fn early(note: &oer_portable_diagnostics::Note<'_>) -> oer_portable_diagnostics::Written {
+pub fn early(
+    note: &oer_portable_records_diagnostics::Note<'_>,
+) -> oer_portable_records_diagnostics::Written {
     hw::early_note(note)
 }
-pub fn early_text(bytes: &[u8]) -> oer_portable_diagnostics::Written {
+pub fn early_text(bytes: &[u8]) -> oer_portable_records_diagnostics::Written {
     hw::early_text(bytes)
 }
 pub fn take_early_lost() -> u32 {

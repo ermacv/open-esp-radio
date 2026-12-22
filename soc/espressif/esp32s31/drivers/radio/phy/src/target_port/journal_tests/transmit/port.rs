@@ -339,7 +339,7 @@ fn the_power_level_s_take_down_runs_the_exit_after_the_control_s_fault() {
 #[test]
 fn a_set_up_s_pbus_fault_is_recorded_at_the_environment_s_site() {
     use crate::record::Cause;
-    let busy = oer_portable_time::Duration::from_micros(30);
+    let busy = oer_portable_values_time::Duration::from_micros(30);
     let mut log = JournalLog::new(devices(
         Conversion::After(0),
         PbusScript::BusyAfter { command: 0, busy },

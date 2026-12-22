@@ -15,7 +15,7 @@ use core::num::{NonZeroU16, NonZeroU32};
 
 use crate::rate_record::RateScheduleRef;
 use crate::rate_schedule::schedule_state;
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee80211_contracts_port::backend::RateScheduleKind;
 use oer_protocols_ieee80211_contracts_port::{BlockAckSnr, LinkMetric, SnrSample};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
@@ -98,7 +98,7 @@ impl AckSnrFilter {
                 .saturating_mul(3)
                 .saturating_add(i32::from(midpoint))
                 / 4;
-            oer_portable_bounded::bits::U8::<8>::field_u32::<0>(mean.cast_unsigned())
+            oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(mean.cast_unsigned())
                 .get()
                 .cast_signed()
         };
@@ -286,7 +286,7 @@ impl AmpduRateControlState {
         }
 
         // `rcUpdateTxDoneAmpdu2+0x1b2`, `andi a3, a5, 255`.
-        let raw_success_ratio = oer_portable_bounded::bits::U8::<8>::field_u32::<0>(
+        let raw_success_ratio = oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
             (self.acknowledged_mpdu << 7) / accumulated,
         )
         .get();
@@ -298,7 +298,7 @@ impl AmpduRateControlState {
         let previous_filtered = self.filtered_success_ratio;
         let filtered_success_ratio = if previous_filtered == 0 {
             // `rcUpdateTxDoneAmpdu2+0x1fe`, `andi a4, a0, 255`.
-            let initial = oer_portable_bounded::bits::U8::<8>::field_u32::<0>(
+            let initial = oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
                 u32::from(down_threshold)
                     .saturating_mul(3)
                     .saturating_add(128)
@@ -314,7 +314,7 @@ impl AmpduRateControlState {
         } else {
             // A weighted mean of two octets is one: the vendor's byte store
             // (`+0x1cc`, `sb s1, 32(s0)`) loses nothing.
-            oer_portable_bounded::bits::U8::<8>::field_u32::<0>(
+            oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
                 u32::from(previous_filtered)
                     .saturating_mul(3)
                     .saturating_add(u32::from(raw_success_ratio))
@@ -1256,7 +1256,7 @@ pub const fn beamforming_report_rate(
     // `rcLowerSched+0x50..+0x52`, `slli a1, a1, 24; srai a1, a1, 24`.
     let metric = filtered_ack_snr
         .wrapping_sub(
-            oer_portable_bounded::bits::U8::<8>::field_u32::<0>(
+            oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
                 quarter_noise_floor.cast_unsigned(),
             )
             .get(),
@@ -1476,7 +1476,7 @@ impl RateControl for EspressifRateControl {
 /// `now` in the vendor's wrapping 32-bit microsecond domain: its low 32
 /// bits, which the A-MPDU window state compares by wrapping difference.
 fn vendor_micros(now: Instant) -> u32 {
-    oer_portable_bounded::bits::U32::<32>::field_u64::<0>(now.as_micros()).get()
+    oer_portable_values_bounded::bits::U32::<32>::field_u64::<0>(now.as_micros()).get()
 }
 
 impl EspressifRateControl {

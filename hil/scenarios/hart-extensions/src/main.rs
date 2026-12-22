@@ -20,12 +20,12 @@
 
 use std::time::Duration;
 
+use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_services_hart_extensions::{
     CALLEE_A0, Case as Instruction, End, LBU_WORD, MSTATUS_MIE, RA_MARK, Ran, Record, Request,
     RunCase, S0_MARK, S1_MARK, S2_MARK,
 };
 use oer_protocols_hil_protocol::Service as _;
-use oer_tools_hil_harness::{Case, Cx, Failure, Scenario};
 
 const SCENARIO: Scenario = Scenario::new(
     "hart-extensions",
@@ -75,8 +75,8 @@ cases! {
     mtvt_low: "mtvt-low-bits" => Instruction::MtvtLowBits;
 }
 
-fn main() -> oer_tools_hil_harness::Main {
-    oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(CASES)])
+fn main() -> oer_hil_host_harness::Main {
+    oer_hil_host_harness::main(&SCENARIO, &[oer_hil_host_harness::Group::any(CASES)])
 }
 
 /// A case's verdict.

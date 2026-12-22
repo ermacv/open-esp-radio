@@ -2,9 +2,9 @@
 
 The chip's hardware as the repository holds it: block types, their root,
 the memory layouts and the ownership policy, each fact with its sources
-([format](../../../../tools/registers/model/README.md)). The
+([format](../../../../build/registers/model/README.md)). The
 [PAC](../pac/README.md)'s recipe renders the PAC from it at every build;
-host tools read it through `oer_tools_registers_model::Chip::load`.
+host tools read it through `oer_build_registers_model::Chip::load`.
 
 | Path | What it holds |
 | --- | --- |
@@ -59,7 +59,7 @@ Evidence sources that describe a board observation in prose
 replaced by an attestation bound to a recorded hardware run.
 
 Source provenance catalogs retain their exact source IDs, revisions and hashes.
-Register and layout bits follow the [shared bit-state rule](../../../../tools/registers/model/README.md#register-bit-states).
+Register and layout bits follow the [shared bit-state rule](../../../../build/registers/model/README.md#register-bit-states).
 
 A cited exact whole-register initialization image remains one closed image
 operation when reset is unknown. The image alone gives its lanes no bit
@@ -70,7 +70,7 @@ qualifications.
 A register or field whose meaning is not established is named by its
 position alone (`WORD_<offset>_OPAQUE`,
 `BIT_<n>_OPAQUE`, `BITS_<low>_<high>_OPAQUE`) and reviewed with
-`naming = "opaque"`; see [name origin](../../../../tools/registers/model/README.md#name-origin). Neighboring-chip
+`naming = "opaque"`; see [name origin](../../../../build/registers/model/README.md#name-origin). Neighboring-chip
 similarity is not sufficient evidence for an ESP32-S31 address or bit. Reviewed
 source assertions, vendor comparison and dated hardware observations retain
 their distinct strength.

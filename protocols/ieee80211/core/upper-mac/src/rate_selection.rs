@@ -9,7 +9,7 @@
 //! the Espressif one (`oer-soc-espressif-family-radio-ieee80211-policy::rate_selection`)
 //! sends as the vendor's station does.
 
-use oer_portable_time::Instant;
+use oer_portable_values_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
     AggregateEnd, AggregateOutcome, Band, RetryPlan, RxMetadata, SingleOutcome, TxOutcome,
 };

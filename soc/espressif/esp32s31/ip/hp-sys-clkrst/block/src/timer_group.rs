@@ -20,7 +20,7 @@
 //! (`ip/espressif/timg/facts/sources.toml`: `WDT_FLASHBOOT_MOD_EN`
 //! resets to one).
 
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{ClockGate, Reset},
     hp_sys_clkrst::{

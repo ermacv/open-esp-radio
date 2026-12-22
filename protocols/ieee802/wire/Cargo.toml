@@ -8,7 +8,7 @@ repository.workspace = true
 description = "IEEE 802 addresses and EtherTypes, which every IEEE 802 wire carries"
 
 [dependencies]
-oer-portable-wire = { path = "../../../portable/wire" }
+oer-portable-values-wire = { path = "../../../portable/values/wire" }
 
 [lints]
 workspace = true

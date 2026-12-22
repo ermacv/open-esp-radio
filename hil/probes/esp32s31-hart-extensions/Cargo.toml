@@ -14,8 +14,8 @@ oer-hil-services-hart-extensions = { path = "../../services/hart-extensions" }
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 static_cell = { workspace = true }
-oer-portable-clock = { path = "../../../portable/clock" }
-oer-portable-hand-over = { path = "../../../portable/hand-over" }
+oer-portable-ports-clock = { path = "../../../portable/ports/clock" }
+oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-soc-espressif-family-drivers-usb-serial-jtag.workspace = true
 oer-hil-agent = { path = "../../agent" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
@@ -24,16 +24,16 @@ oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../soc/espressif/e
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
 oer-soc-espressif-esp32s31-platform-runtime = { path = "../../../soc/espressif/esp32s31/platform/runtime" }
-oer-portable-diagnostics = { path = "../../../portable/diagnostics" }
+oer-portable-records-diagnostics = { path = "../../../portable/records/diagnostics" }
 oer-soc-espressif-family-platform-executor = { path = "../../../soc/espressif/family/platform/executor" }
 oer-soc-espressif-family-platform-port = { path = "../../../soc/espressif/family/platform/port", features = ["esp32s31"] }
 oer-portable-embassy-time = { path = "../../../portable/embassy/time" }
-oer-portable-time = { path = "../../../portable/time" }
+oer-portable-values-time = { path = "../../../portable/values/time" }
 oer-soc-espressif-family-platform-interrupt-table = { path = "../../../soc/espressif/family/platform/interrupt-table" }
-oer-portable-riscv = { path = "../../../portable/riscv" }
+oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 
 [build-dependencies]
-oer-tools-chip-render = { path = "../../../tools/chip/render" }
+oer-build-chip-render = { path = "../../../build/chip/render" }
 
 [lints]
 workspace = true

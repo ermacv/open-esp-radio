@@ -39,7 +39,7 @@
 
 use core::marker::PhantomData;
 
-use oer_portable_settle::SettleCounter;
+use oer_portable_ports_settle::SettleCounter;
 use oer_protocols_ieee80211_contracts_port::ShutGate;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::HaltedMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{WalkerEdge, WalkerEnabled};

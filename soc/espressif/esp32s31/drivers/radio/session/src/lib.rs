@@ -45,11 +45,11 @@ use core::future::{Future, poll_fn};
 use core::pin::pin;
 use core::task::Poll;
 
-use oer_portable_clock::Timer;
-use oer_portable_hand_over::exchange::Reply;
-use oer_portable_hand_over::{AtomicWaker, QueueNotify};
-use oer_portable_settle::SettleCounter;
-use oer_portable_time::Instant;
+use oer_portable_memory_hand_over::exchange::Reply;
+use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
+use oer_portable_ports_clock::Timer;
+use oer_portable_ports_settle::SettleCounter;
+use oer_portable_values_time::Instant;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::link::{
     Answers, Lent, NeedsMac, NoRadio, RunLink, SessionLink, TuneFailed, Tuned,
 };

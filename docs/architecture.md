@@ -191,7 +191,7 @@ management frames keep the Voice queue. A changed ACM applies to the next
 MSDU; a numbered one keeps its TID.
 
 Cryptographic operations shared by protocols have one contract each in
-`portable/crypto` (`oer-portable-crypto`). An operation is a function over what
+`portable/crypto/engine` (`oer-portable-crypto-engine`). An operation is a function over what
 its caller lends it for the call: a synchronous engine, the key and the
 buffer it works in place (`rfc3394::unwrap`, which answers the plaintext as
 a slice of that buffer); no operation outlives the call. Mode algorithms (CCM, CMAC, RFC 3394) have one copy there, over a
@@ -220,14 +220,14 @@ engine's record for its holder (`last_stop`); nothing else of the failure
 outlives the keyed view, and the next key starts the accelerator as the first
 did. Its one owner is the image that takes it from the library
 (`AesAccelerator::engine`) or boot-smoke's hart-1 task. An
-operation borrows it for the length of its call (`oer_portable_crypto::rfc3394::unwrap`),
+operation borrows it for the length of its call (`oer_portable_crypto_engine::rfc3394::unwrap`),
 so no operation outlives the call and no AES service, client or async
 operation exists.
 
 An operation on the curve P-256 (SAE's multiplications, a point's check, an
 addition, a value's map to a point and the point of an x) takes longer than a
 step may hold its task, so it has the other form:
-`oer_portable_crypto::curve` has the types of a request and of its completion, and no engine. A core asks as
+`oer_portable_crypto_engine::curve` has the types of a request and of its completion, and no engine. A core asks as
 a type of its own, its asker, and has at most one operation out. The request
 lends its operands for the start and carries the one maker of its completion,
 typed by the asker and by the operation and spent by the answer or by
@@ -238,11 +238,11 @@ that asks for one and reads another does not compile. The engine has several ask
 exchanges, a network's password token, a station), and its owner orders them.
 A stop ends what was computed: nothing is asked again by itself and nothing is
 computed in software after it. The software engine
-(`portable/curve-software`) is a composition's choice where there is no
+(`portable/crypto/software/curve`) is a composition's choice where there is no
 block, and it is where the `p256` crate is: `core/security/rsn` has no
 arithmetic modulo the prime, and takes the crate for a test's second opinion
 alone. The map and the point of an x are procedures over an engine's one
-multiplication (`oer_portable_crypto::curve::procedure`), the same for a block
+multiplication (`oer_portable_crypto_engine::curve::procedure`), the same for a block
 and for software.
 The S31's block has its driver in `soc/espressif/esp32s31/drivers/ecc`, over the
 unit's atoms (`ip/espressif/ecc`): an operation is started, and awaited to its
@@ -257,12 +257,12 @@ never await, so they run under any executor and in host tests with virtual
 time; the layer tests scan every package under `protocols/` but a runtime,
 a port, a model, an agent and a testing package for waiting, with a list of
 the files that still wait which only shrinks. Time's values
-(`oer-portable-time`: the instant and span of a clock's domain, the window,
+(`oer-portable-values-time`: the instant and span of a clock's domain, the window,
 the relation of two domains) are every layer's, a codec's and a dictionary's
-included; its ports (`oer-portable-clock`: the monotonic `Clock` and `Timer`)
+included; its ports (`oer-portable-ports-clock`: the monotonic `Clock` and `Timer`)
 and the settle are not a core's, and the layer tests refuse a core that
 depends on either. Only a protocol's runtime awaits, and it binds no executor: time comes
-from `oer-portable-clock`, interrupt signals from `portable/`, no executor,
+from `oer-portable-ports-clock`, interrupt signals from `portable/`, no executor,
 `embassy-time`, `embassy-sync` or HAL dependency
 (`embassy-futures` is allowed). The firmware composition declares the tasks
 that poll the futures.
@@ -316,8 +316,8 @@ tests (`tools/test/layers`) and CI's `mutants` job read it, and the sans-IO
 safety and panic rules cover every crate on it. Every package under
 `protocols/`, and every one under `portable/` but the unsafe homes, declares
 it, which the layer tests check. A crate elsewhere declares it when its ordinary dependency closure contains no
-PAC, HAL or mmio crate and not `oer-portable-riscv` (the ISA string's reader
-`oer-portable-riscv-isa` is portable data) and its root forbids unsafe code;
+PAC, HAL or mmio crate and not `oer-portable-machine-riscv` (the ISA string's reader
+`oer-portable-values-riscv-isa` is portable data) and its root forbids unsafe code;
 the layer tests check both for every crate that declares it. Build and
 development dependencies do not determine this membership.
 The workspace denies both `clippy::disallowed_methods` and
@@ -465,7 +465,7 @@ the image's parts for it through the image's SRAM mailbox
 run its own executor.
 
 A task reads the image's monotonic time and waits on it through the ports of
-`oer-portable-clock`, which its owner or caller gives it: the executor's
+`oer-portable-ports-clock`, which its owner or caller gives it: the executor's
 clock in an image, virtual time in a host test. A package that must not wait
 (a protocol core, a codec) depends on neither those ports nor the settle; it
 takes time as values.
@@ -521,7 +521,7 @@ to their end at each entry.
 - The pend of a level task's line is a store of the line's pending byte
   through its hart's pending bytes (on the S31 the CLIC's `IP` bytes, a
   shared part each hart reaches as its own), which takes the proof that the
-  code runs on that hart, `oer_portable_riscv::OnHart<H>`: zero-sized,
+  code runs on that hart, `oer_portable_machine_riscv::OnHart<H>`: zero-sized,
   neither `Send` nor `Sync`, made only where the hart is known by
   construction. A hart's start takes it once, by reading `mhartid`
   (`OnHart::check`, through the runtime's `Hart<H>::on_hart`), and an
@@ -569,7 +569,7 @@ to their end at each entry.
   entry, or an interrupt-mode executor's task) talks to its owner alone.
   The owner runs on the application's level (in the pair's probes, an
   object whose methods the HIL console calls): it commands the level's
-  task through its private hand-over (`portable/hand-over`'s `Exchange`, one
+  task through its private hand-over (`portable/memory/hand-over`'s `Exchange`, one
   command in work and its one result) and answers. The
   level's task wakes its owner below it; the owner starts a command by the
   level's wake on the same hart. The hand-over's ends are split once at the
@@ -678,7 +678,7 @@ to their end at each entry.
   The AES driver waits for each Typical block synchronously on its `STATE`
   flag within such a settle, sourced from the measured block time; a block
   still working at its end is a typed timeout.
-  Every such settle is `oer_portable_settle::settle`, counted in cycles of a
+  Every such settle is `oer_portable_ports_settle::settle`, counted in cycles of a
   `SettleCounter`. On the chip that counter is the HAL's `CycleCounter`: the
   runtime handover adopts the CPU rate from the clock registers as a value
   (a clock of no known rate or a fractional divider is the adoption's
@@ -695,7 +695,7 @@ to their end at each entry.
   `soc/espressif/esp32s31/drivers/radio/phy/src/target_port/registration.rs`)
   ([PHY execution](../soc/espressif/esp32s31/drivers/radio/phy/README.md#runtime-sequence-and-timing)).
 - A lower-priority task wakes a higher-priority one only through
-  `oer_portable_hand_over::PriorityWaker` ([notifications](execution-wakes.md)).
+  `oer_portable_memory_hand_over::PriorityWaker` ([notifications](execution-wakes.md)).
 - Each interrupt table entry binds one interrupt part, whose type names its
   sources, to one CPU line (16 to 47) at a named context's level on a hart: the line's vector
   calls the entry's handler directly, the handler holds the part, and
@@ -730,7 +730,7 @@ to their end at each entry.
   it and checks it against the table, naming no trigger, enable or
   vectoring: those are the chip's, written in its HAL by the register
   model's values, and a line's observation is its register's word, carried
-  into a record unread. `oer-portable-riscv::clic` holds the CSR numbers and
+  into a record unread. `oer-portable-machine-riscv::clic` holds the CSR numbers and
   the arithmetic of a line's control byte; chip facts select line geometry
   and MNLBITS. Signal task cells, atomic
   facts and intrusive lists live in `oer-portable-memory-placement::signal`. Chip crates and
@@ -915,7 +915,7 @@ to their end at each entry.
   binding's token and part, a peer's client after a late answer, and the
   single-frame transmit lease. Watchdog expiry is not an explicit fault
   transition.
-- Packet pools accept `oer_portable_bounded::Length<CAP>` at publication and prefix
+- Packet pools accept `oer_portable_values_bounded::Length<CAP>` at publication and prefix
   access. Runtime construction validates input; constants are checked at
   monomorphization. Refused index/state claims lend no bytes. Only affine leases
   publish or release their current slot.
@@ -1119,7 +1119,7 @@ The current mechanisms have narrower guarantees than the policy:
   bound to stack analysis; the IRQ sum includes all three frame/handler bounds.
   The ordinary executor
   idle wait's debugger check does not affect terminal policy.
-- All staged fault slots store `oer-portable-diagnostics::fault::Record`: layout
+- All staged fault slots store `oer-portable-records-diagnostics::fault::Record`: layout
   version 1, payload length, registry class, diagnostic domain/reason, captured
   hart (or an explicit unavailable sentinel), context, up to 280 observation bytes, checksum and a completion marker.
   This 316-byte numeric envelope has no previous-layout decoder. The codec is
@@ -1213,7 +1213,7 @@ defines the scan's scope and limits.
   timer blocks. Source identities come from the platform port's
   `ExecutorPlatform` contract, which the HAL's `Port` implements and the
   image's executor binding names, and architectural CSR access and waits
-  from `oer-portable-riscv`.
+  from `oer-portable-machine-riscv`.
   Embassy futures, network and time utilities follow the external-crate
   homes above.
   Tasks run on the static executor (`soc/espressif/family/platform/executor`), in static
@@ -1286,7 +1286,7 @@ defines the scan's scope and limits.
   the HAL, each vendor step with its `SOURCE:`; phased sequencing, polls,
   retries and lifecycle policy belong to drivers (Layers)
   ([PAC](../soc/espressif/esp32s31/pac/README.md),
-  [the thin PAC](../tools/registers/model/README.md#the-thin-pac)).
+  [the thin PAC](../build/registers/model/README.md#the-thin-pac)).
 - **Radio access.** The HAL root returns one `RadioHardware` by value.
   Its split gives the PHY's owner the shared `RadioDomain` and each
   protocol its partition. The Wi-Fi driver owns its `RadioAccess` through
@@ -1569,7 +1569,7 @@ its model and conformance case.
 ## Instrumentation and probes
 
 A protocol owner reports what it decided to the sink its caller lends one
-call ([portable/events](../portable/events/README.md)). The event is a
+call ([portable/records/events](../portable/records/events/README.md)). The event is a
 `Copy` value of the owner's own type, without a global identifier, encoding
 or time. It carries no affine owner and borrows no frame bytes or owner state;
 a field the caller supplied, such as a key, may borrow the caller's data, and
@@ -1582,14 +1582,14 @@ locks, allocation or I/O. The caller chooses what an event becomes, binds it
 to the time of its step and synchronizes only where another context reads the
 result.
 `()` is the empty sink: no event is built and the point leaves no code. IEEE
-802.11 packages depend on no `oer-portable-trace`, transport serialization or HIL;
+802.11 packages depend on no `oer-portable-records-trace`, transport serialization or HIL;
 `oer-tools-test-layers` checks it. A runtime holds its composition's sink and lends
 it to its cores; the composition or the image maps protocol events into the
 image's collection.
 
-`oer-portable-trace` contains only event values, encoding, decoding, ordering of
+`oer-portable-records-trace` contains only event values, encoding, decoding, ordering of
 caller-owned record slices and the observer contract
-([portable/trace](../portable/trace/README.md)) of chip and platform owners.
+([portable/records/trace](../portable/records/trace/README.md)) of chip and platform owners.
 Such an owner holds an `O: Observer` field, by default the zero-sized `Noop`,
 and reports through `observe!`. The observer receives a `Copy + 'static`
 event value and returns `()`: it holds no owner, register block or lease and
@@ -1659,17 +1659,17 @@ remaining cost while off is the observing image's alone.
 
 ## Tools
 
-- **Images.** Only `cargo fw` builds images (`tools/image`); it runs the
+- **Images.** Only `cargo fw` builds images (`build/image`); it runs the
   image checks (placement and stacks), reports frames and panics, and
   `cargo fw sizes` compares builds.
 - **Stand.** HIL scenarios (`cargo hil list`, `cargo hil run NAME`) start
   by hand when they answer a real question. Stand roles belong to images,
   not boards; the stand file holds no credentials. One LAB service per host
-  (`tools/lab/service`) owns the stand's leases and every access to its
+  (`lab/service`) owns the stand's leases and every access to its
   hardware: `cargo hil`, `cargo fw` and `cargo stand` build against its
-  client and the records it carries (`tools/lab/client`,
-  `tools/lab/records`), `cargo stand` also against the scheduling library
-  whose directory it reads and imports (`tools/lab/arbiter`), never against
+  client and the records it carries (`lab/client`,
+  `lab/records`), `cargo stand` also against the scheduling library
+  whose directory it reads and imports (`lab/arbiter`), never against
   the service; they lease from it and ask it for every
   operation; the tools are trusted, and their own commands stay their
   processes. A board's radio works only on its image's command: after a
@@ -1688,9 +1688,9 @@ remaining cost while off is the observing image's alone.
 ## HIL
 
 The HIL core is `protocols/hil` (the protocol and the agent) and
-`tools/hil/link`: it carries data and commands between the host and the
+`hil/host/link`: it carries data and commands between the host and the
 device under test; it stores nothing and knows no scenario, service or
-equipment. The harness (`tools/hil/harness`) holds the run, not the core:
+equipment. The harness (`hil/host/harness`) holds the run, not the core:
 it leases the board, runs the cases over the link and writes the run's
 results file.
 
@@ -1698,9 +1698,9 @@ results file.
 | --- | --- | --- |
 | Protocol | `protocols/hil/protocol` | Keys, framing (a message serialized once from its reference into the encoder's buffer), the envelope, `base` (Hello, image keys, boot evidence, link health, refusal) |
 | Agent | `protocols/hil/agent` | The device's request intake, console, image keys and services: `service!` declares a service and the kind of each endpoint, and `image_keys!` refuses two services of an image serving one request at compile time |
-| Link | `tools/hil/link` | One board's serial line: frames, their boot (`boot_id`), request/response correlation, missing-message counts and the device's diagnostic lines |
-| Harness | `tools/hil/harness` | A scenario program's life cycle: build its image through the image pipeline, lease and write the board, connect, check the image's services, run the cases, release |
-| CLI | `tools/hil/cli` | `cargo hil list` and `run`: scenarios are packages marked `hil-scenario` in their metadata |
+| Link | `hil/host/link` | One board's serial line: frames, their boot (`boot_id`), request/response correlation, missing-message counts and the device's diagnostic lines |
+| Harness | `hil/host/harness` | A scenario program's life cycle: build its image through the image pipeline, lease and write the board, connect, check the image's services, run the cases, release |
+| CLI | `hil/host/cli` | `cargo hil list` and `run`: scenarios are packages marked `hil-scenario` in their metadata |
 | SDK agent | `hil/agent` | The agent on the application entry: the HIL console over the SDK's console, the base module from the SDK's boot identity and evidence, and the image's handlers it calls |
 | Scenarios | `hil/` | `images/` the RPC images several scenarios share, `services/` test-only service vocabularies, `agent/` the agent on the application entry, one host program per scenario with its cases and verdict |
 

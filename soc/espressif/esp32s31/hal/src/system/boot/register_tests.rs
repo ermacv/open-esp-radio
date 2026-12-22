@@ -3,7 +3,7 @@
 
 use std::{vec, vec::Vec};
 
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::instances;
 
 fn memory(size: usize, fill: u32) -> Vec<u32> {
@@ -12,7 +12,7 @@ fn memory(size: usize, fill: u32) -> Vec<u32> {
 
 #[test]
 fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
-    use oer_portable_mmio::Block;
+    use oer_portable_machine_mmio::Block;
     use oer_soc_espressif_esp32s31_pac::{
         dictionaries::Reset, hp_apm::HpApmFilter, hp_mem_apm::HpMemApmFilter, lp_apm::LpApmFilter,
         lp_peri_clkrst::LpPericlkrstRngInit,

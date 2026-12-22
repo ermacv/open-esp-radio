@@ -3,8 +3,8 @@
 //! `LP_AON_CLKRST` belongs to the shared route-owned PHY PAC partition. This
 //! module exposes only the two encodings evidenced by complete ROM code.
 
-use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::Placement;
+use oer_portable_machine_mmio::Placement;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::lp_aonclkrst::LpAonClkrst;
 
 /// Complete power-detector initialization and enable bodies select circuit

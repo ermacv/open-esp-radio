@@ -7,7 +7,7 @@ use crate::integer::{Integer, text};
 use crate::value::Value;
 use crate::{Extensions, Instruction, IntegerOp, Operand, Reg, ShiftAddScale};
 use core::fmt;
-use oer_portable_bounded::bits::U8;
+use oer_portable_values_bounded::bits::U8;
 
 /// A Zba operation: `shNadd`, the left operand shifted by N, plus the
 /// right.

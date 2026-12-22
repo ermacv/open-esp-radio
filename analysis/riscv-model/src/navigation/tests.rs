@@ -1,5 +1,5 @@
 use super::*;
-use oer_portable_address_space::Section;
+use oer_portable_values_address_space::Section;
 use std::sync::Arc;
 
 /// The index of a relocatable function's records, its positions a section's.

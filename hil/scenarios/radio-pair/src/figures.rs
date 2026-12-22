@@ -5,11 +5,11 @@
 //! receiver's stamps ([`service::KeeperTimes`]); the waits are in its CPU's
 //! cycles, read against its adopted rate.
 
+use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
     self as service, Burst, Bursted, Counters, HandOver, HandedOver, Rate, ReceiveCounters, Record,
     Seat, Stall, Stood, Stop, To, Window, Windowed,
 };
-use oer_tools_hil_harness::{Cx, Failure};
 
 use crate::first_frame::{fresh_receiver, fresh_sender, target};
 use crate::ring_full::burst_bound;

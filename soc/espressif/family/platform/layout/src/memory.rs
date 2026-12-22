@@ -1,7 +1,7 @@
 //! The address map of a staged boot.
 //!
 //! Each chip's layout crate (`soc/<vendor>/<soc>/platform/layout`) generates its [`Layout`]
-//! from the chip facts (`oer-tools-chip-facts`); sizes describe the module's
+//! from the chip facts (`oer-build-chip-facts`); sizes describe the module's
 //! fitted memories and the staged-boot contract, not universal chip
 //! capabilities.
 
@@ -170,7 +170,7 @@ pub struct Layout {
     pub flash_tuning_reference_bytes: u32,
     /// The bootstrap's Flash-mapped text: [`Self::flash_xip`] after the ESP
     /// image segment header, computed by the facts' tool
-    /// (`oer-tools-chip-render`'s `StagedLayout`).
+    /// (`oer-build-chip-render`'s `StagedLayout`).
     pub bootstrap_flash_text: Region,
     /// Stage two's PSRAM: [`Self::psram`] after the bootstrap's probe page,
     /// computed by the facts' tool.

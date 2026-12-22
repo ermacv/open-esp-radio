@@ -21,7 +21,7 @@ use oer_analysis_riscv_model::{
     Concrete, Declaration, DeclarationIndex, Declared, Error, ErrorCode, FunctionIndex,
     FunctionRecord, MemoryKind, Result, Work,
 };
-use oer_portable_address_space::Offset;
+use oer_portable_values_address_space::Offset;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 

@@ -9,26 +9,26 @@ publish = false
 description = "cargo vendor-run: the vendor's procedure executed from its pinned bytes and our procedure, over the same journal models, compared in two planes"
 
 [dependencies]
-oer-portable-address-space = { path = "../../../portable/address-space" }
+oer-portable-values-address-space = { path = "../../../portable/values/address-space" }
 oer-analysis-riscv-program = { path = "../../../analysis/riscv-program" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal", features = ["test-support"] }
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211-port = { path = "../../../soc/espressif/esp32s31/drivers/radio/ieee80211/port" }
 oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../soc/espressif/family/radio/ieee80211/transmit-book" }
-oer-portable-bounded = { path = "../../../portable/bounded" }
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-protocols-ieee80211-contracts-port = { path = "../../../protocols/ieee80211/contracts/port" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
 oer-protocols-radio-port = { path = "../../../protocols/radio/port" }
 oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../../../soc/espressif/esp32s31/drivers/radio/phy" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../soc/espressif/esp32s31/testing/models" }
-oer-portable-clock = { path = "../../../portable/clock" }
-oer-portable-mmio = { path = "../../../portable/mmio", features = ["test-support"] }
-oer-portable-settle = { path = "../../../portable/settle" }
-oer-portable-time = { path = "../../../portable/time" }
+oer-portable-ports-clock = { path = "../../../portable/ports/clock" }
+oer-portable-machine-mmio = { path = "../../../portable/machine/mmio", features = ["test-support"] }
+oer-portable-ports-settle = { path = "../../../portable/ports/settle" }
+oer-portable-values-time = { path = "../../../portable/values/time" }
 oer-tools-vendor-journal-run = { path = "../journal-run" }
 oer-analysis-riscv-execute = { path = "../../../analysis/riscv-execute" }
-oer-tools-chip-profile = { path = "../../chip/profile" }
-oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
+oer-build-chip-profile = { path = "../../../build/chip/profile" }
+oer-build-pins-artifacts = { path = "../../../build/pins/artifacts" }
 oer-tools-repository-checkout = { path = "../../repository/checkout" }
 oer-tools-test-journal = { path = "../../test/journal" }
 clap = { workspace = true, features = ["derive"] }

@@ -7,7 +7,7 @@ contracts; details live with their owners.
 
 The [shared layout](../soc/espressif/family/platform/layout/README.md) defines the
 regions; their addresses and sizes are the
-[chip facts](../tools/chip/facts/README.md): the chip layer's internal
+[chip facts](../build/chip/facts/README.md): the chip layer's internal
 SRAM, flash window and retained memory with each region's attributes, the
 module's PSRAM, `runtime-psram` after the family's bootstrap probe page, what
 the boot chain keeps and what the ROM of the chip's revision uses of the
@@ -18,7 +18,7 @@ SRAM below the boot chain's reserve, clear of the ROM's data. The
 [S31 layout crate](../soc/espressif/esp32s31/platform/layout/src/lib.rs) generates its
 `LAYOUT` from those facts at build time. Each link renders its scripts from the
 same facts and the family's link rows
-([render](../tools/chip/render/README.md)): `runtime.x`, `bootstrap.x` and the
+([render](../build/chip/render/README.md)): `runtime.x`, `bootstrap.x` and the
 module's part `module.x`. No file of the tree holds them; `cargo registers
 generate --chip <chip> --print <dir>` writes them to read.
 
@@ -38,8 +38,8 @@ generate --chip <chip> --print <dir>` writes them to read.
   reaches, after the read-only `.critical.rodata`, after `.critical.data`
   and after `.critical.bss`, each selected from its file in the link's
   part `link.x`: [execution in the
-  architecture](architecture.md#execution) and [image checks](../tools/image/checks/README.md).
-- Hot code is said at the function: [`#[hot(N)]`](../portable/hot/src/lib.rs),
+  architecture](architecture.md#execution) and [image checks](../build/image/checks/README.md).
+- Hot code is said at the function: [`#[hot(N)]`](../portable/machine/hot/src/lib.rs),
   N from 1 (1 is the best gain a byte), gives the function a section of
   its own, `.hot.<N>.text.*`, and keeps it from being inlined. It says
   nothing of memory. An image names the highest level it takes,
@@ -136,7 +136,7 @@ contracts: [Hardware memory](hardware-memory.md).
   stand's report of what a workload used against the proven bound, not a
   gate. The stage-two header's used-hart word names every hart with a task
   stack, and the image gate holds it to the policy. See the
-  [image linker](../tools/image/linker/README.md).
+  [image linker](../build/image/linker/README.md).
 - The staged runtime exports `_runtime_exception_frames` from its trap policy.
   The IRQ bound adds that many complete exception entry/handler bounds above
   the per-level interrupt sum. Its reset gate permits one platform reset attempt;
@@ -155,13 +155,13 @@ contracts: [Hardware memory](hardware-memory.md).
   must equal the first link's, and a proven bound plus margin must fit the
   allocation minus the guard. Guard frame coverage, unknown frames and guard
   storage are reported, never gates. See the
-  [image linker](../tools/image/linker/README.md).
+  [image linker](../build/image/linker/README.md).
 - Stack roots, storage, the margin, the guards and the analysis
   placeholders are policy inputs:
   [S31 policy](../soc/espressif/esp32s31/facts/stack.toml).
 - Static bounds and their assumptions are described in [execution in the
   architecture](architecture.md#execution) and the
-  [RV32 stack analyzer](../tools/image/stack/README.md).
+  [RV32 stack analyzer](../build/image/stack/README.md).
 
 ## Panic
 
@@ -172,13 +172,13 @@ resets the chip: [panic rustdoc](../soc/espressif/family/platform/runtime/src/pa
 
 - `placement`, `stack` and `interrupts` check the image contracts;
   `Product` and `Diagnostic` select interrupt acceptance policies:
-  [pipeline contract](../tools/image/build/README.md#contract) and
-  [Gates](../tools/image/build/README.md#gates).
+  [pipeline contract](../build/image/build/README.md#contract) and
+  [Gates](../build/image/build/README.md#gates).
 - `interrupt-stack.txt`, `interrupt-placement.txt` and
   `strict-placement.toml` record bounds, placement and the link fingerprint:
-  [bundle contents](../tools/image/bundle/README.md).
+  [bundle contents](../build/image/bundle/README.md).
 - Image builds emit compiler frame records with `-Z emit-stack-sizes` and
   take `move-size-limit` from the stack policy as a warning threshold;
   frame sizes and image panic budgets are reports, while proven stack bounds
   and placement remain gates:
-  [compiler flags in Gates](../tools/image/build/README.md#gates).
+  [compiler flags in Gates](../build/image/build/README.md#gates).

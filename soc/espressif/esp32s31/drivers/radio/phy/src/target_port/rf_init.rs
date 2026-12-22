@@ -48,7 +48,7 @@ pub(super) async fn rf_init<T, R>(
     state: &mut PhyState,
 ) -> Result<(), PhyFault>
 where
-    T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+    T: Timer + oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally,
     R: SharedPhyContext,
 {
     let record = state.record_mut();

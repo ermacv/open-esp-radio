@@ -11,7 +11,7 @@
 //! counts differ, nothing pairs, and the planes are compared whole.
 
 use core::ops::Range;
-use oer_portable_address_space::Offset;
+use oer_portable_values_address_space::Offset;
 
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
 use oer_tools_test_journal::{Direction, Entry, Region};

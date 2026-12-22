@@ -15,7 +15,7 @@ use std::{
 };
 
 use oer_analysis_elf::{Executable, LinkedSymbol as Symbol, SymbolKind};
-use oer_portable_address_space::{Address, Image};
+use oer_portable_values_address_space::{Address, Image};
 
 /// The input section families the script places beside the toolchain's,
 /// each as `name name.*`: into the code, and into the data.

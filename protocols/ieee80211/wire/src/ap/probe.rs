@@ -13,10 +13,10 @@ use crate::ssid::Ssid;
 pub(super) fn ssid(mut elements: &[u8]) -> Option<&[u8]> {
     let mut found = None;
     while !elements.is_empty() {
-        let mut reader = oer_portable_wire::Reader::new(elements);
+        let mut reader = oer_portable_values_wire::Reader::new(elements);
         let &[id, length] = reader.array::<2>().ok()?;
         let rest = reader.remaining();
-        let mut reader = oer_portable_wire::Reader::new(rest);
+        let mut reader = oer_portable_values_wire::Reader::new(rest);
         let value = reader.take(usize::from(length)).ok()?;
         let rest = reader.remaining();
         if ElementId::new(id) == ElementId::SSID {

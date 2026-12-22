@@ -4,7 +4,7 @@
 
 #![forbid(unsafe_code)]
 
-use oer_portable_bounded::bits::U16;
+use oer_portable_values_bounded::bits::U16;
 
 use crate::layouts::{
     DmaRef, DmaWindowAddress, WifiRxDmaDescriptor, WifiRxDmaDescriptorBuffer,

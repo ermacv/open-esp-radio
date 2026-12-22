@@ -8,7 +8,7 @@
         reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
-use oer_portable_mmio::InterruptSource;
+use oer_portable_machine_mmio::InterruptSource;
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::timg0_alarm::Timg0AlarmInterrupt,
     system::platform::interrupt_controller::facts::LINES,

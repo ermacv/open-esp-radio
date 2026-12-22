@@ -12,7 +12,7 @@ use crate::security::{
 };
 use oer_protocols_ieee802_wire::Eui48;
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The Key Information field of an EAPOL-Key frame, big-endian on air.
     /// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-34 (Key Information
     /// bit format); bits 4..6 are reserved, and bit 13, the SMK Message of
@@ -48,7 +48,7 @@ impl KeyInformation {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// A two-octet big-endian count: the EAPOL header's Packet Body Length
     /// and an EAPOL-Key frame's Key Length and Key Data Length.
     /// SOURCE: IEEE Std 802.1X-2020, 11.3 (EAPOL PDU, Packet Body Length);
@@ -57,7 +57,7 @@ oer_portable_wire::bitfield! {
         pub value, with_value: {u16} = 0..16;
     }
 }
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-33 (EAPOL-Key frame:
     /// Key Replay Counter, eight octets).
     pub struct KeyReplayCounter[8] (big) {
@@ -147,7 +147,7 @@ impl Nonce {
 /// the nearest non-TPMR bridge group address 01-80-C2-00-00-03).
 pub const PAE_GROUP_ADDRESS: Eui48 = Eui48::new([0x01, 0x80, 0xc2, 0x00, 0x00, 0x03]);
 
-oer_portable_wire::octet_code! { "oer_protocols_ieee80211_wire::eapol";
+oer_portable_values_wire::octet_code! { "oer_protocols_ieee80211_wire::eapol";
     /// A KDE's Data Type under the IEEE 802.11 OUI: any octet, some of them
     /// named.
     ///
@@ -162,7 +162,7 @@ oer_portable_wire::octet_code! { "oer_protocols_ieee80211_wire::eapol";
     }
 }
 
-oer_portable_wire::octet_code! { "oer_protocols_ieee80211_wire::eapol";
+oer_portable_values_wire::octet_code! { "oer_protocols_ieee80211_wire::eapol";
     /// An EAPOL PDU's Protocol Version: any octet, some of them named.
     ///
     /// SOURCE: IEEE Std 802.1X-2020, 11.3.1 (Protocol Version).
@@ -178,7 +178,7 @@ oer_portable_wire::octet_code! { "oer_protocols_ieee80211_wire::eapol";
 /// Octets of a KDE before its data: Type, Length, OUI and Data Type.
 pub const KDE_HEADER_LEN: usize = 6;
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// The first octet of a GTK KDE's data.
     /// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-36 (GTK KDE format):
     /// Key ID in bits 0..2, Tx in bit 2, bits 3..8 reserved.
@@ -234,7 +234,8 @@ pub const fn kde_header(data_type: KdeDataType, data_len: usize) -> Option<[u8; 
     let Some(length) = data_len.checked_add(4) else {
         return None;
     };
-    let Ok(length) = oer_portable_bounded::Length::<{ u8::MAX as usize }>::new(length) else {
+    let Ok(length) = oer_portable_values_bounded::Length::<{ u8::MAX as usize }>::new(length)
+    else {
         return None;
     };
     let [o0, o1, o2] = RSN_OUI;
@@ -360,7 +361,7 @@ impl<'a> EapolKey<'a> {
         let () = GEOMETRY;
         let truncated = |_| EapolParseError::Truncated;
         let [protocol_version, packet_type, length_high, length_low] =
-            oer_portable_wire::Reader::new(bytes)
+            oer_portable_values_wire::Reader::new(bytes)
                 .read::<EAPOL_HEADER_LEN>()
                 .map_err(truncated)?;
         let body_len = usize::from(EapolLength::from_bytes([length_high, length_low]).value());
@@ -372,7 +373,7 @@ impl<'a> EapolKey<'a> {
         }
         let packet_len = EAPOL_HEADER_LEN.saturating_add(body_len);
         let bytes = bytes.get(..packet_len).unwrap_or(bytes);
-        let mut reader = oer_portable_wire::Reader::new(bytes);
+        let mut reader = oer_portable_values_wire::Reader::new(bytes);
         let _header = reader.array::<EAPOL_HEADER_LEN>().map_err(truncated)?;
         let [descriptor] = reader.read::<1>().map_err(truncated)?;
         let key_information = KeyInformation::from_bytes(reader.read::<2>().map_err(truncated)?);
@@ -394,7 +395,7 @@ impl<'a> EapolKey<'a> {
         if key_data_len != key_data.len() {
             return Err(EapolParseError::LengthMismatch);
         }
-        let mut around_mic = oer_portable_wire::Reader::new(bytes);
+        let mut around_mic = oer_portable_values_wire::Reader::new(bytes);
         let before_mic = around_mic.take(BEFORE_MIC_LEN).map_err(truncated)?;
         let _ = around_mic.array::<EAPOL_KEY_MIC_LEN>().map_err(truncated)?;
         let after_mic = around_mic.remaining();
@@ -505,7 +506,7 @@ pub enum EapolEncodeError {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EapolKeyBuffer<const N: usize> {
     bytes: [u8; N],
-    length: oer_portable_bounded::Length<N>,
+    length: oer_portable_values_bounded::Length<N>,
 }
 
 /// The EAPOL header and the EAPOL-Key body before its Key Data, with a
@@ -551,7 +552,7 @@ impl<const N: usize> EapolKeyBuffer<N> {
         let required = EAPOL_HEADER_LEN
             .checked_add(usize::from(body_len))
             .ok_or(EapolEncodeError::KeyDataTooLong)?;
-        let length = oer_portable_bounded::Length::new(required)
+        let length = oer_portable_values_bounded::Length::new(required)
             .map_err(|_| EapolEncodeError::BufferTooSmall { required })?;
         Ok(Self::place(
             &fixed_part(
@@ -567,7 +568,11 @@ impl<const N: usize> EapolKeyBuffer<N> {
     /// Encode a packet without Key Data, with a zero Key MIC. It cannot
     /// refuse: the buffer's room for it is checked when `N` is chosen.
     pub fn encode_without_key_data(fields: &EapolKeyFixedFields) -> Self {
-        Self::encode_with_bounded_key_data::<0>(fields, &[], oer_portable_bounded::Length::ZERO)
+        Self::encode_with_bounded_key_data::<0>(
+            fields,
+            &[],
+            oer_portable_values_bounded::Length::ZERO,
+        )
     }
 
     /// Encode a packet whose Key Data is the admitted prefix `length` of
@@ -591,13 +596,13 @@ impl<const N: usize> EapolKeyBuffer<N> {
     /// let _ = EapolKeyBuffer::<65_700>::encode_with_bounded_key_data(
     ///     &fields,
     ///     &key_data,
-    ///     oer_portable_bounded::Length::ZERO,
+    ///     oer_portable_values_bounded::Length::ZERO,
     /// );
     /// ```
     pub fn encode_with_bounded_key_data<const K: usize>(
         fields: &EapolKeyFixedFields,
         key_data: &[u8; K],
-        length: oer_portable_bounded::Length<K>,
+        length: oer_portable_values_bounded::Length<K>,
     ) -> Self {
         const {
             match EAPOL_KEY_FIXED_LEN.checked_add(K) {
@@ -623,7 +628,7 @@ impl<const N: usize> EapolKeyBuffer<N> {
     fn place(
         fixed: &[u8; EAPOL_KEY_PACKET_LEN],
         key_data: &[u8],
-        length: oer_portable_bounded::Length<N>,
+        length: oer_portable_values_bounded::Length<N>,
     ) -> Self {
         let mut bytes = [0; N];
         for (target, source) in bytes.iter_mut().zip(fixed.iter().chain(key_data)) {
@@ -638,7 +643,7 @@ impl<const N: usize> EapolKeyBuffer<N> {
     }
 
     /// The place of the packet and its length there.
-    pub const fn bounded(&self) -> (&[u8; N], oer_portable_bounded::Length<N>) {
+    pub const fn bounded(&self) -> (&[u8; N], oer_portable_values_bounded::Length<N>) {
         (&self.bytes, self.length)
     }
 
@@ -928,14 +933,14 @@ mod tests {
         // than its bound included.
         let mut bounded = [0xee; 16];
         bounded[..key_data.len()].copy_from_slice(&key_data);
-        let length = oer_portable_bounded::Length::<16>::new(key_data.len()).unwrap();
+        let length = oer_portable_values_bounded::Length::<16>::new(key_data.len()).unwrap();
         let from_bound =
             EapolKeyBuffer::<160>::encode_with_bounded_key_data(&fixed, &bounded, length);
         assert_eq!(from_bound.as_bytes(), bytes);
         let empty = EapolKeyBuffer::<160>::encode_with_bounded_key_data(
             &fixed,
             &bounded,
-            oer_portable_bounded::Length::ZERO,
+            oer_portable_values_bounded::Length::ZERO,
         );
         assert_eq!(
             empty.as_bytes(),
@@ -971,7 +976,7 @@ mod tests {
     #[test]
     fn key_information_round_trips_big_endian() {
         let info = KeyInformation::EMPTY
-            .with_descriptor_version(oer_portable_bounded::bits::U8::constant::<2>())
+            .with_descriptor_version(oer_portable_values_bounded::bits::U8::constant::<2>())
             .with_pairwise(true)
             .with_install(true)
             .with_ack(true)

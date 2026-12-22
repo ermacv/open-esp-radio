@@ -61,7 +61,7 @@ impl<R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyContext> Level
 /// ([`TxDcPwdetFields`]).
 ///
 pub(crate) fn tx_dc_pwdet<
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     W: crate::tx::sar::Watch,
 >(
     counter: &K,
@@ -127,7 +127,7 @@ pub(crate) fn tx_chain<K>(
     record: &mut crate::record::PhyRecord,
 ) -> Result<crate::tx::chain::TxChainDone, crate::fault::PhyFault>
 where
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 {
     use crate::record::WaitSite;
     use crate::tx::calibration::{PhyTxCalibrationParameters, PhyTxCapParameters};

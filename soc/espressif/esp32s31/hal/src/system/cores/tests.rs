@@ -3,8 +3,8 @@
 
 use std::{vec, vec::Vec};
 
+use oer_portable_machine_mmio::{Host, SourceNumber};
 use oer_portable_memory_placement::ClaimCell;
-use oer_portable_mmio::{Host, SourceNumber};
 
 use crate::system::platform::core_control::{
     CoreControlRegisters, HOST_SIZES, UART0_HOST_SIZE, Uart0ClockRegisters,
@@ -413,8 +413,8 @@ mod launch {
     use crate::system::cores::launch::{LaunchPermit, retire_with, start_with};
     use crate::system::cores::{SecondaryEntry, SecondaryHart, StartError};
 
-    use oer_portable_bounded::Index;
-    use oer_portable_bounded::bits::U32;
+    use oer_portable_values_bounded::Index;
+    use oer_portable_values_bounded::bits::U32;
     use oer_soc_espressif_esp32s31_pac::{instances, interrupt_core::InterruptCore1};
 
     const HART: SecondaryHart = Hart::SECONDARIES[0];
@@ -569,7 +569,7 @@ mod launch {
         let controller = released
             .take_interrupts()
             .expect("the grant")
-            .into_controller_with(oer_portable_riscv::OnHart::host());
+            .into_controller_with(oer_portable_machine_riscv::OnHart::host());
         assert_eq!(controller.hart(), 1);
         drop(controller);
         drop(released);

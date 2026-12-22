@@ -15,25 +15,25 @@ chip = [
     "dep:embassy-time-driver",
     "dep:portable-atomic",
     "dep:oer-soc-espressif-family-platform-runtime",
-    "dep:oer-portable-mmio",
+    "dep:oer-portable-machine-mmio",
 ]
 
 [dependencies]
-oer-portable-clock = { path = "../../../../../portable/clock" }
-oer-portable-trace = { path = "../../../../../portable/trace" }
+oer-portable-ports-clock = { path = "../../../../../portable/ports/clock" }
+oer-portable-records-trace = { path = "../../../../../portable/records/trace" }
 oer-soc-espressif-family-drivers-system-timer = { path = "../../drivers/system-timer" }
 static_cell = "2.1.1"
-oer-portable-time = { path = "../../../../../portable/time" }
+oer-portable-values-time = { path = "../../../../../portable/values/time" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "zeroable_atomics"] }
-oer-portable-hand-over = { path = "../../../../../portable/hand-over" }
+oer-portable-memory-hand-over = { path = "../../../../../portable/memory/hand-over" }
 oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
 oer-soc-espressif-family-platform-port = { path = "../port" }
 oer-soc-espressif-family-platform-layout.workspace = true
 embassy-time-driver = { version = "0.2", features = ["tick-hz-1_000_000"], optional = true }
 portable-atomic = { version = "1.11", default-features = false, optional = true }
 oer-soc-espressif-family-platform-interrupt-table = { path = "../interrupt-table" }
-oer-portable-riscv = { path = "../../../../../portable/riscv" }
-oer-portable-mmio = { path = "../../../../../portable/mmio", optional = true }
+oer-portable-machine-riscv = { path = "../../../../../portable/machine/riscv" }
+oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio", optional = true }
 oer-soc-espressif-family-platform-runtime = { path = "../runtime", optional = true }
 
 [target.'cfg(not(target_os = "none"))'.dev-dependencies]
@@ -41,10 +41,10 @@ tempfile = "=3.27.0"
 oer-tools-test-ui-cases = { path = "../../../../../tools/test/ui-cases" }
 
 [dev-dependencies]
-oer-portable-riscv = { path = "../../../../../portable/riscv", features = ["test-support"] }
+oer-portable-machine-riscv = { path = "../../../../../portable/machine/riscv", features = ["test-support"] }
 oer-soc-espressif-family-platform-runtime = { path = "../runtime" }
 oer-soc-espressif-family-platform-interrupt-table = { path = "../interrupt-table", features = ["test-support"] }
-oer-portable-time-virtual = { path = "../../../../../portable/time-virtual" }
+oer-tools-test-time-virtual = { path = "../../../../../tools/test/time-virtual" }
 
 [lints]
 workspace = true

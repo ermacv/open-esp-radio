@@ -27,8 +27,8 @@
 
 use std::collections::BTreeMap;
 
-use oer_portable_address_space::{Address, Image, Offset};
-use oer_portable_time::DomainDuration;
+use oer_portable_values_address_space::{Address, Image, Offset};
+use oer_portable_values_time::DomainDuration;
 
 use oer_tools_test_journal::{Access, Direction, Entry, EntryIndex, Region};
 

@@ -22,7 +22,7 @@
 //! dependency runs from the chip to the family.
 //!
 //! The HAL also selects its chip through this package's chip feature (an id
-//! of `oer_tools_chip_facts::tracked::ids`), which enables no dependency. The
+//! of `oer_build_chip_facts::tracked::ids`), which enables no dependency. The
 //! build script then generates the chip's hart geometry ([`HARTS`],
 //! [`BOOT_HART`], the checked [`Hart`]) with the PAC's generator over the
 //! same facts and publishes the id as this package's `chip` metadata. A
@@ -49,9 +49,9 @@
 //!   hand-over of its interrupt grant, which only the hart itself makes into
 //!   its controller.
 
-use oer_portable_mmio::InterruptSource;
+use oer_portable_machine_mmio::InterruptSource;
 #[cfg(chip_geometry)]
-use oer_portable_mmio::SourceNumber;
+use oer_portable_machine_mmio::SourceNumber;
 
 mod level;
 pub use level::{LevelRun, LevelTaskLine, LevelWait};

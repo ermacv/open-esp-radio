@@ -19,21 +19,21 @@ pub const CCMP_MIC_LEN: usize = 8;
 pub const CCMP_PACKET_NUMBER_MAX: u64 = (1_u64 << 48) - 1;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct CcmpPacketNumber(oer_portable_bounded::bits::U64<48>);
+pub struct CcmpPacketNumber(oer_portable_values_bounded::bits::U64<48>);
 
 impl CcmpPacketNumber {
-    pub const ZERO: Self = Self(oer_portable_bounded::bits::U64::ZERO);
+    pub const ZERO: Self = Self(oer_portable_values_bounded::bits::U64::ZERO);
 
     /// `value`, when it fits the 48-bit PN.
     pub const fn new(value: u64) -> Option<Self> {
-        match oer_portable_bounded::bits::U64::new(value) {
+        match oer_portable_values_bounded::bits::U64::new(value) {
             Ok(value) => Some(Self(value)),
             Err(_) => None,
         }
     }
 
     /// The PN as its 48-bit field holds it.
-    pub const fn from_wire(value: oer_portable_bounded::bits::U64<48>) -> Self {
+    pub const fn from_wire(value: oer_portable_values_bounded::bits::U64<48>) -> Self {
         Self(value)
     }
 
@@ -42,7 +42,7 @@ impl CcmpPacketNumber {
     }
 
     /// The PN as its 48-bit field holds it.
-    pub const fn wire(self) -> oer_portable_bounded::bits::U64<48> {
+    pub const fn wire(self) -> oer_portable_values_bounded::bits::U64<48> {
         self.0
     }
 
@@ -86,13 +86,13 @@ pub enum CcmpReceiveSequenceError {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CcmpKeyId(oer_portable_bounded::bits::U8<2>);
+pub struct CcmpKeyId(oer_portable_values_bounded::bits::U8<2>);
 
 impl CcmpKeyId {
-    pub const PAIRWISE: Self = Self(oer_portable_bounded::bits::U8::ZERO);
+    pub const PAIRWISE: Self = Self(oer_portable_values_bounded::bits::U8::ZERO);
 
     pub const fn new(value: u8) -> Option<Self> {
-        match oer_portable_bounded::bits::U8::new(value) {
+        match oer_portable_values_bounded::bits::U8::new(value) {
             Ok(value) => Some(Self(value)),
             Err(_) => None,
         }
@@ -153,12 +153,12 @@ impl GroupKeyId {
     }
 
     /// The identifier as its two-bit fields hold it.
-    pub const fn wire(self) -> oer_portable_bounded::bits::U8<2> {
+    pub const fn wire(self) -> oer_portable_values_bounded::bits::U8<2> {
         match self.0 {
-            GroupIndex::Zero => oer_portable_bounded::bits::U8::constant::<0>(),
-            GroupIndex::One => oer_portable_bounded::bits::U8::constant::<1>(),
-            GroupIndex::Two => oer_portable_bounded::bits::U8::constant::<2>(),
-            GroupIndex::Three => oer_portable_bounded::bits::U8::constant::<3>(),
+            GroupIndex::Zero => oer_portable_values_bounded::bits::U8::constant::<0>(),
+            GroupIndex::One => oer_portable_values_bounded::bits::U8::constant::<1>(),
+            GroupIndex::Two => oer_portable_values_bounded::bits::U8::constant::<2>(),
+            GroupIndex::Three => oer_portable_values_bounded::bits::U8::constant::<3>(),
         }
     }
 
@@ -224,7 +224,7 @@ pub enum CcmpHeaderError {
     ReservedKeyBits,
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// A packet number's six octets, PN0 first.
     /// SOURCE: IEEE Std 802.11-2020, 12.5.3.2 (CCMP MPDU format: PN0 to
     /// PN5 of the 48-bit PN) and 12.7.2 (EAPOL-Key frames: a Key RSC's PN
@@ -234,7 +234,7 @@ oer_portable_wire::bitfield! {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 12.5.3.2 (CCMP MPDU format).
     pub struct CcmpKeyControl[1] (little) {
         pub reserved, with_reserved: u8 = 0..5;

@@ -7,8 +7,8 @@
 
 use core::mem::size_of;
 
-use oer_portable_clock::Clock;
-use oer_portable_mmio::{read_volatile, write_volatile};
+use oer_portable_machine_mmio::{read_volatile, write_volatile};
+use oer_portable_ports_clock::Clock;
 use oer_soc_espressif_family_boot::wait::BootDeadline;
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_platform_layout::boot_stage::BootStage;
@@ -41,7 +41,7 @@ macro_rules! panic_handler {
 /// [`started`] to print once it is.
 #[cfg(target_arch = "riscv32")]
 pub fn start<C: EarlyText>() -> crate::stage_word::Previous {
-    let hart = oer_portable_riscv::hart_id();
+    let hart = oer_portable_machine_riscv::hart_id();
     if !oer_soc_espressif_family_platform_layout::boot::may_boot(hart) {
         fail::<C>("OER_BOOT bootstrap=FAIL reason=not-boot-hart\r\n");
     }
@@ -305,7 +305,7 @@ impl<'a> Published<'a> {
 ///     layout: &Layout,
 ///     payload: &[u8],
 ///     psram: &mut [u8],
-///     deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, impl oer_portable_clock::Clock>,
+///     deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, impl oer_portable_ports_clock::Clock>,
 /// ) {
 ///     let staged = stage(layout, payload, psram, deadline, |_| {}).expect("valid image");
 ///     psram.fill(0);
@@ -424,7 +424,7 @@ pub fn hand_off<C: EarlyText, const ENTRY: usize>(
     finish_boot();
     // SAFETY: the entry equals the build's constant and lies in the checked
     // executable range of the published image; its entry installs its own stack.
-    unsafe { oer_portable_riscv::jump_to_entry::<ENTRY>() }
+    unsafe { oer_portable_machine_riscv::jump_to_entry::<ENTRY>() }
 }
 
 struct ValidatedLayout {
@@ -623,7 +623,7 @@ pub fn fail<C: EarlyText>(message: &'static str) -> ! {
 #[cfg(target_arch = "riscv32")]
 fn halt() -> ! {
     loop {
-        oer_portable_riscv::wait_for_interrupt();
+        oer_portable_machine_riscv::wait_for_interrupt();
     }
 }
 

@@ -1,5 +1,5 @@
 use crate::{Entry, Error, LineExpectation, LineObservation, Router, SourceNumber};
-use oer_portable_riscv::clic::Control;
+use oer_portable_machine_riscv::clic::Control;
 
 crate::__fake_table!();
 

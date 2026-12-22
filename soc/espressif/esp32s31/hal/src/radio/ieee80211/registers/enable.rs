@@ -1,6 +1,6 @@
 //! Register-local cold MAC preparation and runtime start.
 
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::wifi_mac::{
     control::PowerSaveTxBlock, core_enable_control::Bits4_7Opaque,
 };
@@ -16,7 +16,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             .modify_core_enable_control(|w| {
                 w.set_bits_4_7_opaque(Bits4_7Opaque::Disabled);
             });
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
         // Initialize the cold runtime image while the core is held, then
         // retain its no-power-save stop through BASE and walker publication.
         self.open_mac_control_cold();
@@ -49,7 +49,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             .modify_core_enable_control(|w| {
                 w.set_bits_4_7_opaque(Bits4_7Opaque::Enabled);
             });
-        oer_portable_riscv::fence();
+        oer_portable_machine_riscv::fence();
     }
 }
 

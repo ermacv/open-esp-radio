@@ -6,7 +6,7 @@
 //! dependencies describe consumed bits and physical result positions.
 use crate::{Deserialize, LocalBudgetExceeded, Serialize};
 use oer_analysis_riscv_decode::Reg;
-use oer_portable_address_space::{Address, Image};
+use oer_portable_values_address_space::{Address, Image};
 
 /// Absence of proof and exhaustion of a local resource are different outcomes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

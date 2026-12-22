@@ -1,6 +1,6 @@
 //! A bounded RV32 address region. No tool discovery or I/O.
 use crate::*;
-use oer_portable_address_space::Offset;
+use oer_portable_values_address_space::Offset;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

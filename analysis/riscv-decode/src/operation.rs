@@ -6,7 +6,7 @@
 //! (integer computational instructions), "M Extension for Integer
 //! Multiplication and Division" (the division-by-zero and overflow results
 //! of its table), and "B Extension for Bit Manipulation" (Zba, Zbb, Zbs).
-use oer_portable_bounded::bits::{U8, U16, U32};
+use oer_portable_values_bounded::bits::{U8, U16, U32};
 use serde::{Serialize, Serializer};
 
 /// The shift of the left operand of a Zba shift-and-add, `shNadd`:

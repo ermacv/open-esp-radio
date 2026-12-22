@@ -8,7 +8,7 @@
 
 use core::num::{NonZeroU8, NonZeroU64};
 
-use oer_portable_bounded::{Index, Length, bits::U8};
+use oer_portable_values_bounded::{Index, Length, bits::U8};
 use oer_protocols_ieee802_wire::Eui48;
 
 use crate::{
@@ -350,7 +350,7 @@ impl ApBss<'_> {
     }
 }
 
-oer_portable_wire::bitfield! {
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2020, 9.4.2.5 (TIM element).
     pub struct TimBitmapControl[1] (little) {
         pub group, with_group: bool = 0..1;

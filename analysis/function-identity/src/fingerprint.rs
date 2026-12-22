@@ -19,7 +19,7 @@
 
 use oer_analysis_riscv_program::code::{Code, Reference, Site};
 use oer_analysis_riscv_program::rv32;
-use oer_portable_address_space::{Offset, Wider};
+use oer_portable_values_address_space::{Offset, Wider};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 

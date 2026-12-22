@@ -225,7 +225,7 @@ fn control_rate_is_the_fastest_basic_rate_not_faster_than_the_data_rate() {
 
 #[test]
 fn every_basic_set_selects_the_required_control_rate() {
-    use oer_portable_bounded::Member;
+    use oer_portable_values_bounded::Member;
     use oer_protocols_ieee80211_wire::rates::SupportedRate;
     let rows = <SupportedRate as Member>::ALL;
     for mask in 0..1 << rows.len() {
@@ -426,7 +426,7 @@ fn a_threshold_turned_off_protects_no_long_mpdu() {
     assert_eq!(policy.rts_threshold(), RtsThreshold::Off);
     assert_eq!(
         policy.select(long, &budget).reasons,
-        oer_portable_bounded::Set::EMPTY
+        oer_portable_values_bounded::Set::EMPTY
     );
 }
 

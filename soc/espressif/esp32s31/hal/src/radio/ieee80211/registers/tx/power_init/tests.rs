@@ -7,8 +7,8 @@ fn selector(raw: u8) -> MacPartialRuPowerSelector {
 
 fn packed<const WORD: usize, const LANE: usize>() -> PartialRuPowerSlot {
     PartialRuPowerSlot::Packed {
-        word: oer_portable_bounded::Index::constant::<WORD>(),
-        lane: oer_portable_bounded::Index::constant::<LANE>(),
+        word: oer_portable_values_bounded::Index::constant::<WORD>(),
+        lane: oer_portable_values_bounded::Index::constant::<LANE>(),
     }
 }
 
@@ -87,7 +87,7 @@ fn a_rate_reads_its_own_entry_and_not_its_codes() {
     assert_eq!(he(MacHeMcs::Mcs9), 25);
     // Every non-HT rate's entry is at its code.
     for code in 0..32 {
-        let code = oer_portable_bounded::bits::U32::<5>::new(code).expect("five bits");
+        let code = oer_portable_values_bounded::bits::U32::<5>::new(code).expect("five bits");
         if let Some(rate) = MacLegacyRate::from_code(code) {
             assert_eq!(u32::from(legacy(rate).primary.unsigned_abs()), code.get());
         }

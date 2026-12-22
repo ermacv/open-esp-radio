@@ -19,7 +19,7 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_pac::{hp_alive_sys::HpAliveSysPllClock, instances};
 
 /// The PLLs' clock gates (`HP_CLK_CTRL`).

@@ -19,11 +19,11 @@ oer-soc-espressif-esp32s31-ip-memspi3-block = { path = "../../ip/memspi3/block" 
 oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../../ip/pmu/block" }
 oer-soc-espressif-family-boot = { path = "../../../family/boot" }
 oer-ip-ap-memory-octal-psram-block = { path = "../../../../../ip/ap-memory/octal-psram/block" }
-oer-portable-bounded = { path = "../../../../../portable/bounded" }
-oer-portable-clock = { path = "../../../../../portable/clock" }
-oer-portable-command-port = { path = "../../../../../portable/command-port" }
-oer-portable-mmio = { path = "../../../../../portable/mmio" }
-oer-portable-time = { path = "../../../../../portable/time" }
+oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }
+oer-portable-ports-clock = { path = "../../../../../portable/ports/clock" }
+oer-portable-ports-command-port = { path = "../../../../../portable/ports/command-port" }
+oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
+oer-portable-values-time = { path = "../../../../../portable/values/time" }
 
 [dev-dependencies]
 oer-soc-espressif-esp32s31-ip-cache-model = { path = "../../ip/cache/model" }
@@ -31,8 +31,8 @@ oer-soc-espressif-esp32s31-ip-memspi3-model = { path = "../../ip/memspi3/model" 
 oer-ip-ap-memory-octal-psram-model = { path = "../../../../../ip/ap-memory/octal-psram/model" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
-oer-portable-address-space = { path = "../../../../../portable/address-space" }
-oer-portable-time-virtual = { path = "../../../../../portable/time-virtual" }
+oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
+oer-tools-test-time-virtual = { path = "../../../../../tools/test/time-virtual" }
 oer-tools-test-journal = { path = "../../../../../tools/test/journal" }
 oer-tools-test-ui-cases = { path = "../../../../../tools/test/ui-cases" }
 tempfile = "=3.27.0"

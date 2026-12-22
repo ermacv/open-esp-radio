@@ -3,7 +3,7 @@
 //! the PAC's accessors with literal values on a second journal, what it
 //! returned, and the models' rules.
 
-use oer_portable_bounded::bits::U32;
+use oer_portable_values_bounded::bits::U32;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
 use std::vec::Vec;
 
@@ -313,8 +313,10 @@ fn the_samples_follow_their_script() {
 #[test]
 fn a_sample_of_the_forced_codes_reads_their_power() {
     use crate::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector, force_test};
-    const LIMIT: oer_portable_settle::SettleLimit =
-        match oer_portable_settle::SettleLimit::new(oer_portable_time::Duration::from_micros(20)) {
+    const LIMIT: oer_portable_ports_settle::SettleLimit =
+        match oer_portable_ports_settle::SettleLimit::new(
+            oer_portable_values_time::Duration::from_micros(20),
+        ) {
             Some(limit) => limit,
             None => panic!("the test wait is within the settle bound"),
         };
@@ -329,7 +331,7 @@ fn a_sample_of_the_forced_codes_reads_their_power() {
     let log = &log;
     let read = with_hardware(log, memories, |hardware| {
         let force = |hardware: &mut Hardware<'_, '_>, selector, path, value| {
-            let wait = oer_portable_settle::Settle::new(LIMIT, log.time());
+            let wait = oer_portable_ports_settle::Settle::new(LIMIT, log.time());
             force_test(
                 hardware,
                 ForceTest::new(PbusPoint::new(selector, path), value),

@@ -664,7 +664,7 @@ fn stretch(make: impl Fn() -> PhyDevices<AsWritten>) -> u64 {
     let mut state = PhyState::new(PhyConfig::production());
     with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
         let counter = super::Stepping(log.time());
-        let started = oer_portable_clock::Clock::now(&counter).as_micros();
+        let started = oer_portable_ports_clock::Clock::now(&counter).as_micros();
         let answer = channel::<_, _, _>(
             &counter,
             hardware,
@@ -674,7 +674,7 @@ fn stretch(make: impl Fn() -> PhyDevices<AsWritten>) -> u64 {
             REQUEST,
         );
         assert!(answer.is_ok(), "{answer:?}");
-        oer_portable_clock::Clock::now(&counter)
+        oer_portable_ports_clock::Clock::now(&counter)
             .as_micros()
             .saturating_sub(started)
     })

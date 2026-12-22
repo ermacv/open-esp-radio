@@ -9,7 +9,7 @@ use crate::{
     Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Probe, Server, ServerEvent, Servers, Serving,
     Terms, TermsRefused,
 };
-use oer_portable_wire::Writer;
+use oer_portable_values_wire::Writer;
 use oer_protocols_network_wire::dhcp::{
     self as wire, DhcpError, DhcpMessage, ElapsedSeconds, Fixed, Flags, HardwareType, MessageType,
     Op, OptionCode,

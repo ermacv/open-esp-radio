@@ -105,7 +105,7 @@ struct Forced<'r, 'k, K: ?Sized, R> {
 
 impl<K, R> Level for Forced<'_, '_, K, R>
 where
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
     type SetUpFault = Infallible;
@@ -232,21 +232,25 @@ impl<R: SharedPhyContext> Level for BandwidthZero<'_, R> {
 /// control's 2 µs and the tracking's search; the grant, the memory's
 /// correction and the take-downs wait on nothing.
 #[cfg(test)]
-pub(crate) const RFPLL_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(2 + crate::analog::rfpll::TRACK_CAP_BOUND.as_micros());
+pub(crate) const RFPLL_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
+        2 + crate::analog::rfpll::TRACK_CAP_BOUND.as_micros(),
+    );
 
 /// The longest the TX power waits: its force and its release; the BBPLL
 /// calibration, the grant and the 32 records wait on nothing.
 #[cfg(test)]
-pub(crate) const TX_POWER_TRACKING_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(2 * crate::analog::pbus::FORCE_TXRX_BOUND.as_micros());
+pub(crate) const TX_POWER_TRACKING_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
+        2 * crate::analog::pbus::FORCE_TXRX_BOUND.as_micros(),
+    );
 
 /// The longest the common branch waits: its force and its release, the
 /// PBUS clear, the D-code, the RX gain and the channel's restore nested in
 /// its pair.
 #[cfg(test)]
-pub(crate) const COMMON_BRANCH_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const COMMON_BRANCH_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         2 * crate::analog::pbus::FORCE_TXRX_BOUND.as_micros()
             + crate::analog::pbus::PBUS_CLEAR_BOUND.as_micros()
             + crate::analog::dcode::DCODE_BOUND.as_micros()
@@ -258,8 +262,8 @@ pub(crate) const COMMON_BRANCH_BOUND: oer_portable_time::Duration =
 /// 2 µs, its force and its release, the PBUS clear, the TX DC through the
 /// power detector and the gain pair's force again.
 #[cfg(test)]
-pub(crate) const TRANSMIT_BRANCH_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(
+pub(crate) const TRANSMIT_BRANCH_BOUND: oer_portable_values_time::Duration =
+    oer_portable_values_time::Duration::from_micros(
         2 + 3 * crate::analog::pbus::FORCE_TXRX_BOUND.as_micros()
             + crate::analog::pbus::PBUS_CLEAR_BOUND.as_micros()
             + crate::tx::dc_power_detector::TX_DC_PWDET_BOUND.as_micros(),
@@ -295,7 +299,7 @@ pub fn rfpll<K, R, G>(
     branch: crate::tracking::decision::Branch,
 ) -> Result<bool, PhyFault>
 where
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
     G: PhyGrantProtectPort,
 {
@@ -368,7 +372,7 @@ pub fn tx_power<K, R, G>(
     recompute: crate::tracking::decision::Branch,
 ) -> bool
 where
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
     G: PhyGrantProtectPort,
 {
@@ -459,7 +463,7 @@ pub fn calibration<K, R, G, O>(
     branches: crate::tracking::decision::CalibrationBranches,
 ) -> Result<CalibrationProgress, crate::fault::PhyFault>
 where
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess
         + SharedPhyContext
         + PhyInitializationAccess,
@@ -497,7 +501,7 @@ fn common<K, R, G, O>(
     channel: crate::channel::ChannelRequest,
 ) -> Result<(), crate::fault::PhyFault>
 where
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess
         + SharedPhyContext
         + PhyInitializationAccess,
@@ -563,7 +567,7 @@ fn transmit<K, R, G, O>(
     channel: crate::channel::ChannelRequest,
 ) -> Result<(), crate::fault::PhyFault>
 where
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext + PhyInitializationAccess,
     G: PhyGrantProtectPort,
     O: PhyObserver,
@@ -635,7 +639,7 @@ fn pbus_clear<K, R>(
     state: &mut PhyState,
 ) -> Result<(), crate::fault::PhyFault>
 where
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
     crate::analog::pbus::pbus_clear::<_>(
@@ -655,7 +659,7 @@ fn rx_gain<K, R>(
     state: &mut PhyState,
 ) -> Result<(), crate::fault::PhyFault>
 where
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
     let parameters = state.rx_gain_init_parameters();
@@ -674,7 +678,7 @@ fn tx_dc_and_gain<K, R, O>(
     channel: crate::channel::ChannelRequest,
 ) -> Result<(), crate::fault::PhyFault>
 where
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    K: oer_portable_ports_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
     O: PhyObserver,
 {

@@ -2,13 +2,13 @@
 
 use embassy_futures::select::{Either, select};
 use oer_hil_services_ecc_facts::{self as service, Number, Operate, Operated, Operation, Parity};
-use oer_portable_clock::Timer as _;
-use oer_portable_crypto::curve::{
+use oer_portable_crypto_engine::curve::{
     self, FieldElement, Kind, LEN, MAP_LEN, Point, Request, Scalar, Step,
 };
 use oer_portable_embassy_time::EmbassyClock;
-use oer_portable_settle::SettleCounter as _;
-use oer_portable_time::Duration;
+use oer_portable_ports_clock::Timer as _;
+use oer_portable_ports_settle::SettleCounter as _;
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_esp32s31_platform_runtime::Esp32s31;
 use oer_soc_espressif_esp32s31_platform_runtime::crypto::{EccEngine, EccStop, RawStatus};

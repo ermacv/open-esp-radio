@@ -7,9 +7,9 @@ use std::{
     task::Waker,
 };
 
-use oer_portable_clock::Clock as _;
-use oer_portable_time::Instant;
-use oer_portable_time_virtual::VirtualClock;
+use oer_portable_ports_clock::Clock as _;
+use oer_portable_values_time::Instant;
+use oer_tools_test_time_virtual::VirtualClock;
 
 use crate::WaitClock;
 
@@ -97,7 +97,7 @@ impl VirtualTime {
     }
 }
 
-impl oer_portable_clock::Clock for VirtualTime {
+impl oer_portable_ports_clock::Clock for VirtualTime {
     fn now(&self) -> Instant {
         self.lock().clock.now()
     }

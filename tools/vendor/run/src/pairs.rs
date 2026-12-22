@@ -13,7 +13,7 @@
 //! vendor's procedure of a pair as held by that pair ([`held`]).
 
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
-use oer_portable_address_space::{Address, Image as Space};
+use oer_portable_values_address_space::{Address, Image as Space};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::OnTheBus;

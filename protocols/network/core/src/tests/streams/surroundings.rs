@@ -2,7 +2,7 @@
 
 extern crate std;
 
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_port::Class;
 use oer_protocols_network_wire::address::Ipv4Address;

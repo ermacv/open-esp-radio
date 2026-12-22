@@ -13,7 +13,7 @@
 //! Each injected fault owns its own entry, allocation and counter. An
 //! occupied handler cell, which only the crate reaches, is its own test
 //! (`src/tests.rs`).
-use oer_portable_riscv::clic::{Control, LevelBits};
+use oer_portable_machine_riscv::clic::{Control, LevelBits};
 use oer_soc_espressif_family_platform_interrupt_table::{
     BindFaultCode, Controller, Entry, Error, LineExpectation, LineObservation, Quarantined, Router,
 };

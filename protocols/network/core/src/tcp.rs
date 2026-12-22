@@ -4,9 +4,9 @@
 //! SOURCE: RFC 9293; what else each module follows, it names.
 
 use core::num::NonZeroU16;
-use oer_portable_bounded::Length;
+use oer_portable_values_bounded::Length;
 
-use oer_portable_time::Duration;
+use oer_portable_values_time::Duration;
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::Dscp;
 use oer_protocols_network_wire::tcp::{SequenceNumber, Span, Way};

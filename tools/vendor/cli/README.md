@@ -3,7 +3,7 @@
 `cargo vendor-check`: the vendor checks on a chip's pinned artifacts. Its
 commands are `diff`, `copies`, `lineage`, `provenance`, `check provenance`
 and `phy-archive` ([PHY archive audit](PHY_ARCHIVE.md)). The pins come from
-[`oer-tools-pins-artifacts`](../../pins/artifacts/README.md).
+[`oer-build-pins-artifacts`](../../../build/pins/artifacts/README.md).
 
 ## Copies
 

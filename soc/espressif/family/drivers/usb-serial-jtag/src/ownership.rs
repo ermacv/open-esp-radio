@@ -23,12 +23,12 @@
 //!   live.
 //!
 //! The early writer writes while the FIFO has room, drops the rest and
-//! counts it ([`oer_portable_diagnostics::FifoWriter`]); before an executor exists
+//! counts it ([`oer_portable_records_diagnostics::FifoWriter`]); before an executor exists
 //! there is nothing to yield to, so it waits for room within the chip's
 //! [`Console::PATIENCE`] per record. A fatal note never waits.
 
-use oer_portable_diagnostics::{FifoWriter, Lost, Note, Patience, Written};
 use oer_portable_memory_placement::{Claim, ClaimCell};
+use oer_portable_records_diagnostics::{FifoWriter, Lost, Note, Patience, Written};
 
 use crate::EndpointRegisters;
 
@@ -74,7 +74,7 @@ pub struct Ownership<T> {
 /// it is only counted.
 pub struct Fifo<'a, T: Console>(Option<&'a mut T::Endpoint>);
 
-impl<T: Console> oer_portable_diagnostics::Fifo for Fifo<'_, T> {
+impl<T: Console> oer_portable_records_diagnostics::Fifo for Fifo<'_, T> {
     fn has_room(&self) -> bool {
         self.0.as_deref().is_some_and(EndpointRegisters::has_room)
     }

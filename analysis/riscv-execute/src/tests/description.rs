@@ -12,7 +12,7 @@ use super::{
     SENTINEL, Segment, Stop, Stored, Width,
 };
 use oer_analysis_riscv_decode::{Register, decode};
-use oer_portable_address_space::{Address, Image};
+use oer_portable_values_address_space::{Address, Image};
 
 /// What a step asked of the bus: each load's and store's address, width and
 /// value, and each transfer's target.

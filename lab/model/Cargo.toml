@@ -1,0 +1,22 @@
+[package]
+name = "oer-lab-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The owner's stand file: its one reader"
+
+[dependencies]
+oer-board-identity = { path = "../../board/identity" }
+oer-tools-os-durable = { path = "../../tools/os/durable" }
+oer-build-chip-profile = { path = "../../build/chip/profile" }
+oer-build-chip-facts = { path = "../../build/chip/facts" }
+serde = { workspace = true, features = ["derive"] }
+hex = { workspace = true }
+toml = { workspace = true }
+toml_edit = { workspace = true }
+
+[lints]
+workspace = true

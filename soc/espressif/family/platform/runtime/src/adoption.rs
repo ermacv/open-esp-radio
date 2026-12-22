@@ -112,23 +112,23 @@ pub enum Error {
 }
 
 impl Error {
-    pub const fn name(self) -> oer_portable_diagnostics::Name<32> {
+    pub const fn name(self) -> oer_portable_records_diagnostics::Name<32> {
         match self {
             Self::Initialization(driver::InitError::ConsoleInstalled) => {
-                oer_portable_diagnostics::name!("console-installed"; 32)
+                oer_portable_records_diagnostics::name!("console-installed"; 32)
             }
             Self::Initialization(driver::InitError::CoreControlInstalled) => {
-                oer_portable_diagnostics::name!("core-control-installed"; 32)
+                oer_portable_records_diagnostics::name!("core-control-installed"; 32)
             }
             Self::Initialization(driver::InitError::DebugStatusPublished) => {
-                oer_portable_diagnostics::name!("debug-status-published"; 32)
+                oer_portable_records_diagnostics::name!("debug-status-published"; 32)
             }
             Self::Initialization(driver::InitError::CpuClock(
                 driver::UnsupportedCpuClock::UnknownRate,
-            )) => oer_portable_diagnostics::name!("cpu-clock-rate-unknown"; 32),
+            )) => oer_portable_records_diagnostics::name!("cpu-clock-rate-unknown"; 32),
             Self::Initialization(driver::InitError::CpuClock(
                 driver::UnsupportedCpuClock::FractionalDivider,
-            )) => oer_portable_diagnostics::name!("cpu-clock-fractional"; 32),
+            )) => oer_portable_records_diagnostics::name!("cpu-clock-fractional"; 32),
             Self::Context(error) => error.name(),
         }
     }

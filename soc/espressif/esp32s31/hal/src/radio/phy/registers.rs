@@ -1,7 +1,7 @@
 //! PHY register sets assembled from the PAC's unique ownership parts.
 //! No register logic or additional claim lives in these compositions.
 #![forbid(unsafe_code)]
-use oer_portable_mmio::{At, Placement};
+use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_pac::{fe, instances, wifi_bb, wifi_bb_brx, wifi_mac};
 
 #[cfg(test)]
@@ -28,10 +28,10 @@ impl PhyPlacement for ChipPlacement {
 pub struct HostPlacement<'a>(core::marker::PhantomData<&'a mut [u32]>);
 #[cfg(test)]
 impl<'a> PhyPlacement for HostPlacement<'a> {
-    type Fe = oer_portable_mmio::Host<'a>;
-    type WifiBb = oer_portable_mmio::Host<'a>;
-    type WifiBbBrx = oer_portable_mmio::Host<'a>;
-    type WifiMac = oer_portable_mmio::Host<'a>;
+    type Fe = oer_portable_machine_mmio::Host<'a>;
+    type WifiBb = oer_portable_machine_mmio::Host<'a>;
+    type WifiBbBrx = oer_portable_machine_mmio::Host<'a>;
+    type WifiMac = oer_portable_machine_mmio::Host<'a>;
 }
 
 /// Exclusive parts used by the phy_agc_oracle operations.
@@ -50,10 +50,12 @@ pub struct BasebandRegisters<P: PhyPlacement = ChipPlacement> {
 
 #[cfg(test)]
 impl<'a> BasebandRegisters<HostPlacement<'a>> {
-    pub(crate) fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+    pub(crate) fn host(
+        words: &'a mut [u32],
+    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         const REQUIRED: usize = 7989;
         if words.len() < REQUIRED {
-            return Err(oer_portable_mmio::HostTooSmall {
+            return Err(oer_portable_machine_mmio::HostTooSmall {
                 required: REQUIRED * 4,
                 available: words.len() * 4,
             });
@@ -89,10 +91,12 @@ pub struct FrequencyRegisters<P: PhyPlacement = ChipPlacement> {
 
 #[cfg(test)]
 impl<'a> FrequencyRegisters<HostPlacement<'a>> {
-    pub(crate) fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+    pub(crate) fn host(
+        words: &'a mut [u32],
+    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         const REQUIRED: usize = 7994;
         if words.len() < REQUIRED {
-            return Err(oer_portable_mmio::HostTooSmall {
+            return Err(oer_portable_machine_mmio::HostTooSmall {
                 required: REQUIRED * 4,
                 available: words.len() * 4,
             });
@@ -149,20 +153,21 @@ impl RadioPlacement for ChipPlacement {
 }
 #[cfg(test)]
 impl<'a> RadioPlacement for HostPlacement<'a> {
-    type HpClock = oer_portable_mmio::Host<'a>;
-    type Pmu = oer_portable_mmio::Host<'a>;
-    type ModemSyscon = oer_portable_mmio::Host<'a>;
-    type ModemLpcon = oer_portable_mmio::Host<'a>;
-    type LpAon = oer_portable_mmio::Host<'a>;
-    type LpPeri = oer_portable_mmio::Host<'a>;
-    type Tsens = oer_portable_mmio::Host<'a>;
-    type I2c = oer_portable_mmio::Host<'a>;
-    type I2cRam = oer_portable_mmio::Host<'a>;
-    type ModemPwr = oer_portable_mmio::Host<'a>;
-    type BtBb = oer_portable_mmio::Host<'a>;
-    type ModemDatadump = oer_portable_mmio::Host<'a>;
-    type Coex = oer_portable_mmio::Host<'a>;
-    type Coexistence = crate::radio::modem::ownership::GrantTimerBlock<oer_portable_mmio::Host<'a>>;
+    type HpClock = oer_portable_machine_mmio::Host<'a>;
+    type Pmu = oer_portable_machine_mmio::Host<'a>;
+    type ModemSyscon = oer_portable_machine_mmio::Host<'a>;
+    type ModemLpcon = oer_portable_machine_mmio::Host<'a>;
+    type LpAon = oer_portable_machine_mmio::Host<'a>;
+    type LpPeri = oer_portable_machine_mmio::Host<'a>;
+    type Tsens = oer_portable_machine_mmio::Host<'a>;
+    type I2c = oer_portable_machine_mmio::Host<'a>;
+    type I2cRam = oer_portable_machine_mmio::Host<'a>;
+    type ModemPwr = oer_portable_machine_mmio::Host<'a>;
+    type BtBb = oer_portable_machine_mmio::Host<'a>;
+    type ModemDatadump = oer_portable_machine_mmio::Host<'a>;
+    type Coex = oer_portable_machine_mmio::Host<'a>;
+    type Coexistence =
+        crate::radio::modem::ownership::GrantTimerBlock<oer_portable_machine_mmio::Host<'a>>;
 }
 
 /// The physical PHY and modem parts retained by the shared radio owner.

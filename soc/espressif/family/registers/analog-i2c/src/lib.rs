@@ -1,7 +1,7 @@
 //! The transport of the Espressif analog register space: the block codes,
 //! the byte addresses, the two hosts of the analog I2C master and the routes
 //! a chip's model gives each block. The fields of its byte registers are
-//! the shape's vocabulary, `oer-portable-byte-registers`.
+//! the shape's vocabulary, `oer-portable-values-byte-registers`.
 //!
 //! These are values about the hardware; they perform no access. A chip's
 //! PAC writes its generated `analog_i2c` dictionary in them, and the chip's

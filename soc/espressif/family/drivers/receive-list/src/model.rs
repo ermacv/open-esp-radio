@@ -26,7 +26,7 @@
 //! What it does not model: timing, BASE on a running walker, the MAC's own
 //! drops, a frame under the No Ack policy.
 
-use oer_portable_bounded::Index;
+use oer_portable_values_bounded::Index;
 use std::vec::Vec;
 
 use crate::{

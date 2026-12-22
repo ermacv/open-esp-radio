@@ -309,7 +309,7 @@ pub fn parse_sta_disconnect(
         ManagementSubtype::Deauthentication => StaDisconnectKind::Deauthentication,
         _ => return None,
     };
-    let mut reader = oer_portable_wire::Reader::new(header.body());
+    let mut reader = oer_portable_values_wire::Reader::new(header.body());
     let reason_code = crate::management::ReasonCodeField::from_bytes(reader.read().ok()?);
     Some(StaDisconnect {
         kind,

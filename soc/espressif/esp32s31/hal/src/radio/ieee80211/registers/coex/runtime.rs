@@ -28,7 +28,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             .modify_rx_beacon_time_low(|w| {
                 w.set_value(window_micros);
             });
-        let time_high = oer_portable_bounded::bits::U8::<8>::field_u32::<8>(time_micros).get();
+        let time_high =
+            oer_portable_values_bounded::bits::U8::<8>::field_u32::<8>(time_micros).get();
         self.mac
             .wifi_mac_coex_runtime
             .modify_rx_beacon_time_high(|w| {

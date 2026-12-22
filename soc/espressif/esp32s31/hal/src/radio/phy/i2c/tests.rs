@@ -1,11 +1,11 @@
 use std::vec::Vec;
 
-use oer_portable_settle::{Settle, SettleLimit, Unsettled};
-use oer_portable_time::Duration;
-use oer_portable_time_virtual::VirtualCounter;
+use oer_portable_ports_settle::{Settle, SettleLimit, Unsettled};
+use oer_portable_values_time::Duration;
 use oer_soc_espressif_esp32s31_pac::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_pac::i2c_ana_mst::dictionaries::ReadWrite;
 use oer_tools_test_journal::{Entry, JournalLog};
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use super::{
     BluetoothTxPowerControlOperation, BluetoothTxPowerControlRegister,
@@ -140,7 +140,7 @@ fn a_bus_wait_that_runs_out_names_its_byte() {
 
 /// The bytes of the entries the inputs give, slots 20 and 24 to 41.
 fn derived_bytes(inputs: super::commands::PhyI2cCommandMemoryInputs) -> std::vec::Vec<u8> {
-    oer_portable_bounded::Index::<
+    oer_portable_values_bounded::Index::<
         { oer_soc_espressif_esp32s31_pac::i2c_ana_mst_mem::command_memory::COUNT },
     >::every()
     .into_iter()
@@ -239,7 +239,7 @@ fn the_command_memory_holds_the_vendor_s_bytes_in_the_vendor_s_order() {
     ];
     let inputs =
         super::commands::PhyI2cCommandMemoryInputs::new(0x11, 0x22, 0x33, 0x3e, 0x55, 0x66);
-    let entries: std::vec::Vec<_> = oer_portable_bounded::Index::<
+    let entries: std::vec::Vec<_> = oer_portable_values_bounded::Index::<
         { oer_soc_espressif_esp32s31_pac::i2c_ana_mst_mem::command_memory::COUNT },
     >::every()
     .into_iter()

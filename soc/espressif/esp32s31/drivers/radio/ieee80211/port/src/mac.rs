@@ -1,7 +1,7 @@
 //! The MAC bank's interrupt handler and what it raises: the latch of what it
 //! saw, the first fatal word kept, and the receive keeper's pend.
 
-use oer_portable_hand_over::{
+use oer_portable_memory_hand_over::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSender, Latch, LatchRaise, LatchTake,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{

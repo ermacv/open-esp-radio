@@ -7,7 +7,7 @@
 
 use core::{fmt, num::NonZeroU16};
 
-use oer_portable_time::{Monotonic, NonZeroDomainDuration};
+use oer_portable_values_time::{Monotonic, NonZeroDomainDuration};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 pub use oer_protocols_ieee80211_wire::ssid::{Ssid, SsidError};
 use oer_protocols_radio_regulatory::{Initiate, RegulatoryDomain};
