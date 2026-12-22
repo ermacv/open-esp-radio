@@ -90,7 +90,10 @@ fn an_end_met_again_is_not_told_again() {
         let command = send_wide(stack, &socket, b"evicted");
         let stale = stack.poll_demand(at(1)).unwrap().grant();
         let queued = stack.queued().next().unwrap();
-        assert!(stack.evict(queued, Eviction::MemoryPressure));
+        assert_eq!(
+            stack.evict(queued, Eviction::MemoryPressure),
+            Evicted::TakenBack
+        );
         // Its grant and its socket's close meet an end already.
         assert_eq!(
             stack.transmit(at(1), stale, unproduced, &()),

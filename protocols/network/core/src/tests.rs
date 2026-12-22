@@ -15,10 +15,10 @@ use oer_protocols_network_wire::ip::{DsField, Dscp, Ipv4Fields, Ipv4Header};
 use oer_protocols_network_wire::transport::{Ports, UdpHeader};
 
 use crate::{
-    Block, BlockPlace, Brand, CommandState, Core, CoreBrand, Eviction, GROUPS, Group, GroupsFull,
-    Interface, InterfaceError, LoansRefused, LocalNetwork, NetEvent, NetworkClaim, NetworkOwner,
-    NoServer, NotLent, OpenRefused, Outcome, Pool, Remote, SendRefusal, Unsent, claim,
-    with_local_network,
+    Block, BlockPlace, Brand, CommandState, Core, CoreBrand, Evicted, Eviction, GROUPS, Group,
+    GroupsFull, Interface, InterfaceError, LoansRefused, LocalNetwork, NetEvent, NetworkClaim,
+    NetworkOwner, NoServer, NotLent, OpenRefused, Outcome, Pool, Remote, SendRefusal, Unsent,
+    claim, with_local_network,
 };
 use oer_protocols_network_port::{Class, FramePort, Unpublished};
 
@@ -1683,7 +1683,10 @@ fn an_evicted_datagram_returns_its_block_and_names_its_end() {
         let held = stack.pool().free();
         let queued = stack.queued().next().unwrap();
         assert_eq!((queued.flow, queued.since), (socket.flow(), at(3)));
-        assert!(stack.evict(queued, Eviction::MemoryPressure));
+        assert_eq!(
+            stack.evict(queued, Eviction::MemoryPressure),
+            Evicted::TakenBack
+        );
         assert_eq!(stack.pool().free(), held + 1);
         assert!(stack.queued().next().is_none());
         assert_eq!(
@@ -1705,7 +1708,10 @@ fn work_the_port_took_cannot_be_evicted() {
         stack.input(at(1), &reply, &mut ());
         let queued = stack.queued().next().unwrap();
         send_next(stack, at(1)).unwrap();
-        assert!(!stack.evict(queued, Eviction::MemoryPressure));
+        assert_eq!(
+            stack.evict(queued, Eviction::MemoryPressure),
+            Evicted::NotQueued
+        );
         assert_eq!(
             stack.take_result(command),
             CommandState::Finished(Outcome::Accepted)
@@ -1889,7 +1895,10 @@ fn walk_blocks<B: Brand>(right: NetworkClaim<B>, seed: u64) {
                 if count != 0 {
                     let chosen = walk.below(count);
                     let queued = queued.into_iter().nth(chosen).unwrap();
-                    assert!(stack.evict(queued, Eviction::MemoryPressure));
+                    assert_eq!(
+                        stack.evict(queued, Eviction::MemoryPressure),
+                        Evicted::TakenBack
+                    );
                 }
             }
             7 => {

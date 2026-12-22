@@ -26,6 +26,8 @@ pub enum IpError {
     HeaderLength,
     /// The total (IPv4) or payload (IPv6) length runs past the octets given.
     Length,
+    /// A later fragment: its first octets are no payload's front.
+    Fragment,
 }
 
 octet_code! { "oer_protocols_network_wire::ip";
@@ -217,6 +219,54 @@ oer_portable_wire::bitfield! {
         payload_length, with_payload_length: {u16} = 16..32;
         next_header, with_next_header: {u8} = 8..16;
         hop_limit, with_hop_limit: {u8} = 0..8;
+    }
+}
+
+/// The front of an IPv4 packet that somebody quotes: its end may be missing,
+/// and its length says nothing of what is here.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Ipv4Quote<'a> {
+    pub protocol: IpProtocol,
+    pub source: Ipv4Address,
+    pub destination: Ipv4Address,
+    /// What is quoted of the payload, from its first octet.
+    pub payload: &'a [u8],
+}
+
+impl<'a> Ipv4Quote<'a> {
+    /// The packet at the front of `quoted`.
+    ///
+    /// # Errors
+    /// [`IpError`]: no IPv4 header, or a cut one; or a later fragment, whose
+    /// payload does not begin here.
+    pub fn parse(quoted: &'a [u8]) -> Result<Self, IpError> {
+        let mut reader = Reader::new(quoted);
+        let truncated = |_| IpError::Truncated;
+        let [version_ihl, _, _, _, _, _] = reader.read().map_err(truncated)?;
+        let fragment = Ipv4Fragment::from_bytes(reader.read().map_err(truncated)?);
+        let carriage = Ipv4Carriage::from_bytes(reader.read().map_err(truncated)?);
+        let source = Ipv4Address::read(&mut reader).map_err(truncated)?;
+        let destination = Ipv4Address::read(&mut reader).map_err(truncated)?;
+        let version_ihl = Ipv4VersionIhl::from_bytes([version_ihl]);
+        if version_ihl.version() != 4 {
+            return Err(IpError::Version);
+        }
+        let options = usize::from(version_ihl.ihl())
+            .checked_mul(4)
+            .and_then(|header| header.checked_sub(IPV4_MIN_LEN))
+            .ok_or(IpError::HeaderLength)?;
+        if fragment.offset() != 0 {
+            return Err(IpError::Fragment);
+        }
+        Ok(Self {
+            protocol: IpProtocol::new(carriage.protocol()),
+            source,
+            destination,
+            payload: reader
+                .remaining()
+                .get(options..)
+                .ok_or(IpError::Truncated)?,
+        })
     }
 }
 

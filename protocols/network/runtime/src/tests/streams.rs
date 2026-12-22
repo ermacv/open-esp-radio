@@ -18,6 +18,7 @@ use oer_portable_time::Duration;
 use oer_protocols_network_core::{
     BlocksOut, ClosedWindow, Coalesce, ConnectRefused, ConnectionOptions, ConnectionStorage,
     Connections, Delivery, End, Ending, Holds, ListenRefused, NoServer, Secret, TcpTerms,
+    claim_with_tcp,
 };
 use oer_protocols_network_wire::tcp::Then;
 use peer::Peer;
@@ -139,7 +140,6 @@ pub fn owner_at<'n, B: Brand + 'n>(
     address: [u8; 4],
 ) -> (OneOwner<'n, B>, WirePort, Holds<B, PLACES, GIVEN, CELLS>) {
     let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::new() }; POOL]));
-    let (pool, brand) = claim(right, memory);
     let wire = WirePort::default();
     let interface = Interface::new(
         Eui48::new(station),
@@ -152,7 +152,8 @@ pub fn owner_at<'n, B: Brand + 'n>(
     let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
     let storage: &'n mut ConnectionStorage<'n, 'n, B, SIZE, PLACES, GIVEN, CELLS, 8, 4, 4, 2> =
         Box::leak(Box::new(ConnectionStorage::new()));
-    let (table, holds) = storage.open(terms, Secret::new([3, 5]));
+    let ((pool, brand), (table, holds)) =
+        claim_with_tcp(right, memory, storage, terms, Secret::new([3, 5]));
     let owner = NetworkOwner::with_tcp(brand, interface, pool, wire.clone(), table);
     (owner, wire, holds)
 }

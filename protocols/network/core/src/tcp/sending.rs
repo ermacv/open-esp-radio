@@ -12,9 +12,11 @@
 //! again, and how much at a time, is the same for both.
 
 use oer_portable_time::{Duration, Instant};
-use oer_protocols_network_wire::tcp::{SackBlock, SequenceNumber, Span, Then, Way, Window};
+use oer_protocols_network_wire::tcp::{
+    SackBlock, SegmentSize, SequenceNumber, Span, Then, Way, Window,
+};
 
-use crate::tcp::flight::{FlightView, How, Range, Times, Told};
+use crate::tcp::flight::{FlightView, How, Needs, Range, Times, Told};
 use crate::tcp::rack::{Answer, COPIES, Carried, Found, Mended, Mood, Rack};
 use crate::tcp::reno::{Again, Ended, Going, Losing, Recovery, Reno, SynWent};
 use crate::tcp::rto::Rto;
@@ -26,6 +28,15 @@ use crate::tcp::{ClosedWindow, Coalesce, ConnectionOptions, Ending, earlier, spa
 const OVERRIDE: Duration = Duration::from_millis(500);
 /// SOURCE: RFC 9293, 3.8.3 (SHLD-10): R1, in repeats of one segment.
 pub(crate) const R1: u8 = 3;
+/// After so many timeouts of a segment larger than any that arrived the way is
+/// taken for one that drops large packets and does not say so: 1, 2 and 4
+/// seconds at least. SOURCE: RFC
+/// 2923, 2.1 (Black Hole Detection) leaves the number open; Linux 6.12 has it
+/// (`tcp_retries1`), where its search is switched on.
+const SILENT: u8 = 3;
+/// A segment every host takes, and every way we know of: 576 octets with its
+/// headers (RFC 1122, 3.3.2 and 3.3.3).
+const SURE: u16 = SegmentSize::DEFAULT_IPV4.get();
 
 /// The state of our half.
 #[derive(Debug, Eq, PartialEq)]
@@ -39,6 +50,9 @@ pub(crate) struct Sending {
     from: Said,
     /// SMSS: the largest text in a segment.
     segment: u16,
+    /// The most numbers a segment had that reached the peer.
+    proven: Span,
+    reach: Reach,
     rto: Rto,
     reno: Reno,
     /// The next round trip is measured of a segment that ends past this, one
@@ -50,6 +64,25 @@ pub(crate) struct Sending {
     repeats: u8,
     /// When a text last went.
     last: Instant,
+}
+
+/// Whether somebody on the way said that the peer is not reached, since it was
+/// heard last.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Reach {
+    Unsaid,
+    Denied,
+}
+
+impl Reach {
+    /// What a silence that lasted too long is called (RFC 9293, 3.9.2.2,
+    /// SHLD-25).
+    pub(crate) const fn silence(self) -> Ending {
+        match self {
+            Self::Unsaid => Ending::TimedOut,
+            Self::Denied => Ending::Unreachable,
+        }
+    }
 }
 
 /// Whether the application has more to send.
@@ -252,6 +285,8 @@ impl Sending {
             widest: settled.window,
             from: settled.from,
             segment: settled.segment,
+            proven: Span::ZERO,
+            reach: Reach::Unsaid,
             rto: settled.rto,
             reno: Reno::new(settled.segment, settled.syn),
             timed: settled.first,
@@ -365,8 +400,17 @@ impl Sending {
                 numbers
             }
         };
-        if numbers == Span::ZERO || (new && flight.is_full()) {
+        if numbers == Span::ZERO {
             return None;
+        }
+        // With every record in use a segment waits that needs one, for those
+        // before it to be acknowledged. The first has none before it, and a
+        // timer's has waited: [`FlightView::goes`] says what becomes of those.
+        if flight.is_full() && flight.needs(at, at.plus(numbers)) == Needs::Record {
+            let waited = matches!(self.timer, Timer::RanOut | Timer::Probes);
+            if new || (at != first && !waited) {
+                return None;
+            }
         }
         let length = numbers.min(text);
         let then = if numbers > length {
@@ -496,19 +540,24 @@ impl Sending {
         let outstanding = flight.outstanding();
         let timed = self.timed;
         let mut sample: Option<Instant> = None;
+        let mut proven = self.proven;
+        self.reach = Reach::Unsaid;
         let told = match &mut *finds {
             Finds::Selective(rack) => flight.acknowledge(heard.number, heard.blocks, |segment| {
                 if sample.is_none() && measures(segment.times, segment.how, timed, segment.end) {
                     sample = Some(segment.sent);
                 }
+                proven = proven.max(segment.octets);
                 rack.delivered(now, segment);
             }),
             Finds::Copies(_) => flight.acknowledge(heard.number, &[], |segment| {
                 if sample.is_none() && measures(segment.times, segment.how, timed, segment.end) {
                     sample = Some(segment.sent);
                 }
+                proven = proven.max(segment.octets);
             }),
         };
+        self.proven = proven;
         if let Some(sent) = sample {
             self.rto.measured(now.saturating_duration_since(sent));
             self.timed = flight.high();
@@ -778,6 +827,15 @@ impl Sending {
             };
             self.reno.ran_out(flight.outstanding(), high, again);
             self.repeats = self.repeats.saturating_add(1);
+            // What is larger than all that ever arrived may be too large. A way
+            // that took as much and is silent is down, not narrow.
+            let asks = flight.begins_at(flight.first()).unwrap_or(Span::ZERO);
+            if self.repeats >= SILENT && asks > self.proven && asks.get() > u32::from(SURE) {
+                // One of its numbers may have been a FIN's.
+                let arrived = self.proven.less(Span::ONE).get();
+                let segment = u16::try_from(arrived).unwrap_or(self.segment).max(SURE);
+                self.narrow(segment.min(self.segment), finds, flight);
+            }
             match &mut *finds {
                 Finds::Selective(rack) => rack.ran_out(now, &self.rto, flight),
                 Finds::Copies(copies) => {
@@ -795,10 +853,51 @@ impl Sending {
         self.timer = Timer::RanOut;
     }
 
+    /// Somebody on the way says that the peer is not reached.
+    pub(crate) const fn denied(&mut self) {
+        self.reach = Reach::Denied;
+    }
+
+    /// The way takes segments of `segment` octets at most, says a message about
+    /// one of `octets`. It counts if it says less than we knew, so one is
+    /// heeded of a burst of them (RFC 1191, 6.4).
+    pub(crate) fn told_narrow(
+        &mut self,
+        segment: u16,
+        octets: Span,
+        finds: &mut Finds,
+        flight: &mut FlightView,
+    ) {
+        if segment < self.segment && Span::up_to(usize::from(segment)) < octets {
+            self.narrow(segment, finds, flight);
+        }
+    }
+
+    /// No segment is of more than `segment` octets from here on, and those that
+    /// went go again.
+    fn narrow(&mut self, segment: u16, finds: &mut Finds, flight: &mut FlightView) {
+        let high = flight.high();
+        self.segment = segment;
+        flight.lose_larger(Span::up_to(usize::from(segment)));
+        self.reno.narrows(segment, high);
+        self.timed = high;
+        if let Finds::Copies(copies) = finds {
+            *copies = Copies {
+                count: 0,
+                left: Span::ZERO,
+                guard: Guard::Until(high),
+            };
+        }
+    }
+
     /// When this half is given up, and as what.
     fn patience(&self, options: &ConnectionOptions) -> Option<(Instant, Ending)> {
-        let unanswered =
-            |since: Instant| (since.saturating_add(options.user_timeout), Ending::TimedOut);
+        let unanswered = |since: Instant| {
+            (
+                since.saturating_add(options.user_timeout),
+                self.reach.silence(),
+            )
+        };
         match self.awaits {
             Awaits::Nothing => None,
             Awaits::Answer(since) => Some(unanswered(since)),

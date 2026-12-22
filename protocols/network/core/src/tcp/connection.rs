@@ -27,7 +27,7 @@ use crate::tcp::reno::SynWent;
 use crate::tcp::rto::Rto;
 use crate::tcp::send::Given;
 use crate::tcp::sending::{
-    Acknowledgement, Closed, Fin, Finds, Piece, R1, Repeat, Rest, Said, Sending, Settled,
+    Acknowledgement, Closed, Fin, Finds, Piece, R1, Reach, Repeat, Rest, Said, Sending, Settled,
 };
 use crate::tcp::{
     BadChecksum, ConnectionOptions, Dropped, Ending, Entered, Pair, ReceiveStore, SendStore, span,
@@ -59,6 +59,7 @@ pub(crate) struct Opening {
     rto: Rto,
     syn: Syn,
     heard: Heard,
+    reach: Reach,
     challenged: Challenged,
 }
 
@@ -203,6 +204,27 @@ pub(crate) struct Arrival<'a> {
     /// The largest text we take in a segment.
     pub(crate) segment_size: u16,
     pub(crate) delayed_ack: Duration,
+}
+
+/// What a message says of a segment that did not arrive (RFC 792).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Trouble {
+    /// Its port, or TCP, is not there: a "hard error" (RFC 9293, 3.9.2.2).
+    Refused,
+    /// It was lost on the way, which may mend: a "soft error".
+    Lost,
+    /// The way takes less: a text of so much at most.
+    Narrow(SegmentSize),
+}
+
+/// What became of a [`Trouble`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Heeded {
+    /// The connection goes on.
+    Stays,
+    Ends(Ending),
+    /// It is about nothing that waits for an answer: a late word, or a guess.
+    Stray,
 }
 
 /// What a segment brought, beyond what the connection keeps of it.
@@ -464,6 +486,49 @@ impl State {
         }
     }
 
+    /// A message tells of `trouble` with the segment that began at `at`. It
+    /// counts only if one does, and is not acknowledged: whoever does not see
+    /// our segments guesses one of a few numbers of all there are (RFC 5927,
+    /// 4.1).
+    pub(crate) fn troubled<B, const SIZE: usize>(
+        &mut self,
+        now: Instant,
+        trouble: Trouble,
+        at: SequenceNumber,
+        stores: &mut Stores<'_, '_, B, SIZE>,
+        options: &ConnectionOptions,
+    ) -> Heeded {
+        match self {
+            Self::Opening(opening) => opening.troubled(trouble, at),
+            Self::Open(open) => {
+                let beside = open.beside(&stores.receive);
+                let flight = stores.send.parts().1;
+                let (Ours::Sending(sending), Some(octets)) = (&mut open.ours, flight.begins_at(at))
+                else {
+                    return Heeded::Stray;
+                };
+                match trouble {
+                    // A departure from RFC 9293, 3.9.2.2 (SHLD-26), which ends a
+                    // connection by the first: RFC 5927, 5.2 has a synchronized
+                    // one go on, as a forged message costs nothing.
+                    Trouble::Refused | Trouble::Lost => sending.denied(),
+                    Trouble::Narrow(size) => {
+                        let size = size.get().max(LEAST_SEGMENT);
+                        sending.told_narrow(size, octets, &mut open.finds, flight);
+                    }
+                }
+                sending.settle(
+                    now,
+                    &open.finds,
+                    stores.send.stream(),
+                    options.coalesce,
+                    beside,
+                );
+                Heeded::Stays
+            }
+        }
+    }
+
     /// When [`Self::tick`] has something.
     pub(crate) fn deadline(&self, options: &ConnectionOptions) -> Option<Instant> {
         match self {
@@ -539,6 +604,7 @@ impl Opening {
             rto: Rto::new(),
             syn: Syn::New,
             heard,
+            reach: Reach::Unsaid,
             challenged: Challenged::Never,
         }
     }
@@ -626,7 +692,7 @@ impl Opening {
     /// `patience` after the first it is given up.
     pub(crate) fn tick(&mut self, now: Instant, patience: Duration) -> Result<(), Ending> {
         if now >= self.began.saturating_add(patience) {
-            return Err(Ending::TimedOut);
+            return Err(self.reach.silence());
         }
         if let Syn::Went { sent, .. } = self.syn
             && now >= sent.saturating_add(self.rto.now())
@@ -635,6 +701,21 @@ impl Opening {
             self.syn = Syn::Again;
         }
         Ok(())
+    }
+
+    /// See [`State::troubled`]: the one segment there is is our SYN.
+    fn troubled(&mut self, trouble: Trouble, at: SequenceNumber) -> Heeded {
+        if at != self.number || !matches!(self.syn, Syn::Went { .. } | Syn::Again) {
+            return Heeded::Stray;
+        }
+        match trouble {
+            Trouble::Refused => return Heeded::Ends(Ending::Refused),
+            // MUST-56: it may mend.
+            Trouble::Lost => self.reach = Reach::Denied,
+            // No way is too narrow for a SYN.
+            Trouble::Narrow(_) => {}
+        }
+        Heeded::Stays
     }
 
     /// When [`Self::tick`] has something.

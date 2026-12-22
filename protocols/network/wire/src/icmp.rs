@@ -1,11 +1,12 @@
-//! ICMPv4 Echo and Echo Reply messages.
+//! ICMPv4 echoes, and the messages that tell of a packet that did not arrive.
 //!
-//! SOURCE: RFC 792 (Echo or Echo Reply Message). A parse does not check the
-//! checksum.
+//! SOURCE: RFC 792; RFC 1191, 4 (the next hop's MTU). A parse does not check
+//! the checksum.
 
 use oer_portable_wire::Reader;
 
 use crate::checksum::Checksum;
+use crate::ip::Ipv4Quote;
 use oer_portable_wire::octet_code;
 
 /// RFC 792: Type, Code, Checksum, Identifier and Sequence Number.
@@ -13,20 +14,32 @@ pub const ECHO_HEADER_LEN: usize = 8;
 
 oer_portable_wire::bitfield! {
     /// The Type of an ICMP message this codec names.
-    /// SOURCE: RFC 792 (Echo or Echo Reply Message, Type).
+    /// SOURCE: RFC 792 (each message's Type).
     pub enum MessageType: u8 {
         EchoReply = 0,
+        DestinationUnreachable = 3,
+        SourceQuench = 4,
         Echo = 8,
+        TimeExceeded = 11,
+        ParameterProblem = 12,
     }
 }
 
 octet_code! { "oer_protocols_network_wire::icmp";
     /// The Code of an ICMP message: any octet. What it says is its Type's.
     ///
-    /// SOURCE: RFC 792 (Echo or Echo Reply Message, Code).
+    /// SOURCE: RFC 792 (Echo or Echo Reply Message, Code; Destination
+    /// Unreachable Message, Code).
     IcmpCode {
         /// An echo's and an echo reply's.
         ECHO = 0,
+        /// Of a destination: its protocol is not there.
+        PROTOCOL_UNREACHABLE = 2,
+        /// Of a destination: nobody has its port.
+        PORT_UNREACHABLE = 3,
+        /// Of a destination: the packet is too large for the way, and may not be
+        /// cut.
+        FRAGMENTATION_NEEDED = 4,
     }
 }
 
@@ -42,11 +55,56 @@ oer_portable_wire::bitfield! {
     }
 }
 
-/// A message that cannot be an echo.
+oer_portable_wire::bitfield! {
+    /// The header of a message about a packet.
+    /// SOURCE: RFC 792 (Destination Unreachable Message); RFC 1191, 4 (Router
+    /// specification), for the next hop's MTU, which others leave 0.
+    struct NoticeHeader[8] (big) {
+        kind, with_kind: {u8} = 56..64;
+        code, with_code: {u8} = 48..56;
+        checksum, with_checksum: {u16} = 32..48;
+        next_hop_mtu, with_next_hop_mtu: {u16} = 0..16;
+    }
+}
+
+/// A message that cannot be what its reader looks for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IcmpError {
-    /// Fewer octets than an echo's header.
+    /// Fewer octets than its header.
     Truncated,
+    /// The packet it quotes is none, or is cut before its header's end.
+    Quote,
+}
+
+/// A message about a packet that did not arrive, over the caller's octets: a
+/// Destination Unreachable, a Time Exceeded or a Parameter Problem.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Notice<'a> {
+    pub kind: MessageType,
+    pub code: IcmpCode,
+    /// The largest packet the next hop takes, with
+    /// [`IcmpCode::FRAGMENTATION_NEEDED`]: 0 if its sender did not say.
+    pub next_hop_mtu: u16,
+    /// The packet it is about, as far as it is quoted: eight octets of its
+    /// payload at least (RFC 792).
+    pub quote: Ipv4Quote<'a>,
+}
+
+impl<'a> Notice<'a> {
+    /// The header at the front of `message`, and the packet behind it.
+    ///
+    /// # Errors
+    /// [`IcmpError`].
+    pub fn parse(message: &'a [u8]) -> Result<Self, IcmpError> {
+        let mut reader = Reader::new(message);
+        let header = NoticeHeader::from_bytes(reader.read().map_err(|_| IcmpError::Truncated)?);
+        Ok(Self {
+            kind: MessageType::from_encoding(header.kind()),
+            code: IcmpCode::new(header.code()),
+            next_hop_mtu: header.next_hop_mtu(),
+            quote: Ipv4Quote::parse(reader.remaining()).map_err(|_| IcmpError::Quote)?,
+        })
+    }
 }
 
 /// An echo or echo reply over the caller's octets.
@@ -144,5 +202,53 @@ mod tests {
             assert_eq!(Echo::parse(&message[..length]), Err(IcmpError::Truncated));
         }
         assert_eq!(Echo::parse(&message[..8]).unwrap().data, b"");
+    }
+
+    /// A router's word of a packet from 192.0.2.1 to 198.51.100.7, with four
+    /// octets of options, cut after the eight of its payload.
+    fn notice() -> [u8; 40] {
+        let mut message = [0; 40];
+        message[..8].copy_from_slice(&[3, 4, 0, 0, 0, 0, 0x05, 0x8C]);
+        message[8..32].copy_from_slice(&[
+            0x46, 0, 0x05, 0xDC, 0, 9, 0x40, 0, 63, 6, 0, 0, 192, 0, 2, 1, 198, 51, 100, 7, 1, 1,
+            1, 0,
+        ]);
+        message[32..].copy_from_slice(&[0xC0, 0, 0, 80, 1, 2, 3, 4]);
+        message
+    }
+
+    #[test]
+    fn a_notice_says_which_packet_and_how_large_it_may_be() {
+        let message = notice();
+        let read = Notice::parse(&message).unwrap();
+        assert_eq!(read.kind, MessageType::DestinationUnreachable);
+        assert_eq!(read.code, IcmpCode::FRAGMENTATION_NEEDED);
+        assert_eq!(read.next_hop_mtu, 1420);
+        assert_eq!(read.quote.protocol, crate::ip::IpProtocol::TCP);
+        assert_eq!(read.quote.source.octets(), [192, 0, 2, 1]);
+        assert_eq!(read.quote.destination.octets(), [198, 51, 100, 7]);
+        assert_eq!(read.quote.payload, [0xC0, 0, 0, 80, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_notice_cut_anywhere_is_none() {
+        let message = notice();
+        for length in 0..message.len() {
+            let cut = Notice::parse(&message[..length]);
+            if length < 8 {
+                assert_eq!(cut, Err(IcmpError::Truncated));
+            } else if length < 32 {
+                assert_eq!(cut, Err(IcmpError::Quote), "{length}");
+            } else {
+                assert_eq!(cut.unwrap().quote.payload.len(), length - 32);
+            }
+        }
+        // Another version, a header of four words, and a later fragment, whose
+        // first octets are no transport's header.
+        for (at, octet) in [(8, 0x66), (8, 0x44), (15, 1)] {
+            let mut wrong = message;
+            wrong[at] = octet;
+            assert_eq!(Notice::parse(&wrong), Err(IcmpError::Quote));
+        }
     }
 }

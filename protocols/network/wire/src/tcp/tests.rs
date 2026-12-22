@@ -255,6 +255,20 @@ fn what_is_written_lies_as_the_documents_lay_it() {
     assert_eq!(written(&reset)[8..14], [0, 0, 0, 0, 0x50, 0x04]);
 }
 
+/// Eight octets are what RFC 792 has quoted of a segment.
+#[test]
+fn the_front_of_a_segment_says_which_it_is() {
+    let fields = Segment::parse(&SYN).unwrap().fields;
+    let quoted = QuotedSegment {
+        ports: fields.ports,
+        sequence: fields.sequence,
+    };
+    for length in 0..SYN.len() {
+        let read = QuotedSegment::parse(&SYN[..length]);
+        assert_eq!(read, (length >= 8).then_some(quoted));
+    }
+}
+
 #[test]
 fn a_header_without_its_room_writes_nothing() {
     let header = Segment::parse(&SYN).unwrap().fields;
