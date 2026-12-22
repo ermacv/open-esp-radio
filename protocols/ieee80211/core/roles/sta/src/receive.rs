@@ -7,15 +7,23 @@
 //! [`Management`] frame is made only by [`classify`], so it always holds a
 //! decoded management header.
 //!
+//! `eapol` reads the EAPOL packets of a data frame, all a station takes of
+//! data: the rest is the data engine's, which also checked the frame's packet
+//! number.
+//!
 //! Received bytes reach this module; nothing here panics on them.
 
 use oer_portable_time::Instant;
-use oer_protocols_ieee80211_contracts_port::{RxEvidence, RxMetadata};
-use {
-    crate::scan::{ScanObservation, ScanTable},
-    oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason,
-    oer_protocols_ieee80211_wire::frame::DecodedHeader,
-};
+use oer_protocols_ieee802_wire::EtherType;
+use oer_protocols_ieee80211_contracts_port::{RxCryptoStatus, RxEvidence, RxMetadata};
+use oer_protocols_ieee80211_core_upper_mac::receive::{AdmittedData, Integrity, RxDropReason};
+use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
+use oer_protocols_ieee80211_wire::eapol::PAE_GROUP_ADDRESS;
+use oer_protocols_ieee80211_wire::frame::DecodedHeader;
+use oer_protocols_ieee80211_wire::security::LinkProtection;
+
+use crate::machine::EapolProtection;
+use crate::scan::{ScanObservation, ScanTable};
 
 /// A received management frame: its decoded MAC header.
 ///
@@ -66,6 +74,56 @@ pub const fn sort(header: DecodedHeader<'_>) -> Received<'_> {
     } else {
         Received::Management(Management(header))
     }
+}
+
+/// An EAPOL packet and how the MPDU that carried it was protected; none for
+/// one that is not the station's.
+type Eapol<'f> = Option<(&'f [u8], EapolProtection)>;
+
+/// The EAPOL packets of a data frame from the access point at `bssid` to the
+/// station at `own`, of a link the profile protects or not (`protection`),
+/// `crypto` being the port's evidence of a protected one. An unprotected
+/// EAPOL frame of a protected link that names neither the station nor the PAE
+/// group is nobody's (`None`).
+///
+/// # Errors
+///
+/// The frame is no data frame to the station, or an MSDU of it is data.
+pub(crate) fn eapol<'f>(
+    header: DecodedHeader<'f>,
+    own: OwnAddress,
+    bssid: Bssid,
+    crypto: RxEvidence<RxCryptoStatus>,
+    protection: LinkProtection,
+) -> Result<impl Iterator<Item = Result<Eapol<'f>, RxDropReason>> + 'f, RxDropReason> {
+    let integrity = match crypto {
+        RxEvidence::HardwareObserved(RxCryptoStatus::DecryptedAndIntegrityVerified)
+        | RxEvidence::ProtocolValidated(RxCryptoStatus::DecryptedAndIntegrityVerified) => {
+            Integrity::DecryptedAndVerified
+        }
+        _ => Integrity::Unverified,
+    };
+    let admitted = AdmittedData::admit(header, own, bssid, integrity)?;
+    let protected = admitted.protected();
+    let open_to_anybody = protection == LinkProtection::Ccmp && !protected;
+    Ok(admitted.msdus()?.map(move |parts| {
+        let parts = parts?;
+        if parts.ether_type != EtherType::EAPOL {
+            return Err(RxDropReason::Data);
+        }
+        if open_to_anybody
+            && parts.destination != own.get()
+            && parts.destination != PAE_GROUP_ADDRESS
+        {
+            return Ok(None);
+        }
+        let protection = if protected {
+            EapolProtection::Pairwise
+        } else {
+            EapolProtection::Open
+        };
+        Ok(Some((parts.payload, protection)))
+    }))
 }
 
 /// Record `management`, received at `now`, in `scan`; with `network`, a

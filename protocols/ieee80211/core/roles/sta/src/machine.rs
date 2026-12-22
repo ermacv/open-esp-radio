@@ -26,17 +26,17 @@
 //! ([`StaTransmit`]); the frame's end comes back with its tag
 //! ([`StaInput::FrameEnded`]). It keeps each key's progress (none,
 //! installing, installed, removing), and its actions name the key by its
-//! place and material, not by an owner.
+//! ID and material, not by an owner.
 //! Management requests use the configured station address as transmitter;
 //! the selected BSSID identifies the receiver and the BSS.
 //!
 //! The station has one place for each purpose of its frames: a frame waits
 //! while the frame of its own purpose is out, never for another purpose's.
-//! The four orders of its keys and its configuration are states: one group
-//! key operation at a time; the pairwise key removed only once the group
-//! table is empty and the link came back; one receive configuration at a
-//! time. Leave removes every GTK before the PTK, under the original D4
-//! deadline for any pending installation.
+//! The orders of its keys and its configuration are states: a group key
+//! removed before another takes its ID or its place; the pairwise key removed
+//! only once no group key is installed and the link came back; one receive
+//! configuration at a time. Leave removes every GTK before the PTK, under
+//! the original D4 deadline for any pending installation.
 //!
 //! # Channels
 //!
@@ -70,7 +70,7 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, GroupAddress, IndividualAddress};
 use oer_protocols_ieee80211_contracts_port::ReceiveRule;
-use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
+use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 /// Why an EAPOL-Key packet is not one, as [`StaDisconnectReason::InvalidEapol`]
 /// carries it.
 pub use oer_protocols_ieee80211_wire::eapol::EapolParseError;
@@ -88,6 +88,7 @@ use oer_protocols_ieee80211_contracts_port::{
     SingleEnd, SingleOutcome, SizedFrame, Station as StationRole, StationReceive, SupportedChannel,
     SupportedEdca, SupportedFilter, TxOutcome,
 };
+use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_arbiter::{
     AbsenceAnswer, AbsencePlace, Answer, ChannelRequest, Lease, LeaseId, LeasePlace, LeaveReason,
     Purpose, Refusal, StationNotice, StationPlaceReturns, StationPlaces, UpstreamFact,
@@ -128,10 +129,6 @@ use {
         station_power_save::{StaNullDataFrame, StaPowerManagement},
     },
 };
-use {
-    oer_protocols_ieee80211_contracts_security::Ccmp128Key,
-    oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayEpoch,
-};
 
 use crate::association::{StaAssociatedPeer, StaHePower, StaPhyRequest, negotiate};
 use crate::receive::{Management, Received, observe_scan};
@@ -142,13 +139,12 @@ use oer_protocols_ieee80211_contracts_port::RxEvidence;
 
 use crate::epoch::{LinkEpoch, LinkEpochs};
 use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure};
-use crate::link::{FrameNumber, LinkAction, LinkHandover, LinkReturn, RxLink};
+use crate::link::{FrameNumber, LinkAction, LinkHandover, LinkReturn};
 use oer_protocols_ieee80211_core_datapath::numbers::{LinkSpace, TxNumbers};
 use oer_protocols_ieee80211_core_security_rsn::pmksa::{Pmksa, PmksaCache};
 
 /// The station's PMKSA cache: per access point and SSID.
 type StaPmksaCache = PmksaCache<Bssid, heapless::Vec<u8, MAX_SSID_LEN>>;
-use crate::pool::Pool;
 use crate::request::StationListenInterval;
 use oer_protocols_radio_port::{PoolPath, Root};
 mod block_ack;
@@ -170,10 +166,7 @@ pub use commands::{
     StaCommandRefused, StaCommandTerminal, StaRequest,
 };
 pub use deferred_eapol::{DeferredEapol, PendingGroupM1, PendingM3};
-pub use group_keys::StaGroupPlace;
-use group_keys::{
-    GroupArrival, GroupKeys, GroupRole, Installed as InstalledGroup, Replay as GroupReplay,
-};
+use group_keys::{GroupKeys, Next};
 use management::{ManagementEvent, ManagementProtection};
 use tx_block_ack::TxBlockAckOwed;
 pub use tx_block_ack::{StaTxBlockAck, StaTxBlockAckPolicy, StaTxBlockAckPolicyError};
@@ -329,12 +322,6 @@ pub enum StaInput<'id, T: StaTypes, K> {
     /// out at the port's stop has no end: the stop is the end of the run's
     /// keys ([`Station::finish`]).
     PairwiseKeyEnded,
-    /// The group key operation the station asked for at `place` took
-    /// effect: an installation, a replacement, a selection or a removal.
-    GroupKeyEnded {
-        /// The group table's place the operation named.
-        place: StaGroupPlace,
-    },
     /// The operation of [`StaAction::Compute`] ended. It comes for every one,
     /// also after the join that asked for it, a stop or a restart.
     Computed(Completion<StationAsker>),
@@ -376,10 +363,6 @@ pub enum StaFrameEnd<A, D> {
 /// }
 /// ```
 #[must_use = "carry out the action"]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "the key-unwrap request owns its bounded buffer by value; the station has no allocator"
-)]
 pub enum StaAction<'a, 'id, T: StaTypes, K> {
     /// Tell the link's holder what the link does now
     /// ([`crate::link`]): take it, hold or release its data, a transmit
@@ -430,39 +413,23 @@ pub enum StaAction<'a, 'id, T: StaTypes, K> {
         /// The association's SPP A-MSDU decision.
         spp: oer_protocols_ieee80211_wire::security::Spp,
     },
-    /// Install a group key at `place` ([`StaInput::GroupKeyEnded`]).
+    /// Install a group key, at once: none of its key ID is installed, and
+    /// the port has a place for it.
     InstallGroupKey {
-        /// The group table's place.
-        place: StaGroupPlace,
-        /// Its key index.
+        /// Its key ID.
         key_id: GroupKeyId,
         /// The temporal key.
         key: Ccmp128Key,
-    },
-    /// Replace the key at `place` in one operation; only its end switches
-    /// the station's replay lane ([`StaInput::GroupKeyEnded`]).
-    ReplaceGroupKey {
-        /// The group table's place of the key it replaces.
-        place: StaGroupPlace,
-        /// The successor's key index.
-        key_id: GroupKeyId,
-        /// The successor's material.
-        key: Ccmp128Key,
-    },
-    /// Choose the retained installation at `place` without writing material
-    /// or resetting replay ([`StaInput::GroupKeyEnded`]).
-    SelectGroupKey {
-        /// The group table's place.
-        place: StaGroupPlace,
-        /// Its key index.
-        key_id: GroupKeyId,
+        /// The highest packet number the access point says it used: a frame
+        /// is received above it.
+        received: CcmpPacketNumber,
     },
     /// Remove the pairwise key ([`StaInput::PairwiseKeyEnded`]).
     RemovePairwiseKey,
-    /// Remove the group key at `place` ([`StaInput::GroupKeyEnded`]).
+    /// Remove the installed group key of `key_id`, at once.
     RemoveGroupKey {
-        /// The group table's place.
-        place: StaGroupPlace,
+        /// Its key ID.
+        key_id: GroupKeyId,
     },
     /// Transmit one MPDU ([`StaInput::FrameEnded`] follows).
     Transmit(StaTransmit<'a, K>),
@@ -753,17 +720,6 @@ impl<K: Ieee80211Capabilities> StaTransmit<'_, K> {
         oer_protocols_ieee80211_core_datapath::calibrated_power::<K>();
 }
 
-/// What a received frame was to the station.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StaReceived {
-    /// It delivered data MSDUs and nothing else: the station owes nothing
-    /// it did not owe before, and no deadline came earlier.
-    Data,
-    /// It was an input to the station's state, a management frame or a key
-    /// exchange message: the next [`Station::poll_action`] may owe an action.
-    Input,
-}
-
 /// What data taken for transmission was to the station.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StaTraffic {
@@ -797,17 +753,6 @@ impl<S> From<RsnConnectedSupplicantError<S>> for StaRxError<S> {
     fn from(reason: RsnConnectedSupplicantError<S>) -> Self {
         Self::Security(RsnConnectedProcessError::Supplicant(reason))
     }
-}
-
-/// What an EAPOL frame of the link was to the station
-/// ([`Station::eapol`]).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StaEapol {
-    /// The station took it.
-    Taken,
-    /// The station's RSN failed: the link gives no more data before the
-    /// station leaves.
-    Faulted,
 }
 
 /// What the station tells the application.
@@ -1168,193 +1113,30 @@ impl<'id, K, Path: PoolPath> Held<'id, K, Path> {
     }
 }
 
-/// A group key installation the station asked for, kept by the station
-/// until its end: the key's index, material and place, and its replay lane.
-#[derive(Debug)]
-pub(crate) struct PendingGroupKey {
-    pub(crate) epoch: LinkEpoch,
-    key_id: GroupKeyId,
-    material: Ccmp128Key,
-    place: StaGroupPlace,
-    /// The key's replay lane: its initial frontier until its end switches
-    /// the lane to it.
-    replay: PendingLane,
-}
-
-/// A pending group key's replay lane.
-#[derive(Debug)]
-enum PendingLane {
-    /// As the station keeps it: already active, or the frontier the key
-    /// starts from.
-    Station(GroupReplay),
-    /// The link's holder switched the key ID's lane to the key at its end
-    /// and took this frontier from it, for the installation of that ID
-    /// which stays.
-    Switched(Option<oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState>),
-}
-
-impl PendingGroupKey {
-    /// The key's end switches its key ID's lane of `replay` to the key,
-    /// once.
-    pub(crate) fn activate(&mut self, replay: &mut CcmpRxReplayEpoch) {
-        let PendingLane::Station(GroupReplay::Retained(next)) =
-            core::mem::replace(&mut self.replay, PendingLane::Station(GroupReplay::Active))
-        else {
-            // It was already RX-active under this ID, or switched; selecting
-            // it changes neither counters nor the per-ID replay frontier.
-            return;
-        };
-        self.replay = PendingLane::Switched(replay.exchange_group(self.key_id, next));
-    }
-}
-
-/// The successor of a GTK. Only the replacement's end switches the active
-/// replay lane; the old one stays usable meanwhile.
-#[derive(Debug)]
-pub(crate) struct PendingGroupReplacement {
-    pub(crate) install: PendingGroupKey,
-    /// The replaced installation's key ID, whose replay lane the end ends
-    /// when it is another ID and no installation of it stays active.
-    retired: Option<GroupKeyId>,
-}
-
-impl PendingGroupReplacement {
-    /// The key ID whose replay lane the replacement's end ends.
-    pub(crate) const fn retired_lane(&self) -> Option<GroupKeyId> {
-        self.retired
-    }
-}
-
-/// The existing installation being selected.
-#[derive(Debug)]
-pub(crate) struct PendingGroupSelection {
-    pub(crate) install: PendingGroupKey,
-}
-
-/// A group key being removed: its place is not reused before the removal's
-/// end.
-#[derive(Debug)]
-pub(crate) struct PendingGroupRemoval {
-    pub(crate) key_id: GroupKeyId,
-    place: StaGroupPlace,
-    _material: Ccmp128Key,
-    replay: GroupReplay,
-}
-
-impl PendingGroupRemoval {
-    /// Whether the removed key's replay lane is active: its end ends the
-    /// lane.
-    pub(crate) const fn active(&self) -> bool {
-        matches!(self.replay, GroupReplay::Active)
-    }
-}
-
 /// The pairwise key's progress, as the station asked for it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PairwiseKey {
     /// None is installed.
     None,
-    /// Its installation for the connection attempt it names is out.
-    Installing(LinkEpoch),
+    /// Its installation is out.
+    Installing,
     /// It is installed.
     Installed,
     /// Its removal is out.
     Removing,
 }
 
-/// The group table's operation: one at a time.
-#[derive(Debug)]
-enum GroupOperation {
-    Idle,
-    Install(PendingGroupKey),
-    Replace(PendingGroupReplacement),
-    Select(PendingGroupSelection),
-    Remove(PendingGroupRemoval),
-}
-
-impl GroupOperation {
-    /// The place the operation in progress names.
-    const fn place(&self) -> Option<StaGroupPlace> {
-        match self {
-            Self::Idle => None,
-            Self::Install(pending) => Some(pending.place),
-            Self::Replace(pending) => Some(pending.install.place),
-            Self::Select(pending) => Some(pending.install.place),
-            Self::Remove(pending) => Some(pending.place),
-        }
-    }
-}
-
 struct Keys {
     pairwise: PairwiseKey,
-    group: GroupOperation,
     groups: GroupKeys,
-    /// The group keys the station's port holds at once.
-    capacity: usize,
 }
 
 impl Keys {
-    fn new(capacity: usize) -> Self {
+    const fn new(capacity: usize) -> Self {
         Self {
             pairwise: PairwiseKey::None,
-            group: GroupOperation::Idle,
-            groups: GroupKeys::new(),
-            capacity,
+            groups: GroupKeys::new(capacity),
         }
-    }
-
-    fn group_installed(
-        &mut self,
-        pending: PendingGroupKey,
-        role: GroupRole,
-        replay: Option<&mut CcmpRxReplayEpoch>,
-        arrival: GroupArrival,
-    ) {
-        let mut pending = pending;
-        // A link's holder switched the lane already, the station otherwise.
-        if role == GroupRole::Current
-            && let Some(replay) = replay
-        {
-            pending.activate(replay);
-        }
-        let PendingGroupKey {
-            place,
-            key_id,
-            material,
-            replay,
-            ..
-        } = pending;
-        let replay = match replay {
-            PendingLane::Station(replay) => replay,
-            PendingLane::Switched(previous) => {
-                if let Some(previous) = previous {
-                    self.groups.retain(key_id, previous);
-                }
-                GroupReplay::Active
-            }
-        };
-        let entry = InstalledGroup {
-            place,
-            key_id,
-            material,
-            replay,
-        };
-        match arrival {
-            GroupArrival::Selected => self.groups.restore(entry, role),
-            GroupArrival::Installed => self.groups.install(entry, role),
-        }
-    }
-
-    /// An installed group key to remove, while no group operation is out.
-    fn take_group_key(&mut self) -> Option<InstalledGroup> {
-        if !matches!(self.group, GroupOperation::Idle) {
-            return None;
-        }
-        self.groups.take_any()
-    }
-
-    fn current_group(&self) -> Option<GroupKeyId> {
-        self.groups.current_id()
     }
 
     /// Whether the station's pairwise key is installed.
@@ -1362,39 +1144,19 @@ impl Keys {
         matches!(self.pairwise, PairwiseKey::Installed)
     }
 
-    fn installed(&self) -> bool {
-        self.keyed() && self.current_group().is_some()
-    }
-
-    /// Whether the group table holds no key and no group operation is out.
-    fn groups_empty(&self) -> bool {
-        matches!(self.group, GroupOperation::Idle) && self.groups.is_empty()
-    }
-
     fn clear(&self) -> bool {
-        matches!(self.pairwise, PairwiseKey::None) && self.groups_empty()
+        matches!(self.pairwise, PairwiseKey::None) && self.groups.is_empty()
     }
 
     /// The port stopped: every key place rests empty, an operation out
     /// included, which has no end.
     fn rest(&mut self) {
         self.pairwise = PairwiseKey::None;
-        self.group = GroupOperation::Idle;
         self.groups.rest();
-    }
-
-    /// The group table's places the station may still fill.
-    #[cfg(test)]
-    fn free_group_places(&self) -> usize {
-        self.capacity.saturating_sub(self.groups.occupied())
     }
 }
 
 /// A new variant description contains no State, Connected or ConnectedRsn owner.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "sub-limit variant initializers stay affine without an allocator"
-)]
 enum Change<T: StaTypes, K> {
     Keep,
     Idle,
@@ -1408,7 +1170,6 @@ enum Change<T: StaTypes, K> {
     Report(StaDisconnectReason),
     Establish(NewConnection<T, K>),
     Confirm {
-        replay: CcmpRxReplayEpoch,
         response: EapolResponse,
         supplicant: RsnConnectedSupplicant,
     },
@@ -1439,12 +1200,7 @@ impl<T: StaTypes, K> State<T, K> {
     }
 
     #[inline(never)]
-    fn confirm(
-        &mut self,
-        replay: CcmpRxReplayEpoch,
-        response: EapolResponse,
-        supplicant: RsnConnectedSupplicant,
-    ) {
+    fn confirm(&mut self, response: EapolResponse, supplicant: RsnConnectedSupplicant) {
         let Self::Handshake(handshake) = self else {
             return;
         };
@@ -1464,7 +1220,6 @@ impl<T: StaTypes, K> State<T, K> {
             connected.rsn = Some(ConnectedRsn {
                 management,
                 supplicant,
-                replay: Some(replay),
                 message4: DuplicateMessage4::Send(response),
                 rekey: Rekey::None,
                 deferred: DeferredEapol::Empty,
@@ -1511,10 +1266,9 @@ impl<T: StaTypes, K> State<T, K> {
             Change::Report(reason) => *self = Self::Report(reason),
             Change::Leave { reason, step } => self.leave(reason, step),
             Change::Confirm {
-                replay,
                 response,
                 supplicant,
-            } => self.confirm(replay, response, supplicant),
+            } => self.confirm(response, supplicant),
             Change::Establish(new) => self.establish(new),
         }
     }
@@ -1779,6 +1533,10 @@ impl<T: StaTypes, K> Handshake<T, K> {
 
 /// The handshake's step; its values move from one step to the next, so the
 /// handshake holds the largest of them in place.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a message of the handshake waits in its step; the station has no allocator"
+)]
 enum HandshakeStep {
     /// Waiting for the access point's next message.
     Await,
@@ -1789,8 +1547,7 @@ enum HandshakeStep {
     /// The keys of Message 3 to install: the pairwise key, then the group
     /// key.
     Install(RsnStaKeyInstallRequest, EapolProtection),
-    InstallGroup(RsnStaGroupInstall, CcmpRxReplayEpoch, EapolProtection),
-    AwaitInstalled(RsnStaGroupInstall, CcmpRxReplayEpoch, EapolProtection),
+    InstallGroup(RsnStaGroupInstall, EapolProtection),
 }
 
 /// The next Sequence Number of a TID the station's ADDBA Request names,
@@ -2083,10 +1840,6 @@ struct ConnectedRsn {
     rekey: Rekey,
     message4: DuplicateMessage4,
     deferred: DeferredEapol,
-    /// The replay check of the association's keys, while the station holds
-    /// its link; the link's holder keeps it from the handover to the
-    /// return.
-    replay: Option<CcmpRxReplayEpoch>,
 }
 
 impl ConnectedRsn {
@@ -2187,9 +1940,7 @@ impl ConnectedRsn {
             }
             Ok(RsnConnectedAction::GroupKeyData(request)) => {
                 let current = match &self.rekey {
-                    Rekey::Install(current, _) | Rekey::AwaitInstalled(current, _) => {
-                        current.replay_counter()
-                    }
+                    Rekey::Install(current, _) => current.replay_counter(),
                     Rekey::Unwrap(current, _) => current.replay_counter(),
                     _ => self.supplicant.replay_counter(),
                 };
@@ -2369,9 +2120,7 @@ struct EapolResponse {
     protection: EapolProtection,
 }
 
-/// A group key's handshake: one algorithm whatever the slots. With a free
-/// group slot the new key goes in beside retained installations. A full
-/// pool replaces the oldest non-current installation in one operation.
+/// A group key's handshake.
 enum Rekey {
     None,
     /// An authenticated M3 or GM1 whose key data the station unwraps in its
@@ -2380,12 +2129,8 @@ enum Rekey {
         RsnGroupKeyFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
         EapolProtection,
     ),
-    /// The new key to install in a free slot or replace in an occupied slot.
+    /// The new key to install, once what is in its way is removed.
     Install(
-        RsnGroupKeyInstallRequest<DEFAULT_EAPOL_FRAME_CAPACITY>,
-        EapolProtection,
-    ),
-    AwaitInstalled(
         RsnGroupKeyInstallRequest<DEFAULT_EAPOL_FRAME_CAPACITY>,
         EapolProtection,
     ),
@@ -2474,26 +2219,16 @@ fn peer_disconnect(frame: &[u8], local: OwnAddress, bssid: Bssid) -> Option<Reas
         .map(|disconnect| disconnect.reason_code)
 }
 
+/// An authenticated message's group key is no key to install: it names a
+/// pairwise one, or its Key RSC is no packet number.
+struct NoGroupKey;
+
 /// A group key's checked wire ID and temporal key.
 fn group_key(install: &RsnKeyInstall) -> Option<(GroupKeyId, Ccmp128Key)> {
     let RsnKeyKind::Group { key_id, .. } = install.kind() else {
         return None;
     };
     Some((key_id, Ccmp128Key::new(install.key().as_bytes())))
-}
-
-/// The active replay frontiers stay available while a GTK command holds its
-/// permission. Only its terminal exchanges the selected per-ID frontier.
-fn active_replay<T: StaTypes, K>(state: &mut State<T, K>) -> Option<&mut CcmpRxReplayEpoch> {
-    match state {
-        State::Connected(connected) => connected.rsn.as_mut().and_then(|rsn| rsn.replay.as_mut()),
-        State::Handshake(handshake) => match &mut handshake.step {
-            HandshakeStep::InstallGroup(_, replay, _)
-            | HandshakeStep::AwaitInstalled(_, replay, _) => Some(replay),
-            _ => None,
-        },
-        _ => None,
-    }
 }
 
 /// What ended in the station's world, with the port's response evidence
@@ -2525,21 +2260,12 @@ enum Owed<'id, T: StaTypes, K> {
         spp: oer_protocols_ieee80211_wire::security::Spp,
     },
     InstallGroup {
-        place: StaGroupPlace,
         key_id: GroupKeyId,
         key: Ccmp128Key,
-    },
-    ReplaceGroup {
-        place: StaGroupPlace,
-        key_id: GroupKeyId,
-        key: Ccmp128Key,
+        received: CcmpPacketNumber,
     },
     RemovePairwise,
-    SelectGroup {
-        place: StaGroupPlace,
-        key_id: GroupKeyId,
-    },
-    RemoveGroup(StaGroupPlace),
+    RemoveGroup(GroupKeyId),
     /// A request, with the place it takes.
     Request(ChannelRequest<K>, LeasePlace<'id, T::ArbiterPath>),
     /// An absence, with the place it takes.
@@ -2842,22 +2568,12 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         match (self.link, connected) {
             (LinkCustody::Station, Some(connected)) => {
                 let epoch = self.epoch?;
-                // A protected link goes once its key is installed, with its
-                // replay check; the key itself is the engine's.
-                let (header_protection, replay) = match connected.rsn.as_mut() {
-                    Some(rsn) => {
-                        if !self.keys.keyed() || rsn.replay.is_none() {
-                            return None;
-                        }
-                        (
-                            oer_protocols_ieee80211_wire::security::LinkProtection::Ccmp,
-                            rsn.replay.take(),
-                        )
-                    }
-                    None => (
-                        oer_protocols_ieee80211_wire::security::LinkProtection::Open,
-                        None,
-                    ),
+                // A protected link goes once its key is installed; the key
+                // itself is the engine's.
+                let header_protection = match connected.rsn {
+                    Some(_) if !self.keys.keyed() => return None,
+                    Some(_) => oer_protocols_ieee80211_wire::security::LinkProtection::Ccmp,
+                    None => oer_protocols_ieee80211_wire::security::LinkProtection::Open,
                 };
                 let address = self.config.address;
                 let bssid = connected.bssid;
@@ -2881,10 +2597,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                     edca: connected.edca,
                 };
                 Some(LinkAction::HandOver(LinkHandover::new(
-                    epoch,
-                    data,
-                    numbers,
-                    RxLink::new(address, bssid, protection, replay),
+                    epoch, data, numbers, protection,
                 )))
             }
             (LinkCustody::Lent { .. }, None) => {
@@ -2932,18 +2645,13 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
     }
 
     /// Take the link its holder gave back: the station numbers its own
-    /// frames again from where the link left them and, still connected,
-    /// holds its replay check again.
+    /// frames again from where the link left them.
     pub fn link_returned(&mut self, link: LinkReturn) {
-        let LinkReturn { station, tids, rx } = link;
+        let LinkReturn { station, tids } = link;
         self.sequence = station;
-        let replay = rx.into_replay();
         if let State::Connected(connected) = &mut self.state {
             if let Some(tids) = tids {
                 connected.qos_sequences = tids;
-            }
-            if let Some(rsn) = connected.rsn.as_mut() {
-                rsn.replay = replay;
             }
             connected.sequence = TidSequence::Unasked;
         }
@@ -2971,25 +2679,6 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         }
     }
 
-    /// The record of the group key operation at `place`, whose end the
-    /// link's holder applies to its replay epoch first
-    /// ([`LinkHandover::group_terminal`]).
-    pub(crate) fn group_lane(
-        &mut self,
-        place: StaGroupPlace,
-    ) -> Option<crate::link::GroupLane<'_>> {
-        if self.keys.group.place() != Some(place) {
-            return None;
-        }
-        Some(match &mut self.keys.group {
-            GroupOperation::Idle => return None,
-            GroupOperation::Install(pending) => crate::link::GroupLane::Installed(pending),
-            GroupOperation::Replace(pending) => crate::link::GroupLane::Replaced(pending),
-            GroupOperation::Select(pending) => crate::link::GroupLane::Selected(pending),
-            GroupOperation::Remove(pending) => crate::link::GroupLane::Removed(pending),
-        })
-    }
-
     /// The link's holder tells the next Sequence Number of `tid` the
     /// station asked for ([`LinkAction::Sequence`]): the station's ADDBA
     /// Request of `tid` names it. An answer the station no longer waits for
@@ -3002,49 +2691,6 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             *tid.select_mut(&mut connected.qos_sequences) = SequenceCounter::new(next);
             connected.sequence = TidSequence::Fresh(tid);
         }
-    }
-
-    /// Take an EAPOL frame its link admitted (`payload`, its EAPOL packet,
-    /// from an MPDU of `protection`). [`StaEapol::Faulted`] once the
-    /// station's RSN failed: its link gives no more data before it leaves.
-    ///
-    /// # Errors
-    ///
-    /// The station is not connected, its link is open, the packet does not
-    /// fit, or its RSN refused the frame.
-    #[inline(never)]
-    pub fn eapol(
-        &mut self,
-        payload: &[u8],
-        protection: EapolProtection,
-    ) -> Result<StaEapol, StaRxError<AesStop<C>>> {
-        let result = (|| {
-            let State::Connected(connected) = &mut self.state else {
-                return Err(
-                    oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason::NotConnected
-                        .into(),
-                );
-            };
-            let eapol =
-                OwnedEapolFrame::try_copy(RsnInterface::Station, connected.bssid.get(), payload)
-                    .map_err(|_| {
-                        oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason::Payload
-                    })?;
-            let Some(rsn) = connected.rsn.as_mut() else {
-                return Err(
-                    oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason::Protection
-                        .into(),
-                );
-            };
-            rsn.receive(eapol, protection, self.config.callbacks.aes_engine())?;
-            Ok(if rsn.fault.is_some() {
-                StaEapol::Faulted
-            } else {
-                StaEapol::Taken
-            })
-        })();
-        self.complete_commands();
-        result
     }
 
     #[cfg(test)]
@@ -3178,28 +2824,15 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         self.complete_commands();
     }
 
-    /// Take a received frame the station's link does not admit: a
-    /// management frame, or a data frame before the link exists, whose
-    /// EAPOL the handshake takes once admitted. Its data goes nowhere: a
-    /// connected station's data is its link's ([`LinkHandover::receive`]).
-    /// Refusals retain their typed reason.
+    /// Take a received frame that is the station's: a management frame, or an
+    /// EAPOL frame of its access point. The data engine hands over both, an
+    /// EAPOL frame once its key and its packet number were checked; the
+    /// station judges the EAPOL-Key frame in it by its MIC and its replay
+    /// counter.
     ///
-    /// Data cannot be admitted again through the old second RX entry point:
+    /// # Errors
     ///
-    /// ```compile_fail,E0425
-    /// let _ = oer_protocols_ieee80211_core_roles_sta::data::received;
-    /// ```
-    ///
-    /// ```
-    /// use oer_protocols_ieee80211_core_roles_sta::machine::{Station, StaTypes};
-    /// use oer_protocols_ieee80211_contracts_port::Ieee80211Capabilities;
-    /// fn receive<T: StaTypes, K: Ieee80211Capabilities, C: oer_protocols_ieee80211_core_roles_sta::machine::StaCallbacks>(
-    ///     station: &mut Station<'_, T, K, C>, now: oer_portable_time::Instant,
-    ///     frame: &[u8], meta: T::RxMeta,
-    /// ) {
-    ///     let _ = station.receive(now, frame, meta, &mut ());
-    /// }
-    /// ```
+    /// The frame is neither, or the station's RSN refused it.
     #[inline(never)]
     pub fn receive(
         &mut self,
@@ -3207,7 +2840,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         frame: &[u8],
         meta: T::RxMeta,
         events: &mut impl EventSink<StaEvent>,
-    ) -> Result<StaReceived, StaRxError<AesStop<C>>> {
+    ) -> Result<(), StaRxError<AesStop<C>>> {
         let (mut context, state) = self.transition();
         let result = context.receive_frame(state, now, frame, meta, events);
         context.report_step(state, now, events);
@@ -3282,15 +2915,17 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             Owed::InstallPairwise { peer, key, spp } => {
                 StaAction::InstallPairwiseKey { peer, key, spp }
             }
-            Owed::InstallGroup { place, key_id, key } => {
-                StaAction::InstallGroupKey { place, key_id, key }
-            }
+            Owed::InstallGroup {
+                key_id,
+                key,
+                received,
+            } => StaAction::InstallGroupKey {
+                key_id,
+                key,
+                received,
+            },
             Owed::RemovePairwise => StaAction::RemovePairwiseKey,
-            Owed::ReplaceGroup { place, key_id, key } => {
-                StaAction::ReplaceGroupKey { place, key_id, key }
-            }
-            Owed::SelectGroup { place, key_id } => StaAction::SelectGroupKey { place, key_id },
-            Owed::RemoveGroup(place) => StaAction::RemoveGroupKey { place },
+            Owed::RemoveGroup(key_id) => StaAction::RemoveGroupKey { key_id },
             Owed::Exchange(lease) => StaAction::ExchangeLease(lease),
             Owed::Request(request, place) => StaAction::RequestChannel(request, place),
             Owed::Release(lease) => StaAction::ReleaseChannel(lease),
@@ -3707,54 +3342,12 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             }
             StaInput::PairwiseKeyEnded => {
                 match self.keys.pairwise {
-                    PairwiseKey::Installing(epoch) => {
-                        self.keys.pairwise = PairwiseKey::Installed;
-                        // Leave waits for every outstanding key installation
-                        // to end; an old one's key is removed there.
-                        if current_epoch(state, *self.epoch) == Some(epoch) {
-                            self.keys_changed(state);
-                        }
-                    }
+                    // The handshake's group keys follow it. Leave waits for
+                    // an outstanding installation to end, and removes its
+                    // key there.
+                    PairwiseKey::Installing => self.keys.pairwise = PairwiseKey::Installed,
                     PairwiseKey::Removing => self.keys.pairwise = PairwiseKey::None,
                     PairwiseKey::None | PairwiseKey::Installed => {}
-                }
-                return;
-            }
-            StaInput::GroupKeyEnded { place } => {
-                if self.keys.group.place() != Some(place) {
-                    return;
-                }
-                match core::mem::replace(&mut self.keys.group, GroupOperation::Idle) {
-                    GroupOperation::Idle => {}
-                    GroupOperation::Install(pending) => {
-                        self.group_transition(
-                            state,
-                            pending,
-                            None,
-                            GroupArrival::Installed,
-                            events,
-                        );
-                    }
-                    GroupOperation::Replace(pending) => {
-                        let retired = pending.retired_lane();
-                        self.group_transition(
-                            state,
-                            pending.install,
-                            retired,
-                            GroupArrival::Installed,
-                            events,
-                        );
-                    }
-                    GroupOperation::Select(pending) => {
-                        self.group_transition(
-                            state,
-                            pending.install,
-                            None,
-                            GroupArrival::Selected,
-                            events,
-                        );
-                    }
-                    GroupOperation::Remove(pending) => self.group_removed(state, pending, events),
                 }
                 return;
             }
@@ -3799,88 +3392,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             }
         };
         self.change(state, change);
-    }
-
-    /// A group key's removal ended: the station holds the
-    /// key no longer.
-    fn group_removed(
-        &mut self,
-        state: &mut State<T, K>,
-        pending: PendingGroupRemoval,
-        events: &mut impl EventSink<StaEvent>,
-    ) {
-        if pending.active()
-            && let Some(replay) = active_replay(state)
-        {
-            replay.remove_group(pending.key_id);
-        }
-        self.keys.groups.release(pending.place, events);
-    }
-
-    #[inline(never)]
-    fn group_transition(
-        &mut self,
-        state: &mut State<T, K>,
-        pending: PendingGroupKey,
-        retired: Option<GroupKeyId>,
-        arrival: GroupArrival,
-        events: &mut impl EventSink<StaEvent>,
-    ) {
-        let current = current_epoch(state, *self.epoch) == Some(pending.epoch);
-        let role = if current {
-            GroupRole::Current
-        } else {
-            GroupRole::Other
-        };
-        // While the link's holder keeps the replay check, it applied the
-        // end to it already.
-        let replay = if current { active_replay(state) } else { None };
-        let mut replay = replay;
-        if let Some(old) = retired
-            && let Some(replay) = &mut replay
-        {
-            replay.remove_group(old);
-        }
-        (*self.keys).group_installed(pending, role, replay, arrival);
-        if current {
-            self.group_installed(state, events);
-        }
-    }
-
-    /// A key of the handshake is installed: once both are, Message 4
-    /// follows.
-    #[inline(never)]
-    fn keys_changed(&mut self, state: &mut State<T, K>) {
-        let change = match state {
-            State::Handshake(handshake) if self.keys.installed() => {
-                match core::mem::replace(&mut handshake.step, HandshakeStep::Await) {
-                    HandshakeStep::AwaitInstalled(request, replay, protection) => {
-                        finish_handshake_install(
-                            handshake,
-                            request,
-                            replay,
-                            protection,
-                            self.config.callbacks.aes_engine(),
-                        )
-                    }
-                    step => {
-                        handshake.step = step;
-                        Change::Keep
-                    }
-                }
-            }
-            _ => Change::Keep,
-        };
-        self.change(state, change);
-    }
-
-    /// A group key terminal completes only its own exchange stage. Other
-    /// stages (including a response waiting for its frame's place) stay as they are.
-    fn group_installed(&mut self, state: &mut State<T, K>, events: &mut impl EventSink<StaEvent>) {
-        match state {
-            State::Connected(connected) => finish_connected_install(connected, events),
-            _ => self.keys_changed(state),
-        }
     }
 
     /// The arbiter's answer to the station's absence.
@@ -4786,59 +4297,49 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         frame: &[u8],
         meta: T::RxMeta,
         events: &mut impl EventSink<StaEvent>,
-    ) -> Result<StaReceived, StaRxError<AesStop<C>>> {
-        use oer_protocols_ieee80211_core_upper_mac::receive::{AdmittedData, RxDropReason};
+    ) -> Result<(), StaRxError<AesStop<C>>> {
+        use oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason;
         let header = match crate::receive::classify(frame)? {
             Received::Management(management) => {
                 self.received_management(state, now, management, meta, events);
-                return Ok(StaReceived::Input);
+                return Ok(());
             }
             Received::Data(header) => header,
         };
-        // Before its link exists only the handshake takes data: its EAPOL.
-        let State::Handshake(handshake) = &mut *state else {
-            return Err(RxDropReason::NotConnected.into());
+        let bssid = match &*state {
+            State::Handshake(handshake) => handshake.bssid,
+            State::Connected(connected) => connected.bssid,
+            _ => return Err(RxDropReason::NotConnected.into()),
         };
-        let bssid = handshake.bssid;
-        let replay = match &mut handshake.step {
-            HandshakeStep::InstallGroup(_, replay, _)
-            | HandshakeStep::AwaitInstalled(_, replay, _) => Some(replay),
-            _ => None,
-        };
-        let admitted = AdmittedData::admit(
+        let own = self.config.address;
+        let eapol = crate::receive::eapol(
             header,
-            self.config.address,
+            own,
             bssid,
-            crate::data::integrity(meta.common()),
-            replay,
+            meta.common().crypto,
+            self.link_protection(),
         )?;
-        let mut received = StaReceived::Data;
-        for msdu in crate::link::msdus(&admitted, self.config.address, self.link_protection())? {
-            match msdu? {
-                None => {}
-                Some(crate::link::LinkMsdu::Eapol {
-                    payload,
-                    protection,
-                }) => {
-                    let eapol =
-                        OwnedEapolFrame::try_copy(RsnInterface::Station, bssid.get(), payload)
-                            .map_err(|_| RxDropReason::Payload)?;
-                    let change = match &mut *state {
-                        State::Handshake(handshake) => {
-                            self.handshake_eapol(handshake, now, eapol, protection)
-                        }
-                        _ => Change::Keep,
-                    };
+        for eapol in eapol {
+            let Some((packet, protection)) = eapol? else {
+                continue;
+            };
+            let packet = OwnedEapolFrame::try_copy(RsnInterface::Station, bssid.get(), packet)
+                .map_err(|_| RxDropReason::Payload)?;
+            match &mut *state {
+                State::Handshake(handshake) => {
+                    let change = self.handshake_eapol(handshake, now, packet, protection);
                     self.change(state, change);
-                    received = StaReceived::Input;
                 }
-                // The handshake's link carries no data.
-                Some(crate::link::LinkMsdu::Data(_)) => {
-                    return Err(RxDropReason::NotConnected.into());
-                }
+                State::Connected(connected) => match connected.rsn.as_mut() {
+                    Some(rsn) => {
+                        rsn.receive(packet, protection, self.config.callbacks.aes_engine())?;
+                    }
+                    None => return Err(RxDropReason::Protection.into()),
+                },
+                _ => {}
             }
         }
-        Ok(received)
+        Ok(())
     }
 
     /// Take a received frame.
@@ -5252,10 +4753,10 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         }
     }
 
-    /// The pairwise key's removal once every group key is gone and the link
-    /// came back.
+    /// The pairwise key's removal, once the link came back: its caller
+    /// removed every group key first.
     fn pairwise_removal(&mut self) -> Option<Owed<'id, T, K>> {
-        if !self.keys.groups_empty() || self.link.lent() || !self.keys.keyed() {
+        if self.link.lent() || !self.keys.keyed() {
             return None;
         }
         self.keys.pairwise = PairwiseKey::Removing;
@@ -5270,8 +4771,8 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 return (Change::Keep, ActionProgress::Transition);
             }
             LeaveStep::RemoveKeys(deauthentication) => {
-                if let Some(removal) = self.group_removal() {
-                    Some(removal)
+                if let Some(key_id) = self.keys.groups.oldest() {
+                    Some(self.remove_group(key_id))
                 } else if let Some(owed) = self.pairwise_removal() {
                     Some(owed)
                 } else if self.keys.clear() {
@@ -5432,18 +4933,10 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         );
                     }
                 };
-                let Ok(replay) =
-                    CcmpRxReplayEpoch::pairwise(*request.pairwise().receive_sequence())
-                else {
-                    return (
-                        leave_handshake(handshake, ReasonCode::UNSPECIFIED),
-                        ActionProgress::Transition,
-                    );
-                };
                 let peer = handshake.bssid.individual();
-                match (*self.epoch).filter(|_| self.keys.pairwise == PairwiseKey::None) {
-                    Some(epoch) => {
-                        self.keys.pairwise = PairwiseKey::Installing(epoch);
+                match self.keys.pairwise {
+                    PairwiseKey::None => {
+                        self.keys.pairwise = PairwiseKey::Installing;
                         let (pairwise, group) = request.into_parts();
                         let key = pairwise.into_key();
                         if protected && handshake.management.is_none() {
@@ -5451,7 +4944,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                                 Some(ManagementProtection::new(Ccmp128Key::new(key.as_bytes())));
                         }
                         (
-                            HandshakeStep::InstallGroup(group, replay, protection),
+                            HandshakeStep::InstallGroup(group, protection),
                             Some(Owed::InstallPairwise {
                                 peer,
                                 key,
@@ -5459,40 +4952,33 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                             }),
                         )
                     }
-                    None => (HandshakeStep::Install(request, protection), None),
+                    PairwiseKey::Installing | PairwiseKey::Installed | PairwiseKey::Removing => {
+                        (HandshakeStep::Install(request, protection), None)
+                    }
                 }
             }
-            HandshakeStep::InstallGroup(request, replay, protection) if !self.keys.keyed() => {
-                // The pairwise key's end unlocks GTK installation; D4 is
-                // unchanged.
-                (
-                    HandshakeStep::InstallGroup(request, replay, protection),
-                    None,
-                )
+            // The pairwise key's end unlocks the group's; the handshake's
+            // deadline is unchanged.
+            HandshakeStep::InstallGroup(request, protection) if !self.keys.keyed() => {
+                (HandshakeStep::InstallGroup(request, protection), None)
             }
-            HandshakeStep::InstallGroup(request, replay, protection) => {
-                match self.begin_group_change(request.group()) {
-                    Ok(ActionProgress::Transition) => {
+            HandshakeStep::InstallGroup(request, protection) => {
+                match self.group_change(request.group()) {
+                    Ok(None) => {
                         return (
                             finish_handshake_install(
                                 handshake,
                                 request,
-                                replay,
                                 protection,
                                 self.config.callbacks.aes_engine(),
                             ),
                             ActionProgress::Transition,
                         );
                     }
-                    Ok(ActionProgress::Action(owed)) => (
-                        HandshakeStep::AwaitInstalled(request, replay, protection),
-                        Some(owed),
-                    ),
-                    Ok(ActionProgress::Wait) => (
-                        HandshakeStep::InstallGroup(request, replay, protection),
-                        None,
-                    ),
-                    Err(()) => {
+                    Ok(Some(owed)) => {
+                        (HandshakeStep::InstallGroup(request, protection), Some(owed))
+                    }
+                    Err(_) => {
                         return (
                             leave_handshake(handshake, ReasonCode::UNSPECIFIED),
                             ActionProgress::Transition,
@@ -5884,115 +5370,39 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         }
     }
 
-    /// The action of a group key's handshake, if one is owed; a failure's
-    /// reason to leave.
-    fn begin_group_change(
+    /// What the port is asked for next to install the group key of
+    /// `request`: a removal of what is in its way, then its installation;
+    /// `None` once it is installed. The port carries each out before the
+    /// next is asked for.
+    ///
+    /// # Errors
+    ///
+    /// The Key RSC is no packet number, or the key no group's.
+    fn group_change(
         &mut self,
         request: &RsnKeyInstall,
-    ) -> Result<ActionProgress<Owed<'id, T, K>>, ()> {
-        let (key_id, material) = group_key(request).ok_or(())?;
-        if self
-            .keys
-            .groups
-            .current_material(key_id, material.as_bytes())
-        {
-            return Ok(ActionProgress::Transition);
-        }
-        let Some(epoch) = *self.epoch else {
-            return Ok(ActionProgress::Wait);
-        };
-        // One group operation at a time.
-        if !matches!(self.keys.group, GroupOperation::Idle) {
-            return Ok(ActionProgress::Wait);
-        }
-        if let Some(InstalledGroup {
-            place,
-            key_id,
-            material,
-            replay,
-            ..
-        }) = self.keys.groups.take_matching(key_id, material.as_bytes())
-        {
-            self.keys.group = GroupOperation::Select(PendingGroupSelection {
-                install: PendingGroupKey {
-                    epoch,
+    ) -> Result<Option<Owed<'id, T, K>>, NoGroupKey> {
+        let (key_id, key) = group_key(request).ok_or(NoGroupKey)?;
+        Ok(match self.keys.groups.next(key_id, &key) {
+            Next::Installed => None,
+            Next::Remove(key_id) => Some(self.remove_group(key_id)),
+            Next::Install => {
+                let received = CcmpPacketNumber::from_receive_sequence(*request.receive_sequence())
+                    .map_err(|_| NoGroupKey)?;
+                let kept = Ccmp128Key::new(key.as_bytes());
+                self.keys.groups.installed(key_id, kept);
+                Some(Owed::InstallGroup {
                     key_id,
-                    material,
-                    place,
-                    replay: PendingLane::Station(replay),
-                },
-            });
-            return Ok(ActionProgress::Action(Owed::SelectGroup { place, key_id }));
-        }
-        let replay =
-            match oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState::from_receive_sequence(
-                *request.receive_sequence(),
-            ) {
-                Ok(replay) => GroupReplay::Retained(replay),
-                Err(_) => return Err(()),
-            };
-        if self.keys.groups.occupied() < self.keys.capacity
-            && let Some(place) = self.keys.groups.reserve()
-        {
-            self.keys.group = GroupOperation::Install(PendingGroupKey {
-                epoch,
-                key_id,
-                material: Ccmp128Key::new(material.as_bytes()),
-                place,
-                replay: PendingLane::Station(replay),
-            });
-            return Ok(ActionProgress::Action(Owed::InstallGroup {
-                place,
-                key_id,
-                key: material,
-            }));
-        }
-        let Some(InstalledGroup {
-            place,
-            key_id: previous_id,
-            ..
-        }) = self.keys.groups.replace()
-        else {
-            return Ok(ActionProgress::Wait);
-        };
-        // An evicted installation of another ID ends its lane with the
-        // end; retained entries of that ID still own their active state
-        // independently. The operation keeps the entries as they are now
-        // until its end.
-        let retired = (previous_id != key_id && !self.keys.groups.has_active(previous_id))
-            .then_some(previous_id);
-        self.keys.group = GroupOperation::Replace(PendingGroupReplacement {
-            install: PendingGroupKey {
-                epoch,
-                key_id,
-                material: Ccmp128Key::new(material.as_bytes()),
-                place,
-                replay: PendingLane::Station(replay),
-            },
-            retired,
-        });
-        Ok(ActionProgress::Action(Owed::ReplaceGroup {
-            place,
-            key_id,
-            key: material,
-        }))
+                    key,
+                    received,
+                })
+            }
+        })
     }
 
-    fn group_removal(&mut self) -> Option<Owed<'id, T, K>> {
-        let InstalledGroup {
-            place,
-            key_id,
-            material,
-            replay,
-            ..
-        } = self.keys.take_group_key()?;
-        self.keys.group = GroupOperation::Remove(PendingGroupRemoval {
-            place,
-            key_id,
-            _material: material,
-            replay,
-        });
-        Some(Owed::RemoveGroup(place))
+    fn remove_group(&mut self, key_id: GroupKeyId) -> Owed<'id, T, K> {
+        self.keys.groups.removed(key_id);
+        Owed::RemoveGroup(key_id)
     }
 
     #[inline(never)]
@@ -6028,21 +5438,16 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     }
                     continue;
                 }
-                Rekey::Install(request, protection) => {
-                    match self.begin_group_change(request.group()) {
-                        Ok(ActionProgress::Transition) => {
-                            if let Err(reason) = rsn.complete_install(request, protection) {
-                                return Some(Err(reason));
-                            }
-                            continue;
+                Rekey::Install(request, protection) => match self.group_change(request.group()) {
+                    Ok(None) => {
+                        if let Err(reason) = rsn.complete_install(request, protection) {
+                            return Some(Err(reason));
                         }
-                        Ok(ActionProgress::Action(owed)) => {
-                            (Rekey::AwaitInstalled(request, protection), Some(owed))
-                        }
-                        Ok(ActionProgress::Wait) => (Rekey::Install(request, protection), None),
-                        Err(()) => return Some(Err(StaDisconnectReason::HandshakeFailed)),
+                        continue;
                     }
-                }
+                    Ok(Some(owed)) => (Rekey::Install(request, protection), Some(owed)),
+                    Err(_) => return Some(Err(StaDisconnectReason::HandshakeFailed)),
+                },
                 Rekey::Send(message)
                     if (connected.transmission == Transmission::Free)
                         && self.link_up(connected.power, &(*self.keys)) =>
@@ -7086,30 +6491,9 @@ fn leave_disabled<T: StaTypes, K>(_connected: &Connected<T, K>) -> Change<T, K> 
         step: LeaveStep::Disabled,
     }
 }
-#[inline(never)]
-fn finish_connected_install<T: StaTypes, K>(
-    connected: &mut Connected<T, K>,
-    events: &mut impl EventSink<StaEvent>,
-) {
-    if let Some(rsn) = connected.rsn.as_mut() {
-        let rekey = core::mem::replace(&mut rsn.rekey, Rekey::None);
-        match rekey {
-            Rekey::AwaitInstalled(request, protection) => {
-                if rsn.complete_install(request, protection).is_err() {
-                    report(events, || {
-                        StaEvent::RsnInputDropped(RsnDrop::GroupInstallFailed)
-                    });
-                }
-            }
-            rekey => rsn.rekey = rekey,
-        }
-    }
-}
-
 fn finish_handshake_install<T: StaTypes, K, E: oer_portable_crypto::block::Aes128Engine>(
     handshake: &mut Handshake<T, K>,
     request: RsnStaGroupInstall,
-    replay: CcmpRxReplayEpoch,
     protection: EapolProtection,
     engine: &mut E,
 ) -> Change<T, K> {
@@ -7122,7 +6506,6 @@ fn finish_handshake_install<T: StaTypes, K, E: oer_portable_crypto::block::Aes12
     };
     match supplicant.complete::<DEFAULT_EAPOL_FRAME_CAPACITY, _>(request.installed(), engine) {
         Ok(connected) => Change::Confirm {
-            replay,
             response: EapolResponse {
                 frame: connected.message4,
                 protection,

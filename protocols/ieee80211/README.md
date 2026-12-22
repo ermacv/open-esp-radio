@@ -57,7 +57,7 @@ and the runtime's `drive` carries its steps out on the port.
 | `wire/src/beacon.rs` | Beacon encoding, DTIM/TIM stamping and template element edits |
 | `wire/src/monitor_injection.rs` | Header geometry of a monitor-injected MPDU |
 | `wire/src/extensions/wmm.rs` | WMM AC parameters and vendor IE parsing |
-| `core/roles/sta/src/events.rs` | The station core's events: lost tokens, dropped RSN input, scan table outcomes |
+| `core/roles/sta/src/events.rs` | The station core's events: dropped RSN input, scan table outcomes |
 | `core/datapath/src/events.rs` (`DataEvent`) | The data plane's events: lost data and how each aggregate settled |
 | `core/upper-mac/src/block_ack/banks.rs` (`RxBlockAckEvent`) | The receive agreements' events: the requests, reorder decisions, agreement start and stop |
 
@@ -105,7 +105,7 @@ the port's transmit side, the link's transmit numbers (`TxNumbers`) and the
 MAC's transmit queues. The upper MAC's
 `block_ack/banks.rs` owns an association's receive agreements and reordering.
 Its `ccmp.rs` is the one owner of CCMP numbering: the receive replay frontier
-(`CcmpReplayFrontier`; `ccmp/replay.rs` checks an association's keys) of the
+(`CcmpReplayFrontier`) of the
 station, the access point's protected management frames and the RSN management
 receiver, and the transmit packet-number allocator, which
 numbers each fresh protected MPDU before the port takes it (the station's

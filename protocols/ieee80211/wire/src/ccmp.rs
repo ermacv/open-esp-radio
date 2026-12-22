@@ -166,28 +166,6 @@ impl GroupKeyId {
     pub const fn key_id(self) -> CcmpKeyId {
         CcmpKeyId(self.wire())
     }
-
-    /// Select the record for this wire ID, independently of hardware slots.
-    pub const fn select<T>(self, entries: &[T; 4]) -> &T {
-        let [zero, one, two, three] = entries;
-        match self.0 {
-            GroupIndex::Zero => zero,
-            GroupIndex::One => one,
-            GroupIndex::Two => two,
-            GroupIndex::Three => three,
-        }
-    }
-
-    /// Select the mutable record for this wire ID.
-    pub const fn select_mut<T>(self, entries: &mut [T; 4]) -> &mut T {
-        let [zero, one, two, three] = entries;
-        match self.0 {
-            GroupIndex::Zero => zero,
-            GroupIndex::One => one,
-            GroupIndex::Two => two,
-            GroupIndex::Three => three,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

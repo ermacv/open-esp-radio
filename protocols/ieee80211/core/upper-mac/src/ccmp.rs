@@ -8,12 +8,7 @@ use core::num::NonZeroU8;
 
 use crate::packet_number::{PacketNumberCandidate, PacketNumberFrontier, advance};
 
-use oer_protocols_ieee80211_wire::ccmp::{
-    CcmpHeader, CcmpKeyId, CcmpPacketNumber, CcmpReceiveSequenceError, GroupKeyId,
-};
-
-mod replay;
-pub use replay::{CcmpRxProtection, CcmpRxReplayEpoch, CcmpRxReplayError};
+use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, CcmpReceiveSequenceError};
 
 /// How far a key's transmit packet number advances per MPDU.
 ///

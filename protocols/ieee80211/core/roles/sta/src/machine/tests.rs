@@ -20,7 +20,6 @@ use oer_protocols_ieee80211_core_arbiter::{
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::extensions::wmm::{WmmParameterSet, parse_wmm_parameter_element};
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, LegacyRate, PhyRate};
-use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_radio_port::{Mint, branded};
 use std::vec::Vec;
 
@@ -278,17 +277,22 @@ enum Seen {
     Upstream(UpstreamFact<Caps>),
     InstallPairwise([u8; 16]),
     InstallGroup(u8),
-    ReplaceGroup(u8),
-    SelectGroup,
     RemoveKey,
     Edca(WmmParameterSet),
     He(oer_protocols_ieee80211_contracts_port::StationHe),
 }
 
-/// Counts the station's token losses and RSN input drops, each test's own.
+/// A group key the port holds, received above `received`.
+#[derive(Debug, Eq, PartialEq)]
+struct GroupHeld {
+    key_id: u8,
+    material: [u8; 16],
+    received: u64,
+}
+
+/// Counts the station's RSN input drops, each test's own.
 #[derive(Default)]
 struct Losses {
-    places: u32,
     rsn: u32,
     scan: Option<crate::events::ScanOutcome>,
     /// Each change of the connect's step.
@@ -303,7 +307,6 @@ struct Losses {
 impl EventSink<StaEvent> for Losses {
     fn event(&mut self, event: StaEvent) {
         match event {
-            StaEvent::PlaceLost => self.places += 1,
             StaEvent::RsnInputDropped(_) => self.rsn += 1,
             StaEvent::ScanBssObserved(outcome) => self.scan = Some(outcome),
             StaEvent::BlockAckRequestSent => {}
@@ -330,7 +333,7 @@ enum Switch {
     /// The configurations wait for the test's confirmation.
     HoldConfigured,
     HoldKeyInstalls,
-    HoldGroupRemovals,
+    HoldPairwiseRemoval,
     /// The link's return waits for the test.
     HoldLinkReturn,
     /// The station asked for its link back while the return is held.
@@ -390,6 +393,9 @@ struct World<'id, const G: usize = 2> {
     submitted: Vec<StaTxTag>,
     pending_installs: Vec<StaInput<'id, Types<'id>, Caps>>,
     pending_removals: Vec<StaInput<'id, Types<'id>, Caps>>,
+    /// The group keys the port holds, the oldest first: at most one of a key
+    /// ID and `G` in all, as the data engine takes them.
+    group_keys: Vec<GroupHeld>,
     /// The outcomes of the next transmissions; delivered once none is
     /// queued.
     outcomes: std::collections::VecDeque<(Outcome, bool)>,
@@ -559,6 +565,7 @@ impl<'id> World<'id> {
             pending_installs: Vec::new(),
             switches: Switches::default(),
             pending_removals: Vec::new(),
+            group_keys: Vec::new(),
             outcomes: std::collections::VecDeque::new(),
             deauthentications: Vec::new(),
             eapol: Vec::new(),
@@ -903,32 +910,29 @@ impl<'id, const G: usize> World<'id, G> {
                         self.pairwise = Some(engine_key());
                         self.installed(now, StaInput::PairwiseKeyEnded);
                     }
-                    StaAction::InstallGroupKey { place, key_id, .. } => {
+                    StaAction::InstallGroupKey {
+                        key_id,
+                        key,
+                        received,
+                    } => {
                         self.seen.push(Seen::InstallGroup(key_id.get()));
-                        self.installed(now, StaInput::GroupKeyEnded { place });
+                        self.install_group(key_id, &key, received);
                     }
                     StaAction::RemovePairwiseKey => {
                         self.seen.push(Seen::RemoveKey);
+                        assert!(self.group_keys.is_empty(), "every group key goes first");
                         self.pairwise = None;
-                        self.station
-                            .input(now, StaInput::PairwiseKeyEnded, &mut self.losses);
-                    }
-                    StaAction::RemoveGroupKey { place } => {
-                        self.seen.push(Seen::RemoveKey);
-                        let removed = StaInput::GroupKeyEnded { place };
-                        if self.switches.has(Switch::HoldGroupRemovals) {
-                            self.pending_removals.push(removed);
+                        if self.switches.has(Switch::HoldPairwiseRemoval) {
+                            self.pending_removals.push(StaInput::PairwiseKeyEnded);
                         } else {
-                            self.input(now, removed);
+                            self.input(now, StaInput::PairwiseKeyEnded);
                         }
                     }
-                    StaAction::SelectGroupKey { place, .. } => {
-                        self.seen.push(Seen::SelectGroup);
-                        self.installed(now, StaInput::GroupKeyEnded { place });
-                    }
-                    StaAction::ReplaceGroupKey { place, key_id, .. } => {
-                        self.seen.push(Seen::ReplaceGroup(key_id.get()));
-                        self.installed(now, StaInput::GroupKeyEnded { place });
+                    StaAction::RemoveGroupKey { key_id } => {
+                        self.seen.push(Seen::RemoveKey);
+                        let held = self.group_keys.len();
+                        self.group_keys.retain(|key| key.key_id != key_id.get());
+                        assert_eq!(self.group_keys.len() + 1, held, "it was installed");
                     }
                     StaAction::ExchangeLease(old) => {
                         let new = self.arbiter.exchange(old);
@@ -1025,7 +1029,32 @@ impl<'id, const G: usize> World<'id, G> {
     fn port_stopped(&mut self) {
         self.pending_installs.clear();
         self.pending_removals.clear();
+        self.group_keys.clear();
         let _ = self.switches.take(Switch::Configuring);
+    }
+
+    /// The port takes a group key, as the data engine does.
+    fn install_group(&mut self, key_id: GroupKeyId, key: &Ccmp128Key, received: CcmpPacketNumber) {
+        let key_id = key_id.get();
+        assert!(
+            self.group_keys.iter().all(|key| key.key_id != key_id),
+            "one key of an ID"
+        );
+        assert!(self.group_keys.len() < G, "a place is free");
+        self.group_keys.push(GroupHeld {
+            key_id,
+            material: *key.as_bytes(),
+            received: received.value(),
+        });
+    }
+
+    /// The ID and the first octet of the material of each group key the port
+    /// holds.
+    fn groups(&self) -> Vec<(u8, u8)> {
+        self.group_keys
+            .iter()
+            .map(|key| (key.key_id, key.material[0]))
+            .collect()
     }
 
     fn installed(&mut self, now: Instant, input: StaInput<'id, Types<'id>, Caps>) {
@@ -1101,15 +1130,6 @@ impl<'id, const G: usize> World<'id, G> {
         }
     }
 
-    /// The replay check of the station's keys: its link's once the
-    /// station lent it, the station's own before.
-    fn replay(&mut self) -> &mut CcmpRxReplayEpoch {
-        match self.link.as_mut() {
-            Some(link) => link.replay_mut().expect("a protected link"),
-            None => active_replay(&mut self.station.state).expect("a protected station"),
-        }
-    }
-
     /// Take every change of the station's link the service takes before
     /// its next step.
     fn drain_link(&mut self) {
@@ -1130,51 +1150,18 @@ impl<'id, const G: usize> World<'id, G> {
         }
     }
 
-    /// Feed the station an input as the service does: a group key's
-    /// terminal reaches the link's replay check first.
     fn input(&mut self, now: Instant, input: StaInput<'id, Types<'id>, Caps>) {
-        if let Some(link) = self.link.as_mut() {
-            link.group_terminal(&mut self.station, &input);
-        }
         self.station.input(now, input, &mut self.losses);
     }
 
-    /// Take a received frame as the service does: the station's link admits
-    /// its data and hands EAPOL to the station; any other frame is the
-    /// station's.
+    /// Take a received frame, as the data engine hands the station's over.
     fn deliver(
         &mut self,
         now: Instant,
         frame: &[u8],
         meta: RxMeta,
-    ) -> Result<StaReceived, StaRxError<oer_portable_crypto::block::EngineStopped>> {
-        self.deliver_with(now, frame, meta, |_| {})
-    }
-
-    /// [`Self::deliver`], each data MSDU to `deliver`.
-    fn deliver_with<'f>(
-        &mut self,
-        now: Instant,
-        frame: &'f [u8],
-        meta: RxMeta,
-        deliver: impl FnMut(crate::data::MsduDelivery<'f>),
-    ) -> Result<StaReceived, StaRxError<oer_portable_crypto::block::EngineStopped>> {
-        let station = &mut self.station;
-        let routed = match self.link.as_mut() {
-            Some(link) => link.receive(
-                oer_protocols_ieee80211_wire::frame::DecodedHeader::decode(frame),
-                &meta,
-                deliver,
-                |payload, protection| station.eapol(payload, protection),
-            ),
-            None => crate::link::LinkRx::Station,
-        };
-        match routed {
-            crate::link::LinkRx::Taken(result) => result,
-            crate::link::LinkRx::Station => {
-                self.station.receive(now, frame, meta, &mut self.losses)
-            }
-        }
+    ) -> Result<(), StaRxError<oer_portable_crypto::block::EngineStopped>> {
+        self.station.receive(now, frame, meta, &mut self.losses)
     }
 
     fn end_transmissions(&mut self, now: Instant) {
@@ -2893,11 +2880,13 @@ fn a_wpa2_gtk_kde_with_id_zero_uses_a_group_slot() {
         world.receive(at(33), &eapol_frame(message3.as_bytes()));
         assert!(world.station.is_connected());
         assert!(world.take().contains(&Seen::InstallGroup(0)));
-        assert_eq!(world.station.keys.free_group_places(), 0);
+        // Its frames are received above the Key RSC of the message.
+        assert_eq!(world.group_keys[0].received, 9);
+        assert_eq!(world.groups(), [(0, 0x70)]);
         world.command(at(34), 2, StaCommand::Disconnect).unwrap();
         world.run(at(34));
         assert_eq!(world.station.keys.pairwise, PairwiseKey::None);
-        assert_eq!(world.station.keys.free_group_places(), 1);
+        assert_eq!(world.groups(), []);
     });
 }
 
@@ -2944,14 +2933,7 @@ fn a_new_group_key_retains_the_old_installation_after_group_message_2() {
             ]
         );
         assert!(world.station.is_connected());
-        assert!(
-            world
-                .station
-                .keys
-                .groups
-                .same_material(GroupKeyId::new(1).unwrap(), &[0x99; 16])
-        );
-        assert_eq!(world.station.keys.free_group_places(), 0);
+        assert_eq!(world.groups(), [(1, 0x99), (2, 0x77)]);
     });
 }
 
@@ -3102,15 +3084,17 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
     });
 }
 
+/// The new key takes the only place once the last one left it.
 #[test]
-fn a_single_group_slot_is_replaced_without_a_separate_removal() {
+fn a_single_group_slot_is_freed_before_the_new_key_takes_it() {
     installed(|mint| {
         let (mut world, ptk) = wpa2_connected::<1>(mint);
         world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
         assert_eq!(
             world.take(),
             [
-                Seen::ReplaceGroup(2),
+                Seen::RemoveKey,
+                Seen::InstallGroup(2),
                 Seen::Transmit {
                     subtype: 0x0008,
                     on: 6
@@ -3118,30 +3102,19 @@ fn a_single_group_slot_is_replaced_without_a_separate_removal() {
             ]
         );
         assert!(world.station.is_connected());
-        assert_eq!(world.station.keys.free_group_places(), 0);
         world.command(at(51), 2, StaCommand::Disconnect).unwrap();
         world.run(at(51));
         assert!(world.station.keys.clear());
     });
 }
 
+/// A key installed again would be received from its beginning again: the
+/// same material under its ID is answered and not written.
 #[test]
-fn identical_gtk_material_keeps_its_installation_and_replay_frontier() {
+fn identical_gtk_material_keeps_its_installation() {
     installed(|mint| {
         let (mut world, ptk) = wpa2_connected::<2>(mint);
         world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
-        let replay = world.link.as_mut().unwrap().replay_mut().unwrap();
-        let header = oer_protocols_ieee80211_wire::ccmp::CcmpHeader::new(
-            oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber::new(900).unwrap(),
-            GroupKeyId::new(2).unwrap().key_id(),
-        );
-        replay
-            .check(
-                oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxProtection::Group,
-                None,
-                header,
-            )
-            .unwrap();
         world.take();
         world.receive_verified(at(51), &group_message1(&ptk, 4, 2));
         assert_eq!(
@@ -3152,67 +3125,7 @@ fn identical_gtk_material_keeps_its_installation_and_replay_frontier() {
             }],
             "an unchanged GTK immediately advances Install to Send in the same action poll",
         );
-        assert!(!world.seen.iter().any(|event| matches!(
-            event,
-            Seen::InstallGroup(_) | Seen::ReplaceGroup(_) | Seen::RemoveKey
-        )));
-        let replay = world.link.as_mut().unwrap().replay_mut().unwrap();
-        assert!(
-            replay
-                .check(
-                    oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxProtection::Group,
-                    None,
-                    header
-                )
-                .is_err()
-        );
-        assert_eq!(world.station.keys.free_group_places(), 0);
-    });
-}
-
-#[test]
-fn old_rx_between_replacement_and_its_terminal_cannot_advance_the_successor_epoch() {
-    installed(|mint| {
-        let (mut world, ptk) = wpa2_connected::<1>(mint);
-        world.switches.on(Switch::HoldKeyInstalls);
-        world.receive_verified(at(50), &group_message1(&ptk, 3, 1));
-        assert_eq!(world.pending_installs.len(), 1);
-        let replay = world.link.as_mut().unwrap().replay_mut().unwrap();
-        let header = |pn| {
-            oer_protocols_ieee80211_wire::ccmp::CcmpHeader::new(
-                oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber::new(pn).unwrap(),
-                GroupKeyId::new(1).unwrap().key_id(),
-            )
-        };
-        replay
-            .check(
-                oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxProtection::Group,
-                None,
-                header(900),
-            )
-            .unwrap();
-        let terminal = world.pending_installs.pop().unwrap();
-        world.input(at(51), terminal);
-        world.run(at(51));
-        let replay = world.link.as_mut().unwrap().replay_mut().unwrap();
-        replay
-            .check(
-                oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxProtection::Group,
-                None,
-                header(1),
-            )
-            .unwrap();
-        assert!(
-            replay
-                .check(
-                    oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxProtection::Group,
-                    None,
-                    header(1)
-                )
-                .is_err()
-        );
-        assert_eq!(world.station.keys.free_group_places(), 0);
-        assert!(!world.seen.contains(&Seen::RemoveKey));
+        assert_eq!(world.groups(), [(1, 0x99), (2, 0x77)]);
     });
 }
 
@@ -3425,175 +3338,46 @@ fn a_candidate_on_the_access_points_channel_wins_within_the_margin() {
 }
 
 #[test]
-fn stale_handshake_installations_return_the_association_only_after_all_keys() {
-    use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
-    use oer_protocols_ieee80211_wire::security::rsn::Akm;
-
-    for group_pending in [false, true] {
-        installed(|mint| {
-            let (mut world, ptk) = wpa2_associated::<2>(mint);
-            let mut plain = Vec::new();
-            plain.extend_from_slice(&RSN);
-            plain.extend_from_slice(&[0xdd, 22, 0x00, 0x0f, 0xac, 0x01, 0x01, 0x00]);
-            plain.extend_from_slice(&[0x99; 16]);
-            plain.extend_from_slice(&[0xdd, 0]);
-            let wrapped = software_wrap(ptk.kek(), &plain).unwrap();
-            let message3 = RsnTxFrame::<512>::message3(
-                Akm::Psk,
-                Eui48::new(LOCAL),
-                oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(2),
-                ANONCE,
-                [0; 8],
-                wrapped.as_bytes(),
-            )
-            .unwrap()
-            .authenticate(&ptk, &mut SoftwareAes128)
-            .unwrap();
-            world.switches.on(Switch::HoldKeyInstalls);
-            world.receive(at(33), &eapol_frame(message3.as_bytes()));
-            assert_eq!(world.pending_installs.len(), 1);
-            if group_pending {
-                let pairwise = world.pending_installs.pop().unwrap();
-                world.input(at(33), pairwise);
-                world.run(at(33));
-                assert_eq!(world.pending_installs.len(), 1);
-            }
-            world.command(at(34), 2, StaCommand::Disconnect).unwrap();
-            world.run(at(34));
-            assert!(current_epoch(&world.station.state, world.station.epoch).is_none());
-            assert!(matches!(world.station.state, State::Leave(_)));
-            // The original connect retains its credit while keys return.
-            assert!(world.command_credits.connect.is_none());
-            assert!(current_epoch(&world.station.state, world.station.epoch).is_none());
-            let returned = core::mem::take(&mut world.pending_installs);
-            for input in returned {
-                world.input(at(35), input);
-                world.run(at(35));
-                assert_eq!(
-                    world
-                        .seen
-                        .iter()
-                        .filter(|event| **event == Seen::RemoveKey)
-                        .count(),
-                    if group_pending { 2 } else { 1 }
-                );
-                assert!(!world.station.is_connected());
-            }
-            assert!(world.station.keys.clear());
-            assert!(matches!(world.station.state, State::Idle));
-            assert!(
-                !world
+fn a_stale_handshake_installation_returns_the_association_only_after_its_key() {
+    installed(|mint| {
+        let (mut world, ptk) = wpa2_associated::<2>(mint);
+        world.switches.on(Switch::HoldKeyInstalls);
+        world.receive(at(33), &retry_message3(&ptk, 2, 0x99));
+        assert_eq!(world.pending_installs.len(), 1);
+        world.command(at(34), 2, StaCommand::Disconnect).unwrap();
+        world.run(at(34));
+        assert!(current_epoch(&world.station.state, world.station.epoch).is_none());
+        assert!(matches!(world.station.state, State::Leave(_)));
+        // The original connect retains its credit while keys return.
+        assert!(world.command_credits.connect.is_none());
+        assert!(current_epoch(&world.station.state, world.station.epoch).is_none());
+        let returned = core::mem::take(&mut world.pending_installs);
+        for input in returned {
+            world.input(at(35), input);
+            world.run(at(35));
+            assert_eq!(
+                world
                     .seen
                     .iter()
-                    .any(|event| matches!(event, Seen::Notify(StaNotice::Connected { .. })))
+                    .filter(|event| **event == Seen::RemoveKey)
+                    .count(),
+                1
             );
-            // M2 was the only EAPOL: the stale installations did not cause M4.
-            assert_eq!(world.eapol.len(), 1);
-            world.command(at(36), 1, StaCommand::Connect).unwrap();
-            assert!(current_epoch(&world.station.state, world.station.epoch).is_some());
-        });
-    }
-}
-
-#[test]
-fn a_rekey_installed_after_disconnect_is_removed_without_group_message_2() {
-    installed(|mint| {
-        let (mut world, ptk) = wpa2_connected::<2>(mint);
-        world.switches.on(Switch::HoldKeyInstalls);
-        let eapol = world.eapol.len();
-        world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
-        assert_eq!(world.pending_installs.len(), 1);
-        world.command(at(51), 2, StaCommand::Disconnect).unwrap();
-        world.run(at(51));
-        assert!(matches!(world.station.state, State::Leave(_)));
-        let installed = world.pending_installs.pop().unwrap();
-        world.input(at(52), installed);
-        world.run(at(52));
+            assert!(!world.station.is_connected());
+        }
         assert!(world.station.keys.clear());
-        assert_eq!(world.eapol.len(), eapol);
-        assert_eq!(
-            world
-                .seen
-                .iter()
-                .filter(|event| **event == Seen::RemoveKey)
-                .count(),
-            3
-        );
         assert!(matches!(world.station.state, State::Idle));
-    });
-}
-
-#[test]
-fn a_replacement_terminal_after_disconnect_returns_its_slot_through_removal() {
-    installed(|mint| {
-        let (mut world, ptk) = wpa2_connected::<1>(mint);
-        world.switches.on(Switch::HoldKeyInstalls);
-        world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
-        assert_eq!(world.pending_installs.len(), 1);
-        let responses = world.eapol.len();
-        world.command(at(51), 2, StaCommand::Disconnect).unwrap();
-        world.run(at(51));
-        assert!(!world.station.keys.clear());
-        let terminal = world.pending_installs.pop().unwrap();
-        world.input(at(52), terminal);
-        world.run(at(52));
-        assert!(world.station.keys.clear());
-        assert_eq!(world.eapol.len(), responses);
-        assert_eq!(
-            world
+        assert!(
+            !world
                 .seen
                 .iter()
-                .filter(|event| **event == Seen::RemoveKey)
-                .count(),
-            2
+                .any(|event| matches!(event, Seen::Notify(StaNotice::Connected { .. })))
         );
+        // M2 was the only EAPOL: the stale installation did not cause M4.
+        assert_eq!(world.eapol.len(), 1);
+        world.command(at(36), 1, StaCommand::Connect).unwrap();
+        assert!(current_epoch(&world.station.state, world.station.epoch).is_some());
     });
-}
-
-#[test]
-fn one_group_removal_runs_at_a_time_and_the_table_clears_after_each_ends() {
-    let mut keys = Keys::new(2);
-    for id in [1, 2] {
-        let place = keys.groups.reserve().unwrap();
-        keys.groups.install(
-            InstalledGroup {
-                place,
-                key_id: GroupKeyId::new(id).unwrap(),
-                material: Ccmp128Key::new(&[id; 16]),
-                replay: GroupReplay::Retained(
-                    oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState::from_receive_sequence(
-                        [0; 8],
-                    )
-                    .unwrap(),
-                ),
-            },
-            group_keys::GroupRole::Current,
-        );
-    }
-    let remove = |keys: &mut Keys| {
-        let entry = keys.take_group_key().unwrap();
-        keys.group = GroupOperation::Remove(PendingGroupRemoval {
-            place: entry.place,
-            key_id: entry.key_id,
-            _material: entry.material,
-            replay: entry.replay,
-        });
-        entry.place
-    };
-    let ended = |keys: &mut Keys, place| {
-        assert_eq!(keys.group.place(), Some(place));
-        keys.group = GroupOperation::Idle;
-        keys.groups.release(place, &mut ());
-    };
-    let place = remove(&mut keys);
-    // The second removal waits for the first one's end.
-    assert!(keys.take_group_key().is_none());
-    assert!(!keys.clear());
-    ended(&mut keys, place);
-    let place = remove(&mut keys);
-    assert!(!keys.clear());
-    ended(&mut keys, place);
-    assert!(keys.clear());
 }
 
 #[test]
@@ -4011,17 +3795,22 @@ fn handshake_deadline_covers_every_message_key_and_tx_wait() {
             if point >= 6 {
                 let pairwise = world.pending_installs.pop().unwrap();
                 world.input(at(33), pairwise);
-                let Some(StaAction::InstallGroupKey { place, .. }) = poll!(world, at(33)) else {
+                let Some(StaAction::InstallGroupKey {
+                    key_id,
+                    key,
+                    received,
+                }) = poll!(world, at(33))
+                else {
                     panic!("GTK")
                 };
-                world
-                    .pending_installs
-                    .push(StaInput::GroupKeyEnded { place });
+                world.install_group(key_id, &key, received);
             }
             if point >= 7 {
-                for installed in core::mem::take(&mut world.pending_installs) {
-                    world.input(at(33), installed);
-                }
+                // Both keys are in: the link goes before Message 4 does.
+                let Some(StaAction::Link(link)) = poll!(world, at(33)) else {
+                    panic!("link")
+                };
+                world.link_action(link);
             }
             if point >= 8 {
                 let Some(StaAction::Transmit(tx)) = poll!(world, at(33)) else {
@@ -4353,49 +4142,13 @@ fn retry_message3(
     counter: u64,
     material: u8,
 ) -> Vec<u8> {
-    use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
-    use oer_protocols_ieee80211_wire::security::rsn::Akm;
-    let mut plain = Vec::from(RSN);
-    plain.extend_from_slice(&[0xdd, 22, 0x00, 0x0f, 0xac, 0x01, 0x01, 0x00]);
-    plain.extend_from_slice(&[material; 16]);
-    plain.extend_from_slice(&[0xdd, 0]);
-    let wrapped = software_wrap(ptk.kek(), &plain).unwrap();
-    let message = RsnTxFrame::<512>::message3(
-        Akm::Psk,
-        Eui48::new(LOCAL),
-        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(counter),
-        ANONCE,
-        [0; 8],
-        wrapped.as_bytes(),
-    )
-    .unwrap()
-    .authenticate(ptk, &mut SoftwareAes128)
-    .unwrap();
-    eapol_frame(message.as_bytes())
+    message3_of(ptk, counter, 1, material)
 }
 
 #[test]
-fn connected_duplicate_m3_answers_without_reinstalling_or_resetting_replay() {
-    use {
-        oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxProtection,
-        oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpPacketNumber},
-    };
+fn connected_duplicate_m3_answers_without_reinstalling() {
     installed(|mint| {
         let (mut world, ptk) = wpa2_connected::<2>(mint);
-        let header = CcmpHeader::new(
-            CcmpPacketNumber::new(900).unwrap(),
-            GroupKeyId::new(1).unwrap().key_id(),
-        );
-        // The connected station lent its replay check to its link.
-        assert!(world.station.is_connected());
-        world
-            .link
-            .as_mut()
-            .unwrap()
-            .replay_mut()
-            .unwrap()
-            .check(CcmpRxProtection::Group, None, header)
-            .unwrap();
         let before = world.frames.len();
         world.receive(at(50), &retry_message3(&ptk, 2, 0x99));
         assert!(world.station.is_connected());
@@ -4403,26 +4156,13 @@ fn connected_duplicate_m3_answers_without_reinstalling_or_resetting_replay() {
         assert_eq!(world.eapol.last(), Some(&(false, false)));
         assert!(!world.take().iter().any(|event| matches!(
             event,
-            Seen::InstallPairwise(_)
-                | Seen::InstallGroup(_)
-                | Seen::ReplaceGroup(_)
-                | Seen::RemoveKey
+            Seen::InstallPairwise(_) | Seen::InstallGroup(_) | Seen::RemoveKey
         )));
         let State::Connected(connected) = &mut world.station.state else {
             panic!()
         };
         let rsn = connected.rsn.as_mut().unwrap();
         assert_eq!(rsn.supplicant.replay_counter().get(), 2);
-        assert!(
-            world
-                .link
-                .as_mut()
-                .unwrap()
-                .replay_mut()
-                .unwrap()
-                .check(CcmpRxProtection::Group, None, header)
-                .is_err()
-        );
     });
 }
 
@@ -4430,17 +4170,14 @@ fn connected_duplicate_m3_answers_without_reinstalling_or_resetting_replay() {
 fn duplicate_m3_waits_for_the_connected_frame_out_and_coalesces_across_group_key_installation() {
     installed(|mint| {
         let (mut world, ptk) = wpa2_connected::<2>(mint);
-        world.switches.on(Switch::HoldKeyInstalls);
-        world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
         // A frame of the connected station is still out.
         world.station.out.take(CONNECTED_PLACE);
+        world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
         let before = world.frames.len();
         for _ in 0..3 {
             world.receive(at(51), &retry_message3(&ptk, 2, 0x99));
         }
         assert_eq!(world.frames.len(), before);
-        let input = world.pending_installs.pop().unwrap();
-        world.input(at(52), input);
         world.station.out.release(CONNECTED_PLACE);
         let Some(StaAction::Transmit(transmit)) = poll!(world, at(52)) else {
             panic!()
@@ -4471,14 +4208,80 @@ fn duplicate_m3_waits_for_the_connected_frame_out_and_coalesces_across_group_key
     });
 }
 
+/// Message 3 with the group key `material` under `key_id`, not used yet.
+fn message3_of(
+    ptk: &oer_protocols_ieee80211_core_security_rsn::Ptk,
+    counter: u64,
+    key_id: u8,
+    material: u8,
+) -> Vec<u8> {
+    message3_from(ptk, counter, key_id, material, [0; 8])
+}
+
+/// Message 3 with the group key `material` under `key_id`, whose Key RSC is
+/// `sequence`.
+fn message3_from(
+    ptk: &oer_protocols_ieee80211_core_security_rsn::Ptk,
+    counter: u64,
+    key_id: u8,
+    material: u8,
+    sequence: [u8; 8],
+) -> Vec<u8> {
+    use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
+    use oer_protocols_ieee80211_wire::security::rsn::Akm;
+    let mut plain = Vec::from(RSN);
+    plain.extend_from_slice(&[0xdd, 22, 0x00, 0x0f, 0xac, 0x01, key_id, 0x00]);
+    plain.extend_from_slice(&[material; 16]);
+    plain.extend_from_slice(&[0xdd, 0]);
+    let wrapped = software_wrap(ptk.kek(), &plain).unwrap();
+    let message = RsnTxFrame::<512>::message3(
+        Akm::Psk,
+        Eui48::new(LOCAL),
+        oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(counter),
+        ANONCE,
+        sequence,
+        wrapped.as_bytes(),
+    )
+    .unwrap()
+    .authenticate(ptk, &mut SoftwareAes128)
+    .unwrap();
+    eapol_frame(message.as_bytes())
+}
+
+/// A Key RSC past the 48 bits of a packet number is none: the key is not
+/// installed from a number cut out of it, and the handshake fails.
+#[test]
+fn a_key_rsc_that_is_no_packet_number_installs_nothing() {
+    installed(|mint| {
+        let (mut world, ptk) = wpa2_associated::<2>(mint);
+        let beyond = [9, 0, 0, 0, 0, 0, 1, 0];
+        world.receive(at(33), &message3_from(&ptk, 2, 1, 0x99, beyond));
+        assert!(!world.station.is_connected());
+        let seen = world.take();
+        assert!(!seen.contains(&Seen::InstallGroup(1)));
+        assert!(seen.contains(&Seen::Notify(StaNotice::Disconnected(
+            StaDisconnectReason::HandshakeFailed
+        ))));
+        assert!(world.station.keys.clear());
+    });
+}
+
 #[test]
 fn duplicate_m3_survives_an_in_flight_group_response() {
     installed(|mint| {
         let (mut world, ptk) = wpa2_connected::<2>(mint);
-        world.switches.on(Switch::HoldKeyInstalls);
-        world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
-        let input = world.pending_installs.pop().unwrap();
-        world.input(at(51), input);
+        world
+            .deliver(at(50), &group_message1(&ptk, 3, 2), verified_meta())
+            .unwrap();
+        let Some(StaAction::InstallGroupKey {
+            key_id,
+            key,
+            received,
+        }) = poll!(world, at(51))
+        else {
+            panic!()
+        };
+        world.install_group(key_id, &key, received);
         let Some(StaAction::Transmit(transmit)) = poll!(world, at(51)) else {
             panic!()
         };
@@ -4676,10 +4479,7 @@ fn only_delivered_m4_connects_and_other_terminals_keep_the_original_deadline() {
                 assert!(world.station.is_connected());
                 assert!(!world.take().iter().any(|s| matches!(
                     s,
-                    Seen::InstallPairwise(_)
-                        | Seen::InstallGroup(_)
-                        | Seen::ReplaceGroup(_)
-                        | Seen::RemoveKey
+                    Seen::InstallPairwise(_) | Seen::InstallGroup(_) | Seen::RemoveKey
                 )));
             }
         });
@@ -4706,25 +4506,13 @@ fn a_repeated_m3_can_replace_group_material_without_reinstalling_the_ptk() {
             assert!(world.station.is_connected());
             let seen = world.take();
             assert!(!seen.iter().any(|s| matches!(s, Seen::InstallPairwise(_))));
-            if G == 1 {
-                assert_eq!(
-                    seen.iter()
-                        .filter(|s| matches!(s, Seen::ReplaceGroup(1)))
-                        .count(),
-                    1
-                );
-                assert!(!seen.contains(&Seen::RemoveKey));
-            } else {
-                assert!(seen.iter().any(|s| matches!(s, Seen::InstallGroup(1))));
-                assert!(!seen.contains(&Seen::RemoveKey));
-                assert!(
-                    world
-                        .station
-                        .keys
-                        .groups
-                        .same_material(GroupKeyId::new(1).unwrap(), &[0x99; 16])
-                );
-            }
+            // Its ID's last key goes first, whatever place is free.
+            let keys: Vec<_> = seen
+                .into_iter()
+                .filter(|s| matches!(s, Seen::RemoveKey | Seen::InstallGroup(_)))
+                .collect();
+            assert_eq!(keys, [Seen::RemoveKey, Seen::InstallGroup(1)]);
+            assert_eq!(world.groups(), [(1, 0x55)]);
             world.command(at(35), 2, StaCommand::Disconnect).unwrap();
             world.run(at(35));
             assert!(world.station.keys.clear());
@@ -4759,128 +4547,6 @@ fn probe_encoding_failure_leaves_and_missing_epoch_reports_link_change() {
             panic!("permanent encoding failure leaves");
         };
         assert_eq!(leave.reason, StaDisconnectReason::Encode);
-    });
-}
-
-#[test]
-fn pending_group_material_is_redacted_and_moves_into_the_installed_record() {
-    let mut keys = Keys::new(1);
-    let mut epochs = LinkEpochs::for_test(0);
-    let id = GroupKeyId::new(1).unwrap();
-    let material = Ccmp128Key::new(&[173; 16]);
-    let pending = PendingGroupKey {
-        epoch: epochs.begin(),
-        key_id: id,
-        material: Ccmp128Key::new(material.as_bytes()),
-        place: keys.groups.reserve().unwrap(),
-        replay: PendingLane::Station(GroupReplay::Retained(
-            oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState::from_receive_sequence(
-                [0; 8],
-            )
-            .unwrap(),
-        )),
-    };
-    let printed = std::format!("{pending:?}");
-    assert!(printed.contains("Ccmp128Key(..)"));
-    assert!(!printed.contains("173"));
-    keys.group_installed(
-        pending,
-        group_keys::GroupRole::Current,
-        None,
-        group_keys::GroupArrival::Installed,
-    );
-    assert!(keys.groups.same_material(id, material.as_bytes()));
-    let entry = keys.take_group_key().unwrap();
-    assert!(!keys.groups.same_material(id, material.as_bytes()));
-    keys.groups.release(entry.place, &mut ());
-    assert!(keys.clear());
-}
-
-#[test]
-fn repeated_m3_selects_retained_material_and_restores_each_live_replay_frontier() {
-    use {
-        oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxProtection,
-        oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpPacketNumber},
-    };
-    installed(|mint| {
-        let (mut world, ptk) = wpa2_associated::<2>(mint);
-        let id = GroupKeyId::new(1).unwrap();
-        let header = |pn| CcmpHeader::new(CcmpPacketNumber::new(pn).unwrap(), id.key_id());
-        let lanes = core::iter::once(None)
-            .chain((0..16).map(Tid::new))
-            .collect::<Vec<_>>();
-        world.outcomes.push_back((ended(End::AckTimeout), true));
-        world.receive(at(33), &retry_message3(&ptk, 2, 0x99));
-        for &tid in &lanes {
-            world
-                .replay()
-                .check(CcmpRxProtection::Group, tid, header(500))
-                .unwrap();
-        }
-        world.switches.on(Switch::HoldKeyInstalls);
-        world.outcomes.push_back((ended(End::AckTimeout), true));
-        world.receive(at(34), &retry_message3(&ptk, 3, 0x55));
-        assert_eq!(world.pending_installs.len(), 1);
-        assert!(world.station.keys.groups.current_material(id, &[0x99; 16]));
-        // RX A after install(B) was admitted but before its terminal.
-        for &tid in &lanes {
-            world
-                .replay()
-                .check(CcmpRxProtection::Group, tid, header(700))
-                .unwrap();
-        }
-        let input = world.pending_installs.pop().unwrap();
-        world.input(at(35), input);
-        world.run(at(35));
-        assert!(!world.station.is_connected());
-        assert!(world.station.keys.groups.current_material(id, &[0x55; 16]));
-        for &tid in &lanes {
-            world
-                .replay()
-                .check(CcmpRxProtection::Group, tid, header(1))
-                .unwrap();
-        }
-        world.take();
-        world.receive(at(36), &retry_message3(&ptk, 4, 0x99));
-        assert_eq!(world.pending_installs.len(), 1);
-        assert_eq!(
-            world
-                .seen
-                .iter()
-                .filter(|seen| **seen == Seen::SelectGroup)
-                .count(),
-            1
-        );
-        assert!(!world.seen.iter().any(|seen| matches!(
-            seen,
-            Seen::InstallGroup(_) | Seen::ReplaceGroup(_) | Seen::InstallPairwise(_)
-        )));
-        assert!(world.station.keys.groups.current_material(id, &[0x55; 16]));
-        // RX B still advances B while select(A) waits. A must retain 700.
-        for &tid in &lanes {
-            world
-                .replay()
-                .check(CcmpRxProtection::Group, tid, header(900))
-                .unwrap();
-        }
-        let input = world.pending_installs.pop().unwrap();
-        world.input(at(37), input);
-        world.run(at(37));
-        assert!(world.station.is_connected());
-        assert!(world.station.keys.groups.current_material(id, &[0x99; 16]));
-        assert!(world.station.keys.groups.same_material(id, &[0x55; 16]));
-        for &tid in &lanes {
-            let replay = world.replay();
-            assert!(
-                replay
-                    .check(CcmpRxProtection::Group, tid, header(700))
-                    .is_err()
-            );
-            replay
-                .check(CcmpRxProtection::Group, tid, header(701))
-                .unwrap();
-        }
-        assert!(matches!(world.station.keys.group, GroupOperation::Idle));
     });
 }
 
@@ -4940,117 +4606,6 @@ fn the_pairwise_key_is_removed_only_after_the_link_came_back() {
         assert!(world.station.keys.clear());
         assert!(matches!(world.station.state, State::Idle));
     });
-}
-
-#[test]
-fn the_pairwise_key_is_removed_only_after_every_group_key() {
-    installed(|mint| {
-        let (mut world, _) = wpa2_connected::<2>(mint);
-        world.switches.on(Switch::HoldGroupRemovals);
-        world.command(at(50), 2, StaCommand::Disconnect).unwrap();
-        world.run(at(50));
-        while let Some(removal) = world.pending_removals.pop() {
-            assert!(
-                world.station.keys.keyed(),
-                "the pairwise key stays while a group key is out"
-            );
-            world.input(at(51), removal);
-            world.run(at(51));
-        }
-        assert!(!world.station.keys.keyed());
-        assert!(world.station.keys.clear());
-    });
-}
-
-#[test]
-fn delivered_m4_retains_all_installed_groups_until_leave() {
-    /// Whether the station leaves at the case's end.
-    #[derive(Clone, Copy, PartialEq)]
-    enum Finish {
-        Stay,
-        Leave,
-    }
-    fn exercise<const G: usize>(finish: Finish) {
-        use oer_protocols_ieee80211_core_security_rsn::{PtkContext, frames::RsnTxFrame};
-        use oer_protocols_ieee80211_wire::security::rsn::Akm;
-        installed(|mint| {
-            let mut world = World::with_groups::<G>(mint, 3, personal());
-            world.command(at(0), 1, StaCommand::Connect).unwrap();
-            world.run(at(0));
-            world.advance();
-            world.receive(at(13), &wpa2_beacon());
-            world.advance();
-            world.answer_authentication(at(30), 0);
-            world.receive(at(31), &association_response(0));
-            let message1 = RsnTxFrame::<512>::message1(
-                Akm::Psk,
-                Eui48::new(LOCAL),
-                oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(1),
-                ANONCE,
-            )
-            .unwrap();
-            world.receive(at(32), &eapol_frame(message1.as_bytes()));
-            let ptk = Pmk::from_bytes(PMK).derive_ptk(
-                Akm::Psk,
-                PtkContext {
-                    authenticator_address: Eui48::new(BSSID),
-                    supplicant_address: Eui48::new(LOCAL),
-                    authenticator_nonce: ANONCE,
-                    supplicant_nonce: SNONCE,
-                },
-            );
-            world.take();
-            world.switches.on(Switch::HoldGroupRemovals);
-            for index in 0..G {
-                if index + 1 < G {
-                    world.outcomes.push_back((ended(End::AckTimeout), true));
-                }
-                world.receive(
-                    at(33),
-                    &retry_message3(
-                        &ptk,
-                        u64::try_from(index + 2).unwrap(),
-                        u8::try_from(index + 1).unwrap(),
-                    ),
-                );
-                assert_eq!(world.station.is_connected(), index + 1 == G);
-            }
-            assert!(world.pending_removals.is_empty());
-            assert!(matches!(world.station.keys.group, GroupOperation::Idle));
-            assert_eq!(world.station.keys.free_group_places(), 0);
-            assert_eq!(world.station.keys.groups.len(), G);
-            if finish == Finish::Leave {
-                world.command(at(34), 2, StaCommand::Disconnect).unwrap();
-                world.run(at(34));
-                for completed in 1..=G {
-                    assert_eq!(world.pending_removals.len(), 1);
-                    let terminal = world.pending_removals.pop().unwrap();
-                    world.input(at(35), terminal);
-                    world.run(at(35));
-                    assert_eq!(world.station.keys.free_group_places(), completed);
-                }
-            }
-            assert!(world.pending_removals.is_empty());
-            assert!(matches!(world.station.keys.group, GroupOperation::Idle));
-            if finish == Finish::Leave {
-                assert!(world.station.keys.clear());
-                assert!(matches!(world.station.state, State::Idle));
-            } else {
-                assert!(world.station.keys.groups.current_material(
-                    GroupKeyId::new(1).unwrap(),
-                    &[u8::try_from(G).unwrap(); 16]
-                ));
-                assert!(matches!(
-                    world.station.state,
-                    State::Connected(ref connected) if matches!(connected.rsn.as_ref().unwrap().rekey, Rekey::None)
-                ));
-            }
-        });
-    }
-    for finish in [Finish::Stay, Finish::Leave] {
-        exercise::<3>(finish);
-        exercise::<4>(finish);
-    }
 }
 
 #[test]
@@ -5321,85 +4876,23 @@ fn an_amsdu_with_a_malformed_tail_cannot_start_the_handshake() {
     });
 }
 
+/// Data is the data engine's: the station takes none, and owes nothing for
+/// it.
 #[test]
-fn received_data_is_admitted_by_the_link_without_the_station() {
-    installed(|mint| {
-        let mut world = connected_world(mint);
-        let frame = downlink_amsdu(&[(LOCAL, 0x0800, b"data")]);
-        let mut delivered = 0;
-        // The station is not asked: the link's holder admits and delivers.
-        let link = world
-            .link
-            .as_mut()
-            .expect("the connected station lent its link");
-        assert_eq!(
-            link.receive(
-                oer_protocols_ieee80211_wire::frame::DecodedHeader::decode(&frame),
-                &meta(),
-                |delivery| {
-                    // The payload range indexes the MPDU it came in.
-                    assert_eq!(&frame[delivery.payload.clone()], b"data");
-                    assert_eq!(delivery.parts.payload, b"data");
-                    delivered += 1
-                },
-                |_, _| -> Result<StaEapol, StaRxError<core::convert::Infallible>> {
-                    panic!("data is not the station's")
-                },
-            ),
-            crate::link::LinkRx::Taken(Ok(StaReceived::Data))
-        );
-        assert_eq!(delivered, 1);
-        // A held link gives no data.
-        world
-            .link
-            .as_mut()
-            .unwrap()
-            .carry(crate::link::Carriage::Held);
-        assert_eq!(
-            world.deliver_with(at(41), &frame, meta(), |_| delivered += 1),
-            Err(oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason::NotConnected.into())
-        );
-        assert_eq!(delivered, 1);
-        world
-            .link
-            .as_mut()
-            .unwrap()
-            .carry(crate::link::Carriage::Carries);
-        world
-            .deliver_with(at(42), &frame, meta(), |_| delivered += 1)
-            .unwrap();
-        assert_eq!(delivered, 2);
-        // Without its link the station delivers no data.
-        let link = world.link.take().unwrap();
-        world.station.link_returned(link.into_return().0);
-        assert_eq!(
-            world.deliver_with(at(43), &frame, meta(), |_| delivered += 1),
-            Err(oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason::NotConnected.into())
-        );
-        assert_eq!(delivered, 2);
-    });
-}
-
-#[test]
-fn a_data_frame_changes_nothing_the_station_owes_and_a_management_frame_is_an_input() {
+fn data_is_not_the_stations() {
+    use oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason;
     installed(|mint| {
         let mut world = connected_world(mint);
         assert!(poll!(world, at(40)).is_none());
         let deadline = world.station.poll_deadline();
         let frame = downlink_amsdu(&[(LOCAL, 0x0800, b"one"), (LOCAL, 0x0800, b"two")]);
-        let mut delivered = 0;
         assert_eq!(
-            world.deliver_with(at(41), &frame, meta(), |_| delivered += 1),
-            Ok(StaReceived::Data)
+            world.deliver(at(41), &frame, meta()),
+            Err(RxDropReason::Data.into())
         );
-        assert_eq!(delivered, 2);
-        // Data moves no deadline earlier and owes no action.
         assert_eq!(world.station.poll_deadline(), deadline);
         assert!(poll!(world, at(41)).is_none());
-        assert_eq!(
-            world.deliver(at(42), &beacon(), meta()),
-            Ok(StaReceived::Input)
-        );
+        assert_eq!(world.deliver(at(42), &beacon(), meta()), Ok(()));
     });
 }
 
@@ -5417,10 +4910,7 @@ fn a_key_exchange_message_among_data_is_an_input() {
         )
         .unwrap();
         let frame = downlink_amsdu(&[(LOCAL, 0x888e, m1.as_bytes())]);
-        assert_eq!(
-            world.deliver(at(32), &frame, meta()),
-            Ok(StaReceived::Input)
-        );
+        assert_eq!(world.deliver(at(32), &frame, meta()), Ok(()));
     });
 }
 

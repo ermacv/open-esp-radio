@@ -383,18 +383,6 @@ pub trait ControlCommands<'id>: PortBase<'id> {
         key: &Ccmp128Key,
     );
 
-    /// Replace the installed group key by `key` under `key_id`.
-    fn replace_group<I: InterfaceRole>(
-        &mut self,
-        token: Sealed,
-        installed: &InstalledGroup<'id, I>,
-        key_id: GroupKeyId,
-        key: &Ccmp128Key,
-    );
-
-    /// Make the installed group key the one received under its ID.
-    fn select_group<I: InterfaceRole>(&mut self, token: Sealed, installed: &InstalledGroup<'id, I>);
-
     /// Remove the installed group key.
     fn remove_group<I: InterfaceRole>(&mut self, token: Sealed, installed: &InstalledGroup<'id, I>);
 
