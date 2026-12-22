@@ -585,7 +585,9 @@ fn a_forged_syn_costs_a_resting_pair_nothing() {
         b.hears(&b.peers(Control::Reset), &[]);
         b.none();
         assert_eq!(b.net.accept(&listener), Ok(None));
-        // The SYN again, and its own end.
+        // The SYN again, later: the same handshake answers, not a second one
+        // with a number of its own; and its own end.
+        b.now += 100;
         b.next = theirs.wrapping_sub(1);
         assert_eq!(b.knocks(), forged);
         b.got = ours;
