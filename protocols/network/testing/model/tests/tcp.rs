@@ -540,7 +540,7 @@ fn a_large_window_is_scaled() {
 
 /// A loss costs round trips, of some milliseconds here, and not the timer's
 /// second each: with the timer and nothing else the medians were 2.4 s and
-/// 10.4 s, and are 0.5 s and 0.8 s.
+/// 10.4 s, and are 0.5 s and 0.7 s.
 #[test]
 fn a_loss_costs_round_trips_and_not_the_timer() {
     for (lost, most) in [(1, 1000), (3, 2000)] {

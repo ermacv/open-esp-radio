@@ -277,3 +277,20 @@ fn a_repeat_answered_too_soon_still_moves_what_is_there() {
     let window = rack.window(Mood::Recovering, 0, &rto);
     assert_eq!(window.as_micros() / 1000, 25);
 }
+
+/// Each acknowledgement gives a round trip of its own, also one that tells of
+/// older segments alone.
+#[test]
+fn a_later_acknowledgement_of_older_segments_has_its_own_round_trip() {
+    let (mut rack, rto) = path();
+    let mut places = Flight::<4>::new();
+    let flight = places.view_mut();
+    flight.begin(number(0));
+    flight.goes(number(0), number(10), at(35));
+    rack.delivered(at(150), &segment(30, 50, Times::Once));
+    rack.delivered(at(180), &segment(20, 40, Times::Once));
+    // The first went before both. By the second's trip of 140 ms, a quarter
+    // of 100 and its own time it is late at 200; by the first's at 160.
+    let found = rack.detect(at(180), Mood::Open, &rto, flight);
+    assert_eq!((found.latest, found.settles), (None, Some(at(200))));
+}

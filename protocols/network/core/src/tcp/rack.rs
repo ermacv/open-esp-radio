@@ -54,8 +54,10 @@ enum Newest {
     Went {
         at: Instant,
         end: SequenceNumber,
-        /// RACK.rtt.
+        /// RACK.rtt, and when it was told: it is of the segment that went last
+        /// among those one acknowledgement tells of.
         trip: Duration,
+        told: Instant,
     },
 }
 
@@ -165,6 +167,11 @@ impl Rack {
     /// `segment` is with the peer (6.2, steps 1 to 3).
     pub(crate) fn delivered(&mut self, now: Instant, segment: &Delivered) {
         let trip = now.saturating_duration_since(segment.sent);
+        let highest = later(self.forward, segment.end);
+        if segment.times == Times::Once && highest != segment.end {
+            self.order = Order::Broken;
+        }
+        self.forward = highest;
         // Of one that went again, it is not told which copy arrived: one that
         // went less than a round trip ago was not it, and with no round trip
         // known nothing says that it was.
@@ -182,20 +189,29 @@ impl Rack {
                 }
                 _ => Least::Trip { trip, at: now },
             };
-            if segment.end.to(self.forward) != Way::Behind && segment.end != self.forward {
-                self.order = Order::Broken;
+        }
+        let (mut at, mut end, mut last) = (segment.sent, segment.end, trip);
+        if let Newest::Went {
+            at: known,
+            end: known_end,
+            trip: other,
+            told,
+        } = self.newest
+        {
+            if !sent_after(at, end, known, known_end) {
+                (at, end) = (known, known_end);
+            }
+            // They come in the stream's order. The one that went last has the
+            // least round trip.
+            if told == now {
+                last = last.min(other);
             }
         }
-        self.forward = later(self.forward, segment.end);
-        self.newest = match self.newest {
-            Newest::Went { at, end, .. } if !sent_after(segment.sent, segment.end, at, end) => {
-                Newest::Went { at, end, trip }
-            }
-            Newest::None | Newest::Went { .. } => Newest::Went {
-                at: segment.sent,
-                end: segment.end,
-                trip,
-            },
+        self.newest = Newest::Went {
+            at,
+            end,
+            trip: last,
+            told: now,
         };
     }
 
@@ -286,7 +302,7 @@ impl Rack {
         rto: &Rto,
         flight: &mut FlightView,
     ) -> Found {
-        let Newest::Went { at, end, trip } = self.newest else {
+        let Newest::Went { at, end, trip, .. } = self.newest else {
             return Found::default();
         };
         let (mut latest, mut settles) = (None, None);
