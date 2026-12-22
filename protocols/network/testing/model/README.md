@@ -1,8 +1,7 @@
 # oer-protocols-network-testing-model
 
 One shared medium with several peers, for checking the network's transmit path on
-the host, and the end-to-end simulation of the station and the network. No product
-package depends on it.
+the host. No product package depends on it.
 
 `Medium` is a port and the radio's view of its peers at once: a frame holds the air
 for a time set by its peer's rate and retries, one frame at a time, and completes

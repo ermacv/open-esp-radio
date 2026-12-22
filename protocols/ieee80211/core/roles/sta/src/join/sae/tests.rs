@@ -1,22 +1,77 @@
+use super::peer::{AccessPoint, Curve, Draws, Eager, credential};
 use super::*;
-use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_wire::security::SaePwe;
-
-use oer_protocols_ieee80211_core_security_rsn::sae::{SaeCommitSecret, SaePasswordElement};
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use std::vec::Vec;
 
 const LOCAL: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
 const BSSID: [u8; 6] = [0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee];
+const SSID: &[u8] = b"network";
 const PASSWORD: &[u8] = b"correct horse";
+const METHODS: [SaePwe; 2] = [SaePwe::HuntingAndPecking, SaePwe::HashToElement];
 
-fn commit(local: [u8; 6], peer: [u8; 6], seed: u8) -> SaeCommit {
-    SaeCommit::new(
-        &SaePasswordElement::hunting_and_pecking(PASSWORD, Eui48::new(local), Eui48::new(peer))
+/// The station with its credential and its curve engine.
+struct Station {
+    credential: SaeCredential,
+    exchange: StaSaeAuthentication,
+    curve: Curve,
+}
+
+impl Station {
+    fn new(pwe: SaePwe) -> Self {
+        let credential = credential(SSID, PASSWORD);
+        let address = |octets| IndividualAddress::new(Eui48::new(octets)).unwrap();
+        Self {
+            exchange: StaSaeAuthentication::new(
+                OwnAddress::new(address(LOCAL)),
+                Bssid::new(address(BSSID)).unwrap(),
+                &credential,
+                pwe,
+            )
             .unwrap(),
-        &SaeCommitSecret::new([seed; 32]),
-        &SaeCommitSecret::new([seed + 1; 32]),
-    )
-    .unwrap()
+            credential,
+            curve: Curve::default(),
+        }
+    }
+
+    /// Compute until nothing is owed, with one operation out at a time.
+    fn compute(&mut self) -> StaSaeEvent {
+        while let Some(operation) = self.exchange.operation(&self.credential) {
+            let completion = self.curve.run(operation);
+            assert_eq!(self.exchange.computing(), Some(SaeComputing::Out));
+            assert!(self.exchange.operation(&self.credential).is_none());
+            let event = self
+                .exchange
+                .completed(completion, &self.credential, &mut Draws(0x20));
+            if !matches!(event, StaSaeEvent::Going) {
+                return event;
+            }
+        }
+        StaSaeEvent::Going
+    }
+
+    /// Its frame, handed out at `now`.
+    fn sent(&mut self, now: Instant) -> StaSaeTransmission {
+        assert!(self.exchange.owes_frame());
+        let sent = self.exchange.transmission(now).unwrap().unwrap();
+        assert!(!self.exchange.owes_frame());
+        sent
+    }
+
+    fn hear(&mut self, frame: &[u8], now: Instant) -> StaSaeEvent {
+        self.exchange.observe_management_frame(frame, now)
+    }
+}
+
+/// A station whose Commit went at `now`, and that Commit.
+fn start(pwe: SaePwe, now: Instant) -> (Station, StaSaeTransmission) {
+    let mut station = Station::new(pwe);
+    assert!(matches!(station.compute(), StaSaeEvent::Going));
+    let sent = station.sent(now);
+    (station, sent)
+}
+
+fn access_point(password: &[u8]) -> AccessPoint {
+    AccessPoint::new(BSSID, LOCAL, credential(SSID, password))
 }
 
 /// One Authentication frame from the access point.
@@ -33,200 +88,446 @@ fn from_access_point(transaction: u16, status: u16, body: &[u8]) -> Vec<u8> {
     frame
 }
 
-fn access_point_commit(access_point: &SaeCommit) -> Vec<u8> {
-    let mut body = [0; SAE_COMMIT_LEN];
-    access_point
-        .values()
-        .encode(
-            None,
-            oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
-            &mut body,
-        )
-        .unwrap();
-    from_access_point(1, 0, &body)
-}
-
-fn start(now: Instant) -> (StaSaeAuthentication, StaSaeTransmission) {
-    StaSaeAuthentication::new(
-        OwnAddress::new(
-            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
-        ),
-        Bssid::new(oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap())
-            .unwrap(),
-        commit(LOCAL, BSSID, 0x20),
-        SaePwe::HuntingAndPecking,
-        now,
-    )
-    .unwrap()
+/// The access point's Commit to `sent`, as a frame.
+fn answer(access_point: &mut AccessPoint, sent: &StaSaeTransmission) -> Vec<u8> {
+    let reply = access_point.commit(sent.status_code, sent.body());
+    from_access_point(1, reply.status.value(), reply.body.as_bytes())
 }
 
 #[test]
 fn a_full_exchange_yields_the_access_point_pmk() {
-    let access_point = commit(BSSID, LOCAL, 0x40);
-    let (station, sent) = start(Instant::EPOCH);
-    assert_eq!(
-        (sent.transaction, sent.status_code),
-        (
-            oer_protocols_ieee80211_wire::management::AuthenticationTransaction::SAE_COMMIT,
-            StatusCode::SUCCESS
-        )
-    );
-    let station_values = SaeCommitValues::parse(
-        sent.body(),
-        oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
-    )
-    .unwrap();
-    let StaSaeEvent::Transmit {
-        authentication: station,
-        transmission: confirm,
-    } = station.observe_management_frame(&access_point_commit(&access_point), Instant::EPOCH)
-    else {
-        panic!("station confirms after peer commit");
-    };
-    assert_eq!(
-        (confirm.transaction, confirm.status_code),
-        (
-            oer_protocols_ieee80211_wire::management::AuthenticationTransaction::SAE_CONFIRM,
-            StatusCode::SUCCESS
-        )
-    );
-    let peer = access_point.process(station_values).unwrap();
-    assert_eq!(peer.verify_peer_confirm(confirm.body()), Ok(1));
-    let StaSaeEvent::Authenticated(keys) = station.observe_management_frame(
-        &from_access_point(2, 0, &peer.own_confirm(1)),
-        Instant::EPOCH,
-    ) else {
-        panic!("authenticated");
-    };
-    assert_eq!(keys.pmkid, peer.pmkid());
-    assert!(
-        keys.pmk
-            .bind_association_security_ies(b"sae")
-            .matches(peer.pmk(), b"sae")
-    );
+    for (pwe, status) in [
+        (SaePwe::HuntingAndPecking, StatusCode::SUCCESS),
+        (SaePwe::HashToElement, StatusCode::SAE_HASH_TO_ELEMENT),
+    ] {
+        let mut access_point = access_point(PASSWORD);
+        let (mut station, sent) = start(pwe, Instant::EPOCH);
+        assert_eq!(
+            (sent.transaction, sent.status_code),
+            (AuthenticationTransaction::SAE_COMMIT, status)
+        );
+        let theirs = answer(&mut access_point, &sent);
+        assert!(matches!(
+            station.hear(&theirs, Instant::EPOCH),
+            StaSaeEvent::Going
+        ));
+        assert!(matches!(station.compute(), StaSaeEvent::Going));
+        let confirm = station.sent(Instant::EPOCH);
+        assert_eq!(
+            (confirm.transaction, confirm.status_code),
+            (AuthenticationTransaction::SAE_CONFIRM, StatusCode::SUCCESS)
+        );
+        let (accepted, theirs) = access_point.confirm(confirm.body());
+        let StaSaeEvent::Authenticated(keys) =
+            station.hear(&from_access_point(2, 0, &theirs), Instant::EPOCH)
+        else {
+            panic!("authenticated");
+        };
+        assert_eq!(keys.pmkid, accepted.pmkid);
+        assert!(
+            keys.pmk
+                .bind_association_security_ies(b"sae")
+                .matches(&accepted.pmk, b"sae")
+        );
+        over(&mut station);
+    }
+}
+
+/// The exchange is over: it owes nothing, awaits nothing and takes nothing.
+fn over(station: &mut Station) {
+    assert_eq!(station.exchange.computing(), None);
+    assert!(!station.exchange.owes_frame());
+    assert!(station.exchange.transmission(Instant::EPOCH).is_none());
+    assert!(station.exchange.operation(&station.credential).is_none());
+    assert_eq!(station.exchange.next_deadline(), None);
+    assert!(matches!(station.exchange.phase, Phase::Over));
+    assert!(matches!(
+        station.hear(&from_access_point(2, 0, &[0; 34]), Instant::EPOCH),
+        StaSaeEvent::Going
+    ));
 }
 
 #[test]
 fn an_anti_clogging_refusal_repeats_the_commit_with_the_token() {
-    let (station, first) = start(Instant::EPOCH);
-    let deadline = station.next_deadline();
-    let StaSaeEvent::Transmit {
-        authentication,
-        transmission: again,
-    } = station
-        .observe_management_frame(&from_access_point(1, 76, &[19, 0, 7, 8, 9]), Instant::EPOCH)
-    else {
-        panic!("station repeats its commit");
-    };
+    let (mut station, first) = start(SaePwe::HuntingAndPecking, Instant::EPOCH);
+    let deadline = station.exchange.next_deadline();
+    let asked = station.curve.asked;
+    assert!(matches!(
+        station.hear(&from_access_point(1, 76, &[19, 0, 7, 8, 9]), Instant::EPOCH),
+        StaSaeEvent::Going
+    ));
+    let again = station.sent(Instant::from_micros(1_000));
     assert_eq!(&again.body()[2..5], &[7, 8, 9]);
     assert_eq!(&again.body()[5..], &first.body()[2..]);
     assert_eq!(
-        authentication.next_deadline(),
+        station.exchange.next_deadline(),
         deadline,
         "repeated tokens cannot extend the bound"
     );
+    assert_eq!(station.curve.asked, asked, "nothing is computed again");
 }
 
+/// The two waits for the access point are bounded; the station's own
+/// computation is not, however late it ends.
 #[test]
-fn the_timer_is_four_seconds_then_two_after_the_confirm() {
+fn the_timer_is_four_seconds_for_a_commit_then_two_for_a_confirm() {
     let now = Instant::from_micros(1000);
-    let (station, _) = start(now);
+    let mut station = Station::new(SaePwe::HashToElement);
+    assert_eq!(station.exchange.next_deadline(), None, "ours is computed");
+    let _going = station.compute();
+    assert_eq!(station.exchange.next_deadline(), None, "ours is to go");
+    let sent = station.sent(now);
     let deadline = now.checked_add(STA_SAE_COMMIT_TIMEOUT).unwrap();
-    assert_eq!(station.next_deadline(), deadline);
-    let confirmed = deadline.checked_sub(Duration::from_micros(1)).unwrap();
-    let StaSaeEvent::Irrelevant(station) = station.on_deadline(confirmed) else {
-        panic!("not due")
-    };
-    let access_point = commit(BSSID, LOCAL, 0x40);
-    let StaSaeEvent::Transmit {
-        authentication: station,
-        ..
-    } = station.observe_management_frame(&access_point_commit(&access_point), confirmed)
-    else {
-        panic!("confirm")
-    };
-    let confirm_deadline = confirmed.checked_add(STA_SAE_CONFIRM_TIMEOUT).unwrap();
-    assert_eq!(station.next_deadline(), confirm_deadline);
-    let StaSaeEvent::Irrelevant(station) = station.on_deadline(deadline) else {
-        panic!("not due")
-    };
+    assert_eq!(station.exchange.next_deadline(), Some(deadline));
+    let last = deadline.checked_sub(Duration::from_micros(1)).unwrap();
     assert!(matches!(
-        station.on_deadline(confirm_deadline),
+        station.exchange.on_deadline(last),
+        StaSaeEvent::Going
+    ));
+    let theirs = answer(&mut access_point(PASSWORD), &sent);
+    assert!(matches!(station.hear(&theirs, last), StaSaeEvent::Going));
+    // The access point answered: what follows is the station's own time.
+    let late = deadline.checked_add(Duration::from_secs(60)).unwrap();
+    assert_eq!(station.exchange.next_deadline(), None);
+    assert!(matches!(
+        station.exchange.on_deadline(late),
+        StaSaeEvent::Going
+    ));
+    assert!(matches!(station.compute(), StaSaeEvent::Going));
+    assert_eq!(station.exchange.next_deadline(), None);
+    let _confirm = station.sent(late);
+    let deadline = late.checked_add(STA_SAE_CONFIRM_TIMEOUT).unwrap();
+    assert_eq!(station.exchange.next_deadline(), Some(deadline));
+    assert!(matches!(
+        station
+            .exchange
+            .on_deadline(deadline.checked_sub(Duration::from_micros(1)).unwrap()),
+        StaSaeEvent::Going
+    ));
+    assert!(matches!(
+        station.exchange.on_deadline(deadline),
         StaSaeEvent::Failed(StaSaeFailure::Timeout)
     ));
+    over(&mut station);
     assert_eq!(STA_SAE_COMMIT_TIMEOUT, Duration::from_secs(4));
     assert_eq!(STA_SAE_CONFIRM_TIMEOUT, Duration::from_secs(2));
 }
 
 #[test]
-fn a_wrong_password_or_a_refusal_fails() {
-    let (station, sent) = start(Instant::EPOCH);
-    let impostor = SaeCommit::new(
-        &SaePasswordElement::hunting_and_pecking(b"wrong", Eui48::new(BSSID), Eui48::new(LOCAL))
-            .unwrap(),
-        &SaeCommitSecret::new([0x40; 32]),
-        &SaeCommitSecret::new([0x41; 32]),
-    )
-    .unwrap();
-    let values = SaeCommitValues::parse(
-        sent.body(),
-        oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
-    )
-    .unwrap();
-    let StaSaeEvent::Transmit {
-        authentication: station,
-        ..
-    } = station.observe_management_frame(&access_point_commit(&impostor), Instant::EPOCH)
-    else {
-        panic!("confirm")
-    };
-    let peer = impostor.process(values).unwrap();
+fn a_commit_that_comes_at_the_deadline_is_too_late() {
+    let (mut station, sent) = start(SaePwe::HashToElement, Instant::EPOCH);
+    let theirs = answer(&mut access_point(PASSWORD), &sent);
+    let deadline = station.exchange.next_deadline().unwrap();
     assert!(matches!(
-        station.observe_management_frame(
-            &from_access_point(2, 0, &peer.own_confirm(1)),
-            Instant::EPOCH
-        ),
-        StaSaeEvent::Failed(StaSaeFailure::Protocol(SaeError::ConfirmMismatch))
-    ));
-    let (station, _) = start(Instant::EPOCH);
-    assert!(matches!(
-        station.observe_management_frame(&from_access_point(1, 77, &[20, 0]), Instant::EPOCH),
-        StaSaeEvent::Failed(StaSaeFailure::Rejected {
-            status_code:
-                oer_protocols_ieee80211_wire::status::StatusCode::UNSUPPORTED_FINITE_CYCLIC_GROUP
-        })
-    ));
-    let (station, _) = start(Instant::EPOCH);
-    assert!(matches!(
-        station.observe_management_frame(&from_access_point(1, 126, &[]), Instant::EPOCH),
-        StaSaeEvent::Failed(StaSaeFailure::Protocol(SaeError::Malformed))
+        station.hear(&theirs, deadline),
+        StaSaeEvent::Failed(StaSaeFailure::Timeout)
     ));
 }
 
+/// Another password ends at the access point's Confirm.
 #[test]
-fn deadline_overflow_refuses_before_issuing_a_commit() {
-    let result = StaSaeAuthentication::new(
-        OwnAddress::new(
-            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
-        ),
-        Bssid::new(oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap())
-            .unwrap(),
-        commit(LOCAL, BSSID, 0x20),
-        SaePwe::HuntingAndPecking,
-        Instant::from_micros(u64::MAX),
+fn a_wrong_password_or_a_refusal_fails() {
+    let (mut station, sent) = start(SaePwe::HashToElement, Instant::EPOCH);
+    let theirs = answer(&mut access_point(b"wrong"), &sent);
+    let _going = station.hear(&theirs, Instant::EPOCH);
+    assert!(matches!(station.compute(), StaSaeEvent::Going));
+    let _confirm = station.sent(Instant::EPOCH);
+    assert!(matches!(
+        station.hear(&from_access_point(2, 0, &[1; 34]), Instant::EPOCH),
+        StaSaeEvent::Failed(StaSaeFailure::Protocol(SaeError::ConfirmMismatch))
+    ));
+    over(&mut station);
+    let (mut station, _) = start(SaePwe::HuntingAndPecking, Instant::EPOCH);
+    assert!(matches!(
+        station.hear(&from_access_point(1, 77, &[20, 0]), Instant::EPOCH),
+        StaSaeEvent::Failed(StaSaeFailure::Rejected {
+            status_code: StatusCode::UNSUPPORTED_FINITE_CYCLIC_GROUP
+        })
+    ));
+    over(&mut station);
+    let (mut station, _) = start(SaePwe::HuntingAndPecking, Instant::EPOCH);
+    assert!(matches!(
+        station.hear(&from_access_point(1, 126, &[]), Instant::EPOCH),
+        StaSaeEvent::Failed(StaSaeFailure::Protocol(SaeError::Malformed))
+    ));
+    over(&mut station);
+}
+
+/// Our Commit sent back is not the access point's; one with a number out of
+/// its range or a point off the curve ends the exchange.
+#[test]
+fn a_reflected_commit_answers_nothing_and_a_bad_one_ends_the_exchange() {
+    let bad = |change: &dyn Fn(&mut [u8])| {
+        let (mut station, sent) = start(SaePwe::HashToElement, Instant::EPOCH);
+        let deadline = station.exchange.next_deadline();
+        let mirrored = from_access_point(1, 126, sent.body());
+        assert!(matches!(
+            station.hear(&mirrored, Instant::EPOCH),
+            StaSaeEvent::Going
+        ));
+        assert_eq!(station.exchange.next_deadline(), deadline);
+        assert_eq!(station.exchange.computing(), None);
+        let mut theirs = answer(&mut access_point(PASSWORD), &sent);
+        change(&mut theirs[30..]);
+        let event = match station.hear(&theirs, Instant::EPOCH) {
+            StaSaeEvent::Going => station.compute(),
+            event => event,
+        };
+        let StaSaeEvent::Failed(reason) = event else {
+            panic!("a bad Commit");
+        };
+        over(&mut station);
+        reason
+    };
+    assert_eq!(
+        bad(&|body| body[2..34].fill(0)),
+        StaSaeFailure::Protocol(SaeError::InvalidScalar)
     );
-    assert!(matches!(result, Err(StaSaeFailure::DeadlineOverflow)));
+    assert_eq!(
+        bad(&|body| body[34..66].fill(0xff)),
+        StaSaeFailure::Protocol(SaeError::InvalidElement)
+    );
+    assert_eq!(
+        bad(&|body| body[97] ^= 1),
+        StaSaeFailure::Protocol(SaeError::InvalidElement)
+    );
+}
+
+/// An engine that stops at each operation in turn, by both methods: the
+/// exchange ends by the station's own fault and asks for nothing more.
+#[test]
+fn a_stop_at_each_operation_ends_the_exchange_and_is_no_wrong_password() {
+    for (pwe, own) in METHODS.into_iter().zip([42, 2]) {
+        for stop in 0..own + 4 {
+            let mut station = Station::new(pwe);
+            station.curve.stop = Some(stop);
+            let mut event = station.compute();
+            if matches!(event, StaSaeEvent::Going) {
+                assert_eq!(station.curve.asked, own);
+                let sent = station.sent(Instant::EPOCH);
+                let theirs = answer(&mut access_point(PASSWORD), &sent);
+                let _going = station.hear(&theirs, Instant::EPOCH);
+                event = station.compute();
+            }
+            assert!(matches!(
+                event,
+                StaSaeEvent::Failed(StaSaeFailure::EngineStopped)
+            ));
+            assert_eq!(station.curve.asked, stop + 1);
+            over(&mut station);
+        }
+    }
+}
+
+/// What comes before our Commit went is not of this exchange, a disconnect
+/// among it; one that comes while the keys are computed ends it.
+#[test]
+fn an_access_point_ends_only_an_exchange_it_knows_of() {
+    let mut disconnect = from_access_point(3, 0, &[]);
+    disconnect[0] = 0xc0;
+    let mut station = Station::new(SaePwe::HashToElement);
+    for _ in 0..2 {
+        assert!(matches!(
+            station.hear(&disconnect, Instant::EPOCH),
+            StaSaeEvent::Going
+        ));
+        let _going = station.compute();
+    }
+    let sent = station.sent(Instant::EPOCH);
+    let theirs = answer(&mut access_point(PASSWORD), &sent);
+    let _going = station.hear(&theirs, Instant::EPOCH);
+    assert_eq!(station.exchange.computing(), Some(SaeComputing::Owed));
+    assert!(matches!(
+        station.hear(&disconnect, Instant::EPOCH),
+        StaSaeEvent::Failed(StaSaeFailure::PeerDisconnect { .. })
+    ));
+    over(&mut station);
+}
+
+/// An exchange that ends with its operation on its way still says so, and has
+/// nothing else left.
+#[test]
+fn an_exchange_that_ends_while_it_computes_leaves_its_operation() {
+    let mut disconnect = from_access_point(3, 0, &[]);
+    disconnect[0] = 0xc0;
+    let (mut station, sent) = start(SaePwe::HashToElement, Instant::EPOCH);
+    let theirs = answer(&mut access_point(PASSWORD), &sent);
+    let _going = station.hear(&theirs, Instant::EPOCH);
+    let operation = station.exchange.operation(&station.credential).unwrap();
+    let completion = station.curve.run(operation);
+    assert!(matches!(
+        station.hear(&disconnect, Instant::EPOCH),
+        StaSaeEvent::Failed(StaSaeFailure::PeerDisconnect { .. })
+    ));
+    assert!(matches!(station.exchange.phase, Phase::Abandoned));
+    assert_eq!(station.exchange.computing(), Some(SaeComputing::Out));
+    assert!(station.exchange.operation(&station.credential).is_none());
+    assert!(matches!(
+        station
+            .exchange
+            .completed(completion, &station.credential, &mut Draws(0)),
+        StaSaeEvent::Going
+    ));
+    over(&mut station);
+}
+
+#[test]
+fn deadline_overflow_refuses_before_issuing_a_frame() {
+    let mut station = Station::new(SaePwe::HashToElement);
+    let _going = station.compute();
+    assert_eq!(
+        station
+            .exchange
+            .transmission(Instant::from_micros(u64::MAX)),
+        Some(Err(StaSaeFailure::DeadlineOverflow))
+    );
+    over(&mut station);
 }
 
 #[test]
 fn confirmation_deadline_overflow_keeps_no_live_exchange() {
-    let (station, _) = start(Instant::from_micros(u64::MAX - 4_000_000));
-    let peer = commit(BSSID, LOCAL, 0x40);
+    let (mut station, sent) = start(
+        SaePwe::HashToElement,
+        Instant::from_micros(u64::MAX - 4_000_000),
+    );
+    let theirs = answer(&mut access_point(PASSWORD), &sent);
+    let late = Instant::from_micros(u64::MAX - 1_000_000);
+    let _going = station.hear(&theirs, late);
+    assert!(matches!(station.compute(), StaSaeEvent::Going));
+    assert_eq!(
+        station.exchange.transmission(late),
+        Some(Err(StaSaeFailure::DeadlineOverflow))
+    );
+    over(&mut station);
+}
+
+/// Where the access point's Confirm comes: before each of the keys' four
+/// operations, while each is out, and when ours is to go.
+const POINTS: usize = 9;
+
+/// Take a station by `pwe` to its Confirm with `early` heard at each point
+/// `at` names, and hand that Confirm out.
+fn confirming(
+    pwe: SaePwe,
+    early: &dyn Fn(&Eager, usize) -> Option<Vec<u8>>,
+) -> (Station, Result<(), StaSaeFailure>) {
+    let (mut station, sent) = start(pwe, Instant::EPOCH);
+    let eager = Eager::new(BSSID, LOCAL, &station.credential, pwe, sent.body());
+    let theirs = from_access_point(1, sent.status_code.value(), &eager.commit);
+    let _going = station.hear(&theirs, Instant::EPOCH);
+    for point in 0..POINTS {
+        let completion = if point % 2 == 1 {
+            let operation = station.exchange.operation(&station.credential).unwrap();
+            Some(station.curve.run(operation))
+        } else {
+            None
+        };
+        if let Some(body) = early(&eager, point) {
+            let event = station.hear(&from_access_point(2, 0, &body), Instant::EPOCH);
+            if let StaSaeEvent::Failed(reason) = event {
+                return (station, Err(reason));
+            }
+        }
+        // Nothing of it is read before ours went.
+        assert!(matches!(station.exchange.read_early(), StaSaeEvent::Going));
+        if let Some(completion) = completion {
+            let event = station
+                .exchange
+                .completed(completion, &station.credential, &mut Draws(0));
+            assert!(matches!(event, StaSaeEvent::Going));
+        }
+    }
+    assert_eq!(station.exchange.computing(), None);
+    let _confirm = station.sent(Instant::EPOCH);
+    (station, Ok(()))
+}
+
+/// An access point that answers with its Commit and its Confirm together, at
+/// whatever point of the computation the Confirm is heard.
+#[test]
+fn a_confirm_that_comes_before_ours_went_is_read_once_it_did() {
+    for pwe in METHODS {
+        for heard_at in 0..POINTS {
+            let (mut station, went) = confirming(pwe, &|eager, point| {
+                (point == heard_at).then(|| eager.confirm.clone())
+            });
+            assert_eq!(went, Ok(()));
+            assert_eq!(station.exchange.next_deadline(), None, "it is here");
+            assert!(
+                matches!(station.exchange.read_early(), StaSaeEvent::Authenticated(_)),
+                "{pwe:?} at {heard_at}"
+            );
+            over(&mut station);
+        }
+    }
+}
+
+/// The last one that came counts, and a wrong one ends the attempt when ours
+/// went, as one that comes after it does.
+#[test]
+fn the_last_early_confirm_counts_and_a_wrong_one_ends_the_attempt() {
+    let wrong = |eager: &Eager| {
+        let mut body = eager.confirm.clone();
+        body[2] ^= 1;
+        body
+    };
+    let (mut station, _) = confirming(SaePwe::HashToElement, &|eager, point| match point {
+        1 => Some(wrong(eager)),
+        4 => Some(eager.confirm.clone()),
+        _ => None,
+    });
     assert!(matches!(
-        station.observe_management_frame(
-            &access_point_commit(&peer),
-            Instant::from_micros(u64::MAX - 1_000_000)
-        ),
-        StaSaeEvent::Failed(StaSaeFailure::DeadlineOverflow)
+        station.exchange.read_early(),
+        StaSaeEvent::Authenticated(_)
+    ));
+    let (mut station, _) = confirming(SaePwe::HashToElement, &|eager, point| match point {
+        1 => Some(eager.confirm.clone()),
+        8 => Some(wrong(eager)),
+        _ => None,
+    });
+    assert!(matches!(
+        station.exchange.read_early(),
+        StaSaeEvent::Failed(StaSaeFailure::Protocol(SaeError::ConfirmMismatch))
+    ));
+    over(&mut station);
+    // A body that is none ends it at once, whatever the keys will be.
+    for point in [0, 8] {
+        let (mut station, went) = confirming(SaePwe::HashToElement, &|eager, at| {
+            (at == point).then(|| eager.confirm[..33].to_vec())
+        });
+        assert_eq!(went, Err(StaSaeFailure::Protocol(SaeError::Malformed)));
+        over(&mut station);
+    }
+}
+
+/// A refusal of a Confirm that did not go is nothing, and one that comes with
+/// none early is awaited for its two seconds.
+#[test]
+fn an_early_refusal_is_ignored_and_a_slow_access_point_is_awaited() {
+    let (mut station, sent) = start(SaePwe::HashToElement, Instant::EPOCH);
+    let eager = Eager::new(
+        BSSID,
+        LOCAL,
+        &station.credential,
+        SaePwe::HashToElement,
+        sent.body(),
+    );
+    let _going = station.hear(&from_access_point(1, 126, &eager.commit), Instant::EPOCH);
+    assert!(matches!(
+        station.hear(&from_access_point(2, 15, &[]), Instant::EPOCH),
+        StaSaeEvent::Going
+    ));
+    assert!(matches!(station.compute(), StaSaeEvent::Going));
+    let _confirm = station.sent(Instant::EPOCH);
+    assert!(matches!(station.exchange.read_early(), StaSaeEvent::Going));
+    let last = station
+        .exchange
+        .next_deadline()
+        .unwrap()
+        .checked_sub(Duration::from_micros(1))
+        .unwrap();
+    assert!(matches!(
+        station.hear(&from_access_point(2, 0, &eager.confirm), last),
+        StaSaeEvent::Authenticated(_)
     ));
 }

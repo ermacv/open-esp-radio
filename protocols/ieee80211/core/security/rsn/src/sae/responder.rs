@@ -17,6 +17,17 @@
 //! - Places are given in the order of arrival, and the present exchange goes
 //!   to its end before the next one begins.
 //!
+//! # A Confirm never comes early
+//!
+//! DEPARTURE: our Commit goes when the keys of both are there. A station
+//! answers it with its Confirm as soon as its own keys are, and repeats
+//! nothing: one that met our computation would be lost, and the exchange with
+//! it. It costs the time both sides would compute side by side. SOURCE: the
+//! vendor sends its Commit first and computes then, and a Confirm waits in its
+//! task's queue meanwhile (`components/wpa_supplicant/src/ap/ieee802_11.c`,
+//! `sae_sm_step`; `esp_supplicant/src/esp_wpa3.c`, `esp_wpa3_hostap_task`, of
+//! the revision below).
+//!
 //! # An engine that stops
 //!
 //! An operation that ends in a stop ends its exchange with status 1. Nothing
@@ -33,7 +44,7 @@
 //! SOURCE: ESP-IDF `7b9cc1ac79f865983f59bb8ff3ff43eb74ff1dbe`
 //! `components/wpa_supplicant/src/ap/ieee802_11.c` (`handle_auth_sae`,
 //! `sae_sm_step`, `use_sae_anti_clogging`) and
-//! `esp_supplicant/src/esp_wpa3.c`, whose answers these are but for the three
+//! `esp_supplicant/src/esp_wpa3.c`, whose answers these are but for the
 //! departures marked below.
 
 use oer_portable_bounded::Index;
@@ -50,8 +61,8 @@ use oer_protocols_ieee80211_wire::status::StatusCode;
 
 use super::anti_clogging::{SaeTokenKey, SaeTokenPeriod, SaeTokenRefused};
 use super::computation::{
-    Claimed, ElementPart, KeysPart, OwnCommit, OwnPart, PeerCommit, Progress, SaeCredential,
-    SaeFailure,
+    Asking, Claimed, ElementPart, KeysPart, OwnCommit, OwnPart, PeerCommit, Progress,
+    SaeCredential, SaeFailure,
 };
 use super::{Eui48, Pmk, Pmkid, SAE_CONFIRM_LEN, SAE_PRIME_LEN, SaeError, SaeKeys};
 
@@ -92,13 +103,6 @@ enum Turn {
     Out,
 }
 
-/// Whether an operation was handed out.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Asking {
-    Owed,
-    Out,
-}
-
 /// Whether a frame of the exchange is still to be handed out.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Say {
@@ -125,13 +129,13 @@ enum Computing {
         commit: PeerCommit,
         part: OwnPart,
     },
-    /// The keys. Our Commit is there and goes while they are computed.
+    /// The keys. Our Commit is there and waits for them: a station that has
+    /// it may answer at once, and its Confirm needs them.
     Keys {
         peer: IndividualAddress,
         method: SaePwe,
         commit: PeerCommit,
         own: OwnCommit,
-        say: Say,
         part: KeysPart,
     },
 }
@@ -461,21 +465,29 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
             }
             Err(SaeCommitRefusal::Unspecified) => return self.refusal.owe(unspecified),
         };
-        let Some(commit) = Claimed::new(received.values, received.rejected_groups) else {
+        let Ok(commit) = Claimed::new(received.values, received.rejected_groups) else {
             return self.refusal.owe(unspecified);
         };
         let present = self.place_of(peer);
+        // The station repeats its Commit because it did not hear ours: the
+        // keys of both are there, and a Confirm to ours may be on its way.
+        if let Some(place) = present
+            && let Exchange::Committed {
+                method: answered,
+                keys,
+                say,
+                ..
+            } = place.slot(&mut self.exchanges)
+            && *answered == method
+            && keys.peer == received.values
+        {
+            *say = Say::Owed;
+            return SaeReceived::Taken;
+        }
         // Whether the station needs no token: it was answered already, or its
         // earlier Commit waits in the place this one takes.
         let known = match present.map(|place| place.entry(&self.exchanges)) {
-            Some(Exchange::Computing(computing, _)) => {
-                return SaeReceived::Dropped(match computing {
-                    Computing::Keys { own, .. } if own.values == received.values => {
-                        SaeDrop::Reflected
-                    }
-                    _ => SaeDrop::State,
-                });
-            }
+            Some(Exchange::Computing(..)) => return SaeReceived::Dropped(SaeDrop::State),
             Some(Exchange::Committed { own, .. }) if own.values == received.values => {
                 return SaeReceived::Dropped(SaeDrop::Reflected);
             }
@@ -697,17 +709,7 @@ impl<const EXCHANGES: usize> SaeResponder<EXCHANGES> {
                     };
                     return Some(SaeReply::refusal_of(peer, transaction, status));
                 }
-                Exchange::Computing(
-                    Computing::Keys {
-                        peer,
-                        method,
-                        own,
-                        say: say @ Say::Owed,
-                        ..
-                    },
-                    _,
-                )
-                | Exchange::Committed {
+                Exchange::Committed {
                     peer,
                     method,
                     own,
@@ -940,7 +942,6 @@ impl Admitted {
                     method,
                     commit,
                     own,
-                    say: Say::Owed,
                     part: KeysPart::Product,
                 },
                 None => Computing::Own {
@@ -989,7 +990,6 @@ impl Computing {
                         method,
                         commit,
                         own,
-                        say: Say::Owed,
                         part: KeysPart::Product,
                     },
                 }
@@ -999,7 +999,6 @@ impl Computing {
                 method,
                 commit,
                 own,
-                say,
                 part,
             } => match part.completed(completion, &own, &commit)? {
                 Progress::Next(part) => Self::Keys {
@@ -1007,7 +1006,6 @@ impl Computing {
                     method,
                     commit,
                     own,
-                    say,
                     part,
                 },
                 Progress::Done(keys) => {
@@ -1016,7 +1014,7 @@ impl Computing {
                         method,
                         own,
                         keys,
-                        say,
+                        say: Say::Owed,
                         until,
                     });
                 }

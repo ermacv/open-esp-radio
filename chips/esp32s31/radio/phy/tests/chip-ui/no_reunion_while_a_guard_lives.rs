@@ -26,16 +26,15 @@ pub async fn reunite<T>(
         &mut partitions.analog,
         timer,
     );
-    let Ok(registered) =
+    let Ok(phy) =
         oer_chips_esp32s31_radio_phy::register(place, &sensor, NoopPhyObserver).await
     else {
         return;
     };
-    let open = registered.open;
     #[cfg(ui_reject)]
     let _hardware = RadioHardware::reunite(
         shared,     // ui-error: E0505
         partitions, // ui-error: E0505
     );
-    let _ = open.state();
+    let _ = phy.state();
 }

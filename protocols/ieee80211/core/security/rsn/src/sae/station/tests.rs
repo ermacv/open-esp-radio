@@ -1,0 +1,215 @@
+//! The station's three computations against SAE with whole points.
+
+use std::vec::Vec;
+
+use oer_portable_crypto::random::RandomRefused;
+use oer_protocols_ieee80211_wire::sae::SAE_ELEMENT_LEN;
+
+use super::super::token::tests::{Curve, derive};
+use super::super::whole::{SaeCommit, SaeCommitSecret, SaePasswordElement, SaePasswordToken};
+use super::super::{SAE_PRIME_LEN, SaePassword};
+use super::*;
+
+const SSID: &[u8] = b"byteme";
+const PASSWORD: &[u8] = b"mekmitasdigoat";
+const STATION: Eui48 = Eui48::new([2, 0, 0, 0, 0, 1]);
+const AP: Eui48 = Eui48::new([2, 0, 0, 0, 0, 0xa0]);
+const METHODS: [SaePwe; 2] = [SaePwe::HashToElement, SaePwe::HuntingAndPecking];
+
+/// Draws of one octet each, or a source that gives none.
+struct Random(Option<u8>);
+
+impl RandomSource for Random {
+    fn fill(&mut self, octets: &mut [u8]) -> Result<(), RandomRefused> {
+        let next = self.0.as_mut().ok_or(RandomRefused)?;
+        *next += 1;
+        octets.fill(*next);
+        Ok(())
+    }
+}
+
+fn credential() -> SaeCredential {
+    SaeCredential {
+        password: SaePassword::new(PASSWORD).unwrap(),
+        token: derive(SSID, PASSWORD, None, &mut Curve::new(None)).unwrap(),
+    }
+}
+
+/// The operation `committing` owes, computed on `curve`: one is out at a
+/// time.
+fn own_step(
+    committing: &mut SaeCommitting,
+    credential: &SaeCredential,
+    curve: &mut Curve,
+) -> Completion<StationAsker> {
+    assert_eq!(committing.computing(), SaeComputing::Owed);
+    let completion = curve.run(committing.operation(credential).unwrap());
+    assert_eq!(committing.computing(), SaeComputing::Out);
+    assert!(committing.operation(credential).is_none());
+    completion
+}
+
+fn committed(method: SaePwe, curve: &mut Curve) -> Result<SaeCommitted, SaeFailure> {
+    let credential = credential();
+    let mut committing = SaeCommitting::new(&credential, method, STATION, AP).unwrap();
+    loop {
+        let completion = own_step(&mut committing, &credential, curve);
+        match committing.completed(completion, &credential, &mut Random(Some(0x20)))? {
+            Progress::Next(next) => committing = next,
+            Progress::Done(committed) => return Ok(committed),
+        }
+    }
+}
+
+/// The same of the keys.
+fn key_step(keying: &mut SaeKeying, curve: &mut Curve) -> Completion<StationAsker> {
+    assert_eq!(keying.computing(), SaeComputing::Owed);
+    let completion = curve.run(keying.operation().unwrap());
+    assert_eq!(keying.computing(), SaeComputing::Out);
+    assert!(keying.operation().is_none());
+    completion
+}
+
+fn keyed(mut keying: SaeKeying, curve: &mut Curve) -> Result<SaeKeys, SaeFailure> {
+    loop {
+        let completion = key_step(&mut keying, curve);
+        match keying.completed(completion)? {
+            Progress::Next(next) => keying = next,
+            Progress::Done(keys) => return Ok(keys),
+        }
+    }
+}
+
+/// The access point, which computes with whole points.
+fn access_point(method: SaePwe) -> SaeCommit {
+    let element = match method {
+        SaePwe::HashToElement => SaePasswordToken::derive(SSID, PASSWORD, None)
+            .unwrap()
+            .password_element(AP, STATION),
+        SaePwe::HuntingAndPecking => {
+            SaePasswordElement::hunting_and_pecking(PASSWORD, AP, STATION).unwrap()
+        }
+    };
+    let secret = |octet| SaeCommitSecret::new([octet; 32]);
+    SaeCommit::new(&element, &secret(0x40), &secret(0x41)).unwrap()
+}
+
+/// The operations of the own Commit, and those of the keys.
+fn sequence(method: SaePwe) -> (Vec<&'static str>, [&'static str; 4]) {
+    let mut own = Vec::new();
+    match method {
+        SaePwe::HashToElement => own.push("multiply"),
+        SaePwe::HuntingAndPecking => {
+            own.extend([const { "root" }; 40]);
+            own.push("check");
+        }
+    }
+    own.push("multiply");
+    (own, ["check", "multiply", "add", "multiply"])
+}
+
+#[test]
+fn a_station_shares_its_keys_with_an_access_point_of_whole_points() {
+    for method in METHODS {
+        let (own, keys) = sequence(method);
+        let mut curve = Curve::new(None);
+        let committed = committed(method, &mut curve).unwrap();
+        assert_eq!(curve.asked, own);
+        let peer = access_point(method);
+        let theirs = peer.process(*committed.values()).unwrap();
+        let claim = committed.offered(peer.values()).unwrap();
+        let mut curve = Curve::new(None);
+        let ours = keyed(committed.keying(claim), &mut curve).unwrap();
+        assert_eq!(curve.asked, keys);
+        assert_eq!(ours.pmk().as_bytes(), theirs.pmk().as_bytes());
+        assert_eq!(ours.pmkid(), theirs.pmkid());
+        assert_eq!(theirs.verify_peer_confirm(&ours.own_confirm(1)), Ok(1));
+        assert_eq!(ours.verify_peer_confirm(&theirs.own_confirm(1)), Ok(1));
+    }
+}
+
+#[test]
+fn a_stop_at_each_operation_ends_the_exchange_and_nothing_is_asked_again() {
+    for method in METHODS {
+        let (own, keys) = sequence(method);
+        for stop in 0..own.len() {
+            let mut curve = Curve::new(Some(stop));
+            assert_eq!(
+                committed(method, &mut curve).err(),
+                Some(SaeFailure::EngineStopped)
+            );
+            assert_eq!(curve.asked, own[..=stop]);
+        }
+        for stop in 0..keys.len() {
+            let committed = committed(method, &mut Curve::new(None)).unwrap();
+            let claim = committed.offered(access_point(method).values()).unwrap();
+            let mut curve = Curve::new(Some(stop));
+            assert_eq!(
+                keyed(committed.keying(claim), &mut curve).err(),
+                Some(SaeFailure::EngineStopped)
+            );
+            assert_eq!(curve.asked, keys[..=stop]);
+        }
+    }
+}
+
+/// What the access point's Commit is, before an operation is asked for it.
+#[test]
+fn a_commit_out_of_range_is_refused_and_ones_own_is_known() {
+    let committed = committed(SaePwe::HashToElement, &mut Curve::new(None)).unwrap();
+    assert_eq!(
+        committed.offered(*committed.values()).err(),
+        Some(SaeError::Reflection)
+    );
+    let good = access_point(SaePwe::HashToElement).values();
+    for scalar in [[0; SAE_PRIME_LEN], [0xff; SAE_PRIME_LEN]] {
+        assert_eq!(
+            committed.offered(SaeCommitValues { scalar, ..good }).err(),
+            Some(SaeError::InvalidScalar)
+        );
+    }
+    let mut one = [0; SAE_PRIME_LEN];
+    one[SAE_PRIME_LEN - 1] = 1;
+    assert_eq!(
+        committed
+            .offered(SaeCommitValues {
+                scalar: one,
+                ..good
+            })
+            .err(),
+        Some(SaeError::InvalidScalar)
+    );
+    assert_eq!(
+        committed
+            .offered(SaeCommitValues {
+                element: [0xff; SAE_ELEMENT_LEN],
+                ..good
+            })
+            .err(),
+        Some(SaeError::InvalidElement)
+    );
+    // A point off the curve costs one check.
+    let mut off = good;
+    off.element[SAE_ELEMENT_LEN - 1] ^= 1;
+    let claim = committed.offered(off).unwrap();
+    let mut curve = Curve::new(None);
+    assert_eq!(
+        keyed(committed.keying(claim), &mut curve).err(),
+        Some(SaeFailure::PointOffCurve)
+    );
+    assert_eq!(curve.asked, ["check"]);
+}
+
+#[test]
+fn a_source_without_numbers_makes_no_commit() {
+    let credential = credential();
+    let mut committing =
+        SaeCommitting::new(&credential, SaePwe::HashToElement, STATION, AP).unwrap();
+    let completion = Curve::new(None).run(committing.operation(&credential).unwrap());
+    assert_eq!(
+        committing
+            .completed(completion, &credential, &mut Random(None))
+            .err(),
+        Some(SaeFailure::NoRandom)
+    );
+}

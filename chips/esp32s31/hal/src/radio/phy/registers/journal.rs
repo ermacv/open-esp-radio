@@ -186,19 +186,22 @@ fn lend<'l, A: Answers, M: Copy, R>(
     ))
 }
 
-/// The PHY's module over `memories` of `log`, lent to `run`: a radio
-/// domain placed over the journal, with the PHY's right and the analog
-/// bus, its modem clocks free. What a test of the module's frames, and of
-/// the PHY's take-down over them, runs on.
+/// The PHY's module and the temperature sensor's device over `memories` of
+/// `log`, given to `run`: a radio domain placed over the journal, with the
+/// PHY's right and the analog bus, its modem clocks free. What a test of the
+/// module's frames, and of the PHY's owner's operations over them, runs on.
 pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
     memories: RadioMemories,
-    run: impl FnOnce(&mut crate::radio::domain::PhyModule<'_, JournalPlacement<'l, A, M>>) -> R,
+    run: impl FnOnce(
+        crate::radio::domain::PhyModule<'_, JournalPlacement<'l, A, M>>,
+        TemperatureDevice<JournalPlacement<'l, A, M>>,
+    ) -> R,
 ) -> Result<R, HostTooSmall> {
     let Parts {
         registers,
         mut bus,
-        sensor: _,
+        sensor,
     } = parts(log, memories)?;
     let coexistence = crate::radio::modem::ownership::GrantTimerBlock {
         phy_grant_protect_timer: pac::coex::PhyGrantProtectTimer::new(Block::hooked(
@@ -226,7 +229,7 @@ pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
         PhyRouteState::new(crate::radio::phy::registration::PhyRegistration::new()),
     );
     let mut right = crate::radio::domain::PhyStateRight::issued();
-    let answer = run(&mut radio.phy_module(&mut right, &mut bus));
+    let answer = run(radio.phy_module(&mut right, &mut bus), sensor);
     right.returned();
     Ok(answer)
 }

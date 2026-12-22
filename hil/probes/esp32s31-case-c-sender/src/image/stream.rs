@@ -569,7 +569,7 @@ impl<'id> Sender<'_, 'id> {
                 Publishing::Nothing => return Err((tx_phase::STREAM, 4)),
             }
             let end = now
-                .checked_add(Duration::from_millis(BOUND_MS.into()))
+                .checked_add(Duration::from_millis(BOUND_MS))
                 .ok_or((tx_phase::END, 0))?;
             let mut told = Told::default();
             let window = loop {

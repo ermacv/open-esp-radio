@@ -17,7 +17,8 @@ use oer_protocols_network_wire::transport::{Ports, UdpHeader};
 use crate::{
     Block, BlockPlace, Brand, CommandState, Core, CoreBrand, Eviction, GROUPS, Group, GroupsFull,
     Interface, InterfaceError, LoansRefused, LocalNetwork, NetEvent, NetworkClaim, NetworkOwner,
-    NotLent, OpenRefused, Outcome, Pool, Remote, SendRefusal, Unsent, claim, with_local_network,
+    NoServer, NotLent, OpenRefused, Outcome, Pool, Remote, SendRefusal, Unsent, claim,
+    with_local_network,
 };
 use oer_protocols_network_port::{Class, FramePort, Unpublished};
 
@@ -475,15 +476,15 @@ fn running<B: core::fmt::Debug>(state: CommandState<B>) -> crate::CommandId<B> {
 #[test]
 fn an_interface_refuses_what_cannot_be() {
     assert_eq!(
-        Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 33, None, 1500),
+        Interface::<NoServer>::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 33, None, 1500),
         Err(InterfaceError::Prefix(33))
     );
     assert_eq!(
-        Interface::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 67),
+        Interface::<NoServer>::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), 24, None, 67),
         Err(InterfaceError::Mtu(67))
     );
     assert_eq!(
-        Interface::new(
+        Interface::<NoServer>::new(
             Eui48::new(LOCAL),
             Ipv4Address::new(OUR_IP),
             24,
@@ -1356,6 +1357,48 @@ fn an_arp_packet_for_another_makes_no_entry() {
     });
 }
 
+/// A probe asks whether an address is taken, from a station that has none
+/// yet (RFC 5227, 2.1.1): it is answered, and its sender's 0.0.0.0 enters no
+/// table, so both entries here stay for the peers that ask after it.
+#[test]
+fn a_probe_for_our_address_is_answered_and_its_sender_enters_no_table() {
+    const OTHER_IP: [u8; 4] = [192, 0, 2, 3];
+    world!(|stack| {
+        let probe = arp_frame(Operation::Request, (MOVED, [0; 4]), OUR_IP);
+        stack.input(at(0), &probe, &mut ());
+        send_next(stack, at(0)).unwrap();
+        let (header, payload) = EthernetHeader::parse(&stack.port_mut().sent[0]).unwrap();
+        assert_eq!(header.destination, Eui48::new(MOVED));
+        let answer = Arp::parse(payload).unwrap().unwrap();
+        assert_eq!(answer.operation, Operation::Reply);
+        assert_eq!(answer.sender_protocol, Ipv4Address::new(OUR_IP));
+        let other = [2, 0, 0, 0, 0, 4];
+        for sender in [(PEER, PEER_IP), (other, OTHER_IP)] {
+            stack.input(
+                at(0),
+                &arp_frame(Operation::Request, sender, OUR_IP),
+                &mut (),
+            );
+            send_next(stack, at(0)).unwrap();
+        }
+        let socket = stack.open(5000, best_effort()).unwrap();
+        for (address, hardware) in [(PEER_IP, PEER), (OTHER_IP, other)] {
+            let block = filled(stack.pool(), b"x");
+            let remote = Remote {
+                address: Ipv4Address::new(address),
+                port: 7,
+            };
+            let _command = stack.send(at(1), &socket, remote, block).unwrap();
+            let demand = stack.poll_demand(at(1)).unwrap();
+            assert_eq!(demand.ready().class, Class::Data, "{address:?} is known");
+            assert_eq!(demand.ready().peer, Eui48::new(hardware));
+            stack
+                .transmit(at(1), demand.grant(), unproduced, &())
+                .unwrap();
+        }
+    });
+}
+
 #[test]
 fn a_datagram_reaches_its_socket_and_its_block_is_the_applications() {
     world!(|stack| {
@@ -1905,7 +1948,7 @@ type LoanCore<B> = Core<'static, B, SIZE, 1, 1, 1, 1>;
 
 fn next_core<B>(mut pool: Blocks<B>, brand: CoreBrand<B>) -> (Blocks<B>, CoreBrand<B>) {
     let core: LoanCore<B> = Core::new(brand, interface(OUR_IP, 24, None));
-    let (_results, brand) = core.retire(&mut pool);
+    let (_results, brand, _no_server) = core.retire(&mut pool);
     (pool, brand)
 }
 
@@ -2076,6 +2119,7 @@ mod lending;
 mod materialised;
 mod prepared;
 mod produced;
+mod serving;
 
 /// A handle of a retired core sends nothing through the next core's socket
 /// in the same slot, and reads nothing of its results.

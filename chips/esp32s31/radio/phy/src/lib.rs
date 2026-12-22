@@ -28,18 +28,18 @@
 //! live above this layer.
 //!
 //! Start with [`PhyConfig`] and the registration state machine. The PHY has
-//! one owner ([`owner`]): it holds the place of the PHY's
-//! state, which a registration fills, and the proof of RF open or closed.
+//! one owner ([`Phy`], the guard a registration gives over [`PhyPlace`]):
+//! the place holds the PHY's state, which a registration fills, and RF's.
 //!
 //! # Ownership and cancellation
 //!
 //! Registration, tracking, RF close, and retained wake are hardware
-//! transactions. A failure returns its leaf cause and has consumed its proof
-//! of RF. The lifecycle and tracking futures consume the radio domain and
-//! return it with their typed result. A failure, or a future let go before
-//! its end, drops the PHY's core, whose destructor takes the PHY down
-//! ([`owner`]). A calibration that changes a field the registration set is
-//! a level whose take-down writes the registration's value back.
+//! transactions. A failure returns its leaf cause and leaves RF out
+//! ([`Rf::Out`]), as a future let go before its end does: no operation is
+//! offered, and the PHY goes down when its guard ends. A failed registration
+//! takes the PHY down at once: the guard is in it. A calibration that
+//! changes a field the registration set is a level whose take-down writes
+//! the registration's value back.
 //!
 //! Timing types identify raw ticks, microseconds, or absolute deadlines at
 //! their owning API. The chip Wi-Fi and Bluetooth drivers are the
@@ -171,10 +171,7 @@ pub use target_port::{
     PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, execute_rf_close_with_hal, execute_rf_wake_with_hal,
     observe_temperature_with_hal, register_state,
 };
-pub use target_port::{
-    PhyPlace, Registered, RfClosed, RfOpen, close, measure_temperature, register, select_channel,
-    switch_channel, track, wake,
-};
+pub use target_port::{Phy, PhyPlace, Rf, RfClosed, RfOpen, register};
 pub use tx::calibration::PhyTxCalibrationParameters;
 pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
 pub use tx::power::{PhyChannelPowerCap, PhyTxTargetPowerPair, PhyTxTargetPowerProfile};

@@ -1,4 +1,4 @@
-//! The DHCPv4 client of the one interface.
+//! The DHCPv4 client of the one interface; its server is [`server`].
 //!
 //! SOURCE: RFC 2131, 3.1, 3.2, 4.1 and 4.4 (client behaviour, Figure 5's
 //! states, Table 5's fields and options); RFC 2132 for the options. The
@@ -27,6 +27,8 @@ use oer_protocols_network_wire::dhcp::{
     self, DhcpMessage, Fixed, Flags, HEADER_LEN, HardwareType, MessageSize, MessageType, Op,
     OptionCode, Seconds,
 };
+
+pub(crate) mod server;
 
 use crate::interface::{Ipv4, is_unicast};
 use crate::serial::{Serial, Serials};
@@ -116,6 +118,27 @@ impl Default for Servers {
 }
 
 impl Servers {
+    /// `addresses`, in their order of preference: at most [`DNS_SERVERS`],
+    /// checked at compile time.
+    ///
+    /// ```compile_fail,E0080
+    /// use oer_protocols_network_core::Servers;
+    /// use oer_protocols_network_wire::address::Ipv4Address;
+    /// let _ = Servers::of([Ipv4Address::new([192, 0, 2, 1]); 4]);
+    /// ```
+    pub const fn of<const N: usize>(addresses: [Ipv4Address; N]) -> Self {
+        let mut all = [Ipv4Address::UNSPECIFIED; DNS_SERVERS];
+        let (mut slots, mut given) = (all.as_mut_slice(), addresses.as_slice());
+        while let ([slot, rest @ ..], [address, after @ ..]) = (slots, given) {
+            *slot = *address;
+            (slots, given) = (rest, after);
+        }
+        Self {
+            addresses: all,
+            count: Length::constant::<N>(),
+        }
+    }
+
     pub fn as_slice(&self) -> &[Ipv4Address] {
         self.count.prefix(&self.addresses)
     }
@@ -160,6 +183,8 @@ pub enum DhcpDrop {
     Hardware,
     /// 'chaddr' is another client's.
     Foreign,
+    /// The client identifier it returns is another client's, RFC 6842, 3.
+    Identifier,
     /// No DHCP Message Type, RFC 2132, 9.6.
     NoType,
     /// 'xid' is not the open transaction's, RFC 2131, 4.4.1 and 4.4.5.
@@ -254,7 +279,7 @@ impl Outgoing {
         dhcp::write_option(
             writer,
             OptionCode::CLIENT_IDENTIFIER,
-            &[HARDWARE_ETHERNET.value(), h0, h1, h2, h3, h4, h5],
+            &identifier(self.hardware),
         )?;
         if let Some(requested) = self.requested {
             dhcp::write_option(writer, OptionCode::REQUESTED_ADDRESS, requested.as_octets())?;
@@ -401,6 +426,13 @@ pub(crate) struct Client {
     /// When this acquisition or renewal began, for 'secs'.
     began: Instant,
     link: Link,
+}
+
+/// The identifier this client sends: its hardware type and address,
+/// RFC 2132, 9.14.
+const fn identifier(hardware: Eui48) -> [u8; 7] {
+    let [h0, h1, h2, h3, h4, h5] = hardware.octets();
+    [HARDWARE_ETHERNET.value(), h0, h1, h2, h3, h4, h5]
 }
 
 /// `wait` doubled, to [`DISCOVER_MOST`].
@@ -725,6 +757,14 @@ impl Client {
         }
         if fixed.chaddr.get(..6) != Some(self.hardware.as_octets().as_slice()) {
             return Err(DhcpDrop::Foreign);
+        }
+        // RFC 6842, 3: a server returns the identifier it was sent, and a
+        // client compares it; one that follows RFC 2131 alone returns none.
+        if message
+            .option(OptionCode::CLIENT_IDENTIFIER)
+            .is_some_and(|returned| returned != identifier(self.hardware))
+        {
+            return Err(DhcpDrop::Identifier);
         }
         let kind = message.message_type().ok_or(DhcpDrop::NoType)?;
         if fixed.xid != self.xid {

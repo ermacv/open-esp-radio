@@ -58,7 +58,10 @@ fn withdrawn<P: oer_portable_mmio::Placement>(timer: &mut PhyGrantProtectTimer<P
 fn the_grant_protect_guard_programs_timer_5_and_its_end_disables_it() {
     for fill in [0, u32::MAX, 0x5a5a_a5a5] {
         let ended = bank(fill, |timer| {
-            let mut request = PhyGrantProtect::new(CoexGrantTimerRegisters::new(timer));
+            let mut request =
+                PhyGrantProtect::<crate::radio::phy::registers::HostPlacement<'_>>::new(
+                    CoexGrantTimerRegisters::new(timer),
+                );
             let protected = request.protect();
             drop(protected);
         });
@@ -110,18 +113,18 @@ fn the_grant_protect_guard_s_life_is_the_request_then_the_release_in_the_journal
 
     let mut log = JournalLog::new(AsWritten);
     let memories = RadioMemories::new(&mut log, 0);
-    let (before, held) = with_phy_module(&log, memories, |module| {
-        let on = module.open_clock();
+    let (before, held) = with_phy_module(&log, memories, |mut module, _sensor| {
+        let mut clocked = module.clocked();
         let before = writes(&log);
         let held = {
-            let mut loan = module.loan(&on);
+            let mut loan = clocked.loan();
             let (_hardware, mut grant) = loan.hardware_and_grant();
             let protected = grant.protect();
             let held = writes(&log);
             drop(protected);
             held
         };
-        module.close_clock(on);
+        clocked.release();
         (before, held)
     })
     .expect("each memory holds its block's window");

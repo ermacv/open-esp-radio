@@ -11,7 +11,7 @@
 use oer_portable_crypto::curve::{self, Completion, Exponent, Operation, Point};
 
 use super::arithmetic::{Candidates, operand, to_invert, token_values};
-use super::computation::{Progress, SaeFailure, checked, power, sum};
+use super::computation::{Asking, Progress, SaeFailure, checked, power, sum};
 use super::{FieldElement, SaePassword};
 use zeroize::Zeroizing;
 
@@ -46,13 +46,6 @@ pub struct TokenAsker(());
 pub struct SaeTokenDerivation {
     asker: TokenAsker,
     step: Step,
-}
-
-/// Whether the step's operation was handed out.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Asking {
-    Owed,
-    Out,
 }
 
 /// What is mapped, with what the later points need.

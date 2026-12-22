@@ -1196,6 +1196,7 @@ mod analog_bus {
 mod baseband;
 mod channel;
 mod iq;
+mod owner;
 mod receive;
 mod registration;
 mod rf_init;

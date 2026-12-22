@@ -37,7 +37,7 @@ use crate::{radio::phy::route::PhyRouteState, system::owner::PhyRegistrationEpoc
 mod lent;
 pub use lent::{PhyHardware, PhyLoan};
 mod phy_module;
-pub use phy_module::{Calibrating, PhyClockOn, PhyModule};
+pub use phy_module::{Calibrating, Clocked, PhyModule};
 
 /// Shared registers and the PHY and clock state that must stay with them.
 struct SharedRadioState<P: RadioPlacement = ChipPlacement> {

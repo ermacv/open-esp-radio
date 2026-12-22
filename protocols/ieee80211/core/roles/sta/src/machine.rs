@@ -79,6 +79,8 @@ use oer_protocols_ieee80211_wire::management::ReasonCodeField;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
 
 use crate::events::{ConnectStep, RsnDrop, ScanOutcome, StaEvent};
+use oer_portable_crypto::curve::{Completion, Operation};
+use oer_portable_crypto::random::{RandomRefused, RandomSource};
 use oer_portable_events::{EventSink, report};
 use oer_portable_memory::Occupied;
 use oer_protocols_ieee80211_contracts_port::{
@@ -94,7 +96,8 @@ use oer_protocols_ieee80211_core_security_rsn::{
     DEFAULT_EAPOL_FRAME_CAPACITY, OwnedEapolFrame, Pmk, RsnInterface,
     frames::RsnTxFrame,
     keys::{RsnKeyInstall, RsnKeyKind},
-    sae::{SaeCommit, SaeCommitSecret, SaePassword, SaePasswordElement, SaePasswordToken},
+    sae::computation::SaeCredential,
+    sae::station::{SaeComputing, StationAsker},
     supplicant::{
         RsnConnectedAction, RsnConnectedProcessError, RsnConnectedSupplicant,
         RsnConnectedSupplicantError, RsnGroupKeyFrame, RsnGroupKeyInstallRequest,
@@ -138,7 +141,7 @@ use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::RxEvidence;
 
 use crate::epoch::{LinkEpoch, LinkEpochs};
-use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure, StaSaeTransmission};
+use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure};
 use crate::link::{FrameNumber, LinkAction, LinkHandover, LinkReturn, RxLink};
 use oer_protocols_ieee80211_core_datapath::numbers::{LinkSpace, TxNumbers};
 use oer_protocols_ieee80211_core_security_rsn::pmksa::{Pmksa, PmksaCache};
@@ -262,9 +265,10 @@ impl<K> core::fmt::Debug for StaProfileRefused<K> {
 pub enum StaSecurity {
     /// An open network.
     Open,
-    /// Personal credentials: the password supports SAE and the prederived
-    /// PMK supports PSK. Selection prefers SAE whenever the BSS offers it.
-    Personal { password: SaePassword, pmk: Pmk },
+    /// Personal credentials: the password with its token for the network's
+    /// name supports SAE, the PMK supports PSK, and both are derived before
+    /// the profile is given. Selection prefers SAE whenever the BSS offers it.
+    Personal { credential: SaeCredential, pmk: Pmk },
     /// A WPA2 PSK without a retained password or SAE upgrade.
     Wpa2Personal { pmk: Pmk },
 }
@@ -331,6 +335,9 @@ pub enum StaInput<'id, T: StaTypes, K> {
         /// The group table's place the operation named.
         place: StaGroupPlace,
     },
+    /// The operation of [`StaAction::Compute`] ended. It comes for every one,
+    /// also after the join that asked for it, a stop or a restart.
+    Computed(Completion<StationAsker>),
 }
 
 /// What a connect's scan covered: every channel, or it ended early after
@@ -466,6 +473,9 @@ pub enum StaAction<'a, 'id, T: StaTypes, K> {
     /// handed-over link goes as [`Self::Transmit`] with its
     /// [`FrameNumber::Link`].
     TransmitProtected(StaTransmit<'a, K>),
+    /// Start an operation of the join's SAE exchange on the curve engine
+    /// ([`StaInput::Computed`] follows). One is out at a time.
+    Compute(Operation<'a, StationAsker>),
     /// The station associated with `Peer`: the rates of its frames start
     /// from what the association made known, the handshake's EAPOL
     /// included. A [`StaNotice::Disconnected`] ends it.
@@ -1037,6 +1047,18 @@ pub struct Station<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> 
     /// ([`StaAction::SetHe`]), which it sets `Off` at its leave; every join
     /// sets the port's HE state again before authentication.
     he: bool,
+    curve: CurveUse,
+}
+
+/// The operation of an SAE exchange that is no more. One of an exchange that
+/// lives is the exchange's to say ([`StaSaeAuthentication::computing`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CurveUse {
+    None,
+    /// The exchange was given up while its operation was on its way: the
+    /// completion still comes and says nothing, and no other operation is
+    /// asked for before it.
+    Abandoned,
 }
 
 /// Whether the link's next change includes the changes of the transmit
@@ -1451,6 +1473,17 @@ impl<T: StaTypes, K> State<T, K> {
         }
     }
 
+    /// Whether an operation of a join's SAE exchange is on its way.
+    fn computes(&self) -> bool {
+        matches!(
+            self,
+            Self::Join(Join {
+                step: JoinStep::Sae(authentication),
+                ..
+            }) if authentication.computing() == Some(SaeComputing::Out)
+        )
+    }
+
     #[inline(never)]
     fn apply(&mut self, change: Change<T, K>) {
         match change {
@@ -1625,6 +1658,10 @@ struct Join<T: StaTypes, K> {
     step: JoinStep<T::RxMeta, K>,
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "an SAE exchange changes in the join's place, sized for it; the station has no allocator"
+)]
 enum JoinStep<M, K> {
     NeedLease,
     AwaitAnswer,
@@ -1635,11 +1672,8 @@ enum JoinStep<M, K> {
     NeedConfigure,
     AwaitConfigured,
     Authenticate(Authenticate),
-    SaeSend {
-        authentication: StaSaeAuthentication,
-        transmission: StaSaeTransmission,
-    },
-    SaeAwait(StaSaeAuthentication),
+    /// The SAE exchange: what it computes, sends and awaits is its own.
+    Sae(StaSaeAuthentication),
     Associate(StaAssociationRuntime, AssociationKey),
     /// An HE20 association to install in the port, after its notice and
     /// before the link's data.
@@ -2270,18 +2304,30 @@ impl ConnectedRsn {
     }
 }
 
-fn sae_derivation_failure(
-    error: oer_protocols_ieee80211_core_security_rsn::sae::SaeError,
-    peer: [u8; 6],
-    pwe: oer_protocols_ieee80211_wire::security::SaePwe,
-) -> StaDisconnectReason {
-    StaDisconnectReason::Sae(match error {
-        oer_protocols_ieee80211_core_security_rsn::sae::SaeError::Crypto => StaSaeFailure::Crypto {
-            peer,
-            pwe: pwe.into(),
-        },
-        error => StaSaeFailure::Protocol(error),
-    })
+/// The SAE credential of a personal profile.
+const fn credential<K>(profile: Option<&StaProfile<K>>) -> Option<&SaeCredential> {
+    match profile {
+        Some(StaProfile {
+            security: StaSecurity::Personal { credential, .. },
+            ..
+        }) => Some(credential),
+        _ => None,
+    }
+}
+
+/// The nonces of the composition as a source of random octets.
+struct Nonces<'c, C>(&'c mut C);
+
+impl<C: StaCallbacks> RandomSource for Nonces<'_, C> {
+    fn fill(&mut self, octets: &mut [u8]) -> Result<(), RandomRefused> {
+        for (octet, random) in octets
+            .iter_mut()
+            .zip(core::iter::repeat_with(|| self.0.nonce()).flatten())
+        {
+            *octet = random;
+        }
+        Ok(())
+    }
 }
 
 fn connected_rsn_fault<S>(error: RsnConnectedSupplicantError<S>) -> Option<StaDisconnectReason> {
@@ -2516,6 +2562,8 @@ enum Owed<'id, T: StaTypes, K> {
     /// whose number the holder told does not go.
     LinkRelease,
     Associated(Peer<T::RxMeta>),
+    /// The operation the join's SAE exchange owes.
+    Compute,
     Notify(StaNotice),
 }
 
@@ -2593,6 +2641,8 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
     /// owes no configuration, key removal or frame to a port which stopped,
     /// and forgets its keys, an operation out included, its configuration
     /// and its HE association, so that the next run starts as the first.
+    /// An operation of the curve engine is not the port's: it is not waited
+    /// for, and [`StaInput::Computed`] still comes, across the restart too.
     /// It keeps its profile for [`Self::restart`] and its terminal outputs
     /// for [`Self::poll_output`].
     pub fn finish(
@@ -2604,6 +2654,9 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             None => FinalNotice::None,
         };
         let deferred = self.state.take_deferred();
+        if self.state.computes() {
+            self.curve = CurveUse::Abandoned;
+        }
         self.state = State::Finished(Finished { deferred, notice });
         self.lease = Held::None;
         self.absence = None;
@@ -2733,6 +2786,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                     epochs: LinkEpochs::new(),
                     link: LinkCustody::Station,
                     he: false,
+                    curve: CurveUse::None,
                 },
             ),
             credits,
@@ -3041,7 +3095,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         self.commands.reserve(request);
         let (mut context, state) = self.transition();
         let change = context.step(state, now, Done::Command(command));
-        state.apply(change);
+        context.change(state, change);
         self.complete_commands();
         Ok(())
     }
@@ -3197,7 +3251,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             let mut step = context.owe(state, now, events);
             let changed = !matches!(step.0, Change::Keep);
             if changed {
-                state.apply(core::mem::replace(&mut step.0, Change::Keep));
+                context.change(state, core::mem::replace(&mut step.0, Change::Keep));
             }
             context.report_step(state, now, events);
             match step.1 {
@@ -3262,6 +3316,18 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             Owed::LinkRelease => StaAction::Link(LinkAction::Release),
             Owed::Notify(notice) => StaAction::Notify(notice),
             Owed::Associated(peer) => StaAction::Associated(peer),
+            // Owed only by a join whose exchange owes it, under a profile
+            // with its credential.
+            Owed::Compute => match (&mut self.state, credential(self.profile.as_ref())) {
+                (
+                    State::Join(Join {
+                        step: JoinStep::Sae(authentication),
+                        ..
+                    }),
+                    Some(credential),
+                ) => StaAction::Compute(authentication.operation(credential)?),
+                _ => return None,
+            },
         })
     }
 
@@ -3290,9 +3356,9 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                 }
             }
             State::Join(Join {
-                step: JoinStep::SaeSend { authentication, .. } | JoinStep::SaeAwait(authentication),
+                step: JoinStep::Sae(authentication),
                 ..
-            }) => Some(authentication.next_deadline()),
+            }) => authentication.next_deadline(),
             State::Join(Join {
                 step: JoinStep::RetryAt(at),
                 ..
@@ -3415,6 +3481,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                 epochs: &mut self.epochs,
                 link: &mut self.link,
                 he: &mut self.he,
+                curve: &mut self.curve,
             },
             &mut self.state,
         )
@@ -3451,11 +3518,23 @@ struct TransitionContext<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaC
     link: &'s mut LinkCustody<K>,
     /// Whether the port holds an HE association the station set.
     he: &'s mut bool,
+    /// Whether an operation outlived its exchange.
+    curve: &'s mut CurveUse,
 }
 
 impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     TransitionContext<'s, 'id, T, K, C>
 {
+    /// Apply `change` to `state`, the one way a state gives way to another:
+    /// an operation of its exchange that is on its way is the station's from
+    /// then on.
+    fn change(&mut self, state: &mut State<T, K>, change: Change<T, K>) {
+        if !matches!(change, Change::Keep) && state.computes() {
+            *self.curve = CurveUse::Abandoned;
+        }
+        state.apply(change);
+    }
+
     // Connect is admitted only with a profile (`CommandRefusal::NoProfile`),
     // and only Idle replaces it: every connection phase below reads the
     // profile its Connect was admitted with.
@@ -3530,9 +3609,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     JoinStep::NeedConfigure | JoinStep::AwaitConfigured => {
                         ConnectStep::JoinConfigure
                     }
-                    JoinStep::Authenticate(_)
-                    | JoinStep::SaeSend { .. }
-                    | JoinStep::SaeAwait(_) => ConnectStep::Authenticate,
+                    JoinStep::Authenticate(_) | JoinStep::Sae(_) => ConnectStep::Authenticate,
                     JoinStep::Associate(..) => ConnectStep::Associate,
                     JoinStep::SetHe { .. }
                     | JoinStep::NotifyAssociated { .. }
@@ -3586,6 +3663,10 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 }
             }
             StaInput::Tick => Done::Tick,
+            StaInput::Computed(completion) => {
+                self.computed(state, now, completion);
+                return;
+            }
             StaInput::Configured => {
                 let Configuration::Setting(epoch) =
                     core::mem::replace(self.configuration, Configuration::Idle)
@@ -3618,7 +3699,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                                 StaDisconnectReason::LeaseExchangeRefused,
                                 None,
                             );
-                            state.apply(change);
+                            self.change(state, change);
                         }
                     }
                 }
@@ -3683,7 +3764,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             }
         };
         let change = self.step(state, now, done);
-        state.apply(change);
+        self.change(state, change);
     }
 
     /// The arbiter's answer.
@@ -3717,7 +3798,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 }
             }
         };
-        state.apply(change);
+        self.change(state, change);
     }
 
     /// A group key's removal ended: the station holds the
@@ -3790,7 +3871,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             }
             _ => Change::Keep,
         };
-        state.apply(change);
+        self.change(state, change);
     }
 
     /// A group key terminal completes only its own exchange stage. Other
@@ -3959,7 +4040,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 }
             }
         };
-        state.apply(change);
+        self.change(state, change);
     }
 
     /// The state after the lease ended (`end`): at its own end or cancelled.
@@ -4550,7 +4631,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     fn begin_authentication(
         &mut self,
         join: &mut Join<T, K>,
-        now: Instant,
     ) -> Result<JoinStep<T::RxMeta, K>, StaDisconnectReason> {
         let bssid = join.access_point.bssid;
         let Some(profile) = self.profile.as_ref() else {
@@ -4559,7 +4639,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         let key = match &profile.security {
             StaSecurity::Open => AssociationKey::Open,
             StaSecurity::Wpa2Personal { pmk } => AssociationKey::Protected(pmk.duplicate()),
-            StaSecurity::Personal { password, pmk } => {
+            StaSecurity::Personal { credential, pmk } => {
                 if let AssociationSecurity::Rsn(RsnAssociation {
                     akm: AssociationAkm::Sae(pwe),
                     ..
@@ -4572,40 +4652,14 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                             .ok_or(StaDisconnectReason::AuthenticationFailed)?;
                         AssociationKey::Protected(cached.pmk().duplicate())
                     } else {
-                        let element = match pwe {
-                            oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking => {
-                                SaePasswordElement::hunting_and_pecking(
-                                    password.as_bytes(),
-                                    self.config.address.get(),
-                                    bssid.get(),
-                                )
-                                .map_err(|error| {
-                                    sae_derivation_failure(error, bssid.get().octets(), pwe)
-                                })?
-                            }
-                            oer_protocols_ieee80211_wire::security::SaePwe::HashToElement => {
-                                SaePasswordToken::derive(&profile.ssid, password.as_bytes(), None)
-                                    .map_err(|error| {
-                                        sae_derivation_failure(error, bssid.get().octets(), pwe)
-                                    })?
-                                    .password_element(self.config.address.get(), bssid.get())
-                            }
-                        };
-                        let commit = SaeCommit::new(
-                            &element,
-                            &SaeCommitSecret::new(self.config.callbacks.nonce()),
-                            &SaeCommitSecret::new(self.config.callbacks.nonce()),
+                        return StaSaeAuthentication::new(
+                            self.config.address,
+                            bssid,
+                            credential,
+                            pwe,
                         )
-                        .map_err(|error| {
-                            sae_derivation_failure(error, bssid.get().octets(), pwe)
-                        })?;
-                        let (authentication, transmission) =
-                            StaSaeAuthentication::new(self.config.address, bssid, commit, pwe, now)
-                                .map_err(StaDisconnectReason::Sae)?;
-                        return Ok(JoinStep::SaeSend {
-                            authentication,
-                            transmission,
-                        });
+                        .map(JoinStep::Sae)
+                        .map_err(StaDisconnectReason::Sae);
                     }
                 } else {
                     AssociationKey::Protected(pmk.duplicate())
@@ -4625,14 +4679,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         now: Instant,
     ) -> Change<T, K> {
         join.step = match event {
-            StaSaeEvent::Irrelevant(authentication) => JoinStep::SaeAwait(authentication),
-            StaSaeEvent::Transmit {
-                authentication,
-                transmission,
-            } => JoinStep::SaeSend {
-                authentication,
-                transmission,
-            },
+            StaSaeEvent::Going => return Change::Keep,
             StaSaeEvent::Authenticated(keys) => {
                 let bssid = join.access_point.bssid;
                 let Some(profile) = self.profile.as_ref() else {
@@ -4661,38 +4708,19 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     }
 
     fn join_step(&mut self, join: &mut Join<T, K>, now: Instant, done: StaDone<T>) -> Change<T, K> {
+        // The exchange changes where it lies.
+        if let (JoinStep::Sae(authentication), Done::Tick) = (&mut join.step, &done) {
+            let event = authentication.on_deadline(now);
+            return self.sae_event(join, event, now);
+        }
         join.step = match (
             core::mem::replace(&mut join.step, JoinStep::NeedLease),
             done,
         ) {
             (JoinStep::AwaitConfigured, Done::Configured) => {
-                match self.begin_authentication(join, now) {
+                match self.begin_authentication(join) {
                     Ok(step) => step,
                     Err(reason) => return leave_unkeyed(reason),
-                }
-            }
-            (
-                JoinStep::SaeSend {
-                    authentication,
-                    transmission,
-                },
-                Done::Tick,
-            ) => {
-                if now >= authentication.next_deadline() {
-                    return leave_unkeyed(StaDisconnectReason::Sae(StaSaeFailure::Timeout));
-                }
-                JoinStep::SaeSend {
-                    authentication,
-                    transmission,
-                }
-            }
-            (JoinStep::SaeAwait(authentication), Done::Tick) => {
-                match authentication.on_deadline(now) {
-                    StaSaeEvent::Irrelevant(authentication) => JoinStep::SaeAwait(authentication),
-                    StaSaeEvent::Failed(reason) => {
-                        return leave_unkeyed(StaDisconnectReason::Sae(reason));
-                    }
-                    event => return self.sae_event(join, event, now),
                 }
             }
             (
@@ -4801,7 +4829,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                         }
                         _ => Change::Keep,
                     };
-                    state.apply(change);
+                    self.change(state, change);
                     received = StaReceived::Input;
                 }
                 // The handshake's link carries no data.
@@ -4852,12 +4880,14 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 Change::Keep
             }
             State::Join(join) => {
+                if let JoinStep::Sae(authentication) = &mut join.step {
+                    // The exchange changes where it lies.
+                    let event = authentication.observe_management_frame(frame, now);
+                    let change = self.sae_event(join, event, now);
+                    self.change(state, change);
+                    return;
+                }
                 match core::mem::replace(&mut join.step, JoinStep::NeedLease) {
-                    JoinStep::SaeAwait(authentication) => {
-                        let event = authentication.observe_management_frame(frame, now);
-                        self.sae_event(join, event, now)
-                    }
-
                     JoinStep::Authenticate(Authenticate::NeedSend(runtime, key)) => {
                         join.step = JoinStep::Authenticate(Authenticate::NeedSend(runtime, key));
                         Change::Keep
@@ -4960,7 +4990,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     Some(supplicant) => supplicant.group_management().is_some(),
                     None => {
                         let change = leave_handshake(handshake, ReasonCode::UNSPECIFIED);
-                        state.apply(change);
+                        self.change(state, change);
                         return;
                     }
                 };
@@ -4991,7 +5021,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             }
             _ => Change::Keep,
         };
-        state.apply(change);
+        self.change(state, change);
     }
 
     /// The connected state after a received frame.
@@ -6253,8 +6283,102 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         Ok(Encoded { number, ..transmit })
     }
 
+    /// What the join's SAE exchange owes: its frame, then its operation, which
+    /// waits for that of an exchange given up before.
+    #[inline(never)]
+    fn owe_sae(&mut self, join: &mut Join<T, K>, now: Instant) -> ActionStep<'id, T, K> {
+        let wait = (Change::Keep, ActionProgress::Wait);
+        let leave = |reason| (leave_unkeyed(reason), ActionProgress::Transition);
+        let bssid = join.access_point.bssid;
+        let JoinStep::Sae(authentication) = &mut join.step else {
+            return wait;
+        };
+        if let StaSaeEvent::Failed(reason) = authentication.on_deadline(now) {
+            return leave(StaDisconnectReason::Sae(reason));
+        }
+        // The access point's Confirm may be here since before ours went.
+        match authentication.read_early() {
+            StaSaeEvent::Going => {}
+            event => return (self.sae_event(join, event, now), ActionProgress::Transition),
+        }
+        if authentication.owes_frame() {
+            let epoch = match self.reserve_transmit(TxPurpose::SaeAuthentication) {
+                Ok(epoch) => epoch,
+                Err(Unsent::Out) => return wait,
+                Err(Unsent::Encode) => return leave(StaDisconnectReason::Encode),
+                Err(Unsent::NoConnection) => {
+                    return leave(StaDisconnectReason::TransmitRefused(TxRefusal::LinkChanged));
+                }
+            };
+            let transmission = match authentication.transmission(now) {
+                Some(Ok(transmission)) => transmission,
+                Some(Err(reason)) => return leave(StaDisconnectReason::Sae(reason)),
+                None => return wait,
+            };
+            let source = self.config.address;
+            let sequence_number = self.sequence.take();
+            let transmit = self.encode_reserved(
+                epoch,
+                |frame| {
+                    oer_protocols_ieee80211_wire::station::SaeAuthenticationFrame {
+                        source,
+                        bssid,
+                        sequence_number,
+                        transaction: transmission.transaction,
+                        status_code: transmission.status_code,
+                        body: transmission.body(),
+                    }
+                    .encode(frame)
+                    .ok()
+                },
+                StaFrameClass::Connection(ConnectionFrame::Authentication),
+                TxPurpose::SaeAuthentication,
+                StaRatePlan::Management,
+            );
+            return match transmit {
+                Ok(transmit) => (
+                    Change::Keep,
+                    ActionProgress::Action(Owed::Transmit(transmit)),
+                ),
+                Err(EncodeError) => leave(StaDisconnectReason::Encode),
+            };
+        }
+        if authentication.computing() == Some(SaeComputing::Owed) && *self.curve == CurveUse::None {
+            return (Change::Keep, ActionProgress::Action(Owed::Compute));
+        }
+        wait
+    }
+
+    /// The operation that was out ended: its exchange goes on, or the exchange
+    /// is no more and the completion says nothing.
+    fn computed(
+        &mut self,
+        state: &mut State<T, K>,
+        now: Instant,
+        completion: Completion<StationAsker>,
+    ) {
+        if let State::Join(join) = state
+            && let JoinStep::Sae(authentication) = &mut join.step
+            && authentication.computing() == Some(SaeComputing::Out)
+            && let Some(credential) = credential(self.profile.as_ref())
+        {
+            let event = authentication.completed(
+                completion,
+                credential,
+                &mut Nonces(&mut self.config.callbacks),
+            );
+            let change = self.sae_event(join, event, now);
+            self.change(state, change);
+        } else {
+            *self.curve = CurveUse::None;
+        }
+    }
+
     #[inline(never)]
     fn owe_join(&mut self, join: &mut Join<T, K>, now: Instant) -> ActionStep<'id, T, K> {
+        if let JoinStep::Sae(_) = &join.step {
+            return self.owe_sae(join, now);
+        }
         let connect = ChannelRequest {
             channel: join.channel,
             purpose: Purpose::Connect,
@@ -6299,74 +6423,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             JoinStep::NeedConfigure if matches!(*self.configuration, Configuration::Idle) => {
                 let receive = bss_rules(join.access_point.bssid, Rules::<K>::MEMBER);
                 (JoinStep::AwaitConfigured, self.configure(receive))
-            }
-            JoinStep::SaeSend {
-                authentication,
-                transmission,
-            } => {
-                if now >= authentication.next_deadline() {
-                    return (
-                        leave_unkeyed(StaDisconnectReason::Sae(StaSaeFailure::Timeout)),
-                        ActionProgress::Transition,
-                    );
-                }
-                let epoch = match self.reserve_transmit(TxPurpose::SaeAuthentication) {
-                    Ok(epoch) => epoch,
-                    Err(Unsent::Out) => {
-                        join.step = JoinStep::SaeSend {
-                            authentication,
-                            transmission,
-                        };
-                        return (Change::Keep, ActionProgress::Wait);
-                    }
-                    Err(Unsent::Encode) => {
-                        return (
-                            leave_unkeyed(StaDisconnectReason::Encode),
-                            ActionProgress::Transition,
-                        );
-                    }
-                    Err(Unsent::NoConnection) => {
-                        return (
-                            leave_unkeyed(StaDisconnectReason::TransmitRefused(
-                                TxRefusal::LinkChanged,
-                            )),
-                            ActionProgress::Transition,
-                        );
-                    }
-                };
-                let source = self.config.address;
-                let bssid = join.access_point.bssid;
-                let sequence_number = self.sequence.take();
-                let transmit = self.encode_reserved(
-                    epoch,
-                    |frame| {
-                        oer_protocols_ieee80211_wire::station::SaeAuthenticationFrame {
-                            source,
-                            bssid,
-                            sequence_number,
-                            transaction: transmission.transaction,
-                            status_code: transmission.status_code,
-                            body: transmission.body(),
-                        }
-                        .encode(frame)
-                        .ok()
-                    },
-                    StaFrameClass::Connection(ConnectionFrame::Authentication),
-                    TxPurpose::SaeAuthentication,
-                    StaRatePlan::Management,
-                );
-                match transmit {
-                    Ok(transmit) => (
-                        JoinStep::SaeAwait(authentication),
-                        Some(Owed::Transmit(transmit)),
-                    ),
-                    Err(EncodeError) => {
-                        return (
-                            leave_unkeyed(StaDisconnectReason::Encode),
-                            ActionProgress::Transition,
-                        );
-                    }
-                }
             }
             JoinStep::Authenticate(Authenticate::NeedSend(runtime, key)) => {
                 // Every authentication attempt shares one place.

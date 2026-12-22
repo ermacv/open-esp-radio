@@ -9,9 +9,9 @@ where
         + oer_portable_clock::Clock
         + WaitTally,
 {
-    let _ = open.radio();
-    let pass = oer_chips_esp32s31_radio_phy::track(open, sensor, NoopPhyObserver, decided);
+    let _ = open.hardware();
+    let pass = open.track(sensor, NoopPhyObserver, decided);
     #[cfg(ui_reject)]
-    let _ = open.radio(); // ui-error: E0382
+    let _ = open.hardware(); // ui-error: E0382
     drop(pass);
 }

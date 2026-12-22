@@ -26,9 +26,10 @@
 //! temperature, the TX DC's rows; a branch's reference temperature once
 //! the branch has ended, so a branch that ended is not run again at the
 //! same delta. No commit at the end, no rollback: a pass that fails
-//! leaves its caller no PHY (`track` takes `RfOpen` and gives back only
-//! the failure, `tests/chip-ui/no_operation_with_a_guard_a_failed_pass_dropped.rs`),
-//! so no word a failed branch half wrote is ever read, and its trace ends
+//! leaves RF out (`journal_tests::owner`'s
+//! `a_failed_pass_leaves_the_phy_up_and_offers_nothing`), so no operation
+//! runs over a word a failed branch half wrote: the next is a registration,
+//! which writes the state whole. The failed pass's trace ends
 //! with the take-downs above (`journal_tests::tracking`).
 
 use core::convert::Infallible;

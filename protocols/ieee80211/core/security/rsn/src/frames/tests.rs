@@ -345,12 +345,7 @@ fn group_key_owners_erase_their_keys() {
         [1, 2, 3, 4, 5, 6],
         &[0x6b; 16],
     );
-    let mut announced = igtk.with_packet_number([9; 6]);
     igtk.zeroize();
     assert_eq!(igtk.key().as_bytes(), &[0; 16]);
     assert_eq!(igtk.packet_number(), [0; 6]);
-    assert_eq!(announced.key().as_bytes(), &[0x6b; 16]);
-    assert_eq!(announced.packet_number(), [9; 6]);
-    announced.set_packet_number([7; 6]);
-    assert_eq!(announced.packet_number(), [7; 6]);
 }

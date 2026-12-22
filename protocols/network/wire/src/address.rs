@@ -60,6 +60,15 @@ impl Ipv4Address {
         Ipv4Number::from_bytes(self.0).value()
     }
 
+    /// The address of this number.
+    pub const fn from_bits(bits: u32) -> Self {
+        Self(
+            Ipv4Number::from_bytes([0; Self::LEN])
+                .with_value(bits)
+                .to_bytes(),
+        )
+    }
+
     /// Read the next address of `reader`.
     ///
     /// # Errors
@@ -109,6 +118,7 @@ mod tests {
         assert_eq!(address.bits(), 0xc000_0201);
         assert_eq!(Ipv4Address::UNSPECIFIED.bits(), 0);
         assert_eq!(Ipv4Address::BROADCAST.bits(), u32::MAX);
+        assert_eq!(Ipv4Address::from_bits(0xc000_0201), address);
     }
 
     #[test]

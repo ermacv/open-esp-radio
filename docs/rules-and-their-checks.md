@@ -63,7 +63,7 @@ fails it, and so does a stale entry.
 | | That a level's set-up has its guard | review |
 | | A stop without a wait answers through its scope: the PHY's `scope::within` tests (the four outcomes in their order, a set-up failed in its middle taken down once, nested scopes taken down in reverse, a take-down's writes after its failed wait) and the receive leaves' journal tests of each level on either arm | build |
 | | That such a level is run by its scope and held by no procedure | review |
-| A device is lent | The types: a powered device is made from its device alone and its operations are its own; the compile-fail doctests of the PHY module's clock proof (`PhyClockOn`) | build |
+| A device is lent | The types: a powered device is made from its device alone and its operations are its own; the compile-fail doctests of the PHY module's clocked view (`Clocked`: made by the module alone, nothing lent after its release) | build |
 | | `layers.rs`: the HAL's list of production code that decides only shrinks | build |
 | | That the composition owns a device, that a field has one writer, and whose a policy's number is | review |
 | Runtime panics | The panic lints of the workspace's table, `get_unwrap`, `string_slice`, `arithmetic_side_effects` | build |

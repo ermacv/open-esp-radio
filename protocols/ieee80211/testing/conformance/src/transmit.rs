@@ -165,8 +165,8 @@ pub struct Contended {
     pub aifsn: u8,
     /// Its backoff in slots.
     pub backoff: u16,
-    /// The time its frames had left to live, in TU.
-    pub lifetime: u16,
+    /// The time its frames had left to live.
+    pub lifetime: RemainingLifetime,
 }
 
 impl Contended {
@@ -175,7 +175,7 @@ impl Contended {
         Self {
             aifsn: contention.aifsn.get(),
             backoff: contention.backoff.get(),
-            lifetime: lifetime.time_units().get(),
+            lifetime,
         }
     }
 }
