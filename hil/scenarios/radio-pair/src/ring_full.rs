@@ -34,6 +34,30 @@ fn tail_written(standing: service::Standing) -> bool {
     standing.next == service::NextAt::Zero && standing.tail_word == service::TailWord::Completed
 }
 
+/// A window's and a burst's own story, for a verdict that failed: the frames
+/// the sender heard nothing of, each by its number, its time from the burst's
+/// start on the sender's clock and its end, and how long after the burst the
+/// host asked for the window.
+pub(crate) fn told(sent: &Bursted, window_after: std::time::Duration) -> String {
+    let Bursted::Sent { unheard, .. } = sent else {
+        return format!("{sent:?}");
+    };
+    let frames: Vec<String> = unheard
+        .iter()
+        .map(|unheard| {
+            format!(
+                "frame {} at {} us: {:?}",
+                unheard.frame, unheard.micros, unheard.end
+            )
+        })
+        .collect();
+    format!(
+        "the sender heard nothing of [{}]; the window was asked {} us after the burst",
+        frames.join(", "),
+        window_after.as_micros()
+    )
+}
+
 /// One boot's verdict once the tail was written: the ring went on, and
 /// gave every frame of the sender the receiver acknowledged.
 pub(crate) fn went_on(counts: &service::Counts, acknowledged: u16) -> Result<(), String> {
@@ -74,12 +98,14 @@ pub(crate) fn ring_full(cx: &mut Cx<'_>) -> Result<(), Failure> {
             burst_bound(PROBES),
         )?;
         let before = cx.device(RECEIVER)?.call(ReceiveCounters, STEP)?;
+        let posted_at = std::time::Instant::now();
         let posted = cx.device(SENDER)?.post(Burst {
             to: To::Receiver { length: LENGTH },
             frames: FRAMES,
             gap_micros: 0,
             rate: Rate::Ofdm6M,
         })?;
+        let window_after = posted_at.elapsed();
         let windowed = cx.device(RECEIVER)?.call(
             Window {
                 millis: WINDOW_MS,
@@ -90,11 +116,12 @@ pub(crate) fn ring_full(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let frames: Bursted = cx.device(SENDER)?.wait(posted, burst_bound(FRAMES))?;
         stop_receiver(cx)?;
         let standing = ring(&before)?.standing;
-        let verdict = match (&windowed, frames) {
+        let verdict = match (&windowed, &frames) {
             _ if !tail_written(standing) => None,
-            (Windowed::Counted { counts, .. }, Bursted::Sent { acknowledged, .. }) => {
-                Some(went_on(counts, acknowledged))
-            }
+            (Windowed::Counted { counts, .. }, Bursted::Sent { acknowledged, .. }) => Some(
+                went_on(counts, *acknowledged)
+                    .map_err(|reason| format!("{reason}; {}", told(&frames, window_after))),
+            ),
             (windowed, frames) => Some(Err(format!("{windowed:?}, {frames:?}"))),
         };
         samples.push(serde_json::json!({
@@ -138,6 +165,25 @@ mod tests {
             tail: 15,
             tail_word,
             cursor: service::Cursor::Steady,
+        }
+    }
+
+    #[test]
+    fn a_frame_nobody_heard_is_told_by_its_number_its_time_and_its_end() {
+        let sent = Bursted::Sent {
+            ended: 200,
+            acknowledged: 199,
+            reclaimed: 0,
+            unheard: core::iter::once(service::Unheard {
+                frame: 17,
+                micros: 4_321,
+                end: service::FrameEnd::AckTimeout,
+            })
+            .collect(),
+        };
+        let told = told(&sent, std::time::Duration::from_micros(900));
+        for part in ["frame 17", "4321 us", "AckTimeout", "900 us"] {
+            assert!(told.contains(part), "{part}: {told}");
         }
     }
 

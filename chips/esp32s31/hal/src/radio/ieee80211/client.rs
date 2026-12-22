@@ -16,7 +16,8 @@
 //! | Part | What its block is | What it offers |
 //! |---|---|---|
 //! | [`UnresetMac`] | clocked, not reset since | its first reset; to be given back |
-//! | [`ResetMac`] | just reset | the cold preparation; to be given back |
+//! | [`ResetMac`] | just reset | one cold preparation; to be given back |
+//! | [`ColdMac`] | being prepared | the preparation's registers; to be given back |
 //! | [`PreparedMac`] | prepared, its core closed | the core's opening; to be given back |
 //! | [`RadioAccess`] | its core open | the port's operations |
 //! | [`HaltedMac`] | asked to stop | its reset, by [`WifiOn`] alone |
@@ -34,11 +35,7 @@ use crate::radio::phy::{frequency::PhyChannelWidth, registers::RadioPlacement};
 use crate::{
     radio::domain::RadioDomain,
     radio::ieee80211::{
-        init::{
-            MacBlockReset, MacCoexPtiSource, MacColdStartConfig, MacColdStartError,
-            MacDelayEntropy, MacPrepared, MacSlowClockCalibrationSource, MacStopReset,
-            MacTxPowerSource, initialize_wifi_mac,
-        },
+        init::{MacBlockReset, MacPrepared, MacStopReset},
         mac::{MacCoreOpen, WifiMacColdHal},
         station_wake::StationWakeState,
         tx_queue::TxQueues,
@@ -261,37 +258,45 @@ impl<M: MacPlacement> ResetMac<M> {
     pub const fn readings(&self) -> &RadioAccess<M> {
         &self.access
     }
+
+    /// The MAC's registers, for the transmit half's retirement, which settles
+    /// the chains the reset ended over them. The core is held: nothing starts.
+    pub const fn access(&mut self) -> &mut RadioAccess<M> {
+        &mut self.access
+    }
 }
 
-impl ResetMac {
-    /// The cold preparation ([`initialize_wifi_mac`]), with the walker's
-    /// registers lent for its two `RX_CONTROL` edges: the MAC's registers as
-    /// after the vendor's `hal_init`, its core held.
-    ///
-    /// # Errors
-    ///
-    /// The cold handshake was not answered in its time. Nothing was started:
-    /// the MAC comes back at rest, and the next power-up resets its block
-    /// before its clocks.
-    pub async fn prepare<P, T>(
-        self,
-        rx_dma: &mut WifiRxDmaRegisters,
-        platform: &mut P,
-        timer: &T,
-        config: MacColdStartConfig,
-    ) -> Result<PreparedMac, (MacAtRest, MacColdStartError)>
-    where
-        P: MacCoexPtiSource + MacDelayEntropy + MacSlowClockCalibrationSource + MacTxPowerSource,
-        T: oer_portable_clock::Timer,
-    {
-        let Self { mut access, reset } = self;
-        let prepared = {
-            let mut hal = WifiMacColdHal::from_partition(&mut access.registers, rx_dma);
-            initialize_wifi_mac(reset, platform, &mut hal, timer, config).await
-        };
-        match prepared {
-            Ok((_, prepared)) => Ok(PreparedMac { access, prepared }),
-            Err(error) => Err((MacAtRest { access }, error)),
+impl<M: MacPlacement> ResetMac<M> {
+    /// The MAC on its cold preparation, and the reset's proof, which the one
+    /// preparation takes ([`initialize_wifi_mac`](crate::radio::ieee80211::init::initialize_wifi_mac)).
+    pub fn into_cold(self) -> (ColdMac<M>, MacBlockReset) {
+        let Self { access, reset } = self;
+        (ColdMac { access }, reset)
+    }
+}
+
+/// The MAC on its cold preparation: its core held, nothing of it started. A
+/// preparation that failed gives it back at rest as it is: the next power-up
+/// resets its block before its clocks.
+#[must_use = "Wi-Fi's body gives the MAC back at rest"]
+pub struct ColdMac<M: MacPlacement = Chip> {
+    access: RadioAccess<M>,
+}
+
+impl ColdMac {
+    /// The preparation's registers, the walker's lent for its two
+    /// `RX_CONTROL` edges.
+    pub fn hal<'a>(&'a mut self, rx_dma: &'a mut WifiRxDmaRegisters) -> WifiMacColdHal<'a> {
+        WifiMacColdHal::from_partition(&mut self.access.registers, rx_dma)
+    }
+}
+
+impl<M: MacPlacement> ColdMac<M> {
+    /// The MAC prepared: `prepared` is the preparation's proof.
+    pub fn prepared(self, prepared: MacPrepared) -> PreparedMac<M> {
+        PreparedMac {
+            access: self.access,
+            prepared,
         }
     }
 }
@@ -356,6 +361,12 @@ impl<M: MacPlacement> From<UnresetMac<M>> for MacAtRest<M> {
 
 impl<M: MacPlacement> From<ResetMac<M>> for MacAtRest<M> {
     fn from(mac: ResetMac<M>) -> Self {
+        Self { access: mac.access }
+    }
+}
+
+impl<M: MacPlacement> From<ColdMac<M>> for MacAtRest<M> {
+    fn from(mac: ColdMac<M>) -> Self {
         Self { access: mac.access }
     }
 }

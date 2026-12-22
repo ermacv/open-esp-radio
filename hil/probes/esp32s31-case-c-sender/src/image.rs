@@ -1185,6 +1185,8 @@ async fn worker(
                 }
                 let (mut ended, mut acknowledged, mut reclaimed) = (0_u16, 0_u16, 0_u16);
                 let mut failure = None;
+                let mut unheard = heapless::Vec::new();
+                let began = timer.now();
                 for frame in 0..request.frames {
                     if frame != 0 && request.gap_micros != 0 {
                         wait_micros(&timer, u64::from(request.gap_micros)).await;
@@ -1223,10 +1225,16 @@ async fn worker(
                     match sent {
                         Ok(end) => {
                             ended = ended.saturating_add(1);
-                            acknowledged = acknowledged.saturating_add(u16::from(matches!(
-                                end,
-                                service::FrameEnd::Acknowledged | service::FrameEnd::Sent
-                            )));
+                            if let service::FrameEnd::Acknowledged | service::FrameEnd::Sent = end {
+                                acknowledged = acknowledged.saturating_add(1);
+                            } else {
+                                // The first few are told, all are counted.
+                                let _told = unheard.push(service::Unheard {
+                                    frame,
+                                    micros: crate::radio::micros_between(began, timer.now()),
+                                    end,
+                                });
+                            }
                             // Given back by the hardware's timeout: the
                             // burst goes on with the next frame.
                             reclaimed = reclaimed.saturating_add(u16::from(
@@ -1244,6 +1252,7 @@ async fn worker(
                         ended,
                         acknowledged,
                         reclaimed,
+                        unheard,
                     }),
                     Some((phase, index)) => {
                         answer(id, || {
