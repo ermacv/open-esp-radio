@@ -188,7 +188,7 @@ impl Answers for Counter {
 }
 
 /// The boot's clock over the run's time: each reading one microsecond on.
-struct Ticking<'t>(&'t oer_portable_time_virtual::VirtualCounter);
+struct Ticking<'t>(&'t oer_tools_test_time_virtual::VirtualCounter);
 
 impl Clock for Ticking<'_> {
     fn now(&self) -> Instant {

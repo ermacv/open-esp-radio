@@ -30,7 +30,7 @@ oer-portable-address-space = { path = "../../../../../portable/address-space" }
 oer-tools-test-journal = { path = "../../../../../tools/test/journal" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-portable-mmio = { path = "../../../../../portable/mmio", features = ["test-support"] }
-oer-portable-time-virtual = { path = "../../../../../portable/time-virtual" }
+oer-tools-test-time-virtual = { path = "../../../../../tools/test/time-virtual" }
 
 [lints]
 workspace = true

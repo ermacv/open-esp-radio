@@ -6,7 +6,6 @@
 //! vendor's procedure does, written out here.
 
 use oer_portable_time::Instant;
-use oer_portable_time_virtual::VirtualCounter;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::{
     radio::phy::registers::journal::JournalPlacement,
@@ -15,6 +14,7 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Accumulators;

@@ -1,7 +1,7 @@
 //! `cargo fw`: build, flash and run the staged images of `examples`, `hil/images` and `hil/probes` on
 //! the stand's boards (README.md). This binary parses the
 //! command line; its modules hold the commands, over the image pipeline
-//! (`oer-tools-image-build`) and the stand's one board path (`oer-tools-lab-board`).
+//! (`oer-tools-image-build`) and the stand's one board path (`oer-lab-board`).
 #![expect(
     clippy::print_stdout,
     reason = "host tool: the rule covers the code an image reaches"

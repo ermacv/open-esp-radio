@@ -1,0 +1,37 @@
+[package]
+name = "oer-lab-service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The LAB service: the one owner of the stand's leases and hardware access"
+
+[dependencies]
+oer-tools-chip-profile = { path = "../../tools/chip/profile" }
+oer-tools-image-bundle = { path = "../../tools/image/bundle" }
+oer-lab-arbiter = { path = "../arbiter" }
+oer-lab-client = { path = "../client" }
+oer-board-device = { path = "../../board/device" }
+oer-board-identity = { path = "../../board/identity" }
+oer-lab-board = { path = "../board" }
+oer-lab-model = { path = "../model" }
+oer-lab-records = { path = "../records" }
+oer-lab-router = { path = "../router" }
+oer-tools-os-clock = { path = "../../tools/os/clock" }
+oer-tools-os-durable = { path = "../../tools/os/durable" }
+oer-tools-os-process = { path = "../../tools/os/process" }
+rustix = { workspace = true, features = ["net"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+oer-soc-espressif-family-platform-layout = { path = "../../soc/espressif/family/platform/layout" }
+oer-tools-os-clock = { path = "../../tools/os/clock", features = ["test-support"] }
+oer-lab-client = { path = "../client", features = ["testing"] }
+oer-tools-os-durable = { path = "../../tools/os/durable", features = ["test-support"] }
+oer-tools-os-process = { path = "../../tools/os/process", features = ["test-support"] }
+
+[lints]
+workspace = true

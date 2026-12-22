@@ -88,10 +88,10 @@ advisory database is fetched into `$CARGO_HOME/advisory-dbs`, the default
 | Inspect the image artifact format | [Image bundle](image/bundle/README.md) |
 | Audit a source-only PHY archive | [PHY archive audit](vendor/cli/PHY_ARCHIVE.md) |
 | Fetch pinned vendor inputs | [Pins library](pins/artifacts/README.md), `cargo pins` |
-| Share the stand: queue, leases, boards | [Arbiter](lab/arbiter/README.md), [a board of the stand](lab/board/STAND.md), `cargo stand --help` |
-| Read or change a record of the stand (a claim, a journal event, the status, a router operation) | [Lab records](lab/records/README.md) |
-| Run a HIL scenario | [`cargo hil`](hil/cli/README.md), [scenarios](../hil/README.md) |
-| Install Linux fixture software | [Fixture contract](lab/fixture/README.md) |
+| Share the stand: queue, leases, boards | [Arbiter](../lab/arbiter/README.md), [a board of the stand](../lab/board/STAND.md), `cargo stand --help` |
+| Read or change a record of the stand (a claim, a journal event, the status, a router operation) | [Lab records](../lab/records/README.md) |
+| Run a HIL scenario | [`cargo hil`](../hil/host/cli/README.md), [scenarios](../hil/README.md) |
+| Install Linux fixture software | [Fixture contract](../lab/fixture/README.md) |
 | Read the mutants of a sans-IO pull request | [Mutation testing](#mutation-testing) |
 
 Host package paths are listed in the [workspace inventory](../docs/repository-layout.md#workspace-packages).

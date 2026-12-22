@@ -7,7 +7,6 @@ use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::Block;
 use oer_portable_settle::SettleCounter;
 use oer_portable_time::{Duration, Instant};
-use oer_portable_time_virtual::VirtualCounter;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::{Address, Host},
@@ -22,6 +21,7 @@ use oer_soc_espressif_esp32s31_testing_models::{
 };
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline};
 use oer_tools_test_journal::{Direction, Entry, JournalLog, Unmarked};
+use oer_tools_test_time_virtual::VirtualCounter;
 use std::vec::Vec;
 
 use super::*;

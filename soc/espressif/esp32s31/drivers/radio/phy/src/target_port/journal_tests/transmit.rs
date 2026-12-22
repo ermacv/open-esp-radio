@@ -392,7 +392,7 @@ pub(super) mod bounds {
     /// at most one sample past it, so its run less that count is at most
     /// the sum of their limits.
     pub(in crate::target_port::journal_tests) struct Counting<'t> {
-        time: &'t oer_portable_time_virtual::VirtualCounter,
+        time: &'t oer_tools_test_time_virtual::VirtualCounter,
         settles: Cell<u64>,
     }
 

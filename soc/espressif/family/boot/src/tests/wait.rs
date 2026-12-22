@@ -2,7 +2,7 @@ use core::cell::Cell;
 
 use oer_portable_clock::Clock;
 use oer_portable_time::Duration;
-use oer_portable_time_virtual::VirtualClock;
+use oer_tools_test_time_virtual::VirtualClock;
 
 use super::Ticking;
 use crate::wait::{BootBudget, BootDeadline, BootWait, WaitFailure};

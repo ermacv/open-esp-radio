@@ -425,7 +425,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
 - **Tests.** Every behavioral change gets a focused regression test beside its
   module (`#[cfg(test)]`) or in the crate's `tests/`. Tests check behavior and
   ownership, never generated register addresses, masks, shifts or layout
-  constants; time comes from `oer-portable-time-virtual`. A test is hermetic
+  constants; time comes from `oer-tools-test-time-virtual`. A test is hermetic
   and safe in parallel: it lives in its own memory. It creates no file,
   regular or temporary; it depends on no external program and replaces
   none; it starts nothing from outside; it touches no process-wide state,
@@ -570,14 +570,14 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   package builds.
 - **Names** of standard mechanisms follow the standard that defines them
   ([Names of standard mechanisms](docs/architecture.md#names-of-standard-mechanisms)).
-- **HIL.** The HIL core (`protocols/hil`, `tools/hil/link`) only carries
+- **HIL.** The HIL core (`protocols/hil`, `hil/host/link`) only carries
   data and commands between the host and the device under test; it stores
   nothing and knows no scenario, service or stand equipment. A scenario's
   host program holds its cases and verdict; the image it runs serves
   services whose every endpoint has a handler (`oer_protocols_hil_agent::service!`);
   several scenarios share one image. A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. A HIL image is built on the product API
   (`oer`) and takes its runs' control at runtime from the host. Stand
-  equipment, its drivers and its ESP-IDF peer firmware belong to `tools/lab`.
+  equipment, its drivers and its ESP-IDF peer firmware belong to `lab`.
 
 ## Subsystem contracts
 

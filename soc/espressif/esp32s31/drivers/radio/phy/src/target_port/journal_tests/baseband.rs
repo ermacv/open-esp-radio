@@ -415,7 +415,7 @@ fn the_core_s_take_down_follows_the_program_s() {
         .collect();
     let take_down = places_of(make, |hardware| {
         crate::target_port::owner::take_down_phy_registers::<_>(
-            &super::Stepping(&oer_portable_time_virtual::VirtualCounter::new(0, 1)),
+            &super::Stepping(&oer_tools_test_time_virtual::VirtualCounter::new(0, 1)),
             hardware,
         );
     });

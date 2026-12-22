@@ -7,11 +7,11 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use oer_tools_lab_model as stand;
+use oer_lab_model as stand;
 
-use oer_tools_lab_client::client::{Client, Running};
-use oer_tools_lab_client::protocol::{LeaseRequest, Operation};
-use oer_tools_lab_records::claims::Claim;
+use oer_lab_client::client::{Client, Running};
+use oer_lab_client::protocol::{LeaseRequest, Operation};
+use oer_lab_records::claims::Claim;
 
 use crate::image;
 use oer_tools_image_build::{Check, Enforced, Result};
@@ -61,7 +61,7 @@ fn lease(parent: oer_tools_os_process::Parent, board: &stand::Board) -> Result<C
     let mut client = Client::open(parent, &command)?;
     client.acquire(
         LeaseRequest {
-            owner: oer_tools_lab_client::owner::from_environment()?.to_string(),
+            owner: oer_lab_client::owner::from_environment()?.to_string(),
             work: command,
             scenarios: Vec::new(),
             run: None,
@@ -92,14 +92,14 @@ fn write_image(
         Operation::Flash {
             board: board.mac.clone(),
             bundle: bundle.directory().display().to_string(),
-            image: oer_tools_lab_records::journal::ImageIdentity {
+            image: oer_lab_records::journal::ImageIdentity {
                 name: image.to_owned(),
                 sha256: String::new(),
                 commit: git(&["rev-parse", "HEAD"]),
                 dirty: git(&["status", "--porcelain"]).map(|status| !status.is_empty()),
                 origin: std::env::args().collect::<Vec<_>>().join(" "),
             },
-            owner: oer_tools_lab_client::owner::from_environment()?.to_string(),
+            owner: oer_lab_client::owner::from_environment()?.to_string(),
             skip_carried: false,
         },
         &mut std::io::sink(),
@@ -289,7 +289,7 @@ pub fn run(
 /// End the lease after its work answered `code`: the end is reported
 /// beside the work's result, and the code is the work's unless the work
 /// passed and the end did not
-/// ([`oer_tools_lab_client::client::Ended::exit_code`]).
+/// ([`oer_lab_client::client::Ended::exit_code`]).
 fn end_lease(client: &mut Client, code: ExitCode) -> ExitCode {
     let ended = client.release();
     if let Some(report) = ended.report() {
@@ -318,8 +318,8 @@ fn hil_run(
         board: board.mac.clone(),
         reset: true,
     })?;
-    let line = oer_tools_lab_client::line::bridge(console)?;
-    let link = oer_tools_hil_link::Link::start(
+    let line = oer_lab_client::line::bridge(console)?;
+    let link = oer_hil_host_link::Link::start(
         Box::new(line),
         std::sync::Arc::new(oer_tools_os_clock::HostClock::new()),
     )?;

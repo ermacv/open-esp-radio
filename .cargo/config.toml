@@ -13,11 +13,11 @@ pins = "run --quiet --profile tools -p oer-tools-pins-cli --"
 # Compare the regulatory domains' data with a wireless-regdb db.txt, or take
 # it from there (tools/regulatory/generate).
 regdb = "run --quiet --profile tools -p oer-tools-regulatory-generate --"
-# The stand: boards, leases, power, fixtures (tools/lab/stand: the client
-# commands of tools/lab/cli, or the LAB service as `serve`).
-stand = "run --quiet --profile tools -p oer-tools-lab-stand --"
-# HIL scenarios: list and run them (tools/hil/cli).
-hil = "run --quiet --profile tools -p oer-tools-hil-cli --"
+# The stand: boards, leases, power, fixtures (lab/stand: the client
+# commands of lab/cli, or the LAB service as `serve`).
+stand = "run --quiet --profile tools -p oer-lab-stand --"
+# HIL scenarios: list and run them (hil/host/cli).
+hil = "run --quiet --profile tools -p oer-hil-host-cli --"
 # The vendor checks: pins, provenance, copies, lineage and the PHY
 # archive (tools/vendor/cli).
 vendor-check = "run --quiet --profile tools -p oer-tools-vendor-cli --"

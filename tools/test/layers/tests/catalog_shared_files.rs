@@ -1,5 +1,5 @@
 //! Every tracked ESP-IDF catalog entry (a `firmware.toml` in
-//! `tools/lab/peers/<project>/` or `tools/vendor/references/<chip>/<project>/`)
+//! `lab/peers/<project>/` or `tools/vendor/references/<chip>/<project>/`)
 //! names in its manifest's `shared` each file outside its directory that its
 //! CMake files or sdkconfig defaults read, so the file takes part in its
 //! build recipe (`tools/image/build`, `esp_idf::catalog`).
@@ -170,7 +170,7 @@ fn files_below(fs: &dyn FileSystem, directory: &Path, files: &mut BTreeMap<PathB
 /// the chips' facts below `root` of the tree `fs` holds.
 fn readable(fs: &dyn FileSystem, root: &Path) -> BTreeMap<PathBuf, String> {
     let mut files = BTreeMap::new();
-    for tree in ["tools/lab/peers", "tools/vendor/references", "soc"] {
+    for tree in ["lab/peers", "tools/vendor/references", "soc"] {
         files_below(fs, &root.join(tree), &mut files);
     }
     files
@@ -308,26 +308,17 @@ fn a_manifest_the_build_refuses_fails_the_catalog() {
     let root = Path::new("/r");
     let fs = Memory::new();
     let valid = "image = \"peer\"\nchip = \"esp32s31\"\npins = \"esp32s31\"\n";
-    fs.put(
-        &root.join("tools/lab/peers/a/firmware.toml"),
-        valid.as_bytes(),
-    )
-    .expect("a manifest");
+    fs.put(&root.join("lab/peers/a/firmware.toml"), valid.as_bytes())
+        .expect("a manifest");
     assert!(catalog::entries(&fs, root).is_ok());
     // A key the build does not know (a typo of `hold`).
     let unknown = format!("{valid}holds = \"x\"\n");
-    fs.put(
-        &root.join("tools/lab/peers/a/firmware.toml"),
-        unknown.as_bytes(),
-    )
-    .expect("a manifest");
+    fs.put(&root.join("lab/peers/a/firmware.toml"), unknown.as_bytes())
+        .expect("a manifest");
     assert!(catalog::entries(&fs, root).is_err());
     // An image named twice.
-    fs.put(
-        &root.join("tools/lab/peers/a/firmware.toml"),
-        valid.as_bytes(),
-    )
-    .expect("a manifest");
+    fs.put(&root.join("lab/peers/a/firmware.toml"), valid.as_bytes())
+        .expect("a manifest");
     fs.put(
         &root.join("tools/vendor/references/esp32s31/b/firmware.toml"),
         valid.as_bytes(),

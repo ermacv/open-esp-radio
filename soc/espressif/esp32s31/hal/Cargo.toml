@@ -78,7 +78,7 @@ oer-tools-chip-facts = { path = "../../../../tools/chip/facts" }
 oer-tools-chip-render = { path = "../../../../tools/chip/render" }
 
 [dev-dependencies]
-oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }
+oer-tools-test-time-virtual = { path = "../../../../tools/test/time-virtual" }
 oer-protocols-radio-regulatory = { path = "../../../../protocols/radio/regulatory", features = ["test-support"] }
 critical-section = { version = "1.2.0", features = ["std"] }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }

@@ -11,7 +11,7 @@ description = "The one named busy-wait a driver of the open ESP radio may make"
 oer-portable-time = { path = "../time" }
 
 [dev-dependencies]
-oer-portable-time-virtual = { path = "../time-virtual" }
+oer-tools-test-time-virtual = { path = "../../tools/test/time-virtual" }
 
 [lints]
 workspace = true

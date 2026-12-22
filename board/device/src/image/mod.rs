@@ -2,7 +2,7 @@
 //! operation that changes it.
 //!
 //! [`write()`] is the only writer of a board's flash on the host: the LAB
-//! service calls it for its boards (`oer-tools-lab-board`). Under the
+//! service calls it for its boards (`oer-lab-board`). Under the
 //! board's [`DeviceAccess`] it
 //!
 //! 1. reads the bundle's flash contents **once** into owned bytes (its

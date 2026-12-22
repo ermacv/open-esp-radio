@@ -25,7 +25,7 @@ oer-ip-espressif-ecc-model = { path = "../../../../../ip/espressif/ecc/model" }
 oer-portable-address-space = { path = "../../../../../portable/address-space" }
 oer-portable-crypto = { path = "../../../../../portable/crypto", features = ["test-support"] }
 oer-portable-curve-software = { path = "../../../../../portable/curve-software" }
-oer-portable-time-virtual = { path = "../../../../../portable/time-virtual" }
+oer-tools-test-time-virtual = { path = "../../../../../tools/test/time-virtual" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
 oer-tools-test-journal = { path = "../../../../../tools/test/journal" }

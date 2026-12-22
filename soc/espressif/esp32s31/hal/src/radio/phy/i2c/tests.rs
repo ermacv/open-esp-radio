@@ -2,10 +2,10 @@ use std::vec::Vec;
 
 use oer_portable_settle::{Settle, SettleLimit, Unsettled};
 use oer_portable_time::Duration;
-use oer_portable_time_virtual::VirtualCounter;
 use oer_soc_espressif_esp32s31_pac::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_pac::i2c_ana_mst::dictionaries::ReadWrite;
 use oer_tools_test_journal::{Entry, JournalLog};
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use super::{
     BluetoothTxPowerControlOperation, BluetoothTxPowerControlRegister,

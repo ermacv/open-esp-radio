@@ -9,7 +9,7 @@ use std::{
 
 use oer_portable_clock::Clock as _;
 use oer_portable_time::Instant;
-use oer_portable_time_virtual::VirtualClock;
+use oer_tools_test_time_virtual::VirtualClock;
 
 use crate::WaitClock;
 

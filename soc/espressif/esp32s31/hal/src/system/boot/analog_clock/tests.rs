@@ -79,7 +79,7 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
 
     /// The boot's clock over the test's virtual time: each reading one
     /// microsecond on, so a wait that never ends meets its bound.
-    struct Ticking(oer_portable_time_virtual::VirtualClock);
+    struct Ticking(oer_tools_test_time_virtual::VirtualClock);
     impl oer_portable_clock::Clock for Ticking {
         fn now(&self) -> Instant {
             self.0
@@ -94,7 +94,7 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
     let budget = BootBudget::below(Duration::from_millis(10), Duration::from_secs(9))
         .expect("the budget lies below the watchdog");
     let wait = BootWait::new("analog", Duration::from_millis(1)).expect("a nonzero bound");
-    let clock = Ticking(oer_portable_time_virtual::VirtualClock::new());
+    let clock = Ticking(oer_tools_test_time_virtual::VirtualClock::new());
     let deadline = BootDeadline::start(&clock, budget);
     {
         let mut bus = AnalogBus::new(

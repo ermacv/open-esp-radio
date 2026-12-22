@@ -1,0 +1,38 @@
+[package]
+name = "oer-hil-host-harness"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+description = "The life cycle every HIL scenario program runs through: build the image, lease and flash the board, connect, run the cases, release"
+
+[dependencies]
+oer-portable-address-space = { path = "../../../portable/address-space" }
+oer-hil-host-link = { path = "../link" }
+oer-analysis-elf = { path = "../../../analysis/elf" }
+oer-analysis-profile = { path = "../../../analysis/profile" }
+oer-hil-services-profile = { path = "../../services/profile" }
+oer-tools-pins-artifacts = { path = "../../../tools/pins/artifacts" }
+oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
+oer-tools-image-build = { path = "../../../tools/image/build" }
+oer-tools-image-bundle = { path = "../../../tools/image/bundle" }
+oer-tools-image-checks = { path = "../../../tools/image/checks" }
+oer-lab-model = { path = "../../../lab/model" }
+oer-lab-records = { path = "../../../lab/records" }
+oer-lab-client = { path = "../../../lab/client" }
+oer-tools-os-clock = { path = "../../../tools/os/clock" }
+oer-tools-os-durable = { path = "../../../tools/os/durable" }
+oer-tools-os-process = { path = "../../../tools/os/process" }
+oer-tools-repository-checkout = { path = "../../../tools/repository/checkout" }
+clap = { workspace = true, features = ["derive"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+oer-hil-host-link = { path = "../link", features = ["test-support"] }
+postcard-schema = { workspace = true, features = ["derive"] }
+
+[lints]
+workspace = true

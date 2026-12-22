@@ -10,8 +10,8 @@ description = "What the flash controller's reset clears (tasks/711, Q-C3): the f
 
 [dependencies]
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
-oer-tools-hil-harness = { path = "../../../tools/hil/harness" }
-oer-tools-hil-link = { path = "../../../tools/hil/link" }
+oer-hil-host-harness = { path = "../../host/harness" }
+oer-hil-host-link = { path = "../../host/link" }
 oer-hil-services-flash-reset = { path = "../../services/flash-reset" }
 serde_json = "1.0"
 

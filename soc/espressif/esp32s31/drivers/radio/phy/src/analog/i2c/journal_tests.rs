@@ -9,7 +9,6 @@ use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use std::vec::Vec;
 
 use oer_portable_time::{Duration, Instant};
-use oer_portable_time_virtual::VirtualCounter;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyAdcRate;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyFilterDcapInputs;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation;
@@ -33,6 +32,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs_by};
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use super::{
     Address, CHARGE_PUMP_BOUND, FilterDcapParameters, OPEN_I2C_POWER_BOUND,

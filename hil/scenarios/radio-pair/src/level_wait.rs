@@ -5,10 +5,10 @@
 //! kept. The control of the timer's one deadline: a shorter wait kept gives
 //! two alarms, a shorter wait let go before its deadline gives one.
 
+use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
     IdleSpan, LEVEL_WAITS, LevelWait, LevelWaited, WaitSample, Withdraw,
 };
-use oer_tools_hil_harness::{Cx, Failure};
 
 use crate::{RECEIVER, STEP, keep};
 

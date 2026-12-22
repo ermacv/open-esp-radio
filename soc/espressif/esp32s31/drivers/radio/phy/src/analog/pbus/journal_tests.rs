@@ -4,7 +4,6 @@
 //! and its bound, read from the models; the table's entries and groups as
 //! its memory holds them.
 
-use oer_portable_time_virtual::VirtualCounter;
 use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
 use oer_soc_espressif_esp32s31_hal::radio::phy::memory::PbusMemoryGroupBoundary;
 use oer_soc_espressif_esp32s31_hal::radio::phy::pbus::configure_force_txrx;
@@ -21,6 +20,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_soc_espressif_family_radio_phy::pbus::{PbusAccess, PbusContext};
 use oer_tools_test_journal::{AsWritten, JournalLog, compare_runs};
+use oer_tools_test_time_virtual::VirtualCounter;
 use std::vec::Vec;
 
 use super::{

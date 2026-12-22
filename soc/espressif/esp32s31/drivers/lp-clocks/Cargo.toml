@@ -22,7 +22,7 @@ oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
 oer-portable-address-space = { path = "../../../../../portable/address-space" }
 oer-portable-settle = { path = "../../../../../portable/settle" }
 oer-portable-time = { path = "../../../../../portable/time" }
-oer-portable-time-virtual = { path = "../../../../../portable/time-virtual" }
+oer-tools-test-time-virtual = { path = "../../../../../tools/test/time-virtual" }
 oer-tools-test-journal = { path = "../../../../../tools/test/journal" }
 
 [lints]

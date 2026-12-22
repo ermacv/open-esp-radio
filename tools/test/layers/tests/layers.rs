@@ -224,10 +224,10 @@ fn the_boundary_is_named_by_package_or_domain() {
         "portable/embassy/time",
         "portable/interrupt-table",
         "tools/os/durable",
-        "tools/hil/link",
+        "hil/host/link",
         "examples/example",
         "hil/images/aes",
-        "tools/lab/fixture-helpers",
+        "lab/fixture-helpers",
     ] {
         assert!(!below_the_boundary(package), "{package}");
     }
@@ -1746,7 +1746,7 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                     | Role::SharedVocabulary
                     | Role::Protocol(Wire | Port | Runtime)
             ) || (to == Role::Portable
-                && !["portable/clock", "portable/time-virtual"].contains(&to_path))
+                && !["portable/clock", "tools/test/time-virtual"].contains(&to_path))
         }
         // A HIL image is an application of the entry: besides it, only the
         // HIL agent on the entry, the HIL protocol and agent and its
@@ -1934,7 +1934,7 @@ fn protocol_roles_and_the_explicit_chip_roles_follow_the_layout() {
         ("hil/images/aes", Some(Role::HilImage)),
         ("hil/new", None),
         ("hil/probes/esp32s31-boot-smoke", Some(Role::Image)),
-        ("tools/hil/cli", Some(Role::Tool)),
+        ("hil/host/cli", Some(Role::Tool)),
     ] {
         assert_eq!(role(path), expected, "{path}");
     }
@@ -2141,7 +2141,7 @@ fn may_settle(path: &str) -> bool {
         || path.starts_with("soc/espressif/family/drivers/")
         || path.starts_with("soc/espressif/family/radio/")
         || path.starts_with("hil/probes/")
-        || path == "portable/time-virtual"
+        || path == "tools/test/time-virtual"
         // A host tool lends a settle counter to the hardware code it runs on
         // the host (`tools/vendor/run`), and a chip's models lend one to its
         // tests; neither reaches an image.
@@ -2199,7 +2199,7 @@ pause = { package = "oer-portable-settle", version = "1", optional = true }
         "soc/espressif/esp32s31/drivers/watchdog",
         "soc/espressif/family/radio/power",
         "hil/probes/esp32s31-case-c-sender",
-        "portable/time-virtual",
+        "tools/test/time-virtual",
         "tools/vendor/run",
     ] {
         assert!(of(&[hardware]).is_empty(), "{hardware}");
@@ -3582,7 +3582,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
             "portable/embassy/other",
             "protocols/ieee80211/runtime",
             "soc/espressif/esp32s31/hal",
-            "tools/lab/fixture-helpers",
+            "lab/fixture-helpers",
         ] {
             assert!(
                 !external_crate_allowed(path, role(path).unwrap(), dependency),
@@ -3596,7 +3596,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
     for path in [
         "portable/aes-software",
         "hil/scenarios/aes",
-        "tools/lab/fixture-helpers",
+        "lab/fixture-helpers",
     ] {
         assert!(
             external_crate_allowed(path, role(path).unwrap(), "aes"),
@@ -3624,7 +3624,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         "portable/curve-software",
         "ip/espressif/ecc/model",
         "hil/probes/esp32s31-ecc-facts",
-        "tools/lab/fixture-helpers",
+        "lab/fixture-helpers",
     ] {
         assert!(
             external_crate_allowed(path, role(path).unwrap(), "p256"),
@@ -3659,7 +3659,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("protocols/network/testing/model", true),
         ("portable/embassy/net", true),
         ("hil/probes/esp32s31-peer-overdue", true),
-        ("tools/lab/fixture-helpers", true),
+        ("lab/fixture-helpers", true),
     ] {
         assert_eq!(
             external_crate_allowed(path, role(path).unwrap(), "embassy-futures"),
@@ -4232,11 +4232,10 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
 /// Whether a package under `board/` may depend on the workspace package at
 /// `path`: anything of the host's but the laboratory.
 fn board_may_take(path: &str) -> bool {
-    path.starts_with("portable/")
-        || (on_the_developers_machine(path) && !path.starts_with("tools/lab/"))
+    path.starts_with("portable/") || (on_the_developers_machine(path) && !path.starts_with("lab/"))
 }
 
-/// Who has a board and no laboratory needs nothing of `tools/lab/`: no package
+/// Who has a board and no laboratory needs nothing of `lab/`: no package
 /// of `board/` takes it, by any edge.
 #[test]
 fn a_board_needs_no_laboratory() {
@@ -4251,7 +4250,7 @@ fn a_board_needs_no_laboratory() {
     );
     assert!(found.is_empty(), "{found:?}");
     assert!(board_may_take("tools/image/bundle") && board_may_take("board/identity"));
-    for refused in ["tools/lab/model", "soc/espressif/esp32s31/hal", "oer"] {
+    for refused in ["lab/model", "soc/espressif/esp32s31/hal", "oer"] {
         assert!(!board_may_take(refused), "{refused}");
     }
 }
@@ -11480,85 +11479,85 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/cli/src/main.rs",
+        "hil/host/cli/src/main.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/cli/src/main.rs",
+        "hil/host/cli/src/main.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/harness/src/lib.rs",
+        "hil/host/harness/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/harness/src/lib.rs",
+        "hil/host/harness/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/hil/harness/src/lib.rs",
+        "hil/host/harness/src/lib.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/harness/src/lib.rs",
+        "hil/host/harness/src/lib.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/harness/src/lib.rs",
+        "hil/host/harness/src/lib.rs",
         "clippy::use_debug",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/harness/src/lib.rs",
+        "hil/host/harness/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/link/src/lib.rs",
+        "hil/host/link/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/link/src/lib.rs",
+        "hil/host/link/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/hil/link/src/lib.rs",
+        "hil/host/link/src/lib.rs",
         "clippy::use_debug",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/link/src/lib.rs",
+        "hil/host/link/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/hil/link/src/test_support.rs",
+        "hil/host/link/src/test_support.rs",
         "clippy::expect_used",
         1,
         "test support: a test may panic",
     ),
     (
-        "tools/hil/link/src/test_support.rs",
+        "hil/host/link/src/test_support.rs",
         "clippy::indexing_slicing",
         1,
         "test support: a test may panic",
@@ -11876,319 +11875,319 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/arbiter/src/lib.rs",
+        "lab/arbiter/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/arbiter/src/lib.rs",
+        "lab/arbiter/src/lib.rs",
         "clippy::cast_possible_wrap",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/arbiter/src/lib.rs",
+        "lab/arbiter/src/lib.rs",
         "clippy::cast_precision_loss",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/arbiter/src/lib.rs",
+        "lab/arbiter/src/lib.rs",
         "clippy::float_arithmetic",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/arbiter/src/lib.rs",
+        "lab/arbiter/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/arbiter/src/lib.rs",
+        "lab/arbiter/src/lib.rs",
         "clippy::trivially_copy_pass_by_ref",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/board/src/lib.rs",
+        "lab/board/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/board/src/lib.rs",
+        "lab/board/src/lib.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::unreachable",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "clippy::use_debug",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/cli/src/lib.rs",
+        "lab/cli/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/client/src/lib.rs",
+        "lab/client/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/client/src/lib.rs",
+        "lab/client/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/client/src/lib.rs",
+        "lab/client/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "clippy::expect_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
+        "lab/fixture-helpers/src/bin/open-radio-probe/main.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-net-client.rs",
+        "lab/fixture-helpers/src/bin/open-radio-net-client.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-helpers/src/bin/open-radio-net-client.rs",
+        "lab/fixture-helpers/src/bin/open-radio-net-client.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture/src/lib.rs",
+        "lab/fixture/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture/src/lib.rs",
+        "lab/fixture/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture/src/lib.rs",
+        "lab/fixture/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture/src/lib.rs",
+        "lab/fixture/src/lib.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/model/src/lib.rs",
+        "lab/model/src/lib.rs",
         "clippy::cast_precision_loss",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/model/src/lib.rs",
+        "lab/model/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/model/src/lib.rs",
+        "lab/model/src/lib.rs",
         "clippy::float_arithmetic",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/model/src/lib.rs",
+        "lab/model/src/lib.rs",
         "clippy::string_slice",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/router/src/lib.rs",
+        "lab/router/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/router/src/lib.rs",
+        "lab/router/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/router/src/lib.rs",
+        "lab/router/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/router/src/lib.rs",
+        "lab/router/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/router/src/lib.rs",
+        "lab/router/src/lib.rs",
         "clippy::string_slice",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/router/src/lib.rs",
+        "lab/router/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/service/src/lib.rs",
+        "lab/service/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/service/src/lib.rs",
+        "lab/service/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/service/src/lib.rs",
+        "lab/service/src/lib.rs",
         "clippy::exit",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/service/src/lib.rs",
+        "lab/service/src/lib.rs",
         "clippy::infinite_loop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/service/src/lib.rs",
+        "lab/service/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/service/src/lib.rs",
+        "lab/service/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/lab/service/src/lib.rs",
+        "lab/service/src/lib.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/service/src/lib.rs",
+        "lab/service/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/stand/src/main.rs",
+        "lab/stand/src/main.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",

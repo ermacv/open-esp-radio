@@ -3,7 +3,7 @@ use std::{vec, vec::Vec};
 
 use oer_portable_clock::Clock;
 use oer_portable_time::Instant;
-use oer_portable_time_virtual::VirtualClock;
+use oer_tools_test_time_virtual::VirtualClock;
 
 use oer_ip_espressif_timg_block::registers::t0config;
 

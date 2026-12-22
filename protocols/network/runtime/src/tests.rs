@@ -16,7 +16,6 @@ use core::task::{Context, Poll, Waker};
 
 use crate::boundary::Sender;
 use embassy_futures::yield_now;
-use oer_portable_time_virtual::VirtualClock;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_core::{
     Block, BlockPlace, Brand, Eviction, Group, Interface, NetworkClaim, NetworkOwner, OpenRefused,
@@ -32,6 +31,7 @@ use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header, udp_fie
 use oer_protocols_network_wire::ethernet::EthernetHeader;
 use oer_protocols_network_wire::ip::{DsField, Dscp, Ipv4Fields, Ipv4Header};
 use oer_protocols_network_wire::transport::{Ports, UdpHeader};
+use oer_tools_test_time_virtual::VirtualClock;
 
 use oer_portable_wire::Writer;
 use oer_protocols_network_wire::dhcp::{

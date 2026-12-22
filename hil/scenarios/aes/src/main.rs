@@ -21,9 +21,9 @@
 
 use std::time::Duration;
 
+use oer_hil_host_harness::{Case, Cx, Failure, Scenario, check};
 use oer_hil_services_aes::{MAX_WRAPPED, UnwrapError, UnwrapKey, Unwrapped};
 use oer_protocols_hil_protocol::Service as _;
-use oer_tools_hil_harness::{Case, Cx, Failure, Scenario, check};
 
 mod reference;
 
@@ -51,8 +51,8 @@ const CASES: [Case; 4] = [
 /// One unwrap: 2 to 4 blocks of six rounds, each a scheduled hardware block.
 const UNWRAP_TIMEOUT: Duration = Duration::from_secs(2);
 
-fn main() -> oer_tools_hil_harness::Main {
-    oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(&CASES)])
+fn main() -> oer_hil_host_harness::Main {
+    oer_hil_host_harness::main(&SCENARIO, &[oer_hil_host_harness::Group::any(&CASES)])
 }
 
 /// The device's answer to unwrapping `wrapped` under `kek`.

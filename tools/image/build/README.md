@@ -2,7 +2,7 @@
 
 `oer-tools-image-build` is the one image pipeline of the repository: `build(ImageSpec)
 -> ImageBundle`. `cargo fw` ([tools/image/cli](../cli/README.md)) and the HIL harness
-(`tools/hil/harness`, for a scenario's image) build every image here; nothing
+(`hil/host/harness`, for a scenario's image) build every image here; nothing
 else compiles, checks or encodes one. `images` resolves an image by its
 directory in `examples/`, `hil/images/` (named `hil-<directory>`) or
 `hil/probes/` and gives its spec and

@@ -22,7 +22,6 @@ use oer_portable_address_space::{Address, Offset};
 use oer_portable_bounded::bits::U32;
 use oer_portable_clock::Clock;
 use oer_portable_time::{Duration, Instant};
-use oer_portable_time_virtual::VirtualClock;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, BusDividers, CpuRoot};
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, CpllDividers};
 use oer_soc_espressif_esp32s31_pac::{
@@ -33,6 +32,7 @@ use oer_soc_espressif_esp32s31_pac::{
     pmu::{PmuActiveCkPower, imm_hp_ck_power_1},
 };
 use oer_tools_test_journal::{Answers, Read, Region, Write};
+use oer_tools_test_time_virtual::VirtualClock;
 
 /// A region of the image's address space: an instance's base and bytes.
 const fn region(name: &'static str, base: usize, bytes: usize) -> Region {

@@ -234,7 +234,7 @@ fn the_armed_rtc_watchdog_is_fed_every_period_while_its_task_is_polled() {
         task::{Context, Poll, Waker},
     };
     let (log, memories) = journal(0);
-    let clock = oer_portable_time_virtual::VirtualClock::<1>::new();
+    let clock = oer_tools_test_time_virtual::VirtualClock::<1>::new();
     let armed = RtcWatchdog::new(LpWdt::new(
         Block::hooked(&log, memories.lp_wdt).expect("the words"),
     ))

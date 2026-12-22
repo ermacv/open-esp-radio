@@ -1,0 +1,26 @@
+[package]
+name = "oer-lab-fixture"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The Linux fixture contract of the HIL stand: where the network helper and its state are, its pinned builds, and the requests and reports of the finite helpers"
+
+[dependencies]
+oer-tools-os-durable = { path = "../../tools/os/durable" }
+oer-tools-os-process = { path = "../../tools/os/process" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+
+[dev-dependencies]
+oer-portable-clock = { path = "../../portable/clock" }
+oer-protocols-ieee80211-wire = { path = "../../protocols/ieee80211/wire" }
+oer-protocols-ieee802-wire = { path = "../../protocols/ieee802/wire" }
+oer-portable-time = { path = "../../portable/time" }
+oer-tools-test-time-virtual = { path = "../../tools/test/time-virtual" }
+
+[lints]
+workspace = true

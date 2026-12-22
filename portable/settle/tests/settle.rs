@@ -14,7 +14,7 @@
 
 use oer_portable_settle::{Settle, SettleCounter, SettleLimit, Unsettled, hold, settle};
 use oer_portable_time::Duration;
-use oer_portable_time_virtual::VirtualCounter;
+use oer_tools_test_time_virtual::VirtualCounter;
 
 fn limit(micros: u64) -> SettleLimit {
     SettleLimit::new(Duration::from_micros(micros)).expect("a test limit is a valid settle limit")

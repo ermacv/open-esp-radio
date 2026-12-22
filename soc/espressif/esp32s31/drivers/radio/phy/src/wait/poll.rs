@@ -145,7 +145,7 @@ pub(crate) fn bounded<E, K: SettleCounter + ?Sized>(
 mod tests {
     use super::*;
 
-    use oer_portable_time_virtual::VirtualCounter;
+    use oer_tools_test_time_virtual::VirtualCounter;
 
     /// Advance the counter by `step` cycles (microseconds) at every read.
     fn read_step(clock: &VirtualCounter, step: u32) {

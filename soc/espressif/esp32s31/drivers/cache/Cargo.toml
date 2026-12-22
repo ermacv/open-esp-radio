@@ -20,7 +20,7 @@ oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
 oer-portable-mmio = { path = "../../../../../portable/mmio", features = ["test-support"] }
 oer-portable-settle = { path = "../../../../../portable/settle" }
-oer-portable-time-virtual = { path = "../../../../../portable/time-virtual" }
+oer-tools-test-time-virtual = { path = "../../../../../tools/test/time-virtual" }
 oer-tools-test-journal = { path = "../../../../../tools/test/journal" }
 
 [lints]

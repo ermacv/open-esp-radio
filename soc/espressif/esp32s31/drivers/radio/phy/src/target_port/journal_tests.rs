@@ -25,7 +25,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog, compare_runs};
 
 use super::radio_lifecycle;
-use oer_portable_time_virtual::VirtualCounter;
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use crate::journal_runs::{self as runs, Mark, Marking};
 use crate::{PhyConfig, PhyState};

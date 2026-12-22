@@ -8,12 +8,12 @@ use std::{vec, vec::Vec};
 
 use oer_portable_clock::Clock;
 use oer_portable_time::{Duration, Instant};
-use oer_portable_time_virtual::VirtualClock;
 use oer_soc_espressif_esp32s31_pac::{instances, spi1_mem_c::Spi1Flash as Spi1};
 use oer_soc_espressif_family_boot::{
     BootFailure, WaitFailure,
     wait::{BootBudget, BootDeadline, BootWait},
 };
+use oer_tools_test_time_virtual::VirtualClock;
 
 use super::*;
 use crate::tuning::{select_window, untouched_pages};

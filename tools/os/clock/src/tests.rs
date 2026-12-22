@@ -63,7 +63,7 @@ fn after(clock: &dyn WaitClock, seconds: u32) -> Instant {
 #[test]
 fn a_sent_message_is_received_whatever_the_time() {
     let time = VirtualTime::new();
-    assert_eq!(time.now(), oer_portable_time_virtual::START);
+    assert_eq!(time.now(), oer_tools_test_time_virtual::START);
     let (sender, mailbox) = mailbox();
     sender.send(1).unwrap();
     sender.send(2).unwrap();

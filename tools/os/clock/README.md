@@ -23,10 +23,10 @@ back as `Unread`.
 
 | Reader | Uses |
 | --- | --- |
-| `oer-tools-hil-link` | `WaitClock` for every wait of a caller; `VirtualTime` under its simulated device |
-| `oer-tools-lab-service` | `Mailbox` for a recovery's confirmation, bounded by its deadline |
-| `oer-tools-lab-cli` | `Mailbox` for a board's console lines, bounded by the answer's or the capture's time |
-| `oer-tools-hil-harness` | `HostClock` for a board's link on the stand |
+| `oer-hil-host-link` | `WaitClock` for every wait of a caller; `VirtualTime` under its simulated device |
+| `oer-lab-service` | `Mailbox` for a recovery's confirmation, bounded by its deadline |
+| `oer-lab-cli` | `Mailbox` for a board's console lines, bounded by the answer's or the capture's time |
+| `oer-hil-host-harness` | `HostClock` for a board's link on the stand |
 | `oer-tools-image-cli` | `HostClock` for the link of `cargo fw`'s HIL check |
 
 ```console

@@ -30,4 +30,4 @@ An image mounts it beside its own service:
 
 The probe [`esp32s31-profile-shares`](../../probes/esp32s31-profile-shares/README.md)
 is the example. Any scenario over such an image takes `--profile`
-([the harness](../../../tools/hil/harness/README.md)).
+([the harness](../../host/harness/README.md)).

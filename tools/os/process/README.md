@@ -195,7 +195,7 @@ started by the stub, with these exceptions, each named at its site:
 - `exec`, which replaces the process and makes no child: the pass-through
   compiler of `tools/image/compiler-facts`;
 - a program that needs the terminal, a `foreground::Child`: the command
-  `cargo stand lease` runs on a terminal (`tools/lab/cli/src/service.rs`);
+  `cargo stand lease` runs on a terminal (`lab/cli/src/service.rs`);
 - a program whose parent is Cargo: the build script of
   `tools/image/compiler-facts` asks the compiler for its sysroot;
 - test code: the tests' own commands and `tools/test/ui-cases`, a harness

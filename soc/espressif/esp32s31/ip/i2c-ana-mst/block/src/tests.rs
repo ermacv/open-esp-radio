@@ -13,7 +13,6 @@ use oer_portable_byte_registers::ByteField;
 use oer_portable_mmio::{Block, hook::Hooked};
 use oer_portable_settle::{Settle, SettleLimit, Unsettled};
 use oer_portable_time::Duration;
-use oer_portable_time_virtual::VirtualCounter;
 use oer_soc_espressif_esp32s31_pac::analog_i2c::txrf::byte_0a_opaque::PhySetRateClass;
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::{self, Address, Host, Request, Route},
@@ -23,6 +22,7 @@ use oer_soc_espressif_esp32s31_pac::{
 use oer_tools_test_journal::{
     Answers, Direction, Entry, JournalBlock, JournalLog, Unmarked, compare_runs,
 };
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use oer_soc_espressif_esp32s31_testing_models::{
     analog_bus::{

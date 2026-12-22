@@ -102,7 +102,7 @@ With the `render` feature (host only; firmware never enables it)
 and numbers a boot's lines. `emit_note` writes a note as an `OER-DIAG:01`
 line numbered from the boot's one shared sequence, so notes from the ROM and
 from a USB writer in one image do not each count from zero; the S31 board
-prints them through the ROM in 64-byte pieces. The HIL host (`oer-tools-hil-link`)
+prints them through the ROM in 64-byte pieces. The HIL host (`oer-hil-host-link`)
 renders them in `uart.log` and for its console checks, and shows a lost,
 damaged or unknown line as an `OER-DIAG-ERROR` line with the raw text.
 

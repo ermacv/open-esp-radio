@@ -4,7 +4,7 @@
 //! (`openocd`). A board is named by its MAC ([`DeviceId`]).
 //!
 //! Nothing here knows who else uses a board, or how its power is switched:
-//! that is a laboratory's (`tools/lab`), which stands on this crate.
+//! that is a laboratory's (`lab`), which stands on this crate.
 //!
 //! A write goes through `image::write`, which invalidates the board's receipt
 //! before the flash changes and publishes the whole bundle's receipt after:

@@ -33,7 +33,7 @@ oer-tools-chip-render = { path = "../../../../../tools/chip/render" }
 
 [dev-dependencies]
 tempfile = "=3.27.0"
-oer-portable-time-virtual = { path = "../../../../../portable/time-virtual" }
+oer-tools-test-time-virtual = { path = "../../../../../tools/test/time-virtual" }
 oer-tools-test-ui-cases = { path = "../../../../../tools/test/ui-cases" }
 
 [lints]

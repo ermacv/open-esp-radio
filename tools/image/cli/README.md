@@ -103,14 +103,14 @@ HIL images retain their existing envelopes and console path.
 
 Boards and hubs come from the owner's stand file,
 `~/.config/open-esp-radio/stand.toml` (or `OER_STAND_FILE`, mode 0600),
-which `oer-tools-lab-router` reads ([tools/lab/router/README.md](../../lab/router/README.md): its
+which `oer-lab-router` reads ([lab/router/README.md](../../../lab/router/README.md): its
 schema, what each command reads of it, which values are secret). Attached
 boards are found by the LAB service in sysfs as Espressif USB Serial/JTAG
 devices (`303a:1001`), whose serial number is the chip's MAC. Only ESP32-S31
 boards are reset or written; other chips are only listed.
 
 Every board command leases the board from the LAB
-service ([tools/lab/service/README.md](../../lab/service/README.md)), which
+service ([lab/service/README.md](../../../lab/service/README.md)), which
 runs each operation on the board: the board is used by one lease at a time,
 for every checkout. When the command ends it finishes the lease: the service
 resets the board into its image, which stops what the command left running.
@@ -138,7 +138,7 @@ resets the board into its image, which stops what the command left running.
 - `power-cycle` switches the board's hub port off and on with `uhubctl`. The
   port is found on the host and switched only when the board is the one
   device below it and the stand file's hub policy allows it (the stand file,
-  in `tools/lab/router`). The board must leave USB while the port is off, or the
+  in `lab/router`). The board must leave USB while the port is off, or the
   port "did not cut power"; then it waits for the board to return.
 
 ## Instrumentation cfgs

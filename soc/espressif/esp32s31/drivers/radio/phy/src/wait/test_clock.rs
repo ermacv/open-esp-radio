@@ -4,7 +4,7 @@ use oer_portable_clock::{Clock, Timer};
 use oer_portable_time::Instant;
 
 pub(crate) struct VirtualClock<const N: usize = 8> {
-    clock: oer_portable_time_virtual::VirtualClock<N>,
+    clock: oer_tools_test_time_virtual::VirtualClock<N>,
 }
 impl<const N: usize> VirtualClock<N> {
     pub(crate) fn new() -> Self {
@@ -12,12 +12,12 @@ impl<const N: usize> VirtualClock<N> {
     }
     pub(crate) fn starting_at(at: Instant) -> Self {
         Self {
-            clock: oer_portable_time_virtual::VirtualClock::starting_at(at),
+            clock: oer_tools_test_time_virtual::VirtualClock::starting_at(at),
         }
     }
 }
 impl<const N: usize> Deref for VirtualClock<N> {
-    type Target = oer_portable_time_virtual::VirtualClock<N>;
+    type Target = oer_tools_test_time_virtual::VirtualClock<N>;
     fn deref(&self) -> &Self::Target {
         &self.clock
     }
@@ -53,7 +53,7 @@ pub(crate) fn sample_at(now: Instant) -> u32 {
     oer_portable_bounded::bits::U32::<32>::field_u64::<0>(now.as_micros()).get()
 }
 /// A bare counter counts no wait: the tests that read a tally give their own.
-impl crate::wait::WaitTally for oer_portable_time_virtual::VirtualCounter {
+impl crate::wait::WaitTally for oer_tools_test_time_virtual::VirtualCounter {
     const COUNTS: bool = false;
     fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
     fn polled(

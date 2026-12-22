@@ -7,13 +7,13 @@
 
 use std::time::Duration;
 
+use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
     Agreed, Agreement, AgreementEntry, AmpduAir, BlockAckSeen, Carried, Category, Disturb, EntryIs,
     Guard, HeAir, HeGuard, HtAir, Rate, Record, RtsThreshold, SingleAir, Spacing, Stream,
     StreamBss, StreamCipher, StreamEnded, StreamPpdu, StreamUnits, Streamed, UnitAir, UnitFormat,
     Width, Window, Windowed,
 };
-use oer_tools_hil_harness::{Cx, Failure};
 
 use crate::figures::mac;
 use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver, target};

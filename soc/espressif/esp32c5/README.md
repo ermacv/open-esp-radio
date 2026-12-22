@@ -10,6 +10,6 @@ stand: ESP-IDF applications run on it as reference peers for the ESP32-S31.
 | `vendor/esp-idf/second-stage.toml` | the ESP-IDF second-stage bootloader the peers build: the partition table's offset and the application header | `oer-tools-vendor-boot-chain` |
 | `vendor/esp-idf/partitions/applications.csv` | the peers' partition table, whose one application partition is where the application lies | `oer-tools-vendor-boot-chain` |
 
-The peers are in [`tools/lab/peers`](../../../tools/lab/peers) and
+The peers are in [`lab/peers`](../../../lab/peers) and
 [`tools/vendor/references/esp32c5`](../../../tools/vendor/references/esp32c5); the board's
 reset behavior is in [hardware errata](../../../docs/hardware-errata.md).

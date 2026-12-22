@@ -2,7 +2,7 @@
 //! builds.
 //!
 //! Every ESP-IDF project with a `firmware.toml` beside its `CMakeLists.txt`
-//! is an entry: peers in `tools/lab/peers/<project>/` and vendor references in
+//! is an entry: peers in `lab/peers/<project>/` and vendor references in
 //! `tools/vendor/references/<chip>/<project>/`. Each is an application that
 //! its own ESP-IDF bootloader loads (`Boot::EspIdfBootloader`), the only
 //! images that do not boot staged. The manifest names the image (its name in
@@ -76,7 +76,7 @@ impl Entry {
 
 /// Every catalog entry below `root` in `fs`, by image name.
 pub fn entries(fs: &dyn FileSystem, root: &Path) -> Result<Vec<Entry>> {
-    let mut directories = subdirectories(fs, &root.join("tools/lab/peers"))?;
+    let mut directories = subdirectories(fs, &root.join("lab/peers"))?;
     for chip in subdirectories(fs, &root.join("tools/vendor/references"))? {
         directories.extend(subdirectories(fs, &chip)?);
     }
@@ -368,7 +368,7 @@ mod tests {
         put_project(
             &fs,
             root,
-            "tools/lab/peers/chip-b-injector",
+            "lab/peers/chip-b-injector",
             "image = \"injector-peer\"\nchip = \"chip-b\"\npins = \"chip-a\"\n",
         );
         put_project(
@@ -379,9 +379,8 @@ mod tests {
         );
         // A directory without a manifest, and a manifest's name that is no
         // file, are no entries.
-        fs.create_dir(&root.join("tools/lab/peers/untracked"))
-            .unwrap();
-        fs.put(&root.join("tools/lab/peers/odd/firmware.toml/x"), b"")
+        fs.create_dir(&root.join("lab/peers/untracked")).unwrap();
+        fs.put(&root.join("lab/peers/odd/firmware.toml/x"), b"")
             .unwrap();
         let entries = entries(&fs, root).unwrap();
         assert_eq!(
@@ -392,7 +391,7 @@ mod tests {
                     chip: "chip-b".into(),
                     pins: "chip-a".into(),
                     hold: None,
-                    directory: "tools/lab/peers/chip-b-injector".into(),
+                    directory: "lab/peers/chip-b-injector".into(),
                     shared: vec![],
                 },
                 Entry {
@@ -410,7 +409,7 @@ mod tests {
         put_project(
             &fs,
             root,
-            "tools/lab/peers/copy",
+            "lab/peers/copy",
             "image = \"injector-peer\"\nchip = \"chip-b\"\npins = \"chip-a\"\n",
         );
         assert!(super::entries(&fs, root).is_err(), "image names are unique");
@@ -424,8 +423,8 @@ mod tests {
         let root = Path::new("/repository");
         for (directory, manifest) in [
             (
-                "tools/lab/peers/esp32c5-wifi-injector",
-                include_str!("../../../../lab/peers/esp32c5-wifi-injector/firmware.toml"),
+                "lab/peers/esp32c5-wifi-injector",
+                include_str!("../../../../../lab/peers/esp32c5-wifi-injector/firmware.toml"),
             ),
             (
                 "tools/vendor/references/esp32s31/phy-tracking-reference",

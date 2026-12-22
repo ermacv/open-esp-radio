@@ -6,13 +6,13 @@ use oer_portable_bounded::bits::U32;
 use oer_portable_settle::SettleCounter;
 use oer_portable_settle::{Settle, SettleLimit, Unsettled};
 use oer_portable_time::Duration;
-use oer_portable_time_virtual::VirtualCounter;
 use oer_soc_espressif_esp32s31_pac::fe::{
     mode::WorkModeEnable,
     pbus_command::DebugModeEnable,
     status_clock_force::{Bit14Opaque, Bit15Opaque, TxClockEnablePair},
 };
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use super::{Fault, ForceTest, PbusPath, PbusPoint, PhyClockPair, Selector, force_test};
 use crate::phy_blocks;

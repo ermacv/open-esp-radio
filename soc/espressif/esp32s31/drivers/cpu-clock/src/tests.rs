@@ -9,7 +9,6 @@ use std::vec::Vec;
 use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::Block;
 use oer_portable_time::{Duration, Instant};
-use oer_portable_time_virtual::VirtualClock;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     BootClocks, BusDividers, CpuRoot, MemDivider,
@@ -22,6 +21,7 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, WaitFailure};
 use oer_tools_test_journal::{Direction, JournalLog};
+use oer_tools_test_time_virtual::VirtualClock;
 
 use super::{
     ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure, RESET_DIVIDERS, RESET_ROOT, bring_up,

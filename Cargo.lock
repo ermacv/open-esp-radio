@@ -1501,6 +1501,63 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-host-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "oer-tools-os-process",
+ "oer-tools-repository-checkout",
+ "rustix",
+ "serde_json",
+]
+
+[[package]]
+name = "oer-hil-host-harness"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "oer-analysis-elf",
+ "oer-analysis-profile",
+ "oer-hil-host-link",
+ "oer-hil-services-profile",
+ "oer-lab-client",
+ "oer-lab-model",
+ "oer-lab-records",
+ "oer-portable-address-space",
+ "oer-protocols-hil-protocol",
+ "oer-tools-image-build",
+ "oer-tools-image-bundle",
+ "oer-tools-image-checks",
+ "oer-tools-os-clock",
+ "oer-tools-os-durable",
+ "oer-tools-os-process",
+ "oer-tools-pins-artifacts",
+ "oer-tools-repository-checkout",
+ "postcard-schema",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oer-hil-host-link"
+version = "0.1.0"
+dependencies = [
+ "mio",
+ "oer-portable-clock",
+ "oer-portable-diagnostics",
+ "oer-portable-time",
+ "oer-protocols-hil-protocol",
+ "oer-tools-os-clock",
+ "oer-tools-os-process",
+ "oer-tools-test-time-virtual",
+ "postcard",
+ "postcard-schema",
+ "rustix",
+ "serde",
+ "zeroize",
+]
+
+[[package]]
 name = "oer-hil-images-aes"
 version = "0.1.0"
 dependencies = [
@@ -1810,9 +1867,9 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "heapless",
+ "oer-hil-host-harness",
  "oer-hil-services-aes",
  "oer-protocols-hil-protocol",
- "oer-tools-hil-harness",
 ]
 
 [[package]]
@@ -1820,9 +1877,9 @@ name = "oer-hil-scenarios-ecc-facts"
 version = "0.1.0"
 dependencies = [
  "aes",
+ "oer-hil-host-harness",
  "oer-hil-services-ecc-facts",
  "oer-protocols-hil-protocol",
- "oer-tools-hil-harness",
  "p256",
  "serde_json",
 ]
@@ -1831,10 +1888,10 @@ dependencies = [
 name = "oer-hil-scenarios-flash-reset"
 version = "0.1.0"
 dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-host-link",
  "oer-hil-services-flash-reset",
  "oer-protocols-hil-protocol",
- "oer-tools-hil-harness",
- "oer-tools-hil-link",
  "serde_json",
 ]
 
@@ -1842,9 +1899,9 @@ dependencies = [
 name = "oer-hil-scenarios-hart-extensions"
 version = "0.1.0"
 dependencies = [
+ "oer-hil-host-harness",
  "oer-hil-services-hart-extensions",
  "oer-protocols-hil-protocol",
- "oer-tools-hil-harness",
  "serde_json",
 ]
 
@@ -1852,10 +1909,10 @@ dependencies = [
 name = "oer-hil-scenarios-profile-shares"
 version = "0.1.0"
 dependencies = [
+ "oer-hil-host-harness",
  "oer-hil-services-profile",
  "oer-hil-services-profile-shares",
  "oer-protocols-hil-protocol",
- "oer-tools-hil-harness",
  "serde_json",
 ]
 
@@ -1863,10 +1920,10 @@ dependencies = [
 name = "oer-hil-scenarios-radio-pair"
 version = "0.1.0"
 dependencies = [
+ "oer-hil-host-harness",
  "oer-hil-services-radio-pair",
  "oer-portable-wire",
  "oer-protocols-hil-protocol",
- "oer-tools-hil-harness",
  "serde",
  "serde_json",
 ]
@@ -1875,9 +1932,9 @@ dependencies = [
 name = "oer-hil-scenarios-timer-facts"
 version = "0.1.0"
 dependencies = [
+ "oer-hil-host-harness",
  "oer-hil-services-timer-facts",
  "oer-protocols-hil-protocol",
- "oer-tools-hil-harness",
  "serde_json",
 ]
 
@@ -2046,6 +2103,170 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-lab-arbiter"
+version = "0.1.0"
+dependencies = [
+ "oer-board-identity",
+ "oer-lab-model",
+ "oer-lab-records",
+ "oer-tools-os-durable",
+ "oer-tools-os-process",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oer-lab-board"
+version = "0.1.0"
+dependencies = [
+ "oer-board-device",
+ "oer-board-identity",
+ "oer-lab-model",
+ "oer-soc-espressif-family-platform-layout",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-profile",
+ "oer-tools-image-bundle",
+ "oer-tools-os-durable",
+ "oer-tools-os-process",
+ "oer-tools-registers-model",
+ "oer-tools-vendor-boot-chain",
+ "serde",
+]
+
+[[package]]
+name = "oer-lab-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "oer-board-identity",
+ "oer-lab-arbiter",
+ "oer-lab-client",
+ "oer-lab-fixture",
+ "oer-lab-model",
+ "oer-lab-records",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-profile",
+ "oer-tools-os-clock",
+ "oer-tools-os-durable",
+ "oer-tools-os-process",
+ "oer-tools-repository-checkout",
+ "oer-tools-repository-command-tree",
+ "rustix",
+ "serde_json",
+]
+
+[[package]]
+name = "oer-lab-client"
+version = "0.1.0"
+dependencies = [
+ "oer-lab-model",
+ "oer-lab-records",
+ "oer-tools-os-durable",
+ "oer-tools-os-process",
+ "oer-tools-repository-checkout",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oer-lab-fixture"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-clock",
+ "oer-portable-time",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-ieee80211-wire",
+ "oer-tools-os-durable",
+ "oer-tools-os-process",
+ "oer-tools-test-time-virtual",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "oer-lab-fixture-helpers"
+version = "0.1.0"
+dependencies = [
+ "oer-lab-fixture",
+ "oer-tools-os-process",
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oer-lab-model"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "oer-board-identity",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-profile",
+ "oer-tools-os-durable",
+ "serde",
+ "toml",
+ "toml_edit",
+]
+
+[[package]]
+name = "oer-lab-records"
+version = "0.1.0"
+dependencies = [
+ "oer-lab-model",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oer-lab-router"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "oer-lab-model",
+ "oer-lab-records",
+ "oer-tools-os-process",
+ "rustix",
+ "serde",
+ "serde_json",
+ "shlex",
+ "toml",
+ "zeroize",
+]
+
+[[package]]
+name = "oer-lab-service"
+version = "0.1.0"
+dependencies = [
+ "oer-board-device",
+ "oer-board-identity",
+ "oer-lab-arbiter",
+ "oer-lab-board",
+ "oer-lab-client",
+ "oer-lab-model",
+ "oer-lab-records",
+ "oer-lab-router",
+ "oer-soc-espressif-family-platform-layout",
+ "oer-tools-chip-profile",
+ "oer-tools-image-bundle",
+ "oer-tools-os-clock",
+ "oer-tools-os-durable",
+ "oer-tools-os-process",
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oer-lab-stand"
+version = "0.1.0"
+dependencies = [
+ "oer-lab-cli",
+ "oer-lab-service",
+ "oer-tools-os-process",
+]
+
+[[package]]
 name = "oer-portable-address-space"
 version = "0.1.0"
 
@@ -2190,7 +2411,7 @@ name = "oer-portable-settle"
 version = "0.1.0"
 dependencies = [
  "oer-portable-time",
- "oer-portable-time-virtual",
+ "oer-tools-test-time-virtual",
 ]
 
 [[package]]
@@ -2198,18 +2419,6 @@ name = "oer-portable-time"
 version = "0.1.0"
 dependencies = [
  "toml",
-]
-
-[[package]]
-name = "oer-portable-time-virtual"
-version = "0.1.0"
-dependencies = [
- "embassy-futures",
- "oer-portable-clock",
- "oer-portable-settle",
- "oer-portable-time",
- "oer-tools-test-ui-cases",
- "tempfile",
 ]
 
 [[package]]
@@ -2285,7 +2494,6 @@ dependencies = [
  "heapless",
  "oer-portable-bounded",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-portable-wire",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-security",
@@ -2293,6 +2501,7 @@ dependencies = [
  "oer-protocols-radio-coex",
  "oer-protocols-radio-port",
  "oer-protocols-radio-regulatory",
+ "oer-tools-test-time-virtual",
  "oer-tools-test-ui-cases",
 ]
 
@@ -2384,7 +2593,6 @@ dependencies = [
  "oer-portable-events",
  "oer-portable-memory-placement",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-port",
  "oer-protocols-ieee80211-contracts-security",
@@ -2397,6 +2605,7 @@ dependencies = [
  "oer-protocols-ieee80211-wire",
  "oer-protocols-radio-port",
  "oer-protocols-radio-regulatory",
+ "oer-tools-test-time-virtual",
  "oer-tools-test-ui-cases",
 ]
 
@@ -2452,11 +2661,11 @@ dependencies = [
  "oer-portable-clock",
  "oer-portable-events",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-port",
  "oer-protocols-ieee80211-contracts-security",
  "oer-protocols-ieee80211-wire",
+ "oer-tools-test-time-virtual",
  "oer-tools-test-ui-cases",
 ]
 
@@ -2546,12 +2755,12 @@ dependencies = [
  "oer-portable-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-portable-wire",
  "oer-protocols-ieee802-wire",
  "oer-protocols-network-core",
  "oer-protocols-network-port",
  "oer-protocols-network-wire",
+ "oer-tools-test-time-virtual",
 ]
 
 [[package]]
@@ -2565,7 +2774,6 @@ dependencies = [
  "oer-portable-events",
  "oer-portable-hand-over",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-portable-wire",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-port",
@@ -2584,6 +2792,7 @@ dependencies = [
  "oer-protocols-radio-port",
  "oer-protocols-radio-regulatory",
  "oer-soc-espressif-family-radio-ieee80211-policy",
+ "oer-tools-test-time-virtual",
  "smoltcp",
 ]
 
@@ -2638,13 +2847,13 @@ dependencies = [
  "oer-portable-mmio",
  "oer-portable-settle",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-ip-lp-ana-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
  "oer-tools-test-journal",
+ "oer-tools-test-time-virtual",
 ]
 
 [[package]]
@@ -2655,13 +2864,13 @@ dependencies = [
  "oer-portable-mmio",
  "oer-portable-settle",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-soc-espressif-esp32s31-ip-cache-block",
  "oer-soc-espressif-esp32s31-ip-cache-model",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
  "oer-tools-test-journal",
+ "oer-tools-test-time-virtual",
 ]
 
 [[package]]
@@ -2673,7 +2882,6 @@ dependencies = [
  "oer-portable-clock",
  "oer-portable-mmio",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
@@ -2681,6 +2889,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-family-boot",
  "oer-tools-test-journal",
+ "oer-tools-test-time-virtual",
 ]
 
 [[package]]
@@ -2697,12 +2906,12 @@ dependencies = [
  "oer-portable-mmio",
  "oer-portable-settle",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-soc-espressif-esp32s31-ip-hp-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-tools-test-journal",
+ "oer-tools-test-time-virtual",
  "zeroize",
 ]
 
@@ -2717,7 +2926,6 @@ dependencies = [
  "oer-portable-command-port",
  "oer-portable-mmio",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-soc-espressif-esp32s31-ip-cache-block",
  "oer-soc-espressif-esp32s31-ip-cache-model",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
@@ -2729,6 +2937,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
  "oer-tools-test-journal",
+ "oer-tools-test-time-virtual",
 ]
 
 [[package]]
@@ -2742,13 +2951,13 @@ dependencies = [
  "oer-portable-mmio",
  "oer-portable-settle",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
  "oer-tools-test-journal",
+ "oer-tools-test-time-virtual",
 ]
 
 [[package]]
@@ -2763,7 +2972,6 @@ dependencies = [
  "oer-portable-command-port",
  "oer-portable-mmio",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-soc-espressif-esp32s31-ip-cache-block",
  "oer-soc-espressif-esp32s31-ip-cache-model",
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
@@ -2779,6 +2987,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
  "oer-tools-test-journal",
+ "oer-tools-test-time-virtual",
  "oer-tools-test-ui-cases",
  "tempfile",
 ]
@@ -2820,13 +3029,13 @@ dependencies = [
  "oer-portable-mmio",
  "oer-portable-settle",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-platform-interrupt-table",
  "oer-soc-espressif-family-radio-phy",
  "oer-tools-test-journal",
+ "oer-tools-test-time-virtual",
  "oer-tools-test-ui-cases",
  "pin-project-lite",
  "tempfile",
@@ -2858,13 +3067,13 @@ dependencies = [
  "oer-portable-clock",
  "oer-portable-mmio",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-lp-wdt-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
  "oer-tools-test-journal",
+ "oer-tools-test-time-virtual",
 ]
 
 [[package]]
@@ -2914,7 +3123,6 @@ dependencies = [
  "oer-portable-riscv",
  "oer-portable-settle",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-protocols-radio-coex",
  "oer-protocols-radio-regulatory",
  "oer-soc-espressif-esp32s31-ip-cache-block",
@@ -2950,6 +3158,7 @@ dependencies = [
  "oer-tools-chip-facts",
  "oer-tools-chip-render",
  "oer-tools-test-journal",
+ "oer-tools-test-time-virtual",
  "oer-tools-test-ui-cases",
  "pin-project",
  "serde_json",
@@ -3017,10 +3226,10 @@ dependencies = [
  "oer-portable-mmio",
  "oer-portable-settle",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-tools-test-journal",
+ "oer-tools-test-time-virtual",
 ]
 
 [[package]]
@@ -3270,8 +3479,8 @@ dependencies = [
  "oer-portable-clock",
  "oer-portable-settle",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-soc-espressif-family-platform-layout",
+ "oer-tools-test-time-virtual",
 ]
 
 [[package]]
@@ -3297,7 +3506,7 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-clock",
  "oer-portable-time",
- "oer-portable-time-virtual",
+ "oer-tools-test-time-virtual",
 ]
 
 [[package]]
@@ -3332,13 +3541,13 @@ dependencies = [
  "oer-portable-mmio",
  "oer-portable-riscv",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-drivers-system-timer",
  "oer-soc-espressif-family-platform-layout",
  "oer-soc-espressif-family-platform-port",
  "oer-tools-chip-facts",
  "oer-tools-chip-render",
+ "oer-tools-test-time-virtual",
 ]
 
 [[package]]
@@ -3353,13 +3562,13 @@ dependencies = [
  "oer-portable-mmio",
  "oer-portable-riscv",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-portable-trace",
  "oer-soc-espressif-family-drivers-system-timer",
  "oer-soc-espressif-family-platform-interrupt-table",
  "oer-soc-espressif-family-platform-layout",
  "oer-soc-espressif-family-platform-port",
  "oer-soc-espressif-family-platform-runtime",
+ "oer-tools-test-time-virtual",
  "oer-tools-test-ui-cases",
  "portable-atomic",
  "static_cell",
@@ -3413,7 +3622,6 @@ dependencies = [
  "oer-portable-mmio",
  "oer-portable-riscv",
  "oer-portable-time",
- "oer-portable-time-virtual",
  "oer-portable-trace",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-platform-interrupt-table",
@@ -3421,6 +3629,7 @@ dependencies = [
  "oer-soc-espressif-family-platform-port",
  "oer-tools-chip-facts",
  "oer-tools-chip-render",
+ "oer-tools-test-time-virtual",
  "oer-tools-test-ui-cases",
  "tempfile",
 ]
@@ -3514,63 +3723,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-tools-hil-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "oer-tools-os-process",
- "oer-tools-repository-checkout",
- "rustix",
- "serde_json",
-]
-
-[[package]]
-name = "oer-tools-hil-harness"
-version = "0.1.0"
-dependencies = [
- "clap",
- "oer-analysis-elf",
- "oer-analysis-profile",
- "oer-hil-services-profile",
- "oer-portable-address-space",
- "oer-protocols-hil-protocol",
- "oer-tools-hil-link",
- "oer-tools-image-build",
- "oer-tools-image-bundle",
- "oer-tools-image-checks",
- "oer-tools-lab-client",
- "oer-tools-lab-model",
- "oer-tools-lab-records",
- "oer-tools-os-clock",
- "oer-tools-os-durable",
- "oer-tools-os-process",
- "oer-tools-pins-artifacts",
- "oer-tools-repository-checkout",
- "postcard-schema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "oer-tools-hil-link"
-version = "0.1.0"
-dependencies = [
- "mio",
- "oer-portable-clock",
- "oer-portable-diagnostics",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-protocols-hil-protocol",
- "oer-tools-os-clock",
- "oer-tools-os-process",
- "postcard",
- "postcard-schema",
- "rustix",
- "serde",
- "zeroize",
-]
-
-[[package]]
 name = "oer-tools-image-build"
 version = "0.1.0"
 dependencies = [
@@ -3654,17 +3806,17 @@ dependencies = [
  "clap",
  "jiff",
  "oer-board-identity",
+ "oer-hil-host-link",
+ "oer-lab-client",
+ "oer-lab-model",
+ "oer-lab-records",
  "oer-portable-diagnostics",
  "oer-portable-trace",
  "oer-tools-chip-profile",
- "oer-tools-hil-link",
  "oer-tools-image-build",
  "oer-tools-image-bundle",
  "oer-tools-image-esp-idf",
  "oer-tools-image-report",
- "oer-tools-lab-client",
- "oer-tools-lab-model",
- "oer-tools-lab-records",
  "oer-tools-os-clock",
  "oer-tools-os-durable",
  "oer-tools-os-process",
@@ -3754,170 +3906,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-tools-lab-arbiter"
-version = "0.1.0"
-dependencies = [
- "oer-board-identity",
- "oer-tools-lab-model",
- "oer-tools-lab-records",
- "oer-tools-os-durable",
- "oer-tools-os-process",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "oer-tools-lab-board"
-version = "0.1.0"
-dependencies = [
- "oer-board-device",
- "oer-board-identity",
- "oer-soc-espressif-family-platform-layout",
- "oer-tools-chip-facts",
- "oer-tools-chip-profile",
- "oer-tools-image-bundle",
- "oer-tools-lab-model",
- "oer-tools-os-durable",
- "oer-tools-os-process",
- "oer-tools-registers-model",
- "oer-tools-vendor-boot-chain",
- "serde",
-]
-
-[[package]]
-name = "oer-tools-lab-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "oer-board-identity",
- "oer-tools-chip-facts",
- "oer-tools-chip-profile",
- "oer-tools-lab-arbiter",
- "oer-tools-lab-client",
- "oer-tools-lab-fixture",
- "oer-tools-lab-model",
- "oer-tools-lab-records",
- "oer-tools-os-clock",
- "oer-tools-os-durable",
- "oer-tools-os-process",
- "oer-tools-repository-checkout",
- "oer-tools-repository-command-tree",
- "rustix",
- "serde_json",
-]
-
-[[package]]
-name = "oer-tools-lab-client"
-version = "0.1.0"
-dependencies = [
- "oer-tools-lab-model",
- "oer-tools-lab-records",
- "oer-tools-os-durable",
- "oer-tools-os-process",
- "oer-tools-repository-checkout",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "oer-tools-lab-fixture"
-version = "0.1.0"
-dependencies = [
- "oer-portable-clock",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-protocols-ieee802-wire",
- "oer-protocols-ieee80211-wire",
- "oer-tools-os-durable",
- "oer-tools-os-process",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "oer-tools-lab-fixture-helpers"
-version = "0.1.0"
-dependencies = [
- "oer-tools-lab-fixture",
- "oer-tools-os-process",
- "rustix",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "oer-tools-lab-model"
-version = "0.1.0"
-dependencies = [
- "hex",
- "oer-board-identity",
- "oer-tools-chip-facts",
- "oer-tools-chip-profile",
- "oer-tools-os-durable",
- "serde",
- "toml",
- "toml_edit",
-]
-
-[[package]]
-name = "oer-tools-lab-records"
-version = "0.1.0"
-dependencies = [
- "oer-tools-lab-model",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "oer-tools-lab-router"
-version = "0.1.0"
-dependencies = [
- "hex",
- "oer-tools-lab-model",
- "oer-tools-lab-records",
- "oer-tools-os-process",
- "rustix",
- "serde",
- "serde_json",
- "shlex",
- "toml",
- "zeroize",
-]
-
-[[package]]
-name = "oer-tools-lab-service"
-version = "0.1.0"
-dependencies = [
- "oer-board-device",
- "oer-board-identity",
- "oer-soc-espressif-family-platform-layout",
- "oer-tools-chip-profile",
- "oer-tools-image-bundle",
- "oer-tools-lab-arbiter",
- "oer-tools-lab-board",
- "oer-tools-lab-client",
- "oer-tools-lab-model",
- "oer-tools-lab-records",
- "oer-tools-lab-router",
- "oer-tools-os-clock",
- "oer-tools-os-durable",
- "oer-tools-os-process",
- "rustix",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "oer-tools-lab-stand"
-version = "0.1.0"
-dependencies = [
- "oer-tools-lab-cli",
- "oer-tools-lab-service",
- "oer-tools-os-process",
-]
-
-[[package]]
 name = "oer-tools-link-script"
 version = "0.1.0"
 
@@ -3927,7 +3915,7 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-clock",
  "oer-portable-time",
- "oer-portable-time-virtual",
+ "oer-tools-test-time-virtual",
 ]
 
 [[package]]
@@ -4111,7 +4099,7 @@ dependencies = [
  "oer-portable-address-space",
  "oer-portable-mmio",
  "oer-portable-time",
- "oer-portable-time-virtual",
+ "oer-tools-test-time-virtual",
 ]
 
 [[package]]
@@ -4128,6 +4116,18 @@ dependencies = [
  "proc-macro2",
  "syn 2.0.119",
  "toml",
+]
+
+[[package]]
+name = "oer-tools-test-time-virtual"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "oer-portable-clock",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-tools-test-ui-cases",
+ "tempfile",
 ]
 
 [[package]]

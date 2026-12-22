@@ -16,7 +16,7 @@ oer-portable-settle = { path = "../../../../portable/settle" }
 oer-soc-espressif-family-platform-layout.workspace = true
 
 [dev-dependencies]
-oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }
+oer-tools-test-time-virtual = { path = "../../../../tools/test/time-virtual" }
 
 [lints]
 workspace = true

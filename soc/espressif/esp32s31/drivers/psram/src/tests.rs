@@ -13,7 +13,6 @@ use oer_portable_bounded::bits::U32;
 use oer_portable_clock::Clock;
 use oer_portable_mmio::{Block, hook::Hooked};
 use oer_portable_time::{Duration, Instant};
-use oer_portable_time_virtual::VirtualCounter;
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_cache_model::{self as cache, Caches};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
@@ -57,6 +56,7 @@ use oer_soc_espressif_family_boot::{
 use oer_tools_test_journal::{
     Answers, Direction, Entry, JournalBlock, JournalLog, Read, Region, Write, offset,
 };
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use crate::sequence::{Mapped, Mmu, WINDOW, start};
 use crate::{PsramDevices, PsramProfile, PsramStartFailure, PsramWaits, Size};

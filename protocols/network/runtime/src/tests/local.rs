@@ -22,7 +22,6 @@ use crate::boundary::Sender;
 use oer_portable_clock::Clock;
 use oer_portable_events::EventSink;
 use oer_portable_time::{Duration, Instant};
-use oer_portable_time_virtual::VirtualClock;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_core::{
     Block, BlockPlace, Brand, Declined, Group, Interface, NetEvent, NetworkClaim, NetworkOwner,
@@ -38,6 +37,7 @@ use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
 use oer_protocols_network_wire::ethernet::EthernetHeader;
 use oer_protocols_network_wire::ip::{Dscp, Ipv4Header};
 use oer_protocols_network_wire::transport::UdpHeader;
+use oer_tools_test_time_virtual::VirtualClock;
 
 use super::{
     BLOCKS, Count, DEPTH, LOCAL, OUR_IP, PEER, PEER_IP, RECEIVED, SIZE, counter, dhcp_messages,

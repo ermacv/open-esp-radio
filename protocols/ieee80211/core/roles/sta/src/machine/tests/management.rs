@@ -289,7 +289,7 @@ fn addba_on_a_pmf_link_requires_authentication_and_responds_with_protection_once
     };
     installed(|mint| {
         let (mut world, ptk, _) = connected(mint);
-        let clock = oer_portable_time_virtual::VirtualClock::<8>::starting_at(at(40));
+        let clock = oer_tools_test_time_virtual::VirtualClock::<8>::starting_at(at(40));
         world.frames.clear();
         let body = encode_addba_request(
             DialogToken::new(17),

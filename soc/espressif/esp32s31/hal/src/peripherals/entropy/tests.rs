@@ -2,8 +2,8 @@
 
 use std::{vec, vec::Vec};
 
-use oer_portable_time_virtual::VirtualCounter;
 use oer_soc_espressif_esp32s31_pac::instances;
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use super::{Entropy, EntropyError, EntropyRegisters, READ_GAP};
 

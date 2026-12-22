@@ -270,7 +270,7 @@ fn idle_flow(
 #[test]
 fn queue_authority_follows_the_selected_flow_through_transmission() {
     use oer_portable_clock::Clock as _;
-    let clock = oer_portable_time_virtual::VirtualClock::<1>::new();
+    let clock = oer_tools_test_time_virtual::VirtualClock::<1>::new();
     let mut requester = IndividualTwtRequester::new(CONFIG);
     let flow = proposal(IndividualTwtImplicit::Implicit)
         .parameters
@@ -325,7 +325,7 @@ fn queue_authority_follows_the_selected_flow_through_transmission() {
 #[test]
 fn a_foreign_proposal_does_not_mutate_either_flow() {
     use oer_portable_clock::Clock as _;
-    let clock = oer_portable_time_virtual::VirtualClock::<1>::new();
+    let clock = oer_tools_test_time_virtual::VirtualClock::<1>::new();
     let mut requester = IndividualTwtRequester::new(CONFIG);
     let proposal = proposal(IndividualTwtImplicit::Implicit);
     let selected = IndividualTwtFlowId::new(1).unwrap();
@@ -346,7 +346,7 @@ fn a_foreign_proposal_does_not_mutate_either_flow() {
 #[test]
 fn every_previous_nontransmitting_occupied_phase_still_permits_teardown() {
     use oer_portable_clock::Clock as _;
-    let clock = oer_portable_time_virtual::VirtualClock::<1>::new();
+    let clock = oer_tools_test_time_virtual::VirtualClock::<1>::new();
     let flow = proposal(IndividualTwtImplicit::Implicit)
         .parameters
         .flow_id();
@@ -392,7 +392,7 @@ fn every_previous_nontransmitting_occupied_phase_still_permits_teardown() {
 fn a_stale_generation_ends_neither_the_setup_nor_the_teardown_in_flight() {
     use oer_portable_clock::Clock as _;
     use oer_protocols_ieee80211_core_upper_mac::rate_control::MpduOutcome;
-    let clock = oer_portable_time_virtual::VirtualClock::<1>::new();
+    let clock = oer_tools_test_time_virtual::VirtualClock::<1>::new();
     let mut requester = IndividualTwtRequester::new(CONFIG);
     let flow = proposal(IndividualTwtImplicit::Implicit)
         .parameters

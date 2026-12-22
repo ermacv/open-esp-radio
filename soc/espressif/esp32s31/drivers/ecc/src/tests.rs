@@ -19,7 +19,6 @@ use oer_portable_clock::Clock;
 use oer_portable_crypto::curve::{Kind, MAP_LEN, Parity, Point, Request, Scalar, Step};
 use oer_portable_mmio::{Block, hook::Hooked};
 use oer_portable_time::Instant;
-use oer_portable_time_virtual::VirtualCounter;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     CryptoClocks, CryptoClocksOn, Reference240,
 };
@@ -29,6 +28,7 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_tools_test_journal::{Answers, JournalLog, Read, Region, RunInstant, Write, offset};
+use oer_tools_test_time_virtual::VirtualCounter;
 
 use super::*;
 

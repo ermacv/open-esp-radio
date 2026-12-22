@@ -25,7 +25,7 @@ oer-protocols-radio-regulatory = { path = "../../../radio/regulatory" }
 oer-portable-time = { path = "../../../../portable/time" }
 
 [dev-dependencies]
-oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }
+oer-tools-test-time-virtual = { path = "../../../../tools/test/time-virtual" }
 oer-protocols-radio-regulatory = { path = "../../../radio/regulatory", features = ["test-support"] }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
 

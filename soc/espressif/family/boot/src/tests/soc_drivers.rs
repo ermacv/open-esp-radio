@@ -6,7 +6,7 @@ use crate::{
 };
 use core::cell::Cell;
 use oer_portable_time::Duration;
-use oer_portable_time_virtual::VirtualClock;
+use oer_tools_test_time_virtual::VirtualClock;
 use std::{vec, vec::Vec};
 
 fn budget() -> BootBudget {

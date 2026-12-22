@@ -1665,11 +1665,11 @@ remaining cost while off is the observing image's alone.
 - **Stand.** HIL scenarios (`cargo hil list`, `cargo hil run NAME`) start
   by hand when they answer a real question. Stand roles belong to images,
   not boards; the stand file holds no credentials. One LAB service per host
-  (`tools/lab/service`) owns the stand's leases and every access to its
+  (`lab/service`) owns the stand's leases and every access to its
   hardware: `cargo hil`, `cargo fw` and `cargo stand` build against its
-  client and the records it carries (`tools/lab/client`,
-  `tools/lab/records`), `cargo stand` also against the scheduling library
-  whose directory it reads and imports (`tools/lab/arbiter`), never against
+  client and the records it carries (`lab/client`,
+  `lab/records`), `cargo stand` also against the scheduling library
+  whose directory it reads and imports (`lab/arbiter`), never against
   the service; they lease from it and ask it for every
   operation; the tools are trusted, and their own commands stay their
   processes. A board's radio works only on its image's command: after a
@@ -1688,9 +1688,9 @@ remaining cost while off is the observing image's alone.
 ## HIL
 
 The HIL core is `protocols/hil` (the protocol and the agent) and
-`tools/hil/link`: it carries data and commands between the host and the
+`hil/host/link`: it carries data and commands between the host and the
 device under test; it stores nothing and knows no scenario, service or
-equipment. The harness (`tools/hil/harness`) holds the run, not the core:
+equipment. The harness (`hil/host/harness`) holds the run, not the core:
 it leases the board, runs the cases over the link and writes the run's
 results file.
 
@@ -1698,9 +1698,9 @@ results file.
 | --- | --- | --- |
 | Protocol | `protocols/hil/protocol` | Keys, framing (a message serialized once from its reference into the encoder's buffer), the envelope, `base` (Hello, image keys, boot evidence, link health, refusal) |
 | Agent | `protocols/hil/agent` | The device's request intake, console, image keys and services: `service!` declares a service and the kind of each endpoint, and `image_keys!` refuses two services of an image serving one request at compile time |
-| Link | `tools/hil/link` | One board's serial line: frames, their boot (`boot_id`), request/response correlation, missing-message counts and the device's diagnostic lines |
-| Harness | `tools/hil/harness` | A scenario program's life cycle: build its image through the image pipeline, lease and write the board, connect, check the image's services, run the cases, release |
-| CLI | `tools/hil/cli` | `cargo hil list` and `run`: scenarios are packages marked `hil-scenario` in their metadata |
+| Link | `hil/host/link` | One board's serial line: frames, their boot (`boot_id`), request/response correlation, missing-message counts and the device's diagnostic lines |
+| Harness | `hil/host/harness` | A scenario program's life cycle: build its image through the image pipeline, lease and write the board, connect, check the image's services, run the cases, release |
+| CLI | `hil/host/cli` | `cargo hil list` and `run`: scenarios are packages marked `hil-scenario` in their metadata |
 | SDK agent | `hil/agent` | The agent on the application entry: the HIL console over the SDK's console, the base module from the SDK's boot identity and evidence, and the image's handlers it calls |
 | Scenarios | `hil/` | `images/` the RPC images several scenarios share, `services/` test-only service vocabularies, `agent/` the agent on the application entry, one host program per scenario with its cases and verdict |
 

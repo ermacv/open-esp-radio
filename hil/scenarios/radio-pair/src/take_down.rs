@@ -9,12 +9,12 @@
 //! its traffic; the new boot's cold words against the run's first cold are
 //! a record. Every registration's polls and time are kept as a record.
 
+use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
     self as service, BringUp, BroughtUp, Burst, Bursted, Expect, Expecting, Item, PowerPoint, Rate,
     Record, Resetting, TakeDown, TakeDownKind, TakenDown, To, Value, WarmReset, WarmResetKind,
     Window, Windowed, Written,
 };
-use oer_tools_hil_harness::{Cx, Failure};
 
 use crate::first_frame::{fresh_sender, target};
 use crate::ring_full::{burst_bound, told, went_on};

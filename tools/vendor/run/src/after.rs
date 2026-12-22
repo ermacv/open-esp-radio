@@ -369,7 +369,7 @@ impl Family {
     ///   SOURCE: the pinned `libphy.a`, `phy_track_temp_debug`: `sb a0,
     ///   432(a5); sb a1, 433(a5)` with `a5` `phy_param` (Blobray
     ///   `function-records`); `phy_cal_param_track` reads the threshold so
-    ///   (`tools/lab/peers/esp32s31-wifi-udp-rx/main/udp_rx.c`,
+    ///   (`lab/peers/esp32s31-wifi-udp-rx/main/udp_rx.c`,
     ///   `TRACK_DEBUG`).
     /// - `phy_close_rf()` before `phy_wakeup_init`: the PHY is closed
     ///   before it wakes (ESP-IDF `esp_phy_disable`, then `esp_phy_enable`).

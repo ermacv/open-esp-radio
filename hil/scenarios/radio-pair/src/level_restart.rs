@@ -6,10 +6,10 @@
 //! and the start polls twice. On the receiver, one request's waits of
 //! 100 µs after each start show its timer back.
 
+use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
     DisabledPend, LEVEL_WAITS, LevelRestart, LevelRestarted, LevelWait, LevelWaited, Withdraw,
 };
-use oer_tools_hil_harness::{Cx, Failure};
 
 use crate::{RECEIVER, SENDER, STEP, keep};
 

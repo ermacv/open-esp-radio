@@ -17,7 +17,6 @@ use std::{boxed::Box, vec, vec::Vec};
 use oer_portable_address_space::Offset;
 use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Block, hook::Hooked};
-use oer_portable_time_virtual::VirtualClock;
 use oer_soc_espressif_esp32s31_ip_cache_block::{CORE_0, L1Cache, Suspended};
 use oer_soc_espressif_esp32s31_ip_cache_model::{Caches, Completion as CommandEnd, Core, Fetch};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, ClockGate, FlashClock, Reset};
@@ -51,6 +50,7 @@ use oer_tools_test_journal::{
     Access as Entry, Answers, Direction, JournalBlock, JournalLog, Read, Region, Width, Write,
     offset,
 };
+use oer_tools_test_time_virtual::VirtualClock;
 
 use crate::{
     Flash, Found, InputTiming, TUNING_PAGE_BYTES, TuningPage, TuningProfile, TuningRegion,

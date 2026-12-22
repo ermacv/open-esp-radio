@@ -393,8 +393,8 @@ fn repository_files() -> impl Iterator<Item = (&'static str, &'static str)> {
                 ),
             ),
             (
-                "tools/lab/peers/esp32c5-wifi-injector/firmware.toml",
-                include_str!("../../../lab/peers/esp32c5-wifi-injector/firmware.toml"),
+                "lab/peers/esp32c5-wifi-injector/firmware.toml",
+                include_str!("../../../../lab/peers/esp32c5-wifi-injector/firmware.toml"),
             ),
             (
                 "tools/vendor/references/esp32c5/ble-scan-request-counter/firmware.toml",

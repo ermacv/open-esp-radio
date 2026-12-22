@@ -9,13 +9,13 @@ use std::boxed::Box;
 use std::vec::Vec;
 
 use oer_portable_events::EventSink;
-use oer_portable_time_virtual::VirtualClock;
 use oer_protocols_network_core::{
     BlockPlace, Brand, Group, Interface, LoansRefused, NetEvent, NetworkClaim, NetworkOwner,
     NotLent, OpenRefused, claim, with_local_network,
 };
 use oer_protocols_network_port::{CopyReason, Holding};
 use oer_protocols_network_wire::ip::Dscp;
+use oer_tools_test_time_virtual::VirtualClock;
 
 use super::{
     BLOCKS, CREDITS, DEPTH, LOCAL, OUR_IP, RECEIVED, SIZE, TestPair, TestSocket, WireHeld,

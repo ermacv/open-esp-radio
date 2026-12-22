@@ -1,6 +1,6 @@
 use super::*;
 use oer_portable_clock::Clock;
-type VirtualClock = oer_portable_time_virtual::VirtualClock<8>;
+type VirtualClock = oer_tools_test_time_virtual::VirtualClock<8>;
 
 fn request(tid: u8, timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits) -> RxAddbaRequest {
     RxAddbaRequest::from_action(BlockAckAction::AddbaRequest {

@@ -21,7 +21,7 @@ oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-portable-address-space = { path = "../../../../../portable/address-space" }
 oer-portable-bounded = { path = "../../../../../portable/bounded" }
 oer-portable-time = { path = "../../../../../portable/time" }
-oer-portable-time-virtual = { path = "../../../../../portable/time-virtual" }
+oer-tools-test-time-virtual = { path = "../../../../../tools/test/time-virtual" }
 oer-tools-test-journal = { path = "../../../../../tools/test/journal" }
 
 [lints]

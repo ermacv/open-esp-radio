@@ -23,7 +23,7 @@ oer-protocols-network-wire = { path = "../wire" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-wire = { path = "../../../portable/wire" }
-oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
+oer-tools-test-time-virtual = { path = "../../../tools/test/time-virtual" }
 
 [lints]
 workspace = true

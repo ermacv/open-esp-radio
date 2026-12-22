@@ -115,7 +115,7 @@ fails it, and so does a stale entry.
 | | `layers.rs` `hal_code_that_decides_is_listed_and_only_shrinks` (`HAL_DECISIONS`) | build |
 | Air formats | `layers.rs`: `raw_byte_access_in_protocols_is_listed_and_only_shrinks`, `the_strict_codecs_depend_on_oer_wire_and_on_the_ieee802_wire_alone`; the lint `host_endian_bytes` | build |
 | | That each field names its clause | review |
-| Tests | That a test is hermetic (no file it creates, no program it starts but the package's own binary and the pinned toolchain's), checks behaviour and takes its time from `oer-portable-time-virtual` | review |
+| Tests | That a test is hermetic (no file it creates, no program it starts but the package's own binary and the pinned toolchain's), checks behaviour and takes its time from `oer-tools-test-time-virtual` | review |
 | | That a test ends when the code it checks is broken: its own waits are bounded, and what did not come is a failed assertion | review |
 | Generated files | The build scripts' outputs, made at every build | build |
 | | What a change does to the PAC and the linker scripts: CI prints them for a pull request and for its base (`cargo registers generate --print`) and reports the difference | report |
@@ -130,7 +130,7 @@ fails it, and so does a stale entry.
 | Where code goes | `layers.rs`: `the_name_follows_the_path`, `every_package_is_named_by_its_path`, the role tables (`every_chip_and_hil_package_has_a_listed_role`, `every_chip_and_hil_package_depends_only_on_what_its_role_allows`), the edge rules (`portable_depends_on_no_protocol_and_no_chip_except_the_embassy_adapters`, `the_espressif_family_depends_on_no_chip`, `no_normal_edge_reaches_an_image_or_a_program`, `no_product_package_reaches_a_host_tool`), `the_name_rule_tells_libraries_from_programs_by_their_binary_targets` | build |
 | | The analyzer names no vendor, no chip and nothing of this repository but `portable/`: `layers.rs` `the_analyzer_takes_only_the_analyzer_and_portable` (a package under `analysis/` depends, by every edge, only on `analysis/` and `portable/`) | build |
 | | Its words, in names, comments and printed text | review |
-| | `board/` knows of no laboratory: `layers.rs` `a_board_needs_no_laboratory` (no package of it takes one of `tools/lab/`, by any edge); the clients of the LAB service do not reach it: `lab_service_boundary.rs` `clients_reach_the_hardware_only_through_the_lab_service` | build |
+| | `board/` knows of no laboratory: `layers.rs` `a_board_needs_no_laboratory` (no package of it takes one of `lab/`, by any edge); the clients of the LAB service do not reach it: `lab_service_boundary.rs` `clients_reach_the_hardware_only_through_the_lab_service` | build |
 | | Lints: `wildcard_imports`, `enum_glob_use`, `macro_use_extern_crate`, `unused_macro_rules` | build |
 | | A module read by one crate lives in that crate; `portable/` holds no mechanism of the platform | review |
 | Names of standard mechanisms | The lint `non_ascii_idents` | build |

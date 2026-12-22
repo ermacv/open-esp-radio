@@ -1,7 +1,7 @@
 # What the image bundle of an ESP-IDF peer image needs from the ESP32-C5 of
 # the reference peer board: the chip has no profile and no Rust code in this
 # repository; `oer-tools-image-build` reads this file for the chip of a
-# catalog image (`tools/lab/peers/esp32c5-*`) that has no profile. The
+# catalog image (`lab/peers/esp32c5-*`) that has no profile. The
 # second-stage bootloader and the partition table are the SDK's
 # (`soc/espressif/esp32c5/vendor/esp-idf/`).
 schema = 4

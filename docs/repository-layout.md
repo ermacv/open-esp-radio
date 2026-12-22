@@ -10,7 +10,7 @@ README or its crate documentation covers its API.
 | --- | --- |
 | `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). A product crate's build recipe (`build.rs`, `[build-dependencies]`) depends on tools alone and compiles no crate of `soc/`, `protocols/`, `oer/`, `hil/` or `examples/` for the host; its code (`[dependencies]`) depends on no other tool. Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)). |
 | `analysis/` | What does this binary do: a general-purpose analyzer, ELF, RV32 decoding, lifting, value analysis and Blobray's command line over them. It names no vendor, no chip and nothing of this repository but `portable/`; what is specific to a vendor or to this repository lives in `tools/vendor/`, `cargo blobray` (`tools/vendor/blobray`) among it |
-| `board/` | How does one speak with a board that is plugged into this computer: its identity (`identity`), and its port, console, resets and flash (`device`); see [board](../board/README.md). It knows of no stand file, lease or hub: those are `tools/lab/`'s, which stands on it |
+| `board/` | How does one speak with a board that is plugged into this computer: its identity (`identity`), and its port, console, resets and flash (`device`); see [board](../board/README.md). It knows of no stand file, lease or hub: those are `lab/`'s, which stands on it |
 | `portable/` | Libraries bound to no chip, no vendor, no radio and no image: values and time, formats and records, the architecture's instructions and volatile access, memory and the hand-over |
 | `protocols/` | Radio and network formats, ports, cores, runtimes, host models and the HIL protocol and agent |
 | `ip/` | The pieces of hardware that name no chip. Each `ip/<vendor>/<unit>` is a unit that holds its parts: `facts/`, its facts, hand-written (its registers and commands with their access forms, how its words divide among owners, what it asks of what carries it, and the sources they cite); `block/`, its devices and operations, whose recipe renders the facts; and `model/`, its host model. A unit is a block inside a SoC, whose instances, their bindings and the owners of their divisions are the chip's, or a part that a package, a module or a board carries beside the SoC (its type says `space = "byte-registers"`), whose operations are sans-IO over a transport's interface of `portable/` and whose driver, which joins it to a chip's blocks, is the chip's. The vendor is who defines the registers or commands, the maker or the body of the standard it follows, and the unit is named after its type, never after an instance |
@@ -32,10 +32,10 @@ analysis/{blobray, blobray-analysis, blobray-application, blobray-artifacts,
     riscv-program}/
 board/{device, identity}/
 tools/chip/{facts, profile, render}/
-tools/hil/{cli, harness, link}/
+hil/host/{cli, harness, link}/
 tools/image/{build, bundle, checks, cli, compiler-facts, esp-idf, linker,
     stack, taken}/
-tools/lab/{arbiter, board, cli, client, fixture, fixture-helpers, model,
+lab/{arbiter, board, cli, client, fixture, fixture-helpers, model,
     records, router, service}/
 tools/link/script/
 tools/os/{clock, durable, process, serial}/
@@ -152,9 +152,9 @@ crate's module tree:
   SAR/PWDET bindings.
 - `soc/espressif/esp32c5/` contains `vendor/artifacts.toml` and `facts/` flash
   metadata and partitions for ESP-IDF peers; it contains no Rust package.
-- `tools/lab/peers/` and `tools/vendor/references/` contain ESP-IDF projects, whose
+- `lab/peers/` and `tools/vendor/references/` contain ESP-IDF projects, whose
   `firmware.toml` entries form the image catalog.
-- `tools/lab/linux-net/` contains the network helper and pinned build inputs.
+- `lab/linux-net/` contains the network helper and pinned build inputs.
 - The root `Cargo.toml` and `Cargo.lock` define one Rust workspace.
   `.cargo/config.toml` defines the host command aliases.
   `target/` holds rebuildable output; generated evidence stores and caches

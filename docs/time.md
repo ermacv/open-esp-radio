@@ -68,4 +68,4 @@ sample of another generation does not convert (`StaleSample`).
   driver) and the firmware depend on `embassy-time`, dev dependencies
   included; every lower layer reads and waits through the `oer-portable-clock` ports,
   takes its timer from its owner or caller, and is tested with
-  `oer-portable-time-virtual`.
+  `oer-tools-test-time-virtual`.
