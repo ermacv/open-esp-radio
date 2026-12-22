@@ -221,11 +221,25 @@ fn aes_runs_from_its_reset_with_what_else_holds_it_released() {
 
 #[test]
 fn ecc_runs_from_its_reset_with_what_else_holds_it_released() {
-    let steps = steps(u32::MAX, |clocks, _| {
-        clocks.set_up(CryptoSource::Crystal).run_ecc_from_reset();
-    });
+    let run = |fill| {
+        let steps = steps(fill, |clocks, _| {
+            clocks.set_up(CryptoSource::Crystal).run_ecc_from_reset();
+        });
+        steps[3..].to_vec()
+    };
+    // Of a word of zeros the gate and the reset change, of ones the releases.
     assert_eq!(
-        steps[3..],
+        run(0),
+        [
+            std::vec![Step::Ecc(Enabled)],
+            std::vec![Step::EccReset(Asserted)],
+            std::vec![Step::EccReset(Released)],
+            std::vec![],
+            std::vec![],
+        ]
+    );
+    assert_eq!(
+        run(u32::MAX),
         [
             std::vec![],
             std::vec![],
