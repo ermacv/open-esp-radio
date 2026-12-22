@@ -6,11 +6,12 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Generates the regulatory domain tables from a pinned subset of wireless-regdb"
+description = "The regulatory domains' data, a subset of wireless-regdb: its comparison with the database and its render"
 
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
-oer-tools-os-process = { path = "../../os/process" }
+serde = { workspace = true, features = ["derive"] }
+toml = { workspace = true }
 
 [lints]
 workspace = true

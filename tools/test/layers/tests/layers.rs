@@ -12055,7 +12055,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/regulatory/generate/src/main.rs",
+        "tools/regulatory/generate/src/lib.rs",
         "clippy::float_arithmetic",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -12063,6 +12063,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/regulatory/generate/src/main.rs",
         "clippy::print_stderr",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/regulatory/generate/src/main.rs",
+        "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
     ),

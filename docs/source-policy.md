@@ -41,8 +41,10 @@ chips whose pinned artifacts the facts describe, in parentheses after the
 marker: `SOURCE(esp32s31):`. A block under a chip's own directory may omit the
 list. The pinned artifacts are listed in
 `chips/<chip>/vendor/artifacts.toml` (`esp32s31`, `esp32c5`); reviewed
-function fingerprints and recovered names are in
-`chips/<chip>/vendor/facts/`. State unknown
+function fingerprints are in `chips/<chip>/vendor/facts/provenance.toml`, and
+the names of functions the vendor renamed are recovered by
+`cargo vendor-check lineage` ([lineage](../tools/vendor/lineage/README.md)).
+State unknown
 physical units explicitly. Retain exact numerical behaviour; do not assert
 equivalence by comparing a table with a duplicate fixture.
 

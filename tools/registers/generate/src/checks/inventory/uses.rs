@@ -117,9 +117,9 @@ pub const LIMITS: oer_tools_analysis_riscv_model::OperationLimits =
     };
 
 /// The chip's IDF function contracts, relative to the repository root, which
-/// the native run always loads.
+/// the native run always loads: `cargo registers signatures` makes them.
 pub fn signatures_file(chip: &str) -> String {
-    format!("chips/{chip}/vendor/facts/idf-function-signatures.toml")
+    format!("target/register-signatures/{chip}/idf-function-signatures.toml")
 }
 
 impl Report {

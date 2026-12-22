@@ -121,12 +121,27 @@ The MMIO corpus does not cover RAM layouts. No model is edited by this check.
 ## Pinned header function signatures
 
 `cargo registers signatures --chip esp32s31 --idf <checkout>
---sdkconfig <build/config/sdkconfig.h> [--libc-include <picolibc/include>]
-[--clang clang] [--check] [--output <ignored-report-directory>]` writes
-`chips/<chip>/vendor/facts/idf-function-signatures.toml` and its companion
-`idf-function-signatures.provenance.toml`. Use the complete ESP-IDF checkout
-at the chip's current pin, with its pinned header submodules initialized.
-`--check` repeats generation and requires byte-for-byte equal facts.
+--sdkconfig <sdkconfig.h> [--libc-include <picolibc/include>]
+[--clang clang] [--output <report-directory>]` writes
+`idf-function-signatures.toml` and its companion
+`idf-function-signatures.provenance.toml` into the report directory, by
+default `target/register-signatures/<chip>/`, where the inventory check reads
+them. No file of the tree holds them: they are made from
+
+- the ESP-IDF checkout at the chip's pin, with its header submodules
+  initialized;
+- the pinned vendor binaries (`cargo pins fetch --chip esp32s31`);
+- the SDK configuration of
+  `tools/vendor/references/esp32s31/ble-scan-reference`: its
+  `sdkconfig.defaults` under the pinned ESP-IDF. `cargo fw idf build
+  ble-scan-vendor-reference` leaves it in
+  `target/vendor-firmware/esp32s31/ble-scan-reference/build/config/sdkconfig.h`;
+- the picolibc headers of the `riscv32-esp-elf` toolchain release
+  `esp-16.1.0_20260609`, and a Clang that knows RISC-V.
+
+The companion records what a run used: the configuration's hash, each
+header's and each binary's. The configuration is explicit, since another one
+may expose a different set of declarations. A run takes some nine minutes.
 
 The tests of this generation run no compiler. Each case
 (`src/signatures/cases.rs`: its synthetic headers and the names it asks for)
@@ -144,17 +159,6 @@ the compiler, record them again with
 case's directory anew; review the diff of `fixtures/` with the change. The
 tests take the records into their source (`RECORDED` in
 `src/signatures/tests.rs`), so a record file a case gains is listed there.
-
-The SDK configuration is an explicit input. The checked-in facts use the
-generated configuration of `tools/vendor/references/esp32s31/ble-scan-reference`,
-configured for `IDF_TARGET=esp32s31` with the pinned ESP-IDF and the project's
-`sdkconfig.defaults`. CMake configuration produces `config/sdkconfig.h`
-without building firmware. Keep its build directory and `SDKCONFIG` under
-the worktree's `target/`. The configuration hash is recorded, and another
-configuration may expose a different set of declarations. A RISC-V capable
-Clang and the SDK's picolibc headers are required. The checked-in facts use
-picolibc from the `riscv32-esp-elf` toolchain release `esp-16.1.0_20260609`
-(ESP toolchain version `esp-16.1.0`).
 
 The ELF facade supplies global name candidates from every pinned binary;
 Blobray `call-arguments --call-summaries --abi riscv-integer` selects actual

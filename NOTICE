@@ -48,16 +48,6 @@ and the S31 regi2c_impl.c block identifiers (Apache-2.0). The evidence
 catalogs cite exact paths and hashes;
 no source code is copied. Generated PAC vocabulary retains those SOURCE IDs.
 
-Generated function ABI facts (Apache-2.0), from open ESP-IDF headers:
-S31 at 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d; no implementation code
-copied:
-
-- chips/esp32s31/vendor/facts/idf-function-signatures.toml
-- chips/esp32s31/vendor/facts/idf-function-signatures.provenance.toml
-
-Each function cites its header and line, with the header's SHA-256. The
-companion file records the configuration hash and binary corpus hashes.
-
 
 2. ESP32-S31 SVD (esp-pacs)
 ---------------------------
@@ -121,8 +111,8 @@ License:   Apache-2.0 (current binary distribution)
 
 The repository records only facts from the library, from this pin and from
 the earlier unlicensed revision 10c50778: values, layouts, addresses, order
-of operations and names (the PAC, chips/esp32s31/registers/evidence and the
-name maps under chips/esp32s31/vendor/facts/names). It records neither code
+of operations and names (the PAC and chips/esp32s31/registers/evidence). It
+records neither code
 nor verbatim data blocks.
 
 
@@ -174,7 +164,7 @@ License:   ISC (text below)
 
 A generated subset of the regulatory rules (frequency spans, power limits and
 flags of the listed countries) as data in
-protocols/radio/regulatory/src/generated.rs, produced by
+protocols/radio/regulatory/facts/domains.toml, taken by
 tools/regulatory/generate.
 
 

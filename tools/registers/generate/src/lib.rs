@@ -168,18 +168,26 @@ mod tests {
                 "{name}"
             );
         }
-        // Each its own render.
+        // Each its own render: what it holds is in no other output, so that
+        // one under another's name is seen.
         for (name, holds) in [
-            ("runtime.x", "INCLUDE \"module.x\""),
+            ("runtime.x", "ENTRY(_runtime_start)"),
             ("bootstrap.x", "ENTRY(_start)"),
-            ("module.x", "MEMORY"),
+            (
+                "module.x",
+                "The module's memory, which both entries include.",
+            ),
             ("sections.rs", "macro_rules! section"),
             ("zeroed-regions.rs", "RUNTIME_ZEROED_REGIONS"),
             ("entry.s", ".macro BOOTSTRAP_CLEAR"),
             ("stack-coverage.toml", "[[reviewed]]"),
         ] {
-            let (_, text) = outputs.iter().find(|(output, _)| *output == name).unwrap();
-            assert!(text.contains(holds), "{name}");
+            let holders: Vec<_> = outputs
+                .iter()
+                .filter(|(_, text)| text.contains(holds))
+                .map(|(output, _)| *output)
+                .collect();
+            assert_eq!(holders, [name], "{holds}");
         }
         assert_eq!(outputs.len(), 7);
         // What else the directory holds stays.

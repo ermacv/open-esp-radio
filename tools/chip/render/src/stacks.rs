@@ -6,8 +6,7 @@ use oer_tools_chip_facts::roots::entry_symbols;
 use oer_tools_chip_facts::stacks::{Stack, Symbol, size_variable, symbol};
 use oer_tools_chip_facts::{Result, Vectors, sections::LinkSymbols};
 
-/// The first lines of the committed coverage file: the door that writes it
-/// and its sources.
+/// The first lines of the coverage reviews: what they are made from.
 const COVERAGE_HEADER: &str = "# @generated from the chip facts, the family's `[[sections]]` and\n\
      # chips/family/platform/layout/stack-coverage-reviews.toml.\n";
 
