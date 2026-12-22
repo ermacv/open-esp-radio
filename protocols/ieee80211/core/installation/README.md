@@ -44,15 +44,19 @@ stop can be written. A release's request tells this port's binding to end
 gives its receive units back; a
 retired installation's binding ended at the release that retired it.
 
-A controller asks from its permit, which only the machine makes, typed by
+A controller asks from its permit, which it has from the machine, typed by
 the radio's position: `LiveStopped` runs the radio, `LiveRunning` retunes
-it under the installation's closed gate, which the request gives the
-machine by value and the machine gives back (`Tell::Gate`, or with the
-stop's ask of a retune) when the retune ends or is stopped; a live permit
-halts or releases. After a release's request every permit an end returns
+it. The second is the contract's, the controller's half of a run: the port's
+answer to a start or a retune carries it, and it goes on with the request's
+end, kept in no place of the machine. A retune's request takes it under the
+installation's shut gate, lent, so nothing opens the gate until the retune's
+end gives a new one (`tests/ui/open_after_a_retune.rs`,
+`retune_under_an_open_gate.rs`). A live permit halts or releases; the permit
+of an interrupted run does nothing else, and the halt, which a stopped radio
+ends at once, returns the permit of the next run. After a release's request every permit an end returns
 is `Spent`, which asks a release alone: the installation's one future is
 its release, also when the release's deadline passed. So a run of a
-running radio, a retune without the closed gate, a second open request, a
+running radio, a retune under an open gate, a second open request, a
 run, a retune or a halt after a release's request and a request after a
 release cannot be written; the
 machine refuses nothing, and each request is closed by exactly one
@@ -70,6 +74,6 @@ The crate's test is the model's search over the real machine
 machine built from each state of the model over forged rights
 (`life::forge`, the contract's `test-support` feature) and read back into
 one. The table it finds equals `tests/model-table.txt`, the output of
-`python3 -I design/installation-machine-model-release-only.py --table` of the
+`python3 -I design/installation-machine-model-run-halves.py --table` of the
 notes, line for line, and its states and ways at three wider bounds equal
 the model's.

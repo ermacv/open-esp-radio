@@ -20,10 +20,10 @@ use oer_portable_events::EventSink;
 use oer_portable_settle::SettleCounter;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport, GateOpen,
-    Ieee80211Capabilities, InterfaceRole, NoBuffer, PortBase, PortRate, Protection, Publish,
-    Published, QueueNow, RadioPort, RetryPlan, RetryStage, Sent, SentOf, Settlement, SingleEnd,
-    Station, SupportedEdca, TxOutcome, TxPort, TxTypes, Withdrawn,
+    AggregateEnd, AmpduRate, BackoffDraw, BackoffSource, BlockAckReport, Ieee80211Capabilities,
+    InterfaceRole, NoBuffer, OpenGate, PortBase, PortRate, Protection, Publish, Published,
+    QueueNow, RadioPort, RetryPlan, RetryStage, Sent, SentOf, Settlement, SingleEnd, Station,
+    SupportedEdca, TxOutcome, TxPort, TxTypes, Withdrawn,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
@@ -363,7 +363,7 @@ impl<'id> Sender<'_, 'id> {
         access: &mut RadioAccess,
         timer: &(impl Timer + SettleCounter),
         (to, request, msdu): (&Addresses, &service::Stream, &mut Msdu),
-        gate: &GateOpen<'id>,
+        gate: &OpenGate<'_, 'id>,
         streamed: &mut Streamed,
     ) {
         *streamed = Streamed::of(StreamEnded::Sent);
@@ -466,7 +466,7 @@ impl<'id> Sender<'_, 'id> {
         access: &mut RadioAccess,
         timer: &(impl Timer + SettleCounter),
         (to, request, msdu): (&Addresses, &service::Stream, &mut Msdu),
-        (link, mut rates, gate): (Linked, Rates<'id>, &GateOpen<'id>),
+        (link, mut rates, gate): (Linked, Rates<'id>, &OpenGate<'_, 'id>),
         streamed: &mut Streamed,
     ) -> Result<(), Failure> {
         let Linked {

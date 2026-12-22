@@ -349,123 +349,130 @@ impl<'id>
 /// the largest remaining lifetime among its frames: the newer frame's.
 #[test]
 fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
-    installed(|Installed { port: model, gate }| {
-        let single = model.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)).unwrap();
-        let aggregate = model.ampdu_rate(model.rate(ht()).unwrap()).unwrap();
-        let mut rates = World::rates(single, aggregate);
-        let mut place = MaybeUninit::uninit();
-        let book =
-            Book::<Frame<1>, (), BUFFERS, QUEUES>::place(&mut place, ByCategory::from_fn(queue_of));
-        let mut device = Chips::new();
-        let mut tx = Transmit {
-            book: BookPort {
-                book,
-                device: &mut device,
-            },
-            brand: PhantomData,
-        };
-        let mut plane = DataPlane::new();
-        plane.link(link(LinkProtection::Open), EIGHT);
-        plane.agreement(BE, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
-        // The link's lifetime is 100 ms (100 000 µs). The first MSDU is
-        // admitted at 1 µs, the second 40 TU later; the chain starts 60 TU
-        // after the first, its retry 90 TU after it.
-        let tu = |units: u64| Instant::from_micros(1 + units * 1024);
-        let mut sequences = [SequenceCounter::new(SequenceNumber::ZERO); 8];
-        for tag in 1..=2 {
-            let now = tu(if tag == 1 { 0 } else { 40 });
-            let mut numbers =
-                TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), Some(sequences));
-            let intake = plane.intake(
-                &mut tx,
-                &(),
-                Offered {
-                    frame: &ethernet(tag, PAYLOAD),
-                    priority: BE,
-                    now,
-                },
-                &mut numbers,
-                None::<&mut InstalledCcmpTxKey<TestKey>>,
+    installed(
+        |Installed {
+             port: model,
+             mut gate,
+         }| {
+            let single = model.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)).unwrap();
+            let aggregate = model.ampdu_rate(model.rate(ht()).unwrap()).unwrap();
+            let mut rates = World::rates(single, aggregate);
+            let mut place = MaybeUninit::uninit();
+            let book = Book::<Frame<1>, (), BUFFERS, QUEUES>::place(
+                &mut place,
+                ByCategory::from_fn(queue_of),
             );
-            assert_eq!(intake, Intake::Taken(BE));
-            sequences = numbers.into_parts().1.unwrap();
-        }
-        assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 2, "the book holds both");
+            let mut device = Chips::new();
+            let mut tx = Transmit {
+                book: BookPort {
+                    book,
+                    device: &mut device,
+                },
+                brand: PhantomData,
+            };
+            let mut plane = DataPlane::new();
+            plane.link(link(LinkProtection::Open), EIGHT);
+            plane.agreement(BE, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
+            // The link's lifetime is 100 ms (100 000 µs). The first MSDU is
+            // admitted at 1 µs, the second 40 TU later; the chain starts 60 TU
+            // after the first, its retry 90 TU after it.
+            let tu = |units: u64| Instant::from_micros(1 + units * 1024);
+            let mut sequences = [SequenceCounter::new(SequenceNumber::ZERO); 8];
+            for tag in 1..=2 {
+                let now = tu(if tag == 1 { 0 } else { 40 });
+                let mut numbers =
+                    TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), Some(sequences));
+                let intake = plane.intake(
+                    &mut tx,
+                    &(),
+                    Offered {
+                        frame: &ethernet(tag, PAYLOAD),
+                        priority: BE,
+                        now,
+                    },
+                    &mut numbers,
+                    None::<&mut InstalledCcmpTxKey<TestKey>>,
+                );
+                assert_eq!(intake, Intake::Taken(BE));
+                sequences = numbers.into_parts().1.unwrap();
+            }
+            assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 2, "the book holds both");
 
-        let gate = gate.open_gate().unwrap();
-        assert_eq!(
-            plane.publish(
-                &mut tx,
-                gate,
-                tu(60),
-                &mut rates,
-                &mut (),
-                &mut crate::model::FixedDraws
-            ),
-            Publishing::Went
-        );
-        assert_eq!(tx.queue(BEST_EFFORT).hardware, HardwareIs::Sending);
-        let chain = tx.book.device.sent.last().unwrap().clone();
-        assert_eq!(chain.len(), 2, "one aggregate of both");
-        assert_eq!(
-            tx.book.device.lifetimes,
-            [78],
-            "the aggregate starts with its newer frame's 100 000 - 20 × 1 024 µs rounded up, \
+            let gate = &open_view(&mut gate);
+            assert_eq!(
+                plane.publish(
+                    &mut tx,
+                    gate,
+                    tu(60),
+                    &mut rates,
+                    &mut (),
+                    &mut crate::model::FixedDraws
+                ),
+                Publishing::Went
+            );
+            assert_eq!(tx.queue(BEST_EFFORT).hardware, HardwareIs::Sending);
+            let chain = tx.book.device.sent.last().unwrap().clone();
+            assert_eq!(chain.len(), 2, "one aggregate of both");
+            assert_eq!(
+                tx.book.device.lifetimes,
+                [78],
+                "the aggregate starts with its newer frame's 100 000 - 20 × 1 024 µs rounded up, \
              not the older's 38 TU"
-        );
-        for (frame, (tag, number)) in chain.iter().zip([(1, 0), (2, 1)]) {
-            // A QoS data frame, its number, LLC/SNAP and the MSDU's body.
-            assert_eq!(frame[0], 0x88);
-            assert_eq!(sequence(frame), number);
-            assert!(!retried(frame));
-            assert_eq!(frame.len(), OPEN_FRONT + PAYLOAD);
-            assert_eq!(frame[OPEN_FRONT..], ethernet(tag, PAYLOAD)[14..]);
-        }
+            );
+            for (frame, (tag, number)) in chain.iter().zip([(1, 0), (2, 1)]) {
+                // A QoS data frame, its number, LLC/SNAP and the MSDU's body.
+                assert_eq!(frame[0], 0x88);
+                assert_eq!(sequence(frame), number);
+                assert!(!retried(frame));
+                assert_eq!(frame.len(), OPEN_FRONT + PAYLOAD);
+                assert_eq!(frame[OPEN_FRONT..], ethernet(tag, PAYLOAD)[14..]);
+            }
 
-        // The peer acknowledges the first: it leaves; the second is kept.
-        tx.book.device.end(BEST_EFFORT, 0b01);
-        let mut told = Told::default();
-        let settled = plane
-            .completed(&mut tx, tu(60), &mut rates, &mut told)
-            .unwrap();
-        assert_eq!(settled.of.map(|(_, tid)| tid), Some(BE));
-        assert_eq!(
-            told.settled
-                .map(|settled| (settled.acknowledged, settled.retried)),
-            Some((1, 1))
-        );
-        assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 1, "the kept frame waits");
-        assert_eq!(tx.queue(BEST_EFFORT).hardware, HardwareIs::Free);
+            // The peer acknowledges the first: it leaves; the second is kept.
+            tx.book.device.end(BEST_EFFORT, 0b01);
+            let mut told = Told::default();
+            let settled = plane
+                .completed(&mut tx, tu(60), &mut rates, &mut told)
+                .unwrap();
+            assert_eq!(settled.of.map(|(_, tid)| tid), Some(BE));
+            assert_eq!(
+                told.settled
+                    .map(|settled| (settled.acknowledged, settled.retried)),
+                Some((1, 1))
+            );
+            assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 1, "the kept frame waits");
+            assert_eq!(tx.queue(BEST_EFFORT).hardware, HardwareIs::Free);
 
-        // It goes again alone, marked Retry, under its own number.
-        assert_eq!(
-            plane.publish(
-                &mut tx,
-                gate,
-                tu(90),
-                &mut rates,
-                &mut (),
-                &mut crate::model::FixedDraws
-            ),
-            Publishing::Went
-        );
-        let again = tx.book.device.sent.last().unwrap().clone();
-        assert_eq!(again.len(), 1);
-        assert!(retried(&again[0]));
-        assert_eq!(sequence(&again[0]), 1);
-        assert_eq!(again[0][OPEN_FRONT..], chain[1][OPEN_FRONT..]);
-        assert_eq!(
-            tx.book.device.lifetimes,
-            [78, 48],
-            "its retry starts with what the frame has left: 100 000 - 50 × 1 024 µs rounded up"
-        );
+            // It goes again alone, marked Retry, under its own number.
+            assert_eq!(
+                plane.publish(
+                    &mut tx,
+                    gate,
+                    tu(90),
+                    &mut rates,
+                    &mut (),
+                    &mut crate::model::FixedDraws
+                ),
+                Publishing::Went
+            );
+            let again = tx.book.device.sent.last().unwrap().clone();
+            assert_eq!(again.len(), 1);
+            assert!(retried(&again[0]));
+            assert_eq!(sequence(&again[0]), 1);
+            assert_eq!(again[0][OPEN_FRONT..], chain[1][OPEN_FRONT..]);
+            assert_eq!(
+                tx.book.device.lifetimes,
+                [78, 48],
+                "its retry starts with what the frame has left: 100 000 - 50 × 1 024 µs rounded up"
+            );
 
-        tx.book.device.end(BEST_EFFORT, 0b1);
-        let _ = plane
-            .completed(&mut tx, tu(90), &mut rates, &mut Told::default())
-            .unwrap();
-        assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 0, "the book is empty");
-    });
+            tx.book.device.end(BEST_EFFORT, 0b1);
+            let _ = plane
+                .completed(&mut tx, tu(90), &mut rates, &mut Told::default())
+                .unwrap();
+            assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 0, "the book is empty");
+        },
+    );
 }
 
 /// A partial BlockAck that acknowledges the third frame of three: the two
@@ -474,101 +481,108 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
 /// aggregate carries the three in that order under their own numbers.
 #[test]
 fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
-    installed(|Installed { port: model, gate }| {
-        let single = model.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)).unwrap();
-        let aggregate = model.ampdu_rate(model.rate(ht()).unwrap()).unwrap();
-        let mut rates = World::rates(single, aggregate);
-        let mut place = MaybeUninit::uninit();
-        let book =
-            Book::<Frame<1>, (), BUFFERS, QUEUES>::place(&mut place, ByCategory::from_fn(queue_of));
-        let mut device = Chips::new();
-        let mut tx = Transmit {
-            book: BookPort {
-                book,
-                device: &mut device,
-            },
-            brand: PhantomData,
-        };
-        let mut plane = DataPlane::new();
-        plane.link(link(LinkProtection::Open), EIGHT);
-        plane.agreement(BE, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
-        let now = Instant::from_micros(1);
-        let mut sequences = [SequenceCounter::new(SequenceNumber::ZERO); 8];
-        let mut lay = |plane: &mut DataPlane<ModelCaps>, tx: &mut _, tag: u8| {
-            let mut numbers =
-                TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), Some(sequences));
-            let intake = plane.intake(
-                tx,
-                &(),
-                Offered {
-                    frame: &ethernet(tag, PAYLOAD),
-                    priority: BE,
-                    now,
-                },
-                &mut numbers,
-                None::<&mut InstalledCcmpTxKey<TestKey>>,
+    installed(
+        |Installed {
+             port: model,
+             mut gate,
+         }| {
+            let single = model.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)).unwrap();
+            let aggregate = model.ampdu_rate(model.rate(ht()).unwrap()).unwrap();
+            let mut rates = World::rates(single, aggregate);
+            let mut place = MaybeUninit::uninit();
+            let book = Book::<Frame<1>, (), BUFFERS, QUEUES>::place(
+                &mut place,
+                ByCategory::from_fn(queue_of),
             );
-            assert_eq!(intake, Intake::Taken(BE));
-            sequences = numbers.into_parts().1.unwrap();
-        };
-        for tag in 1..=3 {
-            lay(&mut plane, &mut tx, tag);
-        }
-        let gate = gate.open_gate().unwrap();
-        assert_eq!(
-            plane.publish(
-                &mut tx,
-                gate,
-                now,
-                &mut rates,
-                &mut (),
-                &mut crate::model::FixedDraws
-            ),
-            Publishing::Went
-        );
-        let chain = tx.book.device.sent.last().unwrap().clone();
-        assert_eq!(chain.len(), 3, "one aggregate of the three");
+            let mut device = Chips::new();
+            let mut tx = Transmit {
+                book: BookPort {
+                    book,
+                    device: &mut device,
+                },
+                brand: PhantomData,
+            };
+            let mut plane = DataPlane::new();
+            plane.link(link(LinkProtection::Open), EIGHT);
+            plane.agreement(BE, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
+            let now = Instant::from_micros(1);
+            let mut sequences = [SequenceCounter::new(SequenceNumber::ZERO); 8];
+            let mut lay = |plane: &mut DataPlane<ModelCaps>, tx: &mut _, tag: u8| {
+                let mut numbers =
+                    TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), Some(sequences));
+                let intake = plane.intake(
+                    tx,
+                    &(),
+                    Offered {
+                        frame: &ethernet(tag, PAYLOAD),
+                        priority: BE,
+                        now,
+                    },
+                    &mut numbers,
+                    None::<&mut InstalledCcmpTxKey<TestKey>>,
+                );
+                assert_eq!(intake, Intake::Taken(BE));
+                sequences = numbers.into_parts().1.unwrap();
+            };
+            for tag in 1..=3 {
+                lay(&mut plane, &mut tx, tag);
+            }
+            let gate = &open_view(&mut gate);
+            assert_eq!(
+                plane.publish(
+                    &mut tx,
+                    gate,
+                    now,
+                    &mut rates,
+                    &mut (),
+                    &mut crate::model::FixedDraws
+                ),
+                Publishing::Went
+            );
+            let chain = tx.book.device.sent.last().unwrap().clone();
+            assert_eq!(chain.len(), 3, "one aggregate of the three");
 
-        // The peer acknowledges the third alone: the first two are kept.
-        tx.book.device.end(BEST_EFFORT, 0b100);
-        let mut told = Told::default();
-        let _ = plane
-            .completed(&mut tx, now, &mut rates, &mut told)
-            .unwrap();
-        assert_eq!(
-            told.settled
-                .map(|settled| (settled.acknowledged, settled.retried)),
-            Some((1, 2))
-        );
-        lay(&mut plane, &mut tx, 4);
-        assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 3);
+            // The peer acknowledges the third alone: the first two are kept.
+            tx.book.device.end(BEST_EFFORT, 0b100);
+            let mut told = Told::default();
+            let _ = plane
+                .completed(&mut tx, now, &mut rates, &mut told)
+                .unwrap();
+            assert_eq!(
+                told.settled
+                    .map(|settled| (settled.acknowledged, settled.retried)),
+                Some((1, 2))
+            );
+            lay(&mut plane, &mut tx, 4);
+            assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 3);
 
-        assert_eq!(
-            plane.publish(
-                &mut tx,
-                gate,
-                now,
-                &mut rates,
-                &mut (),
-                &mut crate::model::FixedDraws
-            ),
-            Publishing::Went
-        );
-        let again = tx.book.device.sent.last().unwrap().clone();
-        let seen: Vec<(u16, bool)> = again
-            .iter()
-            .map(|frame| (sequence(frame), retried(frame)))
-            .collect();
-        assert_eq!(seen, [(0, true), (1, true), (3, false)]);
-        assert_eq!(again[0][OPEN_FRONT..], chain[0][OPEN_FRONT..]);
-        assert_eq!(again[1][OPEN_FRONT..], chain[1][OPEN_FRONT..]);
-        assert_eq!(again[2][OPEN_FRONT..], ethernet(4, PAYLOAD)[14..]);
+            assert_eq!(
+                plane.publish(
+                    &mut tx,
+                    gate,
+                    now,
+                    &mut rates,
+                    &mut (),
+                    &mut crate::model::FixedDraws
+                ),
+                Publishing::Went
+            );
+            let again = tx.book.device.sent.last().unwrap().clone();
+            let seen: Vec<(u16, bool)> = again
+                .iter()
+                .map(|frame| (sequence(frame), retried(frame)))
+                .collect();
+            assert_eq!(seen, [(0, true), (1, true), (3, false)]);
+            assert_eq!(again[0][OPEN_FRONT..], chain[0][OPEN_FRONT..]);
+            assert_eq!(again[1][OPEN_FRONT..], chain[1][OPEN_FRONT..]);
+            assert_eq!(again[2][OPEN_FRONT..], ethernet(4, PAYLOAD)[14..]);
 
-        // Its numbers are 0, 1 and 3.
-        tx.book.device.end(BEST_EFFORT, 0b1011);
-        let _ = plane
-            .completed(&mut tx, now, &mut rates, &mut Told::default())
-            .unwrap();
-        assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 0, "the book is empty");
-    });
+            // Its numbers are 0, 1 and 3.
+            tx.book.device.end(BEST_EFFORT, 0b1011);
+            let _ = plane
+                .completed(&mut tx, now, &mut rates, &mut Told::default())
+                .unwrap();
+            assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 0, "the book is empty");
+        },
+    );
 }

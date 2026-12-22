@@ -42,6 +42,7 @@ use oer_portable_embassy_time::EmbassyClock;
 use oer_portable_memory::arena::{Arena, Handle};
 use oer_portable_mmio::LayoutWord;
 use oer_portable_time::Duration;
+use oer_protocols_ieee80211_contracts_port::GateNow;
 
 /// The sender's receive ring: eight descriptors, each buffer of 256
 /// octets with the 64-octet header below its floor. The MAC's start takes
@@ -833,7 +834,7 @@ async fn worker(
     let mut radio_memory = MaybeUninit::uninit();
     let mut phy_memory = MaybeUninit::uninit();
     let mut air = MaybeUninit::uninit();
-    let installed::Installed { port, gate } = installed;
+    let installed::Installed { port, mut gate } = installed;
     let Placed {
         mut radio,
         mut right,
@@ -1048,7 +1049,7 @@ async fn worker(
                     continue;
                 };
                 // Opened as the installation was made, for its life.
-                let Some(open_gate) = gate.open_gate() else {
+                let GateNow::Open(open_gate) = gate.now() else {
                     answer(id, || refused(Refusal::Down));
                     continue;
                 };
@@ -1061,7 +1062,7 @@ async fn worker(
                     &mut access,
                     &timer,
                     (&data, &request, &mut *msdu),
-                    open_gate,
+                    &open_gate,
                     &mut streamed,
                 ));
                 if matches!(streamed.ended, service::StreamEnded::Failed(_)) {

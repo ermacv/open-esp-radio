@@ -13,8 +13,8 @@ port, a channel, frames landed on the receive ring, the anomalies it can
 raise, a MAC held busy, the air held and released, a role's frame sent on
 a category and its chain settled, the chains a category's queue carries,
 what the hardware was asked to program and its state, both also by
-interface (`interface_record`, `interface_state`), and the use of the
-closed gate) and calls each property with an installation's rights
+interface (`interface_record`, `interface_state`), and what the
+port's gate was at each retune and opening) and calls each property with an installation's rights
 (`Rights`). The suite keeps the rights in its own places and checks the
 port's answers against them; it reads no bookkeeping of the port's.
 
@@ -23,8 +23,8 @@ port's answers against them; it reads no bookkeeping of the port's.
 | `every_right_is_in_exactly_one_place` | A run, its data path and its stop hand every right back to the suite's places; a retirement takes them whole |
 | `a_second_run_is_as_the_first` | What the hardware programs in a run after a stop equals the first run's, and its state after each stop equals its state before the first start; also after a run in which each anomaly was raised, and after a stop whose last resort ran |
 | `a_stop_ends_everything_on_the_air` | A frame held on the air when the radio stops leaves no chain on its hardware queue and none to settle |
-| `the_gates_closing_waits_for_the_air` | While a chain is on the air the closing gate gives no closed gate; once it ended, the poll shuts the place and gives the closed gate |
-| `a_retune_takes_a_gate_the_port_shut` | A retune begun with the gate the closing gave finds the port's own gate shut |
+| `the_gates_closing_waits_for_the_air` | While a chain is on the air the closing gate stays closing; once it ended, the poll shuts the place |
+| `a_retune_begins_under_a_gate_the_port_shut` | A retune begun once the gate's closing shut the place finds the port's own gate shut, and the run it confirms opens the gate again |
 | `a_stop_takes_every_place_in_any_state` | Keys, an agreement and the rule written, the gate open, an anomaly or none: each place rests from the stopped radio and the hardware holds what it held before the start |
 | `the_indication_holds_until_the_stop` | An anomaly raises "the port needs a stop" in the facts, with no payload, until the stop |
 | `a_unit_is_in_one_place` | A unit taken in a round stays in its place, named by its handle; one not taken goes back at the close; a lent one comes home when the network drops it |

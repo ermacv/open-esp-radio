@@ -25,9 +25,9 @@
 
 use core::marker::PhantomData;
 
-use oer_protocols_radio_port::{PoolBuilder, PoolPath, PoolSet, Root};
+use oer_protocols_radio_port::{PoolBuilder, PoolPath, PoolSet};
 
-use crate::{AmpduRate, GateClosed, PortRate};
+use crate::{AmpduRate, PortRate, TransmitGate};
 
 /// The brand of one installation, invariant in `'id`.
 type Brand<'id> = PhantomData<fn(&'id ()) -> &'id ()>;
@@ -58,8 +58,17 @@ right!(
     Starting
 );
 right!(
-    /// The radio runs: a confirmed start or retune.
+    /// The radio runs: a confirmed start or retune. The machine's half of a
+    /// run, all a stop needs; a retune takes [`LiveRunning`] with it.
     Running
+);
+right!(
+    /// The controller's half of a run: what opens the gate
+    /// ([`ShutGate::open`](crate::ShutGate::open)) and what asks anything
+    /// of the running radio. A confirmed start or retune gives one beside
+    /// [`Running`], and nothing else makes one: a retune takes both, so
+    /// while a retune is asked, runs or failed the gate is not opened.
+    LiveRunning
 );
 right!(
     /// A retune in progress.
@@ -115,10 +124,10 @@ impl<'id> PortKey<'id> {
         Starting { brand }
     }
 
-    /// A start is confirmed: the radio runs.
-    pub const fn started(&self, starting: Starting<'id>) -> Running<'id> {
+    /// A start is confirmed: the radio runs, the run's two halves made.
+    pub const fn started(&self, starting: Starting<'id>) -> (Running<'id>, LiveRunning<'id>) {
         let Starting { brand } = starting;
-        Running { brand }
+        (Running { brand }, LiveRunning { brand })
     }
 
     /// A start failed: the port stopped what it began, and the radio is
@@ -128,16 +137,18 @@ impl<'id> PortKey<'id> {
         Stopped { brand }
     }
 
-    /// A retune began, under the closed gate.
-    pub const fn retune(&self, running: Running<'id>) -> Retuning<'id> {
+    /// A retune began: both halves of the run end.
+    pub const fn retune(&self, running: Running<'id>, live: LiveRunning<'id>) -> Retuning<'id> {
         let Running { brand } = running;
+        let LiveRunning { brand: _ } = live;
         Retuning { brand }
     }
 
-    /// A retune is confirmed: the radio runs on the new channel.
-    pub const fn retuned(&self, retuning: Retuning<'id>) -> Running<'id> {
+    /// A retune is confirmed: the radio runs on the new channel, the run's
+    /// two halves made.
+    pub const fn retuned(&self, retuning: Retuning<'id>) -> (Running<'id>, LiveRunning<'id>) {
         let Retuning { brand } = retuning;
-        Running { brand }
+        (Running { brand }, LiveRunning { brand })
     }
 
     /// A retune failed: the radio does not run, until a stop.
@@ -210,8 +221,8 @@ pub enum StartFailure {
 pub enum StartPoll<'id> {
     /// Still in progress; the port's facts wake.
     Pending(Starting<'id>),
-    /// The radio runs.
-    Running(Running<'id>),
+    /// The radio runs: the machine's half and the controller's.
+    Running(Running<'id>, LiveRunning<'id>),
 }
 
 /// A start that failed: the port stopped what it began before it
@@ -229,8 +240,9 @@ pub struct StartFailed<'id> {
 pub enum RetunePoll<'id> {
     /// Still in progress; the port's facts wake.
     Pending(Retuning<'id>),
-    /// The radio runs on the new channel.
-    Running(Running<'id>),
+    /// The radio runs on the new channel: the machine's half and the
+    /// controller's.
+    Running(Running<'id>, LiveRunning<'id>),
 }
 
 /// A retune that failed: the radio is opened and no longer tuned, and only
@@ -254,11 +266,11 @@ pub enum StopPoll<'id> {
 
 /// What an installation's mint gives: the port's key, the radio stopped,
 /// the stop's right, the rights of its layout (the radio's and its
-/// interfaces') and the closed gate. The port keeps the key; the machine
-/// takes the radio's life, the data's holder the layout's rights, and the
-/// gate goes to the radio's controller.
+/// interfaces') and the gate's place, shut. The port keeps the key; the
+/// machine takes the radio's life, and the data's holder the layout's rights
+/// and the gate.
 #[must_use = "an installation's rights each have one holder"]
-pub struct Install<'id, D, Path: PoolPath = Root<oer_protocols_radio_port::LocalId<'id>>> {
+pub struct Install<'id, D> {
     /// The port's key.
     pub key: PortKey<'id>,
     /// The radio is stopped.
@@ -267,8 +279,8 @@ pub struct Install<'id, D, Path: PoolPath = Root<oer_protocols_radio_port::Local
     pub right: StopRight<'id>,
     /// The rights of the layout: the radio's and its interfaces'.
     pub data: D,
-    /// The gate, closed: the data is stopped.
-    pub gate: GateClosed<'id, Path>,
+    /// The gate's one place, shut: the data is stopped.
+    pub gate: TransmitGate<'id>,
 }
 
 /// The pool set of an installation of the layout `D`.
@@ -285,16 +297,15 @@ pub(crate) mod sealed {
 }
 
 impl<D: crate::Layout> PoolSet for PortPools<D> {
-    type Pools<'id, Path: PoolPath> = Install<'id, D::Rights<'id>, Path>;
+    type Pools<'id, Path: PoolPath> = Install<'id, D::Rights<'id>>;
 
-    fn build<'id, Path: PoolPath>(builder: PoolBuilder<'id, Path>) -> Self::Pools<'id, Path> {
-        let gate = crate::types::closed_gate(builder);
+    fn build<'id, Path: PoolPath>(_builder: PoolBuilder<'id, Path>) -> Self::Pools<'id, Path> {
         Install {
             key: PortKey { brand: PhantomData },
             stopped: Stopped { brand: PhantomData },
             right: StopRight { brand: PhantomData },
             data: D::mint(MintSeal(())),
-            gate,
+            gate: TransmitGate::shut(),
         }
     }
 }
@@ -338,13 +349,14 @@ pub trait RadioPort<'id>: PortBase<'id> {
         now: oer_portable_time::Instant,
     ) -> Result<StartPoll<'id>, StartFailed<'id>>;
 
-    /// Begin a retune of the running radio to `channel`, under the
-    /// installation's closed gate.
+    /// Begin a retune of the running radio to `channel`. The gate is shut
+    /// and stays so until the retune's end: `live` came through a request
+    /// made under the shut gate, and nothing opens it without one.
     fn retune(
         &mut self,
         running: Running<'id>,
+        live: LiveRunning<'id>,
         channel: Self::Channel,
-        gate: &GateClosed<'id>,
         now: oer_portable_time::Instant,
     ) -> Retuning<'id>;
 

@@ -1,0 +1,5 @@
+error[E0599]: no method named `open` found for struct `OpenGate<'p, 'id>` in the current scope
+  --> tests/ui/open_of_a_gate_not_shut.rs:12:23
+   |
+12 |     let _again = open.open(port, live); // ui-error: E0599
+   |                       ^^^^ method not found in `OpenGate<'_, 'id>`

@@ -36,13 +36,11 @@ pub trait Parties<'id, P: DataPlanePort<'id>> {
     /// each frame in flight reported lost of unknown fate).
     fn stop_data(&mut self);
     /// The data plane: each place writes its rest by the radio's
-    /// `Stopped`, lent; a gate open or closing at the stop comes back
-    /// closed to the controller. What the port's chains held came up
+    /// `Stopped`, lent, the gate's shut. What the port's chains held came up
     /// inside the radio's stop.
     fn rest(&mut self, stopped: &Stopped<'id>);
-    /// A message to its party: the controller's tokens' end or its closed
-    /// gate back, the network's stop, the binding's end, or the data
-    /// plane's flow.
+    /// A message to its party: the controller's tokens' end, the network's
+    /// stop, the binding's end, or the data plane's flow.
     fn tell(&mut self, tell: Tell<'id>);
     /// The controller: the one end of its open request, or the release's.
     fn ended(&mut self, ended: Ended<'id>);
@@ -73,8 +71,8 @@ pub fn drive<'id, P: DataPlanePort<'id>>(
             }
             Step::Retune(ask, resume) => {
                 let retuning = match ask {
-                    RetuneAsk::Begin(running, channel) => {
-                        port.retune(running, channel, resume.gate(), now)
+                    RetuneAsk::Begin(running, live, channel) => {
+                        port.retune(running, live, channel, now)
                     }
                     RetuneAsk::Going(retuning) => retuning,
                 };
@@ -88,15 +86,11 @@ pub fn drive<'id, P: DataPlanePort<'id>>(
                     StopAsk::Running(running) => {
                         port.stop(resume.right(), StopFrom::Running(running))
                     }
-                    StopAsk::Retuning(retuning, gate) => {
-                        let stopping = port.stop(resume.right(), StopFrom::Retuning(retuning));
-                        parties.tell(Tell::Gate(gate));
-                        stopping
+                    StopAsk::Retuning(retuning) => {
+                        port.stop(resume.right(), StopFrom::Retuning(retuning))
                     }
-                    StopAsk::RetuneFailed(failed, gate) => {
-                        let stopping = port.stop(resume.right(), StopFrom::RetuneFailed(failed));
-                        parties.tell(Tell::Gate(gate));
-                        stopping
+                    StopAsk::RetuneFailed(failed) => {
+                        port.stop(resume.right(), StopFrom::RetuneFailed(failed))
                     }
                     StopAsk::Going(stopping) => stopping,
                 };

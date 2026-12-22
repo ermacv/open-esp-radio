@@ -1,0 +1,15 @@
+error[E0061]: this method takes 2 arguments but 1 argument was supplied
+  --> tests/ui/retune_with_one_half.rs:12:24
+   |
+12 |     let retuning = key.retune(running); // ui-error: E0061
+   |                        ^^^^^^--------- argument #2 of type `LiveRunning<'_>` is missing
+   |
+note: method defined here
+  --> src/life.rs
+   |
+   |     pub const fn retune(&self, running: Running<'id>, live: LiveRunning<'id>) -> Retuning<'id> {
+   |                  ^^^^^^
+help: provide the argument
+   |
+12 |     let retuning = key.retune(running, /* LiveRunning<'_> */); // ui-error: E0061
+   |                                      +++++++++++++++++++++++

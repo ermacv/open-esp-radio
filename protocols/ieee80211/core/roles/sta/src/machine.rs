@@ -207,7 +207,7 @@ pub enum TxRefusal {
 /// owner the port has a limited number of.
 pub trait StaTypes {
     /// Component owning the station's channel arbiter and lease admission.
-    type GatePath: PoolPath;
+    type ArbiterPath: PoolPath;
     /// Installation component owning this interface's command credits.
     type ConfigurationPath: PoolPath;
     /// What the port observed of a solicited response.
@@ -303,19 +303,19 @@ pub enum StaInput<'id, T: StaTypes, K> {
         /// How it ended.
         end: StaFrameEnd<T::AckEvidence, T::AirDenied>,
     },
-    /// The same-step answer consumes the request's unique LeasePlace<'id, T::GatePath>, either
+    /// The same-step answer consumes the request's unique LeasePlace<'id, T::ArbiterPath>, either
     /// returning it on refusal or transferring its ownership into a Lease.
-    Answer(Answer<'id, K, T::GatePath>),
+    Answer(Answer<'id, K, T::ArbiterPath>),
     /// The same-step answer returns the unique AbsencePlace or its Lease.
     /// Neither resource is cloneable or constructible by the service.
-    AbsenceAnswer(AbsenceAnswer<'id, K, T::GatePath>),
+    AbsenceAnswer(AbsenceAnswer<'id, K, T::ArbiterPath>),
     /// The primary lease of the channel the port moved to, which the
     /// arbiter exchanged for the old one. Exchange consumes the old affine
     /// Lease and returns its replacement in the same service step. A refusal
     /// returns the original lease for cleanup and ends the connected link.
-    Exchanged(Result<Lease<'id, K, T::GatePath>, Lease<'id, K, T::GatePath>>),
+    Exchanged(Result<Lease<'id, K, T::ArbiterPath>, Lease<'id, K, T::ArbiterPath>>),
     /// A notice of the arbiter.
-    Arbiter(StationNotice<'id, K, T::GatePath>),
+    Arbiter(StationNotice<'id, K, T::ArbiterPath>),
     /// The receive configuration the station set ([`StaAction::Configure`])
     /// took effect.
     Configured,
@@ -382,7 +382,7 @@ pub enum StaAction<'a, 'id, T: StaTypes, K> {
     BlockAck(PendingRxBlockAck),
     /// Ask the arbiter for a channel, with the station's place; the service
     /// hands the answer back ([`StaInput::Answer`]) in the same step.
-    RequestChannel(ChannelRequest<K>, LeasePlace<'id, T::GatePath>),
+    RequestChannel(ChannelRequest<K>, LeasePlace<'id, T::ArbiterPath>),
     /// Ask the arbiter for an absence from the primary lease `home`, with
     /// the absence's place; the service hands the answer back
     /// ([`StaInput::AbsenceAnswer`]) in the same step.
@@ -390,18 +390,18 @@ pub enum StaAction<'a, 'id, T: StaTypes, K> {
         /// The absence's channel and purpose.
         request: ChannelRequest<K>,
         /// The running primary lease.
-        home: &'a Lease<'id, K, T::GatePath>,
+        home: &'a Lease<'id, K, T::ArbiterPath>,
         /// The absence's place.
-        place: AbsencePlace<'id, T::GatePath>,
+        place: AbsencePlace<'id, T::ArbiterPath>,
     },
     /// Tell the arbiter the station is ready for its absence: its access
     /// point knows it leaves.
-    Ready(LeaseId<'id, T::GatePath>),
+    Ready(LeaseId<'id, T::ArbiterPath>),
     /// Exchange the primary lease after the port moved; the service hands
     /// the new one back ([`StaInput::Exchanged`]).
-    ExchangeLease(Lease<'id, K, T::GatePath>),
+    ExchangeLease(Lease<'id, K, T::ArbiterPath>),
     /// Give a lease back to the arbiter.
-    ReleaseChannel(Lease<'id, K, T::GatePath>),
+    ReleaseChannel(Lease<'id, K, T::ArbiterPath>),
     /// Tell the arbiter a fact about the station's upstream.
     Upstream(UpstreamFact<K>),
     /// Set what the station's interface receives ([`StaInput::Configured`]
@@ -1016,13 +1016,13 @@ pub struct Station<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> 
     /// The station's frames out, one place a purpose.
     out: FramesOut,
     /// The station's place for a lease, while it holds none.
-    place: Option<LeasePlace<'id, T::GatePath>>,
+    place: Option<LeasePlace<'id, T::ArbiterPath>>,
     /// The lease the station holds, or gave back and awaits the end of.
-    lease: Held<'id, K, T::GatePath>,
+    lease: Held<'id, K, T::ArbiterPath>,
     /// The station's place for an absence, while it takes none.
-    absence_place: Option<AbsencePlace<'id, T::GatePath>>,
+    absence_place: Option<AbsencePlace<'id, T::ArbiterPath>>,
     /// The absence the station holds.
-    absence: Option<Lease<'id, K, T::GatePath>>,
+    absence: Option<Lease<'id, K, T::ArbiterPath>>,
     /// Each admitted application request reserves its own terminal cell.
     commands: Commands<'id, T::ConfigurationPath>,
     sequence: SequenceCounter,
@@ -2494,14 +2494,14 @@ enum Owed<'id, T: StaTypes, K> {
     },
     RemoveGroup(StaGroupPlace),
     /// A request, with the place it takes.
-    Request(ChannelRequest<K>, LeasePlace<'id, T::GatePath>),
+    Request(ChannelRequest<K>, LeasePlace<'id, T::ArbiterPath>),
     /// An absence, with the place it takes.
-    Absence(ChannelRequest<K>, AbsencePlace<'id, T::GatePath>),
-    Ready(LeaseId<'id, T::GatePath>),
+    Absence(ChannelRequest<K>, AbsencePlace<'id, T::ArbiterPath>),
+    Ready(LeaseId<'id, T::ArbiterPath>),
     /// The primary lease to exchange.
-    Exchange(Lease<'id, K, T::GatePath>),
+    Exchange(Lease<'id, K, T::ArbiterPath>),
     /// The primary lease to give back.
-    Release(Lease<'id, K, T::GatePath>),
+    Release(Lease<'id, K, T::ArbiterPath>),
     Upstream(UpstreamFact<K>),
     Configure(StaReceive<K>),
     SetHe(oer_protocols_ieee80211_contracts_port::StationHe),
@@ -2540,9 +2540,9 @@ type ActionStep<'id, T, K> = (Change<T, K>, ActionProgress<Owed<'id, T, K>>);
 /// arbiter.
 pub struct StationResources<'id, T: StaTypes> {
     /// Primary-channel lease admission.
-    pub place: LeasePlace<'id, T::GatePath>,
+    pub place: LeasePlace<'id, T::ArbiterPath>,
     /// Temporary channel-absence admission.
-    pub absence_place: AbsencePlace<'id, T::GatePath>,
+    pub absence_place: AbsencePlace<'id, T::ArbiterPath>,
 }
 
 /// The proof that a personal station's group-key capacity `GROUPS` is
@@ -2594,7 +2594,10 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
     /// and its HE association, so that the next run starts as the first.
     /// It keeps its profile for [`Self::restart`] and its terminal outputs
     /// for [`Self::poll_output`].
-    pub fn finish(&mut self, reason: StaDisconnectReason) -> StationPlaceReturns<'id, T::GatePath> {
+    pub fn finish(
+        &mut self,
+        reason: StaDisconnectReason,
+    ) -> StationPlaceReturns<'id, T::ArbiterPath> {
         let notice = match self.finish_commands(reason) {
             Some(notice) => FinalNotice::Owed(notice),
             None => FinalNotice::None,
@@ -2667,7 +2670,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
     /// station that is not finished stays as it is.
     pub fn restart(
         &mut self,
-        places: StationPlaces<'id, T::GatePath>,
+        places: StationPlaces<'id, T::ArbiterPath>,
     ) -> (DeferredEapol, Option<StaNotice>) {
         let (place, absence_place) = places.into_parts();
         self.place = Some(place);
@@ -3428,13 +3431,13 @@ struct TransitionContext<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaC
     /// The station's frames out, one place a purpose.
     out: &'s mut FramesOut,
     /// The station's place for a lease, while it holds none.
-    place: &'s mut Option<LeasePlace<'id, T::GatePath>>,
+    place: &'s mut Option<LeasePlace<'id, T::ArbiterPath>>,
     /// The lease the station holds, or gave back and awaits the end of.
-    lease: &'s mut Held<'id, K, T::GatePath>,
+    lease: &'s mut Held<'id, K, T::ArbiterPath>,
     /// The station's place for an absence, while it takes none.
-    absence_place: &'s mut Option<AbsencePlace<'id, T::GatePath>>,
+    absence_place: &'s mut Option<AbsencePlace<'id, T::ArbiterPath>>,
     /// The absence the station holds.
-    absence: &'s mut Option<Lease<'id, K, T::GatePath>>,
+    absence: &'s mut Option<Lease<'id, K, T::ArbiterPath>>,
     /// Each admitted application request reserves its own terminal cell.
     commands: &'s mut Commands<'id, T::ConfigurationPath>,
     sequence: &'s mut SequenceCounter,
@@ -3684,7 +3687,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
 
     /// The arbiter's answer.
     #[inline(never)]
-    fn answered(&mut self, state: &mut State<T, K>, answer: Answer<'id, K, T::GatePath>) {
+    fn answered(&mut self, state: &mut State<T, K>, answer: Answer<'id, K, T::ArbiterPath>) {
         let change = match answer {
             Answer::Lease(lease) => {
                 let access_point = lease.access_point();
@@ -3803,7 +3806,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
     fn absence_answered(
         &mut self,
         state: &mut State<T, K>,
-        answer: AbsenceAnswer<'id, K, T::GatePath>,
+        answer: AbsenceAnswer<'id, K, T::ArbiterPath>,
     ) {
         let connected = match state {
             State::Connected(connected) if connected.confirmation.is_none() => connected,
@@ -3872,7 +3875,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
 
     /// A notice of the arbiter.
     #[inline(never)]
-    fn noticed(&mut self, state: &mut State<T, K>, notice: StationNotice<'id, K, T::GatePath>) {
+    fn noticed(&mut self, state: &mut State<T, K>, notice: StationNotice<'id, K, T::ArbiterPath>) {
         let change = match notice {
             StationNotice::AbsenceStarted(id) => {
                 if self.absence.as_ref().map(Lease::id) == Some(id)

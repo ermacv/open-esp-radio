@@ -8,8 +8,8 @@ use core::task::{Context, Poll};
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::data::Sealed;
 use oer_protocols_ieee80211_contracts_port::{
-    AmpduCapabilities, AmpduLengthTable, Channel, GateClosed, GateNow, GateOpen, GatePort, Install,
-    InterfaceLayout, PhyFormat, PortBase, PortKey, PortPools, PortSink, RadioLayout, RadioPort,
+    AmpduCapabilities, AmpduLengthTable, Channel, GateNow, GatePort, Install, InterfaceLayout,
+    LiveRunning, PhyFormat, PortBase, PortKey, PortPools, PortSink, RadioLayout, RadioPort,
     Retired, RetuneFailure, RetunePoll, Retuning, Running, Signal, StartFailed, StartPoll,
     Starting, Station, StopFrom, StopPoll, StopRight, Stopped, Stopping, TransmitGate, TxFacts,
     UnitsHome,
@@ -28,13 +28,19 @@ pub(super) struct Installed<'id> {
 impl<'id> Installed<'id> {
     /// The installation `mint` makes, its gate opened.
     pub(super) fn new(mint: Mint<'id, PortPools<Layout>>) -> Self {
-        let Install { key, gate, .. } = mint.into_pools();
+        let Install {
+            key,
+            stopped,
+            mut gate,
+            ..
+        } = mint.into_pools();
+        // The probe's own bring-up started the radio.
+        let (_running, live) = key.started(key.start(stopped));
         let mut port = ProbeRadio(key);
-        let mut place = TransmitGate::shut();
-        if let GateNow::Shut(shut) = place.now() {
-            let _open = shut.open(&mut port, gate);
+        if let GateNow::Shut(shut) = gate.now() {
+            let _open = shut.open(&mut port, &live);
         }
-        Self { port, gate: place }
+        Self { port, gate }
     }
 }
 
@@ -78,14 +84,15 @@ impl<'id> RadioPort<'id> for ProbeRadio<'id> {
         _: &mut Context<'_>,
         _: Instant,
     ) -> Result<StartPoll<'id>, StartFailed<'id>> {
-        Ok(StartPoll::Running(self.0.started(starting)))
+        let (running, live) = self.0.started(starting);
+        Ok(StartPoll::Running(running, live))
     }
 
     fn retune(
         &mut self,
         _: Running<'id>,
+        _: LiveRunning<'id>,
         channel: Infallible,
-        _: &GateClosed<'id>,
         _: Instant,
     ) -> Retuning<'id> {
         match channel {}
@@ -97,7 +104,8 @@ impl<'id> RadioPort<'id> for ProbeRadio<'id> {
         _: &mut Context<'_>,
         _: Instant,
     ) -> Result<RetunePoll<'id>, RetuneFailure<'id>> {
-        Ok(RetunePoll::Running(self.0.retuned(retuning)))
+        let (running, live) = self.0.retuned(retuning);
+        Ok(RetunePoll::Running(running, live))
     }
 
     fn stop(&mut self, _: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id> {
@@ -137,17 +145,11 @@ impl<'id> RadioPort<'id> for ProbeRadio<'id> {
 impl<'id> GatePort<'id> for ProbeRadio<'id> {
     fn serve(&mut self, _: TxFacts, _: Signal, _: Instant, _: &mut impl PortSink) {}
 
-    fn gate_opened(&mut self, _: Sealed, _: &GateOpen<'id>) {}
+    fn gate_opened(&mut self, _: Sealed) {}
 
-    fn begin_close(&mut self, _: Sealed, _: &GateOpen<'id>, _: Instant) {}
+    fn begin_close(&mut self, _: Sealed, _: Instant) {}
 
-    fn poll_close(
-        &mut self,
-        _: Sealed,
-        _: &GateOpen<'id>,
-        _: Instant,
-        _: &mut impl PortSink,
-    ) -> Poll<()> {
+    fn poll_close(&mut self, _: Sealed, _: Instant, _: &mut impl PortSink) -> Poll<()> {
         Poll::Ready(())
     }
 }

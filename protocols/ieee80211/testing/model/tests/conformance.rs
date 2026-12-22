@@ -247,7 +247,7 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     fn interface_state<I: InterfaceRole>(&self) -> InterfaceState {
         self.port.interface_state::<I>()
     }
-    fn closed_gate_use(&self) -> suite::GateUse {
+    fn shut_gate_use(&self) -> suite::GateUse {
         if self.port.counts().gates_used_open == 0 {
             suite::GateUse::WhileShut
         } else {
@@ -274,7 +274,7 @@ fn installed_as<L: Served>(body: impl for<'id> FnOnce(Model<'id, L>, suite::Righ
                 stopped: Some(install.stopped),
                 right: install.right,
                 data: Some(install.data),
-                gate: Some(install.gate),
+                gate: install.gate,
             },
         );
     }));
@@ -336,8 +336,10 @@ fn the_gates_closing_waits_for_the_air() {
 }
 
 #[test]
-fn a_retune_takes_a_gate_the_port_shut() {
-    installed(|mut model, rights| suite::a_retune_takes_a_gate_the_port_shut(&mut model, rights));
+fn a_retune_begins_under_a_gate_the_port_shut() {
+    installed(|mut model, rights| {
+        suite::a_retune_begins_under_a_gate_the_port_shut(&mut model, rights)
+    });
 }
 
 #[test]
@@ -597,7 +599,7 @@ fn port_of<const PLACES: usize>(body: impl for<'id> FnOnce(ModelPort<'id, Statio
             let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
             let starting = port.start(install.stopped, channel(1), suite::NOW);
             match port.poll_start(starting, &mut cx, suite::NOW) {
-                Ok(StartPoll::Running(_running)) => {
+                Ok(StartPoll::Running(_running, _live)) => {
                     body(port);
                     true
                 }
@@ -714,7 +716,7 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
         };
         let starting = self.port.start(stopped, channel(1), suite::NOW);
         match self.port.poll_start(starting, &mut cx, suite::NOW) {
-            Ok(StartPoll::Running(running)) => self.running = Some(running),
+            Ok(StartPoll::Running(running, _live)) => self.running = Some(running),
             Ok(StartPoll::Pending(_)) | Err(_) => panic!("the model's start runs the radio"),
         }
     }
@@ -729,7 +731,8 @@ fn transmitting(body: impl for<'id> FnOnce(&mut TxModel<'id>, LayoutRights<'id, 
             let mut port = ModelPort::new(install.key, channel(1));
             let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
             let starting = port.start(install.stopped, channel(1), suite::NOW);
-            let Ok(StartPoll::Running(running)) = port.poll_start(starting, &mut cx, suite::NOW)
+            let Ok(StartPoll::Running(running, _live)) =
+                port.poll_start(starting, &mut cx, suite::NOW)
             else {
                 return false;
             };

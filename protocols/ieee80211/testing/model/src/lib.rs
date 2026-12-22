@@ -76,9 +76,9 @@ use oer_protocols_ieee80211_contracts_port::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementSlot,
     Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, AmpduPhy, BlockAckReport, ByCategory,
     CHAIN_FRAMES, ChainLength, Channel, ChannelWidth, ControlCommands, Delivery, EthernetAddresses,
-    Facts, FrameSet, GateClosed, GateOpen, GatePort, GroupSlot, HardwareIs, HardwareService, HeSu,
-    Ieee80211Capabilities, Ieee80211Instant, IndeterminateCause, InstalledGroup, InstalledPairwise,
-    InterfaceLayout, InterfaceRole, Joins, Layout, LayoutRights, Lendable, LinkCommands,
+    Facts, FrameSet, GatePort, GroupSlot, HardwareIs, HardwareService, HeSu, Ieee80211Capabilities,
+    Ieee80211Instant, IndeterminateCause, InstalledGroup, InstalledPairwise, InterfaceLayout,
+    InterfaceRole, Joins, Layout, LayoutRights, Lendable, LinkCommands, LiveRunning,
     LowerMacCapabilities, NoBuffer, OutsideTheUnit, PairwiseSlot, PortBase, PortKey, PortPools,
     PortSink, PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout, RadioPort,
     RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel, Rest, Retired,
@@ -385,10 +385,12 @@ pub struct Counts {
     /// the air: what the port's barrier held before the engine's order
     /// did. A test asserts none.
     pub keys_under_air: u32,
-    /// The closed gate used (a retune begun with it, or an opening) while
-    /// the modelled gate was open: a closing that gave the gate before
-    /// what was on the air ended. A test asserts none.
+    /// The shut gate used (a retune begun, or an opening) while the modelled
+    /// gate was open: a closing that shut the place before what was on the
+    /// air ended. A test asserts none.
     pub gates_used_open: u32,
+    /// The gate's closings begun.
+    pub closings: u32,
 }
 
 /// A part of the modelled hardware that is on or off, or one of the
@@ -734,7 +736,8 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
         self.counts.calls = self.counts.calls.saturating_add(1);
     }
 
-    /// The closed gate is used: counted while the modelled gate is open.
+    /// A shut gate is used, by a retune or an opening: counted while the
+    /// modelled gate is open.
     const fn gate_used(&mut self) {
         if self.parts.has(Part::Gate) {
             self.counts.gates_used_open = self.counts.gates_used_open.saturating_add(1);
@@ -1216,14 +1219,15 @@ impl<'id, L: Served, const PLACES: usize, R> RadioPort<'id> for ModelPort<'id, L
             });
         }
         self.phase = Phase::Running;
-        Ok(StartPoll::Running(self.key.started(starting)))
+        let (running, live) = self.key.started(starting);
+        Ok(StartPoll::Running(running, live))
     }
 
     fn retune(
         &mut self,
         running: Running<'id>,
+        live: LiveRunning<'id>,
         channel: Self::Channel,
-        _gate: &GateClosed<'id>,
         _now: Instant,
     ) -> Retuning<'id> {
         self.call();
@@ -1231,7 +1235,7 @@ impl<'id, L: Served, const PLACES: usize, R> RadioPort<'id> for ModelPort<'id, L
         self.phase = Phase::Retuning;
         self.channel = channel;
         self.program(Programmed::Channel(channel.channel()));
-        self.key.retune(running)
+        self.key.retune(running, live)
     }
 
     fn poll_retune(
@@ -1250,7 +1254,8 @@ impl<'id, L: Served, const PLACES: usize, R> RadioPort<'id> for ModelPort<'id, L
             });
         }
         self.phase = Phase::Running;
-        Ok(RetunePoll::Running(self.key.retuned(retuning)))
+        let (running, live) = self.key.retuned(retuning);
+        Ok(RetunePoll::Running(running, live))
     }
 
     fn stop(&mut self, _right: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id> {
@@ -1368,24 +1373,19 @@ impl<'id, L: Served, const PLACES: usize, R> GatePort<'id> for ModelPort<'id, L,
         self.call();
     }
 
-    fn gate_opened(&mut self, _token: Sealed, _gate: &GateOpen<'id>) {
+    fn gate_opened(&mut self, _token: Sealed) {
         self.call();
         self.gate_used();
         self.parts.on(Part::Gate);
         self.program(Programmed::Gate(true));
     }
 
-    fn begin_close(&mut self, _token: Sealed, _gate: &GateOpen<'id>, _now: Instant) {
+    fn begin_close(&mut self, _token: Sealed, _now: Instant) {
         self.call();
+        self.counts.closings = self.counts.closings.saturating_add(1);
     }
 
-    fn poll_close(
-        &mut self,
-        _token: Sealed,
-        _gate: &GateOpen<'id>,
-        now: Instant,
-        sink: &mut impl PortSink,
-    ) -> Poll<()> {
+    fn poll_close(&mut self, _token: Sealed, now: Instant, sink: &mut impl PortSink) -> Poll<()> {
         let (_, _) = (now, sink);
         self.call();
         self.answer();

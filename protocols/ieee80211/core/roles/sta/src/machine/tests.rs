@@ -12,7 +12,7 @@ use oer_protocols_ieee80211_contracts_port::PhyFormat;
 use oer_protocols_ieee80211_contracts_port::ReceiveRule;
 use oer_protocols_ieee80211_contracts_port::Width;
 use oer_protocols_ieee80211_contracts_port::{
-    Channel, ChannelWidth, GateIssuer, HardwareService, LowerMacCapabilities, RateSupport, RxMeta,
+    Channel, ChannelWidth, HardwareService, LowerMacCapabilities, RateSupport, RxMeta,
 };
 use oer_protocols_ieee80211_core_arbiter::{
     AccessPointCommand, AccessPointFact, Arbiter, ArbiterAction, ArbiterPolicy, NoReservation,
@@ -26,7 +26,7 @@ use std::vec::Vec;
 
 /// The arbiter's pools, and an empty pool at the configuration's path.
 type TestPools = (ArbiterPool, ());
-type TestGatePath<'id> =
+type TestArbiterPath<'id> =
     oer_protocols_radio_port::Child<Root<oer_protocols_radio_port::LocalId<'id>>, 0>;
 type TestConfigurationPath<'id> =
     oer_protocols_radio_port::Child<Root<oer_protocols_radio_port::LocalId<'id>>, 1>;
@@ -105,7 +105,7 @@ fn engine_key() -> EngineKey {
 struct Types<'id>(core::marker::PhantomData<fn(&'id ()) -> &'id ()>);
 
 impl<'id> StaTypes for Types<'id> {
-    type GatePath = TestGatePath<'id>;
+    type ArbiterPath = TestArbiterPath<'id>;
     type ConfigurationPath = TestConfigurationPath<'id>;
     type AckEvidence = ();
     type AirDenied = ();
@@ -382,8 +382,7 @@ struct World<'id, const G: usize = 2> {
     station: Station<'id, Types<'id>, Caps, Callbacks>,
     /// What the station's calls reported.
     losses: Losses,
-    arbiter: Arbiter<'id, Caps, NoReservation, TestGatePath<'id>>,
-    gate_issuer: GateIssuer<'id, TestGatePath<'id>>,
+    arbiter: Arbiter<'id, Caps, NoReservation, TestArbiterPath<'id>>,
     seen: Vec<Seen>,
     completed: Vec<ObservedCommandTerminal>,
     command_credits: CommandCredits<'id>,
@@ -497,14 +496,11 @@ impl<'id> World<'id> {
         ),
     ) -> World<'id, G> {
         let channels = heapless::Vec::from_slice(&[scan(1), scan(6)]).unwrap();
-        let ((gate, gate_issuer, authority), ()) = mint.into_pools();
-        // The pool gives the gate closed; the arbiter is built with it open.
-        let gate = gate_issuer.open(gate);
+        let (authority, ()) = mint.into_pools();
         let (arbiter, place, absence) = Arbiter::new(
             ArbiterPolicy::DEFAULT.checked(Duration::ZERO).unwrap(),
             channel(1),
             authority,
-            gate,
         );
         let config = StaConfig {
             address: oer_protocols_ieee80211_wire::address::OwnAddress::new(
@@ -537,7 +533,6 @@ impl<'id> World<'id> {
             losses: Losses::default(),
             command_credits: CommandCredits::new(command_credits),
             arbiter,
-            gate_issuer,
             seen: Vec::new(),
             completed: Vec::new(),
             submitted: Vec::new(),
@@ -954,18 +949,16 @@ impl<'id, const G: usize> World<'id, G> {
                         self.seen.push(Seen::AccessPoint(command));
                     }
                     // The gate closes once every transmission ended.
-                    ArbiterAction::CloseGate { gate, .. } => {
+                    ArbiterAction::CloseGate { .. } => {
                         self.end_transmissions(now);
-                        self.arbiter.gate_closed(self.gate_issuer.close(gate));
+                        self.arbiter.gate_closed();
                     }
                     ArbiterAction::Retune(to) => {
                         self.seen
                             .push(Seen::Retune(to.channel().channel().number()));
                         self.arbiter.retuned(to);
                     }
-                    ArbiterAction::OpenGate(closed) => {
-                        self.arbiter.gate_opened(self.gate_issuer.open(closed))
-                    }
+                    ArbiterAction::OpenGate => self.arbiter.gate_opened(),
                 }
             }
             if !self.switches.has(Switch::HoldConfigured) && self.switches.take(Switch::Configuring)
@@ -2997,9 +2990,7 @@ fn tid_and_sequence(frame: &[u8]) -> (u8, u16) {
 #[test]
 fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() {
     installed(|mint| {
-        use oer_protocols_ieee80211_contracts_port::{
-            GateNow, PortPools, RadioPort, StartPoll, TransmitGate,
-        };
+        use oer_protocols_ieee80211_contracts_port::{GateNow, PortPools, RadioPort, StartPoll};
         use oer_protocols_ieee80211_core_datapath::plane::{DataLink, DataPlane, Intake, Offered};
         use oer_protocols_ieee80211_core_datapath::record::Frame;
         use oer_protocols_ieee80211_testing_model::{
@@ -3034,14 +3025,14 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                 // The radio runs and its gate is open.
                 let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
                 let starting = port.start(install.stopped, channel::<ModelCaps>(1), Instant::EPOCH);
-                let Ok(StartPoll::Running(_running)) =
+                let Ok(StartPoll::Running(_running, live)) =
                     port.poll_start(starting, &mut cx, Instant::EPOCH)
                 else {
                     panic!("the model starts at once");
                 };
-                let mut gate = TransmitGate::shut();
+                let mut gate = install.gate;
                 if let GateNow::Shut(shut) = gate.now() {
-                    let _open = shut.open(&mut port, install.gate);
+                    let _open = shut.open(&mut port, &live);
                 }
                 let mut plane = DataPlane::<ModelCaps>::new();
                 let aggregates =

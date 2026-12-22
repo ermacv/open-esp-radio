@@ -23,8 +23,8 @@ use oer_protocols_radio_port::ClockError;
 use crate::life::{PortBase, RadioPort};
 use crate::receive::ReceivePort;
 use crate::{
-    AggregateRate, GateOpen, Ieee80211Instant, InterfaceRole, MinimumSubframe, Protection,
-    SingleRate, StationHe, SupportedBlockAck, TbttEvent, TxStage, TxTypes,
+    AggregateRate, Ieee80211Instant, InterfaceRole, MinimumSubframe, Protection, SingleRate,
+    StationHe, SupportedBlockAck, TbttEvent, TxStage, TxTypes,
 };
 
 /// The brand of one installation, invariant in `'id`.
@@ -321,21 +321,14 @@ pub trait GatePort<'id>: PortBase<'id> {
     /// Serve the transmit facts: the TBTT.
     fn serve(&mut self, facts: TxFacts, tbtt: Signal, now: Instant, sink: &mut impl PortSink);
 
-    /// The gate the radio's controller lent was opened: from now chains
-    /// go.
-    fn gate_opened(&mut self, token: Sealed, gate: &GateOpen<'id>);
+    /// The gate was opened: from now chains go.
+    fn gate_opened(&mut self, token: Sealed);
 
     /// Begin closing the gate: nothing new goes from now.
-    fn begin_close(&mut self, token: Sealed, gate: &GateOpen<'id>, now: Instant);
+    fn begin_close(&mut self, token: Sealed, now: Instant);
 
     /// Poll the gate's closing: ready once what is on the air ended.
-    fn poll_close(
-        &mut self,
-        token: Sealed,
-        gate: &GateOpen<'id>,
-        now: Instant,
-        sink: &mut impl PortSink,
-    ) -> Poll<()>;
+    fn poll_close(&mut self, token: Sealed, now: Instant, sink: &mut impl PortSink) -> Poll<()>;
 }
 
 /// The writes ordered against a link's frames: its pairwise key and its

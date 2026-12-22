@@ -44,7 +44,7 @@ impl Ieee80211Capabilities for Caps {
 }
 struct Types<'id>(core::marker::PhantomData<fn(&'id ()) -> &'id ()>);
 impl<'id> StaTypes for Types<'id> {
-    type GatePath = oer_protocols_radio_port::Root<oer_protocols_radio_port::LocalId<'id>>;
+    type ArbiterPath = oer_protocols_radio_port::Root<oer_protocols_radio_port::LocalId<'id>>;
     type ConfigurationPath = oer_protocols_radio_port::Root<oer_protocols_radio_port::LocalId<'id>>;
     type AckEvidence = ();
     type AirDenied = ();
