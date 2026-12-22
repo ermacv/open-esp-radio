@@ -521,12 +521,13 @@ impl Fetch<'_> {
 
 impl FetchSuspendRegisters for Fetch<'_> {
     fn shut_fetch(&mut self, _: Access<'_>, shut: bool) {
+        if shut {
+            assert_eq!(self.bus(), Bus::Open, "resumed before the next suspension");
+            self.suspensions += 1;
+        }
         self.stand
             .fetch
             .set(if shut { Bus::Shut } else { Bus::Open });
-        if shut {
-            self.suspensions += 1;
-        }
     }
     fn autoload_enabled(&self, _: Access<'_>) -> bool {
         false
