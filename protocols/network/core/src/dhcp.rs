@@ -160,6 +160,8 @@ pub enum DhcpDrop {
     Hardware,
     /// 'chaddr' is another client's.
     Foreign,
+    /// The client identifier it returns is another client's, RFC 6842, 3.
+    Identifier,
     /// No DHCP Message Type, RFC 2132, 9.6.
     NoType,
     /// 'xid' is not the open transaction's, RFC 2131, 4.4.1 and 4.4.5.
@@ -254,7 +256,7 @@ impl Outgoing {
         dhcp::write_option(
             writer,
             OptionCode::CLIENT_IDENTIFIER,
-            &[HARDWARE_ETHERNET.value(), h0, h1, h2, h3, h4, h5],
+            &identifier(self.hardware),
         )?;
         if let Some(requested) = self.requested {
             dhcp::write_option(writer, OptionCode::REQUESTED_ADDRESS, requested.as_octets())?;
@@ -401,6 +403,13 @@ pub(crate) struct Client {
     /// When this acquisition or renewal began, for 'secs'.
     began: Instant,
     link: Link,
+}
+
+/// The identifier this client sends: its hardware type and address,
+/// RFC 2132, 9.14.
+const fn identifier(hardware: Eui48) -> [u8; 7] {
+    let [h0, h1, h2, h3, h4, h5] = hardware.octets();
+    [HARDWARE_ETHERNET.value(), h0, h1, h2, h3, h4, h5]
 }
 
 /// `wait` doubled, to [`DISCOVER_MOST`].
@@ -725,6 +734,14 @@ impl Client {
         }
         if fixed.chaddr.get(..6) != Some(self.hardware.as_octets().as_slice()) {
             return Err(DhcpDrop::Foreign);
+        }
+        // RFC 6842, 3: a server returns the identifier it was sent, and a
+        // client compares it; one that follows RFC 2131 alone returns none.
+        if message
+            .option(OptionCode::CLIENT_IDENTIFIER)
+            .is_some_and(|returned| returned != identifier(self.hardware))
+        {
+            return Err(DhcpDrop::Identifier);
         }
         let kind = message.message_type().ok_or(DhcpDrop::NoType)?;
         if fixed.xid != self.xid {

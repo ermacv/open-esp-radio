@@ -3,7 +3,7 @@
 This directory owns the network and its contracts with the radio; chip radio
 execution belongs to
 [`exec`](../../chips/family/platform/executor/README.md). The network core is
-the one network: the application entry starts it over a Wi-Fi role's port.
+the one network. No image composes it today ([network](../../docs/network.md)).
 
 | Path | Responsibility |
 | --- | --- |
