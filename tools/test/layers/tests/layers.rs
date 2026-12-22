@@ -2894,6 +2894,14 @@ fn external_crate_allowed(path: &str, role: Role, dependency: &str) -> bool {
         // The RustCrypto cipher is a product dependency of the software AES
         // engine alone; a host tool may take it as its reference.
         "aes" => path == "portable/aes-software" || role == Role::Tool,
+        // The points of P-256 are the software curve engine's. The security
+        // core has the crate for its arithmetic modulo p and n, and for the
+        // station's SAE until that asks a curve engine.
+        "p256" => {
+            path == "portable/curve-software"
+                || path == "protocols/ieee80211/core/security/rsn"
+                || role == Role::Tool
+        }
         _ => true,
     }
 }
@@ -3345,6 +3353,30 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         assert!(
             !external_crate_allowed(path, role(path).unwrap(), "aes"),
             "{path} -> aes"
+        );
+    }
+    // P-256: the software curve engine, the security core and host tools; a
+    // role, a driver and the operations' contract take none of it.
+    for path in [
+        "portable/curve-software",
+        "protocols/ieee80211/core/security/rsn",
+        "tools/lab/fixture-helpers",
+    ] {
+        assert!(
+            external_crate_allowed(path, role(path).unwrap(), "p256"),
+            "{path} -> p256"
+        );
+    }
+    for path in [
+        "protocols/ieee80211/core/roles/ap",
+        "protocols/ieee80211/core/roles/sta",
+        "protocols/ieee80211/wire",
+        "chips/esp32s31/drivers/aes",
+        "portable/crypto",
+    ] {
+        assert!(
+            !external_crate_allowed(path, role(path).unwrap(), "p256"),
+            "{path} -> p256"
         );
     }
     for (path, allowed) in [

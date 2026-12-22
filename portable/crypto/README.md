@@ -1,7 +1,8 @@
 # oer-portable-crypto
 
 The AES-128 key owner, the engine contract and the mode algorithms over it,
-shared by every protocol that needs them.
+the operations on the curve P-256 and the source of random octets, shared by
+every protocol that needs them.
 
 An operation is a function over what its caller lends it for the call: a
 synchronous AES-128 engine, the key (`Aes128Key`, which erases itself on
@@ -37,6 +38,17 @@ again. Both
 compare tags in constant time and erase their chaining values on every exit.
 The host tests check them against RustCrypto's `ccm` and `cmac`, RFC 4493's
 examples and a refusal at every block.
+
+`curve` is the other form of an operation: a request and its completion, for
+the multiplications of P-256, which take longer than a step may hold its
+task. An `Operation` lends its operands for the start and carries `Asked`, the
+one maker of its `Completion`: typed by the asker and by the kind of the
+operation, not copied, and spent by the answer or by the engine's stop. A
+completion has no other constructor. `Scalar` is 1 to n - 1 and a `Point` is
+on the curve and not infinity, and only an engine's answer makes one. That one
+operation is out at a time is each asker's promise; an engine has several
+askers, and its owner orders them. The module has no engine and no trait: the
+software one is `oer-portable-curve-software`.
 
 `random::RandomSource` is the source of random octets, lent to a step beside
 the engine. A draw may be refused (`RandomRefused`, which carries nothing),

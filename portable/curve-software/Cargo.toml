@@ -1,0 +1,21 @@
+[package]
+name = "oer-portable-curve-software"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The RustCrypto P-256 arithmetic as a curve engine that cannot stop"
+
+[dependencies]
+oer-portable-crypto = { path = "../crypto" }
+p256 = { version = "0.13.2", default-features = false, features = ["arithmetic", "expose-field"] }
+
+[dev-dependencies]
+oer-portable-crypto = { path = "../crypto", features = ["test-support"] }
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

@@ -285,6 +285,8 @@ pub const fn anti_clogging_token_container_header(token_len: usize) -> Option<[u
     ])
 }
 
+pub mod access_point;
+
 #[cfg(test)]
 mod tests {
     use super::*;

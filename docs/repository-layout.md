@@ -43,7 +43,7 @@ tools/regulatory/generate/
 tools/test/{journal, layers, ui-cases}/
 tools/vendor/{blobray, cli, lineage, provenance, run}/
 portable/{address-space, aes-software, bounded, byte-registers, clock,
-    command-port, cooperate, crypto, diagnostics, events, hand-over, hot, memory,
+    command-port, cooperate, crypto, curve-software, diagnostics, events, hand-over, hot, memory,
     mmio, receive-keeper, riscv, riscv-isa, settle, sync, time, time-virtual, trace,
     waker, wire}/
 portable/embassy/time/
@@ -106,11 +106,6 @@ crate's module tree:
 - the family application's observation counters
   (`chips/family/app/src/observe{.rs,/}`), whose one reader is at the tag
   `legacy-unbuilt-2026-12-08`;
-- the access point's SAE responder, until the access point's role serves
-  SAE: `rsn`'s `authenticator/sae{.rs,/}`, the validity of a station's
-  Commit and the anti-clogging tokens (`sae/access_point.rs`, with their
-  compile-fail cases in `sae/access_point_ui/`), and the wire's received
-  Commit (`sae/access_point.rs`);
 - what no step of the current work reads: the wire's ESP-NOW formats
   (`extensions/espressif{.rs,/}`), NDP Announcement (`ndpa{.rs,/}`) and
   Trigger frames with HE control (`trigger{.rs,/}`), and the upper MAC's
