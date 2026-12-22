@@ -1,29 +1,19 @@
-use crate::{
-    radio::ieee80211::{
-        client::{WifiClocked, WifiCold},
-        station_wake::StaTbttScheduleError,
-    },
-    system::root::RadioHardware,
-};
+use crate::{radio::ieee80211::station_wake::StaTbttScheduleError, system::owner::RadioAccess};
 
+/// The unscheduled outcome is decided from owned software state and does not
+/// touch MMIO on the host. Each borrow returns before the owner moves.
 #[test]
-fn moving_the_radio_owner_preserves_its_runtime_state_through_handoff() {
-    let (_domain, partitions) =
-        RadioHardware::for_host_test().split(crate::system::root::host_place());
-    let clocked = WifiClocked::for_host_test(WifiCold::from_partition(partitions.wifi).0);
-    let (mut owner, clocks) = clocked.into_running();
-
-    // The unscheduled outcome is decided from owned software state and does
-    // not touch MMIO on the host. Each borrow returns before the owner moves.
-    assert_eq!(
-        owner.station_wake_hal().set_station_tbtt_interval(100),
-        Err(StaTbttScheduleError::NotScheduled),
-    );
-    let _mac = owner.wifi_mac_hal();
-    let clocked = WifiClocked::from_running(owner, clocks);
-    let (mut owner, _clocks) = clocked.into_running();
-    assert_eq!(
-        owner.station_wake_hal().set_station_tbtt_interval(100),
-        Err(StaTbttScheduleError::NotScheduled),
-    );
+fn moving_the_radio_owner_preserves_its_runtime_state() {
+    fn moved(owner: RadioAccess) -> RadioAccess {
+        owner
+    }
+    let mut owner = RadioAccess::claim_for_host_test();
+    for _ in 0..2 {
+        assert_eq!(
+            owner.station_wake_hal().set_station_tbtt_interval(100),
+            Err(StaTbttScheduleError::NotScheduled),
+        );
+        let _mac = owner.wifi_mac_hal();
+        owner = moved(owner);
+    }
 }

@@ -530,6 +530,15 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
                 ended: u16::MAX,
                 acknowledged: u16::MAX,
                 reclaimed: u16::MAX,
+                unheard: core::iter::repeat_n(
+                    Unheard {
+                        frame: u16::MAX,
+                        micros: u32::MAX,
+                        end: FrameEnd::Aborted,
+                    },
+                    UNHEARD,
+                )
+                .collect(),
             }),
         ),
     ] {

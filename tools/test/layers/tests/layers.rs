@@ -5312,6 +5312,11 @@ const HAL_MARKERS_IN_ATOMS: &[(&str, usize, &str)] = &[
         1,
         "the SDM deadline counter register, sampled",
     ),
+    (
+        "chips/esp32s31/hal/src/radio/ieee80211/client.rs",
+        2,
+        "the scope of Wi-Fi's level: it awaits its caller's body and waits for nothing itself",
+    ),
 ];
 
 /// The packages of a manifest's `table` whose entry turns on `feature` of
@@ -9463,12 +9468,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/esp32s31/hal/src/lib.rs",
-        "clippy::unreachable",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
         "chips/esp32s31/hal/src/peripherals/aes_dma.rs",
         "unsafe_code",
         1,
@@ -10045,12 +10044,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the hand-over's outcome is one answer by value or the end a restart asked; its place is sized for the answer",
     ),
     (
-        "hil/probes/esp32s31-case-c-sender/src/radio.rs",
-        "clippy::too_many_arguments",
-        1,
-        "each is one owner the preparation borrows",
-    ),
-    (
         "hil/probes/esp32s31-hart-extensions/src/main.rs",
         "unsafe_code",
         1,
@@ -10073,12 +10066,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::arithmetic_side_effects",
         1,
         BY_PROBE,
-    ),
-    (
-        "hil/probes/esp32s31-rx-ring/src/../../esp32s31-case-c-sender/src/radio.rs",
-        "clippy::too_many_arguments",
-        1,
-        "each is one owner the preparation borrows",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",

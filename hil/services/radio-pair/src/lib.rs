@@ -419,7 +419,7 @@ pub enum Item {
     AgcDisableGate,
 }
 
-/// Bring the radio up: the PHY's registration, coexistence, power, clocks,
+/// Bring the radio up: the PHY's registration, Wi-Fi's power and clocks,
 /// the PHY client, the tracking due, the MAC's cold start on the probe's
 /// ring, the channel and the receive.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -1026,7 +1026,7 @@ pub const PROBE_SSID: &[u8] = b"oer-444-no-such-network";
 /// The answer to [`Burst`]: how many frames ended, how many of them
 /// went as they should (acknowledged, or sent when they solicited
 /// nothing), and how many the air did not take.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Bursted {
     Sent {
         ended: u16,
@@ -1035,9 +1035,28 @@ pub enum Bursted {
         /// hardware's timeout gave each back, and the burst went on with
         /// the next.
         reclaimed: u16,
+        /// The first frames that did not go as they should: `ended` less
+        /// `acknowledged` of them in all.
+        unheard: heapless::Vec<Unheard, UNHEARD>,
     },
     Failed(Failure),
     Refused(Refusal),
+}
+
+/// The frames of a [`Burst`] told one by one when they did not go as they
+/// should.
+pub const UNHEARD: usize = 8;
+
+/// A frame of a [`Burst`] the sender saw no acknowledgement of, or the air did
+/// not take.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Unheard {
+    /// Its number in the burst, from zero.
+    pub frame: u16,
+    /// Its end, from the burst's start on the sender's clock, in microseconds.
+    pub micros: u32,
+    /// How the sender ended it.
+    pub end: FrameEnd,
 }
 
 /// The keyed check (`tasks/712`): the receiver's pairwise key in the
@@ -2086,10 +2105,10 @@ pub enum TurnKind {
     /// The PHY closes RF, wakes it and runs a tracking pass at the
     /// calibration threshold named.
     CloseWakeAndTrack(PassThreshold),
-    /// A turn of power: RF closed, Wi-Fi's clocks released, coexistence
-    /// left and Wi-Fi powered down; then Wi-Fi powered up, its clocks,
-    /// coexistence, RF woken with the registration kept, the tracking pass
-    /// when due and the MAC's first reset.
+    /// A turn of power: RF closed, Wi-Fi's clocks released and Wi-Fi powered
+    /// down; then Wi-Fi powered up, its clocks, RF woken with the
+    /// registration kept, the tracking pass when due and the MAC's first
+    /// reset.
     PowerTurn,
 }
 
@@ -2158,7 +2177,7 @@ pub enum Turned {
 }
 
 /// Take the receiver's radio down, the PHY last, and read what its take-down
-/// did: the ring stopped, Wi-Fi made cold and coexistence left, then the
+/// did: the ring stopped, Wi-Fi switched off, then the
 /// PHY's guard ended as `kind` asks. The receiver then waits for the next
 /// [`BringUp`], which registers the PHY again.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]

@@ -956,11 +956,13 @@ fn case_c(cx: &mut Cx<'_>) -> Result<(), Failure> {
         return Ok(());
     }
     // A failure is what the pair studies: both boards still answer their
-    // snapshot and counters; the stop case stops them.
+    // snapshot, and the counters where the radio is still up (a turn that
+    // failed took it down, and refuses them). The stop case stops them.
     for role in [RECEIVER, SENDER] {
         let readings = snapshot(cx, role, Snapshot::Up)?;
         keep(cx, role, "snapshot-after-failure", &readings);
-        counters(cx, role, "counters-after-failure")?;
+        let counted = cx.device(role)?.call(ReceiveCounters, STEP)?;
+        keep(cx, role, "counters-after-failure", &counted);
     }
     Err(Failure::Fail(failed.join("; ")))
 }

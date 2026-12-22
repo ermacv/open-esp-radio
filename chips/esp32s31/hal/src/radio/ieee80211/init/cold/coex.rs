@@ -8,12 +8,11 @@ use crate::{
 
 /// The four OSI coexistence event numbers queried by complete cold init.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
 pub enum MacCoexEvent {
-    Event1 = 1,
-    Event3 = 3,
-    Event10 = 10,
-    Event15 = 15,
+    Event1,
+    Event3,
+    Event10,
+    Event15,
 }
 
 impl MacCoexEvent {
@@ -31,9 +30,21 @@ impl MacCoexEvent {
     /// hal_init,hal_set_rx_ack_pti,hal_set_wifi_default_pti,
     /// hal_set_ofdma_sequence_pti}`.
     pub const fn coex_event(self) -> CoexEventId {
-        match CoexEventId::new(self as u8) {
+        match self {
+            Self::Event1 => numbered::<1>(),
+            Self::Event3 => numbered::<3>(),
+            Self::Event10 => numbered::<10>(),
+            Self::Event15 => numbered::<15>(),
+        }
+    }
+}
+
+/// The shared event of number `NUMBER`, checked at the build.
+const fn numbered<const NUMBER: u8>() -> CoexEventId {
+    const {
+        match CoexEventId::new(NUMBER) {
             Some(event) => event,
-            None => unreachable!(),
+            None => panic!("no coexistence event has this number"),
         }
     }
 }

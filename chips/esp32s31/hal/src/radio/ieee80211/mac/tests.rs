@@ -7,7 +7,7 @@ use oer_portable_time::Duration;
 use oer_tools_test_journal::{AsWritten, Direction, JournalLog, Unmarked, compare_runs};
 
 use super::{MAC_STOP_HOLD, WifiMacHal};
-use crate::radio::ieee80211::client::{HaltedMac, ResetMac};
+use crate::radio::ieee80211::client::{HaltedMac, WifiOn};
 use crate::radio::ieee80211::dma::receive::WalkerEdge;
 use crate::radio::ieee80211::registers::channel::model::{BusyFor, MacActivityModel};
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac, with_mac_parts};
@@ -124,18 +124,18 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                     let MacParts {
                         mut radio,
                         access,
-                        clocks,
                         mut walker,
                         ..
                     } = parts;
                     let edge = WalkerEdge::of_modelled_ring(&mut walker);
                     let before = log.time().now();
-                    let halted = HaltedMac::halt(access, clocks, edge, log.time());
+                    let halted = HaltedMac::halt(access, edge, log.time());
                     assert!(
                         log.time().now() - before >= MAC_STOP_HOLD.micros(),
                         "the request is held"
                     );
-                    let ResetMac { .. } = radio.reset_halted_wifi_mac(halted, width);
+                    let (_mac, _stopped) =
+                        WifiOn::for_journal(&mut radio).reset_halted(halted, width);
                 })
                 .expect("each memory holds its block's window");
             },
@@ -145,7 +145,6 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                     let MacParts {
                         mut radio,
                         mut access,
-                        clocks,
                         mut walker,
                         ..
                     } = parts;
@@ -153,8 +152,7 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                     access
                         .registers
                         .request_mac_channel_stop_without_power_save();
-                    let ResetMac { .. } =
-                        radio.reset_halted_wifi_mac(HaltedMac { access, clocks }, width);
+                    let _reset = radio.reset_wifi_mac_block(width);
                 })
                 .expect("each memory holds its block's window");
             },
