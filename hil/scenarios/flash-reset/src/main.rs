@@ -531,18 +531,32 @@ struct ShutPages {
     reopened: Vec<u32>,
 }
 
+/// `words` line by line of the data cache.
+fn lines(words: &[u32]) -> Vec<Vec<u32>> {
+    let mut lines = Vec::new();
+    for (index, word) in words.iter().enumerate() {
+        if index % LINE_WORDS == 0 {
+            lines.push(Vec::with_capacity(LINE_WORDS));
+        }
+        if let Some(line) = lines.last_mut() {
+            line.push(*word);
+        }
+    }
+    lines
+}
+
 /// The verdict of the shut reads. `equal` alone says that the loads read the
 /// flash with the bus shut: every other name is a doubt or a refusal.
 fn shut_verdict(pages: &ShutPages) -> Result<&'static str, &'static str> {
-    let (first, _) = pages.first.as_chunks::<LINE_WORDS>();
-    let (second, _) = pages.second.as_chunks::<LINE_WORDS>();
-    let blank = |line: &[u32; LINE_WORDS]| line.iter().all(|word| *word == 0 || *word == u32::MAX);
+    let first = lines(&pages.first);
+    let second = lines(&pages.second);
+    let blank = |line: &Vec<u32>| line.iter().all(|word| *word == 0 || *word == u32::MAX);
     if second.is_empty() || second.iter().any(blank) {
         // A line of zeros or of an erased flash is no evidence of a read.
         Err("no-reference")
     } else if first
         .iter()
-        .zip(second)
+        .zip(&second)
         .any(|(first, second)| first == second)
     {
         // A line kept of the first page would pass for the second's.
