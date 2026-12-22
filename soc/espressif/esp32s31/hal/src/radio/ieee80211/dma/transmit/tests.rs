@@ -7,8 +7,8 @@ use std::boxed::Box;
 use std::vec::Vec;
 
 use oer_portable_bounded::{Index, Length};
-use oer_portable_memory::Occupied;
-use oer_portable_memory::zeroed::ZeroedStatic;
+use oer_portable_memory_placement::Occupied;
+use oer_portable_memory_placement::zeroed::ZeroedStatic;
 
 use super::{
     TX_TAIL_BYTES, TxBuffer, TxContainer, TxExtraDelimiters, TxInstallation, TxMic, TxPlace,

@@ -19,7 +19,7 @@ over it is the HAL's, each vendor step with its `SOURCE:`.
   acknowledgements, FIFO pops and pushes, data-port stores and the strobes
   and stores of shared parts.
 - **Typed pointers.** A field the hardware reads as an address is set only
-  from an `oer_portable_memory::DmaRef` of its target layout or a `DmaWindowAddress`,
+  from an `oer_portable_memory_dma::DmaRef` of its target layout or a `DmaWindowAddress`,
   never from an integer; a pointer's high field only to its placement's
   prefix.
 - **Transactions.** Beside ownership the policy holds the named

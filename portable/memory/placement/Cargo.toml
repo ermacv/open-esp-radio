@@ -1,0 +1,21 @@
+[package]
+name = "oer-portable-memory-placement"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Where a value lies and who may enter it there: statics the boot zeroes, retained records, cells that lend or keep one value, places a handle holds"
+
+[dependencies]
+bytemuck = { version = "1.25.2", default-features = false, features = ["const_zeroed", "derive", "min_const_generics", "zeroable_atomics", "zeroable_maybe_uninit"] }
+
+[features]
+default = []
+test-support = []
+
+[dev-dependencies]
+oer-tools-test-ui-cases = { path = "../../../tools/test/ui-cases" }
+
+[lints]
+workspace = true

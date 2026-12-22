@@ -11,7 +11,7 @@ use core::task::{Context, Poll, Waker};
 use oer_protocols_network_port::{
     CopyReason, EthernetFrameView, FrameLengthError, FrameMeta, FramePort, FrameSource,
     FrameStorage, Holding, Keep, LentFrame, LinkSnapshot, LinkState, NetDevice, OwnedTransmit,
-    PortRefusal, ReceivedFrame, StorageAdvanceRefused, Taken, Unpublished,
+    PortRefusal, PortWakes, ReceivedFrame, StorageAdvanceRefused, Taken, Unpublished, WorkLeft,
 };
 
 use super::DevicePort;
@@ -227,8 +227,12 @@ impl OwnedTransmit for Transmit {
         self.free += 1;
         Some(ticket)
     }
-    fn notice_waiting(&self) -> bool {
-        !self.ended.is_empty()
+    fn poll_notice(&self) -> Poll<()> {
+        if self.ended.is_empty() {
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
     }
     fn poll_room(&mut self, _: &mut Context<'_>) -> Poll<()> {
         self.take_back();
@@ -287,7 +291,7 @@ fn unreachable_fill(
 fn ready_at_once(port: &mut Port) -> bool {
     let woken = std::sync::Arc::new(Woken::default());
     let waker = Waker::from(woken.clone());
-    let ready = port.register(&mut Context::from_waker(&waker));
+    let ready = port.register(&mut Context::from_waker(&waker)).is_ready();
     assert!(
         !woken.0.load(std::sync::atomic::Ordering::SeqCst),
         "readiness is returned, not woken"
@@ -478,10 +482,12 @@ fn a_down_link_with_room_wakes_nobody_until_it_changes() {
 }
 
 #[test]
-fn only_a_bad_frame_is_final() {
-    assert!(Port::is_final(&PortRefusal::BadFrame));
-    assert!(!Port::is_final(&PortRefusal::NoRoom));
-    assert!(!Port::is_final(&PortRefusal::LinkDown));
+fn a_refusal_says_what_it_leaves_of_the_work() {
+    assert_eq!(Port::leaves(&PortRefusal::BadFrame), WorkLeft::Ends);
+    assert_eq!(Port::leaves(&PortRefusal::NoRoom), WorkLeft::Waits);
+    assert_eq!(Port::leaves(&PortRefusal::LinkDown), WorkLeft::Waits);
+    let lost = PortRefusal::BufferLost { place: 0 };
+    assert_eq!(Port::leaves(&lost), WorkLeft::EndsWithPort);
 }
 
 /// The return path without a service: the port's owner gives back the

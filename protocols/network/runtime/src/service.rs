@@ -15,16 +15,16 @@ use oer_protocols_network_core::{
     Intake, LentDatagram, LoansRefused, NetEvent, NetworkOwner, NoServer, NoTcp, OpenRefused,
     Outcome, Payload, Pool, Retired, Serves, SocketId, Streams, Unsent,
 };
-use oer_protocols_network_port::{FramePort, FrameSource};
+use oer_protocols_network_port::{FramePort, FrameSource, PortWakes};
 use oer_protocols_network_wire::ip::Dscp;
 
 use crate::diagnostics::{Diagnostics, Stage, Tally};
-use crate::local::{LocalEnd, LocalRefused, Produce, Producer, Producers};
+use crate::local::{LocalEnd, LocalRefused, NextOffers, Produce, Producer, Producers};
 use crate::observation::{Blocks, Credits, LocalEvent, PublishEnd, ServiceEvent, TurnEnd, seen};
 use crate::returns::ReturnEnd;
 use crate::socket::{
-    Answer, Inbound, LateSocket, LendingLanes, LendingSocket, LentEnd, Request, Sent, ServiceEnd,
-    Socket, SocketLanes, drain_requests, lanes, lending_lanes,
+    Answer, Inbound, LateSocket, LateSocketState, LendingLanes, LendingSocket, LentEnd, Request,
+    Sent, ServiceEnd, Socket, SocketLanes, drain_requests, lanes, lending_lanes,
 };
 use crate::streams::{
     Kept, LateSeats, Listen, Listens, Plan, Seat, SeatStorage, Seating, Seats, Words,
@@ -84,6 +84,24 @@ enum Turn {
     /// publication, then delivery. Taken only when no control work is
     /// pending ([`Service::control_pending`]).
     Packets,
+}
+
+/// How long a wait was, its time included.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Waited {
+    /// It was over at its first poll.
+    Nothing,
+    /// It let other tasks run.
+    Awhile,
+}
+
+/// Whether a turn under pressure got a block back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Relief {
+    /// One is free, for the next turn to grant.
+    Block,
+    /// Nothing was evicted.
+    None,
 }
 
 /// What one batch of returns did.
@@ -224,10 +242,11 @@ impl<
     pub fn collect(&mut self) {
         let pool = &mut self.retired.pool;
         if let Some(returns) = &self.returns {
-            let _any = returns.take_home(pool);
+            returns.take_home(pool);
         }
         for late in self.sockets.iter_mut().chain(&mut self.adopted) {
-            if late.as_mut().is_some_and(|late| late.collect(pool)) {
+            let state = late.as_mut().map(|late| late.collect(pool));
+            if state == Some(LateSocketState::Settled) {
                 *late = None;
             }
         }
@@ -280,7 +299,8 @@ pub async fn serve_late_loans<
             let _ready = socket.poll(cx);
         }
         for place in late.iter_mut().flat_map(|group| group.iter_mut()) {
-            if place.as_mut().is_some_and(|socket| socket.collect(pool)) {
+            let state = place.as_mut().map(|socket| socket.collect(pool));
+            if state == Some(LateSocketState::Settled) {
                 *place = None;
             }
         }
@@ -929,48 +949,40 @@ impl<
         adopted: &mut [Option<LateSocket<'a, 'm, B, SIZE, DEPTH, LANE>>; SOCKETS],
         tally: &mut Tally<D>,
     ) -> Returned {
-        let mut any = false;
         let pool = owner.pool();
-        let free = pool.free();
-        let loans = if tally.on() {
-            pool.loans().outstanding()
-        } else {
-            0
-        };
+        let (free, loans) = (pool.free(), pool.loans().outstanding());
         if let Some(returns) = returns {
-            any |= returns.take_home(pool);
+            returns.take_home(pool);
         }
         for late in adopted.iter_mut() {
-            if late.as_mut().is_some_and(|late| late.collect(pool)) {
+            let state = late.as_mut().map(|late| late.collect(pool));
+            if state == Some(LateSocketState::Settled) {
                 *late = None;
-                any = true;
             }
         }
         for bound in bound.iter_mut().flatten() {
             if let Some(lent) = &mut bound.lent {
-                any |= lent.collect(pool.loans());
+                lent.collect(pool.loans());
             }
         }
-        let came = pool.free() > free;
-        if any || came {
-            tally.note(|counts| {
-                let blocks = pool.free().saturating_sub(free);
-                let credits = loans.saturating_sub(pool.loans().outstanding());
-                counts.return_batches = counts.return_batches.wrapping_add(1);
-                counts.blocks_returned = counts
-                    .blocks_returned
-                    .wrapping_add(u32::try_from(blocks).unwrap_or(u32::MAX));
-                counts.credits_restored = counts
-                    .credits_restored
-                    .wrapping_add(u32::try_from(credits).unwrap_or(u32::MAX));
-            });
+        let blocks = pool.free().saturating_sub(free);
+        let credits = loans.saturating_sub(pool.loans().outstanding());
+        if blocks == 0 && credits == 0 {
+            return Returned::Nothing;
         }
-        if came && bound.iter().flatten().any(Bound::waiting) {
+        tally.note(|counts| {
+            counts.return_batches = counts.return_batches.wrapping_add(1);
+            counts.blocks_returned = counts
+                .blocks_returned
+                .wrapping_add(u32::try_from(blocks).unwrap_or(u32::MAX));
+            counts.credits_restored = counts
+                .credits_restored
+                .wrapping_add(u32::try_from(credits).unwrap_or(u32::MAX));
+        });
+        if blocks != 0 && bound.iter().flatten().any(Bound::waiting) {
             Returned::Work
-        } else if any || came {
-            Returned::Taken
         } else {
-            Returned::Nothing
+            Returned::Taken
         }
     }
 
@@ -1117,7 +1129,7 @@ impl<
                 // takes it, once the executor had its turn.
                 report(events, || ServiceEvent::Yielded);
                 yield_now().await;
-            } else if self.wait(clock, events).await {
+            } else if self.wait(clock, events).await == Waited::Nothing {
                 // The wait was over at its first poll, by work or by a time
                 // already due: no turn follows another within the same poll,
                 // and a source that says it is ready for good cannot hold
@@ -1209,12 +1221,12 @@ impl<
         // epilogue's delivery is the turn's last step that can learn a result.
         if kind == Turn::Full && !self.owner.port_broken() {
             // An evicted block is granted by the next turn.
-            again |= self.relieve(now);
+            again |= self.relieve(now) == Relief::Block;
         }
         self.deliver(events, &tally);
         // What the delivery freed may release the producer's hold or budget,
         // which no wake of its own names: more frames.
-        packets |= self.local.again(&self.owner);
+        packets |= self.local.next_offers(&self.owner) == NextOffers::Now;
         if kind == Turn::Full {
             self.publish_configuration();
         }
@@ -1292,20 +1304,18 @@ impl<
     }
 
     /// The turn's epilogue: hand every result the core knows to its client,
-    /// the channel sockets' places and the producer alike; whether any went.
-    fn deliver(&mut self, events: &mut impl EventSink<ServiceEvent>, tally: &Tally<D>) -> bool {
-        let mut moved = false;
+    /// the channel sockets' places and the producer alike.
+    fn deliver(&mut self, events: &mut impl EventSink<ServiceEvent>, tally: &Tally<D>) {
         for bound in self.bound.iter_mut().flatten() {
-            moved |= bound.hand_back(&mut self.owner, tally.steps());
+            bound.hand_back(&mut self.owner, tally.steps());
         }
-        moved |= self.local.deliver(&mut self.owner, events, tally.steps());
-        moved
+        self.local.deliver(&mut self.owner, events, tally.steps());
     }
 
     /// Tell `events` what was free when the turn ended.
     fn turn_ended(&mut self, events: &mut impl EventSink<ServiceEvent>) {
         seen(events, || {
-            let blocks = if self.owner.pool().may_take(Group::shared()) {
+            let blocks = if self.owner.pool().free_for(Group::shared()) != 0 {
                 Blocks::Free
             } else {
                 Blocks::Exhausted
@@ -1333,14 +1343,14 @@ impl<
     /// With none free and a socket waiting, evict the oldest queued datagram
     /// old enough, counted to the group holding the most, and more than the
     /// waiter's.
-    fn relieve(&mut self, now: Instant) -> bool {
+    fn relieve(&mut self, now: Instant) -> Relief {
         self.pressure_at = None;
         let Some(after) = self.memory.evict_after else {
-            return false;
+            return Relief::None;
         };
         // What is free may still be the streams' own.
-        if self.owner.pool().may_take(Group::shared()) {
-            return false;
+        if self.owner.pool().free_for(Group::shared()) != 0 {
+            return Relief::None;
         }
         self.relieve_full(now, after)
     }
@@ -1349,12 +1359,12 @@ impl<
     /// from the turn's own path.
     #[cold]
     #[inline(never)]
-    fn relieve_full(&mut self, now: Instant, after: Duration) -> bool {
+    fn relieve_full(&mut self, now: Instant, after: Duration) -> Relief {
         let pool = &*self.owner.pool();
         // The pool's accounts, not the sockets': a group holds blocks with or
         // without a socket here.
         let Some((source, most)) = pool.heaviest() else {
-            return false;
+            return Relief::None;
         };
         let waiter = self.bound.iter().flatten().any(|socket| {
             socket.waiting()
@@ -1363,7 +1373,7 @@ impl<
                 && pool.below_limit(socket.group) != 0
         });
         if !waiter {
-            return false;
+            return Relief::None;
         }
         let oldest = self
             .owner
@@ -1371,40 +1381,36 @@ impl<
             .filter(|queued| queued.group == source)
             .min_by_key(|queued| queued.since);
         let Some(oldest) = oldest else {
-            return false;
+            return Relief::None;
         };
         let due = oldest.since.saturating_add(after);
         if due > now {
             self.pressure_at = Some(due);
-            return false;
+            return Relief::None;
         }
-        self.owner.evict(oldest, Eviction::MemoryPressure) == Evicted::TakenBack
+        match self.owner.evict(oldest, Eviction::MemoryPressure) {
+            Evicted::TakenBack => Relief::Block,
+            Evicted::NotQueued => Relief::None,
+        }
     }
 
     // Each socket's commands, rare beside the frames: apart from the turn's
     // own path.
     #[inline(never)]
-    fn commands(
-        &mut self,
-        now: Instant,
-        index: usize,
-        events: &mut impl EventSink<ServiceEvent>,
-    ) -> bool {
+    fn commands(&mut self, now: Instant, index: usize, events: &mut impl EventSink<ServiceEvent>) {
         let Some(bound) = self.bound.get_mut(index).and_then(Option::as_mut) else {
-            return false;
+            return;
         };
         if let Some(inbound) = bound.end.abandon.try_receive() {
             bound.abort(inbound, &mut self.owner);
-            return true;
+            return;
         }
-        let mut moved = false;
         let mut spent = true;
         for _ in 0..TURN_COMMANDS {
             let Some(request) = bound.end.requests.try_receive() else {
                 spent = false;
                 break;
             };
-            moved = true;
             report(events, || ServiceEvent::Took(request.kind()));
             match request {
                 // Demand only: each block is granted on its own, and counts
@@ -1450,7 +1456,6 @@ impl<
         seen(events, || {
             (spent && !bound.end.requests.is_empty()).then_some(ServiceEvent::BudgetSpent)
         });
-        moved
     }
 
     /// Give waiting sockets a block each: the group holding least first, and
@@ -1458,8 +1463,7 @@ impl<
     /// Each block is chosen anew, so how many a socket asked for gives it no
     /// place ahead of another. This comes after all commands, so a socket's
     /// release gives it no place ahead of another either.
-    fn give_blocks(&mut self) -> bool {
-        let mut gave = false;
+    fn give_blocks(&mut self) {
         while self.owner.pool().free() != 0 {
             // Each block from the cursor the last grant moved: sockets of
             // one group take turns within a pass too, however much one asks.
@@ -1471,7 +1475,7 @@ impl<
                 .filter_map(|offset| {
                     let index = first.wrapping_add(offset).checked_rem(SOCKETS)?;
                     let socket = bound.get(index)?.as_ref()?;
-                    (socket.waiting() && pool.may_take(socket.group)).then_some((
+                    (socket.waiting() && pool.free_for(socket.group) != 0).then_some((
                         pool.held(socket.group),
                         offset,
                         index,
@@ -1484,10 +1488,9 @@ impl<
             let Some(bound) = self.bound.get_mut(index).and_then(Option::as_mut) else {
                 break;
             };
-            gave |= bound.reserve(self.owner.pool());
+            bound.reserve(self.owner.pool());
             self.next_block = index.wrapping_add(1);
         }
-        gave
     }
 
     /// Publish the ready work, the first the core lists each time, until the
@@ -1601,16 +1604,15 @@ impl<
     /// time ends this. Returns do not: a pass that finds them takes them as
     /// one batch ([`Self::returns_of`]) and waits on, unless a block came
     /// home for a socket that waits for one. Each pass registers every source
-    /// and reads its readiness from that registration ([`FrameSource::register`],
+    /// and reads its readiness from that registration ([`PortWakes::register`],
     /// [`Produce::register`](crate::Produce::register)), so what comes between
     /// is missed by neither, and ordinary work is known apart from returns. A
-    /// pass with nothing ready waits on, whatever woke it. Whether the whole
-    /// wait, its time included, was over at its first poll.
+    /// pass with nothing ready waits on, whatever woke it.
     async fn wait<T: Timer>(
         &mut self,
         clock: &T,
         events: &mut impl EventSink<ServiceEvent>,
-    ) -> bool {
+    ) -> Waited {
         let deadline = [
             self.owner.poll_deadline(),
             self.pressure_at,
@@ -1632,19 +1634,19 @@ impl<
         } = self;
         let ready = poll_fn(|cx| {
             let mut ready = pin!(stop.ready()).poll(cx).is_ready();
-            ready |= owner.register_port(cx);
-            ready |= local.register(cx, events);
+            ready |= owner.port_wakes().register(cx).is_ready();
+            ready |= local.register(cx, events).is_ready();
             ready |= seats.poll(cx).is_ready();
             let mut returned = false;
             for bound in bound.iter_mut().flatten() {
-                ready |= bound.poll_lanes(cx);
-                returned |= bound.poll_returns(cx);
+                ready |= bound.poll_lanes(cx).is_ready();
+                returned |= bound.poll_returns(cx).is_ready();
             }
             for late in adopted.iter_mut().flatten() {
-                returned |= late.poll(cx);
+                returned |= late.poll(cx).is_ready();
             }
             if let Some(returns) = returns.as_ref() {
-                returned |= returns.poll_waiting(cx);
+                returned |= returns.poll_waiting(cx).is_ready();
             }
             if returned {
                 let mut tally = Tally::begin(diagnostics);
@@ -1676,7 +1678,11 @@ impl<
             wait.as_mut().poll(cx)
         })
         .await;
-        polls == 1
+        if polls == 1 {
+            Waited::Nothing
+        } else {
+            Waited::Awhile
+        }
     }
 
     /// End: nothing more is published, every known result goes to its place,
@@ -1744,16 +1750,15 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
 
     /// Grant the open socket one block it is owed, if one is free: only now
     /// does the block count toward the group.
-    fn reserve<const BLOCKS: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, BLOCKS>) -> bool {
+    fn reserve<const BLOCKS: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, BLOCKS>) {
         let Some(open) = self.open.as_mut().filter(|open| open.reserving != 0) else {
-            return false;
+            return;
         };
-        let Some(block) = pool.take_as(self.group) else {
-            return false;
+        let Ok(block) = pool.take_as(self.group) else {
+            return;
         };
         open.reserving = open.reserving.saturating_sub(1);
         self.answer(Answer::Reserved(block));
-        true
     }
 
     /// The socket's close ended.
@@ -1811,7 +1816,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         self.delivery = Delivery::Abandoned;
     }
 
-    /// Hand results and datagrams back; whether any went.
+    /// Hand results and arrivals back.
     fn hand_back<
         const SOCKETS: usize,
         const RECEIVED: usize,
@@ -1838,8 +1843,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             X,
         >,
         count: &impl Count,
-    ) -> bool {
-        let mut moved = false;
+    ) {
         // Only what the core told ended: running commands are not looked at.
         while let Some(work) = owner.next_end(&self.ends, count) {
             if self
@@ -1850,7 +1854,6 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
                 if let Some(close) = self.closing.take() {
                     let _socket_closed = owner.take_result(close);
                 }
-                moved = true;
                 self.closed();
                 continue;
             }
@@ -1874,7 +1877,6 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
                 }
                 CommandState::Gone => Sent::Ended(Outcome::Unknown),
             };
-            moved = true;
             self.ended(tag, sent);
         }
         if self.delivery == Delivery::Blocked {
@@ -1883,18 +1885,16 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         if let Some(Open { id: socket, .. }) = &self.open {
             while let Some(permit) = self.end.arrivals.try_reserve() {
                 let Ok(Some(arrival)) = owner.receive(socket) else {
-                    return moved;
+                    return;
                 };
                 permit.send(arrival);
-                moved = true;
             }
             self.delivery = Delivery::Blocked;
         }
-        moved
     }
 
-    /// Whether a lane has something for the turn; `cx` hears the next.
-    fn poll_lanes(&mut self, cx: &mut Context<'_>) -> bool {
+    /// Ready if a lane has something for the turn; `cx` hears the next.
+    fn poll_lanes(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let mut ready = pin!(self.end.requests.ready()).poll(cx).is_ready();
         if self.delivery != Delivery::Abandoned {
             ready |= pin!(self.end.abandon.ready()).poll(cx).is_ready();
@@ -1902,12 +1902,18 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         if self.delivery == Delivery::Blocked {
             ready |= pin!(self.end.arrivals.ready()).poll(cx).is_ready();
         }
-        ready
+        if ready {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
     }
 
-    /// Whether lent buffers came back; `cx` hears the next.
-    fn poll_returns(&self, cx: &mut Context<'_>) -> bool {
-        self.lent.as_ref().is_some_and(|lent| lent.poll(cx))
+    /// Ready if lent buffers came back; `cx` hears the next.
+    fn poll_returns(&self, cx: &mut Context<'_>) -> Poll<()> {
+        self.lent
+            .as_ref()
+            .map_or(Poll::Pending, |lent| lent.poll(cx))
     }
 
     /// The core retired: write what it decided into the places, say so, and
@@ -1952,7 +1958,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         let mut loans = lent.map(LentEnd::into_late);
         // What came back before the end is the retired pool's at once.
         if let Some(loans) = &mut loans {
-            let _any = loans.collect(retired.pool.loans());
+            loans.collect(retired.pool.loans());
         }
         LateSocket {
             abandon,

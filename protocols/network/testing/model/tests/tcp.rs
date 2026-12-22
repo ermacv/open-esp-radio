@@ -31,7 +31,7 @@ use oer_protocols_network_core::{
     Interface, ListenOptions, NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms,
     WindowBlocks, claim_with_tcp, with_local_network,
 };
-use oer_protocols_network_port::{FrameMeta, FramePort, Slot, Unpublished};
+use oer_protocols_network_port::{FrameMeta, FramePort, Slot, Unpublished, WorkLeft};
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::checksum::Checksum;
 use oer_protocols_network_wire::ip::{Dscp, IpProtocol, Ipv4Fields};
@@ -117,12 +117,8 @@ impl FramePort for Port {
     type Refusal = ();
     type Ticket = ();
 
-    fn is_final((): &()) -> bool {
-        false
-    }
-
-    fn is_fault((): &()) -> bool {
-        false
+    fn leaves((): &()) -> WorkLeft {
+        WorkLeft::Waits
     }
 
     fn publish<E>(
@@ -336,7 +332,7 @@ fn run(case: Case, seed: u64) -> (End, u64) {
             while let Some(id) = &id
                 && given < case.ours
                 && matches!(net.progress(id), Progress::Open { .. })
-                && let Some(mut block) = net.pool().take()
+                && let Ok(mut block) = net.pool().take()
             {
                 let length = (1 + chance.below(SIZE)).min(case.ours - given);
                 let text: Vec<_> = (given..given + length).map(|at| octet(at, 0)).collect();

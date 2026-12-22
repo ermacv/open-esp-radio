@@ -40,7 +40,7 @@ fn hex(word: u32) -> String {
 /// hardware's placement makes one.
 fn or(
     task: &mut radio::Task<oer_portable_mmio::Host<'_>>,
-    next: oer_portable_memory::DmaRef<layouts::RxDescriptor>,
+    next: oer_portable_memory_dma::DmaRef<layouts::RxDescriptor>,
 ) {
     task.or_descriptor(next);
 }
@@ -84,7 +84,7 @@ fn a_pointer_takes_its_zero_image_and_triggers_share_one_write() {
 fn a_pointer_or_renders_on_its_part_and_reads_the_word_fresh() {
     let rust = RENDERED;
     for item in [
-        "pub fn or_descriptor(&mut self, value: oer_portable_memory::DmaRef<super::layouts::RxDescriptor>)",
+        "pub fn or_descriptor(&mut self, value: oer_portable_memory_dma::DmaRef<super::layouts::RxDescriptor>)",
         "self.0.write::<0x5c>(self.0.read::<0x5c>() | value.address().get());",
     ] {
         assert!(rust.contains(item), "{item}\n{rust}");

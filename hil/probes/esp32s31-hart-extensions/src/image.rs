@@ -8,7 +8,7 @@ use oer_hil_services_hart_extensions::{self as service, Case, Ran, Record, Refus
 use oer_portable_clock::Timer as _;
 use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
-use oer_portable_memory::{InPlaceClient, InPlaceServer, RequestSlot};
+use oer_portable_hand_over::{InPlaceClient, InPlaceServer, RequestSlot};
 use oer_portable_time::Duration;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,

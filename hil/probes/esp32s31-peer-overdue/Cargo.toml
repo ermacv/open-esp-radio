@@ -20,7 +20,7 @@ oer-soc-espressif-family-platform-executor = { path = "../../../soc/espressif/fa
 oer-portable-embassy-time = { path = "../../../portable/embassy/time" }
 oer-portable-time = { path = "../../../portable/time" }
 oer-soc-espressif-family-platform-interrupt-table = { path = "../../../soc/espressif/family/platform/interrupt-table" }
-oer-portable-memory = { path = "../../../portable/memory" }
+oer-portable-hand-over = { path = "../../../portable/hand-over" }
 oer-portable-mmio = { path = "../../../portable/mmio" }
 
 [build-dependencies]

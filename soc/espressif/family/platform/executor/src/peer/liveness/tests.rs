@@ -9,7 +9,7 @@ use core::{
 use std::{boxed::Box, sync::Arc, task::Wake, vec::Vec};
 
 use oer_portable_clock::Clock as _;
-use oer_portable_memory::RequestSlot;
+use oer_portable_hand_over::RequestSlot;
 use oer_portable_time::Duration;
 use oer_portable_time_virtual::VirtualClock;
 use oer_soc_espressif_family_platform_interrupt_table::signal::host;

@@ -14,7 +14,7 @@ oer-ip-espressif-timg-block = { path = "../../../../ip/espressif/timg/block" }
 oer-soc-espressif-family-registers-analog-i2c = { path = "../../family/registers/analog-i2c" }
 oer-portable-byte-registers = { path = "../../../../portable/byte-registers" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics"] }
-oer-portable-memory = { path = "../../../../portable/memory" }
+oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }
 oer-portable-bounded = { path = "../../../../portable/bounded" }
 oer-portable-mmio = { path = "../../../../portable/mmio" }
 oer-portable-riscv = { path = "../../../../portable/riscv" }

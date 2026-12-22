@@ -1,10 +1,10 @@
 //! The one owner of a core, its pool and its port.
 
-use core::task::Context;
-
 use oer_portable_events::{EventSink, report};
 use oer_portable_time::Instant;
-use oer_protocols_network_port::{FramePort, FrameSource, Keep, Taken, Unpublished};
+use oer_protocols_network_port::{
+    FramePort, FrameSource, Keep, PortWakes, Taken, Unpublished, WorkLeft,
+};
 use oer_protocols_network_wire::ip::Dscp;
 
 use crate::block::{Block, CoreBrand, Group, Pool};
@@ -15,7 +15,7 @@ use crate::loans::{Loan, NotLent};
 use crate::machine::{
     Arrival, CommandId, CommandState, Configuration, Core, Declined, Demand, Ends, Evicted,
     Eviction, FillFailed, Grant, NetEvent, OpenRefused, Outcome, Queued, Remote, RetiredResults,
-    SendRefusal, SendRefused, SocketId, StaleSocket, Undelivered, WorkId,
+    SendRefusal, SendRefused, SocketId, StaleSocket, TagState, Undelivered, WorkId,
 };
 use crate::payload::Payload;
 use crate::tcp::table::{NoTcp, Streams};
@@ -328,18 +328,20 @@ impl<
                 self.broken = Some(Broken::Contract);
                 Err(Unsent::FillMisreported(refusal))
             }
-            // The frame was whole and did not go; the port is not to be
-            // trusted again, and the work is not repeated.
-            Err(Unpublished::Port(refusal)) if P::is_fault(&refusal) => {
-                self.core.reject(now, &grant, &mut self.pool);
-                self.broken = Some(Broken::Fault);
-                Err(Unsent::PortFault(refusal))
-            }
-            Err(Unpublished::Port(refusal)) if P::is_final(&refusal) => {
-                self.core.reject(now, &grant, &mut self.pool);
-                Err(Unsent::Rejected(refusal))
-            }
-            Err(Unpublished::Port(refusal)) => Err(Unsent::Port(refusal)),
+            Err(Unpublished::Port(refusal)) => match P::leaves(&refusal) {
+                WorkLeft::Waits => Err(Unsent::Port(refusal)),
+                WorkLeft::Ends => {
+                    self.core.reject(now, &grant, &mut self.pool);
+                    Err(Unsent::Rejected(refusal))
+                }
+                // The frame was whole and did not go; the port is not to be
+                // trusted again, and the work is not repeated.
+                WorkLeft::EndsWithPort => {
+                    self.core.reject(now, &grant, &mut self.pool);
+                    self.broken = Some(Broken::Fault);
+                    Err(Unsent::PortFault(refusal))
+                }
+            },
         }
     }
 
@@ -487,13 +489,12 @@ impl<
         self.port.take_notice()
     }
 
-    /// Make `cx` the one the port wakes, and say whether the port has
-    /// something already ([`FrameSource::register`]).
-    pub fn register_port(&mut self, cx: &mut Context<'_>) -> bool
+    /// The port's wakes, for whoever waits on it: the core waits for nothing.
+    pub const fn port_wakes(&mut self) -> &mut impl PortWakes
     where
-        P: FrameSource,
+        P: PortWakes,
     {
-        self.port.register(cx)
+        &mut self.port
     }
 
     /// See [`Core::open`].
@@ -531,9 +532,9 @@ impl<
     pub fn withdraw_declared(
         &mut self,
         socket: &SocketId<B>,
-        keep: impl FnMut(&T) -> bool,
+        state: impl FnMut(&T) -> TagState,
     ) -> usize {
-        self.core.withdraw_declared(socket, keep)
+        self.core.withdraw_declared(socket, state)
     }
 
     /// See [`Core::next_declared_end`].

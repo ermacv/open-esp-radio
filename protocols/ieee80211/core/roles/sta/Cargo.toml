@@ -14,7 +14,7 @@ test-support = []
 
 [dependencies]
 oer-portable-bounded = { path = "../../../../../portable/bounded" }
-oer-portable-memory = { path = "../../../../../portable/memory" }
+oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
 oer-portable-crypto = { path = "../../../../../portable/crypto" }
 oer-protocols-ieee80211-core-security-cipher = { path = "../../security/cipher" }
 heapless = "0.9.3"

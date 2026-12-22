@@ -82,7 +82,7 @@ use crate::events::{ConnectStep, RsnDrop, ScanOutcome, StaEvent};
 use oer_portable_crypto::curve::{Completion, Operation};
 use oer_portable_crypto::random::{RandomRefused, RandomSource};
 use oer_portable_events::{EventSink, report};
-use oer_portable_memory::Occupied;
+use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_port::{
     AckHeader, ConnectionFrame, HeaderSpec, Ieee80211Capabilities, MpduLength, RxMetadata,
     SingleEnd, SingleOutcome, SizedFrame, Station as StationRole, StationReceive, SupportedChannel,

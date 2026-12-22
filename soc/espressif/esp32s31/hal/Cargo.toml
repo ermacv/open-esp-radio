@@ -44,7 +44,8 @@ bytemuck = { version = "1.25.2", default-features = false, features = ["derive",
 pin-project = "1.1.13"
 oer-portable-byte-registers = { path = "../../../../portable/byte-registers" }
 oer-portable-diagnostics = { path = "../../../../portable/diagnostics" }
-oer-portable-memory = { path = "../../../../portable/memory" }
+oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }
+oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-portable-hand-over = { path = "../../../../portable/hand-over" }
 oer-portable-time = { path = "../../../../portable/time" }
 oer-portable-settle = { path = "../../../../portable/settle" }

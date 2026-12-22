@@ -497,7 +497,7 @@ to their end at each entry.
 | P1 / thread, boot hart | the application executor's wake (line 40) and alarm (line 41), and the console (line 42, `console`): the library's service tasks and the application | tasks of one executor never preempt each other and share no lock: they talk only in single-producer queues of that executor |
 | hart 1, images that declare it | the image's hart-1 main on its own PSRAM task stack, with its SRAM interrupt stack and the common exception path installed; its own router and an interrupt-mode executor on `FROM_CPU1` (hart 1's line 16, P2) with its tasks, and that executor's SYSTIMER alarm on hart 1's line 17 (P3): in boot-smoke the exchange's server, the AES engine and the liveness responder, on alarm 1. The entry's task group (`oer`, `group`) runs a thread-mode executor on `FROM_CPU1` instead (hart 1's lines 40 and 41, P1) with the group's networks and the image's future, on alarm 2 | its sources route only to hart 1's bank; it reaches the boot hart's tasks only by raising their executor's signal (`FromPeerHart`); its timers come through an alarm grant, and the boot hart's writer executor programs its comparator; no `critical-section` and no SYSTIMER register write on hart 1 but its own alarm's acknowledgement |
 
-- `oer-portable-memory::ExecutionContext` owns the unsafe memory-exclusion contract.
+- `oer-portable-memory-placement::ExecutionContext` owns the unsafe memory-exclusion contract.
   `Entered<X>` is non-transferable, checks entry and rechecks each
   `ContextCell` access. `SignalExecutor` is safe and names this context;
   its signal payload and list use the same context type. Shared cells require
@@ -695,7 +695,7 @@ to their end at each entry.
   `soc/espressif/esp32s31/drivers/radio/phy/src/target_port/registration.rs`)
   ([PHY execution](../soc/espressif/esp32s31/drivers/radio/phy/README.md#runtime-sequence-and-timing)).
 - A lower-priority task wakes a higher-priority one only through
-  `oer_portable_sync::PriorityWaker` ([notifications](execution-wakes.md)).
+  `oer_portable_hand_over::PriorityWaker` ([notifications](execution-wakes.md)).
 - Each interrupt table entry binds one interrupt part, whose type names its
   sources, to one CPU line (16 to 47) at a named context's level on a hart: the line's vector
   calls the entry's handler directly, the handler holds the part, and
@@ -733,7 +733,7 @@ to their end at each entry.
   into a record unread. `oer-portable-riscv::clic` holds the CSR numbers and
   the arithmetic of a line's control byte; chip facts select line geometry
   and MNLBITS. Signal task cells, atomic
-  facts and intrusive lists live in `oer-portable-memory::signal`. Chip crates and
+  facts and intrusive lists live in `oer-portable-memory-placement::signal`. Chip crates and
   firmware use interrupt-table directly; portable support and protocol cores
   do not depend on it.
 - A signal's constructor declares its receiving executor entry and all its

@@ -2,7 +2,7 @@
 //! cache-side one (`SPI0`, the block
 //! `oer-soc-espressif-esp32s31-ip-spi-mem-c-block`) and the command port (`SPI1`,
 //! `oer-soc-espressif-esp32s31-ip-spi1-mem-c-block`), which it joins to the
-//! module's flash (`devices/spi-nor-flash`) where the chip's facts wire
+//! module's flash (`ip/jedec/spi-nor`) where the chip's facts wire
 //! it.
 //!
 //! - **The take** ([`Flash::compare`], [`Difference::set_up`]): one reset reaches both controllers, a
@@ -53,7 +53,7 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_devices_spi_nor_flash_device::mapped;
+use oer_ip_jedec_spi_nor_block::mapped;
 use oer_portable_bounded::{Index, bits::U32};
 use oer_portable_clock::Clock;
 use oer_portable_command_port::{MappedAccess, SpiMode};

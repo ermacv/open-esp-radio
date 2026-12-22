@@ -3,7 +3,7 @@
 //! and the types the port crate's operations run over.
 
 use oer_portable_hand_over::{AffineSpscQueue, AffineSpscTrySendError, Latch, Question};
-use oer_portable_memory::arena::Handle;
+use oer_portable_memory_dma::arena::Handle;
 use oer_portable_mmio::LayoutWord;
 use oer_portable_receive_keeper::{Down, Ends, Place};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::{
@@ -103,7 +103,7 @@ impl Stamped {
     /// The ring's place, given back.
     pub(crate) fn into_ring(
         self,
-    ) -> oer_portable_memory::Occupied<
+    ) -> oer_portable_memory_placement::Occupied<
         'static,
         oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::RxRing<
             RingRx,

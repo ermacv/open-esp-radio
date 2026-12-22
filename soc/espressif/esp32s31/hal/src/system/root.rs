@@ -23,7 +23,7 @@
 
 use core::mem::MaybeUninit;
 use oer_ip_espressif_timg_block::{FrequencyCounter, MainWatchdog};
-use oer_portable_memory::Occupied;
+use oer_portable_memory_placement::Occupied;
 use oer_portable_mmio::At;
 use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;

@@ -1697,7 +1697,10 @@ fn a_prepared_neighbor_no_work_needs_takes_the_reserve_like_any_other() {
         let first = stack.open_local(6000, best_effort()).unwrap();
         let _work = stack.declare(now, &first, peer(), 16, 3).unwrap();
         // The producer takes its offer back: nothing of the socket's runs.
-        assert_eq!(stack.withdraw_declared(&first, |_| false), 1);
+        assert_eq!(
+            stack.withdraw_declared(&first, |_| crate::TagState::Stale),
+            1
+        );
         let second = stack.open_local(6001, best_effort()).unwrap();
         let _held = stack.declare(now, &second, other, 16, 4).unwrap();
         assert_eq!(

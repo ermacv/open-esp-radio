@@ -13,8 +13,7 @@ README or its crate documentation covers its API.
 | `board/` | How does one speak with a board that is plugged into this computer: its identity (`identity`), and its port, console, resets and flash (`device`); see [board](../board/README.md). It knows of no stand file, lease or hub: those are `tools/lab/`'s, which stands on it |
 | `portable/` | Libraries bound to no chip, no vendor, no radio and no image: values and time, formats and records, the architecture's instructions and volatile access, memory and the hand-over |
 | `protocols/` | Radio and network formats, ports, cores, runtimes, host models and the HIL protocol and agent |
-| `devices/` | The parts a package, a module or a board carries beside the SoC. Each `devices/<device>` is a unit that holds its parts: `facts/`, its facts (its type of the register model and the sources it cites, hand-written; the part's facts name the unit by its directory); `device/`, its sans-IO operations over a transport's interface of `portable/`, whose recipe renders the facts; and `model/`, its host model, which answers transactions as the facts say and names no chip. The driver that joins a device to a chip's blocks is the chip's |
-| `ip/` | The blocks inside a SoC that name no chip. Each `ip/<vendor>/<unit>` is a unit that holds its parts: `facts/`, its facts, hand-written (its registers with their access forms, how its words divide among owners, the clocks, resets and interrupt outputs it asks its chip to bind, and the sources they cite); `block/`, its devices and their atoms, whose recipe renders the facts; and `model/`, its host model. The vendor is who defines the block's registers or commands, the maker or the body of the standard it follows, and the unit is named after its type, never after an instance. A chip's root names the units it has instances of; the instances, their bindings and the owners of their divisions are the chip's |
+| `ip/` | The pieces of hardware that name no chip. Each `ip/<vendor>/<unit>` is a unit that holds its parts: `facts/`, its facts, hand-written (its registers and commands with their access forms, how its words divide among owners, what it asks of what carries it, and the sources they cite); `block/`, its devices and operations, whose recipe renders the facts; and `model/`, its host model. A unit is a block inside a SoC, whose instances, their bindings and the owners of their divisions are the chip's, or a part that a package, a module or a board carries beside the SoC (its type says `space = "byte-registers"`), whose operations are sans-IO over a transport's interface of `portable/` and whose driver, which joins it to a chip's blocks, is the chip's. The vendor is who defines the registers or commands, the maker or the body of the standard it follows, and the unit is named after its type, never after an instance |
 | `soc/` | The hardware layers of a chip: `<vendor>/family/` what every chip of the vendor's family shares, `<vendor>/<soc>/` one chip's register model, PAC, HAL, PHY, drivers, its own blocks and those with no facts of their own yet (`ip`), compositions, bootstrap and application entry (`app`) |
 | `oer/` | The application entry an image uses (`oer`), its chip selected by the build |
 | `examples/` | Examples on the application entry |
@@ -63,8 +62,8 @@ protocols/ieee80211/testing/{conformance, model}/
 protocols/network/{core, port, runtime, wire}/
 protocols/network/testing/model/
 protocols/radio/{coex, port, regulatory}/
-devices/ap-octal-psram/{facts, device, model}/
-devices/spi-nor-flash/{facts, device}/
+ip/ap-memory/octal-psram/{facts, block, model}/
+ip/jedec/spi-nor/{facts, block}/
 ip/espressif/{aes, ecc, timg}/{facts, block}/
 ip/espressif/ecc/model/
 soc/espressif/esp32s31/{entry, hal, knowledge, pac}/
@@ -91,10 +90,12 @@ oer/
 hil/agent/
 hil/images/aes/
 hil/probes/{esp32s31-boot-smoke, esp32s31-case-c-sender, esp32s31-hart-extensions,
-    esp32s31-ecc-facts, esp32s31-peer-overdue, esp32s31-rx-ring,
+    esp32s31-ecc-facts, esp32s31-peer-overdue, esp32s31-profile-shares,
+    esp32s31-rx-ring,
     esp32s31-timer-facts}/
-hil/scenarios/{aes, ecc-facts, hart-extensions, radio-pair, timer-facts}/
-hil/services/{aes, ecc-facts, hart-extensions, radio-pair, timer-facts}/
+hil/scenarios/{aes, ecc-facts, hart-extensions, profile-shares, radio-pair, timer-facts}/
+hil/services/{aes, ecc-facts, hart-extensions, profile, profile-shares, radio-pair,
+    timer-facts}/
 ```
 
 Of Bluetooth LE and IEEE 802.15.4 the tree holds the register model's facts
@@ -208,16 +209,15 @@ join. Each `protocols/network/*` package has an explicit layer in
 IEEE 802 wire (`protocols/ieee802/wire`) alone and the network contract on the
 two. The IEEE 802 wire holds the addresses and the EtherTypes both the IEEE 802.11 and the
 network codecs carry and stands on `oer-portable-wire` alone. A package
-`devices/<device>/device` is a device: sans-IO, it stands on `portable/` alone, and
-only a chip's driver on its blocks and the device's and the chip's models
-depend on it. A package `ip/<vendor>/<unit>/block` is a unit's block: it stands
-on `portable/` alone, its MMIO among it, and names no chip; the PAC depends on
-it, which makes its instances and claims their words, and so do the HAL and the
-chip's drivers on blocks. A unit's model (`devices/<device>/model`,
-`soc/<vendor>/<soc>/ip/<block>/model`) is given its role by the path's
-component: a device's model stands on its device and `portable/` alone,
-a block's on the PAC, its block and the register journal; a product
-package takes either only as a dev-dependency.
+`ip/<vendor>/<unit>/block` is a unit's block: it stands on `portable/` alone, its
+MMIO among it, and names no chip; the PAC depends on it, which makes its
+instances and claims their words, and so do the HAL and the chip's drivers on
+blocks. A unit whose facts say that it lies beside the SoC takes no MMIO and no
+instructions, and the PAC does not depend on it. A model
+(`ip/<vendor>/<unit>/model`, `soc/<vendor>/<soc>/ip/<block>/model`) is given its
+role by the path's component: a unit's stands on its unit, `portable/` and the
+register journal, a chip's block's on the PAC, its block and the journal; a
+product package takes either only as a dev-dependency.
 
 ## Known deviations
 

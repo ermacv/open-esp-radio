@@ -609,7 +609,7 @@ fn an_extending_set_numbers_its_tasks_after_its_base_and_polls_both() {
 mod thread_signals {
     use super::*;
     use crate::context::Running;
-    use oer_portable_memory::signal::SignalList;
+    use oer_portable_memory_placement::signal::SignalList;
     use oer_soc_espressif_family_platform_interrupt_table::signal::{
         ContextToken, ForeignTask, IrqSignal, SignalExecutor,
     };
@@ -641,7 +641,7 @@ mod thread_signals {
     // true only inside `run_round`, at the level it entered at, which
     // services the list before polling; a preempting `interrupt` runs at
     // another level.
-    unsafe impl oer_portable_memory::ExecutionContext for TestThread {
+    unsafe impl oer_portable_memory_placement::ExecutionContext for TestThread {
         type Sharing = *mut ();
         fn running() -> bool {
             RUNNING.with(|running| running.at(LEVEL.with(Cell::get))) == EXECUTOR

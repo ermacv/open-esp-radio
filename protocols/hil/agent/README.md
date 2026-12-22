@@ -55,7 +55,7 @@ its future and written from where it lies. A command that gives no answer
 (`serve::Unanswered`), or an answer that cannot be encoded, is refused to
 the host as `Rejected(Internal)` and counted in `tx_dropped`. An image whose
 radio lies on another level asks it through `line::Line`: the asking end of an
-`oer-portable-memory` exchange, in the commanding value the console lends by
+`oer-portable-hand-over` exchange, in the commanding value the console lends by
 reference. What follows
 a command's write (`serve::After`) travels with its answer: a set that
 declares `traps = true` (the fault service) may ask for `After::Trap`, and

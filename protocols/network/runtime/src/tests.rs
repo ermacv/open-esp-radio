@@ -24,7 +24,7 @@ use oer_protocols_network_core::{
 };
 use oer_protocols_network_port::{
     CopyReason, EthernetFrame, EthernetFrameView, FrameLengthError, FramePort, FrameSource,
-    Holding, Keep, LinkSnapshot, LinkState, Taken, Unpublished,
+    Holding, Keep, LinkSnapshot, LinkState, PortWakes, Taken, Unpublished, WorkLeft,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
@@ -39,8 +39,8 @@ use oer_protocols_network_wire::dhcp::{
 };
 
 use crate::{
-    ConfigurationWatch, EndCause, Ended, MemoryPolicy, Observer, RESERVE_AHEAD, Refusal,
-    ReturnLane, Returner, Sent, Service, Socket, SocketClosed, SocketLanes, StopLane,
+    ConfigurationWatch, EndCause, Ended, LateSocketState, MemoryPolicy, Observer, RESERVE_AHEAD,
+    Refusal, ReturnLane, Returner, Sent, Service, Socket, SocketClosed, SocketLanes, StopLane,
 };
 
 /// Passes of a test before it counts as spinning.
@@ -224,12 +224,12 @@ impl FramePort for WirePort {
     type Refusal = Refused;
     type Ticket = u32;
 
-    fn is_final(refusal: &Refused) -> bool {
-        *refusal == Refused::Final
-    }
-
-    fn is_fault(refusal: &Refused) -> bool {
-        *refusal == Refused::Lost
+    fn leaves(refusal: &Refused) -> WorkLeft {
+        match refusal {
+            Refused::Final => WorkLeft::Ends,
+            Refused::Lost => WorkLeft::EndsWithPort,
+            Refused::Room => WorkLeft::Waits,
+        }
     }
 
     fn publish<E>(
@@ -289,6 +289,22 @@ impl FramePort for WirePort {
     }
 }
 
+impl PortWakes for WirePort {
+    fn register(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        let mut wire = self.0.borrow_mut();
+        wire.waker = Some(cx.waker().clone());
+        wire.registers += 1;
+        if !wire.incoming.is_empty()
+            || !wire.ended.is_empty()
+            || (wire.switches.has(WireSwitch::Refused) && !wire.switches.has(WireSwitch::Full))
+        {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    }
+}
+
 impl FrameSource for WirePort {
     type Notice = u32;
     type Held = WireHeld;
@@ -332,15 +348,6 @@ impl FrameSource for WirePort {
             state: LinkState::Up,
             epoch: 1,
         }
-    }
-
-    fn register(&mut self, cx: &mut Context<'_>) -> bool {
-        let mut wire = self.0.borrow_mut();
-        wire.waker = Some(cx.waker().clone());
-        wire.registers += 1;
-        !wire.incoming.is_empty()
-            || !wire.ended.is_empty()
-            || (wire.switches.has(WireSwitch::Refused) && !wire.switches.has(WireSwitch::Full))
     }
 }
 
@@ -1287,10 +1294,10 @@ fn a_socket_dropped_after_a_stop_leaves_its_blocks_to_the_late_socket() {
             retired, sockets, ..
         } = &mut ended;
         let late = sockets[0].as_mut().unwrap();
-        assert!(!late.collect(&mut retired.pool));
+        assert_eq!(late.collect(&mut retired.pool), LateSocketState::Owes);
         assert_eq!(retired.pool.outstanding(), 1);
         drop(socket);
-        assert!(late.collect(&mut retired.pool));
+        assert_eq!(late.collect(&mut retired.pool), LateSocketState::Settled);
         assert_eq!(retired.pool.outstanding(), 0);
     });
 }
@@ -2789,7 +2796,10 @@ fn a_dropped_socket_gives_back_the_blocks_it_held_ahead() {
         });
         drop(socket);
         let late = ended.sockets.first_mut().unwrap().as_mut().unwrap();
-        assert!(late.collect(&mut ended.retired.pool));
+        assert_eq!(
+            late.collect(&mut ended.retired.pool),
+            LateSocketState::Settled
+        );
         assert_eq!(ended.retired.pool.outstanding(), 0);
     });
 }

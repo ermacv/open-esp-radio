@@ -137,7 +137,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   remove, never a precedent to repeat.
 - **DMA memory.** Memory the hardware reads or writes has three facts, and
   one layer answers each: its place (a fixed address in the chip's DMA
-  window, a fact of the link: `portable/memory`), its layout (what the
+  window, a fact of the link: `portable/memory/dma`), its layout (what the
   hardware reads there: the PAC's generated layouts) and its custody (who
   may touch the bytes now: the HAL's atoms). The custody of a buffer the
   hardware writes is a value, never an inspected state: its handle is held
@@ -153,9 +153,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   good (a descriptor, a receive header) are read through the layout's
   volatile accessors and never lie under a slice. Above the HAL there is no
   address: pools, spares and what to do under pressure are policy there. An
-  existing pool or state machine of a buffer's custody in `portable/memory`
-  or in the HAL's DMA modules is debt to remove, never a precedent to
-  repeat.
+  existing pool or state machine of a buffer's custody in
+  `portable/memory/dma` or in the HAL's DMA modules is debt to remove, never
+  a precedent to repeat.
 - **A state is a sum.** A state is an enum whose variant holds
   exactly what exists in it: two fields that are not independent are one
   enum, and a fact that can be derived is not stored. An `Option` is a
@@ -307,10 +307,12 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   contracts cover memory safety; operation order and lifecycle are enforced by
   `&mut` ownership and typestate. `unsafe` stays in `portable/mmio` (volatile
   access; generated register code has none), `portable/riscv` (architectural
-  instructions), `portable/memory` (cells, placement, DMA custody), the executor's level
+  instructions), `portable/memory/dma` (volatile words, DMA addresses and
+  custody), `portable/memory/placement` (cells and placement), the executor's level
   task's place (`soc/espressif/family/platform/executor`), the interrupt table's
   handler place (`soc/espressif/family/platform/interrupt-table`),
-  `portable/hand-over` (the queue's slots), `portable/waker`, `portable/hot`
+  `portable/hand-over` (the slots of the queue and of the request),
+  `portable/waker`, `portable/hot`
   (the hot-code attribute's section), Espressif interrupt bindings in
   `soc/espressif/family/platform/interrupt-table`, the PAC's one root claim, probe
   images, the placement constructor, the PSRAM's driver (slice creation)
@@ -512,18 +514,16 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   no chip, no vendor, no radio and no image: values and time, formats and
   records, the architecture's instructions and volatile access, memory and
   the hand-over, `protocols/` sans-IO protocols,
-  `devices/` the parts a package, a module or a board carries
-  beside the SoC (`devices/<device>`: its type of the register
-  model and its sans-IO operations over a transport's interface of
-  `portable/`; it names no chip, and the driver that joins it to a
-  chip's blocks is the chip's),
-  `ip/` the blocks inside a SoC that name no chip, each a unit
-  (`ip/<vendor>/<unit>`: `facts/`, its registers, how its words divide
-  among owners, how a word is accessed and what it asks of the SoC;
-  `block/`, its devices, whose recipe renders the facts; `model/`, its
-  host model; the block stands on `portable/` alone, and the chip makes
-  the unit's instances, binds what they ask for and gives its divisions
-  their owners),
+  `ip/` the pieces of hardware that name no chip, each a unit
+  (`ip/<vendor>/<unit>`: `facts/`, its registers and commands, how a word
+  is accessed, how its words divide among owners and what it asks of what
+  carries it; `block/`, its devices and operations, whose recipe renders
+  the facts; `model/`, its host model; the block stands on `portable/`
+  alone). A unit is a block inside a SoC, whose instances the chip makes,
+  binds and gives their owners, or a part that a package, a module or a
+  board carries beside the SoC, whose operations are sans-IO over a
+  transport's interface of `portable/` and whose driver, which joins it
+  to a chip's blocks, is the chip's,
   `soc/` the hardware layers of a chip (`soc/<vendor>/<soc>` one chip,
   `soc/<vendor>/family` what every chip of the vendor's family shares,
   `soc/<vendor>/<soc>/ip` the chip's own blocks, whose fields name other

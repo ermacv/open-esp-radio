@@ -26,10 +26,11 @@ use oer_portable_time_virtual::VirtualClock;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_core::{
     Block, BlockPlace, Brand, Declined, Group, Interface, NetEvent, NetworkClaim, NetworkOwner,
-    Outcome, Payload, Remote, SendRefusal, Undelivered, WorkId, claim, with_local_network,
+    Outcome, Payload, Remote, SendRefusal, TagState, Undelivered, WorkId, claim,
+    with_local_network,
 };
 use oer_protocols_network_port::{
-    EthernetFrameView, FramePort, FrameSource, LinkSnapshot, LinkState, Unpublished,
+    EthernetFrameView, FramePort, FrameSource, LinkSnapshot, LinkState, PortWakes, Unpublished,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::Operation;
@@ -171,13 +172,14 @@ impl Produce for Script {
         self.0.borrow().generation
     }
 
-    fn current(&self, tag: Tag) -> bool {
+    fn state(&self, tag: Tag) -> TagState {
         let source = self.0.borrow();
-        source
-            .ready
-            .iter()
-            .chain(source.held.iter())
-            .any(|item| item.tag == tag)
+        let mut items = source.ready.iter().chain(source.held.iter());
+        if items.any(|item| item.tag == tag) {
+            TagState::Current
+        } else {
+            TagState::Stale
+        }
     }
 
     fn offer(&mut self, now: Instant) -> Result<Offer<Tag>, Next> {
@@ -256,11 +258,15 @@ impl Produce for Script {
         self.0.borrow_mut().calls.push(Call::Undelivered(word));
     }
 
-    fn register(&mut self, cx: &mut Context<'_>, interest: Interest) -> bool {
+    fn register(&mut self, cx: &mut Context<'_>, interest: Interest) -> Poll<()> {
         let mut source = self.0.borrow_mut();
         source.waker = Some(cx.waker().clone());
         source.interests.push(interest);
-        !source.ready.is_empty()
+        if !source.ready.is_empty() {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
     }
 }
 
@@ -373,6 +379,10 @@ impl FramePort for LocalPort {
     type Refusal = ();
     type Ticket = u32;
 
+    fn leaves((): &()) -> oer_protocols_network_port::WorkLeft {
+        oer_protocols_network_port::WorkLeft::Waits
+    }
+
     fn publish<E>(
         &mut self,
         meta: oer_protocols_network_port::FrameMeta,
@@ -427,6 +437,21 @@ impl FramePort for LocalPort {
     }
 }
 
+impl PortWakes for LocalPort {
+    fn register(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        let mut line = self.0.borrow_mut();
+        line.waker = Some(cx.waker().clone());
+        if !line.incoming.is_empty()
+            || !line.notices.is_empty()
+            || (line.switches.has(LineSwitch::Refused) && !line.switches.has(LineSwitch::Full))
+        {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    }
+}
+
 impl FrameSource for LocalPort {
     type Notice = u32;
     type Held = oer_protocols_network_port::NeverHeld;
@@ -469,14 +494,6 @@ impl FrameSource for LocalPort {
                 epoch: 1,
             }
         }
-    }
-
-    fn register(&mut self, cx: &mut Context<'_>) -> bool {
-        let mut line = self.0.borrow_mut();
-        line.waker = Some(cx.waker().clone());
-        !line.incoming.is_empty()
-            || !line.notices.is_empty()
-            || (line.switches.has(LineSwitch::Refused) && !line.switches.has(LineSwitch::Full))
     }
 }
 

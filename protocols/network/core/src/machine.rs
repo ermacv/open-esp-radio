@@ -27,17 +27,17 @@ use oer_protocols_network_wire::tcp::{QuotedSegment, SegmentSize};
 use oer_protocols_network_wire::transport::{Ports, UDP_HEADER_LEN, UdpHeader};
 use oer_protocols_network_wire::udp_frame::UdpFrameTemplate;
 
-use crate::block::{Block, CoreBrand, Group, Pool, Tag};
+use crate::block::{Block, BlockRefused, CoreBrand, Group, Pool, Tag};
 use crate::dhcp::server::{Cast, Due, DueFrame, NoServer, ServerEvent, ServerReply, Serves};
 use crate::dhcp::{Client, Destination, DhcpDrop, DhcpState, Lease, Outgoing};
 use crate::diagnostics::{Count, counted};
 use crate::echo::{Echoes, IcmpDrop, Owed};
 use crate::interface::{Addressing, Interface, Ipv4, Station, is_unicast};
 use crate::loans::{LoansRefused, NotLent};
-use crate::neighbor::{Holds, Lookup, NeighborIndex, Neighbors};
+use crate::neighbor::{Holds, Learned, Look, NeighborIndex, Neighbors};
 use crate::payload::Payload;
 use crate::places::{
-    Declared, Occupied, Place, PlaceNumber, PlaceState, Places, Run, Sending, Vacant,
+    Declared, Occupied, Place, PlaceNumber, PlaceState, Places, Protection, Run, Sending, Vacant,
 };
 use crate::serial::{Serial, Serials};
 use crate::tcp::connection::Works;
@@ -670,6 +670,14 @@ pub enum Outcome {
 pub enum Eviction {
     /// Others wait for memory that this was holding.
     MemoryPressure,
+}
+
+/// Whether the data a declared work's tag names is still its producer's to send.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TagState {
+    Current,
+    /// Its place was taken by other data, or it was withdrawn.
+    Stale,
 }
 
 /// What [`Core::evict`] did.
@@ -1489,9 +1497,9 @@ impl<
     }
 
     /// Resolve `hop` for data, within the control reserve.
-    fn resolve_for_data(&mut self, now: Instant, hop: Ipv4Address) -> Lookup {
+    fn resolve_for_data(&mut self, now: Instant, hop: Ipv4Address) -> Look {
         if !self.data_may_resolve(hop) {
-            return Lookup::Full;
+            return Look::Full;
         }
         let serial = self.next_serial();
         let needs = DataNeeds {
@@ -1724,9 +1732,9 @@ impl<
         } else {
             let hop = ipv4.next_hop(remote.address).ok_or(SendRefusal::NoRoute)?;
             match self.resolve_for_data(now, hop) {
-                Lookup::Full => return Err(SendRefusal::NeighborsFull),
-                Lookup::Known => (Some(hop), true),
-                Lookup::Asking => (Some(hop), false),
+                Look::Full => return Err(SendRefusal::NeighborsFull),
+                Look::Known => (Some(hop), true),
+                Look::Asking | Look::Room(_) => (Some(hop), false),
             }
         };
         if known {
@@ -1834,18 +1842,18 @@ impl<
     }
 
     /// End [`Outcome::Declined`] every work declared on `socket` whose tag
-    /// `keep` no longer keeps, before any port saw it: its source moved on.
+    /// `state` says is stale, before any port saw it: its source moved on.
     /// How many ended.
     pub fn withdraw_declared(
         &mut self,
         socket: &SocketId<B>,
-        keep: impl FnMut(&T) -> bool,
+        state: impl FnMut(&T) -> TagState,
     ) -> usize {
         let Some(open) = self.socket_mut(socket.index, socket.serial) else {
             return 0;
         };
-        let (ended, protected) = open.places.withdraw_declared(keep);
-        if protected {
+        let (ended, protection) = open.places.withdraw_declared(state);
+        if protection == Protection::Ended {
             self.neighbors_moved();
         }
         if ended != 0 {
@@ -1950,7 +1958,7 @@ impl<
         else {
             return Evicted::NotQueued;
         };
-        if places.end(queued.place, Outcome::Evicted(eviction), pool) {
+        if places.end(queued.place, Outcome::Evicted(eviction), pool) == Protection::Ended {
             self.neighbors_moved();
         }
         self.forget_unneeded();
@@ -2149,6 +2157,7 @@ impl<
             && self
                 .neighbors
                 .learn(now, packet.sender_protocol, packet.sender_hardware, target)
+                == Learned::Neighbor
         {
             self.neighbors_moved();
         }
@@ -2376,7 +2385,8 @@ impl<
                 self.data_may_resolve(*hop)
                     && self
                         .neighbors
-                        .admits(*hop, |kept| needs.keeps(kept) || dhcp == Some(kept))
+                        .look(now, *hop, |kept| needs.keeps(kept) || dhcp == Some(kept))
+                        != Look::Full
             })
             .map_or(Hop::None, Hop::Through)
     }
@@ -2395,15 +2405,15 @@ impl<
             report(events, || NetEvent::ReceiveFull);
             return;
         }
-        let Some(mut block) = pool.take_as(socket.group) else {
-            report(events, || {
-                if pool.free() == 0 {
-                    NetEvent::NoBlock
-                } else {
-                    NetEvent::GroupLimit
-                }
-            });
-            return;
+        let mut block = match pool.take_as(socket.group) {
+            Ok(block) => block,
+            Err(refused) => {
+                report(events, || match refused {
+                    BlockRefused::NoneFree => NetEvent::NoBlock,
+                    BlockRefused::GroupLimit => NetEvent::GroupLimit,
+                });
+                return;
+            }
         };
         if block.fill(arrived.data).is_err() {
             pool.give(block);
@@ -2582,10 +2592,10 @@ impl<
         if pool.free() <= 1 {
             return Err(IcmpDrop::NoBlock);
         }
-        if self.resolve_for_data(now, hop) == Lookup::Full {
+        if self.resolve_for_data(now, hop) == Look::Full {
             return Err(IcmpDrop::NeighborsFull);
         }
-        let mut block = pool.take().ok_or(IcmpDrop::NoBlock)?;
+        let mut block = pool.take().map_err(|_| IcmpDrop::NoBlock)?;
         if block.fill(message).is_err() {
             pool.give(block);
             self.forget_unneeded();
@@ -2649,12 +2659,10 @@ impl<
             .expired(now)
             .into_iter()
             .flatten()
-            .filter(|address| needs.asks(*address) || dhcp == Some(*address));
-        for hop in hops {
-            let neighbors = &mut self.neighbors;
-            if self.serial.next_if(|next| neighbors.reask(now, hop, next)) {
-                changes = changes.wrapping_add(1);
-            }
+            .filter(|entry| needs.asks(entry.address) || dhcp == Some(entry.address));
+        for expired in hops {
+            self.neighbors.reask(now, expired, self.serial.next());
+            changes = changes.wrapping_add(1);
         }
         // A renewal's neighbor that is neither known nor asked for is asked
         // for: the reserve keeps an entry for it. So is a connection's, whose
@@ -3459,13 +3467,13 @@ impl<
             return;
         };
         self.cursor = socket.slot().wrapping_add(1);
-        let released = self
+        let ended = self
             .sockets
             .get_mut(socket.slot())
             .map(|open| &mut open.places)
             .filter(|places| places.of(place, serial).is_some())
-            .is_some_and(|places| places.end(place, outcome, pool));
-        if released {
+            .map(|places| places.end(place, outcome, pool));
+        if ended == Some(Protection::Ended) {
             self.neighbors_moved();
         }
         self.forget_unneeded();
@@ -3527,14 +3535,14 @@ impl<
                     .get_mut(socket.slot())
                     .map(|open| &mut open.places)
                     .filter(|places| places.of(place, serial).is_some());
-                let (released, given) = match places {
+                let (protection, given) = match places {
                     Some(places) if frame == FrameWritten::Written => {
                         places.end_given(place, outcome, pool)
                     }
                     Some(places) => (places.end(place, outcome, pool), None),
-                    None => (false, None),
+                    None => (Protection::NoneHeld, None),
                 };
-                if released {
+                if protection == Protection::Ended {
                     self.neighbors_moved();
                 }
                 return given.map(|tag| (WorkId { serial, place }, tag));
@@ -3686,7 +3694,7 @@ impl<
             .next_hop(remote.address)
             .ok_or(ConnectRefused::NoRoute)?;
         let place = self.tcp.vacant()?;
-        if self.resolve_for_data(now, hop) == Lookup::Full {
+        if self.resolve_for_data(now, hop) == Look::Full {
             return Err(ConnectRefused::NeighborsFull);
         }
         let serial = self.next_serial();

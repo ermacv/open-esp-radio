@@ -278,10 +278,9 @@ const UNITS: &str = "ip";
 
 /// The files below `root` the LAB service reads, relative to `root` and
 /// sorted: every file of each `soc/<vendor>/<dir>/facts`, `soc/<vendor>/<dir>/registers`
-/// and `soc/<vendor>/<dir>/vendor/esp-idf`, and of the `facts/` of each device a
-/// chip's layers name ([`Facts::devices`]: `devices/<device>/facts`) and of
-/// each unit (`ip/<vendor>/<unit>/facts`), whose types the register model
-/// reads.
+/// and `soc/<vendor>/<dir>/vendor/esp-idf`, and of the `facts/` of each unit,
+/// one a chip's layers name ([`Facts::devices`]) and one its registers do
+/// (`ip/<vendor>/<unit>/facts`), whose types the register model reads.
 /// The service reads its chip profiles ([`Profile::load`], [`Profile::all`])
 /// and the register models a reset cause names from them, so a copy of
 /// exactly these files serves as its repository: `cargo stand` carries one
@@ -383,7 +382,7 @@ mod tests {
             .unwrap();
         // The device the part names: its type, not its code.
         for file in ["facts/type.toml", "facts/sources.toml", "device/src/lib.rs"] {
-            fs.put(&root.join("devices/ap-octal-psram").join(file), b"")
+            fs.put(&root.join("ip/ap-memory/octal-psram").join(file), b"")
                 .unwrap();
         }
         // A unit's facts, and not its block's code.
@@ -396,9 +395,11 @@ mod tests {
         assert!(inputs.contains(&PathBuf::from("ip/espressif/timg/facts/unit.toml")));
         assert!(!inputs.contains(&PathBuf::from("ip/espressif/timg/block/src/lib.rs")));
         assert!(inputs.contains(&PathBuf::from("soc/espressif/esp32s31/registers/chip.toml")));
-        assert!(inputs.contains(&PathBuf::from("devices/ap-octal-psram/facts/type.toml")));
-        assert!(inputs.contains(&PathBuf::from("devices/ap-octal-psram/facts/sources.toml")));
-        assert!(!inputs.contains(&PathBuf::from("devices/ap-octal-psram/device/src/lib.rs")));
+        assert!(inputs.contains(&PathBuf::from("ip/ap-memory/octal-psram/facts/type.toml")));
+        assert!(inputs.contains(&PathBuf::from(
+            "ip/ap-memory/octal-psram/facts/sources.toml"
+        )));
+        assert!(!inputs.contains(&PathBuf::from("ip/ap-memory/octal-psram/block/src/lib.rs")));
         assert!(
             !inputs
                 .iter()

@@ -199,7 +199,7 @@ extern crate self as oer_portable_mmio;
 #[path = {riscv:?}]
 mod architecture;
 pub use architecture::*;
-// The layout's volatile read, from oer-portable-memory's own module.
+// The layout's volatile read, from oer-portable-memory-dma's own module.
 #[path = {volatile:?}]
 mod volatile;
 pub use volatile::read_volatile;

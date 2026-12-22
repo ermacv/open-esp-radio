@@ -64,9 +64,23 @@ pub(crate) struct SessionDevice {
     /// The functions of the images written, which name an examination's
     /// addresses.
     images: Vec<crate::examine::Image>,
+    /// The chip the image is for.
+    chip: String,
+    /// Its ELF files, by their names.
+    elfs: Vec<(&'static str, PathBuf)>,
 }
 
 impl SessionDevice {
+    /// The chip the image is for.
+    pub(crate) fn chip(&self) -> &str {
+        &self.chip
+    }
+
+    /// The image's ELF files, by their names.
+    pub(crate) fn elfs(&self) -> &[(&'static str, PathBuf)] {
+        &self.elfs
+    }
+
     /// What the image was built with.
     pub(crate) fn built(&self) -> &oer_tools_image_bundle::BuildChoice {
         &self.built
@@ -98,13 +112,18 @@ impl SessionDevice {
     }
 }
 
+/// `bundle`'s runtime and bootstrap ELF files.
+fn elfs(bundle: &ImageBundle) -> Vec<(&'static str, PathBuf)> {
+    let mut files = vec![("runtime", bundle.runtime_elf())];
+    files.extend(bundle.bootstrap_elf().map(|path| ("bootstrap", path)));
+    files
+}
+
 /// The functions of `bundle`'s runtime and bootstrap ELF files: an
 /// examination names its addresses by them. A file that cannot be read
 /// leaves its image out, said on standard error; it decides nothing.
 fn images(bundle: &ImageBundle) -> Vec<crate::examine::Image> {
-    let mut files = vec![("runtime", bundle.runtime_elf())];
-    files.extend(bundle.bootstrap_elf().map(|path| ("bootstrap", path)));
-    files
+    elfs(bundle)
         .into_iter()
         .filter_map(|(label, path)| {
             match std::fs::read(&path)
@@ -229,6 +248,8 @@ impl Session {
                 board: stand_board,
                 board_id: board.id.clone(),
                 images: images(&bundle),
+                chip: bundle.chip.clone(),
+                elfs: elfs(&bundle),
             });
         }
         Ok(Self {
