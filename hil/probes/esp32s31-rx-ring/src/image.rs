@@ -1169,6 +1169,12 @@ fn rate(counts: &mut Counts, header: &[u8; FLOOR]) {
     *at = at.saturating_add(1);
 }
 
+/// The Aggregation bit of an HT-SIG as the receive header holds it.
+///
+/// SOURCE: IEEE Std 802.11-2020, 19.3.9.4.3: bit 3 of HT-SIG2, after
+/// HT-SIG1's 24; `BLOB_LIBPP_RX_SIG_MODE_20261108`, which reads it at bit 27.
+const HT_SIG_AGGREGATION: u32 = 1 << 27;
+
 /// How a `stream` frame came, by its receive header: kept of the first, and
 /// of a later one counted where its format or its HE-SIG-A1 is another. An
 /// HT PPDU's HT-SIG holds its length, which is each PPDU's own.
@@ -1191,6 +1197,10 @@ fn came(units: &mut service::StreamUnits, header: &[u8; FLOOR]) {
         sig_a1: prefix.he_siga1().value(),
         sig_a2: prefix.he_siga2().value(),
     };
+    let sole = prefix.single_mpdu().single_mpdu();
+    units.sole = units.sole.saturating_add(u32::from(sole));
+    let aggregated = air.format == service::UnitFormat::Ht && air.sig_a1 & HT_SIG_AGGREGATION != 0;
+    units.aggregated = units.aggregated.saturating_add(u32::from(aggregated));
     let Some(first) = units.air else {
         units.air = Some(air);
         return;

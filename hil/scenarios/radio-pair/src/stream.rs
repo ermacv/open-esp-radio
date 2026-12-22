@@ -486,6 +486,167 @@ fn sig_a1(rate: HeAir, color: u8) -> Option<u32> {
         .map(|signal| u32::from_le_bytes(signal.to_bytes()))
 }
 
+/// How far ahead of a stream its agreement opens in [`behind`]: its numbers
+/// lie behind the window (IEEE Std 802.11-2020, 10.25.6.3).
+const AHEAD: u16 = 1_000;
+
+/// Aggregates whose numbers lie behind their agreement's window, HT and HE:
+/// whether a BlockAck names any; then the agreement added again from the
+/// stream's first number, and the same stream.
+pub(crate) fn behind(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sender = fresh_sender(cx, None)?;
+    let station = fresh_receiver(cx, sender)?;
+    target(cx, station)?;
+    let mut failed = Vec::new();
+    for (name, ppdu) in [
+        (
+            "ht",
+            aggregates(Spacing::NoRestriction, 0, Guard::Long, Width::Mhz20),
+        ),
+        ("he", he_aggregates(Spacing::NoRestriction, he(0))),
+    ] {
+        let row = Row {
+            name,
+            stream: stream(16, OF_100, ppdu),
+            largest: MOST,
+        };
+        let (sent, received) = run_under(cx, &row.stream, AHEAD)?;
+        let reasons = unnamed(&sent);
+        told(
+            cx,
+            &format!("stream-behind/{name}-behind"),
+            &row,
+            &sent,
+            &received,
+        );
+        failed.extend(reasons.map(|reason| format!("{name}, behind: {reason}")));
+        let (sent, received) = run(cx, &row.stream)?;
+        let reasons = verdict(&row, &sent, &received);
+        told(
+            cx,
+            &format!("stream-behind/{name}-again"),
+            &row,
+            &sent,
+            &received,
+        );
+        failed.extend(
+            reasons
+                .into_iter()
+                .map(|reason| format!("{name}, again: {reason}")),
+        );
+    }
+    stop_receiver(cx)?;
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(failed.join("; ")))
+    }
+}
+
+/// Frames behind the window are named by no BlockAck and acknowledged by
+/// nothing else; `None` when it is so.
+fn unnamed(sent: &Streamed) -> Option<String> {
+    let named: u32 = sent
+        .block_acks
+        .iter()
+        .map(|answer| answer.bitmap.count_ones())
+        .sum();
+    (named != 0 || sent.tally.acknowledged != 0).then(|| {
+        format!(
+            "{named} named by {} BlockAcks, {} acknowledged",
+            sent.block_acks.len(),
+            sent.tally.acknowledged
+        )
+    })
+}
+
+/// One stream's record.
+fn told(cx: &mut Cx<'_>, name: &str, row: &Row, sent: &Streamed, received: &Received) {
+    keep(
+        cx,
+        SENDER,
+        name,
+        &serde_json::json!({ "stream": row.stream, "sent": sent, "received": received }),
+    );
+}
+
+/// What the receive header says of a frame's aggregate, by the four ways the
+/// sender's frames go: an HT PPDU's HT-SIG, and an HE PPDU's sole MPDU.
+pub(crate) fn carried(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sender = fresh_sender(cx, None)?;
+    let station = fresh_receiver(cx, sender)?;
+    target(cx, station)?;
+    let singles = |rate| StreamPpdu::Singles { rate };
+    let mut failed = Vec::new();
+    for (name, ppdu, largest) in [
+        (
+            "legacy-singles",
+            singles(SingleAir::Legacy(Rate::Ofdm6M)),
+            0,
+        ),
+        ("he-singles", singles(SingleAir::He(he(0))), 0),
+        (
+            "ht-aggregates",
+            aggregates(Spacing::NoRestriction, 0, Guard::Long, Width::Mhz20),
+            MOST,
+        ),
+        (
+            "he-aggregates",
+            he_aggregates(Spacing::NoRestriction, he(0)),
+            MOST,
+        ),
+    ] {
+        let row = Row {
+            name,
+            stream: stream(64, OF_100, ppdu),
+            largest,
+        };
+        let (sent, received) = run(cx, &row.stream)?;
+        told(
+            cx,
+            &format!("stream-carried/{name}"),
+            &row,
+            &sent,
+            &received,
+        );
+        let mut reasons = verdict(&row, &sent, &received);
+        reasons.extend(evidence(&row.stream, &received.stream));
+        failed.extend(
+            reasons
+                .into_iter()
+                .map(|reason| format!("{name}: {reason}")),
+        );
+    }
+    stop_receiver(cx)?;
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(failed.join("; ")))
+    }
+}
+
+/// The receive header's evidence against how the stream went: every frame of
+/// an HT aggregate told by its HT-SIG, every single of HE as a sole MPDU, and
+/// no other frame as either. `None` when it is so.
+fn evidence(stream: &Stream, units: &StreamUnits) -> Option<String> {
+    let (aggregated, sole) = match stream.ppdu {
+        StreamPpdu::Aggregates {
+            rate: AmpduAir::Ht(_),
+            ..
+        } => (units.frames, 0),
+        StreamPpdu::Singles {
+            rate: SingleAir::He(_),
+        } => (0, units.frames),
+        StreamPpdu::Singles { .. } | StreamPpdu::Aggregates { .. } => (0, 0),
+    };
+    ((units.aggregated, units.sole) != (aggregated, sole)).then(|| {
+        format!(
+            "{} frames, {} by their HT-SIG in an aggregate and {} sole, not {aggregated} and {sole}",
+            units.frames, units.aggregated, units.sole
+        )
+    })
+}
+
 /// What the receiver told of a stream.
 #[derive(serde::Serialize)]
 struct Received {
@@ -541,13 +702,22 @@ fn rows(cx: &mut Cx<'_>, case: &str, rows: &[Row]) -> Result<(), Failure> {
 /// it aggregates. The window opens first: outside one nothing takes the
 /// receiver's units, and a stream fills its buffers.
 fn run(cx: &mut Cx<'_>, stream: &Stream) -> Result<(Streamed, Received), Failure> {
+    run_under(cx, stream, stream.start)
+}
+
+/// [`run`], its agreement opened at `start`.
+fn run_under(
+    cx: &mut Cx<'_>,
+    stream: &Stream,
+    start: u16,
+) -> Result<(Streamed, Received), Failure> {
     let opened = match stream.ppdu {
         StreamPpdu::Singles { .. } => None,
         StreamPpdu::Aggregates { window, .. } => Some(agreement(
             cx,
             Agreement::Open {
                 tid: stream.category.tid(),
-                start: stream.start,
+                start,
                 window,
             },
         )?),
