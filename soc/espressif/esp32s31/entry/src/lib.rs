@@ -105,7 +105,7 @@ oer_soc_espressif_family_platform_executor::tasks! {
     pub SdkTasks: Executor<Esp32s31, 0> {
         @observer: executor_observer::<0>();
         /// Feeds the RTC watchdog while the executor polls.
-        watchdog(watchdog: ArmedRtcWatchdog) = feed_rtc_watchdog;
+        watchdog: ArmedRtcWatchdog = feed_rtc_watchdog;
     }
 }
 
@@ -799,7 +799,10 @@ async fn run_app<F: core::future::Future<Output = AppResult>>(app: core::pin::Pi
 
 /// Feed the RTC watchdog for good: the chip resets when the executor stops
 /// polling.
-async fn feed_rtc_watchdog(watchdog: ArmedRtcWatchdog) {
+async fn feed_rtc_watchdog(
+    start: oer_soc_espressif_family_platform_executor::Given<'_, ArmedRtcWatchdog>,
+) {
+    let watchdog = start.take();
     match observed!(
         Watchdog,
         feed_every(watchdog, &EmbassyClock, RTC_WATCHDOG_FEED_PERIOD)

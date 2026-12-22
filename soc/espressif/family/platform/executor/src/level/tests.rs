@@ -78,12 +78,15 @@ impl core::future::Future for Steps {
 
 crate::level_task! {
     pub TestLevel: TaskToken, TestBinding {
-        start: u8, future: Steps, output: u32,
+        start: u8, future<'a>: Steps, output: u32,
     } = make;
 }
 
-fn make(left: u8, _own: super::OwnLevel) -> Steps {
-    Steps { left, polls: 0 }
+fn make(start: crate::Given<'_, u8>, _own: super::OwnLevel) -> Steps {
+    Steps {
+        left: start.take(),
+        polls: 0,
+    }
 }
 
 /// The line's model: its enable and pending bits, from the holder's stores

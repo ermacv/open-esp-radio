@@ -604,8 +604,7 @@ to their end at each entry.
   both harts' writes of one `HP_CPU_INT_FROM_CPU_n` word serialized, and a
   level last written 1 eventually pends on the receiving hart. Current
   execution state has one slot per facts-defined `HARTS`.
-  `Doorbell::new::<Member>` makes its ringing owner after checking that member
-  against the software line and bound handler. An idle wait checks its hart's
+  An idle wait checks its hart's
   debug status, a read-only selection by the PAC's checked hart identity;
   invalid raw IDs take the retained fatal path.
 - Each executor has its own timer queue and SYSTIMER comparator; one
@@ -703,7 +702,7 @@ to their end at each entry.
   binding it returns the `Bound<Entry>` proof carrying that entry's level and hart a driver takes before it enables the
   peripheral's interrupt; a driver that polls a source no entry binds takes
   the router's `Silent` proof instead. A part of several sources (a radio's
-  interrupt banks and its doorbell) routes them all to its one line, and its
+  interrupt banks) routes them all to its one line, and its
   handler learns which fired from the peripherals' status. A part is bound
   once and its handler holds it for the image's life, and the CPU route
   never changes. A bank whose enable word is a part of its own (TIMG0's
@@ -747,15 +746,8 @@ to their end at each entry.
   than the receiving executor; no level relation holds across harts.
   The declaration checks the executor's software source, the directions
   and the common hart, or for a peer-hart raiser a different one.
-  Doorbell construction and Wi-Fi activation check that
-  the request handler is above the requesting executor on the same hart;
-  the driver also checks the doorbell against the bound handler. These are
-  const checks over the table's entries, with no separate level-order proof
-  and no runtime metadata in the signal or binding proof. `Doorbell<SWI, E, X, R>`
-  retains the handler's entry `E` and the requesting executor `X` with its
-  entry `R` in its type; `R` names `X` as a signal's raiser does (an
-  interrupt-mode executor's entry of class `Executor`, a thread executor's
-  wake entry). Image wrappers derive their metadata from that type. Signal
+  These are const checks over the table's entries, with no separate level-order
+  proof and no runtime metadata in the signal or binding proof. Signal
   construction in static initializers is checked by `cargo check`. Generic
   runtime constructors and driver calls evaluate their inline const checks at
   monomorphization; paired codegen tests cover their rejection. A signal's

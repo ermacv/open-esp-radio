@@ -111,6 +111,17 @@ impl Drop for Probe {
     }
 }
 
+/// A task started with a boxed closure `B` that makes its future `F`.
+struct Boxed<F, B>(core::marker::PhantomData<fn() -> (F, B)>);
+
+impl<F: Future<Output = ()> + 'static, B: FnOnce() -> F + 'static> TaskHost for Boxed<F, B> {
+    type Start = B;
+    type Future<'a> = F;
+    fn make<'a>(start: Given<'a, B>) -> F {
+        start.take()()
+    }
+}
+
 /// A set of three probe tasks, its slots leaked for the test that declares
 /// it: `$set::slot(index)`. Each start is a boxed closure, `Send` when the
 /// set names `Send`.
@@ -121,14 +132,14 @@ macro_rules! probe_set {
     ($set:ident, $mode:ty, $future:ty $(, $send:ident)?) => {
         struct $set;
         std::thread_local! {
-            static SLOTS: [&'static Task<Box<dyn FnOnce() -> $future $(+ $send)?>, $set>; 3] = [
+            static SLOTS: [&'static Task<Boxed<$future, Box<dyn FnOnce() -> $future $(+ $send)?>>, $set>; 3] = [
                 Box::leak(Box::new(Task::new::<0>())),
                 Box::leak(Box::new(Task::new::<1>())),
                 Box::leak(Box::new(Task::new::<2>())),
             ];
         }
         impl $set {
-            fn slot(index: u8) -> &'static Task<Box<dyn FnOnce() -> $future $(+ $send)?>, $set> {
+            fn slot(index: u8) -> &'static Task<Boxed<$future, Box<dyn FnOnce() -> $future $(+ $send)?>>, $set> {
                 SLOTS.with(|slots| slots[usize::from(index)])
             }
         }
@@ -432,7 +443,8 @@ impl Future for Local {
 }
 
 struct LocalSet;
-static LOCAL_TASK: Task<fn() -> Local, LocalSet> = Task::new::<0>();
+type LocalHost = Boxed<Local, fn() -> Local>;
+static LOCAL_TASK: Task<LocalHost, LocalSet> = Task::new::<0>();
 impl Tasks for LocalSet {
     type Binding = TestBinding;
     type Mode = Interrupt;
@@ -472,14 +484,17 @@ fn an_interrupt_mode_start_makes_its_future_in_its_executors_context() {
 }
 
 mod declared {
+    use crate::Given;
     use core::sync::atomic::{AtomicU32, Ordering};
 
-    pub(super) async fn first(seen: &'static AtomicU32, value: u32) {
+    pub(super) async fn first(start: Given<'_, (&'static AtomicU32, u32)>) {
+        let (seen, value) = start.take();
         seen.store(value, Ordering::Relaxed);
         core::future::pending::<()>().await;
     }
 
-    pub(super) async fn second(seen: &'static AtomicU32) {
+    pub(super) async fn second(start: Given<'_, &'static AtomicU32>) {
+        let seen = start.take();
         seen.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -487,10 +502,10 @@ mod declared {
         /// A set with a task its build leaves out.
         pub(super) Declared: InterruptExecutor<super::TestBinding, 2> {
             #[cfg(any())]
-            absent(value: u32) = no_such_body;
+            absent: u32 = no_such_body;
             /// The first declared task.
-            first(seen: &'static AtomicU32, value: u32) = first;
-            second(seen: &'static AtomicU32) = second;
+            first: (&'static AtomicU32, u32) = first;
+            second: &'static AtomicU32 = second;
         }
     }
 
@@ -509,8 +524,8 @@ fn declared_tasks_start_once_with_their_arguments_and_poll_by_index() {
     let seen: &'static (AtomicU32, AtomicU32) =
         Box::leak(Box::new((AtomicU32::new(0), AtomicU32::new(0))));
     let spawner = Spawner::<Declared>::new();
-    Declared::first(&spawner, &seen.0, 7).expect("first start");
-    assert_eq!(Declared::first(&spawner, &seen.0, 8), Err(AlreadyStarted));
+    Declared::first(&spawner, (&seen.0, 7)).expect("first start");
+    assert_eq!(Declared::first(&spawner, (&seen.0, 8)), Err(AlreadyStarted));
     let current = current();
     assert!(!round::<Declared>(current));
     assert_eq!(seen.0.load(Ordering::Relaxed), 7);
@@ -528,27 +543,29 @@ fn declared_tasks_start_once_with_their_arguments_and_poll_by_index() {
 mod extended {
     use super::*;
 
-    pub(super) async fn library(seen: &'static AtomicU32) {
+    pub(super) async fn library(start: Given<'_, &'static AtomicU32>) {
+        let seen = start.take();
         seen.fetch_add(1, Ordering::Relaxed);
         core::future::pending::<()>().await;
     }
 
-    pub(super) async fn application(seen: &'static AtomicU32) {
+    pub(super) async fn application(start: Given<'_, &'static AtomicU32>) {
+        let seen = start.take();
         seen.fetch_add(10, Ordering::Relaxed);
     }
 
     crate::tasks! {
         /// The library's tasks.
         pub(super) Library: InterruptExecutor<super::TestBinding, 2> {
-            service(seen: &'static AtomicU32) = library;
-            other(seen: &'static AtomicU32) = library;
+            service: &'static AtomicU32 = library;
+            other: &'static AtomicU32 = library;
         }
     }
 
     crate::tasks! {
         /// The image's tasks, after the library's.
         pub(super) Application: InterruptExecutor<super::TestBinding, 2> extends Library {
-            main(seen: &'static AtomicU32) = application;
+            main: &'static AtomicU32 = application;
         }
     }
 

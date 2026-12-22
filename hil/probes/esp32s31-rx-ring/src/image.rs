@@ -166,7 +166,7 @@ pub type RadioAlarmProgram =
 
 oer_soc_espressif_family_platform_executor::level_task! {
     RadioLevel: RadioTask, Esp32s31 {
-        start: RadioStart, future: SessionRun, output: RadioStart,
+        start: RadioStart, future<'a>: SessionRun<'a>, output: RadioStart,
     } = session_future;
 }
 
@@ -323,9 +323,9 @@ pub fn wifi_interrupt(
 
 oer_soc_espressif_family_platform_executor::tasks! {
     AppTasks: Executor<Esp32s31, 0> {
-        watchdog(watchdog: ArmedRtcWatchdog) = feed_watchdog;
-        host(host: Host) = host_task;
-        session(session: Session) = session_task;
+        watchdog: ArmedRtcWatchdog = feed_watchdog;
+        host: Host = host_task;
+        session: Session = session_task;
     }
 }
 oer_soc_espressif_family_platform_executor::time_driver!(Esp32s31);
@@ -628,7 +628,10 @@ fn fail<const B: usize>(reason: Name<B>) -> ! {
     })
 }
 
-async fn feed_watchdog(watchdog: ArmedRtcWatchdog) {
+async fn feed_watchdog(
+    start: oer_soc_espressif_family_platform_executor::Given<'_, ArmedRtcWatchdog>,
+) {
+    let watchdog = start.take();
     match feed_every(watchdog, &EmbassyClock, RTC_WATCHDOG_FEED_PERIOD).await {}
 }
 
@@ -1809,24 +1812,19 @@ enum Ended {
 /// to the radio level's worker through the mailbox and writes the worker's
 /// answers. Its own worker never ends: the receiver's work is the radio
 /// level's.
-async fn host_task(host: Host) {
-    let Host {
-        console,
-        boot,
-        records,
-        writer,
-        mut observing,
-        mut owner,
-    } = host;
+async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, Host>) {
+    // Kept whole where it lies between the waits: taken apart here, it would
+    // cross this poll's frame.
+    let mut host = start.take();
     match oer_hil_agent::serve::<_, ReceiverRequest, _, _, _>(
-        console,
-        boot,
-        records,
+        host.console,
+        host.boot,
+        host.records,
         IMAGE,
         oer_hil_agent::Mount {
-            writer,
-            observer: &mut observing,
-            commander: &mut owner,
+            writer: host.writer,
+            observer: &mut host.observing,
+            commander: &mut host.owner,
         },
         Ended::Console,
     )
@@ -1852,35 +1850,31 @@ pub(crate) struct Session {
 }
 
 /// The radio's session, a task of its own that never ends.
-async fn session_task(session: Session) {
-    let Session {
-        parts,
-        mut link,
-        mut inbox,
-        reset,
-    } = session;
-    let life = core::pin::pin!(crate::session::life(parts, &mut link, &mut inbox, reset));
+async fn session_task(start: oer_soc_espressif_family_platform_executor::Given<'_, Session>) {
+    let mut session = start.take();
+    let life = core::pin::pin!(crate::session::life(
+        session.parts,
+        &mut session.link,
+        &mut session.inbox,
+        session.reset
+    ));
     match life.await {}
 }
 
-type SessionRun = impl core::future::Future<Output = RadioStart>;
+type SessionRun<'a> = impl core::future::Future<Output = RadioStart>;
 
 /// The radio level's one task: the port, each step as the host asks for it,
 /// under its timer's driver, its polls counted. Ended at rest by a restart, it
 /// gives its start back whole.
 #[define_opaque(SessionRun)]
-fn session_future(
-    start: RadioStart,
+fn session_future<'a>(
+    start: oer_soc_espressif_family_platform_executor::Given<'a, RadioStart>,
     own: oer_soc_espressif_family_platform_executor::OwnLevel,
-) -> SessionRun {
+) -> SessionRun<'a> {
     async move {
-        let RadioStart {
-            parts,
-            questions,
-            ring,
-            work,
-            mut alarm,
-        } = start;
+        // Kept whole where it lies between the waits: taken apart here, it
+        // would cross this poll's frame.
+        let mut start = start.take();
         let timer = TaskTimer::new(EmbassyClock);
         // Made in this future's own state, once: each poll counted. Its
         // borrow of the alarm ends with the block.
@@ -1890,10 +1884,20 @@ fn session_future(
             ring,
             work,
         } = {
-            let body = core::pin::pin!(worker(parts, questions, ring, work, &timer, own));
-            let mut driven = core::pin::pin!(
-                oer_soc_espressif_family_platform_executor::level::drive(&timer, &mut alarm, body,)
-            );
+            let body = core::pin::pin!(worker(
+                start.parts,
+                start.questions,
+                start.ring,
+                start.work,
+                &timer,
+                own
+            ));
+            let mut driven =
+                core::pin::pin!(oer_soc_espressif_family_platform_executor::level::drive(
+                    &timer,
+                    &mut start.alarm,
+                    body,
+                ));
             core::future::poll_fn(|cx| {
                 POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 driven.as_mut().poll(cx)
@@ -1905,7 +1909,7 @@ fn session_future(
             questions,
             ring,
             work,
-            alarm,
+            alarm: start.alarm,
         }
     }
 }

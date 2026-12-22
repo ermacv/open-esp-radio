@@ -41,17 +41,17 @@ type Hart1Executor = InterruptExecutor<Esp32s31, 1>;
 oer_soc_espressif_family_platform_executor::tasks! {
     /// The boot hart's tasks.
     Tasks: Executor<Esp32s31, 0> {
-        rtc_watchdog(watchdog: ArmedRtcWatchdog) = feed_rtc_watchdog;
-        supervise(supervisor: LivenessSupervisor) = supervise_hart1;
-        abandon(client: Client) = abandon_when_armed;
+        rtc_watchdog: ArmedRtcWatchdog = feed_rtc_watchdog;
+        supervise: LivenessSupervisor = supervise_hart1;
+        abandon: Client = abandon_when_armed;
     }
 }
 
 oer_soc_espressif_family_platform_executor::tasks! {
     /// Hart 1's tasks.
     pub Hart1Tasks: InterruptExecutor<Esp32s31, 1> {
-        respond(server: Server) = respond;
-        beat(responder: LivenessResponder) = answer_beats;
+        respond: Server = respond;
+        beat: LivenessResponder = answer_beats;
     }
 }
 
@@ -383,7 +383,8 @@ fn hart1_main(handoff: SecondaryHandoff<Port, 1>, parts: Hart1Parts) -> ! {
 }
 
 /// Hart 1's task: answer each request in place and count it.
-async fn respond(mut server: Server) {
+async fn respond(start: oer_soc_espressif_family_platform_executor::Given<'_, Server>) {
+    let mut server = start.take();
     let _foreign = server
         .serve(|ask| {
             ask.answer = ask.value.wrapping_mul(ask.value);
@@ -394,7 +395,8 @@ async fn respond(mut server: Server) {
 }
 
 /// Hart 1's liveness task: echo every beat.
-async fn answer_beats(mut responder: LivenessResponder) {
+async fn answer_beats(start: oer_soc_espressif_family_platform_executor::Given<'_, LivenessResponder>) {
+    let mut responder = start.take();
     let _foreign = responder.serve().await;
     panic::reset_fault::<Port>(panic::FaultReason::SignalContext, [1, 2, 0, 0])
 }
@@ -403,7 +405,8 @@ async fn answer_beats(mut responder: LivenessResponder) {
 /// the post it keeps the probe's retained state current: the beats completed
 /// since and the requests hart 1 served. Its end records its own reason and
 /// resets; for the abandoned request that is `PeerUnanswered`.
-async fn supervise_hart1(supervisor: LivenessSupervisor) {
+async fn supervise_hart1(start: oer_soc_espressif_family_platform_executor::Given<'_, LivenessSupervisor>) {
+    let supervisor = start.take();
     let error = supervisor
         .supervise(&EmbassyClock, |_round| {
             if ABANDONED.load(Ordering::Acquire) == 0 {
@@ -425,7 +428,8 @@ async fn supervise_hart1(supervisor: LivenessSupervisor) {
 
 /// The boot hart's client: once the stand arms the probe, post one request
 /// to hart 1 and never take its answer, holding the client for good.
-async fn abandon_when_armed(mut client: Client) {
+async fn abandon_when_armed(start: oer_soc_espressif_family_platform_executor::Given<'_, Client>) {
+    let mut client = start.take();
     while !armed() {
         if EmbassyClock.wait_for(ARM_POLL).await.is_err() {
             fail(oer_portable_diagnostics::name!("arm-poll-time"; 32));
@@ -455,7 +459,8 @@ async fn abandon_when_armed(mut client: Client) {
 }
 
 /// Feed the RTC watchdog for good.
-async fn feed_rtc_watchdog(watchdog: ArmedRtcWatchdog) {
+async fn feed_rtc_watchdog(start: oer_soc_espressif_family_platform_executor::Given<'_, ArmedRtcWatchdog>) {
+    let watchdog = start.take();
     match feed_every(watchdog, &EmbassyClock, RTC_WATCHDOG_FEED_PERIOD).await {}
 }
 

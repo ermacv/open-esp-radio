@@ -240,13 +240,7 @@ fences `w, o`; the receiving handler lowers its line and fences `o, rw`
 before it swaps the facts (`oer-soc-espressif-family-platform-executor`'s software line, which
 states the hardware preconditions of the cross-hart order).
 
-`Doorbell::new`, Wi-Fi request activation and BLE gate exchange assert the
-same request-direction predicate: the handler must be above the requesting
-executor on the same hart. Wi-Fi and BLE also check that the doorbell names
-the bound handler. There is no separate three-level or same-level proof.
-The typed `Doorbell<SWI, HandlerEntry, ExecutorEntry>` retains both entries
-and checks the requester's `Executor` class; image wrappers derive their
-metadata from that type. Static signal initializers are checked by
+Static signal initializers are checked by
 `cargo check`. The generic runtime constructors and driver calls evaluate
 their inline const checks at monomorphization, covered by paired codegen
 tests here and in the executor and driver crates. Stable Rust cannot use these

@@ -7623,11 +7623,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         BY_UNOWNED_ROWS,
     ),
     (
-        "soc/espressif/family/platform/executor/src/doorbell.rs::_bound",
-        1,
-        BY_PUMP,
-    ),
-    (
         "soc/espressif/family/platform/executor/src/peer.rs::_pended",
         2,
         "correct: whether this raise pended: a fact raised already is pended already, so the wake holds either way",
@@ -7780,9 +7775,9 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
         BY_PUMP,
     ),
     (
-        "soc/espressif/family/platform/executor/src/task.rs",
-        5,
-        BY_PUMP,
+        "soc/espressif/family/platform/executor/src/given.rs",
+        1,
+        "correct: the handle's one word, spent by the take that gives its start to the caller; nothing is kept",
     ),
     (
         "soc/espressif/family/platform/executor/src/time_driver.rs",
@@ -10031,13 +10026,19 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "soc/espressif/family/platform/executor/src/software_line.rs",
         "dead_code",
         1,
-        "the chip's executor and doorbell raise",
+        "the chip's executor raises",
     ),
     (
-        "soc/espressif/family/platform/executor/src/task.rs",
+        "soc/espressif/family/platform/executor/src/given.rs",
         "clippy::disallowed_types",
-        3,
-        "a union's field with drop glue is `ManuallyDrop` by the language's rule: the stage forgets no guard, its start is taken out before its future is written",
+        1,
+        "the start leaves to the caller, and with it all the handle's destructor would drop: no guard is forgotten",
+    ),
+    (
+        "soc/espressif/family/platform/executor/src/given.rs",
+        "unsafe_code",
+        1,
+        "a start lies in its task's static place, and the one handle to it reads it out once",
     ),
     (
         "soc/espressif/family/platform/executor/src/task.rs",

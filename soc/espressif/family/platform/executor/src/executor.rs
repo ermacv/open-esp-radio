@@ -332,7 +332,7 @@ unsafe impl<const SWI: u8> ExecutionContext for ThreadContext<SWI> {
 impl<B: Binding, const SWI: u8> InterruptExecutor<B, SWI> {
     /// Start polling the tasks `T` in the handler of `wake`'s source, whose
     /// table entry names [`Round<T>`](Round) on this core: an entry with
-    /// another handler, or another set's round, fails to compile. Signal declarations and request bindings check their
+    /// another handler, or another set's round, fails to compile. Signal declarations check their
     /// direction from the table entries. The spawner starts `T`'s tasks.
     ///
     /// # Errors

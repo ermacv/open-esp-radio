@@ -44,8 +44,8 @@ oer_soc_espressif_family_platform_interrupt_table::interrupt_table! {
 
 oer_soc_espressif_family_platform_executor::tasks! {
     AppTasks: Executor<Esp32s31, 0> {
-        watchdog(watchdog: ArmedRtcWatchdog) = feed_watchdog;
-        host(host: Host) = host_task;
+        watchdog: ArmedRtcWatchdog = feed_watchdog;
+        host: Host = host_task;
     }
 }
 oer_soc_espressif_family_platform_executor::time_driver!(Esp32s31);
@@ -196,7 +196,10 @@ fn fail<const B: usize>(reason: Name<B>) -> ! {
     })
 }
 
-async fn feed_watchdog(watchdog: ArmedRtcWatchdog) {
+async fn feed_watchdog(
+    start: oer_soc_espressif_family_platform_executor::Given<'_, ArmedRtcWatchdog>,
+) {
+    let watchdog = start.take();
     match feed_every(watchdog, &EmbassyClock, RTC_WATCHDOG_FEED_PERIOD).await {}
 }
 
@@ -321,24 +324,20 @@ enum Ended {
 
 /// The application level's task: the HIL console, which runs each case on
 /// hart 1 through the owner.
-async fn host_task(host: Host) {
-    let Host {
-        console,
-        boot,
-        records,
-        writer,
-        mut owner,
-    } = host;
+async fn host_task(start: oer_soc_espressif_family_platform_executor::Given<'_, Host>) {
+    // Kept whole where it lies between the waits: taken apart here, it would
+    // cross this poll's frame.
+    let mut host = start.take();
     let mut observing = Observing;
     match oer_hil_agent::serve::<_, Request, _, _, _>(
-        console,
-        boot,
-        records,
+        host.console,
+        host.boot,
+        host.records,
         IMAGE,
         oer_hil_agent::Mount {
-            writer,
+            writer: host.writer,
             observer: &mut observing,
-            commander: &mut owner,
+            commander: &mut host.owner,
         },
         Ended::Console,
     )

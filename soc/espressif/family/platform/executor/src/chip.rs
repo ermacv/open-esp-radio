@@ -248,8 +248,8 @@ pub(crate) fn install_line<B: Binding>(swi: SoftwareInterrupt, line: Line<PortOf
     }
 }
 
-/// Software interrupt `swi`'s installed line: none before its executor or
-/// doorbell took it, when there is nothing it could wake.
+/// Software interrupt `swi`'s installed line: none before its executor
+/// took it, when there is nothing it could wake.
 fn line<B: Binding>(swi: SoftwareInterrupt) -> Option<Line<PortOf<B>>> {
     swi.at(&B::storage().lines).get()
 }
