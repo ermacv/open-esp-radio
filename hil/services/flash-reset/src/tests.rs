@@ -59,6 +59,30 @@ fn the_largest_answer_and_every_request_fit_one_frame() {
         cycles: u32::MAX,
     };
     assert!(encoded_length(&taken) <= MAX_POSTCARD_BYTES);
+    let page = PageRead {
+        read: Read::Reopened,
+        words: [[u32::MAX; HALF_WORDS]; 2],
+    };
+    assert!(encoded_length(&page) <= MAX_POSTCARD_BYTES);
+    let record = ShutRecordRead::Read(ShutRecord {
+        run: u32::MAX,
+        step: ShutStep::Ended,
+        while_loading: Some(Bus::Shut),
+        after_opening: Some(Bus::Shut),
+        equal: [u32::MAX; 2],
+        differs: Some(Differs {
+            word: u32::MAX,
+            loaded: u32::MAX,
+            wanted: u32::MAX,
+        }),
+        cycles: LoadCycles {
+            open: u32::MAX,
+            kept: u32::MAX,
+            shut: u32::MAX,
+            reopened: u32::MAX,
+        },
+    });
+    assert!(encoded_length(&record) <= MAX_POSTCARD_BYTES);
     assert!(encoded_length(&ReadMmu { first: u16::MAX }) <= MAX_POSTCARD_BYTES);
     assert!(
         encoded_length(&ReadFlash {
@@ -99,8 +123,8 @@ fn a_take_s_answer_keeps_what_each_take_found_apart() {
 }
 
 #[test]
-fn the_service_has_six_endpoints_and_their_answers() {
-    assert_eq!(Request::KEYS.len(), 12);
+fn the_service_has_nine_endpoints_and_their_answers() {
+    assert_eq!(Request::KEYS.len(), 18);
 }
 
 #[test]

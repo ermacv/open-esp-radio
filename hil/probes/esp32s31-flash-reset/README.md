@@ -12,7 +12,8 @@ The image is a staged boot with the boot hart's thread-mode executor, the
 RTC watchdog's feed and the HIL console (`console = "hil"`). It takes from
 the runtime's adoption the flash controllers' partitions at rest
 (`Hardware::flash`: SPI0, the cache's side; SPI1, the command port) and the
-clock tree's keeper (`Hardware::clocks`), and answers six requests:
+clock tree's keeper (`Hardware::clocks`) and the cache's owner
+(`Hardware::cache`), and answers nine requests:
 
 | Endpoint | Answer |
 |---|---|
@@ -22,6 +23,9 @@ clock tree's keeper (`Hardware::clocks`), and answers six requests:
 | `flash-reset/read-mmu` | 64 of the flash MMU's 1024 entries (`MMU_ITEM_CONTENT`) |
 | `flash-reset/read-flash` | one word through the flash's window, at an offset of the page an entry maps |
 | `flash-reset/take` | the flash driver's take (`oer_chips_family_boot::flash::take` over `oer-chips-esp32s31-drivers-flash`), then the same take once more, with the hart's interrupts masked: what each found of the controllers' words and of the keeper's flash clock; the masked stretch's cycles |
+| `flash-reset/read-shut` | one flash page's 64 words read by the command port and by loads through a free entry, once with core 0's instruction fetch suspended; how it ended. The words go to the record |
+| `flash-reset/read-shut-record` | the record of the last such request, of this boot or an earlier one: the step reached, the instruction bus read back while shut and after its opening, the words that equal the command port's, the first that does not, the cycles |
+| `flash-reset/read-page` | the recorded words of one of its reads |
 
 The pulse is one `#[hot(1)]` function (SRAM code). The runtime's code and
 stacks lie in PSRAM, which is reached through the cache: the cache is not
@@ -44,3 +48,17 @@ closes the cache's interface, waits under the bootstrap's own bound for
 the controller at rest, resets, writes both set-ups and the keeper's
 clock, and opens the interface. The waits' clock is the hart's cycles, and
 a take whose wait ran out answers `Failed`.
+
+The shut reads (Q3) ask whether a load reads the flash while core 0's
+instruction bus to the cache is shut, by the bootstrap's own
+`suspend_fetch` and `resume_fetch`. The entry maps one flash page and then
+another, and the lines are dropped before the loads, so that a line the
+cache kept answers with other words. The function that suspends is
+`#[hot(1)]`: the runtime's code is fetched over the bus it shuts. Before it
+opens the bus it writes what it read to a record in the retained memory
+(`retained_static!`), since its return into the PSRAM's code may fault; the
+next boot gives the record back. After the resumption it reads the bus's
+word back and, if asked, lets 20 us pass. The masked stretch holds off the
+console, the alarm and the watchdog's feed for the reads and that settle,
+and at the worst for the suspension's own waits. The parts are the blocks'
+from the first such request on.

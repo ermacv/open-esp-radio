@@ -38,3 +38,19 @@ reset, and `read-another-word` when it is not; a missing answer is named
 by its step as above (`stalled-in-the-take`,
 `restarted-reading-the-flash-after-the-take`, …). What the takes found is
 a measurement, not a verdict.
+
+The case `load-with-the-bus-shut` (Q3) asks one shut read twice in one
+session, `read-back` and `read-back-and-settle` by what follows the
+instruction bus's opening, each of a flash page of its own. A request that
+does not come back does not end the case: the host follows the restart, or
+resets the board, and asks the record. Each request has two verdicts:
+
+- `verdict.loads`, by the record alone: `equal` if the bus read back shut,
+  the 64 words are the command port's by the host's comparison and by the
+  device's, and the controls hold (the open loads and the lines kept read
+  the first page, no line of the two pages is alike, no line of the second
+  is blank);
+- `verdict.opening`, by the return: `returned`, `faulted-at-the-return`,
+  `stalled-at-the-return`, or the name of an end elsewhere.
+
+The case passes if both requests are `equal` and `returned`.

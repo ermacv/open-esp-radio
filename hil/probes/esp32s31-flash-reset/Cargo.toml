@@ -13,8 +13,10 @@ build = "build.rs"
 oer-hil-services-flash-reset = { path = "../../services/flash-reset" }
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive"] }
 static_cell = { workspace = true }
 oer-portable-diagnostics = { path = "../../../portable/diagnostics" }
+oer-portable-mmio = { path = "../../../portable/mmio" }
 oer-portable-hot = { path = "../../../portable/hot" }
 oer-portable-riscv = { path = "../../../portable/riscv" }
 oer-chips-family-drivers-usb-serial-jtag.workspace = true

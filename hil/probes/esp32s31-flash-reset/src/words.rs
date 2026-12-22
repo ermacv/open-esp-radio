@@ -239,12 +239,19 @@ impl FetchSuspendRegisters for NoFlashFetch {
 /// `begun`, at the CPU PLL's rate the bootstrap leaves. The counter wraps
 /// after 13 s, far past [`BUDGET`]. The controllers' wait before their
 /// reset is a wait for the hardware and ends by it.
-struct Cycles {
+pub struct Cycles {
     begun: u32,
 }
 
+impl Cycles {
+    /// The time from the count `begun`.
+    pub const fn since(begun: u32) -> Self {
+        Self { begun }
+    }
+}
+
 /// The CPU's cycles in a microsecond.
-const CYCLES_A_MICROSECOND: u32 = CPLL_HZ / 1_000_000;
+pub const CYCLES_A_MICROSECOND: u32 = CPLL_HZ / 1_000_000;
 
 impl oer_portable_clock::Clock for Cycles {
     #[inline(always)]
@@ -348,7 +355,7 @@ pub fn take(parts: FlashParts, clocks: &mut BootClocks) -> Option<(Start, Start,
     };
     oer_portable_riscv::interrupt_free(|| {
         let begun = oer_portable_riscv::cycle32();
-        let clock = Cycles { begun };
+        let clock = Cycles::since(begun);
         let deadline = BootDeadline::start(&clock, BUDGET);
         let first = once(&mut driver, clocks, &mut fetch, &deadline)?;
         let second = once(&mut driver, clocks, &mut fetch, &deadline)?;
