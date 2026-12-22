@@ -1981,6 +1981,49 @@ fn a_table_dispatched_through_a_stack_slot_is_its_unresolved_jump_s_hole_alone()
 }
 
 #[test]
+fn a_table_whose_base_the_indexing_overwrites_is_placed_by_its_dispatch_record() {
+    // The base is made before a branch around a return, so the linear sweep
+    // forgets it, and the addition of the index writes over it, so no
+    // register holds it at the jump: what remains is the record.
+    let image = labelled(
+        &[Symbol {
+            name: "overwritten",
+            frame: Some(0),
+            words: vec![
+                0x0000_2637, // lui a2, 2
+                0x0006_0613, // addi a2, a2, 0: the labelled table
+                0x0005_1463, // bnez a0, <the dispatch>
+                RET,
+                0x0025_1513, // slli a0, a0, 2
+                0x00c5_0633, // add a2, a0, a2
+                0x0006_2603, // lw a2, 0(a2)
+                0x0006_0067, // jr a2
+                RET,
+                RET,
+            ],
+        }],
+        &[TEXT + 32, TEXT + 36],
+    );
+    let swept = swept(&image).unwrap();
+    assert_eq!((swept.jumps, swept.compiler_tables), (vec![], vec![]));
+    let analysis = analyze(&image, &[]).unwrap();
+    assert_eq!(
+        analysis.functions[&at(TEXT)].table_bases,
+        BTreeMap::from([(at(TEXT + 28), at(RODATA))])
+    );
+    let resolutions = with_facts(&image, |facts| {
+        let view = jump_tables::view(facts, &mut Work::new(u64::MAX))?;
+        Ok(jump_tables::resolutions(&view, &analysis))
+    })
+    .unwrap();
+    assert_eq!(resolutions, Resolutions::new());
+    assert_eq!(
+        analysis.bound(at(TEXT)).unwrap().bytes,
+        Some(Offset::new(0))
+    );
+}
+
+#[test]
 fn a_relocation_that_disagrees_with_its_word_fails() {
     let mut image = labelled(&[dispatch(false)], &[TEXT + 24, TEXT + 28]);
     let mut entry = RODATA.to_le_bytes().to_vec();

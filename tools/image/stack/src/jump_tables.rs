@@ -17,8 +17,8 @@
 //!   could not decode or that is outside the image's set.
 //! - That function has a dispatch through the table whose base is exactly
 //!   its address: a constant of the sweep's linear facts
-//!   ([`crate::TableDispatch`]) or the value analysis's exact register at
-//!   the dispatch ([`crate::FunctionFacts::table_bases`]); or it has a
+//!   ([`crate::TableDispatch`]) or the value analysis's exact base of the
+//!   dispatch ([`crate::FunctionFacts::table_bases`]); or it has a
 //!   dispatch whose base neither knows, a jump through a loaded word that
 //!   stays unresolved. That jump is a hole of its own, which refuses every
 //!   bound through the function; the table is then not refused for it. A
