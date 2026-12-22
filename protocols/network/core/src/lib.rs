@@ -137,7 +137,7 @@ pub use block::{
 };
 pub use brand::{Brand, LocalNetwork, NetworkClaim, with_local_network};
 pub use dhcp::server::{
-    LeasePlace, LeaseTable, Link, NoServer, Server, ServerEvent, Serves, Serving, Terms,
+    LeasePlace, LeaseTable, LeaseTime, Link, NoServer, Server, ServerEvent, Serves, Serving, Terms,
     TermsRefused,
 };
 pub use dhcp::{DNS_SERVERS, DhcpDrop, DhcpState, Lease, LeaseFault, Servers};

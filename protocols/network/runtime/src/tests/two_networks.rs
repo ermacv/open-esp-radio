@@ -6,7 +6,7 @@ use crate::{ConfigurationWatch, Service, StopLane};
 use embassy_futures::join::join;
 use oer_portable_time::Duration;
 use oer_protocols_network_core::{
-    Ipv4, LeasePlace, LeaseTable, Link, Server, Servers, Serving, Terms,
+    Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Server, Servers, Serving, Terms,
 };
 
 const STATION: [u8; 6] = [2, 0, 0, 0, 0, 0x51];
@@ -67,7 +67,7 @@ fn a_station_leases_from_an_access_point_in_the_same_task() {
         first: Ipv4Address::new(FIRST),
         router: Some(Ipv4Address::new(OUR_IP)),
         servers: Servers::default(),
-        lease: Duration::from_secs(600),
+        lease: LeaseTime::from_secs(600).unwrap(),
         offer: Duration::from_secs(30),
         kept: Duration::from_secs(20),
         declined: Duration::from_secs(60),

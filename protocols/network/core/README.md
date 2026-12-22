@@ -204,8 +204,8 @@ What holds it is one of four:
 | `Declined` | its rest's time | free |
 
 There is no timer: each message reads the table at its own time. The range, the
-router, the domain name servers and the four times are values given in
-`Terms`, which are checked once. Nothing the radio knows reaches the server: a
+router, the domain name servers and the four times are given values; `Terms`
+checks them once, at compile time where they are constants. Nothing the radio knows reaches the server: a
 client that leaves loses no lease. A retired core gives the server back
 (`Retired::server`), and the next core goes on with its leases.
 

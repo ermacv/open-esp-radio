@@ -2268,7 +2268,10 @@ impl<
         self.replies.is_empty()
             && self.echoes.none()
             && self.address.client().and_then(Client::owed).is_none()
-            && self.address.server().is_none_or(|server| server.quiet())
+            && self
+                .address
+                .server()
+                .is_none_or(|server| server.due_after(None).is_none())
             && self.sockets.iter().all(|socket| !socket.places.runs())
             && !self.neighbors.owes_request()
     }

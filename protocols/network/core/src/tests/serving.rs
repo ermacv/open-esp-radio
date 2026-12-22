@@ -5,7 +5,8 @@ mod air;
 
 use super::*;
 use crate::{
-    Ipv4, LeasePlace, LeaseTable, Link, Server, ServerEvent, Servers, Serving, Terms, TermsRefused,
+    Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Server, ServerEvent, Servers, Serving, Terms,
+    TermsRefused,
 };
 use oer_portable_wire::Writer;
 use oer_protocols_network_wire::dhcp::{
@@ -44,7 +45,7 @@ fn terms() -> Serving {
         first: Ipv4Address::new(leased(0)),
         router: Some(Ipv4Address::new(OUR_IP)),
         servers: Servers::of([Ipv4Address::new(DNS)]),
-        lease: Duration::from_secs(LEASE),
+        lease: LeaseTime::from_secs(LEASE).unwrap(),
         offer: Duration::from_secs(OFFER),
         kept: Duration::from_secs(KEPT),
         declined: Duration::from_secs(DECLINED),
@@ -1279,14 +1280,10 @@ fn terms_that_cannot_be_served_are_refused() {
         }),
         TermsRefused::Address
     );
-    let forever = Duration::from_secs(u32::MAX);
-    for lease in [
-        Duration::from_micros(0),
-        Duration::from_millis(1500),
-        forever,
-    ] {
-        assert_eq!(refused(Serving { lease, ..terms() }), TermsRefused::Lease);
-    }
+    // RFC 2131, 3.3: all ones is infinity, which is no lease here.
+    assert_eq!(LeaseTime::from_secs(0), None);
+    assert_eq!(LeaseTime::from_secs(u32::MAX), None);
+    assert!(LeaseTime::from_secs(u32::MAX - 1).is_some());
     let serving = Interface::serving(Eui48::new(LOCAL), 575, table::<4>(terms()).server());
     assert_eq!(serving.unwrap_err(), InterfaceError::Mtu(575));
 }

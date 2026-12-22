@@ -33,11 +33,13 @@ use crate::serial::{Serial, Serials};
 /// one turn of the service takes in. A reply past them is dropped, and its
 /// client asks again, RFC 2131, 4.1.
 const REPLIES: usize = 8;
+/// Replies owed at once to clients without a place: each keeps its client's
+/// name, and they are rare.
+const STRAYS: usize = 1;
 /// An option's length is one octet, RFC 2132, 2: the longest identifier.
 const IDENTIFIER: usize = 255;
 /// RFC 2132, 9.14: the shortest identifier.
 const IDENTIFIER_LEAST: usize = 2;
-const MICROS_A_SECOND: u64 = Duration::from_secs(1).as_micros();
 
 /// Who else may serve this link: what the server does with a client that asks
 /// to keep an address the table knows nothing of, as after a reboot of ours.
@@ -52,6 +54,38 @@ pub enum Link {
     WeAloneServe,
 }
 
+/// How long a lease is: whole seconds, at least one, and not RFC 2131, 3.3's
+/// infinity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LeaseTime(u32);
+
+impl LeaseTime {
+    /// `secs` seconds: none of zero, or of infinity.
+    pub const fn from_secs(secs: u32) -> Option<Self> {
+        if secs == 0 || secs == INFINITE {
+            None
+        } else {
+            Some(Self(secs))
+        }
+    }
+
+    const fn duration(self) -> Duration {
+        Duration::from_secs(self.0)
+    }
+
+    /// As an option carries it.
+    const fn told(self) -> Seconds {
+        Seconds::from_bytes([0; 4]).with_value(self.0)
+    }
+
+    /// What is left at `now` of a lease until `until`: none when less than a
+    /// second is.
+    fn left(now: Instant, until: Instant) -> Option<Self> {
+        let secs = until.saturating_duration_since(now).as_micros() / 1_000_000;
+        u32::try_from(secs).ok().and_then(Self::from_secs)
+    }
+}
+
 /// What a server gives and for how long: every value is its composition's.
 #[derive(Clone, Copy, Debug)]
 pub struct Serving {
@@ -64,9 +98,7 @@ pub struct Serving {
     pub router: Option<Ipv4Address>,
     /// The domain name servers clients are told, RFC 2132, 3.8.
     pub servers: Servers,
-    /// How long a lease is, in whole seconds: at least one, and not
-    /// RFC 2131, 3.3's infinity.
-    pub lease: Duration,
+    pub lease: LeaseTime,
     /// How long an offer holds its address for its client.
     pub offer: Duration,
     /// How long after its end a lease still keeps its address from others: a
@@ -87,18 +119,11 @@ pub enum TermsRefused {
     Address,
     /// The router is no host of the interface's network.
     Router,
-    /// A lease of less than a second, of a part of one, or of
-    /// RFC 2131, 3.3's infinity.
-    Lease,
 }
 
 /// Checked terms for a table of `PLACES` addresses.
 #[derive(Clone, Copy, Debug)]
-pub struct Terms<const PLACES: usize> {
-    serving: Serving,
-    /// The lease, as clients are told it.
-    whole: Seconds,
-}
+pub struct Terms<const PLACES: usize>(Serving);
 
 impl<const PLACES: usize> Terms<PLACES> {
     /// `serving`, over the `PLACES` addresses from its first.
@@ -137,26 +162,8 @@ impl<const PLACES: usize> Terms<PLACES> {
                 return Err(TermsRefused::Range);
             }
         }
-        if !serving.lease.as_micros().is_multiple_of(MICROS_A_SECOND) {
-            return Err(TermsRefused::Lease);
-        }
-        match told(serving.lease) {
-            Some(whole) => Ok(Self { serving, whole }),
-            None => Err(TermsRefused::Lease),
-        }
+        Ok(Self(serving))
     }
-}
-
-/// The whole seconds of `lease`, as an option carries them: none when it has
-/// less than one, or as many as RFC 2131, 3.3's infinity.
-const fn told(lease: Duration) -> Option<Seconds> {
-    let seconds = lease.as_micros() / MICROS_A_SECOND;
-    if seconds == 0 || seconds >= INFINITE as u64 {
-        return None;
-    }
-    // Below 2^32, as checked: the low four octets are the whole number.
-    let [.., a, b, c, d] = seconds.to_be_bytes();
-    Some(Seconds::from_bytes([a, b, c, d]))
 }
 
 /// Whether `address` may be a host's on `ipv4`'s network.
@@ -177,18 +184,20 @@ struct Hardware {
 }
 
 impl Hardware {
-    /// The octets that name the client; none when 'hlen' is zero or longer
-    /// than the field.
-    fn named(&self) -> Option<&[u8]> {
-        self.octets
-            .get(..usize::from(self.length))
-            .filter(|octets| !octets.is_empty())
+    /// The fields as one name: the type, the length and the whole address.
+    const fn name(&self) -> [u8; 18] {
+        let mut name = [0; 18];
+        let [kind, length, octets @ ..] = &mut name;
+        *kind = self.kind.value();
+        *length = self.length;
+        *octets = self.octets;
+        name
     }
 
     /// The station a frame reaches the client at: an individual Ethernet
     /// address.
     fn station(&self) -> Option<Eui48> {
-        let octets = self.named()?.first_chunk::<{ Eui48::LEN }>()?;
+        let octets = self.octets.first_chunk::<{ Eui48::LEN }>()?;
         if self.kind != HardwareType::ETHERNET || usize::from(self.length) != Eui48::LEN {
             return None;
         }
@@ -198,63 +207,58 @@ impl Hardware {
     }
 }
 
-/// Who a message is from: by the identifier it carries, else by its hardware
-/// address, RFC 2131, 4.2.
+/// What names a client, RFC 2131, 4.2.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Naming {
+    /// The identifier its message carries.
+    Identifier,
+    /// Its hardware address, as [`Hardware::name`] writes it.
+    Hardware,
+}
+
+/// Who a message is from.
 #[derive(Clone, Copy, Debug)]
-enum Client<'a> {
-    Identified(&'a [u8]),
-    Hardware(Hardware),
+struct Client<'a> {
+    by: Naming,
+    name: &'a [u8],
 }
 
 /// A client a place knows, whole: a shortened identifier could make two
 /// clients one, and a reply returns it as it came, RFC 6842, 3.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "it lies in the table its composition lends, and nothing here allocates"
-)]
 #[derive(Debug)]
-enum Identity {
-    Identified {
-        octets: [u8; IDENTIFIER],
-        length: Length<IDENTIFIER>,
-    },
-    Hardware(Hardware),
+struct Identity {
+    by: Naming,
+    octets: [u8; IDENTIFIER],
+    length: Length<IDENTIFIER>,
 }
 
 impl Identity {
     /// `client`, copied: the frame it was read from goes back to its port.
     fn of(client: &Client<'_>) -> Self {
-        match client {
-            Client::Identified(identifier) => {
-                let mut octets = [0; IDENTIFIER];
-                let length = oer_portable_bounded::copy(&mut octets, identifier);
-                Self::Identified {
-                    octets,
-                    // An option holds no more than this, so none is cut.
-                    length: Length::new(length).unwrap_or(Length::constant::<IDENTIFIER>()),
-                }
-            }
-            Client::Hardware(hardware) => Self::Hardware(*hardware),
+        let mut octets = [0; IDENTIFIER];
+        let copied = oer_portable_bounded::copy(&mut octets, client.name);
+        Self {
+            by: client.by,
+            octets,
+            // An option holds no more than this, so none is cut.
+            length: Length::new(copied).unwrap_or(Length::constant::<IDENTIFIER>()),
         }
+    }
+
+    fn name(&self) -> &[u8] {
+        self.length.prefix(&self.octets)
     }
 
     /// The identifier a reply returns, if the client sent one.
     fn identifier(&self) -> Option<&[u8]> {
-        match self {
-            Self::Identified { octets, length } => Some(length.prefix(octets)),
-            Self::Hardware(_) => None,
+        match self.by {
+            Naming::Identifier => Some(self.name()),
+            Naming::Hardware => None,
         }
     }
 
     fn is(&self, client: &Client<'_>) -> bool {
-        match (self, client) {
-            (Self::Identified { .. }, Client::Identified(identifier)) => {
-                self.identifier() == Some(identifier)
-            }
-            (Self::Hardware(known), Client::Hardware(hardware)) => known == hardware,
-            (Self::Identified { .. }, Client::Hardware(_))
-            | (Self::Hardware(_), Client::Identified(_)) => false,
-        }
+        self.by == client.by && self.name() == client.name
     }
 }
 
@@ -326,8 +330,8 @@ struct Asked {
 #[derive(Clone, Copy, Debug)]
 enum Answer {
     /// The place's address, for this long.
-    Offer(Seconds),
-    Ack(Seconds),
+    Offer(LeaseTime),
+    Ack(LeaseTime),
     Nak,
     /// An INFORM's ACK: the parameters without a lease, RFC 2131, 4.3.5.
     Parameters,
@@ -342,21 +346,13 @@ struct Owed {
     asked: Asked,
 }
 
-/// The one reply owed to a client without a place: a NAK or an INFORM's ACK.
-/// Another while it waits is dropped, and its client asks again.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "it lies in the table its composition lends, and nothing here allocates"
-)]
+/// A reply owed to a client without a place: a NAK or an INFORM's ACK.
 #[derive(Debug)]
-enum Stray {
-    Nothing,
-    Owed {
-        serial: Serial,
-        answer: Answer,
-        asked: Asked,
-        client: Identity,
-    },
+struct Stray {
+    serial: Serial,
+    answer: Answer,
+    asked: Asked,
+    client: Identity,
 }
 
 /// A server's memory, which its composition lends it: the terms, a place an
@@ -365,7 +361,7 @@ enum Stray {
 /// ```
 /// use oer_portable_time::Duration;
 /// use oer_protocols_network_core::{
-///     Ipv4, LeasePlace, LeaseTable, Link, Servers, Serving, Terms,
+///     Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Servers, Serving, Terms,
 /// };
 /// use oer_protocols_network_wire::address::Ipv4Address;
 ///
@@ -374,12 +370,15 @@ enum Stray {
 ///     let Ok(address) = Ipv4::new(ADDRESS, 24, None) else {
 ///         panic!("a prefix of 24 bits")
 ///     };
+///     let Some(lease) = LeaseTime::from_secs(3600) else {
+///         panic!("a lease of an hour")
+///     };
 ///     let Ok(terms) = Terms::new(Serving {
 ///         address,
 ///         first: Ipv4Address::new([192, 0, 2, 100]),
 ///         router: Some(ADDRESS),
 ///         servers: Servers::of([ADDRESS]),
-///         lease: Duration::from_secs(3600),
+///         lease,
 ///         offer: Duration::from_secs(30),
 ///         kept: Duration::from_secs(60),
 ///         declined: Duration::from_secs(600),
@@ -395,10 +394,8 @@ enum Stray {
 #[derive(Debug)]
 pub struct LeaseTable<P: ?Sized = [LeasePlace]> {
     serving: Serving,
-    /// The lease, as clients are told it.
-    whole: Seconds,
     owed: Vec<Owed, REPLIES>,
-    stray: Stray,
+    strays: Vec<Stray, STRAYS>,
     places: P,
 }
 
@@ -406,10 +403,9 @@ impl<const PLACES: usize> LeaseTable<[LeasePlace; PLACES]> {
     /// An empty table of `terms`.
     pub const fn new(terms: Terms<PLACES>) -> Self {
         Self {
-            serving: terms.serving,
-            whole: terms.whole,
+            serving: terms.0,
             owed: Vec::new(),
-            stray: Stray::Nothing,
+            strays: Vec::new(),
             places: [const { LeasePlace::new() }; PLACES],
         }
     }
@@ -526,7 +522,7 @@ impl Answer {
         }
     }
 
-    const fn lease(self) -> Option<Seconds> {
+    const fn lease(self) -> Option<LeaseTime> {
         match self {
             Self::Offer(lease) | Self::Ack(lease) => Some(lease),
             Self::Nak | Self::Parameters => None,
@@ -569,7 +565,7 @@ impl Reply<'_> {
         each(OptionCode::MESSAGE_TYPE, &[self.answer.kind().encoding()]);
         each(OptionCode::SERVER_IDENTIFIER, ipv4.address().as_octets());
         if let Some(lease) = self.answer.lease() {
-            each(OptionCode::LEASE_TIME, &lease.to_bytes());
+            each(OptionCode::LEASE_TIME, &lease.told().to_bytes());
         }
         if !matches!(self.answer, Answer::Nak) {
             each(
@@ -736,12 +732,6 @@ impl LeaseTable {
         oldest.map(|(index, _)| index)
     }
 
-    /// What is left at `now` of a lease until `until`: none when less than a
-    /// second is.
-    fn left(now: Instant, until: Instant) -> Option<Seconds> {
-        told(until.saturating_duration_since(now))
-    }
-
     /// Owe `answer` to the client of `place`, in the stead of what it was
     /// owed: it asked again since.
     fn owe(
@@ -775,16 +765,14 @@ impl LeaseTable {
         answer: Answer,
         asked: Asked,
     ) -> Result<(), ServerEvent> {
-        if let Stray::Owed { .. } = self.stray {
-            return Err(ServerEvent::Busy);
-        }
-        self.stray = Stray::Owed {
-            serial: serials.next(),
-            answer,
-            asked,
-            client: Identity::of(client),
-        };
-        Ok(())
+        self.strays
+            .push(Stray {
+                serial: serials.next(),
+                answer,
+                asked,
+                client: Identity::of(client),
+            })
+            .map_err(|_| ServerEvent::Busy)
     }
 
     /// Refuse `client`'s address, RFC 2131, 4.3.2.
@@ -813,10 +801,10 @@ impl LeaseTable {
             index,
             Lease::Bound {
                 client: Identity::of(client),
-                until: now.saturating_add(self.serving.lease),
+                until: now.saturating_add(self.serving.lease.duration()),
             },
         );
-        self.owe(serials, index, Answer::Ack(self.whole), asked)
+        self.owe(serials, index, Answer::Ack(self.serving.lease), asked)
     }
 
     /// RFC 2131, 4.3.1.
@@ -832,10 +820,10 @@ impl LeaseTable {
             // Its lease stands as it was: a DISCOVER takes nothing of it and
             // adds nothing to it. It is told the time left, or, when it asks
             // for a time, what a REQUEST will give it.
-            Some((index, Lease::Bound { until, .. })) => match Self::left(now, *until) {
+            Some((index, Lease::Bound { until, .. })) => match LeaseTime::left(now, *until) {
                 Some(left) => {
                     let lease = if message.option(OptionCode::LEASE_TIME).is_some() {
-                        self.whole
+                        self.serving.lease
                     } else {
                         left
                     };
@@ -858,7 +846,7 @@ impl LeaseTable {
                 until: now.saturating_add(self.serving.offer),
             },
         );
-        self.owe(serials, index, Answer::Offer(self.whole), asked)
+        self.owe(serials, index, Answer::Offer(self.serving.lease), asked)
     }
 
     /// What `message` asks, by RFC 2131, Table 4; none when its fields are of
@@ -916,7 +904,7 @@ impl LeaseTable {
                     if let Lease::Bound { until, .. } = lease
                         && step == Step::Offer
                         && message.option(OptionCode::LEASE_TIME).is_none()
-                        && let Some(left) = Self::left(now, *until)
+                        && let Some(left) = LeaseTime::left(now, *until)
                     {
                         return self.owe(serials, index, Answer::Ack(left), asked);
                     }
@@ -1046,13 +1034,22 @@ impl LeaseTable {
             length: fixed.hlen,
             octets: fixed.chaddr,
         };
+        let name = hardware.name();
         let client = match message.option(OptionCode::CLIENT_IDENTIFIER) {
             Some(identifier) if identifier.len() < IDENTIFIER_LEAST => {
                 return Err(ServerEvent::Nobody);
             }
-            Some(identifier) => Client::Identified(identifier),
-            None if hardware.named().is_none() => return Err(ServerEvent::Nobody),
-            None => Client::Hardware(hardware),
+            Some(identifier) => Client {
+                by: Naming::Identifier,
+                name: identifier,
+            },
+            None if !(1..=hardware.octets.len()).contains(&usize::from(hardware.length)) => {
+                return Err(ServerEvent::Nobody);
+            }
+            None => Client {
+                by: Naming::Hardware,
+                name: &name,
+            },
         };
         let asked = Asked {
             xid: fixed.xid,
@@ -1105,20 +1102,13 @@ impl LeaseTable {
 
     /// The reply of `serial`, over what it is made of.
     fn reply(&self, serial: Serial) -> Option<Reply<'_>> {
-        if let Stray::Owed {
-            serial: owed,
-            answer,
-            asked,
-            client,
-        } = &self.stray
-            && *owed == serial
-        {
+        if let Some(stray) = self.strays.iter().find(|stray| stray.serial == serial) {
             return Some(Reply {
                 serving: &self.serving,
-                asked,
-                answer: *answer,
+                asked: &stray.asked,
+                answer: stray.answer,
                 address: Ipv4Address::UNSPECIFIED,
-                client,
+                client: &stray.client,
             });
         }
         let owed = self.owed.iter().find(|owed| owed.serial == serial)?;
@@ -1146,7 +1136,7 @@ impl Serves for NoServer {}
 pub(crate) mod sealed {
     use super::{
         Cast, Due, Instant, Ipv4, LeaseTable, NoServer, Reply, Serial, Serials, Server,
-        ServerEvent, ServerReply, Stray, Way,
+        ServerEvent, ServerReply, Way,
     };
     use oer_portable_wire::{Error, Writer};
     use oer_protocols_network_wire::address::Ipv4Address;
@@ -1170,8 +1160,6 @@ pub(crate) mod sealed {
             bytes: &[u8],
             serials: &mut Serials,
         ) -> Result<(), ServerEvent>;
-        /// Whether no reply is owed.
-        fn quiet(&self) -> bool;
         /// The oldest reply owed after `after`'s serial; with `None`, the
         /// oldest.
         fn due_after(&self, after: Option<Serial>) -> Option<Due>;
@@ -1206,21 +1194,13 @@ pub(crate) mod sealed {
             self.0.input(now, cast, bytes, serials)
         }
 
-        fn quiet(&self) -> bool {
-            self.0.owed.is_empty() && matches!(self.0.stray, Stray::Nothing)
-        }
-
         fn due_after(&self, after: Option<Serial>) -> Option<Due> {
             let table: &LeaseTable = self.0;
-            let stray = match &table.stray {
-                Stray::Nothing => None,
-                Stray::Owed { serial, .. } => Some(*serial),
-            };
             let serial = table
                 .owed
                 .iter()
                 .map(|owed| owed.serial)
-                .chain(stray)
+                .chain(table.strays.iter().map(|stray| stray.serial))
                 .filter(|serial| after.is_none_or(|after| *serial > after))
                 .min()?;
             let reply = table.reply(serial)?;
@@ -1237,14 +1217,12 @@ pub(crate) mod sealed {
 
         fn settle(&mut self, serial: Serial) {
             self.0.owed.retain(|owed| owed.serial != serial);
-            if matches!(&self.0.stray, Stray::Owed { serial: owed, .. } if *owed == serial) {
-                self.0.stray = Stray::Nothing;
-            }
+            self.0.strays.retain(|stray| stray.serial != serial);
         }
 
         fn rest(&mut self) {
             self.0.owed.clear();
-            self.0.stray = Stray::Nothing;
+            self.0.strays.clear();
         }
     }
 
@@ -1262,10 +1240,6 @@ pub(crate) mod sealed {
             _: &[u8],
             _: &mut Serials,
         ) -> Result<(), ServerEvent> {
-            match *self {}
-        }
-
-        fn quiet(&self) -> bool {
             match *self {}
         }
 
