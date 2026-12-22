@@ -7,7 +7,12 @@ use oer_portable_mmio::Host;
 
 use super::{
     Accelerator, Calculation, Memory, ModBase, Number, SecurityMode, VerificationResult, WorkMode,
-    registers::{Engine, SIZE, conf::KeyLength, free::Free, int_ena::CalcDoneIntEna},
+    registers::{
+        Engine, SIZE,
+        conf::{KeyLength, Start},
+        free::Free,
+        int_ena::CalcDoneIntEna,
+    },
 };
 
 /// The accelerator's words, each filled with `fill`.
@@ -56,7 +61,7 @@ fn a_calculation_is_configured_whole_and_starts_nothing() {
         assert_eq!(conf.work_mode_variant(), Some(calculation.work));
         assert_eq!(conf.mod_base(), calculation.base);
         assert_eq!(conf.security_mode(), calculation.security);
-        assert!(!conf.start());
+        assert_eq!(conf.start(), Start::Idle);
     }
 }
 
@@ -66,7 +71,7 @@ fn a_start_keeps_the_configuration_and_stands_until_the_hardware_clears_it() {
     let mut accelerator = accelerator(&mut words);
     accelerator.configure(CHECK);
     assert!(!accelerator.is_started());
-    accelerator.start();
+    accelerator.start(CHECK);
     assert!(accelerator.is_started());
     let conf = engine(&mut words).read_conf();
     assert_eq!(conf.work_mode_variant(), Some(CHECK.work));
@@ -74,16 +79,12 @@ fn a_start_keeps_the_configuration_and_stands_until_the_hardware_clears_it() {
 }
 
 #[test]
-fn a_reset_is_asked_with_the_configuration_in_place_and_starts_nothing() {
+fn a_configuration_over_a_set_start_does_not_write_it_back() {
     let mut words = words(0);
     let mut accelerator = accelerator(&mut words);
+    accelerator.start(CHECK);
     accelerator.configure(CHECK);
-    let configured = words.clone();
-    self::accelerator(&mut words).reset();
-    assert_ne!(words, configured);
-    assert!(!self::accelerator(&mut words).is_started());
-    let conf = engine(&mut words).read_conf();
-    assert_eq!(conf.work_mode_variant(), Some(CHECK.work));
+    assert!(!accelerator.is_started());
 }
 
 #[test]

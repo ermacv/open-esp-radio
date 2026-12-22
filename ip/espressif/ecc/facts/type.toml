@@ -19,8 +19,14 @@ accuracy = "exact"
 completeness = "complete"
 naming = "vendor"
 
+[review.entity."CONF.START"]
+sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC", "HW718_S31_ECC_20261222"]
+
+[review.entity."CONF.RESET"]
+sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC", "HW718_S31_ECC_20261222"]
+
 [review.entity."CONF.WORK_MODE"]
-sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"]
+sources = ["HW718_S31_ECC_20261222", "ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"]
 
 [[registers]]
 name = "INT_RAW"
@@ -82,6 +88,7 @@ description = "Clears the raw status."
 name = "CONF"
 offset = 0x1c
 description = "Configuration and start"
+stored-whole = { reason = "The word holds the start, which the hardware clears at the end of a calculation: writing back what was read while the accelerator computes would ask for a start again.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H", "TRM_S31_V02_ECC"] }
 reset = { value = 0x0 }
 reserved = { mask = 0x1ffffc00, sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] }
 
@@ -89,13 +96,21 @@ reserved = { mask = 0x1ffffc00, sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"
 name = "START"
 bits = "0"
 class = "self-clearing"
-description = "Starts a calculation; the hardware clears it when the calculation is done."
+description = "Starts a calculation; the hardware clears it when the calculation is done. It reads a zero that software stored while the calculation still runs."
+values = [
+    { name = "IDLE", value = 0, description = "No start is asked, or the calculation is done.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] },
+    { name = "START", value = 1, description = "A calculation is asked for, or runs.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] },
+]
 
 [[registers.fields]]
 name = "RESET"
 bits = "1"
 class = "write-trigger"
-description = "Resets the accelerator."
+description = "Resets the accelerator, by the header. On the ESP32-S31 it does not end a running calculation."
+values = [
+    { name = "NONE", value = 0, description = "No effect.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] },
+    { name = "RESET", value = 1, description = "Resets the accelerator.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] },
+]
 
 [[registers.fields]]
 name = "KEY_LENGTH"
@@ -165,12 +180,20 @@ name = "CLK_EN"
 bits = "30"
 class = "plain"
 description = "Forces the clock gate of the registers on."
+values = [
+    { name = "GATED", value = 0, description = "The gate follows the use of the registers.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] },
+    { name = "FORCED", value = 1, description = "The gate is forced on.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] },
+]
 
 [[registers.fields]]
 name = "MEM_CLOCK_GATE_FORCE_ON"
 bits = "31"
 class = "plain"
 description = "Forces the clock gate of the memories on."
+values = [
+    { name = "GATED", value = 0, description = "The gate follows the use of the memories.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] },
+    { name = "FORCED", value = 1, description = "The gate is forced on.", sources = ["ESP_IDF_4D80C1B2_S31_ECC_MULT_REG_H"] },
+]
 
 [[registers]]
 name = "FREE"
@@ -273,8 +296,3 @@ name = "DATA"
 bits = "31:0"
 class = "plain"
 description = "A word of the number."
-
-[[doorbells]]
-register = "CONF"
-field = "START"
-sources = ["ESP_IDF_4D80C1B2_S31_ECC_LL", "TRM_S31_V02_ECC"]
