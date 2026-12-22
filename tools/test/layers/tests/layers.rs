@@ -6988,7 +6988,6 @@ const BY_FIELD_KINDS: &str =
 const BY_UNOWNED_ROWS: &str = "the rows no step rewrites";
 const BY_PROBE: &str = "the probe's first change: deleted, or moved onto HIL";
 const CORRECT: &str = "correct code: named in the pull request that deletes the scan (`design/name-keyed-lists-2026-11-23.md`)";
-const IN_ITS_HOME: &str = "a door in its home: stays when S6 becomes the check of doors (`design/name-keyed-lists-2026-11-23.md`, 4.4)";
 
 /// The step that writes a file's code last, by its place: the first
 /// match is the printed lists' first assignment, which a pull request
@@ -7108,7 +7107,6 @@ fn remover_name(file: &str) -> &'static str {
         ("BY_UNOWNED_ROWS", BY_UNOWNED_ROWS),
         ("BY_PROBE", BY_PROBE),
         ("CORRECT", CORRECT),
-        ("IN_ITS_HOME", IN_ITS_HOME),
     ]
     .iter()
     .find(|(_, text)| *text == remover(file))
@@ -7341,41 +7339,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "correct: a guard held to the end of its scope: it clears the borrow flag",
     ),
     (
-        "portable/memory/src/init_in_place.rs::__field",
-        2,
-        "correct: a macro's own name, read further on in it",
-    ),
-    (
-        "portable/memory/src/init_in_place.rs::__fields",
-        1,
-        "correct: a macro's own name, read further on in it",
-    ),
-    (
-        "portable/memory/src/init_in_place.rs::__initialize",
-        1,
-        "correct: a macro's own name, read further on in it",
-    ),
-    (
-        "portable/memory/src/init_in_place.rs::__pointer",
-        1,
-        "correct: a macro's own name, read further on in it",
-    ),
-    (
-        "portable/memory/src/init_in_place.rs::__storage",
-        1,
-        "correct: a macro's own name, read further on in it",
-    ),
-    (
-        "portable/memory/src/init_in_place.rs::__value",
-        1,
-        "correct: a macro's own name, read further on in it",
-    ),
-    (
-        "portable/memory/src/placed.rs::__value",
-        2,
-        "correct: a macro's own name, read further on in it",
-    ),
-    (
         "portable/riscv/src/instructions.rs::_restore",
         1,
         "correct: a guard held to the end of its scope: it restores the interrupt enable",
@@ -7515,8 +7478,6 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
         1,
         BY_EXCEPTION_PATH,
     ),
-    ("portable/memory/src/init_in_place.rs", 1, IN_ITS_HOME),
-    ("portable/memory/src/placed.rs", 1, IN_ITS_HOME),
 ];
 /// S7: compatibility layers (`#[serde(default)]`, `#[serde(alias)]`,
 /// `#[deprecated]`, a renamed re-export `pub use … as …`), by file with
@@ -10306,12 +10267,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the cell carries a reference to its value / the cell lends its value to one call at a time / the winning exchange lends the only reference",
     ),
     (
-        "portable/memory/src/init_in_place.rs",
-        "unsafe_code",
-        3,
-        "only the placement macro creates field guards / the guard owns this initialized field / the placement macro owns this field's storage",
-    ),
-    (
         "portable/memory/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
@@ -10340,24 +10295,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         5,
         "Acquire observed the immutable initialized payload / READY ends every write of the cell / exclusive reset owns the initialized retained value / one immutable value follows Release publication / the winning writer owns the unpublished cell",
-    ),
-    (
-        "portable/memory/src/placed.rs",
-        "clippy::disallowed_types",
-        1,
-        "the loan passes the value's destruction to its caller with the pointer: nothing is forgotten",
-    ),
-    (
-        "portable/memory/src/placed.rs",
-        "clippy::expect_used",
-        1,
-        "internal invariant: the placement macros project fields of a live parent, whose pointers are non-null",
-    ),
-    (
-        "portable/memory/src/placed.rs",
-        "unsafe_code",
-        1,
-        "the owner tracks initialization of borrowed storage",
     ),
     (
         "portable/memory/src/request_slot.rs",

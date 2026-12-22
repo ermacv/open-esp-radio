@@ -9,10 +9,9 @@
 //! are dropped before the loads under the suspension, whose words are then
 //! the second page's only if they came from the flash.
 
-use oer_chips_esp32s31_drivers_flash::BootReader;
+use oer_chips_esp32s31_drivers_flash::{BootReader, WINDOW};
 use oer_chips_esp32s31_hal::system::boot::{
-    CACHE_GEOMETRY, CACHE_SYNC, COMMAND_WAIT, CacheRegisters, FLASH_MMU_WINDOW, FlashGeometry,
-    SUSPEND_WAITS,
+    CACHE_GEOMETRY, CACHE_SYNC, COMMAND_WAIT, CacheRegisters, FlashGeometry, SUSPEND_WAITS,
 };
 use oer_chips_esp32s31_hal::system::root::FlashParts;
 use oer_chips_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController, Page};
@@ -92,7 +91,7 @@ impl Place {
     /// The request's place; `None` outside the window, or not at a flash
     /// page.
     pub fn of(request: ReadShut) -> Option<Self> {
-        if request.offset % PAGE_BYTES != 0 || request.offset >= FLASH_MMU_WINDOW.page_bytes {
+        if request.offset % PAGE_BYTES != 0 || request.offset >= WINDOW.page_bytes() {
             return None;
         }
         Some(Self {
@@ -100,18 +99,18 @@ impl Place {
             first: U32::new(u32::from(request.first)).ok()?,
             second: U32::new(u32::from(request.second)).ok()?,
             offset: request.offset,
-            address: FLASH_MMU_WINDOW
-                .page_bytes
+            address: WINDOW
+                .page_bytes()
                 .checked_mul(u32::from(request.entry))
                 .and_then(|page| page.checked_add(request.offset))
-                .and_then(|offset| FLASH_MMU_WINDOW.virtual_base.checked_add(offset))?,
+                .and_then(|offset| WINDOW.virtual_base().checked_add(offset))?,
         })
     }
 
     /// The flash's address of the reads in `page`.
     fn flash(&self, page: Page) -> Option<u32> {
         page.get()
-            .checked_mul(FLASH_MMU_WINDOW.page_bytes)?
+            .checked_mul(WINDOW.page_bytes())?
             .checked_add(self.offset)
     }
 }
@@ -213,13 +212,12 @@ fn reads(
         (place.second, &mut pages.second_by_command),
     ] {
         let mut from = place.flash(page).ok_or(ShutFailure::Command)?;
+        // The flash up to the page's end, the bound of its reads: the page is
+        // one the MMU can name.
+        let flash = FlashGeometry {
+            capacity: from.checked_add(PAGE_BYTES).ok_or(ShutFailure::Command)?,
+        };
         for half in words {
-            // The bound of the read's address: the MMU's own.
-            let flash = FlashGeometry {
-                capacity: FLASH_MMU_WINDOW
-                    .page_bytes
-                    .saturating_mul(FLASH_MMU_WINDOW.physical_pages),
-            };
             flash::read::<BootReader, _, _>(&mut port, flash, from, half, COMMAND_WAIT, &deadline)
                 .map_err(|_| ShutFailure::Command)?;
             from = from.wrapping_add(HALF_WORDS as u32 * 4);

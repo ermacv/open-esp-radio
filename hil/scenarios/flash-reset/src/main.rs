@@ -41,7 +41,7 @@ const SCENARIO: Scenario = Scenario::new("flash-reset", "esp32s31-flash-reset", 
 /// word of the window.
 const ANSWER: Duration = Duration::from_secs(5);
 
-/// The flash MMU's entries (`FLASH_MMU_WINDOW.entries`).
+/// The flash MMU's entries (`oer_chips_esp32s31_drivers_flash::WINDOW`).
 const ENTRIES: u16 = 1024;
 
 /// `MMU_ITEM_CONTENT.VALID` (`spi-mem-c.toml`, bit 12) and `PADDR` (bits

@@ -613,26 +613,6 @@ Timer registration wakes the task to register after the enclosing access
 ends; timer service leaves its alarm state untouched when refused. No
 interrupt masking, waiting or lock is used.
 
-Its `init_in_place!` macro writes a complete struct into exclusively borrowed
-`MaybeUninit` storage, one field at a time. An unused constructor checks field
-completeness, uniqueness and visibility. Cleanup guards retain initialized fields until
-the complete value is published; unaligned access also supports packed
-structs. The returned loan retains the storage lifetime. Caller expressions
-run outside the macro's unsafe context, and callers keep `forbid(unsafe_code)`.
-The macro resolves storage and pointer operations through its defining crate,
-so a caller cannot replace them by shadowing `core`.
-Nested `field => initializer` placement lends that field as `MaybeUninit` only
-after checking its alignment. The returned valid reference must have exactly
-the destination address before a cleanup guard or the whole struct is exposed.
-Thus a callback cannot substitute another allocation for an unwritten field.
-Cached SPSC placement initializes its cursor words directly and composes with
-this nested form in the Wi-Fi RX arena; compact P1/P2 queues retain their layout.
-
-`Placed::replace_into` swaps two distinct, exclusively owned initialized
-values directly between their places, then drops the previous destination in
-the consumed loan's storage. If that destructor unwinds, the new destination
-remains initialized and exclusively owned.
-
 `oer-portable-hand-over`'s `AffineSpscQueue` is its one `unsafe` home: its
 slots are entered by the side its cursors name. The latch, the question and
 the circulation's own module forbid `unsafe`. A cell is written at one site,
@@ -789,15 +769,15 @@ needs:
   its own read-only flash sections.
 - The PSRAM's driver (`oer-chips-esp32s31-drivers-psram`) takes the reset
   root's PSRAM MMU (`PsramMmu`, its one fixed-place owner) by value and runs
-  the cold bring-up over the devices it is lent. The family's `psram::map`
-  alone creates `MappedPsram<R>`, with private fields and the same owner;
-  failure retains it in `PsramError<R>`, and the driver gives it back in
-  `NotMapped`. The driver's private `PsramMemory` adapter fixes the MMU
-  window (the chip facts' rendered base, the PAC's entries and page field),
-  so caller-supplied geometry cannot authorize a slice at an arbitrary
-  address. Its `bring_up` consumes the witness, retires the MMU's owner and
-  creates one `&'static mut [u8]`, at its single unsafe site; no public
-  function makes a slice from a witness. Observed ranges and other owners
+  the cold bring-up over the devices it is lent. Its private `start`
+  alone makes the mapping's value, the MMU's owner with the range it mapped;
+  a failure gives the owner back in `NotMapped`. The MMU's window is a
+  constant of the driver's private table (the chip facts' rendered base, the
+  PAC's entries and page field), so caller-supplied geometry cannot
+  authorize a slice at an arbitrary address. Its `bring_up` consumes the
+  mapping's value, retires the MMU's owner and creates one
+  `&'static mut [u8]`, at its single unsafe site; no public function takes
+  or gives that value. Observed ranges and other owners
   cannot authorize that loan. Chip UI twins
   (`chips/esp32s31/drivers/psram/tests/chip-ui`) check these ownership
   boundaries. The safe `stage`

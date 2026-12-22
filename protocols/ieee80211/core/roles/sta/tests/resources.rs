@@ -50,15 +50,17 @@ impl<'id> StaTypes for Types<'id> {
     type AirDenied = ();
     type RxMeta = RxMeta;
 }
-fn construct<'id, const G: usize>(
+fn construct<'p, 'id, const G: usize>(
+    station: &'p mut core::mem::MaybeUninit<Station<'id, Types<'id>, Caps, Callbacks>>,
     config: StaConfig<Caps, Callbacks>,
     place: LeasePlace<'id>,
     absence: AbsencePlace<'id>,
 ) -> (
-    Station<'id, Types<'id>, Caps, Callbacks>,
+    oer_portable_memory::Occupied<'p, Station<'id, Types<'id>, Caps, Callbacks>>,
     oer_protocols_ieee80211_core_roles_sta::machine::StaCommandCredits<'id>,
 ) {
-    Station::new::<G>(
+    Station::build::<G>(
+        station,
         config,
         StationResources {
             place,
@@ -81,6 +83,6 @@ impl oer_protocols_ieee80211_core_roles_sta::machine::StaCallbacks for Callbacks
 
 #[test]
 fn a_station_builds_from_its_places_and_one_group_key() {
-    let constructor: fn(_, _, _) -> _ = construct::<1>;
+    let constructor: fn(_, _, _, _) -> _ = construct::<1>;
     core::hint::black_box(constructor);
 }

@@ -49,8 +49,7 @@ use crate::{
     radio::modem::SharedRadioRegisters,
     radio::phy::{RadioPhyRegisters, registration::PhyRegistration, route::PhyRouteState},
     system::boot::{
-        AnalogBus, CacheRegisters, FLASH_MMU_WINDOW, FlashParts as BootFlashParts, LpFastClock,
-        MmuWindow, PsramParts, Soc,
+        AnalogBus, CacheRegisters, FlashParts as BootFlashParts, LpFastClock, PsramParts, Soc,
     },
     system::owner::WifiInterruptBanks,
     system::platform::{
@@ -199,7 +198,6 @@ impl Root {
                 controller: oer_chips_esp32s31_ip_spi_mem_c_block::FlashController::new(spi0_flash),
                 port: oer_chips_esp32s31_ip_spi1_mem_c_block::FlashCommandPort::new(spi1_flash),
             },
-            flash_window: FLASH_MMU_WINDOW,
             frequency_counter: oer_chips_esp32s31_ip_timg_block::FrequencyCounter::new(
                 slow_clock_calibration.timg0_calibration,
             ),
@@ -408,8 +406,6 @@ pub struct Bootstrap {
     pub cache: CacheRegisters,
     /// The flash's two controllers, for its driver.
     pub flash: BootFlashParts,
-    /// The flash MMU's window.
-    pub flash_window: MmuWindow,
     /// Timer group zero's frequency counter, which measures RC_SLOW.
     pub frequency_counter: oer_chips_esp32s31_ip_timg_block::FrequencyCounter,
     /// The frequency counter's target word.

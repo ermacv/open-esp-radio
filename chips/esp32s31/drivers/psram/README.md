@@ -8,12 +8,12 @@ and lent as one `&'static mut [u8]`.
 
 `bring_up` is lent the devices (`PsramDevices`, the analog bus off: it
 switches it on for the memory PLL's analog setting alone) and takes the
-PSRAM MMU (`PsramMmu`, its one fixed-place owner) by value. The family's
-`psram::map` alone makes the mapping's witness; the driver consumes it,
-retires the MMU's owner and makes the slice, its one unsafe site
-([docs/unsafe.md](../../../../docs/unsafe.md)). Every failure before the
-loan gives the owner back (`NotMapped`). No public function makes a slice
-from a witness; the chip UI twins in `tests/chip-ui` hold it.
+PSRAM MMU (`PsramMmu`, its one fixed-place owner) by value. It maps
+the PSRAM's size through the family's `mmu::map`, drops the window's data
+cache lines, retires the MMU's owner and makes the slice, its one unsafe
+site ([docs/unsafe.md](../../../../docs/unsafe.md)). Every failure before
+the loan gives the owner back (`NotMapped`). No public function makes a
+slice from a range; the chip UI twins in `tests/chip-ui` hold it.
 
 The profile (`PsramProfile::octal`) takes the board's size and the memory
 PLL's analog setting; the supply, the two bus clocks' divider (the memory

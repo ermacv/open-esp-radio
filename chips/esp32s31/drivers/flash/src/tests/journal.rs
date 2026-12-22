@@ -15,7 +15,7 @@ use core::cell::Cell;
 use std::{vec, vec::Vec};
 
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, ClockGate, FlashClock, Reset};
-use oer_chips_esp32s31_ip_spi_mem_c_block::FlashController;
+use oer_chips_esp32s31_ip_spi_mem_c_block::{EntryIndex, FlashController, PHYSICAL_PAGES, Page};
 use oer_chips_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
 use oer_chips_esp32s31_ip_spi1_mem_c_model::{CommandPort as PortModel, Completion, DATA_WORDS};
 use oer_chips_esp32s31_pac::{
@@ -38,7 +38,7 @@ use oer_chips_family_boot::{
         TUNING_SCRATCH_WORDS, TakeWaits, TuningOwners, TuningRegion, TuningWaits, Words, XipWindow,
         take, tune,
     },
-    mmu::{self, MmuFailure, MmuTarget, MmuWindow},
+    mmu::{self, MmuFailure, MmuRegisters, MmuWindow},
     wait::{BootDeadline, BootWait},
 };
 use oer_portable_address_space::Offset;
@@ -51,7 +51,7 @@ use oer_tools_test_journal::{
     offset,
 };
 
-use crate::{BootReader, Flash, InputTiming};
+use crate::{BootReader, Flash, InputTiming, WINDOW};
 
 use super::Ticking;
 
@@ -579,9 +579,7 @@ fn a_take_that_finds_either_controller_otherwise_resets_both_and_sets_both_up() 
             assert_eq!(
                 mmu::map(
                     &mut flash,
-                    WINDOW,
-                    MmuTarget::Flash,
-                    0x4003_0000,
+                    WINDOW.virtual_base() + 0x3_0000,
                     0x7_0000,
                     0x1_0000,
                 )
@@ -609,8 +607,12 @@ fn a_take_that_finds_either_controller_otherwise_resets_both_and_sets_both_up() 
         board.assert_set_up();
         // The MMU's entry is as it was mapped.
         assert_eq!(
-            mmu::physical_address(&mut board.flash(), WINDOW, MmuTarget::Flash, 0x4003_0010),
-            Ok(0x7_0010),
+            board
+                .flash()
+                .controller
+                .read_entry(EntryIndex::constant::<3>())
+                .map(Page::get),
+            Some(7),
             "{name}"
         );
 
@@ -909,56 +911,80 @@ fn sweep_steps_keep_their_source_s_order(writes: &[(Region, usize, u32)]) {
     assert_eq!(cache_dummies, expected);
 }
 
-const WINDOW: MmuWindow = MmuWindow {
-    virtual_base: 0x4000_0000,
-    page_bytes: 0x1_0000,
-    first_entry: 0,
-    entries: 1024,
-    physical_pages: 2048,
-};
+/// The driver's table behind a window an entry longer and of twice its
+/// pages: what no caller of the family's mapping can name of the
+/// driver's own. `BLIND` finds every entry free without asking.
+struct Wide<'a, const BLIND: bool>(Flash<Placed<'a>, Placed<'a>>);
+
+impl<const BLIND: bool> MmuRegisters for Wide<'_, BLIND> {
+    const WINDOW: MmuWindow = match MmuWindow::new(
+        WINDOW.virtual_base(),
+        WINDOW.page_bytes(),
+        WINDOW.entries() + 1,
+        2 * PHYSICAL_PAGES,
+    ) {
+        Some(window) => window,
+        None => panic!("the test's window"),
+    };
+    fn read_entry(&mut self, access: Access<'_>, index: u16) -> mmu::Entry {
+        if BLIND {
+            return mmu::Entry::Free;
+        }
+        self.0.read_entry(access, index)
+    }
+    fn write_entry(&mut self, access: Access<'_>, index: u16, page: u32) {
+        self.0.write_entry(access, index, page);
+    }
+}
 
 #[test]
-fn a_flash_entry_maps_flash_only_and_an_invalid_one_is_never_page_zero() {
+fn a_flash_entry_maps_its_page_and_an_invalid_one_is_free_for_page_zero() {
+    let board = Board::after_the_loader(START_CLOCK);
+    let mut flash = board.flash();
+    let base = WINDOW.virtual_base();
+    // An invalid entry's word names page 0: it is written all the same.
+    assert!(mmu::map(&mut flash, base, 0, 0x1_0000).is_ok());
+    assert!(board.spi0_view().read_mmu_item_content().valid());
+
     let board = Board::after_the_loader(START_CLOCK);
     let mut flash = board.flash();
     assert_eq!(
-        mmu::physical_address(&mut flash, WINDOW, MmuTarget::Flash, 0x4000_1234),
-        Err(BootFailure::Mmu(MmuFailure::Unmapped))
-    );
-    assert_eq!(
-        mmu::map(
-            &mut flash,
-            WINDOW,
-            MmuTarget::Flash,
-            0x4003_0000,
-            0x7_0000,
-            0x1_0000
-        )
-        .map(|mapped| mapped.len),
+        mmu::map(&mut flash, base + 0x3_0000, 0x7_0000, 0x1_0000).map(|mapped| mapped.len),
         Ok(0x1_0000)
-    );
-    assert_eq!(
-        mmu::physical_address(&mut flash, WINDOW, MmuTarget::Flash, 0x4003_0010),
-        Ok(0x7_0010)
     );
     let view = board.spi0_view();
     let content = view.read_mmu_item_content();
     assert!(content.valid() && !content.sensitive());
     assert_eq!(content.paddr().get(), 7);
     assert_eq!(view.read_spi_mem_mmu_item_index().spi_mmu_item_index(), 3);
+}
 
+#[test]
+fn a_page_past_the_field_maps_nothing_and_an_index_past_the_table_touches_no_word() {
+    let base = WINDOW.virtual_base();
+    let page = WINDOW.page_bytes();
     let board = Board::after_the_loader(START_CLOCK);
     assert_eq!(
         mmu::map(
-            &mut board.flash(),
-            WINDOW,
-            MmuTarget::Psram,
-            0x4000_0000,
-            0,
-            0x1_0000
+            &mut Wide::<false>(board.flash()),
+            base,
+            PHYSICAL_PAGES * page,
+            page
         ),
         Err(BootFailure::Mmu(MmuFailure::Readback)),
-        "a PSRAM target is written invalid"
+        "a page past the page field is written invalid"
     );
     assert!(!board.spi0_view().read_mmu_item_content().valid());
+
+    let past = base + u32::from(WINDOW.entries()) * page;
+    let from = board.entries();
+    assert_eq!(
+        mmu::map(&mut Wide::<false>(board.flash()), past, 0, page),
+        Err(BootFailure::Mmu(MmuFailure::Occupied)),
+    );
+    assert_eq!(
+        mmu::map(&mut Wide::<true>(board.flash()), past, 0, page),
+        Err(BootFailure::Mmu(MmuFailure::Readback)),
+    );
+    assert_eq!(board.entries(), from, "no word read or written");
 }

@@ -158,7 +158,6 @@ pub struct Owners<B: BootProfile> {
     pub psram: B::Psram,
     pub cache: B::Cache,
     pub flash: B::Flash,
-    pub flash_window: mmu::MmuWindow,
     pub watchdogs: B::WatchdogParts,
     pub slow_clock: B::SlowClock,
 }
@@ -234,7 +233,6 @@ where
         psram,
         mut cache,
         mut flash,
-        flash_window,
         watchdogs,
         mut slow_clock,
     } = B::split(root);
@@ -288,7 +286,6 @@ where
         &deadline,
     ));
     let flash_image = mmu::FlashImage {
-        window: flash_window,
         offset: resources.flash_image,
     };
     let span_end = resources.tuning_reference.as_ptr_range().end.addr() as u32;
