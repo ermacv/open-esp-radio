@@ -61,7 +61,6 @@ pub mod join;
 pub mod link;
 pub mod link_monitor;
 pub mod machine;
-mod pool;
 pub mod power_save;
 pub mod receive;
 pub mod request;
@@ -70,7 +69,6 @@ pub mod time;
 pub mod twt;
 
 pub mod association;
-pub mod data;
 pub mod epoch;
 pub mod events;
 

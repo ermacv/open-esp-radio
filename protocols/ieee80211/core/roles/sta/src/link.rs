@@ -5,13 +5,17 @@
 //! [`LinkAction::HandOver`]): its transmit numbers ([`TxNumbers`]: each
 //! TID's QoS sequence space, the station's own space, which management
 //! frames and non-QoS data share, and the pairwise key's CCMP packet
-//! numbers), its receive admission ([`RxLink`]: own address, BSSID,
-//! protection and the CCMP replay epoch) and the data plane's state of the
+//! numbers), whether it is protected, and the data plane's state of the
 //! link ([`DataLink`]). From then on the holder numbers both the data and
-//! the station's own frames ([`FrameNumber::Link`]) and admits received
-//! data without the station: data MSDUs go to the network, EAPOL to the
-//! station ([`Station::eapol`]), management frames to the station
-//! ([`Station::receive`]). The station tells the holder when the link stops
+//! the station's own frames ([`FrameNumber::Link`]).
+//!
+//! What the link receives is the data engine's
+//! (`oer-protocols-ieee80211-core-datapath`): it checks a frame's address,
+//! key, packet number and retries once, gives the network its data, and the
+//! station its management frames and EAPOL ([`Station::receive`]). The
+//! station keeps no check of its own beside it.
+//!
+//! The station tells the holder when the link stops
 //! and starts carrying data ([`LinkAction::Hold`], [`LinkAction::Release`]:
 //! sleep, absences and the key confirmation), each change of a TID's
 //! transmit agreement ([`LinkAction::Agreement`]) and when it wants the link
@@ -29,38 +33,21 @@
 //! more data of that TID until the request comes or the link is released
 //! again, so the number the request names is the next data MPDU's.
 //!
-//! A group key's replay lane is switched only by that key's installation
-//! end: the holder applies the end to its replay epoch
-//! ([`LinkHandover::group_terminal`]) before it hands the end to the
-//! station.
-//!
-//! [`Station::eapol`]: crate::machine::Station::eapol
 //! [`Station::receive`]: crate::machine::Station::receive
 //! [`Station::link_returned`]: crate::machine::Station::link_returned
 //! [`Station::tx_sequence`]: crate::machine::Station::tx_sequence
 
-use oer_protocols_ieee802_wire::EtherType;
 use oer_protocols_ieee80211_contracts_port::{
-    Ieee80211Capabilities, RxMetadata, StorageTooShort, SupportedEdca,
+    Ieee80211Capabilities, StorageTooShort, SupportedEdca,
 };
-use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayEpoch;
-use oer_protocols_ieee80211_core_upper_mac::receive::{AdmittedData, Integrity, RxDropReason};
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
-use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
-use oer_protocols_ieee80211_wire::data::MsduParts;
-use oer_protocols_ieee80211_wire::eapol::PAE_GROUP_ADDRESS;
-use oer_protocols_ieee80211_wire::frame::{DecodedHeader, MacHeader};
+use oer_protocols_ieee80211_wire::frame::MacHeader;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 pub use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
-use crate::data::MsduDelivery;
 use crate::epoch::LinkEpoch;
-use crate::machine::{
-    EapolProtection, StaCallbacks, StaEapol, StaFrame, StaInput, StaReceived, StaRxError,
-    StaTransmit, StaTypes, Station, TxRefusal, sta_frame,
-};
-use crate::receive::{Received, sort};
+use crate::machine::{StaFrame, StaTransmit, TxRefusal, sta_frame};
 use oer_protocols_ieee80211_core_datapath::numbers::{LinkSpace, TxNumbers};
 use oer_protocols_ieee80211_core_datapath::plane::{DataLink, TxWindow};
 
@@ -162,158 +149,9 @@ fn renumber<K: Ieee80211Capabilities>(
     Ok(())
 }
 
-/// The link's receive admission: the station's own address, the BSSID, how
-/// the profile protects the link and the replay check of the association's
-/// keys.
-pub struct RxLink {
-    address: OwnAddress,
-    bssid: Bssid,
-    protection: LinkProtection,
-    replay: Option<CcmpRxReplayEpoch>,
-    /// The station's RSN failed on an EAPOL frame of the link: the link
-    /// gives no more data until it returns.
-    faulted: bool,
-}
-
-impl RxLink {
-    pub(crate) const fn new(
-        address: OwnAddress,
-        bssid: Bssid,
-        protection: LinkProtection,
-        replay: Option<CcmpRxReplayEpoch>,
-    ) -> Self {
-        Self {
-            address,
-            bssid,
-            protection,
-            replay,
-            faulted: false,
-        }
-    }
-
-    /// The station's own address.
-    pub const fn address(&self) -> OwnAddress {
-        self.address
-    }
-
-    /// Admit one received data frame of the link at `integrity`: the
-    /// replay check passes it once, then each MSDU goes on, EAPOL to
-    /// `eapol` and data to `deliver` while the link carries data. A frame
-    /// refused for a typed reason keeps the MSDUs delivered before it.
-    pub(crate) fn receive<'f, S>(
-        &mut self,
-        header: DecodedHeader<'f>,
-        frame: &'f [u8],
-        integrity: Integrity,
-        carriage: Carriage,
-        mut deliver: impl FnMut(MsduDelivery<'f>),
-        mut eapol: impl FnMut(&'f [u8], EapolProtection) -> Result<StaEapol, StaRxError<S>>,
-    ) -> Result<StaReceived, StaRxError<S>> {
-        let admitted = AdmittedData::admit(
-            header,
-            self.address,
-            self.bssid,
-            integrity,
-            self.replay.as_mut(),
-        )?;
-        let mut received = StaReceived::Data;
-        for msdu in msdus(&admitted, self.address, self.protection)? {
-            match msdu? {
-                None => {}
-                Some(LinkMsdu::Eapol {
-                    payload,
-                    protection,
-                }) => {
-                    if eapol(payload, protection)? == StaEapol::Faulted {
-                        self.faulted = true;
-                    }
-                    received = StaReceived::Input;
-                }
-                Some(LinkMsdu::Data(parts)) => {
-                    if carriage == Carriage::Held || self.faulted {
-                        return Err(RxDropReason::NotConnected.into());
-                    }
-                    deliver(MsduDelivery::locate(frame, parts).ok_or(RxDropReason::Payload)?);
-                }
-            }
-        }
-        Ok(received)
-    }
-
-    pub(crate) fn into_replay(self) -> Option<CcmpRxReplayEpoch> {
-        self.replay
-    }
-
-    /// The replay check, for a test to change its keys.
-    #[cfg(test)]
-    pub(crate) fn replay_mut(&mut self) -> Option<&mut CcmpRxReplayEpoch> {
-        self.replay.as_mut()
-    }
-}
-
-/// One MSDU of an admitted data frame, as the station's link takes it.
-pub(crate) enum LinkMsdu<'f> {
-    /// An EAPOL frame for the station.
-    Eapol {
-        /// Its EAPOL packet.
-        payload: &'f [u8],
-        /// How the MPDU that carried it was protected.
-        protection: EapolProtection,
-    },
-    /// Data for the network.
-    Data(MsduParts<'f>),
-}
-
-/// The MSDUs of `admitted`, a frame to the station at `address` of a link
-/// the profile protects or not (`protection`): an unprotected EAPOL frame of
-/// a protected link that names neither the station nor the PAE group goes
-/// nowhere (`None`), and unprotected data of a protected link is refused.
-pub(crate) fn msdus<'f, S>(
-    admitted: &AdmittedData<'f>,
-    address: OwnAddress,
-    protection: LinkProtection,
-) -> Result<impl Iterator<Item = Result<Option<LinkMsdu<'f>>, StaRxError<S>>> + 'f, StaRxError<S>> {
-    let frame_protected = admitted.protected();
-    let protected = protection == LinkProtection::Ccmp;
-    Ok(admitted.msdus()?.map(move |parts| {
-        let parts = parts?;
-        if parts.ether_type == EtherType::EAPOL {
-            if protected
-                && !frame_protected
-                && parts.destination != address.get()
-                && parts.destination != PAE_GROUP_ADDRESS
-            {
-                return Ok(None);
-            }
-            return Ok(Some(LinkMsdu::Eapol {
-                payload: parts.payload,
-                protection: if frame_protected {
-                    EapolProtection::Pairwise
-                } else {
-                    EapolProtection::Open
-                },
-            }));
-        }
-        if protected && !frame_protected {
-            return Err(RxDropReason::Protection.into());
-        }
-        Ok(Some(LinkMsdu::Data(parts)))
-    }))
-}
-
-/// What the link's holder did with a received frame.
-#[derive(Debug, Eq, PartialEq)]
-pub enum LinkRx<S> {
-    /// It is not a data frame of the link: the station takes it
-    /// ([`Station::receive`](crate::machine::Station::receive)).
-    Station,
-    /// The link took it: what it was to the station, or why it was refused.
-    Taken(Result<StaReceived, StaRxError<S>>),
-}
-
 /// The link a station hands over at connect: its connection, the data
 /// plane's state of it (`None` for a BSSID the station sends no data to),
-/// its transmit numbers and its receive admission. The holder keeps it
+/// its transmit numbers and how it is protected. The holder keeps it
 /// until the station asks for it back ([`Self::into_return`]).
 pub struct LinkHandover<P, K> {
     epoch: LinkEpoch,
@@ -322,7 +160,7 @@ pub struct LinkHandover<P, K> {
     /// The holder's pairwise key, whose packet numbers the link's protected
     /// frames draw; `None` on an open connection.
     key: Option<P>,
-    rx: RxLink,
+    protection: LinkProtection,
     /// Whether the link carries data now, as the station last said.
     carriage: Carriage,
 }
@@ -332,14 +170,14 @@ impl<K: Ieee80211Capabilities> LinkHandover<(), K> {
         epoch: LinkEpoch,
         data: Option<DataLink<K>>,
         numbers: TxNumbers,
-        rx: RxLink,
+        protection: LinkProtection,
     ) -> Self {
         Self {
             epoch,
             data,
             numbers,
             key: None,
-            rx,
+            protection,
             carriage: Carriage::Held,
         }
     }
@@ -353,7 +191,7 @@ impl<K: Ieee80211Capabilities> LinkHandover<(), K> {
             data,
             numbers,
             key: _none,
-            rx,
+            protection,
             carriage,
         } = self;
         // The station hands over no key.
@@ -362,7 +200,7 @@ impl<K: Ieee80211Capabilities> LinkHandover<(), K> {
             data,
             numbers,
             key,
-            rx,
+            protection,
             carriage,
         }
     }
@@ -370,7 +208,7 @@ impl<K: Ieee80211Capabilities> LinkHandover<(), K> {
     /// Whether the link is protected: its holder adds its pairwise key
     /// ([`Self::with_key`]).
     pub const fn protection(&self) -> LinkProtection {
-        self.rx.protection
+        self.protection
     }
 }
 
@@ -458,116 +296,12 @@ impl<P, K: Ieee80211Capabilities> LinkHandover<P, K> {
         (&mut self.numbers, self.key.as_mut())
     }
 
-    /// The link's receive admission.
-    pub const fn rx(&self) -> &RxLink {
-        &self.rx
-    }
-
-    /// The link's replay check, for a test to play received frames on.
-    #[cfg(test)]
-    pub(crate) fn replay_mut(&mut self) -> Option<&mut CcmpRxReplayEpoch> {
-        self.rx.replay_mut()
-    }
-
-    /// Take one received frame with its `meta`: a data frame of the link is
-    /// admitted here, its data MSDUs go to `deliver` while the link carries
-    /// data and its EAPOL frames to `eapol`, the station's
-    /// [`Station::eapol`](crate::machine::Station::eapol); any other frame is
-    /// the station's.
-    ///
-    /// `header` is the frame's MAC header as its receive buffer decoded it
-    /// ([`RxBuffer::header`](oer_protocols_ieee80211_contracts_port::RxBuffer::header)),
-    /// `None` for one that does not decode, which is the station's.
-    pub fn receive<'f, M: RxMetadata, S>(
-        &mut self,
-        header: Option<DecodedHeader<'f>>,
-        meta: &M,
-        deliver: impl FnMut(MsduDelivery<'f>),
-        eapol: impl FnMut(&'f [u8], EapolProtection) -> Result<StaEapol, StaRxError<S>>,
-    ) -> LinkRx<S> {
-        let header = match header.map(sort) {
-            Some(Received::Data(header)) => header,
-            Some(Received::Management(_)) | None => return LinkRx::Station,
-        };
-        let frame = header.frame();
-        LinkRx::Taken(self.rx.receive(
-            header,
-            frame,
-            crate::data::integrity(meta.common()),
-            self.carriage,
-            deliver,
-            eapol,
-        ))
-    }
-
-    /// Apply a group key operation's end to the link's replay epoch before
-    /// the station takes it: an installation, replacement or selection of
-    /// the link's connection switches its key ID's replay lane to the new
-    /// key (the old installation keeps its lane for the station), a
-    /// replacement of another key ID ends that ID's lane, and the removal of
-    /// an active key ends its lane. Any other input is left as it is.
-    pub fn group_terminal<T: StaTypes, C: StaCallbacks>(
-        &mut self,
-        station: &mut Station<'_, T, K, C>,
-        input: &StaInput<'_, T, K>,
-    ) {
-        let StaInput::GroupKeyEnded { place } = input else {
-            return;
-        };
-        if let Some(lane) = station.group_lane(*place) {
-            self.group_lane(lane);
-        }
-    }
-
-    /// Apply the end of the group change `lane` names to the link's replay
-    /// epoch, as [`Self::group_terminal`] does for the station's input: the
-    /// station's record of the change, before the station takes its end.
-    pub(crate) fn group_lane(&mut self, lane: GroupLane<'_>) {
-        let Some(replay) = self.rx.replay.as_mut() else {
-            return;
-        };
-        match lane {
-            GroupLane::Installed(pending) => {
-                if pending.epoch == self.epoch {
-                    pending.activate(replay);
-                }
-            }
-            GroupLane::Selected(pending) => {
-                if pending.install.epoch == self.epoch {
-                    pending.install.activate(replay);
-                }
-            }
-            GroupLane::Replaced(pending) => {
-                if pending.install.epoch == self.epoch {
-                    if let Some(retired) = pending.retired_lane() {
-                        replay.remove_group(retired);
-                    }
-                    pending.install.activate(replay);
-                }
-            }
-            GroupLane::Removed(pending) => {
-                if pending.active() {
-                    replay.remove_group(pending.key_id);
-                }
-            }
-        }
-    }
-
-    /// The station's RSN failed on an EAPOL frame of the link that its
-    /// holder handed it: the link gives no more data until it returns.
-    pub fn eapol_faulted(&mut self) {
-        self.rx.faulted = true;
-    }
-
     /// An open link of the connection `sequence` for a host test of its
-    /// holder: own `address`, `bssid`, the profile's protection
-    /// (`protection`), QoS sequence spaces for a `qos` peer, the holder's
-    /// pairwise `key`, and the data plane's state of it.
+    /// holder: its `protection`, QoS sequence spaces for a `qos` peer, the
+    /// holder's pairwise `key`, and the data plane's state of it.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_test(
         sequence: u64,
-        address: OwnAddress,
-        bssid: Bssid,
         protection: LinkProtection,
         qos: oer_protocols_ieee80211_wire::data::PeerQos,
         key: Option<P>,
@@ -582,7 +316,7 @@ impl<P, K: Ieee80211Capabilities> LinkHandover<P, K> {
                     .then_some([SequenceCounter::new(SequenceNumber::ZERO); 8]),
             ),
             key,
-            rx: RxLink::new(address, bssid, protection, None),
+            protection,
             carriage: Carriage::Held,
         }
     }
@@ -591,47 +325,22 @@ impl<P, K: Ieee80211Capabilities> LinkHandover<P, K> {
     /// frames again. The holder keeps its key.
     pub fn into_return(self) -> (LinkReturn, Option<P>) {
         let (station, tids) = self.numbers.into_parts();
-        (
-            LinkReturn {
-                station,
-                tids,
-                rx: self.rx,
-            },
-            self.key,
-        )
+        (LinkReturn { station, tids }, self.key)
     }
 }
 
 /// The link as its holder gives it back
 /// ([`Station::link_returned`](crate::machine::Station::link_returned)): its
-/// sequence spaces, which go on in the station, and its receive admission.
+/// sequence spaces, which go on in the station.
 pub struct LinkReturn {
     pub(crate) station: SequenceCounter,
     pub(crate) tids: Option<[SequenceCounter; 8]>,
-    pub(crate) rx: RxLink,
-}
-
-/// The station's record of one group key change whose end the link's
-/// holder applies to the link's replay epoch ([`LinkHandover::group_lane`]).
-pub(crate) enum GroupLane<'a> {
-    /// An installation.
-    Installed(&'a mut crate::machine::PendingGroupKey),
-    /// A selection of a retained installation.
-    Selected(&'a mut crate::machine::PendingGroupSelection),
-    /// A replacement.
-    Replaced(&'a mut crate::machine::PendingGroupReplacement),
-    /// A removal.
-    Removed(&'a crate::machine::PendingGroupRemoval),
 }
 
 /// What the station tells its link's holder.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "the link moves by value from the station to its holder once per connection; the station has no allocator"
-)]
 pub enum LinkAction<K> {
-    /// Take the link: from now on the holder numbers the link's frames and
-    /// admits its data. It carries no data before a [`Self::Release`].
+    /// Take the link: from now on the holder numbers the link's frames. It
+    /// carries no data before a [`Self::Release`].
     HandOver(LinkHandover<(), K>),
     /// The link carries no data for now: the station sleeps, is away on
     /// another channel or its keys are not confirmed yet.

@@ -203,10 +203,12 @@ twice:
   window.
 
 The protected frames of an access point's clients are refused, `NoKey`,
-until the engine installs their keys. The station's machine
-(`oer-protocols-ieee80211-core-roles-sta`) still keeps a replay check of its
-own, and its table of group keys names operations the engine does not offer
-(a replacement in place, a selection); nothing joins the two.
+until the engine installs their keys. These checks are the only ones: the
+station's machine (`oer-protocols-ieee80211-core-roles-sta`) keeps none of its
+own, and asks for a group key's installation and removal by its key ID, as the
+engine offers them (`GroupKeyPlace`). Nothing joins the two yet: the machine
+hands its link over once it is connected, and the engine hears EAPOL and takes
+keys of a linked peer only, so the link is due from the association on.
 
 **The receive agreements of all peers are one store of the interface**,
 `upper-mac`'s `RxBlockAckStorage`: a station's one peer is its access point,

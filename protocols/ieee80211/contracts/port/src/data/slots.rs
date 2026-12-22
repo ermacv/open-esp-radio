@@ -331,29 +331,6 @@ impl<'p, 'id, I: InterfaceRole, L> LiveGroup<'p, 'id, I, L> {
         self.place.live_mut()
     }
 
-    /// Replace the installed key by `key` under `key_id`, and what the
-    /// holder keeps of it by `live`: the place stays installed.
-    pub fn replace<P: ControlCommands<'id>>(
-        &mut self,
-        port: &mut P,
-        key_id: GroupKeyId,
-        key: &Ccmp128Key,
-        live: L,
-    ) {
-        if let GroupState::Installed(installed, kept) = &mut self.place.state {
-            port.replace_group(Sealed::new(), installed, key_id, key);
-            *kept = live;
-        }
-    }
-
-    /// Make the installed key the one received under its ID: the place
-    /// stays installed.
-    pub fn select<P: ControlCommands<'id>>(&mut self, port: &mut P) {
-        if let GroupState::Installed(installed, _) = &self.place.state {
-            port.select_group(Sealed::new(), installed);
-        }
-    }
-
     /// Remove the installed key; what the holder kept of it goes to
     /// `ended`.
     pub fn remove<P: ControlCommands<'id>>(

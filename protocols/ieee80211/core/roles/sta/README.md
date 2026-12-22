@@ -45,7 +45,7 @@ at once.
 The station keeps no diagnostic counters and holds no sink. The calls that
 can lose or drop something (`Station::input`, `receive`, `poll_action` and
 `try_block_ack_reply`) take the caller's `&mut impl EventSink<StaEvent>`.
-They report a group table place returned to its full pool (`PlaceLost`), an RSN
+They report an RSN
 input dropped without a returned error (`RsnInputDropped`: key data that did
 not unwrap, fit or install, or a refused unwrap result) and each beacon or
 probe response the scan table took (`ScanBssObserved`), a connect's step
@@ -222,22 +222,20 @@ Module map:
   the BlockAckReq the plane names
   after a drop, owed again at that head when it goes unanswered. Other
   Block Ack actions stay with the receive agreements;
-- `data`: the connected station's received data: the network boundary's
-  checked `EthernetFrame` and the BSS's data MPDUs into MSDUs. No reorder,
-  replay check or power save yet;
+- `receive`: what the station takes of the air: a management frame, and the
+  EAPOL packets of a data frame of its access point. Any other data is the
+  data engine's, and so are the checks of a frame's packet number and of a
+  retry: the station has no second one beside them;
 - `link`: the connected station's link as it hands it to the holder that
   carries its data (`LinkAction::HandOver` with a `LinkHandover`). The
   holder keeps the link's numbers (`TxNumbers`: each TID's QoS sequence
   space, the station's own space, which management frames and non-QoS
   data share; the holder adds its own pairwise key with its CCMP packet
-  numbers, `LinkHandover::with_key`) and its receive admission (`RxLink`: own
-  address, BSSID, protection and the replay epoch). It numbers the data
+  numbers, `LinkHandover::with_key`). It numbers the data
   and every station frame of the link (`link::number`,
   `FrameNumber::Link`: the station writes zero, `link::number` writes
   the Sequence Number into the frame's header as it is submitted; its
-  packet number follows its rate), and admits received data without the
-  station (`LinkHandover::receive`): data to the network, EAPOL to
-  `Station::eapol`, management frames to `Station::receive`. The station
+  packet number follows its rate). The station
   holds and releases the link's data (`LinkAction::Hold`/`Release`: key
   confirmation, sleep, absences), tells each transmit agreement's change
   and each EDCA set the access point's beacons announce
@@ -252,12 +250,8 @@ Module map:
   station numbers on from. `Station::poll_link` gives the hand-over, hold,
   release and return the holder applies right after an input; every
   change also comes first from `Station::poll_action`. The pairwise key is
-  the engine's: the station removes it only after the link came back. A
-  group key's installation, replacement, selection or removal end switches
-  the replay lane in the link (`LinkHandover::group_terminal`, from the
-  station's own record of the operation) before the station takes it; the
-  station switches it itself only before its link exists. The service
-  returns the link before the station finishes;
+  the engine's: the station removes it only after the link came back. The
+  service returns the link before the station finishes;
 - the station's data transmission (the data plane over the port's two
   arenas), the link's numbers (`TxNumbers`) and the MAC's transmit queues
   are `oer-protocols-ieee80211-core-datapath`'s;
@@ -400,9 +394,8 @@ GTK wire IDs include zero. IEEE 802.11-2020, 12.7.2 (EAPOL-Key frames),
 defines the GTK KDE's two-bit KeyID. Frame addressing distinguishes PTK
 and GTK. The pinned
 [ESP-IDF parser](https://github.com/espressif/esp-idf/blob/4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d/components/wpa_supplicant/src/rsn_supp/wpa.c#L1064)
-also accepts all four IDs. `GroupKeyId::select` addresses four protocol
-records; the station's group table names a key by its place
-(`StaGroupPlace`), which the engine maps onto its hardware. The wire ID does not
+also accepts all four IDs. The station names a group key by its ID alone, and the engine finds it
+a place of its hardware. The wire ID does not
 prescribe a hardware slot layout or narrow the portable WPA2 receive contract. Legacy WPA/TKIP and mesh
 key-selection policies are outside this station's supported WPA2-CCMP mode.
 
@@ -429,15 +422,13 @@ needs reconciliation through TIM when an earlier PM=1 may have reached the
 access point. The Null retry budget is a `NonZeroU8` from its constant
 definition through the service's retry-plan limit.
 
-The link's holder admits a connected station's Data and EAPOL together
-(`LinkHandover::receive`) through MAC's checked `DecodedHeader` and
-`AdmittedData`; before the link exists, `Station::receive` admits the
-handshake's EAPOL the same way and refuses its data. The header owns the
-MAC/QoS/HT boundary; CCMP admission requires integrity evidence and commits
-replay once before EtherType dispatch, also while the link holds its data.
-The service delivers non-EAPOL MSDUs from this same admission and reports
-each checked protocol drop as an `RxFrameDropped` observation with its
-reason.
+`Station::receive` takes a management frame and an EAPOL frame of the access
+point, before the connection and in it. The data engine
+(`oer-protocols-ieee80211-core-datapath`) hands both over (`Told::frame`), an
+EAPOL frame once its key and packet number were checked; the station reads it
+through `AdmittedData`, which asks for the port's evidence of a protected one,
+and judges the EAPOL-Key frame by its MIC and its replay counter. Data is
+refused (`RxDropReason::Data`).
 Malformed A-MSDU subframes retain their error instead of disappearing from
 an iterator.
 
@@ -505,8 +496,8 @@ the original handshake deadline; Disabled starts Leave. There is no automatic
 M4 retry after an indeterminate result. A repeated authenticated M3 may advance
 its replay counter and group material, while the installed PTK and its replay
 frontier remain intact. Unchanged GTK material is acknowledged without another
-installation; changed GTK material follows the same install/replace terminal
-rules as connected rekeying.
+installation; changed GTK material follows the same rules as connected
+rekeying.
 `Indeterminate` ends the frame; Station treats it as unconfirmed. Neither it
 nor `ContentionLimit` trains rate selection.
 
@@ -537,19 +528,31 @@ withdrawal.
 
 `Station` keeps each key's progress across scan/join/handshake/leave
 transitions: the pairwise key is none, installing, installed or removing.
-The group table holds as many keys as `GROUPS` names, in installation order;
-one group operation runs at a time (install, replace, select, remove), and
-the station owes the next only after its end. A pending install reserves a
-place. With a free place the new GTK installs there; previous installations
-and their replay frontiers remain until eviction or Leave. A full table
-replaces the oldest non-current installation. The same algorithm applies to
-every capacity: if the only installed key is current, replacement consumes it
-atomically. Selecting retained material preserves its installation age and
-replay frontier. Leave removes every group key, one at a time, then the
-pairwise key once the group table is empty and the link came back.
+**At most one group key of a key ID is installed**, since a frame names its
+key by that alone, and as many in all as `GROUPS` names. A key the access point
+gives is installed so (`machine/group_keys.rs`):
+
+- it is installed already, the same material under the same ID: it is
+  acknowledged and not written, since a key installed again would receive
+  again what it received before;
+- another key of its ID is installed: that one is removed first;
+- every place is taken by keys of other IDs: the oldest is removed first;
+- else it is installed, beside the keys of other IDs, so that what was sent
+  under them before the renewal is still received.
+
+The two writes, `StaAction::RemoveGroupKey` and
+`StaAction::InstallGroupKey`, name the key ID, and the port carries each out at
+once, before the station is asked for more: no end of theirs comes back. An
+installation carries the Key RSC of its message, above which the key's frames
+are received. An access point that goes back to an earlier key of the same ID
+has it installed anew from the RSC it then says; its message is authenticated
+and its replay counter is new, so nobody else can ask for that.
+
+Leave removes every group key, one at a time, then the
+pairwise key once none is left and the link came back.
 
 A correctly authenticated repeated M3, including a larger replay counter,
-retains PTK. Its GTK follows that same material/slot policy. The connected
+retains PTK. Its GTK follows those same rules. The connected
 supplicant answers it with only group work, so a completed handshake cannot
 grant another PTK installation. M4 retains the MAC protection of the M3 it answers, including
 an open M3 after PTK installation and a protected repeat after a failed M4.
@@ -564,38 +567,17 @@ The MAC protection rule here therefore follows an explicit project
 requirement rather than an inferred meaning of EAPOL's Secure bit. The same
 vendor file's `wpa_supplicant_install_ptk` at line 834 guards against repeated PTK installs.
 
-Key actions and pending/installed GTK records keep material in the shared
+Key actions and the installed group keys' records keep material in the shared
 `oer_protocols_ieee80211_contracts_security::Ccmp128Key` owner. Its Debug is redacted and its destructor zeroizes the
 owned bytes when a record retires or an unfinished action is dropped.
 Material comparison borrows those bytes; this makes no claim about
 arbitrary compiler temporaries or copies made inside hardware adapters.
 
-One group operation in progress excludes another mutation without blocking
-RX. Its end comes back with its place (`StaInput::GroupKeyEnded`); the
-station keeps the operation's record (key
-ID, material, replay lane) and matches the end against it. Until that end RX
-updates the old epoch.
-
-A key operation asked in a running link ends once, done: the engine
-writes a key only while the air under the old one is quiet, and the port's
-key write answers at once. An operation out at the port's stop has no end:
-the stop is the end of every key of the run. New material starts at KeyRSC
-there, even below the old frontier. Selecting retained identical material
-consumes its concrete installed owner and restores that record's live replay
-frontiers; it performs no material write or counter initialization. Repeating
-the current material leaves its installation and frontiers unchanged.
-
-Exactly one installation of each association/wire KeyID can decrypt; other
-IDs can remain active. Retained records of the same ID keep their own replay
-state outside the active RX epoch. M4, group response and retirement resume
-only after the matching terminal. Selection does not change physical
-installation age. Every removal keeps its place and material until its end.
-Two group operations cannot overlap. An evicted installation cannot be
-selected from a RAM material copy.
-
-An installation's record names its key ID and link epoch. An old epoch's end
-leaves its key installed for the normal removal; it does not require a
-current link epoch. Leaving waits for every key before reporting.
+The pairwise key's operation asked in a running link ends once, done
+(`StaInput::PairwiseKeyEnded`): the engine writes that key only while the air
+under the old one is quiet. One out at the port's stop has no end: the stop is
+the end of every key of the run. A handshake given up with its pairwise key's
+installation out waits for that end in Leave, and removes the key there.
 
 One receive configuration is set at a time (`StaAction::Configure`, then
 `StaInput::Configured`); the station records the connection attempt it
@@ -610,8 +592,8 @@ AbsencePlace or Lease, and Exchanged consumes the old Lease and returns its
 replacement. The service returns these synchronous answers in the same step.
 None of these normal lifecycle paths adds fail-stop behavior.
 
-Module tests exercise stale handshake/rekey ends, the group table's places
-and stale configuration ends.
+Module tests exercise stale handshake and configuration ends and the group
+keys' places.
 
 ## Known defects
 
@@ -658,9 +640,6 @@ and stale configuration ends.
   credits prevent a second request from overwriting that cell or its terminal.
 - **`machine.rs::Owed` variants carry no proof**; they re-read `self.lease`
   and `self.keys` behind `_ =>` arms.
-- **Silent losses:** `pool.rs::Pool::put` drops a place beyond a full pool
-  and reports only a `PlaceLost` event; unreachable `data.rs`
-  `overflowed` sites.
 - **Authentication attempts matched by number:**
   `machine.rs::TxPurpose::Authentication { attempt: u16 }`, with
   `join/authentication.rs::begin_attempt` using `saturating_add`.
@@ -680,4 +659,4 @@ and stale configuration ends.
 **Security (A-MSDU and keys)**
 
 - **Non-constant-time comparison** of GTK/IGTK material in
-  `machine/group_keys.rs` `current_material` and `take_matching`.
+  `machine/group_keys.rs` `GroupKeys::next`.

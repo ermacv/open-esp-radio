@@ -1,5 +1,5 @@
-//! The station's link with its holder: handover, holds, numbering, EAPOL
-//! routing, group replay lanes and the return.
+//! The station's link with its holder: handover, holds, numbering, EAPOL and
+//! the return.
 
 use super::*;
 
@@ -111,24 +111,17 @@ fn station_frames_and_data_draw_one_packet_number_space_of_the_link() {
 }
 
 #[test]
-fn eapol_of_the_link_reaches_the_station_only_through_the_link() {
+fn eapol_of_a_connected_station_is_answered_under_the_links_key() {
     installed(|mint| {
         let (mut world, ptk) = wpa2_connected::<2>(mint);
         let frame = group_message1(&ptk, 3, 2);
-        // The station admits no connected data itself.
+        // Without the port's evidence it is nobody's.
         assert_eq!(
-            world
-                .station
-                .receive(at(50), &frame, verified_meta(), &mut world.losses),
-            Err(oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason::NotConnected.into())
+            world.deliver(at(50), &frame, meta()),
+            Err(oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason::Integrity.into())
         );
         assert!(poll!(world, at(50)).is_none());
-        // The link admits it and hands its EAPOL to the station, which owes
-        // Group Message 2 under the link's key.
-        assert_eq!(
-            world.deliver(at(50), &frame, verified_meta()),
-            Ok(StaReceived::Input)
-        );
+        assert_eq!(world.deliver(at(50), &frame, verified_meta()), Ok(()));
         world.run(at(50));
         assert_eq!(
             world.eapol.last(),
@@ -181,52 +174,6 @@ fn the_returned_link_numbers_the_stations_frames_on() {
             .find(|frame| frame[0] == 0x40)
             .expect("the scan probes");
         assert_eq!(sequence_of(probe), next + 1);
-    });
-}
-
-#[test]
-fn only_the_terminal_through_the_link_switches_a_group_keys_replay_lane() {
-    use {
-        oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxProtection,
-        oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpPacketNumber},
-    };
-    installed(|mint| {
-        let (mut world, ptk) = wpa2_connected::<2>(mint);
-        let header = |pn| {
-            CcmpHeader::new(
-                CcmpPacketNumber::new(pn).unwrap(),
-                GroupKeyId::new(2).unwrap().key_id(),
-            )
-        };
-        world.switches.on(Switch::HoldKeyInstalls);
-        world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
-        assert_eq!(world.pending_installs.len(), 1);
-        // The station holds no replay check of its own while it lends it.
-        let State::Connected(connected) = &world.station.state else {
-            panic!("connected")
-        };
-        assert!(connected.rsn.as_ref().unwrap().replay.is_none());
-        // Before its terminal, key 2 has no lane: its frames are refused.
-        assert!(
-            world
-                .replay()
-                .check(CcmpRxProtection::Group, None, header(1))
-                .is_err()
-        );
-        let input = world.pending_installs.pop().unwrap();
-        world.input(at(51), input);
-        world.run(at(51));
-        // The terminal switched the lane in the link, from the key's RSC.
-        world
-            .replay()
-            .check(CcmpRxProtection::Group, None, header(1))
-            .unwrap();
-        assert!(
-            world
-                .replay()
-                .check(CcmpRxProtection::Group, None, header(1))
-                .is_err()
-        );
     });
 }
 

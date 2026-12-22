@@ -1,8 +1,4 @@
 use super::*;
-use {
-    oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxProtection,
-    oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpPacketNumber},
-};
 
 fn exchange_terminals() -> [Outcome; 5] {
     use oer_protocols_ieee80211_contracts_port::{IndeterminateCause, WithdrawCause};
@@ -390,20 +386,6 @@ fn authenticated_higher_m3_keeps_ptk_and_answers_with_matching_mac_protection() 
         for material in [0x99, 0x55] {
             installed(|mint| {
                 let (mut world, ptk) = wpa2_connected::<2>(mint);
-                let header = CcmpHeader::new(
-                    CcmpPacketNumber::new(900).unwrap(),
-                    GroupKeyId::new(1).unwrap().key_id(),
-                );
-                // The connected station lent its replay check to its link.
-                assert!(world.station.is_connected());
-                world
-                    .link
-                    .as_mut()
-                    .unwrap()
-                    .replay_mut()
-                    .unwrap()
-                    .check(CcmpRxProtection::Group, None, header)
-                    .unwrap();
                 let before = world.frames.len();
                 let frame = retry_message3(&ptk, 3, material);
                 if protected {
@@ -424,41 +406,12 @@ fn authenticated_higher_m3_keeps_ptk_and_answers_with_matching_mac_protection() 
                         .iter()
                         .any(|event| matches!(event, Seen::InstallPairwise(_)))
                 );
-                assert!(
-                    world
-                        .station
-                        .keys
-                        .groups
-                        .same_material(GroupKeyId::new(1).unwrap(), &[0x99; 16])
-                );
+                assert_eq!(world.groups(), [(1, material)]);
                 let State::Connected(connected) = &mut world.station.state else {
                     panic!()
                 };
                 let rsn = connected.rsn.as_mut().unwrap();
                 assert_eq!(rsn.supplicant.replay_counter().get(), 3);
-                if material == 0x99 {
-                    assert!(
-                        world
-                            .link
-                            .as_mut()
-                            .unwrap()
-                            .replay_mut()
-                            .unwrap()
-                            .check(CcmpRxProtection::Group, None, header)
-                            .is_err()
-                    );
-                } else {
-                    assert!(
-                        world
-                            .link
-                            .as_mut()
-                            .unwrap()
-                            .replay_mut()
-                            .unwrap()
-                            .check(CcmpRxProtection::Group, None, header)
-                            .is_ok()
-                    );
-                }
             });
         }
     }
@@ -480,10 +433,7 @@ fn exact_m3_reply_uses_the_incoming_mac_protection_even_with_an_installed_ptk() 
             assert_eq!(world.eapol.last(), Some(&(protected, protected)));
             assert!(world.seen.iter().all(|event| !matches!(
                 event,
-                Seen::InstallPairwise(_)
-                    | Seen::InstallGroup(_)
-                    | Seen::ReplaceGroup(_)
-                    | Seen::RemoveKey
+                Seen::InstallPairwise(_) | Seen::InstallGroup(_) | Seen::RemoveKey
             )));
         });
     }
@@ -514,85 +464,46 @@ fn failed_initial_m4_answers_a_protected_repeat_with_a_protected_m4() {
     }
 }
 
+/// Keys of other IDs stay beside a new one until their places are needed: then
+/// the oldest goes. One whose material is asked for again is not written.
 #[test]
-fn every_capacity_retains_keys_then_evicts_the_oldest_non_current_installation() {
+fn a_key_of_another_id_stays_until_its_place_is_needed() {
     fn exercise<const GROUPS: usize>() {
         installed(|mint| {
             let (mut world, ptk) = wpa2_connected::<GROUPS>(mint);
-            let id = GroupKeyId::new(1).unwrap();
-            let mut counter = 3;
-            for index in 1..GROUPS {
-                let material = 10 + u8::try_from(index).unwrap();
-                world.receive(at(50), &retry_message3(&ptk, counter, material));
-                counter += 1;
-                assert_eq!(world.station.keys.groups.len(), index + 1);
-                assert!(world.station.keys.groups.same_material(id, &[0x99; 16]));
-            }
-            assert_eq!(world.station.keys.free_group_places(), 0);
-            assert!(
-                world
-                    .seen
-                    .iter()
-                    .all(|event| !matches!(event, Seen::RemoveKey | Seen::ReplaceGroup(_)))
-            );
-            if GROUPS > 1 {
-                // Returning to old material and back must not renew its age.
+            let mut held = std::vec![(1, 0x99)];
+            for (counter, key_id) in (3..).zip([2, 3, 0, 1, 2]) {
+                let material = u8::try_from(counter).unwrap();
                 world.take();
-                let latest = 10 + u8::try_from(GROUPS - 1).unwrap();
-                for material in [0x99, latest] {
-                    world.receive(at(51), &retry_message3(&ptk, counter, material));
-                    counter += 1;
-                    assert!(
-                        world
-                            .station
-                            .keys
-                            .groups
-                            .current_material(id, &[material; 16])
-                    );
+                world.receive(at(50), &message3_of(&ptk, counter, key_id, material));
+                let before = held.len();
+                held.retain(|(id, _)| *id != key_id);
+                if held.len() == GROUPS {
+                    held.remove(0);
                 }
-                assert_eq!(
+                let removes = before - held.len();
+                held.push((key_id, material));
+                assert_eq!(world.groups(), held);
+                let seen = world.take();
+                let count = |of: &Seen| seen.iter().filter(|seen| *seen == of).count();
+                assert_eq!(count(&Seen::RemoveKey), removes);
+                assert_eq!(count(&Seen::InstallGroup(key_id)), 1);
+            }
+            for (counter, (key_id, material)) in (8..).zip(held.clone()) {
+                world.take();
+                world.receive(at(51), &message3_of(&ptk, counter, key_id, material));
+                assert!(
                     world
-                        .seen
+                        .take()
                         .iter()
-                        .filter(|event| matches!(event, Seen::SelectGroup))
-                        .count(),
-                    2
-                );
-                assert!(
-                    world.seen.iter().all(|event| !matches!(
-                        event,
-                        Seen::InstallGroup(_) | Seen::ReplaceGroup(_)
-                    ))
+                        .all(|event| !matches!(event, Seen::InstallGroup(_) | Seen::RemoveKey))
                 );
             }
-            world.take();
-            world.receive(at(52), &retry_message3(&ptk, counter, 0xaa));
-            assert_eq!(world.station.keys.groups.len(), GROUPS);
-            assert!(!world.station.keys.groups.same_material(id, &[0x99; 16]));
-            assert!(world.station.keys.groups.current_material(id, &[0xaa; 16]));
-            for index in 1..GROUPS {
-                assert!(
-                    world
-                        .station
-                        .keys
-                        .groups
-                        .same_material(id, &[10 + u8::try_from(index).unwrap(); 16])
-                );
-            }
-            assert_eq!(
-                world
-                    .seen
-                    .iter()
-                    .filter(|event| matches!(event, Seen::ReplaceGroup(_)))
-                    .count(),
-                1
-            );
-            assert!(
-                world
-                    .seen
-                    .iter()
-                    .all(|event| !matches!(event, Seen::RemoveKey | Seen::InstallPairwise(_)))
-            );
+            assert_eq!(world.groups(), held);
+            world.command(at(52), 2, StaCommand::Disconnect).unwrap();
+            world.run(at(52));
+            assert_eq!(world.groups(), []);
+            assert!(world.station.keys.clear());
         });
     }
     exercise::<1>();
