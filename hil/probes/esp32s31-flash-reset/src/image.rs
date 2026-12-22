@@ -282,7 +282,7 @@ impl service::Commander for Owner {
         let entry = EntryIndex::new(usize::from(request.entry));
         let (Ok(entry), true) = (
             entry,
-            request.offset < WINDOW.page_bytes() && request.offset % 4 == 0,
+            request.offset < WINDOW.page_bytes() && request.offset.is_multiple_of(4),
         ) else {
             return FlashRead::OutOfWindow;
         };

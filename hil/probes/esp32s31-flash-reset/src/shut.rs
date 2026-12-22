@@ -147,13 +147,25 @@ const fn bus_code(access: IbusAccess) -> u32 {
     }
 }
 
-/// The bus a record's word names; `None` for a word that names none.
-const fn bus(word: u32) -> Option<Option<Bus>> {
+/// The octets of a page's half, as it is read.
+const HALF_BYTES: u32 = PAGE_BYTES / 2;
+
+const _: () = {
+    if HALF_BYTES as usize != size_of::<[u32; HALF_WORDS]>() {
+        panic!("a page is read in its two halves");
+    }
+};
+
+/// A record's word that names no reading of the bus.
+struct NoReading;
+
+/// The bus as a record's word names it, absent where it was not read.
+const fn bus(word: u32) -> Result<Option<Bus>, NoReading> {
     match word {
-        NOT_READ => Some(None),
-        OPEN => Some(Some(Bus::Open)),
-        SHUT => Some(Some(Bus::Shut)),
-        _ => None,
+        NOT_READ => Ok(None),
+        OPEN => Ok(Some(Bus::Open)),
+        SHUT => Ok(Some(Bus::Shut)),
+        _ => Err(NoReading),
     }
 }
 
@@ -181,8 +193,8 @@ fn carried(record: &Record) -> Option<ShutRecord> {
     Some(ShutRecord {
         run: record.run,
         step,
-        while_loading: bus(record.while_loading)?,
-        after_opening: bus(record.after_opening)?,
+        while_loading: bus(record.while_loading).ok()?,
+        after_opening: bus(record.after_opening).ok()?,
         equal: record.equal,
         differs: (record.differs_at != NONE_DIFFERS).then_some(Differs {
             word: record.differs_at,
@@ -242,7 +254,7 @@ impl Place {
     /// The request's place; `None` past the pages an entry names or the
     /// MMU's page, or not at a flash page.
     pub fn of(request: ReadShut) -> Option<Self> {
-        if request.offset % PAGE_BYTES != 0 || request.offset >= WINDOW.page_bytes() {
+        if !request.offset.is_multiple_of(PAGE_BYTES) || request.offset >= WINDOW.page_bytes() {
             return None;
         }
         Some(Self {
@@ -341,9 +353,11 @@ fn compare(record: &mut Record) {
         let mut mask = 0_u32;
         let mut bit = 1_u32;
         for (loaded, wanted) in loaded.iter().zip(wanted) {
-            if *loaded == *wanted {
+            let equal = *loaded == *wanted;
+            if equal {
                 mask |= bit;
-            } else if !differs {
+            }
+            if !equal && !differs {
                 differs = true;
                 write_volatile(&mut record.differs_at, number);
                 write_volatile(&mut record.differs_loaded, *loaded);
@@ -434,7 +448,7 @@ fn reads(
         for half in words {
             flash::read(port, flash, from, half, COMMAND_WAIT, &deadline)
                 .map_err(|_| ShutFailure::Command)?;
-            from = from.wrapping_add(HALF_WORDS as u32 * 4);
+            from = from.wrapping_add(HALF_BYTES);
         }
     }
     let address = crate::window::address(entry, place.offset);
