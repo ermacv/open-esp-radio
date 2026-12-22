@@ -266,7 +266,7 @@ fn mmu<'a>(log: &'a Log, memories: &Memories) -> PsramMmu<Hooked<'a, Log>> {
 /// What one bring-up answered and what the fakes saw.
 struct Run {
     answered: Result<MappedRange, PsramStartFailure<WaitFailure>>,
-    /// The owner given back (by the witness or the failure) wrote its
+    /// The owner given back (with the mapping or the failure) wrote its
     /// entry to the PSRAM MMU's words: it is the owner over them.
     owner_returned: bool,
     bus: Vec<Seen>,
@@ -386,7 +386,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
             len: 16 * MIB,
         })
     );
-    assert!(run.owner_returned, "the witness holds the MMU's owner");
+    assert!(run.owner_returned, "the mapping holds the MMU's owner");
 
     // The mode registers: MR0 read latency 6, fixed, drive strength 0;
     // MR4 write latency 3; MR8 burst length 3, row-boundary crossing,
