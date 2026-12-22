@@ -36,6 +36,7 @@ oer-portable-sync = { path = "../../../portable/sync" }
 oer-chips-esp32s31-drivers-watchdog = { path = "../../../chips/esp32s31/drivers/watchdog" }
 oer-chips-esp32s31-hal = { path = "../../../chips/esp32s31/hal" }
 oer-chips-esp32s31-ip-i2c-ana-mst-block = { path = "../../../chips/esp32s31/ip/i2c-ana-mst/block" }
+oer-chips-esp32s31-pac = { path = "../../../chips/esp32s31/pac" }
 oer-portable-mmio = { path = "../../../portable/mmio" }
 oer-chips-esp32s31-radio-phy = { path = "../../../chips/esp32s31/radio/phy" }
 oer-chips-esp32s31-radio-ieee80211-port = { path = "../../../chips/esp32s31/radio/ieee80211/port" }

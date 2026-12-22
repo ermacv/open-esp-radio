@@ -372628,6 +372628,13 @@ pub mod wifi_mac {
             pub const fn bits_28_31_opaque(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<28>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -373113,6 +373120,13 @@ pub mod wifi_mac {
             pub const fn queue_7(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<7>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -373435,6 +373449,13 @@ pub mod wifi_mac {
             pub const fn software_cts(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -373694,6 +373715,13 @@ pub mod wifi_mac {
             #[inline]
             pub const fn high_cleared_by_tb_setup(self) -> oer_portable_bounded::bits::U32<10> {
                 oer_portable_bounded::bits::U32::<10>::field::<22>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -373955,6 +373983,13 @@ pub mod wifi_mac {
             pub const fn scheduler_priority(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<28>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -374176,6 +374211,13 @@ pub mod wifi_mac {
             #[inline]
             pub const fn enable(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -374556,6 +374598,13 @@ pub mod wifi_mac {
                     oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get(),
                 )
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -374738,6 +374787,13 @@ pub mod wifi_mac {
             #[inline]
             pub const fn scheduler_priority(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<28>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -381370,6 +381426,13 @@ pub mod wifi_mac {
             pub const fn high_control_31_30(self) -> oer_portable_bounded::bits::U32<2> {
                 oer_portable_bounded::bits::U32::<2>::field::<30>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -381645,6 +381708,13 @@ pub mod wifi_mac {
             pub const fn count(self) -> oer_portable_bounded::bits::U32<12> {
                 oer_portable_bounded::bits::U32::<12>::field::<20>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -381829,6 +381899,13 @@ pub mod wifi_mac {
             #[inline]
             pub const fn rts_alternate(self) -> u8 {
                 oer_portable_bounded::bits::U8::<8>::field_u32::<24>(self.0).get()
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -382074,6 +382151,13 @@ pub mod wifi_mac {
             #[inline]
             pub const fn bits_30_31_opaque(self) -> oer_portable_bounded::bits::U32<2> {
                 oer_portable_bounded::bits::U32::<2>::field::<30>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -382377,6 +382461,13 @@ pub mod wifi_mac {
             #[inline]
             pub const fn bits_25_31_opaque(self) -> oer_portable_bounded::bits::U32<7> {
                 oer_portable_bounded::bits::U32::<7>::field::<25>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
     }
@@ -382706,6 +382797,13 @@ pub mod wifi_mac {
             pub const fn bits_24_31_opaque(self) -> u8 {
                 oer_portable_bounded::bits::U8::<8>::field_u32::<24>(self.0).get()
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -382788,6 +382886,13 @@ pub mod wifi_mac {
             #[inline]
             pub const fn bits_16_30_opaque(self) -> oer_portable_bounded::bits::U32<15> {
                 oer_portable_bounded::bits::U32::<15>::field::<16>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
     }
@@ -383033,6 +383138,13 @@ pub mod wifi_mac {
             #[inline]
             pub const fn bits_25_31_opaque(self) -> oer_portable_bounded::bits::U32<7> {
                 oer_portable_bounded::bits::U32::<7>::field::<25>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
     }
@@ -383509,6 +383621,13 @@ pub mod wifi_mac {
             pub const fn bits_25_31_opaque(self) -> oer_portable_bounded::bits::U32<7> {
                 oer_portable_bounded::bits::U32::<7>::field::<25>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -383983,6 +384102,13 @@ pub mod wifi_mac {
             #[inline]
             pub const fn bits_25_31_opaque(self) -> oer_portable_bounded::bits::U32<7> {
                 oer_portable_bounded::bits::U32::<7>::field::<25>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
     }
@@ -384826,6 +384952,13 @@ pub mod wifi_mac {
             pub const fn high_control_31_30(self) -> oer_portable_bounded::bits::U32<2> {
                 oer_portable_bounded::bits::U32::<2>::field::<30>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -385281,6 +385414,13 @@ pub mod wifi_mac {
             #[inline]
             pub const fn count(self) -> oer_portable_bounded::bits::U32<12> {
                 oer_portable_bounded::bits::U32::<12>::field::<20>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -387719,6 +387859,13 @@ pub mod wifi_mac {
             pub const fn rts_alternate(self) -> u8 {
                 oer_portable_bounded::bits::U8::<8>::field_u32::<24>(self.0).get()
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -388507,6 +388654,13 @@ pub mod wifi_mac {
             pub const fn bits_30_31_opaque(self) -> oer_portable_bounded::bits::U32<2> {
                 oer_portable_bounded::bits::U32::<2>::field::<30>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -388942,6 +389096,13 @@ pub mod wifi_mac {
             pub const fn bits_25_31_opaque(self) -> oer_portable_bounded::bits::U32<7> {
                 oer_portable_bounded::bits::U32::<7>::field::<25>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -389278,6 +389439,13 @@ pub mod wifi_mac {
             pub const fn bits_24_31_opaque(self) -> u8 {
                 oer_portable_bounded::bits::U8::<8>::field_u32::<24>(self.0).get()
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -389368,6 +389536,13 @@ pub mod wifi_mac {
             #[inline]
             pub const fn bits_16_30_opaque(self) -> oer_portable_bounded::bits::U32<15> {
                 oer_portable_bounded::bits::U32::<15>::field::<16>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
     }
@@ -389619,6 +389794,13 @@ pub mod wifi_mac {
             #[inline]
             pub const fn bits_25_31_opaque(self) -> oer_portable_bounded::bits::U32<7> {
                 oer_portable_bounded::bits::U32::<7>::field::<25>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
     }
@@ -390031,6 +390213,13 @@ pub mod wifi_mac {
             pub const fn bits_25_31_opaque(self) -> oer_portable_bounded::bits::U32<7> {
                 oer_portable_bounded::bits::U32::<7>::field::<25>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -390441,6 +390630,13 @@ pub mod wifi_mac {
             #[inline]
             pub const fn bits_25_31_opaque(self) -> oer_portable_bounded::bits::U32<7> {
                 oer_portable_bounded::bits::U32::<7>::field::<25>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
     }

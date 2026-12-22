@@ -51,6 +51,10 @@ mod case_c;
 mod diagnostic;
 #[cfg(target_arch = "riscv32")]
 mod image;
+// The transmit queues' runs: the radio counts them on the chip; the host
+// tests the counts.
+#[cfg(any(test, target_arch = "riscv32"))]
+mod lanes;
 #[cfg(target_arch = "riscv32")]
 mod pair;
 #[cfg(target_arch = "riscv32")]

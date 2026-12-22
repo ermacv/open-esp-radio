@@ -880,9 +880,8 @@ fn count(ends: &mut service::KindEnds, ended: Ended) {
     }
 }
 
-/// The octets of a [`Sender::probe_request`]: its header and its two
-/// elements.
-const PROBE_LENGTH: usize = 24 + 2 + service::PROBE_SSID.len() + 3;
+/// The octets of the shortest [`ProbeRequest`].
+const PROBE_LENGTH: usize = service::PROBE_LENGTH;
 /// Where the Supported Rates element begins.
 const PROBE_RATES: usize = 26 + service::PROBE_SSID.len();
 /// The SSID element's length octet.
@@ -925,32 +924,24 @@ fn filling(offset: usize, extra: usize, sequence: u16) -> u8 {
     0
 }
 
-impl<'id> Sender<'_, 'id> {
-    /// One broadcast Probe Request from `station` of `length` octets (its
-    /// shortest, [`PROBE_LENGTH`], up to [`FRAME`]), the sender's frame
-    /// number `sequence` in its Sequence Control and its filling, awaited:
-    /// its end. It solicits no response.
-    ///
-    /// IEEE 802.11-2020 9.3.3.9: Frame Control (type Management, subtype
-    /// Probe Request), Duration, Address 1 and Address 3 the broadcast
-    /// address, Address 2 the transmitter, Sequence Control; then the SSID
-    /// element (9.4.2.2, element ID 0) of [`service::PROBE_SSID`], never
-    /// the wildcard, and the Supported Rates element (9.4.2.3, element ID
-    /// 1) with 6 Mb/s.
-    pub(super) async fn probe_request(
-        &mut self,
-        access: &mut RadioAccess,
-        station: [u8; 6],
-        length: usize,
-        sequence: u16,
-        timer: &(impl Timer + SettleCounter),
-    ) -> Result<service::FrameEnd, Failure> {
-        #[expect(
-            clippy::manual_clamp,
-            reason = "`Ord::clamp` asserts its bounds at run time; this form has no panic path"
-        )]
-        let length = length.max(PROBE_LENGTH).min(FRAME);
-        let extra = length.saturating_sub(PROBE_LENGTH);
+/// One broadcast Probe Request from `station`, `extra` octets past its
+/// shortest ([`PROBE_LENGTH`]), `sequence` in its Sequence Control and its
+/// filling ([`service::MARK_AT`]). It solicits no response.
+///
+/// IEEE 802.11-2020 9.3.3.9: Frame Control (type Management, subtype
+/// Probe Request), Duration, Address 1 and Address 3 the broadcast
+/// address, Address 2 the transmitter, Sequence Control; then the SSID
+/// element (9.4.2.2, element ID 0) of [`service::PROBE_SSID`], never
+/// the wildcard, and the Supported Rates element (9.4.2.3, element ID
+/// 1) with 6 Mb/s.
+pub(super) struct ProbeRequest {
+    head: [u8; PROBE_LENGTH],
+    extra: usize,
+    sequence: u16,
+}
+
+impl ProbeRequest {
+    pub(super) fn new(station: [u8; 6], extra: usize, sequence: u16) -> Self {
         let mut frame = [0_u8; PROBE_LENGTH];
         frame[0] = 0x40;
         let [low, high] = sequence.wrapping_shl(4).to_le_bytes();
@@ -974,6 +965,47 @@ impl<'id> Sender<'_, 'id> {
         frame[PROBE_RATES] = 1;
         frame[PROBE_RATES + 1] = 1;
         frame[PROBE_RATES + 2] = 0x0c;
+        Self {
+            head: frame,
+            extra,
+            sequence,
+        }
+    }
+
+    /// The frame's octet at `offset`.
+    pub(super) fn octet(&self, offset: usize) -> u8 {
+        self.head.get(offset).copied().unwrap_or_else(|| {
+            filling(
+                offset.saturating_sub(PROBE_LENGTH),
+                self.extra,
+                self.sequence,
+            )
+        })
+    }
+}
+
+impl<'id> Sender<'_, 'id> {
+    /// The power table the MAC's cold start wrote.
+    pub(super) fn powers(&self) -> &'static MacTxPowerTable {
+        self.powers
+    }
+
+    /// One [`ProbeRequest`] of `length` octets (its shortest, up to
+    /// [`FRAME`]), awaited: its end.
+    pub(super) async fn probe_request(
+        &mut self,
+        access: &mut RadioAccess,
+        station: [u8; 6],
+        length: usize,
+        sequence: u16,
+        timer: &(impl Timer + SettleCounter),
+    ) -> Result<service::FrameEnd, Failure> {
+        #[expect(
+            clippy::manual_clamp,
+            reason = "`Ord::clamp` asserts its bounds at run time; this form has no panic path"
+        )]
+        let length = length.max(PROBE_LENGTH).min(FRAME);
+        let frame = ProbeRequest::new(station, length.saturating_sub(PROBE_LENGTH), sequence);
         let ended = self
             .send(
                 access,
@@ -989,11 +1021,7 @@ impl<'id> Sender<'_, 'id> {
                     keep: Keep::Never,
                     bytes: Compared::No,
                 },
-                |offset| {
-                    frame.get(offset).copied().unwrap_or_else(|| {
-                        filling(offset.saturating_sub(PROBE_LENGTH), extra, sequence)
-                    })
-                },
+                |offset| frame.octet(offset),
             )
             .await?;
         Ok(ended.first)
