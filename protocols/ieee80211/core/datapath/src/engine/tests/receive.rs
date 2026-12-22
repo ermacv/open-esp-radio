@@ -6,7 +6,7 @@
 use super::*;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::VifRole;
-use oer_protocols_ieee80211_contracts_port::{RxCryptoStatus, RxEvidence, RxMeta};
+use oer_protocols_ieee80211_contracts_port::{Aggregation, RxCryptoStatus, RxEvidence, RxMeta};
 use oer_protocols_ieee80211_testing_model::AccessPointModel;
 use oer_protocols_ieee80211_testing_model::Programmed;
 use oer_protocols_ieee80211_testing_model::StationModel;
@@ -711,6 +711,11 @@ pub(super) fn qos_data(sequence: u16, tag: u8) -> Vec<u8> {
 /// The access point's ADDBA Request for TID 0: a window of 8 from
 /// `starting`, no inactivity timeout.
 pub(super) fn addba(starting: u16) -> Vec<u8> {
+    addba_under(5, starting)
+}
+
+/// The same under the dialog `dialog`.
+fn addba_under(dialog: u8, starting: u16) -> Vec<u8> {
     use oer_protocols_ieee80211_wire::block_ack::frame::{AmsduSupport, encode_addba_request};
     let mut frame = std::vec![0xd0, 0x00, 0, 0];
     frame.extend_from_slice(&STATION);
@@ -718,7 +723,7 @@ pub(super) fn addba(starting: u16) -> Vec<u8> {
     frame.extend_from_slice(&ACCESS_POINT_ADDRESS);
     frame.extend_from_slice(&[0, 0]);
     frame.extend_from_slice(&encode_addba_request(
-        DialogToken::new(5),
+        DialogToken::new(dialog),
         Tid::constant::<0>(),
         oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<8>(),
         oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0),
@@ -1724,6 +1729,141 @@ fn a_recorded_frame_moves_no_window() {
             }
         );
     });
+}
+
+/// What moves the window of an agreement can be anybody's: an ADDBA Request
+/// under another dialog, from far ahead, and a BlockAckReq. The access point's
+/// next frame lies behind the window then, and its packet number says that it
+/// is not old: the window goes back to it, in the port too, and nothing of the
+/// access point is lost.
+#[test]
+fn a_strangers_window_goes_back_to_the_access_points_next_frame() {
+    for (stranger, replaced) in [(addba_under(6, 1100), 1), (bar(1100), 0)] {
+        on_protected(|engine, mut around| {
+            agreed(&mut *engine, &mut around, 100);
+            let frame = |sequence, tag| ciphered(&qos_data(sequence, tag), tag);
+            around.port.land(&frame(100, 1), verified());
+            around.port.land(&stranger, meta());
+            for (sequence, tag) in [(101, 2), (102, 3), (104, 5), (103, 4)] {
+                around.port.land(&frame(sequence, tag), verified());
+            }
+            let _ = engine.received(&mut around.turn());
+            let _ = engine.round(&mut around.turn());
+            assert_eq!(tags(&around), [1, 2, 3, 4, 5]);
+            assert_eq!(refusals(&mut *engine), RxRefusals::default());
+            // Added, replaced by the stranger's when it asked anew, and begun
+            // again once.
+            let anew = [(0, false), (0, true)];
+            let mut writes = std::vec![(0, true)];
+            for _ in 0..=replaced {
+                writes.extend(anew);
+            }
+            assert_eq!(agreement_writes(&around), writes);
+        });
+    }
+}
+
+/// With nobody's request the window is right: a frame whose hole was given up
+/// comes late, its packet number below what went past it. It is refused as
+/// one taken before, and the window stays.
+#[test]
+fn a_late_frame_of_a_hole_given_up_moves_no_window() {
+    on_protected(|engine, mut around| {
+        agreed(&mut *engine, &mut around, 100);
+        around
+            .port
+            .land(&ciphered(&qos_data(101, 2), 2), verified());
+        let _ = engine.received(&mut around.turn());
+        around.pass(POLICY.gap.as_micros());
+        let _ = engine.due(&mut around.turn());
+        assert_eq!(tags(&around), [2], "100 was given up");
+        around
+            .port
+            .land(&ciphered(&qos_data(100, 1), 1), verified());
+        around
+            .port
+            .land(&ciphered(&qos_data(102, 3), 3), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [2, 3]);
+        let replayed = RxRefusals {
+            replayed: 1,
+            ..RxRefusals::default()
+        };
+        assert_eq!(refusals(&mut *engine), replayed);
+        assert_eq!(agreement_writes(&around), [(0, true)]);
+    });
+}
+
+/// An open network has no packet number, and the vendor's rule alone: the
+/// first frames after an agreement's start bring its window back. Later one
+/// behind it is an old one, whoever moved it.
+#[test]
+fn an_open_networks_window_goes_back_at_its_agreements_start_alone() {
+    let alone = RxMeta {
+        aggregation: RxEvidence::HardwareObserved(Aggregation::Single),
+        ..meta()
+    };
+    on_open(|engine, mut around| {
+        agreed(&mut *engine, &mut around, 100);
+        around.port.land(&addba_under(6, 1100), meta());
+        around.port.land(&qos_data(100, 1), alone);
+        around.port.land(&qos_data(101, 2), meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1, 2]);
+        around.port.land(&bar(1100), meta());
+        around.port.land(&qos_data(102, 3), alone);
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(tags(&around), [1, 2]);
+        assert_eq!(refusals(&mut *engine).reorder, 1);
+    });
+}
+
+/// Where the vendor's rule begins a window, by how the port says the frame
+/// came: at a frame alone and at one of an HE aggregate, which goes on at
+/// once; for one of an aggregate of an older format, or one the port says
+/// nothing of, so that the window ends at it, and it waits out the gap.
+#[test]
+fn an_open_networks_window_begins_by_how_its_frame_came() {
+    use oer_protocols_ieee80211_wire::phy::{
+        Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, PhyRate, PpduBandwidth, SpatialStreams,
+    };
+    let he = HeRate::new(
+        HeMcs::new(7).unwrap(),
+        SpatialStreams::ONE,
+        PpduBandwidth::Mhz20,
+        HeGiLtf::Ltf2xGi800Ns,
+        FecCoding::Bcc,
+        Dcm::NotUsed,
+    );
+    let he = RxEvidence::HardwareObserved(PhyRate::He(he.unwrap()));
+    let observed = RxEvidence::HardwareObserved;
+    for (aggregation, rate, goes) in [
+        (observed(Aggregation::Single), RxEvidence::Unavailable, true),
+        (observed(Aggregation::Single), he, true),
+        (
+            RxEvidence::ProtocolValidated(Aggregation::Single),
+            RxEvidence::Unavailable,
+            true,
+        ),
+        (observed(Aggregation::Ampdu), he, true),
+        (observed(Aggregation::Ampdu), RxEvidence::Unavailable, false),
+        (RxEvidence::Unavailable, RxEvidence::Unavailable, false),
+    ] {
+        on_open(|engine, mut around| {
+            agreed(&mut *engine, &mut around, 1100);
+            let came = RxMeta {
+                aggregation,
+                rate,
+                ..meta()
+            };
+            around.port.land(&qos_data(100, 1), came);
+            let _ = engine.received(&mut around.turn());
+            assert_eq!(tags(&around).len(), usize::from(goes), "{came:?}");
+            around.pass(POLICY.gap.as_micros());
+            let _ = engine.due(&mut around.turn());
+            assert_eq!(tags(&around), [1]);
+        });
+    }
 }
 
 /// Anybody can send unprotected EAPOL in the access point's name: on a

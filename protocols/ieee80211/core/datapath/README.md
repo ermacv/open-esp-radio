@@ -197,14 +197,29 @@ it is a group's or an A-MSDU's, when an agreement orders its TID, since its
 packet number would bar the frames the reorder holds, and when its MSDU is
 EAPOL, which the controller reads from the ring.
 
-What these checks leave open, each of which loses frames and delivers none
-twice:
+**A window can be moved by a stranger, and goes back to its peer.** A
+BlockAckReq is an unprotected control frame, and an ADDBA Request is one of a
+peer that does not protect its management frames: a forged one moves a window
+ahead, and the peer's own frames lie behind it. A frame recorded while its
+original waits behind a hole of the reorder moves it too, sent again as another
+Sequence Number. What tells a wrong window from an old frame
+(`RxBlockAckSession::arrives`):
 
-- A frame recorded while its original waits behind a hole of the reorder has
-  a number above the lane's highest: sent again as another Sequence Number,
-  it moves the window once.
-- A BlockAckReq is an unprotected control frame: a forged one moves the
-  window.
+- **a protected frame, its packet number.** One above every one taken of its
+  peer and TID was sent after all of them, so it is not old. The window begins
+  at it, and what was retained is released. A late frame of a hole given up has
+  a lower number and is refused before the reorder;
+- **an open network has nothing**, and the vendor's rule alone: the frames up to
+  the agreement's first one in an aggregate bring a window back. After it a
+  frame behind the window is taken for an old one, so a stranger's BlockAckReq
+  holds the peer's TID down until its numbers reach the window, up to 2 047
+  frames.
+
+The window begins anew in the port as well, its agreement ended and added in
+one step: the hardware's scoreboard was moved with it, and acknowledges no
+aggregated frame behind itself (IEEE Std 802.11-2020, 10.25.6.3). Each of a
+stranger's frames costs its peer at most the frames that were lost on the air
+before the one that brings the window back, and none is delivered twice.
 
 The protected frames of an access point's clients are refused, `NoKey`,
 until the engine installs their keys. These checks are the only ones: the

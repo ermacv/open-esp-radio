@@ -22,7 +22,9 @@
 //! - the duplicate filter and a look at its lane's highest packet number
 //!   ([`RxRefusal::Duplicate`], [`RxRefusal::Replayed`]), which change
 //!   nothing: a frame that would be refused later moves no window;
-//! - the reorder, when an agreement orders it;
+//! - the reorder, when an agreement orders it. A frame that lies behind the
+//!   window with a packet number above every one taken is not old: the window
+//!   is wrong, and goes to the frame ([`Age::Newest`]);
 //! - as it leaves the reorder, the commit of its packet number to the lane,
 //!   and of its Sequence Control to the filter.
 //!
@@ -59,8 +61,9 @@
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_port::{
-    DataPlanePort, EthernetAddresses, InterfaceRole, Lendable, Received, Rest as PortRest, Round,
-    RxCryptoStatus, RxEvidence, RxHead, RxHeader, RxMetadata, UnitHandle,
+    Aggregation, DataPlanePort, EthernetAddresses, InterfaceRole, Lendable, PhyRate, Received,
+    Rest as PortRest, Round, RxCryptoStatus, RxEvidence, RxHead, RxHeader, RxMeta, RxMetadata,
+    UnitHandle,
 };
 use oer_protocols_ieee80211_core_installation::Rest;
 use oer_protocols_ieee80211_wire::ccmp::{
@@ -76,7 +79,7 @@ use oer_protocols_ieee802_wire::IndividualAddress;
 mod pressure;
 use oer_protocols_ieee80211_contracts_port::Ieee80211Capabilities;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
-    RxAgreements, RxDisposition, RxLane, RxOffer, RxReplyOwed,
+    Age, Arrival, Carried, RxAgreements, RxArrival, RxDisposition, RxLane, RxOffer, RxReplyOwed,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpReplayLane, CcmpRxReplayState};
 use oer_protocols_ieee80211_core_upper_mac::duplicate::{RetrySubfield, RxDuplicateFilter};
@@ -569,9 +572,10 @@ impl<'id> Receive<'id> {
                         // joins.
                         let outside = agreements.retained();
                         let disposition = match ordered {
-                            Some((lane, sequence)) => {
+                            Some(arrival) => {
                                 let keeps = self.pressure.retain_room(outside, P::STAGING);
-                                agreements.receive(now, lane, sequence, handle, keeps, &mut ())
+                                let port = round.link();
+                                agreements.receive(port, now, arrival, handle, keeps, &mut ())
                             }
                             None => RxDisposition::Deliver(handle),
                         };
@@ -914,7 +918,7 @@ enum Route<const PEERS: usize> {
     /// Taken for the network, or EAPOL for the controller: it takes its
     /// number in the window of the agreement that orders it first, and goes
     /// on when the reorder releases it (at once without an agreement).
-    Data(Option<(RxLane<PEERS>, SequenceNumber)>),
+    Data(Option<RxArrival<PEERS>>),
     /// A fragment of an MSDU of the linked peer: copied into its context.
     Fragment(RxPeer<PEERS>),
     /// A BlockAckReq of the linked peer: the agreement's window moves to the
@@ -997,18 +1001,41 @@ fn window<M, const PEERS: usize>(
     Some((lane, request.starting_sequence))
 }
 
-/// The agreement that would order a whole data frame of `peer`, and the
-/// frame's number under it: an individually addressed QoS frame's (IEEE Std
+/// How a whole data frame of `peer`, of `age`, arrives at the agreement that
+/// would order it: an individually addressed QoS frame's (IEEE Std
 /// 802.11-2020, 10.25.6).
-fn ordered<const PEERS: usize>(
+fn ordered<M: RxMetadata, const PEERS: usize>(
+    view: &Received<'_, M>,
     header: &RxHeader,
     peer: Peer<PEERS>,
-) -> Option<(RxLane<PEERS>, SequenceNumber)> {
+    age: Age,
+) -> Option<RxArrival<PEERS>> {
     let tid = header.qos.filter(|_| individual(header))?.tid();
-    Some((
-        RxLane { peer: peer.0, tid },
-        SequenceNumber::from_sequence_control(header.sequence_control),
-    ))
+    Some(RxArrival {
+        lane: RxLane { peer: peer.0, tid },
+        arrival: Arrival {
+            sequence: SequenceNumber::from_sequence_control(header.sequence_control),
+            age,
+            carried: carried(view.meta.common()),
+        },
+    })
+}
+
+/// How a frame came. A port that does not say is taken to have given a frame
+/// of an aggregate: the narrower reading, after which an unnumbered frame
+/// moves no window.
+const fn carried(meta: &RxMeta) -> Carried {
+    let he = matches!(
+        meta.rate,
+        RxEvidence::HardwareObserved(PhyRate::He(_))
+            | RxEvidence::ProtocolValidated(PhyRate::He(_))
+    );
+    match meta.aggregation {
+        RxEvidence::HardwareObserved(Aggregation::Single)
+        | RxEvidence::ProtocolValidated(Aggregation::Single) => Carried::Alone,
+        _ if he => Carried::HeAggregate,
+        _ => Carried::Aggregate,
+    }
 }
 
 /// The route of a staged unit. It takes nothing: a frame's packet number
@@ -1069,8 +1096,8 @@ fn route<M: RxMetadata, const PEERS: usize>(
         return Route::Refuse(RxRefusal::Own);
     }
     match look(view, header, senders, from.peer) {
-        Ok(()) if fragment(header) => Route::Fragment(from),
-        Ok(()) => Route::Data(ordered(header, from.peer)),
+        Ok(_) if fragment(header) => Route::Fragment(from),
+        Ok(age) => Route::Data(ordered(view, header, from.peer, age)),
         Err(reason) => Route::Refuse(reason),
     }
 }
@@ -1189,7 +1216,7 @@ fn numbered<M>(view: &Received<'_, M>, header: &RxHeader) -> Result<Option<Numbe
 }
 
 /// Look whether a data frame of `peer` was taken before, and change
-/// nothing. What this refuses, [`accept`] would refuse too, a frontier
+/// nothing: its age, when it was not. What this refuses, [`accept`] would refuse too, a frontier
 /// only rising while its key lives; refused here it never moves the window
 /// of an agreement, whose Sequence Number is not authenticated (IEEE Std
 /// 802.11-2020, 12.5.3.3.3).
@@ -1198,7 +1225,7 @@ fn look<M, const PEERS: usize>(
     header: &RxHeader,
     senders: &mut impl Senders<PEERS>,
     peer: Peer<PEERS>,
-) -> Result<(), RxRefusal> {
+) -> Result<Age, RxRefusal> {
     let numbered = numbered(view, header)?;
     // The sender was found linked: `None` does not happen.
     let Checks { key, accepted } = senders
@@ -1223,13 +1250,14 @@ fn look<M, const PEERS: usize>(
     {
         return Err(RxRefusal::Duplicate);
     }
-    if let Some((Numbered { lane, number, .. }, key)) = key {
-        // The candidate is let go: nothing is committed.
-        key.prepare(lane, number)
-            .map(drop)
-            .map_err(|_| RxRefusal::Replayed)?;
-    }
-    Ok(())
+    let Some((Numbered { lane, number, .. }, key)) = key else {
+        return Ok(Age::Unknown);
+    };
+    // The candidate is let go: nothing is committed. Its number is above
+    // every one taken of its lane.
+    key.prepare(lane, number)
+        .map(|_| Age::Newest)
+        .map_err(|_| RxRefusal::Replayed)
 }
 
 /// Take a data frame of `peer` in its order: its packet number is its

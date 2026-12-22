@@ -656,6 +656,25 @@ impl<'p, 'id, I: InterfaceRole, S, A> LiveAgreement<'p, 'id, I, S, A> {
         }
         FreeAgreement { place }
     }
+
+    /// End the running agreement and add `agreement` in its place at once;
+    /// what the holder keeps of it stays.
+    pub fn restart<P: LinkCommands<'id>>(
+        self,
+        port: &mut P,
+        agreement: &SupportedBlockAck<P::Caps>,
+    ) -> Self {
+        // RIGHTS: a running view is made of a place whose agreement runs; it
+        // is lent to the port's end, the empty slot, its successor, to the
+        // write that follows, and the new running agreement written over it.
+        if let AgreementState::Running(running, _) = &mut self.place.state {
+            let at = running.index;
+            port.end_agreement(Sealed::new(), &*running);
+            port.add_agreement(Sealed::new(), &agreement_slot::<I>(at), agreement);
+            *running = self::agreement(at);
+        }
+        self
+    }
 }
 
 /// What the transmit gate is.

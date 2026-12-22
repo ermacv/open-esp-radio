@@ -73,6 +73,36 @@ impl BlockAckWindow {
     }
 }
 
+/// A Block Ack window of at most `MOST` MPDUs, what holds an agreement's
+/// frames: the bound is met where the window is made, and nobody who is
+/// handed it asks again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WindowWithin<const MOST: usize>(BlockAckWindow);
+
+impl<const MOST: usize> WindowWithin<MOST> {
+    /// The widest.
+    pub const WHOLE: Self = {
+        let window = match oer_portable_bounded::Index::<{ 1 << u16::BITS }>::new(MOST) {
+            Ok(window) => BlockAckWindow::new(window.to_u16()),
+            Err(_) => None,
+        };
+        match window {
+            Some(window) => Self(window),
+            None => panic!("a Block Ack window is 1 to 1023 MPDUs"),
+        }
+    };
+
+    /// `window`, or the widest where that is smaller.
+    pub const fn of(window: BlockAckWindow) -> Self {
+        Self(window.at_most(Self::WHOLE.0))
+    }
+
+    /// The window.
+    pub const fn window(self) -> BlockAckWindow {
+        self.0
+    }
+}
+
 /// The Buffer Size subfield of a Block Ack Parameter Set (IEEE Std
 /// 802.11-2020, 9.4.1.13): a window, or zero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

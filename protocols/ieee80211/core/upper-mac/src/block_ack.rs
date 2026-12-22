@@ -31,7 +31,7 @@ pub mod session;
 
 pub use banks::{
     AddbaOutcome, AgreementStop, BankShare, RX_BLOCK_ACK_WINDOW, ReorderCause, RetainRoom,
-    RxAgreements, RxBlockAckEvent, RxBlockAckReply, RxBlockAckStorage, RxBlockAckTypes,
+    RxAgreements, RxArrival, RxBlockAckEvent, RxBlockAckReply, RxBlockAckStorage, RxBlockAckTypes,
     RxDisposition, RxLane, RxOffer, RxReplyOwed, WindowFits,
 };
 pub use originator::{
@@ -40,11 +40,11 @@ pub use originator::{
     TxBlockAckResponseDisposition, TxBlockAckRetry,
 };
 pub use recipient::{
-    AddbaResponse, AddbaStatus, Amsdu, AmsduInAmpdu, RxAddbaRequest, RxBlockAckError,
-    RxBlockAckNegotiation, RxBlockAckSession,
+    AddbaResponse, AddbaStatus, Age, Amsdu, AmsduInAmpdu, Arrival, Carried, RxAddbaRequest,
+    RxBlockAckError, RxBlockAckNegotiation, RxBlockAckSession,
 };
 pub use reorder::{
-    MAX_RX_REORDER_WINDOW, Received, ResyncStart, RxReorderBuffer, RxReorderError, RxReorderMpdu,
+    MAX_RX_REORDER_WINDOW, Received, RxReorderBuffer, RxReorderError, RxReorderMpdu,
     RxReorderRelease,
 };
 pub use session::{
