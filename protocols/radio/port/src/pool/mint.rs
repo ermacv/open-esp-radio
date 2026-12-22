@@ -1,17 +1,17 @@
 //! One issuance of a backend's declared pool set.
 
-use crate::{LocalId, SlotIdentity};
+use crate::{LocalId, PathIdentity};
 use core::marker::PhantomData;
 
 use oer_portable_hand_over::{Grant, generation};
 
-use super::{Brand, Child, PoolPath, Root, Slot, index_of};
+use super::{Brand, Child, PoolPath, Root};
 
 /// The complete pool layout of one backend installation.
 ///
 /// A backend declares this as its port's `Pools` associated type. Tuples
-/// compose slot sets; a block can implement this trait to wrap
-/// the resulting tokens in its own resource types. The builder is consumed
+/// compose layouts; a block implements this trait for its own resource
+/// types. The builder is consumed
 /// once, so a factory cannot issue another copy of a declared pool.
 pub trait PoolSet {
     /// The owned pools, branded by the installation that issued them.
@@ -30,47 +30,26 @@ pub type Pools<'id, P, Path = Root<crate::LocalId<'id>>> = <P as PoolSet>::Pools
 /// set; the backend then moves each pool to its held state or body resources.
 ///
 /// ```compile_fail,E0382
-/// use oer_protocols_radio_port::{Mint, Slots};
-/// enum Keys {}
-/// fn duplicate<'id>(mint: Mint<'id, Slots<Keys, 2>>) {
-///     let first = mint.into_pools();
-///     let second = mint.into_pools();
-///     drop((first, second));
+/// use oer_protocols_radio_port::{Mint, PoolSet};
+/// fn duplicate<'id, P: PoolSet>(mint: Mint<'id, P>) {
+///     let _first = mint.into_pools();
+///     let _second = mint.into_pools();
 /// }
 /// ```
 ///
 /// ```
-/// use oer_protocols_radio_port::{Mint, Slot, Slots};
-/// enum Keys {}
-/// fn once<'id>(mint: Mint<'id, Slots<Keys, 2>>) -> [Slot<'id, Slots<Keys, 2>>; 2] {
-///     mint.into_pools()
+/// use oer_protocols_radio_port::{Mint, PoolSet};
+/// fn once<'id, P: PoolSet>(mint: Mint<'id, P>) {
+///     let _pools = mint.into_pools();
 /// }
 /// ```
-///
-/// An entire pool set retains the same invariant installation brand:
-///
-/// ```compile_fail
-/// use oer_protocols_radio_port::{Pools, Slots};
-/// enum Keys {}
-/// fn foreign<'a: 'b, 'b>(pools: Pools<'a, Slots<Keys, 2>>) -> Pools<'b, Slots<Keys, 2>> {
-///     pools
-/// }
-/// ```
-///
-/// ```
-/// use oer_protocols_radio_port::{Pools, Slots};
-/// enum Keys {}
-/// fn same<'id>(pools: Pools<'id, Slots<Keys, 2>>) -> Pools<'id, Slots<Keys, 2>> {
-///     pools
-/// }
-/// ```
-pub struct Mint<'id, P: PoolSet, Id: SlotIdentity = LocalId<'id>> {
+pub struct Mint<'id, P: PoolSet, Id: PathIdentity = LocalId<'id>> {
     brand: Brand<'id>,
     layout: PhantomData<fn() -> P>,
     identity: PhantomData<fn(Id) -> Id>,
 }
 
-impl<'id, P: PoolSet, Id: SlotIdentity> Mint<'id, P, Id> {
+impl<'id, P: PoolSet, Id: PathIdentity> Mint<'id, P, Id> {
     pub(crate) const fn new() -> Self {
         Self {
             brand: PhantomData,
@@ -107,12 +86,10 @@ pub fn branded<P: PoolSet, R>(
 /// crate can divide this authority among its declared components.
 ///
 /// ```compile_fail,E0382
-/// use oer_protocols_radio_port::{PoolBuilder, Slots};
-/// enum Keys {}
-/// fn duplicate<'id>(builder: PoolBuilder<'id>) {
-///     let first = builder.into_pools::<Slots<Keys, 1>>();
-///     let second = builder.into_pools::<Slots<Keys, 1>>();
-///     drop((first, second));
+/// use oer_protocols_radio_port::{PoolBuilder, PoolSet};
+/// fn duplicate<'id, P: PoolSet>(builder: PoolBuilder<'id>) {
+///     let _first = builder.into_pools::<P>();
+///     let _second = builder.into_pools::<P>();
 /// }
 /// ```
 pub struct PoolBuilder<'id, Path: PoolPath = Root<LocalId<'id>>> {
@@ -124,37 +101,6 @@ impl<'id, Path: PoolPath> PoolBuilder<'id, Path> {
     /// Expand one declared component set, consuming this factory authority.
     pub fn into_pools<P: PoolSet>(self) -> P::Pools<'id, Path> {
         P::build(self)
-    }
-}
-
-/// A layout of `N` synchronously owned slots of kind `Kind`. Its slots
-/// name the layout as their kind (`Slot<'id, Slots<Kind, N>, Path>`).
-///
-/// Slot indices fit in one byte; larger layouts fail at instantiation:
-///
-/// ```compile_fail,E0080
-/// use oer_protocols_radio_port::{Mint, Slots};
-/// fn oversized(mint: Mint<'static, Slots<(), 257>>) {
-///     let _ = mint.into_pools();
-/// }
-/// fn main() { let _: fn(Mint<'static, Slots<(), 257>>) = oversized; }
-/// ```
-pub struct Slots<Kind, const N: usize>(PhantomData<fn() -> Kind>);
-
-impl<Kind, const N: usize> PoolSet for Slots<Kind, N> {
-    type Pools<'id, Path: PoolPath> = [Slot<'id, Self, Path>; N];
-
-    fn build<'id, Path: PoolPath>(builder: PoolBuilder<'id, Path>) -> Self::Pools<'id, Path> {
-        const {
-            if N > 256 {
-                panic!("a pool holds at most 256 tokens");
-            }
-        };
-        core::array::from_fn(|index| Slot {
-            index: index_of(index),
-            brand: builder.brand,
-            kind: PhantomData,
-        })
     }
 }
 

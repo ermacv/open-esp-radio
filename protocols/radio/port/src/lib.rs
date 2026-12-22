@@ -12,8 +12,8 @@
     )
 )]
 
-//! The vocabulary radio ports share: capacity as values ([`Mint`], [`Slot`],
-//! [`PoolSet`]) and the radio clock ([`ClockInfo`], [`RadioStamp`],
+//! The vocabulary radio ports share: an installation's parts,
+//! issued once ([`Mint`], [`PoolSet`]), and the radio clock ([`ClockInfo`], [`RadioStamp`],
 //! [`ClockSample`], [`ClockError`]).
 
 mod clock;
@@ -22,8 +22,8 @@ pub mod pool;
 mod work;
 
 pub use clock::{ClockInfo, ClockSample, RadioStamp};
-pub use identity::{LocalId, SlotIdentity};
-pub use pool::{Child, Mint, PoolBuilder, PoolPath, PoolSet, Pools, Root, Slot, Slots, branded};
+pub use identity::{LocalId, PathIdentity};
+pub use pool::{Child, Mint, PoolBuilder, PoolPath, PoolSet, Pools, Root, branded};
 pub use work::ClockError;
 
 #[cfg(test)]

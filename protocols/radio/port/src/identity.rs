@@ -10,7 +10,7 @@ mod sealed {
 ///
 /// Only a generative [`LocalId`] implements this trait. An identity is a type marker; it is not construction or reuse
 /// authority for the storage bearing that identity.
-pub trait SlotIdentity: sealed::Sealed + Copy + Eq + fmt::Debug {}
+pub trait PathIdentity: sealed::Sealed + Copy + Eq + fmt::Debug {}
 
 /// A generative identity belonging to an outer local execution scope.
 ///
@@ -20,4 +20,4 @@ pub trait SlotIdentity: sealed::Sealed + Copy + Eq + fmt::Debug {}
 pub struct LocalId<'scope>(PhantomData<fn(&'scope ()) -> &'scope ()>);
 
 impl sealed::Sealed for LocalId<'_> {}
-impl SlotIdentity for LocalId<'_> {}
+impl PathIdentity for LocalId<'_> {}

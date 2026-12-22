@@ -133,8 +133,9 @@ authority. A successful restart returns the complete `StationPlaces` owner
 alongside the arbiter. Its fields are private, so partial return collections
 cannot be passed into a station restart. `StoppedArbiter::restart(channel, returns)`
 preserves the policy and the monotonic lease sequence without minting another place.
-The radio's stop shut the gate, whatever ran in it, so the new
-coordinator's first cycle opens it. An unreturned admission place yields
+A restarted run begins as a first one (`Arbiter::new`): the
+radio's stop shut the gate, whatever ran in it, and its start leaves it so,
+and the first cycle opens it. An unreturned admission place yields
 `IncompleteArbiter` with the bank and the places. It has no request, ready, retuned or coordinator input methods;
 draining requires no clock and cannot issue another AP Start. Failure cancels
 each still-held admission place once, withdraws a queued AP start/announcement

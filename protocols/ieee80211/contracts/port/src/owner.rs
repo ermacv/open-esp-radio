@@ -13,12 +13,9 @@
 //! | an unsupported rate | [`PortRate`], checked against the port's channel; a BlockAckReq takes a [`LegacyPortRate`]; a retry plan's stages take checked rates |
 //! | an unsupported power | [`SupportedPower`] |
 //! | a response the frame or rate cannot carry | the publication's [`Ppdu`](crate::Ppdu) kind: an [`IndividualAddress`] or [`GroupAddress`] receiver, and for no ACK a [`NoAckHeader`] at a [`SupportedNoAck`] rate; the port writes the QoS Ack Policy from the kind ([`QosControl`]) |
-//! | a busy queue, no free buffer | a transmit ticket and buffers of a class ([`TxBufferClass`](crate::TxBufferClass)), tokens the caller holds; the backend keeps an attempt its queue cannot take yet |
-//! | a duplicate attempt identifier | the ticket, which comes back with the terminal |
-//! | an invalid length | [`MpduLength`] and [`ClassFrame`](crate::ClassFrame) |
-//! | no key slot, an unknown key | a key slot ([`Slot`](oer_protocols_radio_port::Slot) of the interface's own kind) and the installed key token an attempt names |
+//! | an invalid length | [`MpduLength`] |
 //! | an invalid key | [`Ccmp128Key`](oer_protocols_ieee80211_contracts_security::Ccmp128Key), [`GroupKeyId`](oer_protocols_ieee80211_wire::ccmp::GroupKeyId), an [`IndividualAddress`] peer |
-//! | no Block Ack slot, an invalid agreement | a Block Ack slot, [`SupportedBlockAck`] and the agreement token that holds the slot |
+//! | an invalid Block Ack agreement | [`SupportedBlockAck`] |
 //! | an unsupported EDCA record | [`SupportedEdca`] |
 //!
 //! These stay the world's outcomes: a clock that could not be read, a TSF that failed its timing check, and hardware that rejects a

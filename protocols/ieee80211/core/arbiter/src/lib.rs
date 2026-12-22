@@ -1067,31 +1067,8 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath>
                 return Err(IncompleteArbiter { bank: self, places });
             }
         };
-        let CheckedArbiterPolicy {
-            policy,
-            publication_bound,
-            mode: _,
-        } = self.policy;
         Ok(ArbiterRestart {
-            arbiter: Arbiter {
-                policy,
-                publication_bound,
-                coordinator: ChannelCoordinator::new(policy.follow),
-                gate: Gate::Closed,
-                port: Port::On(channel),
-                pair: Pair::Alone,
-                home: channel,
-                primary: None,
-                absence: None,
-                following: false,
-                cycle: Some(Cycle {
-                    to: channel,
-                    reserve: R::none(),
-                    purpose: CyclePurpose::Return { to: channel },
-                }),
-                next_id: self.next_id,
-                outbox: self.outbox,
-            },
+            arbiter: Arbiter::begin(self.policy, channel, self.next_id, self.outbox),
             places,
         })
     }
@@ -1179,8 +1156,10 @@ pub struct Arbiter<
 }
 
 impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<'id, K, R, Path> {
-    /// The arbiter of a port on `channel`, its gate open, and the
-    /// station's places for its primary lease and its absence.
+    /// The arbiter of a radio that runs on `channel`, and the station's
+    /// places for its primary lease and its absence. It begins as
+    /// [`StoppedArbiter::restart`] does: the radio's start leaves the gate
+    /// shut, and the first cycle opens it.
     /// The checked policy uses the backend's `PUBLICATION_BOUND`, not its
     /// retry-plan length. Each move reserves this drain plus its retune.
     pub fn new(
@@ -1188,27 +1167,8 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
         channel: SupportedChannel<K>,
         _authority: ArbiterAuthority<'id, Path>,
     ) -> (Self, LeasePlace<'id, Path>, AbsencePlace<'id, Path>) {
-        let CheckedArbiterPolicy {
-            policy,
-            publication_bound,
-            mode: _,
-        } = policy;
         (
-            Self {
-                policy,
-                publication_bound,
-                coordinator: ChannelCoordinator::new(policy.follow),
-                gate: Gate::Open,
-                port: Port::On(channel),
-                pair: Pair::Alone,
-                home: channel,
-                primary: None,
-                absence: None,
-                following: false,
-                cycle: None,
-                next_id: Some(0),
-                outbox: Outbox::new(),
-            },
+            Self::begin(policy, channel, Some(0), Outbox::new()),
             LeasePlace {
                 private: PhantomData,
             },
@@ -1216,6 +1176,41 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
                 private: PhantomData,
             },
         )
+    }
+
+    /// A run's beginning on `channel`, the one of a first run and of each
+    /// restart: the gate closed, the first cycle its opening. What outlives
+    /// a run is given: the lease identities' next and the notices owed.
+    fn begin(
+        policy: CheckedArbiterPolicy<R>,
+        channel: SupportedChannel<K>,
+        next_id: Option<u64>,
+        outbox: Outbox<'id, K, Path>,
+    ) -> Self {
+        let CheckedArbiterPolicy {
+            policy,
+            publication_bound,
+            mode: _,
+        } = policy;
+        Self {
+            policy,
+            publication_bound,
+            coordinator: ChannelCoordinator::new(policy.follow),
+            gate: Gate::Closed,
+            port: Port::On(channel),
+            pair: Pair::Alone,
+            home: channel,
+            primary: None,
+            absence: None,
+            following: false,
+            cycle: Some(Cycle {
+                to: channel,
+                reserve: R::none(),
+                purpose: CyclePurpose::Return { to: channel },
+            }),
+            next_id,
+            outbox,
+        }
     }
 
     /// The channel the port runs on, when it is not moving.

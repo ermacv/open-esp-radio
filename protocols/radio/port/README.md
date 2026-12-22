@@ -1,12 +1,12 @@
 # Radio port vocabulary
 
-`oer-protocols-radio-port` holds the vocabulary radio ports share: capacity as
-values and the radio clock.
+`oer-protocols-radio-port` holds the vocabulary radio ports share: an
+installation's parts, issued once, and the radio clock.
 
 | Value | Meaning |
 | --- | --- |
-| `Mint`, `branded`, `PoolSet`, `PoolBuilder`, `Pools`, `Slots`, `Slot` | Complete affine capacity issuance: `branded` runs an installation with a fresh brand, one `Mint` of its layout, which issues the whole set once, and the brand's one `Grant` (`oer-portable-hand-over`), which its circulation of memory consumes. No slot is `Clone`, `Copy` or `Default` |
-| `PoolPath`, `Root<Id>`, `Child<Parent, INDEX>`, `SlotIdentity`, `LocalId` | Sealed component paths of a layout and the identity at their root. A type alone grants no capacity |
+| `Mint`, `branded`, `PoolSet`, `PoolBuilder`, `Pools` | The one issuance of an installation's parts: `branded` runs an installation with a fresh brand, one `Mint` of its layout, which issues the whole set once, and the brand's one `Grant` (`oer-portable-hand-over`), which its circulation of memory consumes |
+| `PoolPath`, `Root<Id>`, `Child<Parent, INDEX>`, `PathIdentity`, `LocalId` | Sealed component paths of a layout and the identity at their root. A type alone grants nothing |
 | `ClockInfo<D>`, `RadioStamp<D>`, `ClockSample<D>`, `ClockError` | `ClockInfo<D>` states a port's resolution and its relation to monotonic time (`monotonic`, `None` when none exists); `RadioStamp<D>` and `ClockSample<D>` are the radio-to-monotonic `Stamp` and `RelationSample` of `oer-portable-time`, which holds the relation of two clock domains and its one projection both ways ([time](../../../docs/time.md)); `ClockError` says why a reading could not be taken |
 
 ## Component authority and cost
@@ -16,15 +16,15 @@ tuple adds one `Child` per component at each nesting level; custom factories
 preserve the path they receive, including its `PoolPath::Identity`. The
 default root is `Root<LocalId<'id>>` for the token's local brand.
 
-`Mint<'p, Layout, Id>` issues `Layout::Pools<'p, Root<Id>>`. The token loan
-`'p` and the path's identity are separate invariant parameters: two slots with
-the same loan, kind and component index still differ when their identities
-differ. Paths and identities occupy no storage and use no registry or claim
-latch; a slot index is one byte, and a layout of more than 256 slots fails at
-instantiation.
+`Mint<'p, Layout, Id>` issues `Layout::Pools<'p, Root<Id>>`. The brand `'p`
+and the path's identity are separate invariant parameters: two parts with the
+same brand and component index still differ when their identities differ.
+Paths and identities occupy no storage and use no registry or claim latch.
 
-Contract misuses and their positive twins live in `tests/ui/` and the
-consumers' corresponding directories: foreign and nested paths, the same kind
-twice, a foreign identity and a slot's escape from its loan.
-Unit tests cover empty and nested layouts and all 256 indices. The crate
-allocates no heap memory and contains no unsafe code.
+Unit tests cover the paths of empty and nested layouts, and `tests/ui/` the
+closed identities. The rest of the contract is held where a part carries it,
+by the arbiter's authority of the Wi-Fi port
+([its cases](../../ieee80211/contracts/port/tests/ui)): a foreign
+installation, the same component twice, a nested one, a foreign identity and
+an escape from the brand. The crate allocates no heap memory and contains no
+unsafe code.

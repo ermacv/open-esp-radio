@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "The vocabulary every radio port shares: capacity as values and the radio clock"
+description = "The vocabulary every radio port shares: an installation's parts, issued once, and the radio clock"
 readme = "README.md"
 
 [dependencies]
@@ -13,9 +13,6 @@ oer-portable-hand-over = { path = "../../../portable/hand-over" }
 oer-portable-time = { path = "../../../portable/time" }
 
 [dev-dependencies]
-oer-portable-clock = { path = "../../../portable/clock" }
-oer-portable-memory = { path = "../../../portable/memory" }
-oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
 oer-tools-test-ui-cases = { path = "../../../tools/test/ui-cases" }
 
 [lints]
