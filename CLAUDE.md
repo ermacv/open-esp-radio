@@ -523,9 +523,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   (`ip/<vendor>/<unit>`: `facts/`, its registers, how its words divide
   among owners, how a word is accessed and what it asks of the SoC;
   `block/`, its devices, whose recipe renders the facts; `model/`, its
-  host model; it stands on `portable/` alone, and the chip makes its
-  instances, binds what they ask for and gives its divisions their
-  owners),
+  host model; the block stands on `portable/` alone, and the chip makes
+  the unit's instances, binds what they ask for and gives its divisions
+  their owners),
   `chips/` the hardware layers
   (`chips/family` what every chip of the family shares, `chips/<chip>` one
   chip, `chips/<chip>/ip` the chip's own blocks, whose fields name other
